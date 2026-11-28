@@ -28,17 +28,25 @@ const XLSX_BACKED = [
   'parseSalesLedger', 'parseDailyGlimpse', 'parseCashSheet', 'parsePMixData',
   'parseSMGFullScale', 'parseYearlyTargets', 'parseProjectionsFile', 'sniffSheetType',
 ];
+// Same contract, but for src/parsers/inventory-parse.js's OWN separate lazy XLSX handle
+// (ensureInventoryXLSXReady) -- a different module-level `let XLSX = null` from parsers/index.js's,
+// so awaiting one does NOT ready the other. parseOnHandData/parseVarianceData (added 2026-11-28 for
+// the local-watcher ingest, scripts/qsrsoft-email-parse.mjs) reach XLSX.utils.* exactly like the
+// index.js-backed functions above; detectOnHandWorkbook/detectVarianceWorkbook deliberately do NOT
+// (see memory/finding-onhand-variance-manual-upload-2026-11-28.md's cross-module-bug section) so
+// they are not listed here.
+const INVENTORY_XLSX_BACKED = ['parseInventoryData', 'parseOnHandData', 'parseVarianceData'];
 
-function scriptsImportingParsers() {
+function scriptsImportingFrom(modulePathFragment, backedFns) {
   return readdirSync(SCRIPTS)
     .filter(f => f.endsWith('.mjs') || f.endsWith('.js'))
     .map(f => ({ file: f, src: readFileSync(join(SCRIPTS, f), 'utf8') }))
-    .filter(({ src }) => /from\s+['"][^'"]*parsers\/index\.js['"]/.test(src))
-    .filter(({ src }) => XLSX_BACKED.some(fn => new RegExp(`\\b${fn}\\b`).test(src)));
+    .filter(({ src }) => new RegExp(`from\\s+['"][^'"]*${modulePathFragment}['"]`).test(src))
+    .filter(({ src }) => backedFns.some(fn => new RegExp(`\\b${fn}\\b`).test(src)));
 }
 
 describe('Node scripts using src/parsers must initialise the parsers\' lazy XLSX handle', () => {
-  const consumers = scriptsImportingParsers();
+  const consumers = scriptsImportingFrom('parsers\\/index\\.js', XLSX_BACKED);
 
   it('finds at least one such script (guard against the detector silently matching nothing)', () => {
     expect(consumers.length).toBeGreaterThan(0);
@@ -49,5 +57,19 @@ describe('Node scripts using src/parsers must initialise the parsers\' lazy XLSX
     expect(src).toMatch(/ensureParsersXLSXReady/);
     // Must be awaited, not merely imported -- importing it does nothing on its own.
     expect(src).toMatch(/await\s+ensureParsersXLSXReady\s*\(/);
+  });
+});
+
+describe('Node scripts using src/parsers/inventory-parse.js must initialise ITS OWN lazy XLSX handle', () => {
+  const consumers = scriptsImportingFrom('parsers\\/inventory-parse\\.js', INVENTORY_XLSX_BACKED);
+
+  it('finds at least one such script (guard against the detector silently matching nothing)', () => {
+    expect(consumers.length).toBeGreaterThan(0);
+  });
+
+  it.each(consumers.map(c => c.file))('%s awaits ensureInventoryXLSXReady()', (file) => {
+    const src = consumers.find(c => c.file === file).src;
+    expect(src).toMatch(/ensureInventoryXLSXReady/);
+    expect(src).toMatch(/await\s+ensureInventoryXLSXReady\s*\(/);
   });
 });

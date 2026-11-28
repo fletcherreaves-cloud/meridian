@@ -1,17 +1,26 @@
 // Meridian — QSRSoft Email Ingest Edge Function
-// Receives an Excel report file (from Google Apps Script Gmail poller),
-// stores it in Supabase Storage, and creates a pending_reports record
-// so Meridian picks it up and parses it client-side on next login.
+// Receives an Excel report file (from Google Apps Script Gmail poller, or
+// 2026-11-28: a local watcher script on the owner's own machine watching a
+// folder of manually-exported EOM reports), stores it in Supabase Storage,
+// and creates a pending_reports record so scripts/qsrsoft-email-parse.mjs
+// picks it up and parses it server-side (or, pre-2026-08, client-side on
+// next login).
 //
-// Auth: X-Ingest-Secret header must match INGEST_SECRET env var.
+// Auth: X-Ingest-Secret header must match INGEST_SECRET (the Gmail poller's
+// long-standing secret) OR LOCAL_INGEST_SECRET (a separate secret minted for
+// the local-watcher path only, 2026-11-28 — kept distinct deliberately so a
+// local-watcher credential leak can be rotated without touching the Gmail
+// poller's Apps Script config, which this session has no way to update).
 // Deploy: supabase functions deploy ingest-report
 // Secrets: supabase secrets set INGEST_SECRET=<your-uuid>
+//          supabase secrets set LOCAL_INGEST_SECRET=<a different uuid>
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const SUPABASE_URL         = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const INGEST_SECRET        = Deno.env.get('INGEST_SECRET')!;
+const LOCAL_INGEST_SECRET  = Deno.env.get('LOCAL_INGEST_SECRET') || '';
 
 // Filename → report type (mirrors detectType logic in parsers/index.js)
 // Handles both space-separated ("cash sheet") and underscore-separated ("cash_sheet") names.
@@ -23,6 +32,10 @@ function detectReportType(filename: string): string {
   if (fn.includes('labor exception')) return 'labor-exceptions';
   if (fn.includes('labor analysis'))  return 'labor';
   if (fn.includes('operations report')) return 'ops_report';
+  // On-Hand Inventory / Variance Stat manual exports (QSRSoft Operator Security Notice
+  // compliance pause, 2026-11-16) — mirrors detectType's filename check in parsers/index.js.
+  if (fn.includes('on hand inventory') || fn.includes('on-hand')) return 'onhand';
+  if (fn.includes('variance stat'))   return 'variance';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';
   // SMG VOICE Operator Performance Reports (filename: McDonalds_VOICE_Operator_Performance_XXXXXXXXXX.PDF)
@@ -59,9 +72,12 @@ Deno.serve(async (req: Request) => {
     return new Response('Method not allowed', { status: 405 });
   }
 
-  // Auth: require matching ingest secret
+  // Auth: require a secret matching either the Gmail poller's (INGEST_SECRET) or the
+  // local-watcher's (LOCAL_INGEST_SECRET) — see header comment for why these are separate.
   const secret = req.headers.get('X-Ingest-Secret');
-  if (!INGEST_SECRET || secret !== INGEST_SECRET) {
+  const okGmail = !!INGEST_SECRET && secret === INGEST_SECRET;
+  const okLocal = !!LOCAL_INGEST_SECRET && secret === LOCAL_INGEST_SECRET;
+  if (!okGmail && !okLocal) {
     console.warn('[ingest-report] Unauthorized — bad or missing X-Ingest-Secret');
     return new Response('Unauthorized', { status: 401 });
   }
