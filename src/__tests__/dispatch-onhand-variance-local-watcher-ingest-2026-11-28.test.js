@@ -20,7 +20,7 @@
 // TABLE + its later `alter table ... add column` lines for yield_val/pct_sales/raw_item_id/
 // yield_lo/yield_hi), not derived from the code under test, so this can't pass by agreeing with
 // its own bug.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const REAL_QSR_ONHAND_COLUMNS = new Set([
   'loc', 'period', 'wrin', 'descr', 'cls', 'cases', 'packs', 'loose', 'total_units',
@@ -38,8 +38,22 @@ const REAL_QSR_VARIANCE_STAT_COLUMNS = new Set([
 // Supabase client is constructed, no network call happens. HANDLERS/mapOnHandManual/
 // mapVarianceManual are exported from the script for exactly this reason, same precedent as
 // toSnake/LABOR_ANALYSIS_FIELDS/mapLaborAnalysis (labor-analysis-exceptions-ds-merge.test.js).
-describe('WRITE SIDE — qsrsoft-email-parse.mjs onhand/variance mappers vs. the real schema', async () => {
-  const m = await import('../../scripts/qsrsoft-email-parse.mjs');
+//
+// The script's own top-level code calls process.exit(1) if VITE_SUPABASE_URL/
+// SUPABASE_SERVICE_ROLE_KEY are both unset (its own guard against running with no DB target) —
+// CI has neither set, so importing the module without stubbing them first crashes the whole
+// test file at import time (caught live: CI's "verify (22)" job failed exactly this way, this
+// sandbox's ambient env vars masked it locally). Same stubEnv-before-import precedent
+// labor-analysis-exceptions-ds-merge.test.js already uses for the identical hazard.
+describe('WRITE SIDE — qsrsoft-email-parse.mjs onhand/variance mappers vs. the real schema', () => {
+  let m;
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://fake.supabase.test');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'fake-anon-key');
+    m = await import('../../scripts/qsrsoft-email-parse.mjs');
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
 
   // Shape exactly as parseOnHandData (src/parsers/inventory-parse.js) produces it — see
   // dispatch-onhand-variance-manual-upload-2026-11-28.test.js for the parser-side verification.
