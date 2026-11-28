@@ -895,3 +895,22 @@ export function buildStoreStatus({ loc, period, onHandRows, fobSnapshot, asOf } 
     totalFcPct: fobSnapshot?.totalFcPct ?? null,
   };
 }
+
+// ── Manual-upload gap-fill merge (On-Hand / Variance Stat) ──────────────────────
+// QSRSoft Operator Security Notice compliance pause (2026-11-16, CLAUDE.md) took the automated
+// On-Hand and Variance Stat pulls offline with no prior manual-upload fallback. Fallback parsers
+// now exist (parsers/inventory-parse.js's parseOnHandData/parseVarianceData) that produce rows
+// in the exact shape their cloud-loader counterpart returns (loadQsrOnHand/loadQsrVarianceStat,
+// src/lib/supabase.js) — this is the merge step every real consumer calls right after its own
+// cloud fetch, same "auto always wins, manual only fills a genuine gap" discipline every other
+// manual-upload stream in this app follows (CLAUDE.md's "Auto/emailed-first, freshest-wins").
+//
+// A manual row NEVER overrides a (loc,wrin) the cloud already covers for this period — the
+// caller is expected to have already scoped both `cloudRows` and `manualRows` to the SAME
+// period before calling this (both loaders/parsers carry their own `period` field; this
+// function does not re-check it, to stay a plain array merge with no period-string coupling).
+export function mergeManualGapFill(cloudRows, manualRows) {
+  const covered = new Set((cloudRows || []).map(r => `${r.loc}|${r.wrin}`));
+  const gapFill = (manualRows || []).filter(r => !covered.has(`${r.loc}|${r.wrin}`));
+  return [...(cloudRows || []), ...gapFill];
+}

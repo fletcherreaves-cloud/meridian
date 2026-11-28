@@ -36,7 +36,7 @@ import { classifyItemPattern, buildItemSeries, scanChronicOffenders, scanCountRe
 import {
   computeCountProgress, periodKey, daysInPeriod, countWindowStart, lastDayOfPeriod, BELIEVES_DONE_PCT, CLASS_DONE_PCT,
   buildIncompleteCountMessage, diagnoseIncompleteCount, fobSnapshotByStore, normClass, recommendationForItem,
-  scoreboardRowFields,
+  scoreboardRowFields, mergeManualGapFill,
 } from '../engine/eom-inventory.js';
 import { runDiagnosis, formatDiagnosisReport, applyChecksConfig, checksConfig, fobComponentDeltas } from '../engine/eom-diagnosis.js';
 import { metricSeries, metricSumRatio } from '../engine/metric-source.js';
@@ -2043,10 +2043,19 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         loadQsrVarianceStat({ period: prevP }).catch(() => []),
         loadQsrOnHand({ period: prevP }).catch(() => []),
       ]);
-      setOnHand(oh || []);
-      setPrevOnHand(poh || []);
-      setVariance(vr || []);
-      setPrevVariance(pvr || []);
+      // Manual On-Hand / Variance Stat upload gap-fill (QSRSoft compliance-pause fallback —
+      // see mergeManualGapFill's own header comment, eom-inventory.js). `ds.onHandRows`/
+      // `ds.varianceRows` are session-only (re-upload each session), so this is a no-op
+      // whenever nothing has been manually uploaded. Never overrides a (loc,wrin) the cloud
+      // already covers for that period.
+      const manualOh = (ds?.onHandRows || []).filter(r => r.period === p);
+      const manualPoh = (ds?.onHandRows || []).filter(r => r.period === prevP);
+      const manualVr = (ds?.varianceRows || []).filter(r => r.period === p);
+      const manualPvr = (ds?.varianceRows || []).filter(r => r.period === prevP);
+      setOnHand(mergeManualGapFill(oh || [], manualOh));
+      setPrevOnHand(mergeManualGapFill(poh || [], manualPoh));
+      setVariance(mergeManualGapFill(vr || [], manualVr));
+      setPrevVariance(mergeManualGapFill(pvr || [], manualPvr));
       setWaste(wa || []);
       setTransfers(tr || []);
       setRawDetail(rd || []);
@@ -2054,7 +2063,11 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
       setStatusMap(m);
       loadEomCountExceptions({ period: p }).then(x => setExceptions(x || {})).catch(() => setExceptions({}));
     } finally { setLoading(false); }
-  }, []);
+    // ds.onHandRows/ds.varianceRows in deps: a manual On-Hand/Variance upload arriving AFTER
+    // this panel's first load must recreate `load` so the effect below re-runs it — otherwise
+    // this closure's `ds` is frozen at mount and a same-session upload would never show up
+    // without a manual period change.
+  }, [ds?.onHandRows, ds?.varianceRows]);
 
   useEffect(() => { load(period); }, [period, load]);
 

@@ -1841,7 +1841,7 @@ function App() {
           // the stream actually on the "app usable" critical path; _stQsrsoftActSummary's T1
           // fetch still runs and wins once it lands. See plan Section 3/4/10.
           qsrActSummaryRows:qsrAct||[],
-          pmixData:pmix||{}, weatherRows:weather||[], trendsRows:[], inventoryRows:[], records:records||{},
+          pmixData:pmix||{}, weatherRows:weather||[], trendsRows:[], inventoryRows:[], onHandRows:[], varianceRows:[], records:records||{},
           // salesLedgerRows joins glimpse/cash here (egress Phase 1 pilot #3, 2026-11-21) — the
           // third of _stCloudEmailReport's T1 streams, same cloud-first cache treatment its two
           // siblings already had.
@@ -1916,7 +1916,7 @@ function App() {
           // Cache-first pilot #2 (egress Phase 1, 2026-11-21) — same reasoning for
           // qsrActSummaryRows, the T1-tier stream behind At-A-Glance's home-screen tiles.
           qsrActSummaryRows:qsrAct||[],
-          pmixData:{}, weatherRows:[], trendsRows:[], inventoryRows:[], records:{},
+          pmixData:{}, weatherRows:[], trendsRows:[], inventoryRows:[], onHandRows:[], varianceRows:[], records:{},
           // Cache-first pilot #3 (egress Phase 1, 2026-11-21): glimpse/cash/salesLedger were
           // ALREADY part of the OPFS blob (added for the Dexie v7 "QSRSoft email report types"
           // migration, long before the egress plan existed) but this specific branch — a user
@@ -1949,7 +1949,7 @@ function App() {
       setDs({
         laborRows:[], opsRows:[], ctrlRows:[], fobRows:[], auditRows:[],
         peaksSvcRows:[], peaksSalesRows:[], daypartActivityRows:[], darRows:[],
-        pmixData:{}, weatherRows:[], trendsRows:[], inventoryRows:[], records:{},
+        pmixData:{}, weatherRows:[], trendsRows:[], inventoryRows:[], onHandRows:[], varianceRows:[], records:{},
         glimpseRows:[], cashRows:[], exceptionRows:[],
         targets:{}, monthlyTargets:{}, monthlyTargetsMeta:null, allMonthlyTargets:{},
         smgVoicePerf:[], loaded:false,
