@@ -20,6 +20,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, ensureParsersXLSXReady } from '../src/parsers/index.js';
+import { parseOnHandData, parseVarianceData, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT  = join(__dir, '..');
@@ -123,7 +124,7 @@ function mapLaborExceptionsDetail(r) {
 }
 
 // report_type (from pending_reports / ingest-report detectReportType) → handler
-const HANDLERS = {
+export const HANDLERS = {
   'sales-ledger':  { table: 'sales_ledger_daily',  parse: (wb, fn) => parseSalesLedger(wb, fn),              map: mapSalesLedger },
   'daily-glimpse': { table: 'daily_glimpse_daily',  parse: (wb, fn) => parseDailyGlimpse(wb, dateHintFrom(fn)), map: mapGlimpse },
   'cash-sheet':    { table: 'cash_sheet_daily',      parse: (wb, fn) => parseCashSheet(wb, fn),                 map: mapCashSheet },
@@ -132,6 +133,14 @@ const HANDLERS = {
   // never parsed. See memory/finding-qsrsoft-security-notice-2026-11-16.md.
   'labor':            { table: 'labor_analysis_daily', parse: (wb, fn) => parseLaborData(wb, undefined, dateHintFrom(fn)), map: mapLaborAnalysis },
   'labor-exceptions': { table: 'labor_exceptions_daily', parse: (wb, fn) => parseLaborExceptions(wb, fn),     map: mapLaborExceptions },
+  // Added 2026-11-28 (local-watcher monitored-folder automation, see memory/finding-onhand-
+  // variance-manual-upload-2026-11-28.md "Open items" #1/#3) — the SAME parsers already built
+  // and tested for the client-side manual-upload fallback (src/parsers/inventory-parse.js),
+  // reused verbatim here so a file dropped in the watched folder becomes real Supabase rows
+  // in qsr_onhand/qsr_variance_stat (cross-device, same table the automated pull writes),
+  // instead of staying session-only on whichever device drag-dropped it.
+  'onhand':   { table: 'qsr_onhand',        parse: (wb, fn) => parseOnHandData(wb, fn),   map: mapOnHandManual,   onConflict: 'loc,period,wrin', requireKeys: ['period', 'wrin'] },
+  'variance': { table: 'qsr_variance_stat', parse: (wb, fn) => parseVarianceData(wb, fn), map: mapVarianceManual, onConflict: 'loc,period,wrin', requireKeys: ['period', 'wrin'] },
 };
 
 function mapSalesLedger(r) {
@@ -194,8 +203,38 @@ function mapCashSheet(r) {
   };
 }
 
-async function upsertRows(table, rows, onConflict = 'loc,date') {
-  const clean = rows.filter(r => r.loc && r.date);
+// loc is re-padded to 7 chars here to match the real qsr_onhand/qsr_variance_stat convention
+// (the automated pull's own mapOnHandRow/upsert, scripts/qsrsoft-onhand-pull.mjs /
+// qsrsoft-variance-pull.mjs) — parseOnHandData/parseVarianceData deliberately output the
+// UN-padded loc that the client loaders (loadQsrOnHand/loadQsrVarianceStat) un-pad to, per
+// CLAUDE.md's loc-zero-padding standing warning, so any DB-upsert mapper must re-pad.
+export function mapOnHandManual(r) {
+  return {
+    loc: String(r.loc).padStart(7, '0'), period: r.period, wrin: r.wrin,
+    descr: r.descr ?? null, cls: r.cls ?? null,
+    cases: num(r.cases), packs: num(r.packs), loose: num(r.loose),
+    total_units: num(r.totalUnits), unit_price: num(r.unitPrice), on_hand_amt: num(r.onHandAmt),
+    active: r.active ?? null, recipe_item: r.recipeItem ?? null,
+    last_counted: r.lastCounted ? ymd(r.lastCounted) : null,
+    last_submitted: r.lastSubmitted ? ymd(r.lastSubmitted) : null,
+    updated_at: new Date().toISOString(),
+  };
+}
+export function mapVarianceManual(r) {
+  return {
+    loc: String(r.loc).padStart(7, '0'), period: r.period, wrin: r.wrin,
+    cls: r.cls ?? null, descr: r.descr ?? null,
+    raw_waste: num(r.rawWaste), comp_waste: num(r.compWaste),
+    exp_usage: num(r.expUsage), act_usage: num(r.actUsage),
+    variance: num(r.variance), dol_diff: num(r.dolDiff),
+    yield_val: num(r.yield), pct_sales: num(r.pctOfSales),
+    raw_item_id: r.rawItemId ?? null, yield_lo: r.yieldLo ?? null, yield_hi: r.yieldHi ?? null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['date']) {
+  const clean = rows.filter(r => r.loc && requireKeys.every(k => r[k]));
   if (!clean.length) return 0;
   const BATCH = 500;
   let total = 0;
@@ -233,6 +272,7 @@ async function main() {
   // parsers was never updated). Dates measured from the workflow's own run logs -- last good run
   // 08-12 18:48 upserted 108/135/297 rows, the 08-13 18:48 run failed all 15 files.
   await ensureParsersXLSXReady();
+  await ensureInventoryXLSXReady();
 
   const summary = {};
   let failed = 0;
@@ -275,7 +315,7 @@ async function main() {
       const wb  = XLSX.read(buf, { type: 'buffer' });
       const parsed = h.parse(wb, p.filename) || [];
       const rows = parsed.map(h.map);
-      const n = await upsertRows(h.table, rows);
+      const n = await upsertRows(h.table, rows, h.onConflict || 'loc,date', h.requireKeys || ['date']);
       summary[h.table] = (summary[h.table] || 0) + n;
       if (DEBUG) console.log(`  ✓ ${p.filename} → ${h.table}: ${n} row(s)`);
       // labor-exceptions additionally writes the per-employee compliance detail (GEID,

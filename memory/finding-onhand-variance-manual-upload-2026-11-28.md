@@ -94,24 +94,55 @@ only ever reaches them after both readiness promises have resolved, via App.js's
 
 ## Open items (explicit, not silently dropped)
 
-1. **Cross-device / durable storage.** Current scope is session-only by design (see above). The
-   owner wants this to survive a reload and be visible from another device/login "at some point,
-   not critical today." Discussed direction: Supabase Storage bucket + an Edge Function
-   (service-role, same trusted path the automated pulls already use) rather than opening client
-   RLS write access to `qsr_onhand`/`qsr_variance_stat` directly — not yet built.
-2. **Deep-link bookmarks.** Owner asked for one-click bookmarks straight into QSRSoft's own
-   pre-filtered On-Hand/Variance Stat report pages (reusing the exact URL patterns
-   `qsrsoft-onhand-pull.mjs`'s own `onHandLink()` and `qsrsoft-variance-pull.mjs`'s equivalent
-   already build) — a pure navigation shortcut, the export click stays a human action, zero
-   compliance exposure. Being built as a follow-on in the same session.
-3. **Monitored-folder auto-ingestion.** Owner asked for a watched folder that auto-uploads
-   exported files without a manual drag-and-drop into the app. Real design point still open:
-   this needs either a small script running on the owner's own machine (watches a local folder,
-   pushes to a Supabase Storage bucket or Edge Function) or scopes into the same Storage +
-   Edge Function piece as item 1 — explicitly NOT something a cloud chat session can run
-   unattended in the background (Remote Control's computer-folder connection needs a live,
-   approved session each time, not a silent always-on watcher). Not yet built; needs one more
-   design decision before starting.
+1. **Cross-device / durable storage — ✅ BUILT 2026-11-28, pending one production step (see #3).**
+   Rather than opening client RLS write access to `qsr_onhand`/`qsr_variance_stat` directly, this
+   reuses the EXISTING Storage + Edge Function + scheduled-parse pipeline the emailed QSRSoft
+   reports already go through (`supabase/functions/ingest-report`'s `qsr-reports` bucket +
+   `pending_reports` row → `scripts/qsrsoft-email-parse.mjs`'s scheduled parse-and-upsert, same
+   GitHub Action/cron already running at ~1pm/~4pm CT) — see "check whether a helper exists
+   before writing one" (CLAUDE.md Dev Rules). Since that script is plain Node, it imports
+   `parseOnHandData`/`parseVarianceData` from `inventory-parse.js` DIRECTLY — the exact same
+   parsers already verified against the owner's real exports above, zero porting, zero drift.
+   `ingest-report`'s `detectReportType()` now recognizes On-Hand/Variance filenames; two new
+   mapper functions (`mapOnHandManual`/`mapVarianceManual`, exported for test) re-pad `loc` to 7
+   chars and rename `yield`→`yield_val`/`pctOfSales`→`pct_sales` to match the real
+   `qsr_onhand`/`qsr_variance_stat` columns (confirmed against `supabase/schema.sql`'s DDL
+   including its later `alter table ... add column` lines for the variance yield/pct/raw-item
+   fields — not derived from the code under test). `upsertRows()` generalized to take a per-
+   handler `onConflict`/`requireKeys` (`'loc,period,wrin'` for these two, vs. the pre-existing
+   `'loc,date'` default) since neither new table has a `date` column. 10 new tests
+   (`dispatch-onhand-variance-local-watcher-ingest-2026-11-28.test.js`), plus the existing
+   `node-parser-consumers-init-xlsx.test.js` ratchet extended to also guard
+   `inventory-parse.js`'s own separate lazy-XLSX contract (a second, independent module-level
+   `XLSX` binding from `parsers/index.js`'s — missing this call crashed one of the 12 existing
+   Node consumers before, per that bug's own section above; same risk class for a 13th consumer).
+   Full suite (942 files / 8,609 tests) and `npm run build` both clean.
+2. **Deep-link bookmarks — ✅ BUILT 2026-11-28, delivered to the owner.** One-click bookmarks into
+   QSRSoft's own On-Hand/Variance Stat report pages, pre-filled with `?location=<nsn>` (URL
+   patterns taken from `qsrsoft-onhand-pull.mjs`/`qsrsoft-variance-pull.mjs`'s own link-builders).
+   **Owner-corrected live** (critical, not a guess): Variance Stat's class param has no "all
+   classes" keyword — the real "All" value is the explicit list `class=C,F,P` (Condiment, Food,
+   Paper; Non-Product deliberately excluded). On-Hand's own class-param equivalent was asked
+   about but never independently confirmed by the owner — if a future session touches this
+   bookmark set, re-ask rather than assume On-Hand follows the same convention Variance does.
+3. **Monitored-folder auto-ingestion — code BUILT and delivered 2026-11-28; one production step
+   still needs the owner's go-ahead before it's live.** A shell script + launchd agent
+   (`~/Meridian EOM Uploads`, no Node/polling — launchd's `WatchPaths` fires the script only when
+   something in the folder changes) POSTs new `.xlsx` files straight to `ingest-report` with a
+   dedicated `X-Ingest-Secret` — see item 1 above for the pipeline it feeds. **Deliberately a
+   SEPARATE secret (`LOCAL_INGEST_SECRET`), not a reuse/rotation of the Gmail poller's existing
+   `INGEST_SECRET`** — this agent session cannot read back either secret's current value (write-
+   only by design) and has no way to update the Gmail Apps Script's config, so reusing/rotating
+   the existing one would risk silently breaking that live pipeline with no way to fix it from
+   here. The Edge Function change (`ingest-report/index.ts`, accepts either secret) and the
+   script change are both written and tested, but **NOT YET DEPLOYED** — both `supabase secrets
+   set LOCAL_INGEST_SECRET=...` and `supabase functions deploy ingest-report` are production
+   changes to a live project and this session's own permission layer correctly declined to run
+   them unattended. Needs the owner to either approve those two commands or run them himself
+   (exact values handed to him alongside the watcher-script delivery, same chat turn as this
+   memory update). The watcher script bundle itself already has the real secret value and the
+   real (public) Supabase anon key baked in — it will start working the moment the server side
+   is live, no further change to the script needed.
 4. **Automating the QSRSoft pull itself — explicitly ruled out, don't re-raise.** Asked directly
    (2026-11-28) whether a non-API automation (e.g. a browser-automation script driving the
    export click) could sidestep the compliance pause. No: the Security Notice's Section 2.4
