@@ -94,7 +94,8 @@ only ever reaches them after both readiness promises have resolved, via App.js's
 
 ## Open items (explicit, not silently dropped)
 
-1. **Cross-device / durable storage — ✅ BUILT 2026-11-28, pending one production step (see #3).**
+1. **Cross-device / durable storage — ✅ BUILT AND LIVE 2026-11-28 (owner approved the production
+   step the same day; see #3 for the deploy detail).**
    Rather than opening client RLS write access to `qsr_onhand`/`qsr_variance_stat` directly, this
    reuses the EXISTING Storage + Edge Function + scheduled-parse pipeline the emailed QSRSoft
    reports already go through (`supabase/functions/ingest-report`'s `qsr-reports` bucket +
@@ -125,24 +126,36 @@ only ever reaches them after both readiness promises have resolved, via App.js's
    Paper; Non-Product deliberately excluded). On-Hand's own class-param equivalent was asked
    about but never independently confirmed by the owner — if a future session touches this
    bookmark set, re-ask rather than assume On-Hand follows the same convention Variance does.
-3. **Monitored-folder auto-ingestion — code BUILT and delivered 2026-11-28; one production step
-   still needs the owner's go-ahead before it's live.** A shell script + launchd agent
-   (`~/Meridian EOM Uploads`, no Node/polling — launchd's `WatchPaths` fires the script only when
-   something in the folder changes) POSTs new `.xlsx` files straight to `ingest-report` with a
-   dedicated `X-Ingest-Secret` — see item 1 above for the pipeline it feeds. **Deliberately a
-   SEPARATE secret (`LOCAL_INGEST_SECRET`), not a reuse/rotation of the Gmail poller's existing
-   `INGEST_SECRET`** — this agent session cannot read back either secret's current value (write-
-   only by design) and has no way to update the Gmail Apps Script's config, so reusing/rotating
-   the existing one would risk silently breaking that live pipeline with no way to fix it from
-   here. The Edge Function change (`ingest-report/index.ts`, accepts either secret) and the
-   script change are both written and tested, but **NOT YET DEPLOYED** — both `supabase secrets
-   set LOCAL_INGEST_SECRET=...` and `supabase functions deploy ingest-report` are production
-   changes to a live project and this session's own permission layer correctly declined to run
-   them unattended. Needs the owner to either approve those two commands or run them himself
-   (exact values handed to him alongside the watcher-script delivery, same chat turn as this
-   memory update). The watcher script bundle itself already has the real secret value and the
-   real (public) Supabase anon key baked in — it will start working the moment the server side
-   is live, no further change to the script needed.
+3. **Monitored-folder auto-ingestion — ✅ BUILT, DEPLOYED, AND VERIFIED END-TO-END 2026-11-28.** A
+   shell script + launchd agent (`~/Meridian EOM Uploads`, no Node/polling — launchd's
+   `WatchPaths` fires the script only when something in the folder changes) POSTs new `.xlsx`
+   files straight to `ingest-report` with a dedicated `X-Ingest-Secret` — see item 1 above for
+   the pipeline it feeds. **Deliberately a SEPARATE secret (`LOCAL_INGEST_SECRET`), not a
+   reuse/rotation of the Gmail poller's existing `INGEST_SECRET`** — this agent session cannot
+   read back either secret's current value (write-only by design) and has no way to update the
+   Gmail Apps Script's config, so reusing/rotating the existing one would have risked silently
+   breaking that live pipeline with no way to fix it from here.
+   **Owner approved both production steps same-day; both run and confirmed live:**
+   `supabase secrets set LOCAL_INGEST_SECRET=...` (confirmed: a second real-world upload attempt
+   with the wrong/no secret would now 401) and `supabase functions deploy ingest-report`
+   (confirmed: `supabase functions list` shows `ingest-report` at version 13, up from 11 at
+   session start). **Smoke-tested against the real pipeline, not just locally:** POSTed the
+   owner's own real On-Hand Inventory export (store 0005183) to the live `ingest-report` URL with
+   the real anon key + the new secret → `200 {"ok":true,"type":"onhand"}` → confirmed a real
+   `pending_reports` row (`report_type:"onhand"`) → ran `node scripts/qsrsoft-email-parse.mjs`
+   for real against production → **389 rows landed in `qsr_onhand`**, exact match (field-for-
+   field, e.g. `BUN/REG BB 3.1` / 84 cases / $0.1656 / $835.53) to the parser-level verification
+   earlier in this file. This is real, legitimate data for a real store/period — not a throwaway
+   test row to clean up; the compliance pause meant that period's `qsr_onhand` coverage was
+   otherwise gap-filled only client-side until this run. The watcher script's own bundle (handed
+   to the owner earlier the same session) already has the real secret + anon key baked in and
+   needs no further change — `install.sh` is safe to run now.
+   **Unrelated, pre-existing bug surfaced by this same live run, NOT part of this change and not
+   fixed here:** the SAME parse run failed one other, older handler —
+   `labor_exceptions_detail_daily` upsert rejected a time-of-day value ("12:02") as invalid for a
+   `numeric` column. Spawned as a separate suggested task rather than scope-creeping this PR;
+   this has presumably been silently failing since that handler shipped (upsert errors are
+   caught and logged, never thrown, so a run reports success even with this failing in it).
 4. **Automating the QSRSoft pull itself — explicitly ruled out, don't re-raise.** Asked directly
    (2026-11-28) whether a non-API automation (e.g. a browser-automation script driving the
    export click) could sidestep the compliance pause. No: the Security Notice's Section 2.4
