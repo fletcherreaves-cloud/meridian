@@ -22,6 +22,16 @@
 // its own bug.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+// qsrsoft-email-parse.mjs's top level calls createClient(...) for real (module-scope `const sb =
+// createClient(...)`) -- unmocked, this constructs a real @supabase/supabase-js client, which on
+// Node 20 throws synchronously ("Node.js 20 detected without native WebSocket support") because
+// its realtime-js sub-client tries to build a native WebSocket that doesn't exist pre-Node 22.
+// Caught live: CI's "verify (20)" job failed exactly this way (this sandbox runs Node 22, where
+// the same construction is silently fine, so it never surfaced locally). Same mock
+// labor-analysis-exceptions-ds-merge.test.js already uses for the identical hazard -- replacing
+// the whole module means createClient() never runs for real, independent of Node version.
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: () => ({}) }) }));
+
 const REAL_QSR_ONHAND_COLUMNS = new Set([
   'loc', 'period', 'wrin', 'descr', 'cls', 'cases', 'packs', 'loose', 'total_units',
   'unit_price', 'on_hand_amt', 'last_counted', 'last_submitted', 'active', 'recipe_item',
@@ -34,8 +44,9 @@ const REAL_QSR_VARIANCE_STAT_COLUMNS = new Set([
 ]);
 
 // qsrsoft-email-parse.mjs guards its real main() behind an import.meta.url===process.argv[1]
-// check (never true under vitest), so importing it here only loads the pure functions — no
-// Supabase client is constructed, no network call happens. HANDLERS/mapOnHandManual/
+// check (never true under vitest), so importing it here never calls main() and makes no network
+// call — but its module-scope `const sb = createClient(...)` DOES run on import (see the
+// vi.mock above for why that has to be a mock, not just env stubs). HANDLERS/mapOnHandManual/
 // mapVarianceManual are exported from the script for exactly this reason, same precedent as
 // toSnake/LABOR_ANALYSIS_FIELDS/mapLaborAnalysis (labor-analysis-exceptions-ds-merge.test.js).
 //
