@@ -3,6 +3,7 @@ import { loadXLSX } from '../lib/xlsx-lazy.js';
 import { DEFAULT_TARGETS, STORE_NAMES } from '../constants.js';
 import { weekStartOf } from '../engine/schedule-summary.js';
 import { hmsToSec } from '../engine/people-reports.js';
+import { detectOnHandWorkbook, detectVarianceWorkbook } from './inventory-parse.js';
 
 // #248 — xlsx lazy-loaded (see lib/xlsx-lazy.js's header for the full rationale). The only
 // direct XLSX.* readers in this file — parseRaw, parseProjectionsFile, sniffSheetType,
@@ -265,8 +266,22 @@ function detectType(filename, wb){
   if(fn.includes('control')||fn.includes('cash'))return{type:'ctrl',label:'ControlsData (fuzzy)',dr,confidence:'medium'};
   if(fn.includes('labor'))return{type:'labor',label:'Labor (fuzzy)',dr,confidence:'medium'};
   if(fn.includes('weather')||fn.includes('mesonet'))return{type:'weather',label:'WeatherData (fuzzy)',dr,confidence:'medium'};
-  // Inventory Summary and Usage (paper/food/condiment)
-  if(fn.includes('inventory summary')&&fn.includes('usage'))return{type:'inventory',label:'Inventory Summary & Usage',confidence:'high',loc:(()=>{const m=filename.match(/^(\d{4,6})\s*[-\u2013]/);return m?m[1]:null;})()};
+  // Inventory Summary and Usage (paper/food/condiment). Matches BOTH a space-separated
+  // filename ("Inventory Summary and Usage") and the underscore-separated form the browser/OS
+  // actually produces when it auto-renames spaces on save ("Inventory_Summary_and_Usage") --
+  // the space-only check here used to miss every real export, exactly the same filename-drift
+  // bug the "Labor Analysis Summary Report" check above already guards against with its own
+  // dual space/underscore match. Found live 2026-11-28 testing the owner's own real export.
+  if((fn.includes('inventory summary')||fn.includes('inventory_summary'))&&fn.includes('usage'))return{type:'inventory',label:'Inventory Summary & Usage',confidence:'high',loc:(()=>{const m=filename.match(/^(\d{4,7})/);return m?m[1]:null;})()};
+  // On-Hand Inventory / Variance Stat manual exports (QSRSoft Operator Security Notice
+  // compliance pause, 2026-11-16 -- CLAUDE.md -- took the automated pulls for both offline with
+  // no prior manual-upload fallback). Same filename-drift risk as Inventory Summary above, so
+  // detection here is content-first via inventory-parse.js's own header-row sniff (never
+  // renamed by the OS the way a filename is) -- the filename checks are only a fast-path hint.
+  if(ext==='xlsx'&&(fn.includes('on hand inventory')||fn.includes('on_hand_inventory')||fn.includes('on-hand')))return{type:'onhand',label:'On-Hand Inventory (EOM count progress)',dr,confidence:'high'};
+  if(ext==='xlsx'&&(fn.includes('variance stat')||fn.includes('variance_stat')))return{type:'variance',label:'Variance Stat (EOM diagnosis)',dr,confidence:'high'};
+  if(ext==='xlsx'&&wb&&detectOnHandWorkbook(wb))return{type:'onhand',label:'On-Hand Inventory (auto-detected from content)',dr,confidence:'high'};
+  if(ext==='xlsx'&&wb&&detectVarianceWorkbook(wb))return{type:'variance',label:'Variance Stat (auto-detected from content)',dr,confidence:'high'};
   // Projections file: detected by filename before sniff
   if(fn.includes('projection')&&(filename.endsWith('.xlsm')||filename.endsWith('.xlsx')))
     return{type:'projections',label:'Restaurant Projections',dr,confidence:'high'};

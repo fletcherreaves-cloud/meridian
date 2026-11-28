@@ -394,3 +394,216 @@ export function parseInventoryData(wb, filename){
   }
   return rows;
 }
+
+// ── On-Hand Inventory / Variance Stat manual-upload parsers ────────────────────
+// QSRSoft Operator Security Notice compliance pause (2026-11-16, CLAUDE.md) took the automated
+// qsrsoft-onhand-pull.yml / qsrsoft-variance-pull.yml offline -- the EOM count-PROGRESS signal
+// (stream-freshness.js's 'onHand', "QSRSoft On-Hand (EOM count progress)") and the EOM
+// variance-DIAGNOSIS signal ('variance', "QSRSoft Variance Stat (EOM diagnosis)"). Neither had a
+// manual-upload fallback; these two parsers are it.
+//
+// QSRSoft's own "On Hand Inventory" and "Variance Stat" reports (v3.myqsrsoft.com/cimt/
+// inventory/on-hand-inventory, .../stat-variance) can be exported to xlsx by a logged-in person
+// -- the sanctioned, compliant path the 2026-11-16 notice itself names (a person using their own
+// login, not a credential-scraping bot). Measured against real exports (store 0005183,
+// 2026-11-28):
+//   On-Hand   row1 title "05183_On Hand Inventory_2026-11-28" (loc + report date)
+//             row2 "Class: All | In Active Recipe: All" (filter metadata, ignored)
+//             row4 WRIN | Description | Class | Recipe | Case | Pack | Loose | Total Units |
+//                  Unit Price | On Hand Amt | Last Counted | Last Submitted
+//   Variance  row1 title "05183_Variance Stat_2026-11-01_to_2026-11-28" (loc + date range)
+//             row2 "Period: Monthly | Class: All"
+//             row4 Class | WRIN | Description | Raw Waste | Completed Waste | Expected Usage |
+//                  Actual Usage | Variance | Yield | $ Difference | % Net
+// Browsers/OSes commonly rewrite a saved FILENAME's spaces to underscores ("On_Hand_Inventory"
+// instead of "On Hand Inventory") -- the exact filename drift that silently broke this file's
+// own Inventory Summary & Usage detection (fixed in the same pass, parsers/index.js). Detection
+// for both is therefore CONTENT-first (the header row, never renamed by the OS) via
+// detectOnHandWorkbook()/detectVarianceWorkbook() below, with the filename only a secondary
+// hint for loc/period -- see parsers/index.js's detectType().
+//
+// Both produce rows in the EXACT shape their cloud-loader counterpart already returns
+// (loadQsrOnHand/loadQsrVarianceStat, src/lib/supabase.js), so every existing consumer of that
+// shape (src/engine/eom-inventory.js's computeCountProgress/diagnoseIncompleteCount,
+// weekly-count-status-report.js, eom-dashboard.js) needs no change to accept a manually-uploaded
+// row alongside a cloud-pulled one -- see mergeManualGapFill() (eom-inventory.js) for the
+// "manual never overrides a (loc,wrin) the cloud already covers" merge itself.
+//
+// Honest gaps (never fabricated -- left null, matching this app's existing active==null
+// "field absent, not a measured false" precedent for pre-migration qsr_onhand rows):
+//   - On-Hand: `active` (active_in_recipe) -- not exposed by this report; "Recipe" (Yes/No) is
+//     a DIFFERENT flag (dispatch16's recipe_item / Topic-6 rescue), mapped to `recipeItem` only.
+//   - Variance: `yieldLo`/`yieldHi` (the yield STANDARD band, from a separate API the manual
+//     report doesn't expose) and `rawItemId` (an internal id this report doesn't carry).
+//   - Both: `updatedAt` is this parse's own timestamp (when the file was uploaded), not a pull
+//     time -- there is no live pull for a manually-uploaded row.
+
+// Content-sniff cell reader with NO dependency on this module's own lazily-readied `XLSX`
+// binding. parsers/index.js's detectType() calls detectOnHandWorkbook/detectVarianceWorkbook
+// (below) from a context that only guarantees ITS OWN XLSX is ready (ensureParsersXLSXReady) --
+// not this module's (ensureInventoryXLSXReady). Measured live (2026-11-28): 12 of 13 existing
+// test files that call ensureParsersXLSXReady never also call ensureInventoryXLSXReady, and one
+// of them crashed the moment detectType() reached these two new checks with this module's own
+// XLSX still null. Reading cells directly off the already-parsed `wb`'s own cell-reference
+// format sidesteps the cross-module readiness coupling entirely, rather than requiring every
+// future test (or production call site) to remember both ready-calls. parseOnHandData/
+// parseVarianceData below are unaffected and keep using XLSX.utils as normal -- production only
+// ever reaches those AFTER both ensureXXXReady() promises have resolved (App.js's handleFiles).
+function _colLetter(n) { // 0-indexed -> 'A','B',...,'Z','AA',...
+  let s = '', i = n + 1;
+  while (i > 0) { const r = (i - 1) % 26; s = String.fromCharCode(65 + r) + s; i = Math.floor((i - 1) / 26); }
+  return s;
+}
+function _cellRowsNoUtils(ws, maxRow = 12, maxCol = 14) {
+  const rows = [];
+  for (let r = 1; r <= maxRow; r++) {
+    const row = [];
+    for (let c = 0; c < maxCol; c++) {
+      const cell = ws[_colLetter(c) + r];
+      row.push(cell ? cell.v : '');
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+function _findHeaderRowByNeedles(raw, needles) {
+  for (let i = 0; i < Math.min(raw.length, 12); i++) {
+    const cells = (raw[i] || []).map(c => String(c || '').trim().toLowerCase());
+    if (needles.every(n => cells.includes(n))) return i;
+  }
+  return -1;
+}
+
+const _numOrNull = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+
+// "11/28/2026 12:32" -> local-midnight Date, matching supabase.js's _fromISO convention
+// (date-only -- countedDate() in eom-inventory.js only ever compares dates, never times, so the
+// time-of-day half of this export's timestamp is intentionally dropped).
+function _parseExportDate(v) {
+  const m = String(v || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (!m) return null;
+  const mm = String(m[1]).padStart(2, '0'), dd = String(m[2]).padStart(2, '0');
+  return new Date(`${m[3]}-${mm}-${dd}T00:00:00`);
+}
+
+// Title row looks like "05183_On Hand Inventory_2026-11-28" or
+// "05183_Variance Stat_2026-11-01_to_2026-11-28" (loc + a date or date range) -- pulls both out
+// of whichever of the title row or the filename actually has them, since either can be missing
+// (a re-saved file may lose its title row's exact text if re-typed by hand). Period is always
+// the FIRST YYYY-MM found -- for a variance file's date range, that's the range's start month,
+// matching qsrsoft-variance-pull.mjs's own per-month period key convention.
+function _parseLocAndPeriod(titleText, filename) {
+  const hay = `${titleText || ''} ${filename || ''}`;
+  const locM = hay.match(/(\d{4,7})/);
+  const dateM = hay.match(/(\d{4})-(\d{2})-(\d{2})/);
+  return {
+    loc: locM ? String(parseInt(locM[1], 10)) : null,
+    period: dateM ? `${dateM[1]}-${dateM[2]}` : null,
+  };
+}
+
+const ONHAND_HEADER_NEEDLES = ['wrin', 'last counted'];
+
+export function detectOnHandWorkbook(wb) {
+  if (!wb || !wb.SheetNames || !wb.SheetNames.length) return false;
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) return false;
+  return _findHeaderRowByNeedles(_cellRowsNoUtils(ws), ONHAND_HEADER_NEEDLES) >= 0;
+}
+
+export function parseOnHandData(wb, filename) {
+  const sh = wb.SheetNames[0];
+  if (!sh) return [];
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[sh], { header: 1, defval: '' });
+  const hi = _findHeaderRowByNeedles(raw, ONHAND_HEADER_NEEDLES);
+  if (hi < 0) return [];
+  const { loc, period } = _parseLocAndPeriod(raw[0] && raw[0][0], filename);
+  if (!loc || !period) return [];
+
+  const hdrs = (raw[hi] || []).map(h => String(h || '').trim());
+  const ci = name => { const i = hdrs.findIndex(h => h.toLowerCase() === name); return i >= 0 ? i : -1; };
+  const C = {
+    wrin: ci('wrin'), desc: ci('description'), cls: ci('class'), recipe: ci('recipe'),
+    cases: ci('case'), packs: ci('pack'), loose: ci('loose'), totalUnits: ci('total units'),
+    unitPrice: ci('unit price'), onHandAmt: ci('on hand amt'),
+    lastCounted: ci('last counted'), lastSubmitted: ci('last submitted'),
+  };
+  if (C.wrin < 0) return [];
+
+  const updatedAt = new Date().toISOString();
+  const rows = [];
+  for (let i = hi + 1; i < raw.length; i++) {
+    const r = raw[i];
+    const wrin = String(r[C.wrin] || '').trim();
+    if (!wrin || !/\d/.test(wrin)) continue;
+    const recipeRaw = C.recipe >= 0 ? String(r[C.recipe] || '').trim() : '';
+    rows.push({
+      loc, period, wrin,
+      descr: C.desc >= 0 ? (r[C.desc] ?? null) : null,
+      cls: C.cls >= 0 ? (r[C.cls] ?? null) : null,
+      cases: _numOrNull(r[C.cases]), packs: _numOrNull(r[C.packs]), loose: _numOrNull(r[C.loose]),
+      totalUnits: _numOrNull(r[C.totalUnits]), unitPrice: _numOrNull(r[C.unitPrice]), onHandAmt: _numOrNull(r[C.onHandAmt]),
+      active: null, // not exposed by this manual export -- honest gap, never fabricated
+      recipeItem: recipeRaw ? recipeRaw.toLowerCase() === 'yes' : null,
+      lastCounted: C.lastCounted >= 0 ? _parseExportDate(r[C.lastCounted]) : null,
+      lastSubmitted: C.lastSubmitted >= 0 ? _parseExportDate(r[C.lastSubmitted]) : null,
+      updatedAt,
+    });
+  }
+  return rows;
+}
+
+const VARIANCE_HEADER_NEEDLES = ['wrin', 'variance', '% net'];
+
+export function detectVarianceWorkbook(wb) {
+  if (!wb || !wb.SheetNames || !wb.SheetNames.length) return false;
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) return false;
+  return _findHeaderRowByNeedles(_cellRowsNoUtils(ws), VARIANCE_HEADER_NEEDLES) >= 0;
+}
+
+export function parseVarianceData(wb, filename) {
+  const sh = wb.SheetNames[0];
+  if (!sh) return [];
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[sh], { header: 1, defval: '' });
+  const hi = _findHeaderRowByNeedles(raw, VARIANCE_HEADER_NEEDLES);
+  if (hi < 0) return [];
+  const { loc, period } = _parseLocAndPeriod(raw[0] && raw[0][0], filename);
+  if (!loc || !period) return [];
+
+  const hdrs = (raw[hi] || []).map(h => String(h || '').trim());
+  const ci = name => { const i = hdrs.findIndex(h => h.toLowerCase() === name); return i >= 0 ? i : -1; };
+  const C = {
+    cls: ci('class'), wrin: ci('wrin'), desc: ci('description'),
+    rawWaste: ci('raw waste'), compWaste: ci('completed waste'),
+    expUsage: ci('expected usage'), actUsage: ci('actual usage'),
+    variance: ci('variance'), yield: ci('yield'),
+    dolDiff: ci('$ difference'), pctNet: ci('% net'),
+  };
+  if (C.wrin < 0) return [];
+
+  const updatedAt = new Date().toISOString();
+  const rows = [];
+  for (let i = hi + 1; i < raw.length; i++) {
+    const r = raw[i];
+    const wrin = String(r[C.wrin] || '').trim();
+    if (!wrin || !/\d/.test(wrin)) continue;
+    rows.push({
+      loc, period, wrin,
+      cls: C.cls >= 0 ? (r[C.cls] ?? null) : null,
+      descr: C.desc >= 0 ? (r[C.desc] ?? null) : null,
+      rawWaste: _numOrNull(r[C.rawWaste]), compWaste: _numOrNull(r[C.compWaste]),
+      expUsage: _numOrNull(r[C.expUsage]), actUsage: _numOrNull(r[C.actUsage]),
+      variance: _numOrNull(r[C.variance]), yield: _numOrNull(r[C.yield]),
+      dolDiff: _numOrNull(r[C.dolDiff]),
+      // "-0.21%" -> -0.21, matching mapVarianceRows()'s own Number(r.percentage) convention
+      // (eom-parsers.js) -- the UI's own displayed percent NUMBER, not a /100 fraction.
+      pctOfSales: C.pctNet >= 0 ? _numOrNull(String(r[C.pctNet] ?? '').replace('%', '')) : null,
+      yieldLo: null, yieldHi: null,   // yield STANDARD band -- separate API this report doesn't expose
+      rawItemId: null,                // internal id this report doesn't carry
+      updatedAt,
+    });
+  }
+  return rows;
+}

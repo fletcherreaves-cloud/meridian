@@ -6,7 +6,7 @@ import { bLocIdx, compute6wk, locRows } from '../engine/forecast.js';
 import { matchedVsLY } from './vs-ly.js';
 import { lastClosedBusinessDay } from './swing-feed.js';
 import { analyzeRegisterAudit } from '../utils/register-audit.js';
-import { parseInventoryData } from '../parsers/inventory-parse.js';
+import { parseInventoryData, parseOnHandData, parseVarianceData } from '../parsers/inventory-parse.js';
 import { STORE_STAFF, CONTACTS } from '../features/morning-brief.js';
 import { fPct, f$ } from '../utils/fmt.js';
 import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor } from '../parsers/index.js';
@@ -154,6 +154,12 @@ function buildDS(workbooks){
       Object.assign(ds.pmixData, pmx.byFamily ? {[filename||'pmix']: pmx} : {});
     }
       else if(type==='inventory'){const ir=parseInventoryData(wb,filename||'');if(ir.length)ds.inventoryRows.push(...ir);}
+      // On-Hand / Variance Stat manual uploads (QSRSoft compliance-pause fallback) — session-only,
+      // same as ds.inventoryRows just above: never OPFS-persisted, re-upload each session. Merged
+      // as gap-fill (never overriding a cloud-pulled (loc,wrin)) by mergeManualGapFill()
+      // (src/engine/eom-inventory.js) at each real consumer's own data-loading call site.
+      else if(type==='onhand'){if(!ds.onHandRows)ds.onHandRows=[];const or=parseOnHandData(wb,filename||'');if(or.length)ds.onHandRows.push(...or);}
+      else if(type==='variance'){if(!ds.varianceRows)ds.varianceRows=[];const vr=parseVarianceData(wb,filename||'');if(vr.length)ds.varianceRows.push(...vr);}
       else if(type==='records') Object.assign(ds.records,parseRecords(wb));
       else{
         // Auto-detect sheets in combined workbook
@@ -772,6 +778,8 @@ function mergeDS(existing, wb, type, filename) {
       }
     }
     else if(type==='inventory'){const ir=parseInventoryData(wb,filename||'');if(ir.length)ds.inventoryRows.push(...ir);}
+    else if(type==='onhand'){if(!ds.onHandRows)ds.onHandRows=[];const or=parseOnHandData(wb,filename||'');if(or.length)ds.onHandRows.push(...or);}
+    else if(type==='variance'){if(!ds.varianceRows)ds.varianceRows=[];const vr=parseVarianceData(wb,filename||'');if(vr.length)ds.varianceRows.push(...vr);}
     else if(type==='dar'){
       const dm=(filename||'').match(/(\d{8})/);
       const dh=dm?new Date(dm[1].slice(0,4)+'-'+dm[1].slice(4,6)+'-'+dm[1].slice(6,8)+'T12:00:00'):new Date();

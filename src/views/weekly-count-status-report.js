@@ -26,7 +26,7 @@ import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, supervisorGroups } from '..
 import { loadQsrOnHand, loadWeeklyCountDayOverrides } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, detectWeeklyCountDay,
          mergeWeeklyCountDay, countDayDrift } from '../engine/count-cycle.js';
-import { periodKey } from '../engine/eom-inventory.js';
+import { periodKey, mergeManualGapFill } from '../engine/eom-inventory.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { printHtml } from '../utils/print-html.js';
 import { weekStartOf, addD, dKey, fmtRng, businessDate } from '../utils/date.js';
@@ -214,12 +214,20 @@ export function WeeklyCountStatusPanel({ stores, ds, settings, onClose, initialS
     ]).then((results) => {
       if (!live) return;
       const ov = results[results.length - 1];
-      setPeriodRows(results.slice(0, -1).map(r => r || []));
+      // Manual On-Hand upload gap-fill (QSRSoft compliance-pause fallback, see
+      // mergeManualGapFill's own header comment) — never overrides a (loc,wrin) the cloud
+      // already covers for that period; `ds.onHandRows` is session-only (re-upload each
+      // session), so this is a no-op whenever nothing has been manually uploaded.
+      const manualByPeriod = ds?.onHandRows || [];
+      setPeriodRows(results.slice(0, -1).map((r, i) => {
+        const p = periods[i];
+        return mergeManualGapFill(r || [], manualByPeriod.filter(m => m.period === p));
+      }));
       setOverridesByLoc(ov || {});
       setLoading(false);
     });
     return () => { live = false; };
-  }, [period]);
+  }, [period, ds?.onHandRows]);
 
   const onHand = periodRows.length ? periodRows[periodRows.length - 1] : [];
   const prevOnHand = periodRows.length > 1 ? periodRows[periodRows.length - 2] : [];
