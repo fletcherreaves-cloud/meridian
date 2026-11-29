@@ -1,15 +1,21 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
-// Owner req (2026-11-02): a "🔄 Refresh EOM Data" button that re-pulls FOB (Product Net Sales)
-// and Operations Report (Cash +/-) on demand — same trigger-dar-sync mechanism the Data Manager
-// panel's own "↻ Sync" buttons use (triggerSync), just fired as one combined action since EOM
-// numbers depend on both streams together.
+// Owner req (2026-11-02): a "🔄 Refresh EOM Data" button that re-pulled FOB (Product Net Sales)
+// and Operations Report (Cash +/-) on demand via triggerSync('fob'/'ops', {}).
+//
+// DISABLED 2026-11-29 (found during an unrelated EOM-routines pass): triggerSync('fob'/'ops', {})
+// dispatches qsrsoft-pull.yml / qsrsoft-ops-pull.yml, both QSRSoft credential-login scrapers,
+// schedule-paused since 2026-11-16 for compliance (CLAUDE.md's QSRSoft Operator Security Notice)
+// but still live-dispatchable via workflow_dispatch — this button, unchanged, would have run the
+// real prohibited scrape on a click. Rewritten to assert the NEW disabled behavior: this test
+// would fail if the button were reverted back to calling triggerSync, which is the whole point
+// (per "would this verification still pass if reverted").
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
-const triggerSync = vi.fn(async (wf) => ({ status: 'dispatched', workflow: wf, message: `${wf} sync started` }));
+const triggerSync = vi.fn();
 vi.mock('../lib/supabase.js', () => ({ triggerSync }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,45 +29,30 @@ function mount(props) {
   return { container, root };
 }
 
-describe('EOMDataRefreshButton', () => {
+describe('EOMDataRefreshButton — disabled, never dispatches the paused fob/ops pulls', () => {
   let container, root;
   afterEach(() => { act(() => { root?.unmount(); }); container?.remove(); triggerSync.mockClear(); });
 
-  it('clicking it calls triggerSync for BOTH fob and ops, not just one', async () => {
+  it('clicking it never calls triggerSync (not for fob, not for ops, not for anything)', async () => {
     ({ container, root } = mount({}));
     const btn = container.querySelector('button');
     await act(async () => { btn.click(); await Promise.resolve(); await Promise.resolve(); });
-    expect(triggerSync).toHaveBeenCalledTimes(2);
-    const calledWith = triggerSync.mock.calls.map(c => c[0]);
-    expect(calledWith).toContain('fob');
-    expect(calledWith).toContain('ops');
+    expect(triggerSync).not.toHaveBeenCalled();
   });
 
-  it('shows a busy state while dispatching, then a success message', async () => {
-    let resolveFob, resolveOps;
-    triggerSync.mockImplementation((wf) => new Promise(res => {
-      if (wf === 'fob') resolveFob = res; else resolveOps = res;
-    }));
+  it('shows a clear compliance-paused message pointing to the manual-upload fallback', async () => {
     ({ container, root } = mount({}));
     const btn = container.querySelector('button');
-    act(() => { btn.click(); });
-    expect(btn.disabled).toBe(true);
-    expect(container.textContent).toContain('refreshing');
-    await act(async () => {
-      resolveFob({ status: 'dispatched', message: 'fob sync started' });
-      resolveOps({ status: 'dispatched', message: 'ops sync started' });
-      await Promise.resolve(); await Promise.resolve();
-    });
-    expect(container.textContent).toContain('refresh in ~10 min');
-    expect(container.querySelector('button').disabled).toBe(false);
+    await act(async () => { btn.click(); });
+    expect(container.textContent).toContain('Paused for QSRSoft compliance');
+    expect(container.textContent).toContain('Data Manager');
   });
 
-  it('shows an error message when either call fails, without silently reporting success', async () => {
-    triggerSync.mockImplementation(async (wf) => wf === 'ops' ? { error: 'GitHub API error 502' } : { status: 'dispatched' });
+  it('the button is never disabled/busy — there is no real async dispatch happening', async () => {
     ({ container, root } = mount({}));
     const btn = container.querySelector('button');
-    await act(async () => { btn.click(); await Promise.resolve(); await Promise.resolve(); });
-    expect(container.textContent).toContain('GitHub API error 502');
-    expect(container.textContent).not.toContain('refresh in ~10 min');
+    expect(btn.disabled).toBeFalsy();
+    await act(async () => { btn.click(); });
+    expect(container.querySelector('button').disabled).toBeFalsy();
   });
 });

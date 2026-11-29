@@ -12,6 +12,17 @@ on:
     # hourly Gmail poller. Times are Central-anchored; UTC cron ignores DST.
     - cron: '0 18 * * *'   # ~1:00 PM CDT — after daily reports land + ingest
     - cron: '0 21 * * *'   # ~4:00 PM CDT — catch late sends + weekly/monthly
+    # 2026-11-29 (owner request): "process more frequently on 3 days of EOM like before" —
+    # the old automated On-Hand/Variance pull (qsrsoft-onhand-pull.yml, now paused for QSRSoft
+    # compliance) used to accelerate to every 30 min, 8a-10p CT, during the last 3 days of the
+    # month (scripts/lib/count-window.mjs's inCountWindow()). This script has zero QSRSoft
+    # access (Storage -> Supabase only), so it's unconstrained by that pause — this just fires
+    # the SAME job more often. The script's own shouldRunNow() gate (keyed off github.event.
+    # schedule below) is the only thing that turns a tick during this cron into a no-op outside
+    # the EOM window; the two baseline crons above are untouched and always run, exactly as
+    # before. Unrestricted hours (every 30 min, all day) -- same "fire broadly, let the script's
+    # own gate decide" pattern onhand-pull.mjs used, so no DST-sensitive hour math belongs here.
+    - cron: '*/30 * * * *'
   workflow_dispatch:
     inputs:
       days:
@@ -44,3 +55,7 @@ jobs:
         env:
           VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # The literal cron string that fired THIS run (unset for workflow_dispatch) — lets
+          # the script tell the new dense */30 tick apart from the two trusted baseline ticks
+          # without any DST-sensitive hour matching. See shouldRunNow() in the script.
+          SCHEDULE_CRON: ${{ github.event.schedule }}
