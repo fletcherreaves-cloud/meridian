@@ -37,10 +37,23 @@ const WORKFLOWS: Record<string, { file: string; inputs: Record<string, string>; 
   // (45/14) -- same rolling-window re-pull a normal scheduled run does, just on demand.
   ops:      { file: 'qsrsoft-ops-pull.yml', label: 'Operations Report (Cash/Labor/Service)', inputs: { days_back: '', days_recent: '', start_date: '', end_date: '', debug: '0' } },
   lifelenz: { file: 'lifelenz-pull.yml',     label: 'LifeLenz Schedule', inputs: { days_back: '7', safety_days: '3', days_fwd: '14', debug: '0' } },
-  // EOM on-demand pulls (Notes 35). force:'1' so a manual button runs regardless of the
-  // count-window / 8a–6p-CT gate the scheduled on-hand pull uses.
-  onhand:   { file: 'qsrsoft-onhand-pull.yml',   label: 'On-Hand (EOM count)',  inputs: { force: '1', period: '', debug: '0' } },
-  variance: { file: 'qsrsoft-variance-pull.yml', label: 'Variance / Raw Items', inputs: { period: '', stores: '', debug: '0' } },
+  // EOM on-demand pulls (Notes 35). Originally dispatched qsrsoft-onhand-pull.yml/qsrsoft-
+  // variance-pull.yml directly with force:'1' to bypass the count-window gate. REPOINTED
+  // 2026-11-29 (same fix shape as the lifelenz_dar entry above, for the same reason): both of
+  // those workflows are QSRSoft credential-login scrapers, schedule-paused since 2026-11-16 for
+  // compliance (CLAUDE.md's QSRSoft Operator Security Notice) but with workflow_dispatch
+  // deliberately left enabled for manual/emergency runs — meaning this button, unchanged, was
+  // still live-dispatchable and would have run the real prohibited scrape on a click. The
+  // owner's own compliant replacement (the local-watcher + ingest-report + qsrsoft-email-parse
+  // pipeline, 2026-11-28/29) makes a QSRSoft-free refresh possible for the SAME data: this now
+  // dispatches that script directly, which just re-parses whatever's already sitting in the
+  // qsr-reports Storage bucket (On-Hand/Variance Stat exports already exported by a human and
+  // either drag-dropped or auto-watched in) — zero QSRSoft access either way. `days:'3'` matches
+  // the EOM count window these buttons exist for; the script has no need for a `force` input
+  // (nothing in it gates on time-of-day). eom-dashboard.js's doPull/triggerSync call sites are
+  // unchanged -- this is a server-side-only redirect, same key names, same button labels.
+  onhand:   { file: 'qsrsoft-email-parse.yml', label: 'On-Hand (EOM count)',  inputs: { days: '3', debug: '0' } },
+  variance: { file: 'qsrsoft-email-parse.yml', label: 'Variance / Raw Items', inputs: { days: '3', debug: '0' } },
   // Dispatch #95 (Track B) -- lets Data Manager's Security Events row dispatch an on-demand
   // pull, same as every other auto-synced stream. Empty start_date/end_date -> the workflow's
   // own rolling-window default (DAYS_BACK/DAYS_RECENT), matching a manual click on any other row.

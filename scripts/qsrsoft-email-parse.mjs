@@ -21,6 +21,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
+import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT  = join(__dir, '..');
@@ -245,7 +246,26 @@ async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['
   return total;
 }
 
+// The dense */30 cron added 2026-11-29 (.github/workflows/qsrsoft-email-parse.yml) fires this
+// job every 30 min, ALL day, every day -- deliberately unrestricted, same "fire broadly, let
+// the script's own gate decide" pattern qsrsoft-onhand-pull.mjs used for its own (now-paused)
+// EOM acceleration. github.event.schedule carries the literal cron string that triggered this
+// particular run (unset for workflow_dispatch and for a local/CLI run), so this can tell that
+// NEW dense tick apart from the two pre-existing, already-trusted baseline ticks (1pm/4pm CDT)
+// without any DST-sensitive hour-matching of its own -- those two keep running exactly as
+// before, unconditionally. Only a dense-cron tick outside the EOM count window (last 3 calendar
+// days of the month, scripts/lib/count-window.mjs) and CT business hours is skipped.
+export const DENSE_CRON = '*/30 * * * *';
+export function shouldRunNow(env = process.env, now = new Date()) {
+  if (env.SCHEDULE_CRON !== DENSE_CRON) return true;
+  return inCountWindow(now) && inCtBusinessHours(now, 8, 22); // same 8a-10p CT bound onhand-pull.mjs used
+}
+
 async function main() {
+  if (!shouldRunNow()) {
+    console.log('Dense-cron tick outside the EOM count window — skipping (not an error).');
+    return;
+  }
   // Process a rolling recent window (idempotent upserts) rather than keying off
   // pending_reports.processed — the client parse sets that flag on login, and we
   // must not depend on a user having logged in.
