@@ -161,12 +161,16 @@ describe('DataManagerPanel — auto-refresh after manual ↻ Sync (2026-11-09)',
   });
 
   it('gives up with a clear message after ~15 minutes if the data never lands', async () => {
+    // 2026-11-29: was eBOS Purchases, which this file's own disabled-sync-buttons sibling test
+    // now covers as permanently disabled (ebosRows is paused) — switched to LifeLenz Schedule,
+    // the only one of this panel's 5 sync streams still live, so this scenario (polling
+    // mechanism itself, not which stream it's wired to) stays exercised through the real UI.
     const T0 = '2026-11-09T10:00:00Z';
-    fakeSupabase = makeFakeSupabase({ qsr_ebos_daily: Array(30).fill(T0) });
+    fakeSupabase = makeFakeSupabase({ lifelenz_schedule: Array(30).fill(T0) });
     const onStreamSynced = vi.fn(async () => ({ ok: true, count: 0 }));
     await mount({ onStreamSynced });
 
-    const btn = syncButtonFor('eBOS Purchases');
+    const btn = syncButtonFor('LifeLenz Schedule');
     await act(async () => { btn.click(); await flush(); });
 
     // 20 attempts * 45s = 15 min — step through each tick (rather than one huge jump) so every
@@ -178,37 +182,42 @@ describe('DataManagerPanel — auto-refresh after manual ↻ Sync (2026-11-09)',
     expect(container.textContent).toMatch(/still not back yet after ~15 min/);
   });
 
-  it('tracks polling state per-stream — syncing two different streams does not cross-cancel', async () => {
+  // 2026-11-29: this used to prove two LIVE streams (lifelenz + dar) poll independently without
+  // cross-cancelling. dar is now a disabled button (qsrActSummaryRows is paused — see
+  // dispatch-eom-data-manager-sync-disabled-2026-11-29.test.js) — lifelenz is the only stream
+  // left in this panel whose button still dispatches anything, so "two live streams" can no
+  // longer be exercised through the real UI at all. Repurposed to prove the adjacent property
+  // that still matters: clicking a disabled stream's button never starts a poll or touches
+  // pollState, so it can't somehow block or interfere with a real stream's own poll running
+  // right next to it.
+  it('clicking a disabled (paused) stream\'s button never starts a poll, and does not interfere with a live stream\'s own poll', async () => {
     const T0 = '2026-11-09T10:00:00Z';
     const T1 = '2026-11-09T10:12:00Z';
-    fakeSupabase = makeFakeSupabase({
-      lifelenz_schedule: [T0, T0, T1],
-      qsr_daily_activity: [T0, T0, T0, T1],
-    });
+    fakeSupabase = makeFakeSupabase({ lifelenz_schedule: [T0, T0, T1] });
     const onStreamSynced = vi.fn(async (wf) => ({ ok: true, count: wf === 'lifelenz' ? 10 : 20 }));
     await mount({ onStreamSynced });
 
-    await act(async () => { syncButtonFor('LifeLenz Schedule').click(); await flush(6); });
-    await act(async () => { syncButtonFor('QSRSoft Daily Activity').click(); await flush(6); });
+    await act(async () => { syncButtonFor('QSRSoft Daily Activity').click(); await flush(); });
+    expect(triggerSyncMock).not.toHaveBeenCalled();
+    expect(container.textContent).toMatch(/Paused for QSRSoft compliance/);
 
-    // One shared tick resolves lifelenz (its 3rd call = T1) while DAR needs one more tick.
+    await act(async () => { syncButtonFor('LifeLenz Schedule').click(); await flush(6); });
     await act(async () => { await vi.advanceTimersByTimeAsync(45000); await flush(); });
     expect(onStreamSynced).toHaveBeenCalledWith('lifelenz', 'LifeLenz Schedule');
-    expect(onStreamSynced).not.toHaveBeenCalledWith('dar', 'QSRSoft Daily Activity');
-
-    await act(async () => { await vi.advanceTimersByTimeAsync(45000); await flush(); });
-    expect(onStreamSynced).toHaveBeenCalledWith('dar', 'QSRSoft Daily Activity');
-    expect(onStreamSynced).toHaveBeenCalledTimes(2);
+    expect(onStreamSynced).not.toHaveBeenCalledWith('dar', expect.anything());
+    expect(onStreamSynced).toHaveBeenCalledTimes(1);
   });
 
   it('clears its polling interval on unmount (does not keep calling onStreamSynced after the panel closes)', async () => {
+    // 2026-11-29: was qsr_fob / "QSRSoft FOB Daily", now a disabled button (qsrFobRows is
+    // paused) — switched to LifeLenz Schedule for the same reason as the give-up test above.
     const T0 = '2026-11-09T10:00:00Z';
     const T1 = '2026-11-09T10:12:00Z';
-    fakeSupabase = makeFakeSupabase({ qsr_fob: [T0, T0, T1] });
+    fakeSupabase = makeFakeSupabase({ lifelenz_schedule: [T0, T0, T1] });
     const onStreamSynced = vi.fn(async () => ({ ok: true, count: 5 }));
     await mount({ onStreamSynced });
 
-    await act(async () => { syncButtonFor('QSRSoft FOB Daily').click(); await flush(); });
+    await act(async () => { syncButtonFor('LifeLenz Schedule').click(); await flush(); });
     act(() => { root.unmount(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5 * 45000); await flush(); });
     expect(onStreamSynced).not.toHaveBeenCalled();
@@ -216,24 +225,7 @@ describe('DataManagerPanel — auto-refresh after manual ↻ Sync (2026-11-09)',
     root = createRoot(document.createElement('div'));
   });
 
-  it('secevents has no ds field to merge — onStreamSynced is still called so the toast fires, and the coverage re-fetch refreshes its own tile', async () => {
-    fakeSupabase = makeFakeSupabase({});
-    // Call #1 = the panel's own mount-time coverage effect, #2 = doSync's pre-dispatch baseline
-    // (still null), #3 = the first poll tick, now landed.
-    secEventsSeq = [
-      { count: 0, coveredDays: 0, windowDays: 14, latestSync: null },
-      { count: 0, coveredDays: 0, windowDays: 14, latestSync: null },
-      { count: 50, coveredDays: 10, windowDays: 14, latestSync: '2026-11-09T10:12:00Z' },
-    ];
-    secEventsIdx = 0;
-    const onStreamSynced = vi.fn(async () => ({ ok: true, count: 0 }));
-    await mount({ onStreamSynced });
-
-    await act(async () => { syncButtonFor('QSRSoft Security Events').click(); await flush(); });
-    expect(onStreamSynced).not.toHaveBeenCalled();
-    await act(async () => { await vi.advanceTimersByTimeAsync(45000); await flush(); });
-    expect(onStreamSynced).toHaveBeenCalledWith('secevents', 'Security Events');
-    // The panel's own secEventsCov state (its coverage tile) picked up the landed numbers too.
-    expect(container.textContent).toMatch(/10\/14d/);
-  });
+  // The secevents merge scenario this file used to test here is no longer reachable through the
+  // UI at all (qsrSecurityEventsFreshnessRows is paused, same disable fix) — its button-disabled
+  // behavior is covered in dispatch-eom-data-manager-sync-disabled-2026-11-29.test.js instead.
 });
