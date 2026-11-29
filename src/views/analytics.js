@@ -1261,7 +1261,36 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     setSyncNote({ wf, err:false, msg: `✓ ${want} — ${srv || 'sync started; data refreshes in ~10 min.'} Watching for it to land…` });
     startPolling(wf, baseline, want, baselineUnknown);
   };
-  const syncBtn = (wf) => {
+  // 2026-11-29 — dar/ebos/fob/secevents dispatch qsrsoft-dar-pull.yml / qsrsoft-ebos-pull.yml /
+  // qsrsoft-pull.yml / qsrsoft-security-events-pull.yml, all QSRSoft credential-login scrapers
+  // schedule-paused since 2026-11-16 for compliance (CLAUDE.md's QSRSoft Operator Security
+  // Notice) but still workflow_dispatch-live (confirmed via the GitHub API) — this row's own
+  // help text already says "schedule paused (compliance) — manual sync only" via
+  // PAUSED_DSFIELDS, but the button itself never honored that. Disabled rather than redirected:
+  // `fob` already has a compliant manual-upload fallback (same message EOMDataRefreshButton.js
+  // uses for the same stream); `dar` has an automatic one (loadDailyActivity's own LifeLenz
+  // fallback, already live) but NOT via this exact button -- ds.darRows (what this button's own
+  // success path reloads, loadDarRows()/dar_rows) is a THIRD table, distinct from both
+  // qsr_daily_activity (what this button's freshness-poll watches) and lifelenz_dar (the real
+  // compliant source) -- redirecting the dispatch alone would trade today's "dispatches a
+  // prohibited scrape" bug for a new "polls a table that can never move, watches forever" one.
+  // `ebos`/`secevents` have no compliant alternative at all yet. See
+  // memory/finding-eom-routines-tidy-2026-11-29.md for the full trace.
+  const DISABLED_SYNC_MSG = {
+    dar: 'Paused for QSRSoft compliance — live views already fall back to LifeLenz DAR automatically; no manual sync available for this row right now.',
+    ebos: 'Paused for QSRSoft compliance — no replacement source yet; data stays at its last pull.',
+    fob: 'Paused for QSRSoft compliance — upload the FOB Excel export manually instead.',
+    secevents: 'Paused for QSRSoft compliance — no replacement source yet; data stays at its last pull.',
+  };
+  const syncBtn = (wf, disabledMsg) => {
+    if (disabledMsg) {
+      return h('button', {
+        onClick: () => setSyncNote({ wf, err: false, msg: disabledMsg }), title: disabledMsg,
+        style: { marginLeft:6, fontSize:'7px', fontWeight:700, padding:'1px 6px', borderRadius:3,
+          cursor:'pointer', verticalAlign:'middle', whiteSpace:'nowrap',
+          background:'var(--surf3)', color:'var(--text3)', border:'.5px solid var(--bdr2)' },
+      }, '↻ Sync');
+    }
     const watching = !!pollState[wf]?.active && syncBusy!==wf;
     return h('button',{
       onClick:()=>doSync(wf), disabled:syncBusy===wf, title:watching?'Watching for fresh data…':'Pull fresh data now',
@@ -1776,7 +1805,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 ? 'QSRSoft FOB · schedule paused (compliance) — manual sync only'
                 : 'QSRSoft FOB · auto-pull daily — daily food-cost actuals'),
             syncLabel(syncTimes.fob)),
-          PAUSED_DSFIELDS.has('qsrFobRows')?pausedBadge:autoTag,syncBtn('fob')),
+          PAUSED_DSFIELDS.has('qsrFobRows')?pausedBadge:autoTag,syncBtn('fob', PAUSED_DSFIELDS.has('qsrFobRows')?DISABLED_SYNC_MSG.fob:null)),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:hasData?'#10b981':'var(--text3)',fontWeight:hasData?700:400}},
           hasData?c.count.toLocaleString()+' rows':'—'),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'8px'}},hasData?c.from:'—'),
@@ -1794,7 +1823,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 ? 'QSRSoft eBOS · schedule paused (compliance) — manual sync only'
                 : 'QSRSoft eBOS · auto-pull daily 10:00 UTC — purchases by store'),
             syncLabel(syncTimes.ebos)),
-          PAUSED_DSFIELDS.has('ebosRows')?pausedBadge:autoTag,syncBtn('ebos')),
+          PAUSED_DSFIELDS.has('ebosRows')?pausedBadge:autoTag,syncBtn('ebos', PAUSED_DSFIELDS.has('ebosRows')?DISABLED_SYNC_MSG.ebos:null)),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:hasData?'#10b981':'var(--text3)',fontWeight:hasData?700:400}},
           hasData?c.count.toLocaleString()+' store-days':'—'),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'8px'}},hasData?c.from:'—'),
@@ -1812,7 +1841,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 ? 'QSRSoft DAR · schedule paused (compliance) — manual sync only'
                 : 'QSRSoft DAR · auto-pull daily + intraday — hourly sales / DT speed / labor'),
             syncLabel(syncTimes.dar)),
-          PAUSED_DSFIELDS.has('qsrActSummaryRows')?pausedBadge:autoTag,syncBtn('dar')),
+          PAUSED_DSFIELDS.has('qsrActSummaryRows')?pausedBadge:autoTag,syncBtn('dar', PAUSED_DSFIELDS.has('qsrActSummaryRows')?DISABLED_SYNC_MSG.dar:null)),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:hasData?'#10b981':'var(--text3)',fontWeight:hasData?700:400}},
           hasData?c.count.toLocaleString()+' hour-slots':'—'),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'8px'}},hasData?c.from:'—'),
@@ -1837,7 +1866,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 ? 'event_details · schedule paused (compliance) — manual sync only'
                 : `event_details · self-hosted runner, unreliable upstream (dispatch #95) -- ${c.coveredDays}/${c.windowDays}d covered in the rolling window, not just latest-run pass/fail`),
             syncLabel(c.latestSync)),
-          PAUSED_DSFIELDS.has('qsrSecurityEventsFreshnessRows')?pausedBadge:autoTag,syncBtn('secevents')),
+          PAUSED_DSFIELDS.has('qsrSecurityEventsFreshnessRows')?pausedBadge:autoTag,syncBtn('secevents', PAUSED_DSFIELDS.has('qsrSecurityEventsFreshnessRows')?DISABLED_SYNC_MSG.secevents:null)),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:covColor,fontWeight:700}},
           `${c.coveredDays}/${c.windowDays}d`),
         h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'8px'}},hasData?c.from:'—'),

@@ -78,61 +78,79 @@ exists for FOB/Ops — do not just uncomment without one.
 **No deploy needed for this one** — it's pure client code, ships on the next build/deploy of
 the app itself (Vercel), not a Supabase Edge Function.
 
-## 4. Data Manager's "↻ Sync" buttons (dar/ebos/secevents) — 🔴 FOUND, DELIBERATELY NOT FIXED
+## 4. Data Manager's "↻ Sync" buttons (dar/ebos/fob/secevents) — ✅ FIXED same morning (2026-11-29)
 
-Checking the generic Sync-button mechanism those two fixes reuse (`src/lib/supabase.js`'s
+Checking the generic Sync-button mechanism items 2/3 reuse (`src/lib/supabase.js`'s
 `triggerSync`) surfaced the **same bug, at larger scale**, in the main Data Manager panel
 (`analytics.js`'s `doSync(wf)`/`syncBtn(wf)`, used by its own on-demand pull rows): the
-`dar`/`ebos`/`secevents` keys still dispatch `qsrsoft-dar-pull.yml`/`qsrsoft-ebos-pull.yml`/
-`qsrsoft-security-events-pull.yml` — all three confirmed paused-but-`workflow_dispatch`-live,
-same as items 2/3 above. **This one is worse than items 2/3 in one specific way**: the row's
-own help text ALREADY claims *"schedule paused (compliance) — **manual sync only**"* when
-`PAUSED_DSFIELDS` is true for that stream — the UI is telling the operator this is a safe
-manual action while the button still fires the real automated scrape. The `paused` flag it
-reads already exists (`stream-freshness.js`'s `STREAMS[].paused`, the same flag CLAUDE.md
-documents extensively for `onHand`/`variance`) — only the button's own click-guard never got
-wired to it.
+`dar`/`ebos`/`fob`/`secevents` keys all still dispatched `qsrsoft-dar-pull.yml`/
+`qsrsoft-ebos-pull.yml`/`qsrsoft-pull.yml`/`qsrsoft-security-events-pull.yml` — confirmed
+paused-but-`workflow_dispatch`-live, same as items 2/3 (note: `fob` here is Data Manager's OWN
+row, a **separate** call site from `EOMDataRefreshButton.js`'s `fob`/`ops` dispatch fixed in
+item 3 last night — fixing that component did NOT fix this one). **Worse than items 2/3 in one
+specific way**: the row's own help text ALREADY claims *"schedule paused (compliance) —
+**manual sync only**"* when `PAUSED_DSFIELDS` is true for that stream (`stream-freshness.js`'s
+`STREAMS[].paused`) — the UI was telling the operator this is a safe manual action while the
+button still fired the real automated scrape.
 
-**Deliberately NOT fixed tonight — flagged instead, per this repo's own Tier C rule** (owner
-offline, no quick confirm possible, and the right remediation differs per stream, unlike items
-2/3 which had a single clean precedent to copy):
-- `dar` → the already-proven-safe redirect is `lifelenz_dar` (exactly what Signals' button
-  already uses) — BUT Data Manager's row also runs an "auto-refresh after sync" freshness-poll
-  keyed to `qsr_daily_activity` (`SYNC_FRESHNESS.dar`). Simply swapping the dispatch target
-  without checking whether `lifelenz-dar-pull.yml` actually lands rows that poll resolves
-  against risks a redirect that dispatches correctly but then silently never detects the
-  landed data (looks hung, not broken) — needs verifying `lifelenzDarToDailyActivityShape`'s
-  write path before this is a safe copy-paste of the Signals fix, not a reckless one.
-- `ebos` / `secevents` — no documented manual-upload or automated compliant alternative exists
-  for either (unlike On-Hand/Variance/FOB/Ops). The right fix here is a real product decision
-  (build a manual-upload fallback first? disable with a message like FOB/Ops? something else?)
-  that deserves the owner's own call, not a guess made overnight.
+**Originally flagged (not fixed) overnight per Tier C — investigated and fixed this morning
+once the owner was back online.** The `dar` redirect specifically turned out to need more care
+than a copy of the Signals `lifelenz_dar` fix: traced all three tables involved and they are
+**three different tables, not one**:
+- `WORKFLOWS.dar`'s dispatch → `qsrsoft-dar-pull.yml` → writes `qsr_daily_activity`.
+- `SYNC_FRESHNESS.dar`'s freshness-poll → also watches `qsr_daily_activity`.
+- `STREAM_RELOADERS.dar`'s post-poll reload (`onStreamSynced`) → calls `loadDarRows()` → reads
+  `dar_rows`, a **third, unrelated table** (looks like a separate legacy/manual-upload-fed
+  stream behind the same "DAR" name — a real, pre-existing naming collision, not something this
+  pass caused or needed to resolve).
 
-Queued as a suggested task (`task_...` — see the session's spawn_task call) rather than a
-silent fix. **Until that lands, these 3 Data Manager Sync buttons remain live-dangerous in
-production** — same caveat as item 2's pending deploy, but for buttons already live right now
-(this finding doesn't require a deploy to be exploitable; the exposure already exists in
-production as of this writing).
+Redirecting only the dispatch to `lifelenz_dar` (which writes yet a fourth table) would have
+traded "dispatches a prohibited scrape" for "polls a table that can never move again, watches
+forever" — worse in a different way, not a fix. `loadDailyActivity()`'s own read path (used by
+Live Ops/Morning Brief/Curated Home, NOT by this button) already has a transparent, automatic
+LifeLenz-DAR fallback live today — so the honest, correct message for this button is that the
+fallback already exists elsewhere automatically, not that this specific button can trigger one.
 
-## Verification (items 1-3)
+**Fixed the same way as item 3**: disabled all four (`syncBtn(wf, disabledMsg)` — a
+`disabledMsg` arg short-circuits the real dispatch/poll entirely when the row's own
+`PAUSED_DSFIELDS` check is true), each with its own honest message — `fob` points to the
+manual-upload fallback (same wording as item 3); `dar` names the automatic LifeLenz fallback;
+`ebos`/`secevents` are plainly told no replacement exists yet. `lifelenz` itself (never paused)
+is completely untouched and still dispatches for real.
 
-- Full suite: 945 test files passing locally both with and without ambient Supabase env vars
-  (CI-equivalent). `npm run build` clean, no payload-budget change (no client-bundle-affecting
-  change besides the one EOMDataRefreshButton.js edit, which only removes code).
+New test file `dispatch-eom-data-manager-sync-disabled-2026-11-29.test.js` (12 tests) plus a
+rework of the pre-existing `dispatch-auto-refresh-after-sync-2026-11-09.test.js`, whose
+dar/ebos/fob/secevents sub-tests exercised the now-disabled live-dispatch path through those
+exact streams — repointed to `lifelenz` (the only stream still live) where the test's intent
+was "does the polling mechanism work" and not "does this specific stream sync", with one test
+repurposed to directly assert a disabled button never starts a poll or interferes with a real
+one running alongside it.
+
+**No deploy needed** — pure client code, ships on the next Vercel build like item 3.
+
+## Verification (items 1-4)
+
+- Full suite: 946 test files / 8,627 tests passing, both with ambient Supabase env vars and
+  without (CI-equivalent). `npm run build` clean, no payload-budget change.
 - Item 1's dense-cron math independently verified against real `count-window.mjs` output
   (Nov 28/29/30 = in-window, Nov 15 = not; CT-hour conversion checked against real `Intl`
   output, not hand-computed).
-- Items 2/3 verified by reading the real GitHub Actions API state (`qsrsoft-onhand-pull.yml`
+- Items 2/3/4 verified by reading the real GitHub Actions API state (`qsrsoft-onhand-pull.yml`
   etc. all confirmed `state: "active"`, i.e. genuinely workflow_dispatch-reachable right now,
   not a theoretical risk).
+- Item 2's deploy: ✅ DONE (2026-11-29 morning, owner-approved). Re-deployed `trigger-dar-sync`
+  myself after noticing the owner's own earlier deploy attempt left the function's bundle hash
+  unchanged (version bumped to 22 but `ezbr_sha256` matched the pre-fix value) — redeployed from
+  the verified-correct checkout, version 23, new hash confirmed. **Measure the hash, not just
+  the version number, when verifying a Supabase function deploy** — a version bump alone isn't
+  proof the content changed.
 
 ## What still needs the owner
 
-1. Approve + run the two production steps for item 2 (`supabase functions deploy
-   trigger-dar-sync`) — same posture as every other production-credential step this session,
-   this agent's permission layer won't do it unattended.
-2. Decide the suggested task for item 4 (Data Manager dar/ebos/secevents) — three different
-   calls, not one fix.
-3. (Carried over, unrelated to tonight, still open from the 2026-11-28 finding file): confirm
+1. (Carried over, unrelated to this file, still open from the 2026-11-28 finding file): confirm
    the On-Hand Inventory bookmark's actual class-parameter convention — never independently
    verified, unlike Variance Stat's.
+
+All four EOM-routines compliance bugs (items 2/3/4) are now fixed, tested, and either deployed
+(item 2) or awaiting the next ordinary app build (items 3/4, pure client code). Nothing else
+from this file is still blocked on the owner.
