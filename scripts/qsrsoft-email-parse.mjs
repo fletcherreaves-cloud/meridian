@@ -78,17 +78,6 @@ function pickSnake(r, keys) {
   for (const k of keys) out[toSnake(k)] = num(r[k] ?? null);
   return out;
 }
-// Excel time-of-day serial fraction (0-1, where 1 = 24h) -> "HH:MM", for the handful of
-// labor-exceptions-detail fields that arrive as Excel time serials (see parseLaborExceptionsDetail's
-// own header comment on why). null-safe; a non-numeric input (already a string, or absent) passes through.
-function xlTimeToHHMM(v) {
-  if (v === null || v === undefined || typeof v !== 'number') return v ?? null;
-  const totalMin = Math.round(v * 24 * 60);
-  const hh = String(Math.floor(totalMin / 60) % 24).padStart(2, '0');
-  const mm = String(totalMin % 60).padStart(2, '0');
-  return `${hh}:${mm}`;
-}
-
 export const LABOR_ANALYSIS_FIELDS = [
   'sales','allNetSales','projSales','gc','actualGC','oppCostPct','oppCostDollar','avgCheck',
   'tpph','spph','actVsNeed','punchLaborPct','crewLaborPct','totalLaborPct','otHrs','otDollar',
@@ -111,14 +100,23 @@ export function mapLaborExceptions(r) {
     updated_at: new Date().toISOString(),
   };
 }
-function mapLaborExceptionsDetail(r) {
+// act_start/act_end/sch_start/sch_end/shift_length are `numeric` columns on
+// labor_exceptions_detail_daily, holding the RAW Excel time-of-day fraction (0-1, ×24 for hours)
+// -- intentionally unformatted, per that table's own schema comment ("format at the display
+// layer, same raw-passthrough convention parseRaw-based parsers use elsewhere"). Formatting to
+// an "HH:MM" string here (an earlier version of this function did, via a now-removed
+// xlTimeToHHMM helper) sent that string into a numeric column, which Postgres rejects outright
+// (42... invalid input syntax for type numeric) -- upsertRows() logs and continues past a failed
+// batch, so this silently dropped every detail row since the table shipped (v5.804, 2026-11-16)
+// until caught live against production during unrelated testing (2026-11-28).
+export function mapLaborExceptionsDetail(r) {
   return {
     loc: normLoc(r.loc), date: ymd(r.date), geid: r.geid, employee: r.employee || null,
     exception: r.exception, exception_time: r.exceptionTime ? new Date(r.exceptionTime).toISOString() : null,
     is_manager_authorized: r.isManagerAuthorized,
-    act_start: xlTimeToHHMM(r.actStart), act_end: xlTimeToHHMM(r.actEnd),
-    sch_start: xlTimeToHHMM(r.schStart), sch_end: xlTimeToHHMM(r.schEnd),
-    shift_length: xlTimeToHHMM(r.shiftLength),
+    act_start: num(r.actStart), act_end: num(r.actEnd),
+    sch_start: num(r.schStart), sch_end: num(r.schEnd),
+    shift_length: num(r.shiftLength),
     updated_at: new Date().toISOString(),
   };
 }

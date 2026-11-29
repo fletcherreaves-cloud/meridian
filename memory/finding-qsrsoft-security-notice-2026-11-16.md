@@ -393,6 +393,22 @@ Glimpse, Labor Analysis, Labor Exceptions, Sales Ledger. Only the first 3 were p
 - `labor_exceptions_detail_daily` has no panel reading it yet — a future Register
   Audit/compliance-style panel is the natural home, not built here.
 
+🔴 **BUG, FOUND AND FIXED 2026-11-29 — `labor_exceptions_detail_daily` had been silently
+receiving ZERO rows since it shipped above, for 13 days.** `mapLaborExceptionsDetail()`
+formatted `act_start`/`act_end`/`sch_start`/`sch_end`/`shift_length` (raw Excel time-of-day
+fractions) into `"HH:MM"` strings before writing them — but the table's own schema comment is
+explicit that these columns are `numeric` and **intentionally raw**, unformatted. Every upsert
+batch failed outright (`invalid input syntax for type numeric: "12:02"`); `upsertRows()` logs and
+continues past a failed batch rather than throwing, so the scheduled run kept reporting success
+the whole time. Caught live, by accident, running the script for real against production during
+unrelated testing (PR #2066's on-hand/variance smoke test) — not by any test, since no test
+covered this mapper at all until this fix added one. Fixed by passing the raw fraction straight
+through (`num()`, the same null-safe helper every other plain-numeric field in this file already
+uses) instead of formatting it; the now-unused `xlTimeToHHMM` helper was deleted. Re-ran the real
+script against production after the fix: rows now land (e.g. `act_start: 0.1631944...`, ≈3:55am —
+a plausible real overnight-shift punch, not corrupted data). 4 new tests
+(`src/__tests__/dispatch-labor-exceptions-detail-numeric-time-2026-11-29.test.js`).
+
 **Owner's own framing, which also answered a question this session had been treating as open**
 (whether LifeLenz already covers the labor/OT gap enough to matter): *"LifeLenz may be
 perfectly fine to use for that data."* Confirmed: `lifelenz_payroll_readiness` already carries
