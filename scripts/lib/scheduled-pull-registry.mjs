@@ -113,4 +113,15 @@ export const PULL_REGISTRY = {
   // onHand/variance above, this table IS daily-dated per row, so the real business date is the
   // more honest freshness signal than whatever incidental write last touched updated_at.
   securityEvents: { table: 'qsr_security_events', dateCol: 'event_dt', workflowFile: 'qsrsoft-security-events-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  // QSRSoft Native MCP Server pull (2026-11-16) -- the sanctioned OAuth2 channel, deliberately
+  // NOT paused. Added 2026-11-30 after its refresh token died silently for 13 days
+  // (invalid_grant/"session not found") with no watchdog coverage at all to catch it -- see
+  // stream-freshness.js's matching STREAMS entry for the full incident. `dt` is a genuine
+  // completed-day business date (not forward-looking), so this needs no clampToToday/updated_at
+  // workaround. NOTE: a retrigger here only re-dispatches the workflow -- if the real cause is a
+  // dead refresh token (the actual failure mode this time), the retrigger will fail again and
+  // escalate to the usual "needs a human look" issue, since there is no automated way to redo
+  // the interactive OAuth consent. See memory/finding-qsrsoft-mcp-token-recovery-2026-11-30.md
+  // for the manual recovery procedure.
+  qsrMcp: { table: 'qsr_mcp_time_slice_summary', dateCol: 'dt', workflowFile: 'qsrsoft-mcp-pull.yml' },
 };

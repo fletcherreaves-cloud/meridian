@@ -623,7 +623,17 @@ function ClassChips({ byClass, uncounted, npDueToday }) {
 // with a present-but-null field -- loadMonthlyTargets() already strips those via _stripNullTargets.
 function FobStrip({ fob, loc, monthlyOverride }) {
   const f = fob || {};
-  if (f.fob == null && f.fobPct == null) return null;
+  // Owner req 2026-11-30 — this used to `return null` here, so a store with real variance/waste/
+  // transfer data (hasDiagData true, enabling the "🔬 Diagnose" button) but no FOB actuals yet
+  // (components.sales null -- buildDiagResult's own `fob: c.sales ? {...} : null`) opened the
+  // Diagnose modal with the whole FOB strip simply absent. Nothing on screen distinguished that
+  // from "FOB is fine" -- a reader would have no way to tell "no data to judge" from "clean bill
+  // of health" for the one section this modal exists to report on. Show it explicitly instead.
+  if (f.fob == null && f.fobPct == null) {
+    return div({ style: { marginBottom: '10px', padding: '7px 10px', background: 'var(--surf3)',
+      border: '1px dashed var(--bdr)', borderRadius: '6px', fontSize: '11px', color: 'var(--text3)' } },
+      '🍟 No FOB data yet for this period — once product sales / food-cost actuals land, this strip fills in.');
+  }
   const tg = { ...(DEFAULT_TARGETS[unpad(loc)] || {}), ...(monthlyOverride || {}) };
   const fobTgt = tg.tFOBTarget;
   const $ = v => `$${Math.round(v || 0).toLocaleString()}`;
