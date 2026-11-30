@@ -20,7 +20,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, ensureParsersXLSXReady } from '../src/parsers/index.js';
-import { parseOnHandData, parseVarianceData, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
+import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
@@ -140,6 +140,16 @@ export const HANDLERS = {
   // instead of staying session-only on whichever device drag-dropped it.
   'onhand':   { table: 'qsr_onhand',        parse: (wb, fn) => parseOnHandData(wb, fn),   map: mapOnHandManual,   onConflict: 'loc,period,wrin', requireKeys: ['period', 'wrin'] },
   'variance': { table: 'qsr_variance_stat', parse: (wb, fn) => parseVarianceData(wb, fn), map: mapVarianceManual, onConflict: 'loc,period,wrin', requireKeys: ['period', 'wrin'] },
+  // Added 2026-11-30 (owner supplied a real "Contributors Current Month" sample, asking how to
+  // feed the EOM Dashboard Diagnose report's FOB dollar layer during the same compliance pause
+  // -- see memory/finding-fob-contributors-manual-upload-2026-11-30.md). qsr_fob has no
+  // `prod_sales_amt` column in this report at all -- parseFobContributors deliberately leaves
+  // it out of its own output rather than back-calculate it from the report's ROUNDED
+  // percentages -- so this handler's own `enrich` hook (awaited in main(), after the normal
+  // sync map()) cross-queries the already-flowing sales_ledger_daily stream (unaffected by the
+  // compliance pause -- not QSRSoft, email-ingested) for the exact dollar sum over the same
+  // month-to-date window the report itself covers, and only then upserts.
+  'fob-contributors': { table: 'qsr_fob', parse: (wb, fn) => parseFobContributors(wb, fn), map: mapFobContributorsManual, enrich: enrichFobContributorsWithSales },
 };
 
 function mapSalesLedger(r) {
@@ -230,6 +240,52 @@ export function mapVarianceManual(r) {
     raw_item_id: r.rawItemId ?? null, yield_lo: r.yieldLo ?? null, yield_hi: r.yieldHi ?? null,
     updated_at: new Date().toISOString(),
   };
+}
+
+// Same loc-padding convention as mapOnHandManual/mapVarianceManual above (qsr_fob, like
+// qsr_onhand/qsr_variance_stat, stores the 7-char zero-padded loc; parseFobContributors
+// deliberately outputs the un-padded form other client code expects).
+export function mapFobContributorsManual(r) {
+  return {
+    loc: String(r.loc).padStart(7, '0'), date: r.date,
+    comp_waste_amt: num(r.compWasteAmt), raw_waste_amt: num(r.rawWasteAmt), condiments_amt: num(r.condimentsAmt),
+    emp_mgr_meals_amt: num(r.empMgrMealsAmt), stat_variance_amt: num(r.statVarianceAmt), unexplained_amt: num(r.unexplainedAmt),
+    discount_coupons_amt: num(r.discountCouponsAmt), total_base_food: num(r.totalBaseFood),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// Sums sales_ledger_daily.all_net_sales for this loc over [month-start, asOf date] -- the exact
+// window the Contributors "Current Month" report itself covers -- rather than back-calculating
+// sales from the report's own rounded percentage columns (which would understate precision:
+// e.g. 26.93% of an unknown total vs. a real $318,912.15 MTD sum). loc on a qsr_fob row is
+// zero-padded (see mapFobContributorsManual above); sales_ledger_daily keys on the SHORT form
+// (mapSalesLedger's normLoc), so this re-derives the short form rather than reusing r.loc as-is.
+// A row with no sales_ledger_daily match for its window gets an honest `prod_sales_amt: null`
+// (never a fabricated 0) -- eom-dashboard.js's own FOB-components gate already treats a falsy
+// sales figure as "FOB layer unavailable for this store", not an error.
+export async function enrichFobContributorsWithSales(rows) {
+  const out = [];
+  for (const r of rows) {
+    const shortLoc = normLoc(r.loc);
+    const monthStart = `${String(r.date).slice(0, 7)}-01`;
+    const { data, error } = await sb
+      .from('sales_ledger_daily')
+      .select('all_net_sales')
+      .eq('loc', shortLoc)
+      .gte('date', monthStart)
+      .lte('date', r.date);
+    if (error) {
+      console.error(`  ✗ sales_ledger_daily lookup for loc ${shortLoc}: ${error.message}`);
+      out.push(r);
+      continue;
+    }
+    const prod_sales_amt = (data && data.length)
+      ? data.reduce((a, x) => a + (Number(x.all_net_sales) || 0), 0)
+      : null;
+    out.push({ ...r, prod_sales_amt });
+  }
+  return out;
 }
 
 async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['date']) {
@@ -332,7 +388,8 @@ async function main() {
       const buf = Buffer.from(await blob.arrayBuffer());
       const wb  = XLSX.read(buf, { type: 'buffer' });
       const parsed = h.parse(wb, p.filename) || [];
-      const rows = parsed.map(h.map);
+      let rows = parsed.map(h.map);
+      if (h.enrich) rows = await h.enrich(rows);
       const n = await upsertRows(h.table, rows, h.onConflict || 'loc,date', h.requireKeys || ['date']);
       summary[h.table] = (summary[h.table] || 0) + n;
       if (DEBUG) console.log(`  ✓ ${p.filename} → ${h.table}: ${n} row(s)`);
