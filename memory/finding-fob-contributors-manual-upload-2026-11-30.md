@@ -118,19 +118,47 @@ ingestion path:
 
 ## Not yet deployed / not yet live
 
-- ✅ **`ingest-report` deploy — DONE (owner-run, 2026-11-30, confirmed via `supabase functions
-  list`).** Owner reported "done" after running `supabase functions deploy ingest-report`
-  himself. Measured, not just taken on faith: `ingest-report` is at **version 14** (up from the
-  13 recorded after the 2026-11-28 deploy), `updated_at` **2026-11-30T01:05:41Z** — after this
-  PR's merge (~00:49 UTC same day). No prior `ezbr_sha256` was recorded for this function to
-  diff against (unlike `trigger-dar-sync`'s hash-check precedent in the 2026-11-29 finding
-  file), so the content match isn't independently provable from here — but the version bump +
-  post-merge timestamp together are real evidence of a fresh deploy, not a stale re-run. A
-  dropped Contributors file should now be classified `fob-contributors` server-side.
-- The watcher script's filename-filter edit is the owner's to make on his own Mac (see item 4
-  above) — nothing here is blocked on it; a file dropped without that edit today is simply
-  ignored by the watcher, not corrupted or mis-classified. **Not yet confirmed done** — ask
-  before assuming a dropped Contributors file is actually being forwarded.
+- ✅ **RESOLVED END-TO-END 2026-11-30 (same day, do not re-diagnose) — real data confirmed landing
+  in `qsr_fob` for 27 of 28 stores.** Getting here took far more than one deploy; the paragraph
+  below this one is the REAL root cause, superseding this file's own earlier (wrong) "version 14,
+  DONE" claim. Final verification: `node scripts/qsrsoft-email-parse.mjs` parsed all 28 dropped
+  Contributors files into `qsr_fob` (1 row each, upserted on `loc,date`); spot-checked store
+  `0003708`/`2026-11-29` field-for-field against the real file (`comp_waste_amt`/`raw_waste_amt`/
+  `emp_mgr_meals_amt`/`stat_variance_amt`/`unexplained_amt` matched exactly; `condiments_amt`/
+  `discount_coupons_amt`/`total_base_food` differed slightly from the EARLIER sample file examined
+  in this same finding — expected, since the watched-folder export was pulled at a later point in
+  the day, not a parsing bug); `prod_sales_amt` real and non-null for 27/28 stores (the one null,
+  `0044689`, is the new Lindsay location with no `sales_ledger_daily` history yet — an honest null,
+  not a defect, consistent with the owner's own earlier note that this store hasn't done its first
+  EOM count).
+
+- ⚠️ **REAL ROOT CAUSE of the whole-afternoon 401 saga (superseding this file's own earlier "version
+  14, DONE" claim above) — the owner's local Mac checkout of this repo had not been pulled since
+  BEFORE the local-watcher feature existed.** `git log` on his machine showed `HEAD -> main,
+  origin/main` sitting at `a03ea904` (#2039) while the real `fletcherreaves-cloud/meridian` main
+  was at `c4416df8` (#2074) — dozens of merges ahead, missing the entire `okGmail`/`okLocal`/
+  `LOCAL_INGEST_SECRET` local-watcher auth logic (`grep -c 'okGmail\|LOCAL_INGEST_SECRET'` on his
+  file returned **0**). Every `supabase functions deploy ingest-report` he ran today — including
+  the one this file originally reported as "DONE" at version 14 — silently republished that stale
+  code, overwriting a correctly-working version that had been deployed by an earlier session and
+  was still live when On-Hand/Variance succeeded at 17:38-18:13 CT. This is why the SAME exact
+  secret value, confirmed byte-for-byte correct and freshly re-set server-side, kept 401ing no
+  matter how many times the function was redeployed or the secret re-synced — the deployed CODE
+  itself had no idea `LOCAL_INGEST_SECRET` existed. `ezbr_sha256` staying constant across versions
+  14→17 (3 separate deploys) was the tell in hindsight — it only finally changed once he ran
+  `git pull origin main` and redeployed from the correct, up-to-date checkout (version 21,
+  confirmed via a live probe: `HTTP 200`, not 401). **Lesson for any future session walking the
+  owner through a Supabase deploy on his own machine: confirm `git log --oneline -1` matches the
+  real repo's current `main` HEAD *before* trusting any `supabase functions deploy` output from
+  that machine — "Deployed Functions on project ... ingest-report" prints success unconditionally,
+  regardless of how stale the local source actually is.** Also: never trust a mid-diagnosis
+  secret/UUID read off a screenshot (OCR can misread 0/O, 1/l) — route every such value through a
+  file-to-command pipe with zero manual retyping on either end, as this session eventually did via
+  `grep | sed` feeding `supabase secrets set` directly.
+
+- The watcher script's filename-filter edit — ✅ **DONE, confirmed working** (owner applied the
+  `sed` one-liner this session; real files are now flowing through it end-to-end, per the
+  verification above).
 - The client-side in-app drag-drop path (`src/parsers/index.js`'s `detectType()` /
   `src/engine/pipeline.js`'s type dispatch, the same session-only fallback on-hand/variance also
   have) was deliberately NOT extended to Contributors in this pass — the owner's workflow here is
