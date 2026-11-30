@@ -19,7 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, ensureParsersXLSXReady } from '../src/parsers/index.js';
+import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 
@@ -48,6 +48,16 @@ const DAYS  = (() => { const a = args.find(x => x.startsWith('--days=')); return
 
 const sb = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 const BUCKET = 'qsr-reports';
+// pending_reports.source === 'manual' (the in-app Data Manager drag-drop, uploadReportFile() in
+// src/lib/supabase.js) uploads to a DIFFERENT bucket than the Gmail poller / local-watcher's
+// ingest-report Edge Function. Found 2026-11-30 trying to parse the real Operations Report
+// backlog: this script had always downloaded from BUCKET regardless of source, so every
+// source:'manual' row -- not just ops_report; measured live across cash-sheet/daily-glimpse/
+// labor/sales-ledger/ops_report, 10+ files back to 2026-07-03 -- 404'd silently (caught by the
+// try/catch below, logged as a download error, never retried). See
+// memory/finding-ops-report-two-row-header-and-manual-bucket-2026-11-30.md.
+const MANUAL_BUCKET = 'reports';
+export const bucketFor = (p) => (p.source === 'manual' ? MANUAL_BUCKET : BUCKET);
 
 // Normalize loc to short numeric form (strip zero-padding) to match STORE_NAMES
 // and qsr_daily_activity summary rows. e.g. '0003708' -> '3708'.
@@ -121,6 +131,38 @@ export function mapLaborExceptionsDetail(r) {
     updated_at: new Date().toISOString(),
   };
 }
+// ops_rows / ctrl_rows -- mirrors saveOpsRows/saveCtrlRows in src/lib/supabase.js field-for-field
+// (same mapping, reused verbatim rather than re-derived) so a manually-uploaded Operations
+// Report lands in the SAME tables the (currently unused, since loc/date are the client's own
+// upload path) client-side save would write to.
+export function mapOpsRows(r) {
+  return {
+    loc: normLoc(r.loc), date: ymd(r.date),
+    oepe: num(r.oepe), park: num(r.park), kvst: num(r.kvst), kvsu: num(r.kvsu), r2p: num(r.r2p),
+    updated_at: new Date().toISOString(),
+  };
+}
+export function mapCtrlRows(r) {
+  return {
+    loc: normLoc(r.loc), date: ymd(r.date),
+    cash_os_pct: num(r.cashOSPct), cash_os_amt: num(r.cashOSAmt),
+    t_red_a_pct: num(r.tRedAPct), t_red_a_cnt: num(r.tRedACnt),
+    t_red_b_pct: num(r.tRedBPct), t_red_b_cnt: num(r.tRedBCnt),
+    pos_over_cnt: num(r.posOverCnt), pos_over_amt: num(r.posOverAmt),
+    ot_hrs: num(r.otHrs), ot_dollar: num(r.otDollar),
+    labor_pct: num(r.laborPct), act_vs_need: num(r.actVsNeed),
+    disc_pct: num(r.discPct), disc_amt: num(r.discAmt), disc_cnt: num(r.discCnt),
+    promo_pct: num(r.promoPct), promo_amt: num(r.promoAmt), promo_cnt: num(r.promoCnt),
+    cash_ref_cnt: num(r.cashRefCnt), cash_ref_amt: num(r.cashRefAmt),
+    cashless_ref_cnt: num(r.cashlessRefCnt), cashless_ref_amt: num(r.cashlessRefAmt),
+    manual_ref_amt: num(r.manualRefAmt), drawer_opens: num(r.drawerOpens),
+    tpph: num(r.tpph), spph: num(r.spph), avg_rate: num(r.avgRate),
+    emp_meal_amt: num(r.empMealAmt), mgr_meal_amt: num(r.mgrMealAmt),
+    act_hrs: num(r.actHrs), crew_hrs: num(r.crewHrs), salary_mgr_hrs: num(r.salaryMgrHrs),
+    petty_amt: num(r.pettyAmt), deposit_amt: num(r.depositAmt),
+    updated_at: new Date().toISOString(),
+  };
+}
 
 // report_type (from pending_reports / ingest-report detectReportType) → handler
 export const HANDLERS = {
@@ -150,6 +192,15 @@ export const HANDLERS = {
   // compliance pause -- not QSRSoft, email-ingested) for the exact dollar sum over the same
   // month-to-date window the report itself covers, and only then upserts.
   'fob-contributors': { table: 'qsr_fob', parse: (wb, fn) => parseFobContributors(wb, fn), map: mapFobContributorsManual, enrich: enrichFobContributorsWithSales },
+  // Added 2026-11-30 -- real backlog of 11 Operations Report uploads (source:'manual', back to
+  // 2026-07-02) sat in pending_reports forever: ingest-report's detectReportType already
+  // classified them as 'ops_report', but this HANDLERS object had no entry for that type, so
+  // the main loop's `if (!h) continue;` silently skipped every one, forever. The Service and
+  // Controls sheets of the SAME file feed two different tables (ops_rows/ctrl_rows); the
+  // ctrl_rows half is written by the special-case block in main() below (same pattern
+  // labor-exceptions' detail write already uses), from the SAME downloaded workbook, no second
+  // download. See memory/finding-ops-report-two-row-header-and-manual-bucket-2026-11-30.md.
+  'ops_report': { table: 'ops_rows', parse: (wb) => parseOpsData(wb), map: mapOpsRows },
 };
 
 function mapSalesLedger(r) {
@@ -328,7 +379,7 @@ async function main() {
   const cutoff = new Date(Date.now() - DAYS * 86400000).toISOString();
   const { data: pending, error } = await sb
     .from('pending_reports')
-    .select('filename,storage_path,report_type,uploaded_at')
+    .select('filename,storage_path,report_type,source,uploaded_at')
     .in('report_type', Object.keys(HANDLERS))
     .gte('uploaded_at', cutoff)
     .order('uploaded_at', { ascending: true });
@@ -383,10 +434,18 @@ async function main() {
       continue;
     }
     try {
-      const { data: blob, error: dlErr } = await sb.storage.from(BUCKET).download(p.storage_path);
+      const { data: blob, error: dlErr } = await sb.storage.from(bucketFor(p)).download(p.storage_path);
       if (dlErr || !blob) { console.error(`  ✗ download ${p.storage_path}: ${dlErr?.message || 'no data'}`); continue; }
       const buf = Buffer.from(await blob.arrayBuffer());
       const wb  = XLSX.read(buf, { type: 'buffer' });
+      // Operations Report: refuse a period-summary export (no Business Date column) the same
+      // way the client-side Data Manager upload already does (opsReportIsDaily guard in
+      // src/parsers/index.js) -- daily rows are the source of truth, a period figure is always
+      // computed from them, never trusted directly.
+      if (p.report_type === 'ops_report' && !opsReportIsDaily(wb)) {
+        if (DEBUG) console.log(`  · skip ${p.filename} (ops_report: period-summary, no Business Date column)`);
+        continue;
+      }
       const parsed = h.parse(wb, p.filename) || [];
       let rows = parsed.map(h.map);
       if (h.enrich) rows = await h.enrich(rows);
@@ -401,6 +460,15 @@ async function main() {
         const dn = await upsertRows('labor_exceptions_detail_daily', detailRows, 'loc,geid,date,exception,exception_time');
         summary.labor_exceptions_detail_daily = (summary.labor_exceptions_detail_daily || 0) + dn;
         if (DEBUG) console.log(`  ✓ ${p.filename} → labor_exceptions_detail_daily: ${dn} row(s)`);
+      }
+      // ops_report additionally writes the Controls sheet (cash/T-Red/labor/promo/meals) from
+      // the SAME downloaded workbook into ctrl_rows -- no second download, mirrors the
+      // labor-exceptions detail pattern above.
+      if (p.report_type === 'ops_report') {
+        const ctrlRows = (parseCtrlData(wb, undefined, p.filename) || []).map(mapCtrlRows);
+        const cn = await upsertRows('ctrl_rows', ctrlRows, 'loc,date');
+        summary.ctrl_rows = (summary.ctrl_rows || 0) + cn;
+        if (DEBUG) console.log(`  ✓ ${p.filename} → ctrl_rows: ${cn} row(s)`);
       }
     } catch (e) {
       failed++;

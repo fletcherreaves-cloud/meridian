@@ -56,6 +56,24 @@ function fc(h,...names){for(const n of names){const i=findCol(h,n);if(i>=0)retur
 // fcx() — exact match version: finds column where header equals name exactly (not substring)
 function fcx(h,...names){for(const n of names){const s=n.toLowerCase();for(let i=0;i<h.length;i++){const v=h[i];if(v&&String(v).toLowerCase().trim()===s)return i;}}return -1;}
 function autoHdrRow(raw,max=5){for(let i=0;i<Math.min(max,raw.length);i++){const r=raw[i];if(r&&r.some(c=>c&&String(c).toLowerCase().trim()==='loc'))return i;}return 0;}
+// QSRSoft's "Operations Report" Service/Controls sheets use a two-row header: the row autoHdrRow
+// finds (it contains "Loc") carries sparse group labels (e.g. "T-Red Before" spanning 4 blank
+// sub-columns), and the specific field names ("T-Red Before Pct") live on the row directly below.
+// Detect that shape by checking whether the row below the header looks like a sub-header (its
+// loc-column cell isn't a valid store number) rather than real data, and if so merge the two rows
+// -- the more specific sub-header name wins, falling back to the group label only where the
+// sub-header cell is blank (single-column groups like "Drawer Opens"/"TPPH" that have no split).
+// Legacy single-row-header sheets (OpsData/ControlsData) are untouched: there, the row below the
+// header is real data (a valid store number in the loc column), so no merge happens.
+function mergeSubHeaderRow(raw,hi){
+  const h0=raw[hi]||[],h1=raw[hi+1]||[];
+  const locCol=fc(h0,'Loc','Store');
+  const looksLikeSubHeader=locCol>=0&&!/^\d+$/.test(String(h1[locCol]||'').trim());
+  if(!looksLikeSubHeader)return h0;
+  const len=Math.max(h0.length,h1.length),merged=[];
+  for(let i=0;i<len;i++){const sub=h1[i];merged[i]=(sub!=null&&String(sub).trim()!=='')?sub:h0[i];}
+  return merged;
+}
 function parseRaw(wb,sheet){const ws=wb.Sheets[sheet]||wb.Sheets[wb.SheetNames[0]];if(!ws)return[];return XLSX.utils.sheet_to_json(ws,{header:1,defval:null,raw:true});}
 function parsePct(v){if(v===null||v===undefined||v==='')return 0;if(typeof v==='number')return Math.abs(v)>1.5?v/100:v;const s=String(v).replace('%','').trim();const n=parseFloat(s);return isNaN(n)?0:(Math.abs(n)>1.5?n/100:n);}
 // Strip $ and , from QSRSoft CSV monetary strings before parseFloat
@@ -393,7 +411,7 @@ function parseOpsData(wb,sheet,defaultDateOverride){
     const opsSheet  = names.find(s=>s.toLowerCase()==='opsdata'||s.toLowerCase().startsWith('opsdata'));
     sheet = svcSheet || opsSheet || names[0] || 'OpsData';
   }
-  const raw=parseRaw(wb,sheet),hi=autoHdrRow(raw),h=raw[hi]||[];
+  const raw=parseRaw(wb,sheet),hi=autoHdrRow(raw),h=mergeSubHeaderRow(raw,hi);
   // Detect period-summary format: Operations Report summary has no Business Date column.
   // Extract "to" date from sheet name (e.g. "Sales 2026-05-01 to 2026-05-14").
 
@@ -449,7 +467,7 @@ function parseCtrlData(wb,sheet,defaultDateOverride){
     const ctrlData  = names.find(s=>s.toLowerCase().startsWith('controlsdata'));
     sheet = ctrlSheet || ctrlData || names[0] || 'ControlsData';
   }
-  const raw=parseRaw(wb,sheet),hi=autoHdrRow(raw),h=raw[hi]||[];
+  const raw=parseRaw(wb,sheet),hi=autoHdrRow(raw),h=mergeSubHeaderRow(raw,hi);
   // ── Period-summary date handling ─────────────────────────────────────────
   // Operations Report sheets have no Business Date column — they're aggregated
   // over the period. Use defaultDateOverride (from filename) → sheet name → today.
