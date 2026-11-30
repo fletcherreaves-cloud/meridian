@@ -23,6 +23,7 @@ import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js
 import { reconcile as _recon } from '../lib/accuracy.js';
 import { supabase, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-cycle.js';
+import { computeCountProgress } from '../engine/eom-inventory.js';
 import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
 import { metricSeries, metricAvg, metricRate } from '../engine/metric-source.js';
@@ -649,19 +650,50 @@ function OpportunityTile({ ds, stores, onOpenModal }) {
 // EOM Count-progress tile — surfaces the EOM Scoreboard front-and-center during the last 3
 // days of the month (Notes 34). Computes the same buckets as the dashboard scoreboard from
 // eom_count_status alone (no on-hand load); click opens the EOM Dashboard (Scoreboard tab).
+// Found live 2026-11-30 (owner, mid-session, on his MacBook): this tile was frozen at "28 Not
+// Started" / "imported Nov 17" for every store, 13 days running, despite real counting clearly
+// happening (qsr_onhand had fresh Nov 28/29 rows for 27+ stores the same day this was found).
+// Root cause: items_total/items_counted/pct_counted on eom_count_status are NOT live -- they
+// were only ever recomputed by qsrsoft-onhand-pull.mjs's own upsert (that script's one and only
+// writer), which is the automated QSRSoft credential-login pull paused for compliance since
+// 2026-11-16 (CLAUDE.md's QSRSoft Operator Security Notice). The new local-watcher pipeline
+// (qsrsoft-email-parse.mjs) keeps qsr_onhand itself genuinely fresh, but nothing was ever built
+// to recompute this table's rollup from it -- eom-dashboard.js's own Scoreboard never hit this
+// bug because it computes progress LIVE from qsr_onhand via computeCountProgress (allRows,
+// below), never reading eom_count_status for those fields at all; only this simplified AAG tile
+// (and likely eom-digest-send.mjs/resend-notify.mjs, not yet audited) took the shortcut of
+// reading the now-dead write path directly. Fixed by recomputing live here with the SAME engine
+// the real dashboard uses, so this tile can never show a different state than opening the
+// dashboard would. diagnosisStatus/commsStatus still come from eom_count_status -- those are
+// real human actions (reviewed it / sent comms) with no live equivalent, not a count-progress
+// artifact of the paused pull.
 function EOMScoreboardTile({ ds, onOpenModal }) {
   const now = new Date();
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const inWindow = now.getDate() >= lastDay - 2;   // last 3 days of the month
   const period = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const [rows, setRows] = React.useState(null);
+  const [state, setState] = React.useState(null);   // { onHand, status } once loaded
   React.useEffect(() => {
     if (!inWindow) return;
     let live = true;
-    loadEomCountStatus({ period }).then(r => { if (live) setRows(r || []); }).catch(() => { if (live) setRows([]); });
+    Promise.all([loadQsrOnHand({ period }).catch(() => []), loadEomCountStatus({ period }).catch(() => [])])
+      .then(([onHand, status]) => { if (live) setState({ onHand, status }); });
     return () => { live = false; };
   }, [inWindow, period]);
   if (!inWindow) return null;
+
+  const rows = React.useMemo(() => {
+    if (!state) return null;
+    const byLoc = {};
+    for (const r of state.onHand) (byLoc[r.loc] = byLoc[r.loc] || []).push(r);
+    const statusByLoc = {};
+    for (const r of state.status) statusByLoc[r.loc] = r;
+    return Object.keys(byLoc).map(loc => {
+      const prog = computeCountProgress(byLoc[loc], { period, asOf: new Date() });
+      const st = statusByLoc[loc] || {};
+      return { loc, pctCounted: prog.pctCounted, lastActivityAt: prog.lastActivityAt, diagnosisStatus: st.diagnosisStatus, commsStatus: st.commsStatus };
+    });
+  }, [state, period]);
 
   const bucketOf = r => {
     const pct = r.pctCounted ?? 0;
@@ -675,8 +707,10 @@ function EOMScoreboardTile({ ds, onOpenModal }) {
   const tally = { notstarted: 0, counting: 0, ready: 0, reviewed: 0, comms: 0 };
   for (const r of (rows || [])) tally[bucketOf(r)]++;
   const readyN = tally.ready;
-  // Freshness: latest eom_count_status import (updated_at) across stores = last count pull.
-  const freshTs = (rows || []).reduce((m, r) => Math.max(m, r.updatedAt ? new Date(r.updatedAt).getTime() : 0), 0);
+  // Freshness: latest real count activity across stores (live qsr_onhand), not a script's own
+  // last-run timestamp -- the thing worth showing is "when did someone last actually count",
+  // which is exactly what the dot+label next to it should mean.
+  const freshTs = (rows || []).reduce((m, r) => Math.max(m, r.lastActivityAt ? new Date(r.lastActivityAt).getTime() : 0), 0);
   const freshLbl = freshTs ? new Date(freshTs).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 
   const card = (...kids) => h('div', { onClick: () => onOpenModal && onOpenModal('eom-dashboard'), style: { background: 'var(--surf2,#151821)', border: '.5px solid ' + (readyN > 0 ? 'rgba(245,188,0,.5)' : 'var(--bdr,#2a2f3a)'), borderRadius: 12, overflow: 'hidden', cursor: 'pointer' }, title: 'Open the EOM Dashboard scoreboard' }, ...kids);
@@ -685,10 +719,10 @@ function EOMScoreboardTile({ ds, onOpenModal }) {
     h('div', { style: { flex: 1 } },
       h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'EOM Count Progress'),
       h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)', display: 'flex', alignItems: 'center', gap: 4 } },
-        freshnessDot(ds, 'onHand'), 'Last 3 days · ' + (freshLbl ? 'imported ' + freshLbl : 'tap to open the scoreboard'))),
+        freshnessDot(ds, 'onHand'), 'Last 3 days · ' + (freshLbl ? 'last count ' + freshLbl : 'tap to open the scoreboard'))),
     readyN > 0 ? h('span', { style: { fontSize: 10, fontWeight: 800, color: '#111', background: '#f5bc00', borderRadius: 10, padding: '2px 8px' } }, readyN + ' ready') : null);
   if (rows === null) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
-  if (!rows.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Counts populate as stores work through the last-3-day window (the On-Hand pull runs ~8a/10a/2p CT).'));
+  if (!rows.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Counts populate as stores work through the last-3-day window (On-Hand exports parse in through the day).'));
   return card(head, h('div', { style: { padding: '10px 14px', display: 'flex', gap: 6, flexWrap: 'wrap' } },
     ...['ready', 'counting', 'reviewed', 'comms', 'notstarted'].map(k => h('div', { key: k, style: { flex: '1 1 70px', border: '.5px solid var(--bdr,#2a2f3a)', borderLeft: '3px solid ' + PILL[k][1], borderRadius: 8, padding: '6px 8px' } },
       h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)', textTransform: 'uppercase', letterSpacing: '.3px' } }, PILL[k][0]),
