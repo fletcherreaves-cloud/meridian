@@ -1685,6 +1685,22 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // ── Today's movers (cloud-fresh DAR) ───────────────────────────
   // Surfaces what changed since you last looked, straight from the freshest
   // auto-synced daily-activity data — the "something new when I open the app".
+  //
+  // Found live 2026-11-30 (owner screenshot): this strip was quietly showing "as of Nov 17"
+  // -- a real date (confirmed: qsr_daily_activity_rollup's own max(dt) is 2026-11-17), but a
+  // STALE one, not a bug in the computation. DAR ('dar' in STREAMS) is one of the 32
+  // QSRSoft credential-login pulls paused for compliance since 2026-11-16/17 (CLAUDE.md's
+  // QSRSoft Operator Security Notice; memory/finding-qsrsoft-security-notice-2026-11-16.md) --
+  // with no live successor for this specific per-store sales-vs-LY + DT-until-serve shape
+  // (unlike qsr_onhand's EOM case, which DOES have a parallel live email pipeline -- see the
+  // EOMScoreboardTile comment above). The caption read "sales & DT speed · as of Nov 17 ·
+  // updated [time]" with nothing distinguishing a routine daily refresh from a 13-day-frozen
+  // snapshot of the exact moment the pause took effect -- same silent-staleness failure class
+  // as #171, just presented as a correct date instead of a wrong one. Rather than rewiring to
+  // a different source (none of the live auto/emailed streams carry this per-store YoY+DT
+  // shape), flag it: same streamByKey('dar')/severityColor('paused') convention the Data
+  // Manager freshness table already uses for this exact stream.
+  const darStream=streamByKey(ds,'dar',today);
   const moversStrip=React.useMemo(()=>_mark('compute:moversStrip',()=>{
     const rows=(ds?.qsrActSummaryRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
     if(!rows.length) return null;
@@ -2621,14 +2637,24 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // heatmap/bullseye/leaderboard below. Not a leak fix (moversStrip is already filtered to
       // allLocs, which is itself the already-scoped `stores` prop) -- purely a display call.
       viewAsAltitude!=='store'&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
-        style:{background:'linear-gradient(90deg,rgba(245,188,0,.06),transparent)',
+        style:{background:darStream?.severity==='paused'?
+            'linear-gradient(90deg,rgba(100,116,139,.10),transparent)':
+            'linear-gradient(90deg,rgba(245,188,0,.06),transparent)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
-        span({style:{fontWeight:700,color:'var(--amber)',whiteSpace:'nowrap'}},'📊 Today’s Movers'),
-        span({style:{fontSize:'8px',color:'var(--text3)',whiteSpace:'nowrap'},
-            title:moversStrip.refreshedAt?'Data pulled '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Pull time unavailable for this data path'},
-          'sales & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
-            +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),
+        span({style:{fontWeight:700,whiteSpace:'nowrap',
+            color:darStream?.severity==='paused'?severityColor('paused'):'var(--amber)'}},
+          darStream?.severity==='paused'?'⏸ Movers (frozen)':'📊 Today’s Movers'),
+        span({style:{fontSize:'8px',whiteSpace:'nowrap',
+            color:darStream?.severity==='paused'?severityColor('paused'):'var(--text3)',
+            fontWeight:darStream?.severity==='paused'?600:400},
+            title:darStream?.severity==='paused'?
+              'DAR pull paused: '+darStream.pausedReason+'. This is the last data pulled before the pause, not a live refresh.':
+              (moversStrip.refreshedAt?'Data pulled '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Pull time unavailable for this data path')},
+          darStream?.severity==='paused'?
+            'sales & DT speed · frozen as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' — DAR pull paused for compliance, not updating':
+            'sales & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
+              +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),
         (moversStrip.up.length>0||moversStrip.down.length>0)&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Sales vs LY'),
         ...moversStrip.up.map((r,i)=>span({key:'u'+i,style:{color:'#10b981',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▲ '+(STORE_NAMES[r.loc]||r.loc)+' '+(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%')),

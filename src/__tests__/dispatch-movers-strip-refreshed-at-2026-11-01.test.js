@@ -23,6 +23,22 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
   return { ...actual, loadQsrRawItemDetail: () => Promise.resolve([]), loadQsrVarianceStat: () => Promise.resolve([]) };
 });
 
+// This file predates the 2026-11-16 QSRSoft compliance pause and tests the Movers strip's
+// "updated <time>" display for a HEALTHY (unpaused) DAR pull — still a real code path (the
+// one that resumes once the pause lifts). 'dar' is now permanently flagged paused:true in
+// STREAMS (see finding-movers-strip-dar-paused-2026-11-30.test.js for the live paused-strip
+// behavior, tested against the REAL unmocked STREAMS array), so these tests stub streamByKey
+// for 'dar' back to a healthy verdict to keep exercising that original behavior in isolation.
+vi.mock('../engine/stream-freshness.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    streamByKey: (ds, key, asOf) => key === 'dar'
+      ? { key: 'dar', label: 'DAR (QSRSoft daily activity)', severity: 'ok', staleDays: 0, pausedReason: null }
+      : actual.streamByKey(ds, key, asOf),
+  };
+});
+
 const { AtAGlance } = await import('../views/at-a-glance.js');
 const h = React.createElement;
 const NOOP = () => {};
