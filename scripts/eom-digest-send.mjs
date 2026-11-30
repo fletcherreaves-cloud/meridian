@@ -6,25 +6,32 @@
 // digest per (level, group) through scripts/lib/eom-digest-notify.mjs's sendDigestEmail() — a
 // Supervisor's own patch, the district as a whole, etc., not one giant combined email.
 //
-// Data sources — reads ONLY tables scripts/qsrsoft-onhand-pull.mjs already writes; this script
-// pulls NOTHING from QSRSoft itself:
-//   eom_count_status        — per-class done flags + food_done_at/condiment_done_at (this
-//                              script's FOB-freshness anchor, see buildStoreRows below).
-//   eom_count_progress_log  — latest per-class pct_counted snapshot per store this period, so a
-//                              still-open class reads 'in_progress' rather than a flat
-//                              'not_started' (eom_count_status alone only has the done boolean).
+// Data sources — this script pulls NOTHING from QSRSoft itself:
+//   qsr_onhand               — per-class count progress (classStatusesFromOnHand(),
+//                              computeCountProgress() from src/engine/eom-inventory.js), the
+//                              SAME live engine eom-dashboard.js's own Scoreboard uses. This is
+//                              the PRIMARY source as of 2026-11-30 (see classStatusesFromOnHand's
+//                              own header) — eom_count_status/eom_count_progress_log below are
+//                              both written exclusively by qsrsoft-onhand-pull.mjs's own upsert,
+//                              the automated QSRSoft credential-login pull paused for compliance
+//                              since 2026-11-16 (CLAUDE.md), so they are frozen and used only as
+//                              a fallback for a store with no on-hand rows at all this period.
+//   eom_count_status        — fallback per-class done flags, when a store has no qsr_onhand
+//                              rows yet this period at all.
+//   eom_count_progress_log  — fallback per-class pct_counted snapshot, same condition as above.
 //   eom_count_notifications — latest FIRED notification per store this period, for its
 //                              uncounted_items.totalValue (the $ risk figure — see
 //                              loadLatestUncountedValueByLoc's own note: a store with no fired
 //                              notification yet this period has no persisted $ figure anywhere in
-//                              this data model, so it reads 0, not a guess).
+//                              this data model, so it reads 0, not a guess). Written by the same
+//                              paused script -- not yet re-pointed at a live source (open item).
 //   qsr_fob                 — via fetchFobSnapshotForStore()/resolveFobTargets()/
 //                              buildFobTargetReport() (all imported unchanged from
-//                              qsrsoft-onhand-pull.mjs — dispatch #213/#215 Task 1), freshness-
-//                              gated the SAME way #213 gates the single-store notification, using
-//                              food_done_at/condiment_done_at (already persisted) as the "count
-//                              completed at" anchor instead of re-scanning raw qsr_onhand rows a
-//                              second time.
+//                              qsrsoft-onhand-pull.mjs — dispatch #213/#215 Task 1), captioned
+//                              using the live "count completed at" anchor (classStatuses'
+//                              food/condiment done + computeCountProgress's fullCountDate) when
+//                              on-hand data is available, falling back to the stale
+//                              food_done_at/condiment_done_at otherwise.
 //
 // Live org-chart grouping — the Node-script gotcha dispatch #215 calls out explicitly:
 // supervisorGroups()/supervisorOf() (src/constants.js) are populated CLIENT-SIDE at app startup
@@ -78,7 +85,7 @@ import {
   setLiveSupervisorGroups, setLiveOperators, setLiveAssignments, seedAssignmentsFromGroups,
 } from '../src/constants.js';
 import { buildEomDigest, DIGEST_CLASS_ORDER, DEFAULT_EOM_DIGEST_CONFIG } from '../src/engine/eom-digest.js';
-import { diagnoseIncompleteCount } from '../src/engine/eom-inventory.js';
+import { diagnoseIncompleteCount, computeCountProgress } from '../src/engine/eom-inventory.js';
 import {
   STORE_NSNS, fetchFobSnapshotForStore, resolveFobTargets, buildFobTargetReport, toEngineRows,
 } from './qsrsoft-onhand-pull.mjs';
@@ -265,6 +272,31 @@ export function classStatusesFromStatusAndLog(status, log) {
   return out;
 }
 
+// Live equivalent of classStatusesFromStatusAndLog(), built from computeCountProgress()'s own
+// byClass breakdown (src/engine/eom-inventory.js) rather than eom_count_status/
+// eom_count_progress_log -- both of those tables are written EXCLUSIVELY by
+// qsrsoft-onhand-pull.mjs's own upsert, the automated QSRSoft credential-login pull paused for
+// compliance since 2026-11-16 (CLAUDE.md). Measured live against production before this fix: on
+// 2026-11-30, every one of 28 stores' eom_count_status/eom_count_progress_log rows were frozen
+// at a single updated_at of 2026-11-17, reading 0% / not_started for every class -- meaning this
+// script, if its hour/window gates ever lined up, would have mailed supervisors a false
+// "nobody's started counting" digest for every store regardless of real activity, the same bug
+// class the AAG "EOM Count Progress" tile had (at-a-glance.js's EOMScoreboardTile, same session).
+// buildStoreRows() below prefers this whenever the store has any qsr_onhand rows this period
+// (the thing actually still being fed, via the local-watcher pipeline) and falls back to the
+// dead tables only when a store genuinely has none yet (early in the count window, or a brand
+// new store) -- that fallback happens to still read correctly ("not started" is also true then),
+// it just can't be trusted once real counting is underway.
+export function classStatusesFromOnHand(prog) {
+  const out = {};
+  for (const k of DIGEST_CLASS_ORDER) {
+    const b = prog && prog.byClass && prog.byClass[k];
+    if (!b || !b.total) { out[k] = { status: 'not_applicable', pct: null }; continue; }
+    out[k] = { status: b.done ? 'complete' : (b.pct > 0 ? 'in_progress' : 'not_started'), pct: b.pct };
+  }
+  return out;
+}
+
 // Assembles buildEomDigest()'s per-store input shape (src/engine/eom-digest.js) for every store
 // in STORE_NSNS that has SOME data for this period — a store with neither an eom_count_status nor
 // an eom_count_progress_log row yet this period is skipped (out of scope, not a fabricated
@@ -285,20 +317,35 @@ export async function buildStoreRows(period, asOf = new Date()) {
     const u = unpadLoc(loc);
     const status = statusByLoc[loc] || statusByLoc[u] || null;
     const log = logByLoc[loc] || logByLoc[u] || null;
-    if (!status && !log) continue;
+    const ohRows = onHandByLoc[loc] || onHandByLoc[u] || [];
+    if (!status && !log && !ohRows.length) continue;
 
-    const classStatuses = classStatusesFromStatusAndLog(status, log);
+    const acceptEarly = !!(exceptionLocs[loc] || exceptionLocs[u]);
+    // Live count progress whenever this store has any qsr_onhand rows this period -- see
+    // classStatusesFromOnHand()'s own header for why eom_count_status/eom_count_progress_log can
+    // no longer be trusted for this. Falls back to the stale tables only when a store genuinely
+    // has no on-hand rows yet this period (early in the count window, or a brand-new store) --
+    // that fallback still reads correctly in that specific case ("not started" is also true
+    // then), it just can't be trusted once real counting is underway.
+    const prog = ohRows.length ? computeCountProgress(ohRows, { period, asOf, acceptEarly }) : null;
+    const classStatuses = prog ? classStatusesFromOnHand(prog) : classStatusesFromStatusAndLog(status, log);
 
-    // food_done_at/condiment_done_at (already persisted on eom_count_status) stand in for "count
-    // completed at" — used here only to caption the FOB shown, not to gate whether it shows.
-    // Owner feedback (dispatch #224 follow-up): a store still finishing its count has whatever
-    // FOB snapshot exists for this period regardless — show it captioned "count in progress"
-    // rather than hiding the whole section until completion. Previously this was gated on
-    // isFobFresh(fobResult.updatedAt, completedAt), which required BOTH a completed count AND a
-    // snapshot posted after it, so an incomplete count meant nothing ever showed, even a real,
-    // useful in-progress number.
-    const doneAts = [status?.food_done_at, status?.condiment_done_at].filter(Boolean).map(d => new Date(d)).filter(d => !isNaN(d));
-    const completedAt = doneAts.length ? new Date(Math.max(...doneAts.map(d => d.getTime()))) : null;
+    // "Count completed at" — used here only to caption the FOB shown, not to gate whether it
+    // shows (owner feedback, dispatch #224 follow-up: a store still finishing its count has
+    // whatever FOB snapshot exists for this period regardless — show it captioned "count in
+    // progress" rather than hiding the whole section until completion). Prefer the live
+    // classStatuses result (fullCountDate — the day the BULK of items were counted, same anchor
+    // the EOM Dashboard itself attributes a count to) over eom_count_status's frozen
+    // food_done_at/condiment_done_at, for the same reason as above.
+    let completedAt = null;
+    if (prog) {
+      const foodDone = classStatuses.food?.status === 'complete';
+      const condDone = classStatuses.condiment?.status === 'complete';
+      if (foodDone && condDone && prog.fullCountDate) completedAt = new Date(prog.fullCountDate);
+    } else {
+      const doneAts = [status?.food_done_at, status?.condiment_done_at].filter(Boolean).map(d => new Date(d)).filter(d => !isNaN(d));
+      if (doneAts.length) completedAt = new Date(Math.max(...doneAts.map(d => d.getTime())));
+    }
     const countComplete = !!completedAt;
     let fob = null, fobTarget = null;
     const fobResult = await fetchFobSnapshotForStore(loc, period);
@@ -313,11 +360,9 @@ export async function buildStoreRows(period, asOf = new Date()) {
     // exceptions). src/engine/eom-digest.js's rollupGroup() re-filters to state !== 'stale' as the
     // single authoritative gate (decision 3), so filtering again here is belt-and-suspenders, not
     // load-bearing — but doing it here too keeps this array small even before it reaches that gate.
-    const ohRows = onHandByLoc[loc] || onHandByLoc[u] || [];
     let recountItems = [];
     if (ohRows.length) {
       try {
-        const acceptEarly = !!(exceptionLocs[loc] || exceptionLocs[u]);
         recountItems = diagnoseIncompleteCount(ohRows, { period, asOf, acceptEarly }).uncounted.filter(it => it.state !== 'stale');
       } catch (e) { console.warn(`[eom-digest-send] diagnoseIncompleteCount failed for ${loc}:`, e.message); }
     }
