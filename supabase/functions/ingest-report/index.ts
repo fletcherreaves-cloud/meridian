@@ -36,6 +36,10 @@ function detectReportType(filename: string): string {
   // compliance pause, 2026-11-16) — mirrors detectType's filename check in parsers/index.js.
   if (fn.includes('on hand inventory') || fn.includes('on-hand')) return 'onhand';
   if (fn.includes('variance stat'))   return 'variance';
+  // FOB Contributors manual export (2026-11-30) -- feeds qsr_fob's dollar components during the
+  // same compliance pause, see memory/finding-fob-contributors-manual-upload-2026-11-30.md.
+  // Filename pattern: "<loc>_Contributors_Current Month_<start>_to_<end>.xlsx".
+  if (fn.includes('contributors')) return 'fob-contributors';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';
   // SMG VOICE Operator Performance Reports (filename: McDonalds_VOICE_Operator_Performance_XXXXXXXXXX.PDF)

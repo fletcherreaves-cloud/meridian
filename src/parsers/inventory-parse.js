@@ -607,3 +607,90 @@ export function parseVarianceData(wb, filename) {
   }
   return rows;
 }
+
+// FOB Contributors (manual export, local-watcher fallback for the automated qsr_fob pull --
+// QSRSoft Operator Security Notice compliance pause, CLAUDE.md). A "Current Month" per-store
+// report shaped as Category rows (Completed Waste / Raw Waste / Condiments / Emp/Mgr Meals /
+// Variance Stat / Unexplained / Food Over Base / Base Food / Discounts/Coupons / Total Food
+// Cost) x Target/Actual(%)/Actual $/Difference(%)/Difference $/Insights columns -- confirmed
+// 2026-11-30 against a real uploaded sample (03708, 2026-11-01_to_2026-11-29): the 6
+// controllable components' Actual $ sum to EXACTLY the file's own "Food Over Base" Actual $
+// row (661.55+483.6+6562.03+1237.71+3161.54-142.87 = 11963.56), confirming this column mapping
+// against fobSnapshotByStore()'s own 6-component sum (eom-inventory.js).
+const FOB_CONTRIB_HEADER_NEEDLES = ['category', 'target', 'actual $'];
+
+export function detectFobContributorsWorkbook(wb) {
+  if (!wb || !wb.SheetNames || !wb.SheetNames.length) return false;
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) return false;
+  return _findHeaderRowByNeedles(_cellRowsNoUtils(ws), FOB_CONTRIB_HEADER_NEEDLES) >= 0;
+}
+
+// Category row label (lowercased) -> qsr_fob field name (fobSnapshotByStore's own camelCase
+// convention -- comp/raw/cond/emp/statv/unex are its 6 controllable components).
+const FOB_CONTRIB_CATEGORIES = {
+  'completed waste': 'compWasteAmt',
+  'raw waste': 'rawWasteAmt',
+  'condiments': 'condimentsAmt',
+  'emp/mgr meals': 'empMgrMealsAmt',
+  'variance stat': 'statVarianceAmt',
+  'unexplained': 'unexplainedAmt',
+  'discounts/coupons': 'discountCouponsAmt',
+  'base food': 'totalBaseFood',
+};
+const FOB_CONTRIB_REQUIRED = [
+  'compWasteAmt', 'rawWasteAmt', 'condimentsAmt', 'empMgrMealsAmt', 'statVarianceAmt', 'unexplainedAmt',
+];
+
+// Title row looks like "03708_Contributors_Current Month_2026-11-01_to_2026-11-29" (loc + the
+// report's "Current Month" date RANGE). Unlike on-hand/variance's _parseLocAndPeriod (which
+// only needs the period's month), the qsr_fob row this feeds (PK loc+date) needs the exact
+// AS-OF date -- the range's END date -- matching the automated pull's own daily-MTD-snapshot
+// shape: fobSnapshotByStore() (eom-inventory.js) picks the single latest-dated row per
+// store/period and uses it as-is, never summing, so a manual row must be dated the day the
+// report was generated THROUGH, not the day the range started.
+function _parseLocAndAsOfDate(titleText, filename) {
+  const hay = `${titleText || ''} ${filename || ''}`;
+  const locM = hay.match(/(\d{4,7})/);
+  const dateMs = [...hay.matchAll(/(\d{4})-(\d{2})-(\d{2})/g)];
+  if (!locM || !dateMs.length) return { loc: null, asOf: null };
+  const last = dateMs[dateMs.length - 1];
+  return { loc: String(parseInt(locM[1], 10)), asOf: `${last[1]}-${last[2]}-${last[3]}` };
+}
+
+export function parseFobContributors(wb, filename) {
+  const sh = wb.SheetNames[0];
+  if (!sh) return [];
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[sh], { header: 1, defval: '' });
+  const hi = _findHeaderRowByNeedles(raw, FOB_CONTRIB_HEADER_NEEDLES);
+  if (hi < 0) return [];
+  const { loc, asOf } = _parseLocAndAsOfDate(raw[0] && raw[0][0], filename);
+  if (!loc || !asOf) return [];
+
+  const hdrs = (raw[hi] || []).map(h => String(h || '').trim());
+  const ci = name => { const i = hdrs.findIndex(h => h.toLowerCase() === name); return i >= 0 ? i : -1; };
+  const C = { cat: ci('category'), actualDollar: ci('actual $') };
+  if (C.cat < 0 || C.actualDollar < 0) return [];
+
+  const vals = {};
+  for (let i = hi + 1; i < raw.length; i++) {
+    const r = raw[i];
+    const cat = String(r[C.cat] || '').trim().toLowerCase();
+    const field = FOB_CONTRIB_CATEGORIES[cat];
+    if (!field) continue; // skips the two derived/display-only rows (Food Over Base, Total Food Cost) too
+    vals[field] = _numOrNull(r[C.actualDollar]);
+  }
+  // All 6 controllable components must parse -- a partial match (wrong report shape, a
+  // renamed category) would otherwise silently write an understated total to qsr_fob rather
+  // than refusing. Discounts/coupons and base food stay honest nulls if missing (not in the
+  // required 6, and this report line-items them separately from the controllable components).
+  if (FOB_CONTRIB_REQUIRED.some(f => vals[f] == null)) return [];
+
+  return [{
+    loc, date: asOf,
+    compWasteAmt: vals.compWasteAmt, rawWasteAmt: vals.rawWasteAmt, condimentsAmt: vals.condimentsAmt,
+    empMgrMealsAmt: vals.empMgrMealsAmt, statVarianceAmt: vals.statVarianceAmt, unexplainedAmt: vals.unexplainedAmt,
+    discountCouponsAmt: vals.discountCouponsAmt ?? null, totalBaseFood: vals.totalBaseFood ?? null,
+    updatedAt: new Date().toISOString(),
+  }];
+}
