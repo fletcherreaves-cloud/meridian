@@ -14,11 +14,36 @@
 // duplicated stream lists did).
 //
 // `dateCol` is the column read for "how fresh is this table" (DATE grain — all current
-// streams are daily). `clampToToday` matters for exactly one stream today: LifeLenz also
-// publishes a forward SCHEDULE, so an unclamped `order by date desc limit 1` would read a
-// future-dated row as "fresh" straight through an outage — the same skew
-// stream-freshness.js's own `_latestDateOf` already guards against for the app-side
-// check (see that file's comment on schedRows).
+// streams are daily).
+//
+// 🔴 FOUND LIVE 2026-11-30 (owner, looking at the Scheduling panel: "we are genuinely
+// missing data for Lifelenz") — `clampToToday` did NOT fix the forward-schedule skew it
+// claims to. lifelenz-pull.mjs writes a `daysFwd=30`-day forward window on every
+// successful run, so as long as the pull has EVER run in the last month, a row dated
+// exactly "today" already exists in `lifelenz_schedule` -- written by whichever PAST day's
+// run last touched the forward window, not by a run that actually happened today. Clamping
+// `order by date desc` to `<= today` stops the read from drifting INTO the future, but it
+// does nothing to stop that pre-written "today" row from passing the clamp and reading as
+// `staleHours: 0` regardless of whether today's pull ran at all. Measured live: GitHub's own
+// `schedule:` cron for `lifelenz-pull.yml` silently did not fire ONCE on 2026-11-30 (zero
+// runs of any kind between 00:00 UTC and ~19:30 UTC, confirmed via the Actions API -- the
+// exact "best-effort, can be silently dropped" failure mode this watchdog exists to catch),
+// yet `select date from lifelenz_schedule where date <= '2026-11-30' order by date desc
+// limit 1` still returned `'2026-11-30'` (today), because 2026-11-29's run had already
+// written that date as part of ITS OWN forward window the day before. staleHours computed
+// as ~19.5h against a 40h threshold -- nowhere close to tripping, and in fact this can NEVER
+// trip as long as the pull has run at least once in the last `daysFwd` days, however long
+// the real outage runs. The result: ~15 of 28 stores never got their week-of-Dec-2 schedule
+// pulled, and neither this watchdog nor stream-freshness.js's own client-side check (same
+// clamp-to-asOf reasoning, same blind spot -- see that file's `lifelenz` STREAMS entry for
+// the matching fix) ever alarmed.
+//
+// Fix: read `updated_at` instead of `date` for this one stream -- a plain timestamptz the
+// pull script already sets to `now()` on every row of every run (confirmed:
+// scripts/lifelenz-pull.mjs's buildRows()), so it reflects "when did a pull last actually
+// write this table", immune to the forward-date skew entirely. `clampToToday` is now
+// unnecessary (an `updated_at` write time has no future-dated-row problem to clamp away)
+// and has been removed from this entry.
 // QSRSoft Operator Security Notice compliance pause (2026-11-16) -- mirrors
 // src/engine/stream-freshness.js's own QSR_COMPLIANCE_PAUSE constant/comment. STREAMS'
 // `paused` flag is the one checkStream() actually reads (so the watchdog stops retriggering
@@ -37,7 +62,7 @@ export const PULL_REGISTRY = {
   opsLabor:    { table: 'qsr_labor_summary',         dateCol: 'dt',   workflowFile: 'qsrsoft-ops-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   opsService:  { table: 'qsr_service_stats',         dateCol: 'dt',   workflowFile: 'qsrsoft-ops-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   opsSalesMix: { table: 'qsr_sales_mix',             dateCol: 'dt',   workflowFile: 'qsrsoft-ops-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  lifelenz:    { table: 'lifelenz_schedule',         dateCol: 'date', workflowFile: 'lifelenz-pull.yml', clampToToday: true },
+  lifelenz:    { table: 'lifelenz_schedule',         dateCol: 'updated_at', workflowFile: 'lifelenz-pull.yml' },
   lifelenzAttendance: { table: 'lifelenz_attendance_summary', dateCol: 'period_end', workflowFile: 'lifelenz-attendance-pull.yml' },
   scheduleVariance: { table: 'lifelenz_schedule_variance', dateCol: 'occurred_at', workflowFile: 'lifelenz-schedule-variance-pull.yml' },
   complianceAudit: { table: 'lifelenz_compliance_audit', dateCol: 'shift_date', workflowFile: 'lifelenz-compliance-audit-pull.yml' },

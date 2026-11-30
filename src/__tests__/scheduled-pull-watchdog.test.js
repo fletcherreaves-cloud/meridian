@@ -53,6 +53,27 @@ describe('computeStaleness — pure math', () => {
     expect(computeStaleness(null, 1, NOW, 16).isStale).toBe(true);
     expect(computeStaleness(null, 1, NOW, 16).staleHours).toBe(Infinity);
   });
+
+  // 🔴 2026-11-30 regression — a full ISO timestamp (what `updated_at`-keyed registry entries
+  // return, e.g. 'lifelenz' since this same fix, plus onHand/variance/inventorySummary) used to
+  // get `T00:00:00Z` appended unconditionally, producing an invalid double-timestamp string
+  // that parsed to NaN -- every such entry would have read as PERMANENTLY maximally stale the
+  // moment it was ever actually checked (never caught live because every other `updated_at`
+  // entry has also been `paused:true` since before this was exercised). Must now correctly
+  // tell a fresh timestamp from a stale one, not just fail safe-but-wrong in one direction.
+  describe('a full ISO timestamp input (the updated_at-keyed registry entries)', () => {
+    it('a fresh timestamp just now is not stale', () => {
+      const r = computeStaleness('2026-08-29T14:30:00.000+00:00', 1, NOW, 16);
+      expect(r.staleHours).toBeCloseTo(0.5, 1);
+      expect(r.isStale).toBe(false);
+    });
+    it('a timestamp 2+ days old is stale, correctly, not an always-Infinity false crit', () => {
+      const r = computeStaleness('2026-08-27T15:00:00.000+00:00', 1, NOW, 16);
+      expect(r.staleHours).toBeCloseTo(48, 0);
+      expect(r.isStale).toBe(true);
+      expect(r.staleHours).not.toBe(Infinity); // the bug this guards against
+    });
+  });
 });
 
 describe('checkStream() — real detection + retrigger against a mocked GitHub API', () => {

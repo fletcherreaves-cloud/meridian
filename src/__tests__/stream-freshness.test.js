@@ -26,21 +26,43 @@ describe('streamFreshness — per-stream, not pooled', () => {
     // Security Notice compliance pause marks `paused:true` (see the dedicated describe block
     // below), so its severity is now always 'paused' regardless of staleness. lifelenz is
     // LifeLenz, not QSRSoft, and is unaffected -- it still exercises the plain ok/stale math.
-    const ds = { schedRows: rowsAt(day(16)) };
+    const ds = { schedRows: rowsAtField(day(16), 'updatedAt') };
     const res = streamFreshness(ds, day(16));
     expect(res.find(r => r.key === 'lifelenz').severity).toBe('ok');
     expect(res.find(r => r.key === 'lifelenz').staleDays).toBe(0);
   });
 
-  it('clamps to asOf — a future-dated row (LifeLenz\'s forward schedule) cannot read as fresher than it is', () => {
-    const ds = { schedRows: [...rowsAt(day(10)), ...rowsAt(day(30))] }; // Aug 30 is "the future" relative to asOf=Aug16
+  it('clamps to asOf — a future-dated row cannot read as fresher than it is (generic streams, dateField:"date")', () => {
+    const ds = { glimpseRows: [...rowsAt(day(10)), ...rowsAt(day(30))] }; // Aug 30 is "the future" relative to asOf=Aug16
+    const res = streamFreshness(ds, day(16));
+    const glimpse = res.find(r => r.key === 'glimpse');
+    expect(glimpse.staleDays).toBe(6); // uses Aug 10, not the future Aug 30 row
+  });
+
+  // 🔴 2026-11-30 regression — the OLD version of this stream keyed on `date` (LifeLenz's own
+  // forward-schedule field) and clamped it to asOf, which this same clamp test above proves
+  // works for an HONEST date field. It did NOT work for `schedRows.date` specifically, because
+  // every successful pull re-writes a `daysFwd=30`-day forward window, so a row dated exactly
+  // `asOf` always exists regardless of how long ago the pull actually ran — clamping to
+  // `<=asOf` lets that stale-but-today-dated row straight through. Reproduces the live
+  // incident: a pull that hasn't run in 10 days, but whose LAST real run (10 days ago) wrote a
+  // forward window that still includes a row dated "today" — the `date` field alone cannot
+  // tell stale from fresh here, only `updatedAt` (the real write time) can.
+  it('a stale LifeLenz pull is NOT masked by its own forward-schedule row dated "today" (2026-11-30 live incident)', () => {
+    const ds = {
+      schedRows: [
+        { loc: '1', date: day(16), updatedAt: day(6) },   // forward-written row dated "today", but written 10 days ago
+        { loc: '1', date: day(20), updatedAt: day(6) },   // and a few days further into its forward window, same stale write
+      ],
+    };
     const res = streamFreshness(ds, day(16));
     const lifelenz = res.find(r => r.key === 'lifelenz');
-    expect(lifelenz.staleDays).toBe(6); // uses Aug 10, not the future Aug 30 row
+    expect(lifelenz.staleDays).toBe(10); // keyed on updatedAt, not the self-refilling date field
+    expect(lifelenz.severity).toBe('crit');
   });
 
   it('a stream with rows but every date unusable (NaN) reports Infinity staleDays, not a false ok', () => {
-    const ds = { schedRows: [{ loc: '1', date: 'not-a-date' }] };
+    const ds = { schedRows: [{ loc: '1', updatedAt: 'not-a-date' }] };
     const res = streamFreshness(ds, day(16));
     expect(res.find(r => r.key === 'lifelenz').staleDays).toBe(Infinity);
     expect(res.find(r => r.key === 'lifelenz').severity).toBe('crit');
@@ -60,7 +82,7 @@ describe('streamFreshness — per-stream, not pooled', () => {
 describe('#171 verification bar — case 1: one dead stream among four fresh ones', () => {
   it('names the one stale stream even though four others are current today', () => {
     const ds = freshDs(day(16));
-    ds.schedRows = rowsAt(day(-14)); // 30 days before Aug16 (Jul 17) — LifeLenz dark a month
+    ds.schedRows = rowsAtField(day(-14), 'updatedAt'); // 30 days before Aug16 (Jul 17) — LifeLenz dark a month
     const w = worstStream(ds, day(16));
     expect(w).toBeTruthy();
     expect(w.key).toBe('lifelenz');
@@ -76,7 +98,7 @@ describe('#171 verification bar — case 1: one dead stream among four fresh one
   // pure-function seam), run against the SAME fixture as the test above.
   it('regression guard: the pre-#171 pooled Math.max check stays green on the same fixture — this is the silence being fixed', () => {
     const ds = freshDs(day(16));
-    ds.schedRows = rowsAt(day(-14));
+    ds.schedRows = rowsAtField(day(-14), 'updatedAt');
     const tMs = day(16).getTime();
     const pick = arr => (arr || []).map(r => r.date).filter(Boolean)
       .map(d => d instanceof Date ? d.getTime() : new Date(d).getTime());
@@ -103,7 +125,7 @@ describe('#171 verification bar — case 2: real sales_ledger_daily gap, Aug 12-
       qsrActSummaryRows: rowsAt(day(16)),   // DAR — current
       qsrFobRows:        rowsAt(day(16)),   // FOB — current
       opsLaborRows:       rowsAt(day(16)),   // Ops Labor Summary — current
-      schedRows:          rowsAt(day(16)),   // LifeLenz — current
+      schedRows:          rowsAtField(day(16), 'updatedAt'), // LifeLenz — current
       salesLedgerRows:    rowsAt(day(11)),   // real measured max(date): 2026-08-11
     };
     const w = worstStream(ds, day(16));

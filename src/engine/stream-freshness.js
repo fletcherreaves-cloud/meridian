@@ -106,11 +106,25 @@ export const STREAMS = [
   { key: 'opsLabor',     label: 'Ops Labor Summary',            dsField: 'opsLaborRows',      cadenceDays: 1, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   { key: 'opsService',   label: 'Ops Service Stats',            dsField: 'opsServiceRows',    cadenceDays: 1, group: 'service', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   { key: 'opsSalesMix',  label: 'Ops Sales Mix',                dsField: 'opsSalesMixRows',   cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  // LifeLenz publishes a FORWARD schedule too, so an unfiltered max reads as "fresh"
-  // right through an outage — the exact skew that got it dropped from the old pooled
-  // array entirely rather than fixed. _latestDateOf clamps every stream to <=asOf, which
-  // is the fix for that: filter it in, don't drop it.
-  { key: 'lifelenz',     label: 'LifeLenz labor/schedule',      dsField: 'schedRows',         cadenceDays: 1, group: 'scheduling' },
+  // 🔴 FOUND LIVE 2026-11-30 (owner, looking at the Scheduling panel: "we are genuinely
+  // missing data for Lifelenz") — the comment this replaces was WRONG. LifeLenz publishes a
+  // FORWARD schedule too, so an unfiltered max reads as "fresh" right through an outage; the
+  // claimed fix was "_latestDateOf clamps every stream to <=asOf" -- but that clamp does NOT
+  // close the gap it claims to. `schedRows` is loaded with a `daysFwd=30` window and every
+  // successful pull re-writes that whole forward window, so a row dated exactly "today"
+  // already exists as long as the pull has run even ONCE in the last month -- clamping to
+  // `<=asOf` only stops the max from reading into the FUTURE, it does nothing to stop that
+  // pre-written "today" row (written by some PAST day's run, not today's) from passing the
+  // clamp and reading as `staleDays: 0` regardless of whether today's pull actually ran.
+  // Measured live: GitHub's own `schedule:` cron for lifelenz-pull.yml silently did not fire
+  // ONCE on 2026-11-30 (confirmed via the Actions API -- zero runs of any kind before this was
+  // found and manually dispatched), yet this stream's `date`-keyed freshness read exactly
+  // "today" the whole time, 0 days stale. Same blind spot independently affected
+  // scripts/lib/scheduled-pull-registry.mjs's server-side watchdog entry -- see that file's
+  // matching comment for the measurement. Fix: key on `updatedAt` (loadLifeLenzSchedule's
+  // `r.updated_at` passthrough, a plain write timestamp with no forward-date skew to clamp
+  // away) instead of the schedule-date `date` field.
+  { key: 'lifelenz',     label: 'LifeLenz labor/schedule',      dsField: 'schedRows',         dateField: 'updatedAt', cadenceDays: 1, group: 'scheduling' },
   // lifelenz_attendance_summary rows are keyed by period_end, which advances by one day per
   // daily pull run -- checkable the same way as every other daily stream above, via its
   // `date` field. See scripts/lifelenz-attendance-pull.mjs / supabase/schema-lifelenz-

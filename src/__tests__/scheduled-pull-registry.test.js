@@ -62,4 +62,17 @@ describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STR
       .map(s => `${s.key}: STREAMS.paused=${Boolean(s.paused)} vs PULL_REGISTRY.paused=${Boolean(PULL_REGISTRY[s.key]?.paused)}`);
     expect(disagreements).toEqual([]);
   });
+
+  // 🔴 2026-11-30 — `lifelenz_schedule`'s `date` column is a forward-looking schedule date
+  // (every successful pull re-writes a 30-day-forward window), so a plain `order by date desc
+  // limit 1` (even clamped to <=today) always finds a row dated "today" regardless of whether
+  // the pull has actually run today -- the exact live incident that let the 2026-11-30
+  // GitHub-schedule no-show go completely undetected (see this file's own header comment for
+  // the measurement). `updated_at` is the one column immune to that skew, and `clampToToday` is
+  // now meaningless for it (a write timestamp carries no forward-dated-row problem to clamp
+  // away). Pinned here so a future edit can't silently revert to the broken `date` column.
+  it('lifelenz reads updated_at, not the self-refilling forward-schedule date column', () => {
+    expect(PULL_REGISTRY.lifelenz.dateCol).toBe('updated_at');
+    expect(PULL_REGISTRY.lifelenz.clampToToday).toBeFalsy();
+  });
 });
