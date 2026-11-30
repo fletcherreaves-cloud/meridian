@@ -10,7 +10,7 @@ import { computeEventFactors } from '../utils/events.js';
 import { TH, f$ } from '../utils/fmt.js';
 import { ForecastAudit, CurrentMonthPaceSection } from '../views/analytics.js';
 import { supabase, loadRollingCaptures, loadAllCommits, saveCommit } from '../lib/supabase.js';
-import { computeDrift, freshestCapture, committedCapture } from '../engine/forecast-drift.js';
+import { computeDrift, freshestCapture, committedCapture, mondayOf } from '../engine/forecast-drift.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { callSageOnce } from '../lib/sage-client.js';
 
@@ -260,7 +260,7 @@ function LockHistoryPanel({stores, onClose}) {
 // first pass, and the real per-day revision log (every row in forecast_rolling_captures) is a
 // separate, later UI; this panel's job is "what's committed, and is it drifting," which the
 // driftRows this panel is handed already answers for every CURRENTLY ACTIVE commit.
-function DriftPanel({driftRows, driftLoading, committingWeek, weekStart, onRefresh, onCommitWeek, onClose}) {
+function DriftPanel({driftRows, driftLoading, committingWeek, commitWeekMonday, onRefresh, onCommitWeek, onClose}) {
   const tierColor = t => t==='alert' ? 'var(--red)' : t==='watching' ? 'var(--amber)' : 'var(--green)';
   const tierLabel = t => t==='alert' ? 'ALERT' : t==='watching' ? 'Watching' : 'On track';
   const sorted = React.useMemo(()=>{
@@ -275,7 +275,7 @@ function DriftPanel({driftRows, driftLoading, committingWeek, weekStart, onRefre
     headerExtra:div({style:{display:'flex',gap:6}},
       btn({className:'btn btn-sm',disabled:driftLoading,onClick:onRefresh},driftLoading?'⏳':'↻ Refresh'),
       btn({className:'btn btn-sm btn-a',disabled:committingWeek,
-        title:'Commits every store to its own freshest captured weekly forecast for the week of '+weekStart+'. A store whose capture job hasn\'t run yet for this week is skipped.',
+        title:'Commits every store to its own freshest captured weekly forecast for the week of '+commitWeekMonday+'. A store whose capture job hasn\'t run yet for this week is skipped.',
         onClick:onCommitWeek},committingWeek?'⏳ Committing…':'🔖 Commit this week')),
   },
     !sorted.length ? div({style:{color:'var(--text3)',textAlign:'center',padding:40,fontSize:'11px'}},
@@ -1455,19 +1455,33 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
     return driftRows.reduce((a,b)=>rank[b.tier]>rank[a.tier]?b:a);
   },[driftRows]);
 
-  // Commits every store in ALL_LOCS to its OWN freshest existing weekly capture for `weekStart`
-  // -- never fabricates a number: a store the capture job hasn't reached yet for this period is
-  // silently skipped (self-heals once that store has at least one capture row for the period),
-  // reported in the returned count rather than thrown.
+  // The REAL Monday of the current week, independent of weekStart (which is anchored to
+  // settings.weekStartDay for the grid's own display -- e.g. Wednesday by default -- and can
+  // therefore point at a date several days away from any real Monday). forecast_rolling_captures/
+  // forecast_commits are ALWAYS keyed by the real Monday (mondayOf, forecast-drift.js), never by
+  // weekStartDay. Found live 2026-11-30: commitWeekForAllStores used to pass `weekStart` straight
+  // into the capture lookup/commit save, so on a day when weekStartDay's Wednesday-anchored
+  // "week of" landed on Dec 2 while today's real Monday was Nov 30, every store's lookup queried
+  // target_period='2026-12-02' -- a date with zero real rows -- and reported "no forecast captured
+  // yet" for all 28 stores despite 440+ real weekly captures existing for the correct Monday the
+  // same week. Memoized on nothing (today doesn't change within a session) rather than recomputed
+  // every render.
+  const thisWeekMonday = React.useMemo(()=>mondayOf(new Date()).toISOString().slice(0,10),[]);
+
+  // Commits every store in ALL_LOCS to its OWN freshest existing weekly capture for the real
+  // current Monday (thisWeekMonday, NOT weekStart -- see its own comment above) -- never
+  // fabricates a number: a store the capture job hasn't reached yet for this period is silently
+  // skipped (self-heals once that store has at least one capture row for the period), reported in
+  // the returned count rather than thrown.
   const commitWeekForAllStores = React.useCallback(async ()=>{
     setCommittingWeek(true);
     let committed=0, skipped=0;
     try{
       for(const loc of ALL_LOCS){
-        const periodCaptures = await loadRollingCaptures(loc, 'weekly', {fromDate:weekStart, toDate:weekStart});
+        const periodCaptures = await loadRollingCaptures(loc, 'weekly', {fromDate:thisWeekMonday, toDate:thisWeekMonday});
         const fresh = freshestCapture(periodCaptures);
         if(!fresh){ skipped++; continue; }
-        await saveCommit(loc, 'weekly', weekStart, {
+        await saveCommit(loc, 'weekly', thisWeekMonday, {
           committedCapturedDate: fresh.capturedDate,
           committedValue: fresh.forecastValue,
           committedBy: (settings&&settings.dmName)||'DM',
@@ -1477,7 +1491,7 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
     } finally { setCommittingWeek(false); }
     await loadDriftRows();
     alert(`Committed ${committed} store(s) to this week's live forecast`+(skipped?` — ${skipped} store(s) skipped (no forecast captured yet for this week, try again after the next daily capture run)`:'')+'.');
-  },[ALL_LOCS.join(','),weekStart,settings,loadDriftRows]);
+  },[ALL_LOCS.join(','),thisWeekMonday,settings,loadDriftRows]);
 
   // ── Layered plan-vs-effective status, by patch × week (v4.195, Concept C) ──
   // Only meaningful in Month view (projWeeks holds the month's weekly buckets
@@ -1630,7 +1644,7 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
 
     // ── Commit & Drift Panel (owner-directed 2026-11-09) ──────────────────
     showDriftPanel&&h(DriftPanel,{
-      driftRows, driftLoading, committingWeek, weekStart,
+      driftRows, driftLoading, committingWeek, commitWeekMonday:thisWeekMonday,
       onRefresh:loadDriftRows,
       onCommitWeek:commitWeekForAllStores,
       onClose:()=>setShowDriftPanel(false)

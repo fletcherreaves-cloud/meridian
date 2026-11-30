@@ -9,7 +9,7 @@
 //     no network calls, no forecastDay mocking needed since these helpers have zero IO.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
-  computeDrift, freshestCapture, committedCapture, DRIFT_WATCH_MULTIPLIER,
+  computeDrift, freshestCapture, committedCapture, DRIFT_WATCH_MULTIPLIER, mondayOf as mondayOfDrift,
 } from '../engine/forecast-drift.js';
 
 // ── 1. Pure drift engine ──────────────────────────────────────────────────────────────────────
@@ -228,5 +228,33 @@ describe('forecast-rolling-capture.mjs date helpers', () => {
   it('the forward windows match the directive\'s "reasonable forward window" sizing', () => {
     expect(DAILY_FORWARD_DAYS).toBe(60);
     expect(WEEKLY_FORWARD_WEEKS).toBe(12);
+  });
+});
+
+// Found live 2026-11-30: projections.js's "🔖 Commit this week" action passed its own `weekStart`
+// (anchored to settings.weekStartDay) into a lookup that expects the real Monday -- on a day when
+// weekStartDay's "week of" landed on a Wednesday several days past today, the lookup queried a
+// target_period with zero real rows and reported "no forecast captured yet" for all 28 stores
+// despite 440+ real weekly captures existing for the correct Monday. Fixed by adding this
+// mondayOf() to the shared client-side engine (forecast-drift.js) so the UI uses the SAME real-
+// Monday convention the capture job and the schema itself require, instead of reusing the grid's
+// own weekStartDay-anchored week. Same assertions as the script-side mondayOf test above, proving
+// this copy resolves identically.
+describe('mondayOf (forecast-drift.js — the client-side copy projections.js now uses)', () => {
+  it('resolves every day of a week to the SAME Monday', () => {
+    const monday = '2026-11-09';
+    for (let i = 0; i < 7; i++) {
+      const d = new Date('2026-11-09T12:00:00'); d.setDate(d.getDate() + i);
+      expect(mondayOfDrift(d).toISOString().slice(0, 10)).toBe(monday);
+    }
+  });
+  it('is independent of settings.weekStartDay -- always the real Monday', () => {
+    const sunday = new Date('2026-11-15T12:00:00'); // the Sunday ending the 2026-11-09 week
+    expect(mondayOfDrift(sunday).toISOString().slice(0, 10)).toBe('2026-11-09');
+  });
+  it('reproduces the exact live bug: Nov 30 2026 (a real Monday) resolves to itself, not to the weekStartDay=3 "Dec 2" the UI was wrongly querying', () => {
+    const today = new Date('2026-11-30T12:00:00'); // confirmed live: a real Monday
+    expect(mondayOfDrift(today).toISOString().slice(0, 10)).toBe('2026-11-30');
+    expect(mondayOfDrift(today).toISOString().slice(0, 10)).not.toBe('2026-12-02');
   });
 });
