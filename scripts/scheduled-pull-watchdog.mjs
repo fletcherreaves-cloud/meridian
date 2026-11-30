@@ -66,14 +66,26 @@ export const GRACE_HOURS = Number(process.env.WATCHDOG_GRACE_HOURS ?? 16);
 
 // ── Pure staleness math ────────────────────────────────────────────────────────
 /**
- * `latestDateStr`: 'YYYY-MM-DD' or null (no row found at all — treated as maximally
- * stale, not an error, matching stream-freshness.js's own Infinity-staleDays convention
- * for a stream with no usable date).
+ * `latestDateStr`: a plain 'YYYY-MM-DD' date (most registry entries) OR a full ISO
+ * timestamp string like a Postgres `timestamptz` select returns (the `updated_at`-keyed
+ * entries -- onHand/variance/inventorySummary, and 'lifelenz' since the 2026-11-30 fix
+ * below) -- OR null (no row found at all, treated as maximally stale, matching
+ * stream-freshness.js's own Infinity-staleDays convention for a stream with no usable
+ * date). Appending `T00:00:00Z` unconditionally (the old behavior) corrupted a timestamp
+ * input into an invalid, doubled datetime string ("...+00:00T00:00:00Z") that parsed to
+ * NaN -- every `updated_at`-keyed entry would have read as permanently maximally stale
+ * the moment it was ever actually checked. Never caught live because every entry that used
+ * `updated_at` (onHand/variance/inventorySummary) has also been `paused:true` since before
+ * this function was ever exercised against one, so `checkStream` always short-circuited
+ * before reaching here. Detect which shape it is instead of assuming: a bare date has no
+ * 'T', a timestamp does.
  */
 export function computeStaleness(latestDateStr, cadenceDays, now = new Date(), graceHours = GRACE_HOURS) {
   const thresholdHours = cadenceDays * 24 + graceHours;
   if (!latestDateStr) return { staleHours: Infinity, isStale: true, thresholdHours };
-  const latestMs = new Date(`${latestDateStr}T00:00:00Z`).getTime();
+  const latestMs = latestDateStr.includes('T')
+    ? new Date(latestDateStr).getTime()
+    : new Date(`${latestDateStr}T00:00:00Z`).getTime();
   if (Number.isNaN(latestMs)) return { staleHours: Infinity, isStale: true, thresholdHours };
   const staleHours = (now.getTime() - latestMs) / 3.6e6;
   return { staleHours, isStale: staleHours > thresholdHours, thresholdHours };

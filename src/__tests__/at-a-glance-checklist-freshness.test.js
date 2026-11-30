@@ -36,9 +36,15 @@ const TODAY = day(16);
 const STREAM_FIELDS = ['qsrActSummaryRows','qsrFobRows','glimpseRows','cashRows',
   'salesLedgerRows','opsCashRows','opsLaborRows','opsServiceRows','opsSalesMixRows','schedRows'];
 
+// schedRows (LifeLenz) is keyed on `updatedAt`, not `date`, since the 2026-11-30 fix below —
+// its own forward-schedule `date` field always carries a row dated "today" regardless of
+// when the pull actually last ran, so stream-freshness.js now reads `updatedAt` for it
+// specifically. Every row built here carries both fields so the fixture stays realistic.
+const schedRowAt = date => [{ loc: '10422', date, updatedAt: date }];
+
 function freshDs() {
   const ds = { loaded: true };
-  for (const f of STREAM_FIELDS) ds[f] = rowsAt(TODAY);
+  for (const f of STREAM_FIELDS) ds[f] = f === 'schedRows' ? schedRowAt(TODAY) : rowsAt(TODAY);
   return ds;
 }
 
@@ -102,7 +108,7 @@ describe('#366 panel-level: AtAGlance checklist sees every stream, not just labo
   // unchanged — so this asserts the actual rendered checklist item text for LifeLenz by name).
   it('names LifeLenz specifically when it alone goes dark, reproducing the real Aug 6-11 outage shape', async () => {
     const landedDs = freshDs();
-    landedDs.schedRows = rowsAt(day(-14)); // LifeLenz dark 30 days; every sibling stream current
+    landedDs.schedRows = schedRowAt(day(-14)); // LifeLenz dark 30 days; every sibling stream current
     await act(async () => {
       root.render(React.createElement(AtAGlance, { ...baseProps, ds: landedDs }));
     });

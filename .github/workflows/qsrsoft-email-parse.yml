@@ -33,6 +33,10 @@ on:
         description: 'Verbose per-file logging (1 = on)'
         required: false
         default: '0'
+      dense:
+        description: 'Treat this run as a dense/EOM-accelerated tick (used by the pg_cron heartbeat below, which bypasses github.event.schedule entirely since it dispatches via the REST API, not a native schedule: trigger)'
+        required: false
+        default: 'false'
 
 jobs:
   parse:
@@ -58,4 +62,19 @@ jobs:
           # The literal cron string that fired THIS run (unset for workflow_dispatch) — lets
           # the script tell the new dense */30 tick apart from the two trusted baseline ticks
           # without any DST-sensitive hour matching. See shouldRunNow() in the script.
-          SCHEDULE_CRON: ${{ github.event.schedule }}
+          #
+          # 2026-11-30 (owner report: "genuinely missing data", the dense */30 schedule: cron
+          # above turned out to almost never actually fire -- GitHub's own documented best-effort
+          # scheduling dropping a high-frequency cron, the same failure class already found for
+          # qsrsoft-dar-pull.yml/qsrsoft-ops-pull.yml on 2026-11-11 and fixed there with a pg_cron
+          # external heartbeat that calls workflow_dispatch directly via the GitHub REST API
+          # (supabase/schema-external-heartbeat-eom-email-parse-2026-11-30.sql). That bypass means
+          # github.event.schedule is ALWAYS empty for a heartbeat-triggered run (workflow_dispatch
+          # sets no schedule event at all) -- so without this fallback, every heartbeat tick would
+          # look like a trusted baseline run and skip the EOM-window gate entirely, running full-
+          # tilt every 30 minutes all year instead of only during the EOM window. The heartbeat
+          # passes inputs.dense='true' precisely so this expression can still resolve to the same
+          # literal DENSE_CRON string shouldRunNow() checks for, reusing the ONE EOM-window
+          # decision (inCountWindow/inCtBusinessHours in count-window.mjs) instead of re-deriving
+          # the same date math a second time in SQL, where it could drift out of sync.
+          SCHEDULE_CRON: ${{ github.event.schedule || (github.event.inputs.dense == 'true' && '*/30 * * * *' || '') }}

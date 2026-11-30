@@ -59,3 +59,32 @@ describe('shouldRunNow — dense EOM-acceleration cron gate', () => {
     expect(shouldRunNow({ SCHEDULE_CRON: DENSE_CRON }, OUT_OF_WINDOW)).toBe(false);
   });
 });
+
+// 2026-11-30 — the native `*/30 * * * *` schedule: cron above turned out to almost never
+// actually fire (GitHub's own documented best-effort scheduling dropping it; measured live:
+// only 3 schedule-triggered runs for an entire EOM day against an expected ~40). Fixed with a
+// pg_cron external heartbeat (supabase/schema-external-heartbeat-eom-email-parse-2026-11-30.sql,
+// same pattern as the four 2026-11-11 heartbeats for DAR/Ops/OnHand/LivePulse) that dispatches
+// via the GitHub REST API directly, bypassing GitHub's schedule queue entirely. A REST-API
+// `workflow_dispatch` sets no `github.event.schedule` at all -- so without a way to flag itself,
+// every heartbeat tick would look like a trusted baseline run (per the "always runs when
+// SCHEDULE_CRON is unset" case above) and skip the EOM-window gate, running full-tilt every 30
+// minutes all year instead of just the 3 EOM days. The workflow YAML gained a `dense` dispatch
+// input the heartbeat passes as `inputs.dense:'true'`, resolved back to the literal DENSE_CRON
+// string by SCHEDULE_CRON's own expression -- this is a source-text check (GitHub Actions
+// expression syntax isn't executable from Vitest) confirming that wiring exists and wasn't
+// quietly reverted, same precedent as dispatch-eom-onhand-variance-sync-button-2026-11-29.test.js's
+// own regex-over-YAML check.
+describe('workflow YAML — the dense dispatch input the pg_cron heartbeat relies on', () => {
+  it('declares a `dense` workflow_dispatch input and resolves SCHEDULE_CRON from it', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const { dirname, join } = await import('node:path');
+    const yml = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows/qsrsoft-email-parse.yml'),
+      'utf8',
+    );
+    expect(yml).toMatch(/dense:\s*\n/); // declared as a workflow_dispatch input
+    expect(yml).toMatch(/SCHEDULE_CRON:.*github\.event\.inputs\.dense == 'true'.*\*\/30 \* \* \* \*/);
+  });
+});
