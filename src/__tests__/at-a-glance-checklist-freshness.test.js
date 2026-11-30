@@ -21,7 +21,7 @@
 // streams on unrelated renders), but the specific "silently never fires" failure mode does not
 // reproduce here. This test therefore documents current (correct) behavior rather than standing
 // in as a red-before/green-after regression guard — see the PR body for the full measurement.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -112,5 +112,46 @@ describe('#366 panel-level: AtAGlance checklist sees every stream, not just labo
     // And it must NOT be masked by the (deliberately excluded) manual laborRows tile reading
     // fresh, nor by any of the nine other genuinely-fresh auto/email streams in landedDs.
     expect(container.textContent).not.toMatch(/Sales Ledger \(email\) is \d+ days old/);
+  });
+
+  // Found live 2026-11-30: owner reported "LifeLenz Attendance is 9 days old" persisting through
+  // a hard refresh. worstAuto's own useMemo dep array hand-listed the 10 dsFields that existed
+  // in STREAMS when #171 was fixed -- STREAMS has since grown to 29+ entries (lifelenzAttendance
+  // among them), none of which were ever added to that list, so the memo never re-runs when one
+  // of THOSE fields changes from "not loaded yet" to "loaded" -- the same #171 bug class,
+  // reintroduced by every stream added since without this list being kept in sync. Fixed by
+  // deriving the deps from STREAMS itself. This reproduces the bug class with a stream that was
+  // genuinely absent from the old hardcoded list (lifelenzAttendanceRows), proves it would have
+  // been invisible under the pre-fix dep array, and proves the fixed code catches it.
+  it('names LifeLenz Attendance once its data lands, even though it was never in the old hardcoded dep list', async () => {
+    const OLD_DEP_FIELDS = ['qsrActSummaryRows','qsrFobRows','glimpseRows','cashRows',
+      'salesLedgerRows','opsCashRows','opsLaborRows','opsServiceRows','opsSalesMixRows','schedRows'];
+    expect(OLD_DEP_FIELDS).not.toContain('lifelenzAttendanceRows'); // the gap this test closes
+
+    // Pin the system clock to TODAY -- the other two tests in this file leave it uncontrolled
+    // and rely on every freshDs() stream being equally stale against the real wall clock, which
+    // only works because they compare RELATIVE staleness between streams. This test needs every
+    // OLD_DEP_FIELDS stream to read genuinely fresh (not just "less stale than the one under
+    // test"), so the real "now" has to match the fixture's TODAY.
+    vi.setSystemTime(TODAY);
+    try {
+      await act(async () => {
+        root.render(React.createElement(AtAGlance, { ...baseProps, ds: freshDs() }));
+      });
+      expect(container.textContent).not.toMatch(/auto-sync may be down/);
+
+      // lifelenzAttendanceRows goes from "not loaded at all" to "loaded, but 9 days stale" --
+      // every OLD_DEP_FIELDS stream is untouched between the two renders, so a dep array built
+      // only from that list would never see this transition.
+      const landedDs = { ...freshDs(), lifelenzAttendanceRows: rowsAt(day(7)) }; // 9 days before TODAY (day 16)
+      await act(async () => {
+        root.render(React.createElement(AtAGlance, { ...baseProps, ds: landedDs }));
+      });
+
+      expect(container.textContent).toMatch(/LifeLenz Attendance/);
+      expect(container.textContent).toMatch(/9 days old|9 days stale/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -30,7 +30,7 @@ import { metricSeries, metricAvg, metricRate } from '../engine/metric-source.js'
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
-import { worstStream, groupFreshness, streamByKey, severityColor } from '../engine/stream-freshness.js';
+import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS } from '../engine/stream-freshness.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
 import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
@@ -1206,14 +1206,25 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // looked like before the async ops/email streams landed, and never revisited: #171's
   // primary user-facing output could silently never fire).
   //
+  // Found recurring live 2026-11-30 (owner, "LifeLenz Attendance is 9 days old" persisting
+  // through a hard refresh): the fix above hand-listed 10 dsFields that existed in STREAMS at
+  // the time, but STREAMS has grown to 29+ entries since (lifelenzAttendance, scheduleVariance,
+  // complianceAudit, employeePerformance, lifelenzDar, forecastWeekCache, hmeDt, squadle,
+  // securityEvents, and more) with none of the new ones ever added here — the exact same #171
+  // bug class, reintroduced by omission rather than by design. A stream missing from this list
+  // can still populate `ds` fine (its own loader is unaffected) but this memo never re-runs when
+  // it does, so the checklist freezes on whatever verdict existed at the FIRST render where that
+  // field happened to be stale or absent, and never updates again -- indistinguishable from a
+  // real stuck auto-sync to the person looking at it. Fixed by deriving the deps from STREAMS
+  // itself (same fixed-length array every render, since STREAMS is a module-level constant) so
+  // a future stream addition is automatically covered and this can't drift a third time.
+  //
   // `today` is deliberately NOT in the deps: it's `new Date()` (line ~239), a fresh
   // reference every render, which would defeat memoization entirely and make worstStream
   // walk all ten streams on every render. Matches the sibling latestLab/dataAge memo
   // below, which omits it for the same reason.
   const worstAuto=React.useMemo(()=>worstStream(ds,today),
-    [ds?.qsrActSummaryRows?.length,ds?.qsrFobRows?.length,ds?.glimpseRows?.length,ds?.cashRows?.length,
-     ds?.salesLedgerRows?.length,ds?.opsCashRows?.length,ds?.opsLaborRows?.length,ds?.opsServiceRows?.length,
-     ds?.opsSalesMixRows?.length,ds?.schedRows?.length]);
+    STREAMS.map(s=>ds?.[s.dsField]?.length));
 
   // Auto-generate checklist items from app state
   const autoItems = React.useMemo(()=>_mark('compute:autoItems',()=>{
