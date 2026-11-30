@@ -1784,6 +1784,119 @@ function _lifelenzDarHourSlot(startTimeIso) {
   return String(slot).padStart(2, '0') + ':00';
 }
 
+// QSRSoft Native MCP Server — Time Slice Summary report (net sales/GC/avg check, OEPE/R2P/KVS,
+// full channel split). Sanctioned-channel parallel copy, completed days only, one row per
+// (loc, dt). See supabase/schema-qsrsoft-mcp-reports.sql and
+// memory/finding-qsrsoft-mcp-token-recovery-2026-11-30.md.
+export async function loadQsrMcpTimeSliceSummary({ start, end, locs, daysBack = 45, since } = {}) {
+  if (!supabase) return [];
+  if (!start) { const d = new Date(); d.setDate(d.getDate() - daysBack); start = d.toISOString().slice(0, 10); }
+  const data = await fetchAll((from, to) => {
+    let q = supabase.from('qsr_mcp_time_slice_summary').select('*').order('dt', { ascending: false }).range(from, to);
+    if (start) q = q.gte('dt', start);
+    if (end) q = q.lte('dt', end);
+    if (locs && locs.length) q = q.in('loc', locs.map(l => String(l).padStart(7, '0')));
+    if (since) q = q.gt('updated_at', since);
+    return q;
+  }, 1000, 'qsr_mcp_time_slice_summary');
+  return (data || []).map(r => ({
+    loc:                       String(parseInt(r.loc, 10)),
+    dt:                        r.dt,
+    // metric-source.js's per-source index (_srcIdx/_srcDates) requires a real `.date` Date
+    // object, not the raw `dt` string — same shape _qsrActFromSummed's rows use. Without this
+    // the row is silently invisible to every METRIC_SOURCES srcs chain despite being loaded
+    // (the exact gap lifelenzDarDailyRows' own rows already have, left alone here since fixing
+    // that is a separate, unrelated change).
+    date:                      new Date(r.dt + 'T00:00:00'),
+    stwGc:                     r.stw_gc,
+    allNetSales:               r.all_net_sales,
+    avgCheck:                  r.avg_check,
+    productSales:              r.product_sales,
+    oepe:                      r.oepe,
+    oepeNoPark:                r.oepe_no_park,
+    r2p:                       r.r2p,
+    kvsTimePerTran:            r.kvs_time_per_tran,
+    totalDtSales:              r.total_dt_sales,
+    totalDtTransactions:       r.total_dt_transactions,
+    dtAvgCheck:                r.dt_avg_check,
+    totalInstoreSales:         r.total_instore_sales,
+    totalInstoreTransactions:  r.total_instore_transactions,
+    kioskAllNetSales:          r.kiosk_all_net_sales,
+    kioskAvgCheck:             r.kiosk_avg_check,
+    deliveryAllNetSales:       r.delivery_all_net_sales,
+    deliveryAvgCheck:          r.delivery_avg_check,
+    mopAllNetSales:            r.mop_all_net_sales,
+    fcAllNetSales:             r.fc_all_net_sales,
+    dtAllNetSales:             r.dt_all_net_sales,
+    dtTransactions:            r.dt_transactions,
+    instoreAllNetSales:        r.instore_all_net_sales,
+    instoreTransactions:       r.instore_transactions,
+    updatedAt:                 r.updated_at,
+  }));
+}
+
+// QSRSoft Native MCP Server — Service Time Statistics report (CTP, OEPE components, DT
+// order/line/window/parked-car times + pull-forward %, R2P split, KVS/MFY1/MFY2/beverage
+// detail). Finer-grained than the DAR-derived equivalent. See
+// supabase/schema-qsrsoft-mcp-reports.sql.
+export async function loadQsrMcpServiceTimeStats({ start, end, locs, daysBack = 45, since } = {}) {
+  if (!supabase) return [];
+  if (!start) { const d = new Date(); d.setDate(d.getDate() - daysBack); start = d.toISOString().slice(0, 10); }
+  const data = await fetchAll((from, to) => {
+    let q = supabase.from('qsr_mcp_service_time_stats').select('*').order('dt', { ascending: false }).range(from, to);
+    if (start) q = q.gte('dt', start);
+    if (end) q = q.lte('dt', end);
+    if (locs && locs.length) q = q.in('loc', locs.map(l => String(l).padStart(7, '0')));
+    if (since) q = q.gt('updated_at', since);
+    return q;
+  }, 1000, 'qsr_mcp_service_time_stats');
+  return (data || []).map(r => ({
+    loc:                   String(parseInt(r.loc, 10)),
+    dt:                    r.dt,
+    // Same `.date` requirement as loadQsrMcpTimeSliceSummary above — see that comment.
+    date:                  new Date(r.dt + 'T00:00:00'),
+    totalDtTransactions:   r.total_dt_transactions,
+    ctp:                   r.ctp,
+    oepe:                  r.oepe,
+    oepeNoPark:            r.oepe_no_park,
+    dtTtl:                 r.dt_ttl,
+    dtOrderTime:           r.dt_order_time,
+    dtLineTime:            r.dt_line_time,
+    dtWin1Time:            r.dt_win1_time,
+    dtWin2Time:            r.dt_win2_time,
+    dtParkedCarTime:       r.dt_parked_car_time,
+    dtParkedTrans:         r.dt_parked_trans,
+    dtPctPullForward:      r.dt_pct_pull_forward,
+    expTransactions:       r.exp_transactions,
+    r2p:                   r.r2p,
+    kioskR2p:              r.kiosk_r2p,
+    fcR2p:                 r.fc_r2p,
+    expOrderTime:          r.exp_order_time,
+    expTtl:                r.exp_ttl,
+    kvsTransactions:       r.kvs_transactions,
+    kvsItems:              r.kvs_items,
+    kvsItemsPerTran:       r.kvs_items_per_tran,
+    kvsTimePerTran:        r.kvs_time_per_tran,
+    kvsTimePerItem:        r.kvs_time_per_item,
+    healthyUsePct:         r.healthy_use_pct,
+    mfy1Transactions:      r.mfy1_transactions,
+    mfy1Items:             r.mfy1_items,
+    mfy1ItemsPerOrder:     r.mfy1_items_per_order,
+    mfy1TimePerOrder:      r.mfy1_time_per_order,
+    mfy1TimePerItem:       r.mfy1_time_per_item,
+    mfy2Transactions:      r.mfy2_transactions,
+    mfy2Items:             r.mfy2_items,
+    mfy2ItemsPerOrder:     r.mfy2_items_per_order,
+    mfy2TimePerOrder:      r.mfy2_time_per_order,
+    mfy2TimePerItem:       r.mfy2_time_per_item,
+    bevTrans:              r.bev_trans,
+    bevOrderTime:          r.bev_order_time,
+    bevRunTime:            r.bev_run_time,
+    bevTtl:                r.bev_ttl,
+    updatedAt:             r.updated_at,
+  }));
+}
+
 // Converts LifeLenz DAR's coarser hourly shape into the qsr_daily_activity darRows shape Signals'
 // LiveOps tab (and Morning Brief/Curated Home, via the same shared darRows state) already expect
 // -- QSRSoft's own DAR pull has been schedule-paused since 2026-11-16 (compliance triage) with no

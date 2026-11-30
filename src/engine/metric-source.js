@@ -168,7 +168,18 @@ export const METRIC_SOURCES = {
   // transaction-weighted daily average (lifelenz-dar-daily.js), not the raw dt_heldtime leg
   // needed to subtract it. May run slightly high on days with real parked cars; covered by
   // the same UI disclaimer, not a silent redefinition.
-  oepe:      { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'oepe'], ['qsrActSummaryRows', 'oepe'], ['opsServiceRows', 'oepe'], ['lifelenzDarDailyRows', 'avgDtServiceTime'], ['opsRows', 'oepe']],
+  // qsrMcpServiceTimeStatsRows.oepeNoPark added 2026-11-30 (QSRSoft Native MCP Server
+  // panel-wiring pass) — live-diffed against daily_glimpse_daily for Nov 28-29 (53 matched
+  // store-days): all_net_sales matched exactly, confirming MCP data is trustworthy for this
+  // window; MCP's own field named plain `oepe` is the WITH-park value (matches Meridian's
+  // separate oepeWithPark concept, not this chain) — `oepe_no_park` is the one that matches this
+  // metric's no-park semantic. Ranked right after the DAR-derived qsrActSummaryRows source: same
+  // sanctioned-cloud-pull confidence tier, and a real backstop for the window the credential-
+  // login DAR pull is paused (see the QSRSoft Operator Security Notice section, CLAUDE.md) —
+  // ahead of opsServiceRows/lifelenzDarDailyRows's rougher approximations. Completed-days-only
+  // (no intraday equivalent), so it naturally yields to qsrActSummaryRows for today when that
+  // pull is live. See memory/finding-qsrsoft-mcp-token-recovery-2026-11-30.md.
+  oepe:      { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'oepe'], ['qsrActSummaryRows', 'oepe'], ['qsrMcpServiceTimeStatsRows', 'oepeNoPark'], ['opsServiceRows', 'oepe'], ['lifelenzDarDailyRows', 'avgDtServiceTime'], ['opsRows', 'oepe']],
                derive: { inputs: ['oepeNumSec', 'dtTransCnt'], fn: (num, cnt) => (cnt > 0 ? num / cnt : null), kind: 'ratio' } },
   // KVS Time per GC (seconds) — manual Ops, then emailed Glimpse, then the cloud-fresh DAR
   // (= total MFY serve time ÷ total MFY trans, reconciled to the DAR report's KVS Time Per GC
@@ -179,7 +190,12 @@ export const METRIC_SOURCES = {
   // a same-shape fallback for a day with raw DAR components but no precomputed source.
   // lifelenzDarDailyRows.avgMfyServiceTime added 2026-11-18 (owner decision, practicality —
   // see the `gc` comment above).
-  kvst:      { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'kvst'], ['opsServiceRows', 'kvst'], ['qsrActSummaryRows', 'kvst'], ['lifelenzDarDailyRows', 'avgMfyServiceTime'], ['opsRows', 'kvst']],
+  // qsrMcpServiceTimeStatsRows.kvsTimePerTran added 2026-11-30 (same MCP pass as oepe above) —
+  // daily_glimpse_daily.kvst is always null (confirmed live for the Nov 28-29 diff window), so
+  // this is a genuinely new capability for this chain, not a reconciliation — not yet live-
+  // diffed against a second independent source the way oepe/all_net_sales were. Ranked right
+  // after qsrActSummaryRows, same reasoning as oepe.
+  kvst:      { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'kvst'], ['opsServiceRows', 'kvst'], ['qsrActSummaryRows', 'kvst'], ['qsrMcpServiceTimeStatsRows', 'kvsTimePerTran'], ['lifelenzDarDailyRows', 'avgMfyServiceTime'], ['opsRows', 'kvst']],
                derive: { inputs: ['kvstNumSec', 'kvstTransCnt'], fn: (num, cnt) => (cnt > 0 ? num / cnt : null), kind: 'ratio' } },
   // KVS Healthy Usage (2nd-side) as a 0–1 fraction — manual Ops calls it `kvsu`, the emailed
   // Daily Glimpse calls it `kvsHealthy`, and the auto-pulled DAR derives it from healthy/unhealthy
@@ -199,7 +215,10 @@ export const METRIC_SOURCES = {
   // fcTransCnt are the confirmed real numerator/denominator legs.
   // lifelenzDarDailyRows.avgFcServiceTime added 2026-11-18 (owner decision, practicality —
   // see the `gc` comment above).
-  r2p:       { mode: 'pos', direction: 'lower', srcs: [['qsrActSummaryRows', 'r2p'], ['lifelenzDarDailyRows', 'avgFcServiceTime'], ['opsRows', 'r2p']],
+  // qsrMcpServiceTimeStatsRows.r2p added 2026-11-30 (same MCP pass as oepe/kvst above) — MCP's
+  // own field is already named plainly `r2p`, no naming trap here. Ranked right after
+  // qsrActSummaryRows, same reasoning as oepe.
+  r2p:       { mode: 'pos', direction: 'lower', srcs: [['qsrActSummaryRows', 'r2p'], ['qsrMcpServiceTimeStatsRows', 'r2p'], ['lifelenzDarDailyRows', 'avgFcServiceTime'], ['opsRows', 'r2p']],
                derive: { inputs: ['r2pNumSec', 'fcTransCnt'], fn: (num, cnt) => (cnt > 0 ? num / cnt : null), kind: 'ratio' } },
   // Labor — PUNCHED Labor % for ALL locations (Notes 35 + 2026-08-03 correction). Glimpse FIRST,
   // then Controls, then manual Labor rows. Controls (ctrlRows.laborPct) was supposed to already

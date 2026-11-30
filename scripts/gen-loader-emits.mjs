@@ -53,6 +53,7 @@ const LOADERS = {
   opsCashRows: 'loadOpsCashSheet', opsLaborRows: 'loadOpsLaborSummary',
   opsServiceRows: 'loadOpsServiceStats', qsrActSummaryRows: 'loadQsrActSummary',
   opsSalesMixRows: 'loadOpsSalesMix',
+  qsrMcpTimeSliceRows: 'loadQsrMcpTimeSliceSummary', qsrMcpServiceTimeStatsRows: 'loadQsrMcpServiceTimeStats',
 };
 
 const src = readFileSync(SUPA, 'utf8');

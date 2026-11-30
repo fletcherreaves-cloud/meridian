@@ -357,7 +357,7 @@ import { computeInsights } from '../engine/insights.js';
 import { configureLazyFill } from '../engine/metric-source.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
+import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
@@ -960,6 +960,10 @@ export const CASH_WATERMARK_KEY = 'mf_cash_watermark';
 export const SALES_LEDGER_WATERMARK_KEY = 'mf_sales_ledger_watermark';
 // Egress Wave 2 pilot #3 (2026-11-23) — same reasoning again.
 export const LIFELENZ_ATTENDANCE_WATERMARK_KEY = 'mf_lifelenz_attendance_watermark';
+// QSRSoft Native MCP Server panel-wiring pass (2026-11-30) — same one-key-per-stream reasoning,
+// one watermark per MCP report.
+export const QSR_MCP_TIME_SLICE_WATERMARK_KEY = 'mf_qsr_mcp_time_slice_watermark';
+export const QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY = 'mf_qsr_mcp_service_time_stats_watermark';
 // Keyed by `loc|YYYY-MM-DD` (both already normalized the same way by loadLifeLenzSchedule — loc
 // unpadded, date always built as `new Date(r.date + 'T12:00:00')`, so re-deriving the same ISO
 // date string from either a cached row or a freshly-fetched delta row is safe and collision-free).
@@ -1123,6 +1127,22 @@ export function mergeHmeDtDelta(prevRows, deltaRows, { daysBack = 90 } = {}) {
   for (const r of (deltaRows || [])) byKey.set(keyOf(r), r);
   const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack); cutoff.setHours(0,0,0,0);
   return [...byKey.values()].filter(r => r.date >= cutoff);
+}
+
+// ── Watermark delta-sync merge, QSRSoft MCP panel-wiring pass (2026-11-30) ────────────────────
+// qsr_mcp_time_slice_summary / qsr_mcp_service_time_stats' real PK is (loc, dt) — both loaders
+// return `dt` verbatim as the plain 'YYYY-MM-DD' string Postgres' date type round-trips as (never
+// converted to a Date object, unlike the hme_dt/squadle loaders above), so the merge key is a
+// plain string concat, same shape as mergeLifelenzPayrollReadinessDelta's. Confirmed upsert-only
+// (no `.delete(` against either table anywhere in scripts/ — written only by qsrsoft-mcp-pull.mjs).
+export function mergeQsrMcpDelta(prevRows, deltaRows, { daysBack = 90 } = {}) {
+  const keyOf = r => r.loc + '|' + r.dt;
+  const byKey = new Map();
+  for (const r of (prevRows || [])) byKey.set(keyOf(r), r);
+  for (const r of (deltaRows || [])) byKey.set(keyOf(r), r);
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
+  const cutoffStr = cutoff.toISOString().slice(0, 10);
+  return [...byKey.values()].filter(r => r.dt >= cutoffStr);
 }
 
 // ── Watermark delta-sync merge, Wave 1 pilot #8 (egress, 2026-11-22) ──────────────────────────
@@ -2921,6 +2941,46 @@ function App() {
         });
         console.log(`[Meridian] ✓ ${hmeSince ? 'Delta-synced' : 'Loaded'} ${hmeRows.length} HME Cloud DT rows from Supabase${hmeSince ? ' (watermark sync)' : ''}`);
       }catch(e){console.warn('[Meridian] HME Cloud load failed:',e);} };
+      const _stQsrMcp = async () => {
+      try{
+        // QSRSoft Native MCP Server panel-wiring pass (2026-11-30) — see
+        // supabase/schema-qsrsoft-mcp-reports.sql / memory/finding-qsrsoft-mcp-token-recovery-2026-11-30.md.
+        // Two reports, same watermark delta-sync shape as every other pilot above (mergeQsrMcpDelta).
+        // ds.qsrMcpTimeSliceRows is the dsField stream-freshness.js's 'qsrMcp' STREAMS entry
+        // already watches (added in #2087) — must keep that exact name.
+        const tsSince = localStorage.getItem(QSR_MCP_TIME_SLICE_WATERMARK_KEY) || null;
+        const tsRows = await loadQsrMcpTimeSliceSummary({ since: tsSince });
+        if (!(tsSince && !tsRows.length)) {
+          const tsNewWatermark = maxUpdatedAt(tsRows, tsSince);
+          if (tsNewWatermark) {
+            try { localStorage.setItem(QSR_MCP_TIME_SLICE_WATERMARK_KEY, tsNewWatermark); } catch {}
+          }
+          setDs(prev=>{
+            if(!prev) return prev;
+            const merged = mergeQsrMcpDelta(prev.qsrMcpTimeSliceRows, tsRows, {});
+            const next = {...prev, qsrMcpTimeSliceRows: merged};
+            opfsSave(next).catch(()=>{});
+            return next;
+          });
+          console.log(`[Meridian] ✓ ${tsSince ? 'Delta-synced' : 'Loaded'} ${tsRows.length} QSRSoft MCP Time Slice Summary rows from Supabase${tsSince ? ' (watermark sync)' : ''}`);
+        }
+        const stsSince = localStorage.getItem(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY) || null;
+        const stsRows = await loadQsrMcpServiceTimeStats({ since: stsSince });
+        if (!(stsSince && !stsRows.length)) {
+          const stsNewWatermark = maxUpdatedAt(stsRows, stsSince);
+          if (stsNewWatermark) {
+            try { localStorage.setItem(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY, stsNewWatermark); } catch {}
+          }
+          setDs(prev=>{
+            if(!prev) return prev;
+            const merged = mergeQsrMcpDelta(prev.qsrMcpServiceTimeStatsRows, stsRows, {});
+            const next = {...prev, qsrMcpServiceTimeStatsRows: merged};
+            opfsSave(next).catch(()=>{});
+            return next;
+          });
+          console.log(`[Meridian] ✓ ${stsSince ? 'Delta-synced' : 'Loaded'} ${stsRows.length} QSRSoft MCP Service Time Stats rows from Supabase${stsSince ? ' (watermark sync)' : ''}`);
+        }
+      }catch(e){console.warn('[Meridian] QSRSoft MCP load failed:',e);} };
       const _stSquadle = async () => {
       try{
         // Squadle food-safety checklist (task #105 Phase 2) — raw JSONB per
@@ -3580,6 +3640,7 @@ function App() {
         _timedStage('T2 payrollReadiness', _stPayrollReadiness, _t2Start),
         _timedStage('T2 lifelenzDar', _stLifelenzDar, _t2Start),
         _timedStage('T2 hmeDt', _stHmeDt, _t2Start),
+        _timedStage('T2 qsrMcp', _stQsrMcp, _t2Start),
         _timedStage('T2 squadle', _stSquadle, _t2Start),
         _timedStage('T2 gradedVisits', _stGradedVisits, _t2Start),
         _timedStage('T2 complaintCases', _stComplaintCases, _t2Start),
