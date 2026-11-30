@@ -118,12 +118,19 @@ ingestion path:
 
 ## Not yet deployed / not yet live
 
-- `supabase functions deploy ingest-report` — needed before a dropped Contributors file actually
-  gets classified as `fob-contributors` server-side. Same "code fix pending a deploy" state the
-  2026-11-29 On-Hand/Variance sync-button fix was in before its own deploy.
+- ✅ **`ingest-report` deploy — DONE (owner-run, 2026-11-30, confirmed via `supabase functions
+  list`).** Owner reported "done" after running `supabase functions deploy ingest-report`
+  himself. Measured, not just taken on faith: `ingest-report` is at **version 14** (up from the
+  13 recorded after the 2026-11-28 deploy), `updated_at` **2026-11-30T01:05:41Z** — after this
+  PR's merge (~00:49 UTC same day). No prior `ezbr_sha256` was recorded for this function to
+  diff against (unlike `trigger-dar-sync`'s hash-check precedent in the 2026-11-29 finding
+  file), so the content match isn't independently provable from here — but the version bump +
+  post-merge timestamp together are real evidence of a fresh deploy, not a stale re-run. A
+  dropped Contributors file should now be classified `fob-contributors` server-side.
 - The watcher script's filename-filter edit is the owner's to make on his own Mac (see item 4
   above) — nothing here is blocked on it; a file dropped without that edit today is simply
-  ignored by the watcher, not corrupted or mis-classified.
+  ignored by the watcher, not corrupted or mis-classified. **Not yet confirmed done** — ask
+  before assuming a dropped Contributors file is actually being forwarded.
 - The client-side in-app drag-drop path (`src/parsers/index.js`'s `detectType()` /
   `src/engine/pipeline.js`'s type dispatch, the same session-only fallback on-hand/variance also
   have) was deliberately NOT extended to Contributors in this pass — the owner's workflow here is
