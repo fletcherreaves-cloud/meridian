@@ -178,6 +178,23 @@ export const STREAMS = [
   // _stInventorySummaryFreshness / supabase.js's loadQsrInventorySummaryFreshness) -- a single
   // {date} row, not the full ~10.5k-row table, since this check only needs the newest sync time.
   { key: 'inventorySummary', label: 'Inventory Summary/Usage',  dsField: 'qsrInventorySummaryRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  // QSRSoft Native MCP Server pull (2026-11-16, the sanctioned OAuth2 alternative to credential-
+  // login scraping -- supabase/schema-qsrsoft-mcp-reports.sql). Deliberately NOT paused -- this
+  // is the compliant channel itself, not one of the 33 scraping scripts. Added here 2026-11-30
+  // after its OAuth refresh token died silently for 13 days (invalid_grant/"session not found",
+  // scripts/lib/qsrsoft-mcp-auth.mjs) with zero freshness monitoring anywhere to catch it -- the
+  // schema file's own original comment ("nothing reads these tables yet... no STREAMS entry")
+  // was correct about why it was left out at the time, but meant the very first real outage went
+  // completely dark until a human happened to notice the Scheduling panel looked thin. `dsField`
+  // is NOT yet populated by any App.js eager-load stage (no panel reads this data yet either) --
+  // same precedent as `qsrSalesQtrHour` below: streamFreshness()'s own Array.isArray guard skips
+  // a field that's simply absent from `ds`, so this entry is inert for the client-side checklist
+  // until a real loader exists, but scheduled-pull-watchdog.mjs's matching PULL_REGISTRY entry
+  // queries Supabase directly and gets REAL protection immediately, regardless of whether
+  // anything in the app has started reading the data yet. `dt` is a genuine completed-day
+  // business date here (not a forward-looking schedule field), so no updatedAt-style clamp
+  // workaround is needed the way lifelenz_schedule's entry above needed one.
+  { key: 'qsrMcp', label: 'QSRSoft MCP (Time Slice Summary)', dsField: 'qsrMcpTimeSliceRows', dateField: 'dt', cadenceDays: 1, group: 'sales' },
   // ── Added 2026-09-16 (coverage audit) — 8 streams already eager-loaded into ds and consumed
   // by a live panel (Performance Reviews' auto-populate, One Pager, At-A-Glance's forecast) but
   // never covered here. Confirmed via a dedicated agent pass before adding, per this file's own
