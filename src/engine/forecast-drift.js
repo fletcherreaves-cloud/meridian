@@ -64,3 +64,24 @@ export function committedCapture(captures, committedCapturedDate) {
   if (!captures || !committedCapturedDate) return null;
   return captures.find(c => c.capturedDate === committedCapturedDate) || null;
 }
+
+// Monday of the week containing `d`, as a 'YYYY-MM-DD' string -- deliberately independent of
+// the app's weekStartDay setting, matching scripts/forecast-rolling-capture.mjs's own mondayOf()
+// (same definition, kept here too since that's a Node script and this is the shared pure engine
+// client code imports). forecast_rolling_captures/forecast_commits are ALWAYS keyed by this real
+// Monday, never by weekStartDay -- see this file's own header comment and the 2026-11-09
+// changelog ("weekly commits are keyed by the Monday of the week... deliberately independent of
+// settings.weekStartDay").
+//
+// Found live 2026-11-30: projections.js's "🔖 Commit this week" action passed its own `weekStart`
+// state (anchored to settings.weekStartDay, e.g. Wednesday) straight into the capture/commit
+// lookup, which expects a real Monday -- silently querying a date that never matches any real
+// target_period, so every store read as "no forecast captured yet" even though 440+ real weekly
+// captures existed for the correct Monday the same week. This is the fix: compute the real
+// Monday here, independent of whatever week the grid happens to be navigated to.
+export function mondayOf(d) {
+  const r = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12);
+  const dow = r.getDay(); // 0=Sun..6=Sat
+  r.setDate(r.getDate() + (dow === 0 ? -6 : 1 - dow));
+  return r;
+}
