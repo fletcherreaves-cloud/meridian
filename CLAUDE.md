@@ -308,10 +308,20 @@ correction, not an open item. Web search is a server-side tool: it resolves with
 response (never a client-round-tripped `tool_use`), and can itself return `stop_reason:
 'pause_turn'` if its own internal search loop runs long — `sage-chat/index.ts`'s round loop
 resumes it by resending the conversation with the paused assistant turn appended, per
-Anthropic's documented resume pattern. **12 tools total now.** System prompt
-(`src/views/sage.js`'s `buildSystemPrompt`) documents all 12 explicitly so SAGE calls them
-proactively — that file had also drifted before (claimed "nine tools" but only wrote up 8,
-missing `search_project_memory` entirely); re-verify both lists against the real code before
+Anthropic's documented resume pattern. ⚠️ **This paragraph's own "12 tools" had gone stale again
+by 2026-12-01 ([sweep:doc-drift]) — re-measured directly against `index.ts`'s real `TOOLS` array,
+14 tools, not 12.** Missing from the list above: `query_staffing_presence` (role-level staffing
+presence from raw QSRSoft clock punches — who worked, classified by role, never by name; the
+only tool that answers "who was on shift" rather than scheduled-vs-needed hours) and `log_event`
+(writes a store-level operational event straight into `org_events` — the same table/pipeline the
+in-app "+ Log Something" Quick-Capture entry point and Events Calendar use — then reports back
+any real measured historical sales impact for that event type/store from the Event Impact
+Registry). **`src/views/sage.js`'s `buildSystemPrompt` was NOT stale this time** — re-checked
+directly, its numbered tool list already runs 1–14 and documents both of these correctly; only
+this CLAUDE.md paragraph had fallen behind. **14 tools total now.** System prompt
+documents all 14 explicitly so SAGE calls them proactively — that file had also drifted before
+(claimed "nine tools" but only wrote up 8, missing `search_project_memory` entirely); re-verify
+both lists against the real code before
 trusting either, same standing warning as the top of this paragraph.
 
 **Self-instrumenting + prompt library (v4.487):** every SAGE answer has a **🐞 Log** action → opens a modal that turns the response into a **Task Queue** ticket (data-pull failures) or **Feature Request** (capability gaps) — auto-suggested by failure-language + data-source detection (`query_daily_activity`/`query_lifelenz_labor`/`query_forecast_snapshots`), pre-filled with the Q+A context AND a ready-to-paste **troubleshooting prompt** for Claude Code. Header **📚 Prompts** = saved-prompt library (`sage_prompts` table): save the current input, Use/Run/Delete saved prompts, and **⏰ Schedule** each to auto-run (daily/weekly at a UTC hour). **Phase 2 shipped (v4.488):** `scripts/sage-run.mjs` (hourly GitHub Action `.github/workflows/sage-run.yml`) signs in the `SAGE_RUNNER` service account → mints a user JWT → calls `sage-chat` for each due prompt → writes `sage_prompt_runs`, surfaced by the **first At-A-Glance tile "SAGE Scheduled Runs"** (`SageRunsTile` in analytics.js; added as `DEF_SECS[0]` + first grid child). `send`→`sendMessage(text)` refactor enables the headless call.
