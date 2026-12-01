@@ -19,7 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, ensureParsersXLSXReady } from '../src/parsers/index.js';
+import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 
@@ -201,6 +201,17 @@ export const HANDLERS = {
   // labor-exceptions' detail write already uses), from the SAME downloaded workbook, no second
   // download. See memory/finding-ops-report-two-row-header-and-manual-bucket-2026-11-30.md.
   'ops_report': { table: 'ops_rows', parse: (wb) => parseOpsData(wb), map: mapOpsRows },
+  // Added 2026-12-01 (manual-pull-folder expansion, memory/plan-manual-pull-schedule-2026-11-16.md)
+  // -- qsrsoft-register-audit-pull.mjs's own automated cron is paused (compliance), leaving
+  // `audit_rows` stale. parseRegisterAudit (src/parsers/index.js) was already built against the
+  // SAME column shape as audit_rows (field-for-field: drawerSales→drawer_sales, cashOSDollar→
+  // cash_os_dollar, tRedBCnt→t_red_b_cnt, etc. -- verified directly against the live table's
+  // schema, not assumed), so this is a clean drop-in, unlike DAR/Product Mix (see memory file
+  // for why those two need a different shape). The manual "Register Audit" export has no
+  // register_type column of its own -- it reports the cashier-drawer view only, matching
+  // qsrsoft-register-audit-pull.mjs's own mapRow() default ('cashier'), so manual rows upsert
+  // under that same register_type and get naturally superseded once the automated pull resumes.
+  'register-audit': { table: 'audit_rows', parse: (wb) => parseRegisterAudit(wb), map: mapRegisterAuditManual, onConflict: 'loc,date,emp,register_type', requireKeys: ['date', 'emp'] },
 };
 
 function mapSalesLedger(r) {
@@ -302,6 +313,32 @@ export function mapFobContributorsManual(r) {
     comp_waste_amt: num(r.compWasteAmt), raw_waste_amt: num(r.rawWasteAmt), condiments_amt: num(r.condimentsAmt),
     emp_mgr_meals_amt: num(r.empMgrMealsAmt), stat_variance_amt: num(r.statVarianceAmt), unexplained_amt: num(r.unexplainedAmt),
     discount_coupons_amt: num(r.discountCouponsAmt), total_base_food: num(r.totalBaseFood),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// loc is re-padded here for the same reason as mapOnHandManual/mapVarianceManual/
+// mapFobContributorsManual above -- parseRegisterAudit deliberately outputs the un-padded loc
+// the client-side manual-upload UI expects, and audit_rows (like every qsr_* manual-upload
+// target) stores the 7-char zero-padded form. register_type is fixed to 'cashier' (see HANDLERS
+// comment above) since the manual export carries no register-type column of its own -- empId/
+// empToken/manualRefCnt are left null, matching the real gaps parseRegisterAudit's own output
+// already has for them (never fabricated).
+export function mapRegisterAuditManual(r) {
+  return {
+    loc: String(r.loc).padStart(7, '0'), date: ymd(r.date), emp: r.emp, register_type: 'cashier',
+    emp_id: null, emp_token: null,
+    drawer_sales: num(r.drawerSales), avg_check: num(r.avgCheck),
+    drawer_opens: num(r.drawerOpens), drawer_gc: num(r.drawerGC),
+    emp_meal_disc: num(r.empMealDisc), emp_meal_ch: num(r.empMealCh),
+    manual_ref_amt: num(r.manualRefAmt), manual_ref_cnt: null,
+    refund_cnt: num(r.refundCnt), refund_cash: num(r.refundCash), refund_cashless: num(r.refundCashless),
+    mgr_meal_amt: num(r.mgrMealAmt), mgr_meal_cnt: num(r.mgrMealCnt),
+    cash_os_dollar: num(r.cashOSDollar), cash_os_pct: num(r.cashOSPct),
+    pos_over_amt: num(r.posOverAmt), pos_over_cnt: num(r.posOverCnt),
+    promo_amt: num(r.promoAmt), promo_cnt: num(r.promoCnt), promo_pct: num(r.promoPct),
+    t_red_b_cnt: num(r.tRedBCnt), t_red_b_pct: num(r.tRedBPct), t_red_b_avg: num(r.tRedBAvg), t_red_b_dollar: num(r.tRedBDollar),
+    t_red_a_cnt: num(r.tRedACnt), t_red_a_pct: num(r.tRedAPct), t_red_a_avg: num(r.tRedAAvg), t_red_a_dollar: num(r.tRedADollar),
     updated_at: new Date().toISOString(),
   };
 }

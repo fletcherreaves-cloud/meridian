@@ -40,6 +40,10 @@ function detectReportType(filename: string): string {
   // same compliance pause, see memory/finding-fob-contributors-manual-upload-2026-11-30.md.
   // Filename pattern: "<loc>_Contributors_Current Month_<start>_to_<end>.xlsx".
   if (fn.includes('contributors')) return 'fob-contributors';
+  // Register Audit manual export (2026-12-01, manual-pull-folder expansion) -- audit_rows'
+  // automated cron is paused (same compliance pause), see memory/plan-manual-pull-schedule-
+  // 2026-11-16.md. Mirrors detectType's own "register audit" needle in parsers/index.js.
+  if (fn.includes('register audit')) return 'register-audit';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';
   // SMG VOICE Operator Performance Reports (filename: McDonalds_VOICE_Operator_Performance_XXXXXXXXXX.PDF)
