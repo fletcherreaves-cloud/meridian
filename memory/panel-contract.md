@@ -394,3 +394,55 @@ Full suite re-run after these 3 conversions: 822 test files / 7572 tests passed 
 +1 file / +25 tests — 24 pre-existing unaffected plus the 1 new multi-select interaction test).
 Build clean, payload budget unaffected (no new static import; `LocationSelector`/
 `PanelControls.js` was already in each touched panel's existing bundle).
+
+### 2026-12-01 — `[sweep:panel-contract]` closes `visit-readiness.js`, corrects `checklist-fill.js`
+
+The scheduled weekly sweep's first run of this dimension (never formally run under the
+`[sweep:panel-contract]` tag before, despite the 2026-11-10 work above). Re-measured the
+"2026-11-10" section's own named backlog ("`visit-readiness.js`/`checklist-fill.js`'s own
+reporting surfaces") against the real code rather than trusting the earlier guess:
+
+- **`visit-readiness.js` IS a genuine candidate, now converted** — read it directly:
+  `locScope` → a `scope` string (`'all'|'ok'|'fl'|'grp:X'|loc`) → `locs`, the *exact* shape
+  `weekly-count-status-report.js`/`count-timing-report.js`/`missed-count-report.js` already
+  carry `multi:true` on. Added the identical bypass (`locScope.level === 'multi'` short-circuits
+  straight to `locScope.ids`, ahead of the scope-string translation) plus a `scopeLabel` case
+  (`"Custom (N stores)"`), and `multi: true` on the existing `LocationSelector` call. Zero change
+  to the single-pick behavior — every existing All/State/Patch/Store selection still produces the
+  identical `locs` it did before. Verified through the real rendered multi-select (picking 2 of 3
+  real stores and confirming the roster narrows to exactly those two), not just by reading the
+  code — `dispatch-sweep-panel-contract-visit-readiness-multi-2026-12-01.test.js`.
+- **`checklist-fill.js` is NOT a candidate — this file's own earlier backlog note was wrong to
+  group it with `visit-readiness.js`.** Read it directly: its `LocationSelector` is `mode:'store'`
+  (single-store only) and feeds filling out ONE checklist for ONE store — there is no "generate a
+  combined report across an arbitrary set of stores" operation to bypass into, the same category
+  as `trends.js`'s own 2026-11-10 correction ("measured and found NOT a real candidate"). A
+  checklist submission is inherently a single-store action; `multi:true` would have no filtering
+  behavior to attach to.
+- **Also checked `analytics.js`'s District Priority Brief** (`AttentionPanel`'s `orgFilter`,
+  the panel this file's own §3 already documents as `LocationSelector`-converted) as a plausible
+  reading of this backlog's vague "District rollup/comparison views" phrase — also NOT a
+  candidate. It's a `mode:'progressive'` dashboard filter (which store of the ranked
+  Action-Required/Watch-Closely/Running-Well list is dashboard filter scoped to), not an
+  aggregate-report generator producing one combined output across a chosen store set the way
+  `pricing-engine.js`'s Cross-Store Compare or the Reports▾ hub exports are — `mode:'progressive'`
+  call sites are documented above as deliberately staying on pill rendering, and the same
+  reasoning extends to not needing `multi:true` layered under them.
+
+Also re-measured, not copied forward: current `route:true` adoption is **68 of 128** registered
+panels (`panels.filter(p=>p.route===true).length` / `panels.length`, the live `PANELS` export —
+not the stale "34 of 94" figure above, which this entry does NOT correct inline since that number
+describes a point in time, not a live claim; re-measure at the source per this file's own
+standing rule rather than trusting either figure going forward). Both ratchet `CEILING`s
+(`ratchet-modal-backdrop-bypass.test.js` = 39, `ratchet-mobile-table-horizontal-scroll.test.js` =
+0) were re-verified exactly accurate against the live grep counts — no drift, nothing to lower.
+
+Full suite re-run after this conversion: 955 test files / 8691 tests, with exactly 5 pre-existing
+failures across 3 files (`daypart-oepe-report-panel.test.js`, `dt-oepe-report-panel.test.js`,
+`sweep-data-sourcing-targets-vs-actual-2026-11-17.test.js`) — confirmed NOT caused by this change
+(CLAUDE.md's "a check red on the base branch too" rule): reproduced identically against this
+branch's base commit with this PR's diff stashed out. All date-dependent (MTD/YTD/"current
+in-progress month" fixtures), tripped by the real calendar crossing into December — a separate,
+genuine bug for the `data-sourcing`/`doc-drift` rotation to pick up another week, not this
+dimension's scope. 10/10 of this PR's own touched/added tests pass. Build clean, within payload
+budget (no new static import).
