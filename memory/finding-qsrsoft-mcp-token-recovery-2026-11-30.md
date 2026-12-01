@@ -109,3 +109,19 @@ Measured outcome: both MCP tables went from 52 rows / max `dt` 2026-11-15 to 160
 - **Reading `qsr_mcp_token_cache.refresh_token` back out is blocked by design** (this session's
   own write-guard refused a read that would have displayed the live secret value) — verify
   rotation via `updated_at` only, never by printing the token.
+- **QSRSoft's own admin-control surface for this connection** (found 2026-12-01, owner pasted
+  the real support article — "CoachQ and External AI Agents"): **My Profile → EXTERNAL AI
+  AGENTS** in MyQSRSoft lists every connected AI agent and lets the OWNER kill one directly from
+  there ("Each connection listed can be expanded... includes a 'disconnect' button"). Separately,
+  an **admin** can force-kill any user's connection org-wide by toggling that user's "External AI
+  Agent Access" permission off — this is the real emergency-revoke lever if the manual PKCE
+  recovery procedure above is ever being abused or needs to be shut off fast, and it doesn't
+  require finding/rotating anything in Supabase. **Not yet confirmed**: whether this specific
+  connection (`client_id: https://claude.ai/oauth/claude-code-client-metadata`, authorized once
+  via the manual PKCE flow, not through this literal UI) actually shows up in that My-Profile
+  list — the owner was shown a screenshot of that panel reading "No AI agents are connected yet"
+  for a different context, so this is worth the owner checking directly rather than assumed
+  either way. The sanctioned data scope per that same article ("Daily sales, Quarter-hour sales,
+  Transaction counts, Service times") matches exactly what the two pulled report types
+  (Time Slice Summary, Service Time Statistics) already cover — confirms nothing in-scope is
+  being left unpulled.
