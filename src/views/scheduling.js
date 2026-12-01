@@ -6,6 +6,7 @@ import { metricDaily } from '../engine/metric-source.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { schedHrsOf, fcstHrsOf, normLaborPct } from '../engine/schedule-summary.js';
 import { ratioOfSumsDerived } from '../engine/weighted.js';
+import { weekStartOf } from '../utils/date.js';
 
 const { useState, useMemo, useCallback } = React;
 
@@ -312,7 +313,15 @@ const AVG_RATES = {
 };
 
 function normLoc(loc) { return String(parseInt(loc,10) || loc); }
-function weekWednesday(d) { const s=new Date(d); s.setDate(d.getDate()-((d.getDay()-3+7)%7)); s.setHours(0,0,0,0); return s; }
+// [sweep:duplication] (2026-12-01) -- used to hand-roll the Wednesday anchor with the day
+// hardcoded (`(d.getDay()-3+7)%7`), the exact bug class weekStartOf() was built to eliminate
+// (changelog 5.059: "23 distinct week-boundary computations across 13 files, of which 12
+// hardcoded a day"). Currently produces the same result as weekStartOf() since
+// settings.weekStartDay defaults to 3 -- but silently stops matching every other weekly view
+// in the app (Schedule Summary, Projections, Analytics, etc., all of which read the live
+// setting) the moment that default is ever changed. weekStartOf()'s own doc comment: "If you
+// find yourself computing a week boundary by hand, that is the bug."
+export function weekWednesday(d) { return weekStartOf(d); }
 function weekKey(wed) { return wed.toISOString().slice(0,10); }
 function weekLabel(wed) {
   const tue=new Date(wed); tue.setDate(wed.getDate()+6);

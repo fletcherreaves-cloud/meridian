@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { sName, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
-import { dKey, businessDate } from '../utils/date.js';
+import { dKey, businessDate, weekStartOf } from '../utils/date.js';
 import { fN } from '../utils/fmt.js';
 import { metricSeries, dailyDataFreshness, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError, ensureLazyFill, isLazyFillPending, isLazyFillError } from '../engine/metric-source.js';
 import {
@@ -260,7 +260,17 @@ function computeRecords(ds, windowDays) {
   const weekMap = {}, weekGCMap = {};
   for (const d of days) {
     const dt  = d.date instanceof Date ? d.date : new Date(d.dk + 'T00:00:00');
-    const ws  = new Date(dt); ws.setDate(dt.getDate() - dt.getDay());
+    // [sweep:duplication] (2026-12-01) -- this used to hand-roll a Sunday-anchored week
+    // boundary (`dt.getDate() - dt.getDay()`), silently disagreeing with every other weekly
+    // view in the app: `_weekStartDay` defaults to 3 (Wednesday, "McDonald's standard" --
+    // date.js's own header) and is wired live from `settings.weekStartDay` (App.js), so the
+    // real business week here runs Wed-Tue, not Sun-Sat. weekStartOf()'s own doc comment:
+    // "If you find yourself computing a week boundary by hand, that is the bug." This panel's
+    // "record week" sales/GC figures were being summed over calendar days that don't match
+    // the business week every other weekly report (Schedule Summary, Smart Targets, etc.)
+    // slices by -- not comparable, and liable to pick a different specific week as "the
+    // record" than the real business-week total would.
+    const ws  = weekStartOf(dt);
     const wdk = dKey(ws);
     const k   = d.loc + '_' + wdk;
     if (!weekMap[k])   weekMap[k]   = { loc:d.loc, wdk, sales:0 };
