@@ -78,7 +78,7 @@
 //
 // This is the single source of truth for the ordering rule, and metric-source-order.test.js
 // asserts against it: no chain may place a manual stream ahead of an auto one.
-export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'ctrlRows', 'auditRows', 'fobRows']);
+export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualRows']);
 
 const _dk = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 
@@ -94,12 +94,12 @@ export const METRIC_SOURCES = {
   // memory/finding-lifelenz-dar-schema-2026-11-17.md's Phase 3 section for the full table).
   // Ordered after qsrActSummaryRows (the longer-standing, richer auto source) and before
   // laborRows (manual, last-resort) per the standing auto-before-manual rule.
-  sales:     { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'sales'], ['qsrActSummaryRows', 'allNetSales'], ['lifelenzDarDailyRows', 'netSales'], ['laborRows', 'sales']] },
+  sales:     { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'sales'], ['qsrActSummaryRows', 'allNetSales'], ['lifelenzDarDailyRows', 'netSales'], ['laborRows', 'sales'], ['darManualRows', 'sales']] },
   // lifelenzDarDailyRows.transactions added 2026-11-18 — owner decision: use LifeLenz DAR for
   // the metrics it covers as-is (practicality over a full per-field reconciliation project,
   // unlike `sales` above which got the real measurement first). A UI disclaimer covers the
   // resulting small variance against QSRSoft. See memory/finding-lifelenz-dar-schema-2026-11-17.md.
-  gc:        { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'gc'], ['glimpseRows', 'gc'], ['lifelenzDarDailyRows', 'transactions'], ['laborRows', 'gc']] },
+  gc:        { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'gc'], ['glimpseRows', 'gc'], ['lifelenzDarDailyRows', 'transactions'], ['laborRows', 'gc'], ['darManualRows', 'gc']] },
   // Projected (plan) guests / sales per day — QSRSoft's own forecast (DAR proj_total_transactions
   // / proj_sales_dollars). The "what the store should deliver" baseline. projSales drives the
   // One-Pager GC/sales-to-plan opportunity ($ shortfall vs plan — bounded + sane).
@@ -179,7 +179,7 @@ export const METRIC_SOURCES = {
   // ahead of opsServiceRows/lifelenzDarDailyRows's rougher approximations. Completed-days-only
   // (no intraday equivalent), so it naturally yields to qsrActSummaryRows for today when that
   // pull is live. See memory/finding-qsrsoft-mcp-token-recovery-2026-11-30.md.
-  oepe:      { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'oepe'], ['qsrActSummaryRows', 'oepe'], ['qsrMcpServiceTimeStatsRows', 'oepeNoPark'], ['opsServiceRows', 'oepe'], ['lifelenzDarDailyRows', 'avgDtServiceTime'], ['opsRows', 'oepe']],
+  oepe:      { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'oepe'], ['qsrActSummaryRows', 'oepe'], ['qsrMcpServiceTimeStatsRows', 'oepeNoPark'], ['opsServiceRows', 'oepe'], ['lifelenzDarDailyRows', 'avgDtServiceTime'], ['opsRows', 'oepe'], ['darManualRows', 'oepe']],
                derive: { inputs: ['oepeNumSec', 'dtTransCnt'], fn: (num, cnt) => (cnt > 0 ? num / cnt : null), kind: 'ratio' } },
   // KVS Time per GC (seconds) — manual Ops, then emailed Glimpse, then the cloud-fresh DAR
   // (= total MFY serve time ÷ total MFY trans, reconciled to the DAR report's KVS Time Per GC
@@ -218,7 +218,7 @@ export const METRIC_SOURCES = {
   // qsrMcpServiceTimeStatsRows.r2p added 2026-11-30 (same MCP pass as oepe/kvst above) — MCP's
   // own field is already named plainly `r2p`, no naming trap here. Ranked right after
   // qsrActSummaryRows, same reasoning as oepe.
-  r2p:       { mode: 'pos', direction: 'lower', srcs: [['qsrActSummaryRows', 'r2p'], ['qsrMcpServiceTimeStatsRows', 'r2p'], ['lifelenzDarDailyRows', 'avgFcServiceTime'], ['opsRows', 'r2p']],
+  r2p:       { mode: 'pos', direction: 'lower', srcs: [['qsrActSummaryRows', 'r2p'], ['qsrMcpServiceTimeStatsRows', 'r2p'], ['lifelenzDarDailyRows', 'avgFcServiceTime'], ['opsRows', 'r2p'], ['darManualRows', 'r2p']],
                derive: { inputs: ['r2pNumSec', 'fcTransCnt'], fn: (num, cnt) => (cnt > 0 ? num / cnt : null), kind: 'ratio' } },
   // Labor — PUNCHED Labor % for ALL locations (Notes 35 + 2026-08-03 correction). Glimpse FIRST,
   // then Controls, then manual Labor rows. Controls (ctrlRows.laborPct) was supposed to already
@@ -483,7 +483,7 @@ export const METRIC_SOURCES = {
   // last-resort (runs only after ALL of srcs, laborRows included, has been checked), which
   // would leave a stale manual value ranked ahead of an always-fresh DAR-backed number for any
   // day laborRows happens to cover. That shared mechanism is untouched for every other metric.
-  avgCheck:       { mode: 'pos', direction: 'higher', srcs: [['glimpseRows', 'avgCheck'], ['cashRows', 'avgCheck'], ['salesLedgerRows', 'avgCheck'], ['laborRows', 'avgCheck']],
+  avgCheck:       { mode: 'pos', direction: 'higher', srcs: [['glimpseRows', 'avgCheck'], ['cashRows', 'avgCheck'], ['salesLedgerRows', 'avgCheck'], ['laborRows', 'avgCheck'], ['darManualRows', 'check']],
                     derive: { inputs: ['sales', 'gc'], fn: (s, g) => (g > 0 ? s / g : null), kind: 'ratio' } },
 
   // DT mix % of sales — manual Labor, then the emailed Sales Ledger (same field name), then
@@ -880,7 +880,7 @@ export const MANUAL_ONLY_METRICS = {
 // dash.js, store-analytics.js) calls ensureLazyFill() on open instead, same reference pattern
 // auditRows already established. Both share one loadPeaksRows() fetch — see App.js's
 // configureLazyFill wiring.
-export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows']);
+export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualRows', 'pmixManualRows']);
 
 let _lazyFillHook = null;                 // { setDs, loaders: { [src]: () => Promise<rows> } }
 const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'error'

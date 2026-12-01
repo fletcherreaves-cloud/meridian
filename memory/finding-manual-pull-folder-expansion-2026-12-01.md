@@ -113,8 +113,75 @@ paths already guard against, but a guessed header string that's merely CLOSE to 
 could match wrong). Next step: get a real "Product Mix" export sample from the owner before
 writing this parser extension.
 
+## Update (same day) — DAR-manual and Product Mix built after all, per owner's explicit go-ahead
+
+Owner's response to the above: *"Probably move right in to the others as well. Can't hurt to have
+them there."* Built both, but NOT by forcing them into their automated tables' real schemas (the
+shape mismatches above are real and unchanged) — instead via two NEW dedicated tables that
+sidestep each mismatch entirely, same safety posture as the deferral above, just resolved by
+building the correct shape rather than skipping it:
+
+- **`qsr_dar_manual`** (`supabase/schema.sql`) mirrors `parseDARData`'s own narrow shape (`loc,
+  date, hour, oepe, oepe_pk, r2p, ctp, sales, gc, check_avg`), PK `(loc, date, hour)`. Registered
+  as the LAST entry in `metric-source.js`'s `oepe`/`r2p`/`sales`/`gc`/`avgCheck` `srcs` arrays —
+  confirmed by reading `metricDaily`'s own resolver that `srcs` are checked strictly in order and
+  a hit returns immediately (never reaching the `derive` ratio-from-raw-legs fallback below it),
+  so placement matters: `darManualRows` sits after every existing source including `opsRows`
+  (the pre-existing manual tier for `oepe`/`r2p`), and for `avgCheck` specifically it sits in the
+  same position `laborRows` already occupies ahead of that metric's own `derive` step — not a new
+  precedent, the existing design already ranks a manual `srcs` entry above a `derive` fallback.
+  `LAZY_FILL_SOURCES` gained `darManualRows` (`metric-source.js`) + a `loadDarManual` loader
+  (`src/lib/supabase.js`, bounded 60-day window, same shape as `loadQsrOnHand`) + a
+  `configureLazyFill` registration (`App.js`) — loaded on demand the first time a chain actually
+  needs it, never eagerly at startup, same pattern as `auditRows`/`wasteRows`/`pmixRows`. `ctp`
+  has no existing standalone metric in `metric-source.js` to register against — stored in the new
+  table regardless (real data, worth keeping) but no new metric pipeline was invented for it; that
+  would be a product decision (does CTP deserve its own tracked metric?), not a wiring task.
+- **`qsr_pmix_manual`** keys on `(loc, date, item)` — no `price` in the key at all, sidestepping
+  the uncertainty rather than guessing a column name against a real file this agent never saw.
+  `parsePMixData`'s own rows carry no `loc`/`date` (built for a client-upload flow that supplies
+  both from context), so the HANDLERS `parse` step derives them from the filename itself
+  (`locFrom`/`lastDateFrom`, same numeric-prefix / "last date = as-of end date" convention
+  `_parseLocAndPeriod`/`parseFobContributors` already established). `pmixManualRows` is registered
+  in `LAZY_FILL_SOURCES` and has a working loader (`loadPmixManual`), but **deliberately has no
+  panel-level consumer wired yet** — merging it into the Pricing Engine's existing `ds.pmixRows`
+  display (`labor-tools.js`) would touch a panel with its own bounded/wide-tier fetch logic this
+  agent hasn't fully audited, and rushing that merge risks the same mistake class this whole file
+  exists to avoid. The data lands in the real table either way (satisfies "can't hurt to have them
+  there" literally); showing it in the Pricing Engine is a real, scoped follow-on, not done here.
+
+New HANDLERS entries (`scripts/qsrsoft-email-parse.mjs`): `'dar-manual'` → `qsr_dar_manual`
+(`onConflict: 'loc,date,hour'`), `'pmix-manual'` → `qsr_pmix_manual` (`onConflict:
+'loc,date,item'`). New filename detection (`ingest-report/index.ts`): `"daily activity report"`/
+`"daily_activity"` → `'dar-manual'`, `"product mix"`/`"product_mix"`/`"pmix"` → `'pmix-manual'`
+(mirrors `detectType`'s own needles in `src/parsers/index.js`).
+
+Tests: `src/__tests__/dispatch-dar-pmix-manual-upload-2026-12-01.test.js` (15 cases — parser
+tests against synthetic fixtures built from each parser's own documented shape, same caveat as
+the Register Audit test; write-side mapper/HANDLERS tests; a filename-derivation test for
+Product Mix's loc/date-from-filename step). `src/__tests__/metric-source-lazy-fill.test.js`
+updated (`LAZY_FILL_SOURCES` now includes `darManualRows`/`pmixManualRows`) + one new test
+proving `darManualRows` actually resolves for `oepe` as the last-resort fallback via the real
+`metricDaily` resolver, not just a registry-membership check.
+
+**⚠️ Three manual steps outstanding, none done from this session (destructive-action permission
+classifier blocked each one):**
+1. **Schema DDL** — `supabase/schema.sql`'s new `qsr_dar_manual`/`qsr_pmix_manual` table
+   definitions need to actually be run against production (Supabase SQL editor, or `supabase db
+   query --yes`). Until this runs, both new HANDLERS entries will fail every upsert with a
+   "relation does not exist" error the moment a matching file is dropped in the folder.
+2. **Edge Function deploy** — `supabase functions deploy ingest-report --no-verify-jwt` (also
+   still outstanding from the Register Audit pass above — covers all three new filename
+   detections in one deploy, not three separate ones).
+3. **Local-watcher filename filter** — add `"daily activity report"`/`"product mix"` substring
+   checks alongside the existing ones, same one-line-instruction pattern as every prior addition
+   to this pipeline (watcher script lives only on the owner's Mac, not committed here).
+
 ## Standing note
 
-Both deferred items are genuinely bigger lifts than Register Audit was, not harder versions of the
-same five-minute edit — don't reach for the FOB-Contributors template on either without re-reading
-this file's shape-mismatch reasoning first.
+All three new wirings (Register Audit, DAR-manual, Product Mix) deliberately avoided writing into
+their richer automated tables where the shapes didn't match — Register Audit got a clean 1:1
+drop-in because its shape genuinely matched; DAR-manual and Product Mix got dedicated tables
+instead of a forced fit. Don't reach for the "just upsert into the automated table" shortcut on a
+future manual-pull candidate without first checking its shape against the real target schema the
+way this file did.

@@ -44,6 +44,12 @@ function detectReportType(filename: string): string {
   // automated cron is paused (same compliance pause), see memory/plan-manual-pull-schedule-
   // 2026-11-16.md. Mirrors detectType's own "register audit" needle in parsers/index.js.
   if (fn.includes('register audit')) return 'register-audit';
+  // DAR-manual / Product Mix manual exports (2026-12-01, same pass) -- mirror detectType's own
+  // needles in parsers/index.js. Written into dedicated qsr_dar_manual/qsr_pmix_manual tables,
+  // not the automated qsr_daily_activity/qsr_product_mix ones -- see those tables' own
+  // schema.sql comments for why.
+  if (fn.includes('daily activity report') || fn.includes('daily_activity')) return 'dar-manual';
+  if (fn.includes('product mix') || fn.includes('product_mix') || fn.includes('pmix')) return 'pmix-manual';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';
   // SMG VOICE Operator Performance Reports (filename: McDonalds_VOICE_Operator_Performance_XXXXXXXXXX.PDF)

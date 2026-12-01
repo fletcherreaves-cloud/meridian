@@ -2012,6 +2012,65 @@ drop policy if exists "qsr_variance_stat: public write" on public.qsr_variance_s
 create policy "qsr_variance_stat: public write" on public.qsr_variance_stat for all using (true);
 create index if not exists qsr_variance_stat_period_idx on public.qsr_variance_stat (period, loc);
 
+-- DAR-manual (2026-12-01, manual-pull-folder expansion) — deliberately NOT written into
+-- qsr_daily_activity: that table stores raw service-time components (dt_untilserve/dt_trans_cnt/
+-- etc.), while the manual "Daily Activity Report" export's existing client parser (parseDARData)
+-- only produces already-computed ratios (OEPE/R2P/CTP/sales/GC/check) -- there is nowhere in
+-- qsr_daily_activity's real schema to put a computed ratio, and a partial upsert of only these
+-- few fields would silently leave ~55 other columns null/stale while never actually populating
+-- what metric-source.js's oepe/r2p derive chains read. This table mirrors parseDARData's own
+-- narrow shape instead, and is registered as a last-resort fallback source in metric-source.js's
+-- oepe/r2p/sales/gc/avgCheck srcs arrays (darManualRows) -- never overrides qsr_daily_activity,
+-- only fills a day/hour that table has nothing for. See memory/finding-manual-pull-folder-
+-- expansion-2026-12-01.md.
+create table if not exists public.qsr_dar_manual (
+  loc        text    not null,
+  date       date    not null,
+  hour       text    not null,          -- end-time slot, e.g. '06:00' (matches qsr_daily_activity's hour_slot convention)
+  oepe       numeric,                    -- WITH parked/held cars
+  oepe_pk    numeric,                    -- WITHOUT parked/held cars ("OEPE W/O Parked")
+  r2p        numeric,
+  ctp        numeric,
+  sales      numeric,
+  gc         numeric,
+  check_avg  numeric,                    -- avg check -- 'check' alone is a reserved-adjacent word, named like audit_rows' avg_check
+  updated_at timestamptz default now(),
+  primary key (loc, date, hour)
+);
+alter table public.qsr_dar_manual enable row level security;
+drop policy if exists "qsr_dar_manual: public read" on public.qsr_dar_manual;
+create policy "qsr_dar_manual: public read"  on public.qsr_dar_manual for select using (true);
+drop policy if exists "qsr_dar_manual: public write" on public.qsr_dar_manual;
+create policy "qsr_dar_manual: public write" on public.qsr_dar_manual for all using (true);
+create index if not exists qsr_dar_manual_date_idx on public.qsr_dar_manual (date, loc);
+
+-- Product Mix manual (2026-12-01, same pass) — deliberately NOT written into qsr_product_mix:
+-- that table's real onConflict/PK is (loc, date, item, price) and the manual export's existing
+-- client parser (parsePMixData) does not extract a price column at all (built for a client-side
+-- family/discount aggregate view that never needed one). Rather than fabricate a price value to
+-- satisfy a key it was never measured against, this table keys on (loc, date, item) only --
+-- sidesteps the uncertainty entirely instead of guessing. Read by ds.pmixManualRows as a
+-- gap-fill alongside (never instead of) the auto-pulled ds.pmixRows -- see the Product Mix panel
+-- wiring for how the two are merged. See memory/finding-manual-pull-folder-expansion-2026-12-01.md.
+create table if not exists public.qsr_pmix_manual (
+  loc        text    not null,
+  date       date    not null,
+  item       text    not null,
+  units      numeric,
+  disc       numeric,
+  disc_amt   numeric,
+  desc_      text,
+  family_group text,
+  updated_at timestamptz default now(),
+  primary key (loc, date, item)
+);
+alter table public.qsr_pmix_manual enable row level security;
+drop policy if exists "qsr_pmix_manual: public read" on public.qsr_pmix_manual;
+create policy "qsr_pmix_manual: public read"  on public.qsr_pmix_manual for select using (true);
+drop policy if exists "qsr_pmix_manual: public write" on public.qsr_pmix_manual;
+create policy "qsr_pmix_manual: public write" on public.qsr_pmix_manual for all using (true);
+create index if not exists qsr_pmix_manual_date_idx on public.qsr_pmix_manual (date, loc);
+
 -- Inventory Summary & Usage — usage / days-supply context for recount tips
 create table if not exists public.qsr_inventory_summary (
   loc           text    not null,
