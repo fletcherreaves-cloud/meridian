@@ -698,12 +698,18 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
     : locScope.level === 'store' ? locScope.id : 'all';
   const groups = useMemo(() => { try { return supervisorGroups() || {}; } catch { return {}; } }, []);
   const locs = useMemo(() => {
+    // multi (sweep:panel-contract, 2026-12-01 — same pattern weekly-count-status-report.js/
+    // count-timing-report.js/missed-count-report.js already use): an explicit loc list straight
+    // off locScope, bypassing the scope-string translation entirely, since an arbitrary
+    // cross-state/cross-patch combination has no single token to encode it as.
+    if (locScope.level === 'multi') return (locScope.ids || []).map(l => String(l).replace(/^0+/, ''));
     if (String(scope).startsWith('grp:')) return (groups[scope.slice(4)] || []).map(l => String(l).replace(/^0+/, ''));
     return Object.keys(STORE_NAMES).filter(l =>
       scope === 'all' ? true : scope === 'ok' ? (INV_ORG_COORDS[l] || {}).state === 'OK'
         : scope === 'fl' ? (INV_ORG_COORDS[l] || {}).state === 'FL' : l === scope);
-  }, [scope, groups]);
-  const scopeLabel = scope === 'all' ? 'All stores' : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
+  }, [scope, groups, locScope]);
+  const scopeLabel = locScope.level === 'multi' ? `Custom (${locs.length} store${locs.length === 1 ? '' : 's'})`
+    : scope === 'all' ? 'All stores' : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
     : String(scope).startsWith('grp:') ? ('Patch ' + scope.slice(4)) : (sNameC(scope) || sName(scope));
   const res = useMemo(() => computeVisitReadiness(ds, { locs }), [ds, locs]);
   const [expanded, setExpanded] = useState(null);
@@ -739,7 +745,7 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
   },
     // ── Scope + report options ──
     h('div', { style: { padding: '0 0 10px', borderBottom: '.5px solid var(--bdr)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h(LocationSelector, { stores: Object.keys(STORE_NAMES).map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locScope, onChange: setLocScope, mode: 'full', variant: 'dropdown' }),
+      h(LocationSelector, { stores: Object.keys(STORE_NAMES).map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locScope, onChange: setLocScope, mode: 'full', variant: 'dropdown', multi: true }),
       h('span', { style: { fontSize: 9.5, color: 'var(--text3)' } }, scopeLabel + ' · ' + (res.stores || []).length + ' with data'),
       h('span', { style: { flex: 1 } })),
 
