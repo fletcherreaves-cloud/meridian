@@ -28,11 +28,19 @@ const WINDOW = 600; // chars scanned forward from each overflowX:'auto' for a ta
 
 /** Sites where a wide table intentionally has no minWidth on the TABLE itself (documented, not
  * an oversight) — the scan only checks the table's own style block, so it can't see a minWidth
- * expressed per-column instead. */
+ * expressed per-column instead.
+ *
+ * Keyed by `file#enclosingFunctionName` (nearestFnName below), NOT `file:line` — CLAUDE.md's
+ * own standing rule against citing line numbers in anything that outlives a session applies to
+ * a test's own exemption keys too, not just memory/comment prose. Found live (2026-12-01): the
+ * old `'src/views/scheduling.js:178'` key broke the moment an unrelated edit added one import
+ * line above it, shifting every line below by one and silently turning a real exemption into a
+ * reported false-positive violation. A function name survives that kind of edit; a line number
+ * does not. */
 const EXEMPT = {
-  'src/views/scheduling.js:178': 'StoreScheduleTable — each column already carries its own ' +
-    'minWidth (cols[].w, summing to 734px), which forces the table past width:100% exactly like ' +
-    'a table-level minWidth would; there is nothing to fix here.',
+  'src/views/scheduling.js#StoreScheduleTable': 'each column already carries its own minWidth ' +
+    '(cols[].w, summing to 734px), which forces the table past width:100% exactly like a ' +
+    'table-level minWidth would; there is nothing to fix here.',
 };
 
 function jsFiles(dir) {
@@ -64,6 +72,31 @@ function lineOf(text, idx) {
   return text.slice(0, idx).split('\n').length;
 }
 
+/** The innermost `function Name(...) { ... }` whose BODY actually contains `idx` — a stable
+ * anchor for EXEMPT that survives line drift elsewhere in the file, unlike a raw line number.
+ * Deliberately only matches `function Name(` declarations, not `const name = (...) =>` — a
+ * component/helper worth exempting by name is consistently declared that way in this codebase
+ * (StoreScheduleTable, MetricCard, ...), while a nearest-preceding-declaration scan would
+ * instead pick up a local lowercase helper const (e.g. `tdS`) defined between the enclosing
+ * function's start and the site, which isn't a stable or meaningful anchor. Falls back to null
+ * (never exempt-matchable) if no enclosing function declaration contains the site. */
+function nearestFnName(text, idx) {
+  // The regex's own match already ends at the function body's opening '{' (its last token is
+  // `\s*\{`) — start extractBraces from THERE, not from `m.index` via a fresh indexOf('{', ...):
+  // a destructured parameter (`function Name({ rows }) {`) has its own '{'/'}' earlier in the
+  // match, which indexOf would find first and extract as if it were the whole function body.
+  const re = /function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/g;
+  let best = null, bestSpan = Infinity, m;
+  while ((m = re.exec(text))) {
+    const start = m.index + m[0].length - 1; // position of the matched opening '{'
+    const body = extractBraces(text, start);
+    if (!body) continue;
+    const end = start + body.length;
+    if (idx >= start && idx < end && body.length < bestSpan) { best = m[1]; bestSpan = body.length; }
+  }
+  return best;
+}
+
 /** For each overflowX:'auto' site, find the next table's style block within WINDOW chars. */
 function violationsIn(file, text) {
   const out = [];
@@ -78,7 +111,8 @@ function violationsIn(file, text) {
     const hasFullWidth = /width:\s*['"]100%['"]/.test(styleBlock);
     const hasMinWidth = /minWidth/.test(styleBlock);
     if (hasFullWidth && !hasMinWidth) {
-      out.push(`${file}:${lineOf(text, idx)}`);
+      const fn = nearestFnName(text, idx);
+      out.push({ site: `${file}:${lineOf(text, idx)}`, exemptKey: fn ? `${file}#${fn}` : null });
     }
   }
   return out;
@@ -90,8 +124,8 @@ describe('a table inside an overflowX:auto wrapper always has a minWidth', () =>
     for (const dir of DIRS) {
       for (const file of jsFiles(dir)) {
         const text = readFileSync(file, 'utf8');
-        for (const site of violationsIn(file, text)) {
-          if (!(site in EXEMPT)) found.push(site);
+        for (const v of violationsIn(file, text)) {
+          if (!v.exemptKey || !(v.exemptKey in EXEMPT)) found.push(v.site);
         }
       }
     }
