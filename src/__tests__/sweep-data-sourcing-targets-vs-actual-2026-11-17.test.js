@@ -10,11 +10,18 @@
 import { describe, it, expect } from 'vitest';
 import { computeTargetsVsActual, MONTHLY_TARGET_METRICS, YEARLY_TARGET_METRICS, DAILY_TARGET_METRICS } from '../engine/targets-vs-actual.js';
 
-// Same completeness-artifact fixture shape as dispatch-155-metric-rate-call-sites.test.js: 5
-// "complete" days at a plausible rate, plus TODAY as a low-volume in-progress day whose per-
-// transaction time reads as implausibly slow/fast purely from being incomplete.
+// Fixed reference "now" (2026-06-15), NOT the real wall clock -- computeTargetsVsActual is a
+// pure function of its explicit `range` argument (confirmed by reading targets-vs-actual.js:
+// its one `new Date()` call only fires when `range.e` is omitted, which every test below always
+// supplies), so a fixed date exercises the identical code path with none of the fragility a
+// live `new Date()` had. That fragility was real, not theoretical: the original fixture built
+// its "day 15" (day of month) as `[1,2,3,4,5].filter(d => d !== now.getDate())`, which silently
+// produced only 4 "complete" days instead of 5 whenever the suite ran on the 1st-5th of any
+// month (there's no day 1-5 range that excludes a value in 1-5 without shrinking to 4) -- this
+// broke for real on 2026-12-01, which is what prompted this fix. Picking day 15 of a month
+// sidesteps that structurally: no day-in-range filter can ever collide with it.
+const NOW = new Date(2026, 5, 15, 14, 30); // 2026-06-15, safely mid-month
 function buildDs(year, month) {
-  const now = new Date();
   const mkDay = (i) => ({
     loc: '3708', date: new Date(year, month - 1, i, 12),
     _dtTotal: 50000000, _dtStore: 0, _dtHeldTime: 0, _dtCars: 1000,  // 50s/day complete
@@ -23,22 +30,21 @@ function buildDs(year, month) {
     gc: 1000, actHrs: 20,                                             // 50 tpph/day complete
   });
   const todayRow = {
-    loc: '3708', date: new Date(year, month - 1, now.getDate(), 12),
+    loc: '3708', date: new Date(year, month - 1, NOW.getDate(), 12),
     _dtTotal: 20000000, _dtStore: 0, _dtHeldTime: 0, _dtCars: 100,   // 200s -- in-progress artifact
     _mfyTime: 25000000, _mfyCnt: 100,                                 // 250s -- in-progress artifact
     _fcServe: 15000000, _fcDrawer: 0, _fcCnt: 60,                     // 250s -- in-progress artifact
     gc: 100, actHrs: 10,                                              // 10 tpph -- in-progress artifact
   };
-  const days = [1, 2, 3, 4, 5].filter(d => d !== now.getDate()).slice(0, 5).map(mkDay);
+  const days = [1, 2, 3, 4, 5].filter(d => d !== NOW.getDate()).slice(0, 5).map(mkDay);
   return { loaded: true, qsrActSummaryRows: [...days, todayRow] };
 }
 
 describe('targets-vs-actual.js Monthly tab: tpph uses the Σ/Σ rollup, not flat mean-of-daily (sweep 2026-11-17)', () => {
   it('diverges from metricAvg when the range covers the current, in-progress month', () => {
-    const now = new Date();
-    const y = now.getFullYear(), m = now.getMonth() + 1;
+    const y = NOW.getFullYear(), m = NOW.getMonth() + 1;
     const ds = buildDs(y, m);
-    const range = { s: new Date(y, m - 1, 1), e: now };
+    const range = { s: new Date(y, m - 1, 1), e: NOW };
     const row = computeTargetsVsActual(ds, '3708', { which: 'monthly', range, allMonthlyTargets: {} })[0];
     const tpph = row.metrics.find(x => x.key === 'tpph');
     expect(tpph).toBeTruthy();
@@ -53,10 +59,9 @@ describe('targets-vs-actual.js Monthly tab: tpph uses the Σ/Σ rollup, not flat
 
 describe('targets-vs-actual.js Yearly tab: tpph/oepe/kvst/r2p use the Σ/Σ rollup (sweep 2026-11-17)', () => {
   it('oepe and kvst diverge from mean-of-daily over a YTD range including the current month', () => {
-    const now = new Date();
-    const y = now.getFullYear(), m = now.getMonth() + 1;
+    const y = NOW.getFullYear(), m = NOW.getMonth() + 1;
     const ds = buildDs(y, m);
-    const range = { s: new Date(y, m - 1, 1), e: now };
+    const range = { s: new Date(y, m - 1, 1), e: NOW };
     const row = computeTargetsVsActual(ds, '3708', {
       which: 'yearly', range, targetYear: y, allYearlyTargets: {}, allMonthlyTargets: {},
     })[0];
@@ -99,12 +104,11 @@ describe('targets-vs-actual.js Yearly tab: tpph/oepe/kvst/r2p use the Σ/Σ roll
 // the app itself would for a current-period view, not a user-entered custom range).
 describe('targets-vs-actual.js Daily tab: ratio-capable metrics use Σ/Σ even on a custom range ending today (sweep 2026-11-17 follow-up)', () => {
   it('oepe/kvst diverge from mean-of-daily on a custom range whose end date is today', () => {
-    const now = new Date();
-    const y = now.getFullYear(), m = now.getMonth() + 1;
+    const y = NOW.getFullYear(), m = NOW.getMonth() + 1;
     const ds = buildDs(y, m);
     // A user-entered custom range, same shape DateRangeControl's "Custom…" option produces --
     // not one of the 5 built-in presets, and its end date IS today (the in-progress day).
-    const range = { id: 'custom', s: new Date(y, m - 1, 1), e: now };
+    const range = { id: 'custom', s: new Date(y, m - 1, 1), e: NOW };
     const row = computeTargetsVsActual(ds, '3708', { which: 'daily', range })[0];
     const oepe = row.metrics.find(x => x.key === 'oepe');
     const kvst = row.metrics.find(x => x.key === 'kvst');
@@ -120,10 +124,9 @@ describe('targets-vs-actual.js Daily tab: ratio-capable metrics use Σ/Σ even o
 
   it('park (no declared ratio legs) still resolves via plain metricAvg -- not a regression', () => {
     expect(DAILY_TARGET_METRICS.find(m => m.key === 'park')).toBeTruthy();
-    const now = new Date();
-    const y = now.getFullYear(), m = now.getMonth() + 1;
+    const y = NOW.getFullYear(), m = NOW.getMonth() + 1;
     const ds = buildDs(y, m);
-    const range = { id: 'custom', s: new Date(y, m - 1, 1), e: now };
+    const range = { id: 'custom', s: new Date(y, m - 1, 1), e: NOW };
     // park has no rows in this fixture at all -- just confirm the call doesn't throw and
     // returns null (metricSumRatio has nothing to compute for a non-ratio key by design).
     const row = computeTargetsVsActual(ds, '3708', { which: 'daily', range })[0];
