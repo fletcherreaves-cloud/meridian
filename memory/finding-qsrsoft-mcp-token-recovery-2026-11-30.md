@@ -125,3 +125,20 @@ Measured outcome: both MCP tables went from 52 rows / max `dt` 2026-11-15 to 160
   Transaction counts, Service times") matches exactly what the two pulled report types
   (Time Slice Summary, Service Time Statistics) already cover — confirms nothing in-scope is
   being left unpulled.
+- **Confirmed again 2026-12-01 against the full, canonical "Using MCP with MyQSRSoft" support
+  article (owner pasted the complete article text this time, not a paraphrase) — no new gap, no
+  action needed.** Restates the same two facts above in the vendor's own words, settling them
+  from a primary source rather than a secondhand screenshot: *"Currently available data is daily
+  sales, quarter-hour sales, transaction counts and service times"* (still an exact match to our
+  two pulled report types), and *"This is set user by user, not for the whole organization"*
+  (confirms the admin kill-switch above is per-user, as already documented). Two new details
+  this pass, both informational only: the connection requires an org-level **MyQSRSoft Premium
+  subscription** (already met — the pull already works), and the article's own disclaimer that
+  *"the agent gets raw data only... its calculations and summaries come from the agent, not
+  MyQSRSoft"* — QSRSoft explicitly disclaims the accuracy of anything an agent computes from this
+  feed, consistent with how Meridian already treats it (raw rows in, our own math on top, never
+  trusted as a pre-computed source). The article's own example prompt — *"Create a spreadsheet to
+  track OEPE and R2P at each of my stores from MyQSRSoft"* — confirms OEPE/R2P are exactly the
+  kind of query this feed is meant to serve, matching what PR #2088 already wired (oepe/kvst/r2p
+  metric chains off the MCP tables). **Still not re-confirmed**: whether this specific connection
+  shows up in the owner's own My-Profile list — not re-checked this pass, same open item as above.
