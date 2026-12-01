@@ -19,7 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, ensureParsersXLSXReady } from '../src/parsers/index.js';
+import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 
@@ -66,6 +66,15 @@ const normLoc = (loc) => { const n = parseInt(String(loc), 10); return Number.is
 const ymd = (d) => { const dt = d instanceof Date ? d : new Date(d); return isNaN(dt) ? null : dt.toISOString().slice(0, 10); };
 // Extract a YYYY-MM-DD hint from a filename/path (QSRSoft names embed the date)
 const dateHintFrom = (s) => { const m = String(s || '').match(/(\d{4}-\d{2}-\d{2})/); return m ? new Date(m[1] + 'T12:00:00Z') : new Date(); };
+// Product Mix's manual export (parsePMixData) carries no loc/date on its own rows at all (built
+// for the client-side upload UI, which gets both from the upload context, not the file) -- these
+// two pull them straight from the filename ("<loc>_Product Mix_<start>_to_<end>.xlsx"), same
+// numeric-prefix convention _parseLocAndPeriod (inventory-parse.js) already uses for on-hand/
+// variance. lastDateFrom takes the LAST date in the name, not the first -- same "as-of = the
+// range's END date, not its start" rule parseFobContributors already established for a
+// cumulative-range manual export; if start===end (a single-day export) it's a no-op either way.
+const locFrom = (s) => { const m = String(s || '').match(/(\d{4,7})/); return m ? m[1] : null; };
+const lastDateFrom = (s) => { const ms = [...String(s || '').matchAll(/(\d{4}-\d{2}-\d{2})/g)]; return ms.length ? ms[ms.length - 1][1] : null; };
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(v)) ? null : v;
 // camelCase -> snake_case (ageOfReport -> age_of_report). Matches on a lowercase/digit followed
 // by an uppercase letter, NOT on every uppercase letter — the latter (an earlier version of this
@@ -212,6 +221,19 @@ export const HANDLERS = {
   // qsrsoft-register-audit-pull.mjs's own mapRow() default ('cashier'), so manual rows upsert
   // under that same register_type and get naturally superseded once the automated pull resumes.
   'register-audit': { table: 'audit_rows', parse: (wb) => parseRegisterAudit(wb), map: mapRegisterAuditManual, onConflict: 'loc,date,emp,register_type', requireKeys: ['date', 'emp'] },
+  // Added 2026-12-01, same pass as register-audit -- writes into the DEDICATED qsr_dar_manual
+  // table, NOT qsr_daily_activity (see that table's own schema.sql comment for why: raw
+  // service-time components vs. this parser's already-computed ratios -- a real shape
+  // mismatch, not a naming choice). parseDARData needs a dateHint since the manual export's
+  // own sheet-name date fallback is unreliable for an arbitrary filename.
+  'dar-manual': { table: 'qsr_dar_manual', parse: (wb, fn) => parseDARData(wb, dateHintFrom(fn)), map: mapDarManual, onConflict: 'loc,date,hour', requireKeys: ['date', 'hour'] },
+  // Added 2026-12-01, same pass -- writes into the DEDICATED qsr_pmix_manual table, NOT
+  // qsr_product_mix (see that table's own schema.sql comment: the real table's key includes
+  // `price`, which parsePMixData never extracts -- sidesteps the uncertainty rather than
+  // guessing). parsePMixData's own rows carry no loc/date at all (built for a client upload
+  // flow that supplies both from context) -- locFrom/lastDateFrom pull them from the filename
+  // instead, same convention _parseLocAndPeriod already uses for on-hand/variance.
+  'pmix-manual': { table: 'qsr_pmix_manual', parse: (wb, fn) => (parsePMixData(wb).rows || []).map(r => ({ ...r, loc: locFrom(fn), date: lastDateFrom(fn) })), map: mapPmixManual, onConflict: 'loc,date,item', requireKeys: ['date', 'item'] },
 };
 
 function mapSalesLedger(r) {
@@ -339,6 +361,30 @@ export function mapRegisterAuditManual(r) {
     promo_amt: num(r.promoAmt), promo_cnt: num(r.promoCnt), promo_pct: num(r.promoPct),
     t_red_b_cnt: num(r.tRedBCnt), t_red_b_pct: num(r.tRedBPct), t_red_b_avg: num(r.tRedBAvg), t_red_b_dollar: num(r.tRedBDollar),
     t_red_a_cnt: num(r.tRedACnt), t_red_a_pct: num(r.tRedAPct), t_red_a_avg: num(r.tRedAAvg), t_red_a_dollar: num(r.tRedADollar),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// qsr_dar_manual's own columns (see schema.sql) -- loc re-padded same as every other manual
+// mapper above; hour passed through unchanged (already the sheet's own end-time-slot string,
+// e.g. '06:00', matching qsr_daily_activity's hour_slot convention).
+export function mapDarManual(r) {
+  return {
+    loc: String(r.loc).padStart(7, '0'), date: ymd(r.date), hour: r.hour,
+    oepe: num(r.oepe), oepe_pk: num(r.oepePk), r2p: num(r.r2p), ctp: num(r.ctp),
+    sales: num(r.sales), gc: num(r.gc), check_avg: num(r.check),
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// qsr_pmix_manual's own columns -- loc/date already extracted from the filename by the HANDLERS
+// 'pmix-manual' parse step above (parsePMixData's own rows carry neither), so this mapper only
+// re-pads loc and renames fields, same shape as every other manual mapper above.
+export function mapPmixManual(r) {
+  return {
+    loc: String(r.loc).padStart(7, '0'), date: r.date, item: String(r.item),
+    units: num(r.units), disc: num(r.disc), disc_amt: num(r.discAmt),
+    desc_: r.desc || null, family_group: r.family || null,
     updated_at: new Date().toISOString(),
   };
 }

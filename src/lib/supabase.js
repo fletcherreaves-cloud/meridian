@@ -5880,6 +5880,40 @@ export async function loadQsrVarianceStat({ period } = {}) {
   }));
 }
 
+// ── DAR-manual / Product Mix manual (2026-12-01, manual-pull-folder expansion) ──────────────
+// Both are lazy-fill sources (metric-source.js's LAZY_FILL_SOURCES / configureLazyFill, same
+// pattern as auditRows/wasteRows/pmixRows) -- loaded on demand the first time a metric chain
+// actually references them, not eagerly at every login. Default window is bounded (these exist
+// to fill a RECENT gap during the compliance pause, not to replay deep history); a wide tier
+// matches loadPmixRows' own 400-day precedent for a panel/chain that needs more.
+export async function loadDarManual(daysBack = 60) {
+  if (!supabase) return [];
+  const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);
+  const _cutStr = _cut.toISOString().slice(0, 10);
+  const data = await fetchAll((from, to) =>
+    supabase.from('qsr_dar_manual').select('*').gte('date', _cutStr).range(from, to),
+    1000, 'qsr_dar_manual');
+  return (data || []).map(r => ({
+    loc: String(parseInt(r.loc, 10)), date: r.date, hour: r.hour,
+    oepe: r.oepe, oepePk: r.oepe_pk, r2p: r.r2p, ctp: r.ctp,
+    sales: r.sales, gc: r.gc, check: r.check_avg, updatedAt: r.updated_at,
+  }));
+}
+
+export async function loadPmixManual(daysBack = 60) {
+  if (!supabase) return [];
+  const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);
+  const _cutStr = _cut.toISOString().slice(0, 10);
+  const data = await fetchAll((from, to) =>
+    supabase.from('qsr_pmix_manual').select('*').gte('date', _cutStr).range(from, to),
+    1000, 'qsr_pmix_manual');
+  return (data || []).map(r => ({
+    loc: String(parseInt(r.loc, 10)), date: r.date, item: r.item,
+    units: r.units, disc: r.disc, discAmt: r.disc_amt, desc: r.desc_, family: r.family_group,
+    updatedAt: r.updated_at,
+  }));
+}
+
 // Variance history for one store across a set of periods (oldest→newest look-back) — powers the
 // Action-Items provenance panel (per-item month-over-month series + pattern classification).
 // Scoped to one loc + an explicit period list to keep egress bounded (on-demand, per modal open).

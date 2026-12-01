@@ -121,11 +121,11 @@ describe('dispatch #182 — no other metric\'s derive behavior changed', () => {
   // key === 'avgCheck' specifically — this pins that METRIC_SOURCES itself is untouched
   // (same srcs/derive shape as before) and spot-checks a sibling derive-using metric
   // (oepe) still resolves through the GENERIC last-resort-derive path, unaffected.
-  it('avgCheck spec itself is unchanged (mode, direction, srcs order, derive)', () => {
+  it('avgCheck spec itself is unchanged (mode, direction, srcs order, derive) aside from darManualRows appended 2026-12-01 (manual-pull-folder expansion, same last-resort tier as laborRows)', () => {
     expect(METRIC_SOURCES.avgCheck.mode).toBe('pos');
     expect(METRIC_SOURCES.avgCheck.direction).toBe('higher');
     expect(METRIC_SOURCES.avgCheck.srcs.map(([s]) => s))
-      .toEqual(['glimpseRows', 'cashRows', 'salesLedgerRows', 'laborRows']);
+      .toEqual(['glimpseRows', 'cashRows', 'salesLedgerRows', 'laborRows', 'darManualRows']);
     expect(METRIC_SOURCES.avgCheck.derive.inputs).toEqual(['sales', 'gc']);
     expect(METRIC_SOURCES.avgCheck.derive.kind).toBe('ratio');
   });
