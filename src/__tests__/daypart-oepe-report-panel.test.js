@@ -26,6 +26,7 @@ vi.mock('../lib/supabase.js', () => ({
 
 import { DaypartOepeReportPanel } from '../views/daypart-oepe-report.js';
 import { ALL_HOUR_SLOTS } from '../engine/daypart-oepe-report.js';
+import { lastClosedBusinessDay } from '../utils/date.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -126,14 +127,17 @@ describe('DaypartOepeReportPanel', () => {
   });
 
   it('renders the real computed OEPE value from the fetched rows for the active daypart', async () => {
-    // The 1st of the current month, not literal "today" -- the report's own date-range picker
-    // resolves its end date to the LAST CLOSED business day (PanelControls.js's
-    // resolveDatePreset, never literal "today"), so a row dated exactly "now" can fall just
-    // outside the MTD window depending on where in the day the suite runs. The 1st of the month
-    // is safely inside every window regardless of that lag, same pattern
-    // dt-oepe-report-panel.test.js's own buildDs() uses.
-    const today = new Date();
-    const mtdDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    // Dated off lastClosedBusinessDay() -- the SAME anchor the report's own date-range picker
+    // resolves its default end date to (PanelControls.js's resolveDatePreset), so this row is
+    // tautologically inside the default MTD window regardless of what day it is.
+    //
+    // The previous version dated this "the 1st of the current month," reasoning that's "safely
+    // inside every window regardless of [lastClosedBusinessDay's] lag" -- true every day EXCEPT
+    // the 1st of the month itself, where lastClosedBusinessDay() resolves to the LAST DAY OF THE
+    // PREVIOUS month by design ("last CLOSED" means yesterday's, never today's still-open one),
+    // putting the fixture's "1st of the real current month" row in a different calendar month
+    // than the window it was meant to land in. Broke for real on 2026-12-01.
+    const mtdDay = lastClosedBusinessDay();
     // 5pm-6pm slot ('18:00'), 10 cars, 200s each -- dinner's own computation, not allNight's.
     loadOepeHourlyActivityMock.mockResolvedValue([
       { loc: '3708', dt: mtdDay, hour_slot: '18:00', dt_untilserve: 200000 * 10, dt_untilstore: 1, dt_heldtime: 0, dt_trans_cnt: 10 },

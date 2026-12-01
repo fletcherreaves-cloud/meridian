@@ -7,16 +7,28 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { DtOepeReportPanel } from '../views/dt-oepe-report.js';
+import { lastClosedBusinessDay } from '../utils/date.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const STORES = [{ loc: '3708' }];
 
-// Dated off the real "today" (not a fixed date) so this keeps passing regardless of when the
-// suite runs -- the 1st of the current month always falls inside the MTD window.
+// Dated off lastClosedBusinessDay() -- the SAME anchor dt-oepe-report.js's own view wires as
+// `asOf` by default (range?.e ?? new Date(), where range.e defaults to ReportShell's '28d'
+// preset, itself resolved via PanelControls.js's resolveDatePreset -> lastClosedBusinessDay()).
+// Every one of the report's 6 windows (MTD/LM/Last30/Last45/Last90/YTD) ends AT asOf, so a row
+// dated exactly asOf is tautologically inside all of them, regardless of what day of the month
+// (or year) the suite happens to run on.
+//
+// The previous version dated this row "the 1st of the current calendar month," reasoning that
+// day is "always inside the MTD window regardless of [lastClosedBusinessDay's] lag" -- true on
+// every day EXCEPT the 1st of the month itself, where lastClosedBusinessDay() resolves to the
+// LAST DAY OF THE PREVIOUS month (by design -- "last CLOSED business day" means yesterday's,
+// never today's still-open one), making `_mStart(asOf)` the previous month's start too. A
+// fixture row dated "the 1st of the real current month" then fell in a different calendar month
+// than asOf entirely, matching none of the 6 windows -- this broke for real on 2026-12-01.
 function buildDs() {
-  const today = new Date();
-  const mtdDay = new Date(today.getFullYear(), today.getMonth(), 1);
+  const mtdDay = lastClosedBusinessDay();
   return { qsrActSummaryRows: [
     { loc: '3708', date: mtdDay, _dtTotal: 20000000, _dtStore: 0, _dtHeldTime: 0, _dtCars: 100 }, // 200s
   ] };
