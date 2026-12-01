@@ -2108,6 +2108,18 @@ alter table public.qsr_variance_stat add column if not exists raw_item_id  bigin
 alter table public.qsr_variance_stat add column if not exists yield_lo     numeric;
 alter table public.qsr_variance_stat add column if not exists yield_hi     numeric;
 
+-- Auto-vs-manual priority (2026-12-01, save-on-upload for the On-Hand/Variance Stat compliance-
+-- pause fallback). qsr_onhand/qsr_variance_stat's RLS write policy was already open to the client
+-- (same "public write" shape as audit_rows/fob_rows, measured live 2026-12-01 -- the earlier
+-- "session-only, don't write from the app" call in finding-onhand-variance-manual-upload-2026-11-28.md
+-- rested on an RLS/blast-radius worry that didn't hold up once actually checked). The real
+-- QSRSoft API pull (qsrsoft-onhand-pull.mjs/qsrsoft-variance-pull.mjs) always tags its own rows
+-- `source:'auto'`; every manual-export path -- the in-app Data Manager upload AND the monitored-
+-- folder/email-parse route -- tags `source:'manual'`. DEFAULT 'auto' backfills every existing
+-- row (all written by the real pull historically) without a separate UPDATE.
+alter table public.qsr_onhand        add column if not exists source text default 'auto';
+alter table public.qsr_variance_stat add column if not exists source text default 'auto';
+
 -- Waste events (raw_waste_promo) — per-entry, manager-attributed. PK is the eBOS
 -- event id so re-pulls are idempotent. type: 'raw' | 'completed'.
 create table if not exists public.qsr_waste (

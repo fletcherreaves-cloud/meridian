@@ -310,6 +310,10 @@ export function mapOnHandManual(r) {
     active: r.active ?? null, recipe_item: r.recipeItem ?? null,
     last_counted: r.lastCounted ? ymd(r.lastCounted) : null,
     last_submitted: r.lastSubmitted ? ymd(r.lastSubmitted) : null,
+    // 2026-12-01: this is a human-exported workbook dropped in the monitored folder, not the
+    // real QSRSoft API pull -- tagged 'manual' same as the in-app Data Manager upload, so the
+    // real automated pull (qsrsoft-onhand-pull.mjs, source:'auto') always wins when it resumes.
+    source: 'manual',
     updated_at: new Date().toISOString(),
   };
 }
@@ -322,6 +326,8 @@ export function mapVarianceManual(r) {
     variance: num(r.variance), dol_diff: num(r.dolDiff),
     yield_val: num(r.yield), pct_sales: num(r.pctOfSales),
     raw_item_id: r.rawItemId ?? null, yield_lo: r.yieldLo ?? null, yield_hi: r.yieldHi ?? null,
+    // Same manual-vs-auto priority tag as mapOnHandManual above.
+    source: 'manual',
     updated_at: new Date().toISOString(),
   };
 }

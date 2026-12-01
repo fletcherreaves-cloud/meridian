@@ -32,15 +32,18 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 // the whole module means createClient() never runs for real, independent of Node version.
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: () => ({}) }) }));
 
+// 'source' added 2026-12-01 (auto-vs-manual priority column, schema.sql) — the real pull
+// scripts tag 'auto', every manual path (this file's mappers, and the in-app upload) tags
+// 'manual', so a manual row never clobbers a real pull's row for the same (loc,period,wrin).
 const REAL_QSR_ONHAND_COLUMNS = new Set([
   'loc', 'period', 'wrin', 'descr', 'cls', 'cases', 'packs', 'loose', 'total_units',
   'unit_price', 'on_hand_amt', 'last_counted', 'last_submitted', 'active', 'recipe_item',
-  'updated_at',
+  'source', 'updated_at',
 ]);
 const REAL_QSR_VARIANCE_STAT_COLUMNS = new Set([
   'loc', 'period', 'wrin', 'cls', 'descr', 'raw_waste', 'comp_waste', 'exp_usage', 'act_usage',
   'variance', 'dol_diff', 'yield_val', 'pct_sales', 'raw_item_id', 'yield_lo', 'yield_hi',
-  'updated_at',
+  'source', 'updated_at',
 ]);
 
 // qsrsoft-email-parse.mjs guards its real main() behind an import.meta.url===process.argv[1]
