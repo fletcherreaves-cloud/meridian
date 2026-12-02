@@ -26,7 +26,8 @@ import { cycleCompliance, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-
 import { computeCountProgress } from '../engine/eom-inventory.js';
 import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
-import { metricSeries, metricAvg, metricRate } from '../engine/metric-source.js';
+import { metricSeries, metricAvg, metricRate, metricDaily } from '../engine/metric-source.js';
+import { matchedVsLY } from '../engine/vs-ly.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
@@ -1665,16 +1666,27 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // and consumed by both autoItems and ruleComment below) answers "is anything dark right
   // now", which a pool can't — see stream-freshness.js's header for the incident history.
 
-  // Sales reconciliation (accuracy layer, Workstream A): cross-check period PRODUCT
-  // sales across independent sources for the active scope. Only DAR-summary
-  // (its `sales` = Σ product_sales) and Sales-Ledger (`prodSales`) carry product
-  // sales, so those two reconcile; Labor's single `sales` is a net/total basis with
-  // no product split — shown for reference in the tooltip, NOT reconciled (mixing
-  // bases would false-alarm). Flags when the two product-sales totals differ >2%.
+  // Sales reconciliation (accuracy layer, Workstream A): cross-check period sales across
+  // independent sources for the active scope. DAR-summary's `sales` = Σ product_sales
+  // (product basis); Sales-Ledger has no separate Product Net Sales column at all (the
+  // report only carries All Net Sales), so `allNetSales` is this source's one sales total
+  // -- NOT the same basis as DAR's product_sales, so a flagged mismatch here can be real
+  // basis drift, not just a data error. Labor's single `sales` is also a net/total basis
+  // with no product split — shown for reference in the tooltip, NOT reconciled (mixing
+  // bases would false-alarm). Flags when the two totals differ >2%.
+  //
+  // 🔴 Found 2026-12-02: this read `'prodSales'`, a field that has NEVER existed on
+  // ds.salesLedgerRows (loadSalesLedger/parseSalesLedger both only ever set `sales`/
+  // `allNetSales` — confirmed by reading both). sumOf's `r[field]||0` silently turned every
+  // row into 0, so ledTot was ALWAYS 0 and `if(ledTot>0) src.Ledger=...` never fired —
+  // the Ledger side of this reconciliation has been permanently dead since it shipped, and
+  // since that also kept `count` from ever reaching 2, the "✓ Sales reconciled" / "⚠ Sales
+  // sources differ" indicator itself has never once rendered. See
+  // memory/finding-sales-ledger-prodsales-phantom-field-2026-12-02.md.
   const salesRecon = React.useMemo(()=>_mark('compute:salesRecon',()=>{
     const inScope = r => r && r.loc && r.date && allLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange);
     const darTot = sumOf((ds?.qsrActSummaryRows||[]).filter(inScope), 'sales');
-    const ledTot = sumOf((ds?.salesLedgerRows||[]).filter(inScope), 'prodSales');
+    const ledTot = sumOf((ds?.salesLedgerRows||[]).filter(inScope), 'allNetSales');
     const labTot = sumOf((ds?.laborRows||[]).filter(inScope), 'sales');
     const src = {};
     if(darTot>0) src.DAR = darTot;
@@ -1682,48 +1694,58 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot };
   }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores]);
 
-  // ── Today's movers (cloud-fresh DAR) ───────────────────────────
+  // ── Today's movers (auto-first: DAR, else Sales Ledger + LifeLenz DAR) ─────────
   // Surfaces what changed since you last looked, straight from the freshest
-  // auto-synced daily-activity data — the "something new when I open the app".
+  // auto-synced/emailed daily-activity data — the "something new when I open the app".
   //
-  // Found live 2026-11-30 (owner screenshot): this strip was quietly showing "as of Nov 17"
-  // -- a real date (confirmed: qsr_daily_activity_rollup's own max(dt) is 2026-11-17), but a
-  // STALE one, not a bug in the computation. DAR ('dar' in STREAMS) is one of the 32
-  // QSRSoft credential-login pulls paused for compliance since 2026-11-16/17 (CLAUDE.md's
-  // QSRSoft Operator Security Notice; memory/finding-qsrsoft-security-notice-2026-11-16.md) --
-  // with no live successor for this specific per-store sales-vs-LY + DT-until-serve shape
-  // (unlike qsr_onhand's EOM case, which DOES have a parallel live email pipeline -- see the
-  // EOMScoreboardTile comment above). The caption read "sales & DT speed · as of Nov 17 ·
-  // updated [time]" with nothing distinguishing a routine daily refresh from a 13-day-frozen
-  // snapshot of the exact moment the pause took effect -- same silent-staleness failure class
-  // as #171, just presented as a correct date instead of a wrong one. Rather than rewiring to
-  // a different source (none of the live auto/emailed streams carry this per-store YoY+DT
-  // shape), flag it: same streamByKey('dar')/severityColor('paused') convention the Data
-  // Manager freshness table already uses for this exact stream.
-  const darStream=streamByKey(ds,'dar',today);
+  // Found live 2026-11-30 (owner screenshot): this strip read qsrActSummaryRows (QSRSoft
+  // DAR) ONLY, which has been paused for compliance since 2026-11-16/17 (CLAUDE.md's
+  // QSRSoft Operator Security Notice) -- so it was permanently frozen at "Nov 17", the exact
+  // day the pause took effect, captioned as if it were a routine fresh pull. This file used
+  // to reason "none of the live auto/emailed streams carry this per-store YoY+DT shape" and
+  // flag it instead of rewiring -- re-measured 2026-12-02 and that premise was wrong:
+  // sales_ledger_daily (emailed, never subject to the credential-scraping pause -- that notice
+  // targets browser-automation LOGIN scraping, not an emailed report QSRSoft itself sends) has
+  // a real same-date LY column (allNetSalesLY), and lifelenz_dar (hourly pull, also
+  // unaffected) has avg_dt_service_time. Rewired below through this app's own shared
+  // auto-first helpers -- vs-ly.js's matchedVsLY (now with a salesLedgerRows leg added the
+  // same day) and metric-source.js's metricDaily (whose 'oepe' chain already fell back to
+  // lifelenzDarDailyRows since 2026-11-18) -- rather than reading either raw table directly,
+  // per CLAUDE.md's "source data through the shared helpers" standing rule. No more special
+  // "frozen" state: this strip now degrades the same way every other auto-first metric in the
+  // app does, one source quietly covering for another, and says which source actually
+  // answered instead of implying a single, uninterrupted feed.
   const moversStrip=React.useMemo(()=>_mark('compute:moversStrip',()=>{
-    const rows=(ds?.qsrActSummaryRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
-    if(!rows.length) return null;
-    const ms=r=>r.date instanceof Date?r.date.getTime():new Date(r.date).getTime();
-    const maxMs=Math.max(...rows.map(ms));
-    const day=rows.filter(r=>ms(r)===maxMs);
+    const ms=d=>d instanceof Date?d.getTime():new Date(d).getTime();
+    const darRows=(ds?.qsrActSummaryRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
+    const ledRows=(ds?.salesLedgerRows||[]).filter(r=>allLocs.includes(String(r.loc))&&r.date);
+    const allMs=[...darRows.map(r=>ms(r.date)),...ledRows.map(r=>ms(r.date))];
+    if(!allMs.length) return null;
+    const maxMs=Math.max(...allMs);
+    const dayDate=new Date(maxMs);
+    const perStore=allLocs.map(loc=>{
+      const v=matchedVsLY(ds,loc,{s:dayDate,e:dayDate},'sales');
+      return {loc, salesVsLYPct: v.days>0 ? v.pct*100 : null, lySales: v.ly, dt: metricDaily(ds,loc,dayDate,'oepe')};
+    });
     // Comp guard: a store only ranks as a "mover" if it had a real last-year
     // baseline that day (≥$1k) and a sane YoY swing (≤200%). Without this a new
     // store with a near-zero LY baseline pins the top with a nonsense "+2390%".
-    const ly=day.filter(r=>r.salesVsLYPct!=null&&(r.lySales||0)>=1000&&Math.abs(r.salesVsLYPct)<=200).sort((a,b)=>b.salesVsLYPct-a.salesVsLYPct);
-    if(!ly.length&&!day.length) return null;
+    const ly=perStore.filter(r=>r.salesVsLYPct!=null&&r.lySales>=1000&&Math.abs(r.salesVsLYPct)<=200).sort((a,b)=>b.salesVsLYPct-a.salesVsLYPct);
+    const dt=perStore.filter(r=>r.dt!=null&&r.dt>0&&r.dt<1200).sort((a,b)=>b.dt-a.dt);
+    if(!ly.length&&!dt.length) return null;
     const up=ly.slice(0,3).filter(r=>r.salesVsLYPct>0);
     const down=ly.slice(-3).reverse().filter(r=>r.salesVsLYPct<0);
-    // DT until-serve: sum(µs)/sum(cars)/1000 = avg seconds per car (matches DT panel).
-    const dt=day.map(r=>({loc:r.loc,dt:r._dtCars>0?r._dtTotal/r._dtCars/1000:null})).filter(r=>r.dt!=null&&r.dt>0&&r.dt<1200).sort((a,b)=>b.dt-a.dt);
-    // refreshedAt (owner req, 2026-11-01): the real wall-clock time the DAR rollup last wrote
-    // this day's rows (supabase.js's _qsrActFromSummed) -- null on the rare hourly-fallback
-    // path, which has no such column. Max across today's rows, not any one store's, since a
-    // pull writes every store in one run.
-    const refreshedMs=Math.max(0,...day.filter(r=>r.refreshedAt).map(r=>r.refreshedAt.getTime()));
-    return {date:new Date(maxMs),refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
-      behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length};
-  }),[ds?.qsrActSummaryRows?.length,allLocs]);
+    // refreshedAt: real wall-clock pull/send time for this day, whichever source actually
+    // covers it -- DAR's own rollup write time when DAR has the day, else Sales Ledger's
+    // updatedAt. `source` drives the caption below.
+    const darDay=darRows.filter(r=>ms(r.date)===maxMs);
+    const ledDay=ledRows.filter(r=>ms(r.date)===maxMs);
+    const refreshedMs=Math.max(0,
+      ...darDay.filter(r=>r.refreshedAt).map(r=>r.refreshedAt.getTime()),
+      ...ledDay.filter(r=>r.updatedAt).map(r=>new Date(r.updatedAt).getTime()));
+    return {date:dayDate,refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
+      behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,source:darDay.length>0?'dar':'ledger'};
+  }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,allLocs]);
 
   // ── Model health ───────────────────────────────────────────────
   const hlth=React.useMemo(()=>_mark('compute:hlth',()=>{
@@ -2615,9 +2637,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         div({style:{fontSize:'9px',color:ageClr}},
           '● Data: '+(latestLab?latestLab.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' ('+dataAge+'d ago)':'Not loaded')),
         salesRecon.count>=2&&div({
-          title:(salesRecon.r.ok?'Product-sales sources agree within 2%':'Product-sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
+          title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
             +'\nDAR (Σ product sales): $'+Math.round(salesRecon.darTot).toLocaleString()
-            +'\nSales Ledger (product): $'+Math.round(salesRecon.ledTot).toLocaleString()
+            +'\nSales Ledger (all net sales — no product-sales column on this report): $'+Math.round(salesRecon.ledTot).toLocaleString()
             +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():''),
           style:{fontSize:'9px',fontWeight:700,color:salesRecon.r.ok?'#10b981':'#f59e0b',cursor:'default',whiteSpace:'nowrap'}},
           salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%')
@@ -2637,24 +2659,17 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // heatmap/bullseye/leaderboard below. Not a leak fix (moversStrip is already filtered to
       // allLocs, which is itself the already-scoped `stores` prop) -- purely a display call.
       viewAsAltitude!=='store'&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
-        style:{background:darStream?.severity==='paused'?
-            'linear-gradient(90deg,rgba(100,116,139,.10),transparent)':
-            'linear-gradient(90deg,rgba(245,188,0,.06),transparent)',
+        style:{background:'linear-gradient(90deg,rgba(245,188,0,.06),transparent)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
-        span({style:{fontWeight:700,whiteSpace:'nowrap',
-            color:darStream?.severity==='paused'?severityColor('paused'):'var(--amber)'}},
-          darStream?.severity==='paused'?'⏸ Movers (frozen)':'📊 Today’s Movers'),
-        span({style:{fontSize:'8px',whiteSpace:'nowrap',
-            color:darStream?.severity==='paused'?severityColor('paused'):'var(--text3)',
-            fontWeight:darStream?.severity==='paused'?600:400},
-            title:darStream?.severity==='paused'?
-              'DAR pull paused: '+darStream.pausedReason+'. This is the last data pulled before the pause, not a live refresh.':
-              (moversStrip.refreshedAt?'Data pulled '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Pull time unavailable for this data path')},
-          darStream?.severity==='paused'?
-            'sales & DT speed · frozen as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' — DAR pull paused for compliance, not updating':
-            'sales & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
-              +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),
+        span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
+        span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
+            title:(moversStrip.source==='dar'?'QSRSoft DAR (qsr_daily_activity_rollup).':
+              'QSRSoft DAR has been paused for compliance since 2026-11-16 -- sourced instead from the Sales Ledger email + LifeLenz DAR pull, neither of which is affected by that pause.')
+              +(moversStrip.refreshedAt?' Data pulled/sent '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):' Pull/send time unavailable for this data path')},
+          'sales vs LY & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
+            +(moversStrip.source==='dar'?'':' · via Sales Ledger + LifeLenz DAR')
+            +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),
         (moversStrip.up.length>0||moversStrip.down.length>0)&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Sales vs LY'),
         ...moversStrip.up.map((r,i)=>span({key:'u'+i,style:{color:'#10b981',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▲ '+(STORE_NAMES[r.loc]||r.loc)+' '+(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%')),

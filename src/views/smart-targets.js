@@ -181,9 +181,15 @@ export function discCoupMonthly(rows) {
 
 export const METRICS = [
   { key: 'sales', label: 'Sales ($ / month)', direction: 'higher', official: 'tProdSales', officialCol: 'sales_proj', monthly: true,
-    // Fast path: sales_ledger_daily is already in memory (one product-sales row per
-    // store/day) → instant. Fallback: the complete-but-heavy DAR hourly aggregate.
-    mem: ds => (ds && ds.salesLedgerRows || []).map(r => ({ loc: r.loc, date: r.date, sales: r.prodSales })),
+    // Fast path: sales_ledger_daily is already in memory (one sales row per store/day) →
+    // instant. Fallback: the complete-but-heavy DAR hourly aggregate.
+    // 🔴 Found 2026-12-02: read `r.prodSales`, a field that has never existed on
+    // ds.salesLedgerRows (this report has no separate Product Net Sales column at all --
+    // loadSalesLedger/parseSalesLedger both only ever set `sales`/`allNetSales`). Every row's
+    // `sales` came back undefined, so the `mem.length && memLocs.size>=8 && memDays.size>=20`
+    // gate below never passed and this metric silently NEVER took the fast path -- always fell
+    // through to the heavy fetch. See memory/finding-sales-ledger-prodsales-phantom-field-2026-12-02.md.
+    mem: ds => (ds && ds.salesLedgerRows || []).map(r => ({ loc: r.loc, date: r.date, sales: r.allNetSales })),
     fetch: days => loadDailySales(days),
     daily: r => r.sales,
     fmt: v => v == null ? '—' : '$' + Math.round(v).toLocaleString() },

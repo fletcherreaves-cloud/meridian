@@ -907,6 +907,13 @@ export function aggregateByStore(rows) {
       ...s,
       key,
       storeName: STORE_NAMES?.[key] || `Store ${key}`,
+      // Product sales, today so far (sum of completed hours only -- same `done` filter
+      // salesPct already uses, so this total never includes a future/empty hour's $0).
+      // Real on both the QSRSoft-DAR and LifeLenz-fallback paths (product_sales/prod_sales_scrubbed
+      // map 1:1 from LifeLenz's own netSales, per lifelenzDarToDailyActivityShape) -- unlike
+      // salesPct, this needs no mean_sales baseline, so it stays populated even when QSRSoft's
+      // own DAR pull is paused and every row is LifeLenz-sourced.
+      salesTotal: sales,
       salesPct:  meanSales > 0 ? (sales / meanSales * 100)       : null,
       // OEPE W/O Parked -- sum the four raw components first, divide once via the shared,
       // reconciled oepeSeconds() (r=0.9958 against a real QSRSoft report). This REPLACES the old
@@ -1112,6 +1119,8 @@ function StoreRow({ store, expanded, onToggle, date }) {
         h('span', { style: { fontWeight: 600, fontSize: 13 } }, store.storeName),
       ),
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 16, overflowX: 'auto', flex: '1 1 auto', paddingBottom: 2 } },
+        h(MetricCell, { label: 'Product Sales', value: store.salesTotal != null ? `$${Math.round(store.salesTotal).toLocaleString('en-US')}` : '—',
+          color: muted, title: 'Today so far -- sum of completed hours, real on both QSRSoft-DAR and LifeLenz-fallback paths' }),
         h(MetricCell, { label: 'Sales Pace', value: store.salesPct != null ? `${store.salesPct.toFixed(2)}%` : '—',
           color: paceColor(store.salesPct), bold: store.salesPct != null && store.salesPct < PACE_AMB }),
         h(MetricCell, { label: 'OEPE', value: store.oepeSec != null ? fmtSecs(store.oepeSec) : '—',
@@ -1387,7 +1396,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
       // 9 metrics don't line up under one fixed-width header row the way the old 4 did, so this
       // is a section label, not a column header.
       h('div', { style: { padding: '4px 14px', marginBottom: 4 } },
-        h('div', { style: { ...colHdr, textAlign: 'left' } }, 'Store · Sales Pace · OEPE · R2P · KVS · DT Parked% · Labor vs Need · Labor % · TPPH · 2nd Side Usage'),
+        h('div', { style: { ...colHdr, textAlign: 'left' } }, 'Store · Product Sales · Sales Pace · OEPE · R2P · KVS · DT Parked% · Labor vs Need · Labor % · TPPH · 2nd Side Usage'),
       ),
       // Sort: alerts-first, then alpha
       [...stores].sort((a, b) => alertCount(b) - alertCount(a) || a.storeName.localeCompare(b.storeName))
@@ -1401,6 +1410,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
     ),
 
     !loading && rows.length > 0 && h('div', { style: { marginTop: 14, fontSize: 10, color: muted, lineHeight: 1.7 } },
+      `Product Sales = today's product sales so far, summed across completed hours only. `,
       `Pace = actual sales ÷ QSRSoft mean sales for the day. `,
       `OEPE = Order-End → Present, excluding parked wait -- (DT serve time − DT store time − DT held time) ÷ DT transactions, summed across the day then divided once (🔴 > ${OEPE_RED}s, 🟡 > ${OEPE_AMB}s vs this store's own target where set). `,
       `R2P = Front Counter Receipt-to-Present; KVS = Kitchen (MFY) time per guest check -- both colored vs this store's own target + 40s where one exists, else the same flat bands as OEPE. `,
@@ -2820,7 +2830,8 @@ function scannerPrintHtml(data) {
 function liveOpsExportSpec(data) {
   const today = new Date().toISOString().slice(0, 10);
   const rows = (data.stores || []).map(s => ({
-    Store: s.storeName, 'Sales Pace %': s.salesPct != null ? s.salesPct.toFixed(2) : '—',
+    Store: s.storeName, 'Product Sales': s.salesTotal != null ? Math.round(s.salesTotal) : '—',
+    'Sales Pace %': s.salesPct != null ? s.salesPct.toFixed(2) : '—',
     'OEPE (s)': s.oepeSec != null ? Math.round(s.oepeSec) : '—',
     'R2P (s)': s.r2pSec != null ? Math.round(s.r2pSec) : '—',
     'KVS (s)': s.kvsSec != null ? Math.round(s.kvsSec) : '—',
@@ -2830,7 +2841,7 @@ function liveOpsExportSpec(data) {
     TPPH: s.tpph != null ? s.tpph.toFixed(2) : '—',
     '2nd Side Usage %': s.accRate != null ? s.accRate.toFixed(2) : '—', Alerts: alertCount(s),
   }));
-  return { rows, columns: ['Store', 'Sales Pace %', 'OEPE (s)', 'R2P (s)', 'KVS (s)', 'DT Parked %', 'Labor vs Need %', 'Labor %', 'TPPH', '2nd Side Usage %', 'Alerts'].map(k => ({ key: k, label: k })),
+  return { rows, columns: ['Store', 'Product Sales', 'Sales Pace %', 'OEPE (s)', 'R2P (s)', 'KVS (s)', 'DT Parked %', 'Labor vs Need %', 'Labor %', 'TPPH', '2nd Side Usage %', 'Alerts'].map(k => ({ key: k, label: k })),
     title: `Signals — Live Ops — ${data.date}`, filename: `signals-liveops-${data.date}` };
 }
 function liveOpsPrintHtml(data) {
@@ -2840,6 +2851,7 @@ function liveOpsPrintHtml(data) {
     const tgt = DEFAULT_TARGETS[s.key];
     return [
       esc(s.storeName),
+      s.salesTotal != null ? `$${Math.round(s.salesTotal).toLocaleString('en-US')}` : '—',
       s.salesPct != null ? `<b style="color:${paceColor(s.salesPct)}">${s.salesPct.toFixed(2)}%</b>` : '—',
       s.oepeSec != null ? `<b style="color:${speedColor(s.oepeSec)}">${Math.round(s.oepeSec)}s</b>` : '—',
       s.r2pSec != null ? `<b style="color:${secColor(s.r2pSec, r2pBands)}">${Math.round(s.r2pSec)}s</b>` : '—',
@@ -2866,7 +2878,7 @@ function liveOpsPrintHtml(data) {
   const anomalyRows = (data.anomalies || []).map(a => [esc(STORE_NAMES?.[a.key] || `Store ${a.key}`), a.slot, (a.pace >= 100 ? '+' : '') + Math.round(a.pace - 100) + '%']);
   return reportShell('Live Ops', `${data.date} · ${(data.stores || []).length} stores`,
     (heroSection ? reportSection('District Pace vs Plan', heroSection) : '') +
-    reportSection('Store Status', reportTable(['Store', 'Sales Pace', 'OEPE', 'R2P', 'KVS', 'DT Parked %', 'Labor vs Need', 'Labor %', 'TPPH', '2nd Side Usage', 'Alerts'], rows)) +
+    reportSection('Store Status', reportTable(['Store', 'Product Sales', 'Sales Pace', 'OEPE', 'R2P', 'KVS', 'DT Parked %', 'Labor vs Need', 'Labor %', 'TPPH', '2nd Side Usage', 'Alerts'], rows)) +
     (anomalyRows.length ? reportSection('Baseline Anomalies', reportTable(['Store', 'Hour Slot', 'vs Mean'], anomalyRows)) : ''));
 }
 

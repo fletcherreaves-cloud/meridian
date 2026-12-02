@@ -7,14 +7,28 @@
 //
 // Two ideas, both essential to a correct comparison:
 //   1. AUTO-FIRST — the current period's daily value comes from the manual Operations Report
-//      (`laborRows`) when present, else the auto-synced DAR (`qsrActSummaryRows`). Without this,
-//      recent days that only exist in the DAR are missing from "current", so the period looks
-//      short and last year looks bigger.
+//      (`laborRows`) when present, else the auto-synced DAR (`qsrActSummaryRows`), else (since
+//      2026-12-02) the emailed Sales Ledger (`salesLedgerRows`). Without this, recent days that
+//      only exist in a later leg are missing from "current", so the period looks short and
+//      last year looks bigger.
 //   2. MATCHED-DAY — a day counts on BOTH sides only when it has real data this year AND a
 //      comparable last-year value, so the two sides always span the identical calendar days
 //      (apples-to-apples). Prevents the uniform "-30% / -100%" artifact from partial coverage.
 //
 // `kind`: 'sales' (product/net sales) or 'gc' (guest counts). `range`: {s, e} Date bounds.
+//
+// 🔴 salesLedgerRows leg added 2026-12-02: qsrActSummaryRows (QSRSoft DAR) has been paused
+// for compliance since 2026-11-16 with no backfill since (CLAUDE.md's QSRSoft Operator
+// Security Notice) — every panel built on this file's `kind:'sales'` vs-LY (the 4 consumers
+// named above, plus At-A-Glance's Movers strip, which read qsrActSummaryRows directly and so
+// went completely blind rather than through this gap) has had NO live vs-LY leg at all since
+// then. sales_ledger_daily is fed by scripts/qsrsoft-email-parse.mjs -- an EMAILED report, not
+// the credential-login scraping the security notice targets -- so it was never paused, and it
+// carries a real same-date LY column (`allNetSalesLY`) QSRSoft itself computes, not a derived
+// approximation. No `lyGc` equivalent exists on this report, so the 'gc' kind only gains a
+// current-value leg here, never an LY leg, same asymmetry the DAR leg below already has for
+// 'sales' vs 'gc' (DAR's own `lyGc`/`lySales` fields are both real, but Sales Ledger has no
+// guest-count LY at all).
 
 const _iso = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 const _addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
@@ -50,6 +64,19 @@ export function autoFirstDaily(ds, loc, range, kind = 'sales') {
       const v = kind === 'gc' ? r.gc : (r.sales || r.allNetSales);
       if (v > 0 && curByDate[k] == null) curByDate[k] = v;
       const ly = r[lyField]; if (ly > 0) lyByDate[k] = ly;   // DAR's own LY is same-date → authoritative
+    }
+  }
+  // Sales Ledger (salesLedgerRows): fills whatever current-day/LY-day gaps neither laborRows
+  // nor qsrActSummaryRows cover -- `curByDate[k]==null`/`lyByDate[k]==null` guards mean DAR
+  // (when it has data) always wins both legs; this only fires when DAR genuinely has nothing
+  // for that day, which today means every day since the 2026-11-16 pause.
+  for (const r of (ds?.salesLedgerRows || [])) {
+    if (String(r.loc) !== L || !r.date) continue;
+    const k = _iso(r.date);
+    if (k >= rs && k <= re) {
+      const v = kind === 'gc' ? r.gc : r.allNetSales;
+      if (v > 0 && curByDate[k] == null) curByDate[k] = v;
+      if (kind === 'sales') { const ly = r.allNetSalesLY; if (ly > 0 && lyByDate[k] == null) lyByDate[k] = ly; }
     }
   }
   return { curByDate, lyByDate };
