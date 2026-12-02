@@ -48,6 +48,7 @@ import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { logPartitionCoverage, checkFreshness } from './_pipeline-contract.mjs';
 import { resolveLifelenzToken } from './lib/lifelenz-auth.mjs';
+import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
 
 const BASE          = 'https://us01-connect.lifelenz.com';
 const GRAPHQL_URL   = `${BASE}/manager/graphql`;
@@ -403,10 +404,27 @@ async function discoverReportMeta(token) {
   }
 }
 
+// Owner-controlled pause/cadence gate (2026-12-02; Settings → 🔄 Data Pulls panel) -- third
+// stream wired, same shouldSkipRun() pattern lifelenz-dar-pull.mjs/lifelenz-attendance-pull.mjs
+// already proved out. No manual-backfill env var exists on this script, so the gate applies
+// unconditionally.
+export async function shouldSkipRun(supabaseClient, latestOccurredAt) {
+  const schedConfig = (await loadPullScheduleConfig(supabaseClient))['lifelenz-schedule-variance-pull.yml'];
+  const gate = isDueToRun(schedConfig, 1440, latestOccurredAt);
+  return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
 async function main() {
+  const latestOccurredAt = await getLatestOccurredAt();
+
+  const gate = await shouldSkipRun(supabase, latestOccurredAt);
+  if (gate.skip) {
+    console.log(`[lifelenz-schedule-variance-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
   const token = await resolveLifelenzToken(BUSINESS_ID);
 
-  const latestOccurredAt = await getLatestOccurredAt();
   const fresh = checkFreshness(latestOccurredAt, { warnAfterHours: 30, errorAfterHours: 54, label: 'lifelenz-schedule-variance-pull' });
   if (fresh.message) (fresh.status === 'error' ? console.error : console.warn)(fresh.message);
 
