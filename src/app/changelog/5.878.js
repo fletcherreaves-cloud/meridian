@@ -13,5 +13,7 @@ export default {version:'5.878', date:'2026-12-02', changes:[
   '(confirmed: ~95 of the Incidents tab\'s 102 rows were exactly this one wave). Fixed by reusing ' +
   'the same pause flag the Data Manager\'s freshness checklist already trusts to skip generating ' +
   'new incidents for a paused stream — the recovery pass that CLOSES an incident once it\'s fully ' +
-  'backfilled still runs regardless, since an incident opened before the pause can still close.',
+  'backfilled still runs regardless, since an incident opened before the pause can still close. ' +
+  'Also removed the 46 already-accumulated duplicate rows caused by bug (1) directly in ' +
+  'production — total open incidents dropped from 102 to 56.',
 ]};

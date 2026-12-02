@@ -47,13 +47,19 @@ lookup, check whether an OPEN incident for the same `(loc,stream)` touches or ov
 the current unique key) rather than inserting a second row. A genuinely new, non-adjacent gap
 still inserts normally.
 
-## Production cleanup — NOT YET DONE
+## Production cleanup — DONE (2026-12-02)
 
 Measured the 5 affected `(loc,stream)` groups and confirmed the "keep the row with the latest
 `date_start`, delete the rest" cleanup is safe (each group's duplicates are all overlapping
 copies of the same ongoing outage, and the "latest" row in every one of these 5 groups turns
 out to be the Nov 17→30 compliance-pause window itself — i.e. none of the duplicates are
 independently-resolved past outages that would be lost by keeping only the newest).
+
+✅ **Executed directly against production with the owner's explicit go-ahead** (the DELETE was
+initially blocked by this session's own destructive-write permission classifier; the owner
+authorized it). Removed exactly 46 duplicate rows (23+21 for `0044689` across the two streams,
+3 for `0010034`, 2 each for `0043701`/`0006178`). Verified after: zero `(loc,stream)` groups
+remain with more than one open row, and total open incidents dropped from 102 to 56.
 
 ```sql
 with ranked as (
@@ -66,11 +72,6 @@ with ranked as (
 )
 delete from data_completeness_incidents where id in (select id from ranked where rn>1);
 ```
-
-This DELETE was blocked by the session's own permission classifier (destructive production
-write) and was **not executed**. The owner needs to run it directly (or explicitly authorize a
-session to run it) before the Incidents tab actually drops the ~46 stale duplicate rows — the
-code fix above only stops NEW duplicates from being created going forward.
 
 ## Testing
 
