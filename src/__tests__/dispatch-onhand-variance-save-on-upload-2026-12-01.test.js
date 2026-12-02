@@ -11,7 +11,7 @@
 // saveVarianceManual's payload shape and the auto-priority skip logic in isolation, with a
 // hand-rolled thenable query-builder mock (no existing supabase.js test exercises a save
 // function's actual Supabase calls, so this establishes the pattern from scratch).
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 let upsertCalls = [];
 let selectCalls = [];
@@ -46,7 +46,14 @@ beforeEach(() => {
   selectCalls = [];
   existingAutoRows = [];
   vi.resetModules();
+  // See dispatch-218-fetchall-retry.test.js's identical note: this sandbox carries ambient real
+  // Supabase env vars, which would mask the `if (!supabase...)` null-guard short-circuit under CI
+  // (no ambient env there) — every assertion here would trivially see `supabase` as non-null
+  // locally and null in CI, making every save silently no-op in CI only. Stub deterministically.
+  vi.stubEnv('VITE_SUPABASE_URL', 'https://fake.supabase.test');
+  vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'fake-anon-key');
 });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('saveOnHandManual', () => {
   it('maps parseOnHandData()-shaped rows onto the real qsr_onhand columns, tagged source:manual', async () => {
