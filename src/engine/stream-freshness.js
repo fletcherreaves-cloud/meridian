@@ -58,6 +58,16 @@
 export const WARN_GRACE_DAYS = 1;
 export const CRIT_GRACE_DAYS = 3;
 
+// Hour-granularity sibling of the day-based grace above (2026-12-02) — for a stream whose
+// own real cadence is hours, not days. `lifelenzDar` (hourly) was carrying `cadenceDays:1`
+// before this, the same default every genuinely-daily stream uses, so a real ~19-hour
+// silent outage of its hourly pull never crossed even the WARN threshold (1 day + 1 day
+// grace = 48h) — measured live, see memory/finding-lifelenz-dar-stale-threshold-2026-12-02.md.
+// Same 1:3 warn:crit ratio as the day-based grace above, just scaled to the tighter unit an
+// hourly stream actually needs — not an arbitrary pair of numbers.
+export const WARN_GRACE_HOURS = 1;
+export const CRIT_GRACE_HOURS = 3;
+
 // key/label/dsField drive the check; cadenceDays sets the per-stream threshold — every
 // current stream here is pulled daily (see CLAUDE.md's workflow table), but the shape
 // supports a slower stream without borrowing a daily one's threshold, which is exactly
@@ -144,7 +154,10 @@ export const STREAMS = [
   // same shape as scheduleVariance/complianceAudit above. Same `group:'sales'` as the paused
   // QSRSoft 'dar' entry so this stream's own freshness is checked independently (CLAUDE.md's
   // per-stream, not pooled, staleness rule) without masking or being masked by it.
-  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'dt', cadenceDays: 1, group: 'sales' },
+  // cadenceHours (not cadenceDays) -- this pull genuinely runs hourly (lifelenz-dar-pull.yml's
+  // own cron, '5 * * * *'), the one stream in this file that isn't daily. See
+  // WARN_GRACE_HOURS/CRIT_GRACE_HOURS above for why cadenceDays:1 was wrong here.
+  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'dt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales' },
   // ⚠️ LifeLenz Payroll Readiness (task #85, 2026-11-04) is DELIBERATELY NOT added to this
   // array yet. This file's own standing invariant test (stream-freshness.test.js's "thresholds
   // are per-stream cadence + grace, not the old hardcoded 14 days") requires cadenceDays to be
@@ -320,15 +333,24 @@ export function streamFreshness(ds, asOf = new Date()) {
     if (!Array.isArray(rows)) continue; // not loaded into ds this session — no verdict
     const latestDate = _latestDateOf(rows, asOfMs, s.dateField);
     const staleDays = latestDate ? Math.floor((asOfMs - latestDate.getTime()) / 864e5) : Infinity;
+    // staleHours is additive (2026-12-02) -- always computed, from the same latestDate, so an
+    // hour-cadence stream's severity (and any consumer that wants finer display precision than
+    // staleDays rounds down to) has a real number to work from instead of "0d" hiding a genuine
+    // multi-hour gap.
+    const staleHours = latestDate ? (asOfMs - latestDate.getTime()) / 3.6e6 : Infinity;
     let severity;
     if (s.paused) {
       severity = 'paused';
+    } else if (s.cadenceHours != null) {
+      const warnAt = s.cadenceHours + WARN_GRACE_HOURS;
+      const critAt = s.cadenceHours + CRIT_GRACE_HOURS;
+      severity = staleHours > critAt ? 'crit' : staleHours > warnAt ? 'warn' : 'ok';
     } else {
       const warnAt = s.cadenceDays + WARN_GRACE_DAYS;
       const critAt = s.cadenceDays + CRIT_GRACE_DAYS;
       severity = staleDays > critAt ? 'crit' : staleDays > warnAt ? 'warn' : 'ok';
     }
-    out.push({ key: s.key, label: s.label, latestDate, staleDays, severity, pausedReason: s.paused ? s.pausedReason : null });
+    out.push({ key: s.key, label: s.label, latestDate, staleDays, staleHours, severity, pausedReason: s.paused ? s.pausedReason : null });
   }
   return out;
 }

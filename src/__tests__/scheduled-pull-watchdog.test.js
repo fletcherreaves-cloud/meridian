@@ -7,7 +7,7 @@
 // POST really gets issued for a genuinely stale stream, and does NOT for a fresh one.
 import { describe, it, expect, vi } from 'vitest';
 import {
-  computeStaleness, checkStream, closeIfRecovered, ISSUE_LABEL,
+  computeStaleness, computeStalenessFromHours, checkStream, closeIfRecovered, ISSUE_LABEL,
 } from '../../scripts/scheduled-pull-watchdog.mjs';
 
 const NOW = new Date('2026-08-29T15:00:00Z');
@@ -73,6 +73,79 @@ describe('computeStaleness — pure math', () => {
       expect(r.isStale).toBe(true);
       expect(r.staleHours).not.toBe(Infinity); // the bug this guards against
     });
+  });
+});
+
+// computeStalenessFromHours — the hour-cadence sibling added 2026-12-02 for lifelenzDar (the
+// one genuinely-hourly stream). Mirrors the day-based describe block above but in hours, with
+// no implicit ×24 -- the exact gap that let a ~19h-stale hourly stream hide under the old
+// cadenceDays:1 model (40h effective threshold) until this fix.
+describe('computeStalenessFromHours — pure math', () => {
+  it('fresh (just synced, hourly cadence) is not stale', () => {
+    const r = computeStalenessFromHours('2026-08-29T14:30:00.000+00:00', 1, NOW, 3);
+    expect(r.staleHours).toBeCloseTo(0.5, 1);
+    expect(r.isStale).toBe(false);
+    expect(r.thresholdHours).toBe(4); // 1 (cadence) + 3 (grace), NOT ×24
+  });
+  it('a plain YYYY-MM-DD date is read as that day\'s midnight UTC, same as the day-based path', () => {
+    const r = computeStalenessFromHours('2026-08-29', 1, NOW, 3); // NOW is 2026-08-29T15:00Z -> 15h old
+    expect(r.staleHours).toBeCloseTo(15, 0);
+    expect(r.isStale).toBe(true); // 15h > 4h threshold
+  });
+  it('~19h stale is correctly flagged under the tight hour threshold -- the exact live incident', () => {
+    const r = computeStalenessFromHours('2026-08-28T20:00:00.000+00:00', 1, NOW, 3); // NOW - 19h
+    expect(r.staleHours).toBeCloseTo(19, 0);
+    expect(r.isStale).toBe(true);
+    expect(r.thresholdHours).toBe(4);
+  });
+  it('no usable date at all reads as maximally stale, not a false ok', () => {
+    const r = computeStalenessFromHours(null, 1, NOW, 3);
+    expect(r.isStale).toBe(true);
+    expect(r.staleHours).toBe(Infinity);
+  });
+});
+
+describe('checkStream() — lifelenzDar hour-cadence end-to-end (2026-12-02)', () => {
+  // The live incident: lifelenzDar went silent for ~19h. Under the OLD cadenceDays:1 model
+  // (40h effective threshold, this script's default 16h grace) that would NOT have tripped --
+  // 19h < 40h. Under the new cadenceHours:1 + watchdogGraceHours:3 model (4h effective
+  // threshold, read straight off STREAMS via checkStream's own _computeStreamStaleness
+  // dispatch, not hardcoded here) it correctly retriggers.
+  it('a ~19h-stale lifelenzDar retriggers (would NOT have under the old day-cadence model)', async () => {
+    const { impl, calls } = makeFetchImpl({ openIssue: null });
+    const nineteenHoursAgo = new Date(NOW.getTime() - 19 * 3.6e6).toISOString();
+    const fetchLatest = vi.fn(async () => nineteenHoursAgo);
+    const result = await checkStream('lifelenzDar', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
+
+    expect(result.action).toBe('retriggered');
+    expect(result.isStale).toBe(true);
+    expect(result.thresholdHours).toBe(4); // cadenceHours:1 + watchdogGraceHours:3 -- not 40
+
+    const dispatchCall = calls.find(c => c.url.includes('/dispatches'));
+    expect(dispatchCall, 'expected a workflow_dispatch POST').toBeTruthy();
+    expect(dispatchCall.url).toBe(
+      `https://api.github.com/repos/${OWNER}/${REPO}/actions/workflows/lifelenz-dar-pull.yml/dispatches`,
+    );
+  });
+
+  it('a lifelenzDar row from ~2h ago is ok -- normal run-to-run lag, not a false alarm', async () => {
+    const { impl, calls } = makeFetchImpl();
+    const twoHoursAgo = new Date(NOW.getTime() - 2 * 3.6e6).toISOString();
+    const fetchLatest = vi.fn(async () => twoHoursAgo);
+    const result = await checkStream('lifelenzDar', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
+    expect(result.action).toBe('ok');
+    expect(calls.length).toBe(0);
+  });
+
+  it('closeIfRecovered clears the lifelenzDar incident once a fresh row lands', async () => {
+    const existing = { number: 11, title: '🟡 Scheduled pull may be stale: LifeLenz DAR' };
+    const { impl, calls } = makeFetchImpl({ openIssue: existing });
+    const justNow = new Date(NOW.getTime() - 0.1 * 3.6e6).toISOString();
+    const fetchLatest = vi.fn(async () => justNow);
+    const closed = await closeIfRecovered('lifelenzDar', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
+    expect(closed).toBe(11);
+    const patchCall = calls.find(c => c.method === 'PATCH');
+    expect(patchCall.body).toEqual({ state: 'closed', state_reason: 'completed' });
   });
 });
 
