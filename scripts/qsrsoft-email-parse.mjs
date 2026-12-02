@@ -196,11 +196,25 @@ export const HANDLERS = {
   // -- see memory/finding-fob-contributors-manual-upload-2026-11-30.md). qsr_fob has no
   // `prod_sales_amt` column in this report at all -- parseFobContributors deliberately leaves
   // it out of its own output rather than back-calculate it from the report's ROUNDED
-  // percentages -- so this handler's own `enrich` hook (awaited in main(), after the normal
-  // sync map()) cross-queries the already-flowing sales_ledger_daily stream (unaffected by the
-  // compliance pause -- not QSRSoft, email-ingested) for the exact dollar sum over the same
-  // month-to-date window the report itself covers, and only then upserts.
-  'fob-contributors': { table: 'qsr_fob', parse: (wb, fn) => parseFobContributors(wb, fn), map: mapFobContributorsManual, enrich: enrichFobContributorsWithSales },
+  // percentages.
+  //
+  // ⚠️ 2026-12-01 CORRECTED: this handler previously had an `enrich` hook
+  // (enrichFobContributorsWithSales, now REMOVED) that filled `prod_sales_amt` with
+  // sales_ledger_daily's `all_net_sales` summed over the month -- a deliberate proxy, chosen
+  // because the Contributors report has no sales column of its own. Measured wrong against
+  // the owner's real November Operations Report (dispatch 2026-12-01): store 3708's true
+  // "Prod Net Sales" was $335,882.86 (the Operations Report's own FOB sheet), but "All Net
+  // Sales" was $340,599.34 -- a real, ~1.4% systematic overstatement, not rounding noise. A
+  // column literally named `prod_sales_amt` silently holding "All Net Sales" corrupted every
+  // downstream $/% that divides by it (eom-inventory.js's fobSnapshotByStore). There is no
+  // currently-unpaused source for TRUE Product Sales (the real eBOS pull that has it is one
+  // of the paused QSRSoft credential-login streams), so this handler now leaves
+  // `prod_sales_amt` untouched (never writes a wrong proxy, per this repo's own "honest gap,
+  // never fabricated" standing rule) -- computeStoreEOM's existing auto-first fallback chain
+  // (src/views/eom-supervisor.js) already falls through to the manual Food-Over-Base/
+  // Operations-Report upload's own correct Prod Net Sales when qsr_fob's isn't usable, so
+  // removing the wrong proxy here just lets that already-correct fallback do its job.
+  'fob-contributors': { table: 'qsr_fob', parse: (wb, fn) => parseFobContributors(wb, fn), map: mapFobContributorsManual },
   // Added 2026-11-30 -- real backlog of 11 Operations Report uploads (source:'manual', back to
   // 2026-07-02) sat in pending_reports forever: ingest-report's detectReportType already
   // classified them as 'ops_report', but this HANDLERS object had no entry for that type, so
@@ -395,38 +409,12 @@ export function mapPmixManual(r) {
   };
 }
 
-// Sums sales_ledger_daily.all_net_sales for this loc over [month-start, asOf date] -- the exact
-// window the Contributors "Current Month" report itself covers -- rather than back-calculating
-// sales from the report's own rounded percentage columns (which would understate precision:
-// e.g. 26.93% of an unknown total vs. a real $318,912.15 MTD sum). loc on a qsr_fob row is
-// zero-padded (see mapFobContributorsManual above); sales_ledger_daily keys on the SHORT form
-// (mapSalesLedger's normLoc), so this re-derives the short form rather than reusing r.loc as-is.
-// A row with no sales_ledger_daily match for its window gets an honest `prod_sales_amt: null`
-// (never a fabricated 0) -- eom-dashboard.js's own FOB-components gate already treats a falsy
-// sales figure as "FOB layer unavailable for this store", not an error.
-export async function enrichFobContributorsWithSales(rows) {
-  const out = [];
-  for (const r of rows) {
-    const shortLoc = normLoc(r.loc);
-    const monthStart = `${String(r.date).slice(0, 7)}-01`;
-    const { data, error } = await sb
-      .from('sales_ledger_daily')
-      .select('all_net_sales')
-      .eq('loc', shortLoc)
-      .gte('date', monthStart)
-      .lte('date', r.date);
-    if (error) {
-      console.error(`  ✗ sales_ledger_daily lookup for loc ${shortLoc}: ${error.message}`);
-      out.push(r);
-      continue;
-    }
-    const prod_sales_amt = (data && data.length)
-      ? data.reduce((a, x) => a + (Number(x.all_net_sales) || 0), 0)
-      : null;
-    out.push({ ...r, prod_sales_amt });
-  }
-  return out;
-}
+// enrichFobContributorsWithSales (REMOVED 2026-12-01) used to fill qsr_fob's `prod_sales_amt`
+// with sales_ledger_daily's `all_net_sales` summed over the month -- measured wrong against a
+// real Operations Report (~1.4% systematic overstatement: "All Net Sales" is not "Product
+// Sales"). See the 'fob-contributors' HANDLERS entry above for the full writeup and why no
+// replacement proxy was added -- the existing manual-upload fallback in
+// src/views/eom-supervisor.js already covers this correctly.
 
 async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['date']) {
   const clean = rows.filter(r => r.loc && requireKeys.every(k => r[k]));
