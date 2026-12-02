@@ -357,6 +357,7 @@ import { computeInsights } from '../engine/insights.js';
 import { configureLazyFill } from '../engine/metric-source.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
+import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
 import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents } from '../engine/events-import.js';
@@ -1307,11 +1308,17 @@ function App() {
       loaders: {
         auditRows: loadAuditRows, wasteRows: loadQsrWaste, pmixRows: loadPmixRows, qsrSalesQtrHourRows: loadQsrSalesQuarterHour,
         // 2026-12-01 manual-pull-folder expansion — see metric-source.js's LAZY_FILL_SOURCES
-        // comment and memory/finding-manual-pull-folder-expansion-2026-12-01.md. darManualRows
-        // feeds oepe/r2p/sales/gc/avgCheck's own srcs arrays as a last-resort fallback;
+        // comment and memory/finding-manual-pull-folder-expansion-2026-12-01.md.
+        // darManualDailyRows feeds oepe/r2p/sales/gc/avgCheck's own srcs arrays as a
+        // last-resort fallback. Renamed from darManualRows 2026-12-02 (now pre-aggregated to
+        // one row per (loc,date) via aggregateDarManualDaily before metric-source.js ever sees
+        // it — loadDarManual's own raw rows are one row per (loc,date,HOUR), and every srcs
+        // tuple reading it had no 'sum'/weighted-average aggMode, so it was silently returning
+        // one hour's figure as the day's total. See
+        // memory/finding-dar-manual-daily-aggregation-2026-12-02.md.
         // pmixManualRows is reachable the same way but has no panel-level consumer wired yet
-        // (deliberately deferred — see that memory file).
-        darManualRows: loadDarManual, pmixManualRows: loadPmixManual,
+        // (deliberately deferred — see the manual-pull-folder-expansion memory file).
+        darManualDailyRows: () => loadDarManual().then(aggregateDarManualDaily), pmixManualRows: loadPmixManual,
         peaksSvcRows: () => _loadPeaksOnce().then(rows => rows.filter(r => r._peakSvc === true)),
         peaksSalesRows: () => _loadPeaksOnce().then(rows => rows.filter(r => r._peakSvc === false)),
       },

@@ -41,6 +41,36 @@ describe('vs-ly shared helper', () => {
     expect(autoFirstTotal(ds, '1', range, 'sales')).toBe(220);
   });
 
+  it('Sales Ledger leg (2026-12-02): fills current+LY gaps neither laborRows nor DAR cover -- the QSRSoft-DAR-pause case', () => {
+    const ds = { salesLedgerRows: [
+      { loc: '1', date: d('2026-06-01'), allNetSales: 130, allNetSalesLY: 110 },
+      { loc: '1', date: d('2026-06-02'), allNetSales: 145, allNetSalesLY: 120 },
+    ] };
+    const { curByDate, lyByDate } = autoFirstDaily(ds, '1', range, 'sales');
+    expect(curByDate['2026-06-01']).toBe(130);
+    expect(lyByDate['2026-06-01']).toBe(110);
+    const r = matchedVsLY(ds, ['1'], range, 'sales');
+    expect(r.cur).toBe(275); expect(r.ly).toBe(230);
+    expect(r.pct).toBeCloseTo((275 - 230) / 230, 5);
+  });
+
+  it('DAR still wins over Sales Ledger on a day both have (DAR is more authoritative)', () => {
+    const ds = {
+      qsrActSummaryRows: [{ loc: '1', date: d('2026-06-01'), sales: 999, lySales: 900 }],
+      salesLedgerRows: [{ loc: '1', date: d('2026-06-01'), allNetSales: 130, allNetSalesLY: 110 }],
+    };
+    const { curByDate, lyByDate } = autoFirstDaily(ds, '1', range, 'sales');
+    expect(curByDate['2026-06-01']).toBe(999);
+    expect(lyByDate['2026-06-01']).toBe(900);
+  });
+
+  it('Sales Ledger has no gc LY column -- gc kind gets a current-value leg but never an LY leg from it', () => {
+    const ds = { salesLedgerRows: [{ loc: '1', date: d('2026-06-01'), gc: 55, allNetSales: 130, allNetSalesLY: 110 }] };
+    const { curByDate, lyByDate } = autoFirstDaily(ds, '1', range, 'gc');
+    expect(curByDate['2026-06-01']).toBe(55);
+    expect(lyByDate['2026-06-01']).toBeUndefined();
+  });
+
   it('computes a real positive vs-LY from DAR lySales', () => {
     const ds = { qsrActSummaryRows: [
       { loc: '1', date: d('2026-06-01'), sales: 110, lySales: 100 },

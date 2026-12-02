@@ -15,8 +15,8 @@ const d = s => new Date(s + 'T00:00:00');
 describe('metric-source lazy-fill (#191)', () => {
   beforeEach(() => { _resetLazyFillForTests(); });
 
-  it('LAZY_FILL_SOURCES is scoped to auditRows + wasteRows + pmixRows + qsrSalesQtrHourRows + peaksSvcRows + peaksSalesRows + darManualRows + pmixManualRows (#191, extended by #209, #292, Record Hour, egress audit 2026-11-20, manual-pull-folder expansion 2026-12-01)', () => {
-    expect(LAZY_FILL_SOURCES).toEqual(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualRows', 'pmixManualRows']);
+  it('LAZY_FILL_SOURCES is scoped to auditRows + wasteRows + pmixRows + qsrSalesQtrHourRows + peaksSvcRows + peaksSalesRows + darManualDailyRows + pmixManualRows (#191, extended by #209, #292, Record Hour, egress audit 2026-11-20, manual-pull-folder expansion 2026-12-01, renamed from darManualRows 2026-12-02 once pre-aggregated to one row per day)', () => {
+    expect(LAZY_FILL_SOURCES).toEqual(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows']);
   });
 
   it('triggers the loader once and updates ds via setDs when it resolves', async () => {
@@ -63,15 +63,15 @@ describe('metric-source lazy-fill (#191)', () => {
     expect(loader).toHaveBeenCalledTimes(1);
   });
 
-  it('darManualRows resolves for oepe as the last-resort fallback (2026-12-01 manual-pull-folder expansion), only once every other source has nothing for the day', async () => {
+  it('darManualDailyRows resolves for oepe as the last-resort fallback (2026-12-01 manual-pull-folder expansion, renamed from darManualRows 2026-12-02), only once every other source has nothing for the day', async () => {
     const rows = [{ loc: '1', date: d('2026-11-25'), oepe: 198.4 }];
     let resolveLoader;
     const loader = vi.fn(() => new Promise(res => { resolveLoader = res; }));
     const sets = [];
     const setDs = updater => sets.push(updater);
-    configureLazyFill({ setDs, loaders: { darManualRows: loader } });
+    configureLazyFill({ setDs, loaders: { darManualDailyRows: loader } });
 
-    // No other oepe source has anything for this day -- falls all the way to darManualRows.
+    // No other oepe source has anything for this day -- falls all the way to darManualDailyRows.
     const ds = { glimpseRows: [], qsrActSummaryRows: [], opsServiceRows: [], lifelenzDarDailyRows: [], opsRows: [] };
     expect(metricDaily(ds, '1', d('2026-11-25'), 'oepe')).toBeNull(); // not loaded yet
     expect(loader).toHaveBeenCalledTimes(1);
