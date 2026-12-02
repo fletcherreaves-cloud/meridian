@@ -5150,6 +5150,39 @@ export async function saveWeeklyCountDayOverrides(overridesByLoc = {}) {
   return { saved: true, count: rows.length };
 }
 
+// ── Pull schedule config (owner request 2026-12-02) ───────────────────────────────────────────
+// Browser-side mirror of scripts/lib/pull-schedule-config.mjs's loadPullScheduleConfig() (same
+// table, same row shape) -- the Settings → 🔄 Data Pulls panel reads this to show current
+// cadence/pause state, and saves through saveStreamCadence/saveStreamPaused below. RLS
+// (schema-pull-schedule-config.sql) restricts the actual WRITE to admin/owner at the database
+// layer, not just the app-side tab gate -- these calls simply surface whatever Supabase itself
+// returns (a non-admin caller's write is rejected by RLS, not silently accepted).
+export async function loadPullScheduleConfig() {
+  if (!supabase) return {};
+  const { data, error } = await supabase.from('pull_schedule_config').select('key,cadence_minutes,paused,paused_reason,updated_at');
+  if (error) { console.warn('[supabase] loadPullScheduleConfig:', error.message); return {}; }
+  const out = {};
+  for (const r of (data || [])) out[r.key] = { cadenceMinutes: r.cadence_minutes, paused: !!r.paused, pausedReason: r.paused_reason, updatedAt: r.updated_at };
+  return out;
+}
+
+// `cadenceMinutes`: null clears the override (falls back to the stream's own coded default).
+export async function saveStreamCadence(key, cadenceMinutes, userId) {
+  if (!supabase) return { saved: false, error: 'Supabase not configured' };
+  const { error } = await supabase.from('pull_schedule_config')
+    .upsert({ key, cadence_minutes: cadenceMinutes, updated_at: new Date().toISOString(), updated_by: userId || null }, { onConflict: 'key' });
+  if (error) { console.warn('[supabase] saveStreamCadence:', error.message); return { saved: false, error: error.message }; }
+  return { saved: true };
+}
+
+export async function saveStreamPaused(key, paused, pausedReason, userId) {
+  if (!supabase) return { saved: false, error: 'Supabase not configured' };
+  const { error } = await supabase.from('pull_schedule_config')
+    .upsert({ key, paused, paused_reason: paused ? (pausedReason || null) : null, updated_at: new Date().toISOString(), updated_by: userId || null }, { onConflict: 'key' });
+  if (error) { console.warn('[supabase] saveStreamPaused:', error.message); return { saved: false, error: error.message }; }
+  return { saved: true };
+}
+
 // ── Daypart TPPH targets (Targets system item #2, owner-decided 2026-11-02) ──────────────────
 // Per-store, per-daypart TPPH target — compared against the already-computed actual daypart
 // TPPH (labor-standard.js's allocationByStoreDaypart()/allocationDistrict(), wired into
