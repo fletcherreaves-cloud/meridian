@@ -81,7 +81,33 @@ export const GRACE_HOURS = Number(process.env.WATCHDOG_GRACE_HOURS ?? 16);
  * 'T', a timestamp does.
  */
 export function computeStaleness(latestDateStr, cadenceDays, now = new Date(), graceHours = GRACE_HOURS) {
-  const thresholdHours = cadenceDays * 24 + graceHours;
+  return _staleFromThresholdHours(latestDateStr, cadenceDays * 24 + graceHours, now);
+}
+
+// Hour-cadence sibling (2026-12-02) -- for a stream whose real pull cadence is hours, not
+// days (lifelenzDar, 'cadenceHours:1' in STREAMS). `cadenceDays * 24` above silently assumes
+// every stream is daily-or-slower; a genuinely hourly stream needs its threshold built from
+// hours directly, not a day fraction, and with its own (much smaller) grace -- see
+// stream-freshness.js's WARN_GRACE_HOURS/CRIT_GRACE_HOURS for why. See
+// memory/finding-lifelenz-dar-stale-threshold-2026-12-02.md for the live incident
+// (cadenceDays:1 + this script's own default 16h grace meant an hourly pull could run ~40h
+// silent before even crossing this watchdog's threshold) that motivated this.
+export function computeStalenessFromHours(latestDateStr, cadenceHours, now = new Date(), graceHours) {
+  return _staleFromThresholdHours(latestDateStr, cadenceHours + graceHours, now);
+}
+
+// Picks computeStaleness (days) vs computeStalenessFromHours (hours) per the STREAMS entry's
+// own declared cadence unit, and threads a per-stream grace override (`watchdogGraceHours`)
+// through either path -- so a stream doesn't have to accept this script's one global
+// GRACE_HOURS default when its own real cadence calls for something tighter or looser.
+function _computeStreamStaleness(streamMeta, latest, now) {
+  const grace = streamMeta.watchdogGraceHours ?? GRACE_HOURS;
+  return streamMeta.cadenceHours != null
+    ? computeStalenessFromHours(latest, streamMeta.cadenceHours, now, grace)
+    : computeStaleness(latest, streamMeta.cadenceDays, now, grace);
+}
+
+function _staleFromThresholdHours(latestDateStr, thresholdHours, now) {
   if (!latestDateStr) return { staleHours: Infinity, isStale: true, thresholdHours };
   const latestMs = latestDateStr.includes('T')
     ? new Date(latestDateStr).getTime()
@@ -186,7 +212,7 @@ export async function checkStream(key, deps) {
   }
 
   const latest = await fetchLatest(reg, now);
-  const { staleHours, isStale, thresholdHours } = computeStaleness(latest, streamMeta.cadenceDays, now);
+  const { staleHours, isStale, thresholdHours } = _computeStreamStaleness(streamMeta, latest, now);
   const base = { key, label: streamMeta.label, latest, staleHours, isStale, thresholdHours, workflowFile: reg.workflowFile };
   if (!isStale) return { ...base, action: 'ok' };
 
@@ -214,7 +240,7 @@ export async function closeIfRecovered(key, deps) {
   const reg = PULL_REGISTRY[key];
   if (!streamMeta || !reg || dryRun) return null;
   const latest = await fetchLatest(reg, now);
-  const { isStale } = computeStaleness(latest, streamMeta.cadenceDays, now);
+  const { isStale } = _computeStreamStaleness(streamMeta, latest, now);
   if (isStale) return null;
   const title = `🟡 Scheduled pull may be stale: ${streamMeta.label}`;
   const existing = await findOpenIssue({ fetchImpl, token, owner, repo, label: ISSUE_LABEL, title });

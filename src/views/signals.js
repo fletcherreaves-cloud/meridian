@@ -1149,6 +1149,20 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
   const [expanded, setExpanded] = uSt(null);
   const [syncing, setSyncing] = uSt(false);
   const [syncMsg, setSyncMsg] = uSt(null); // {type:'ok'|'err', text}
+  // Owner report 2026-12-02: the date picker DID correctly update to show it had fallen back
+  // to yesterday when today had no data yet, but nothing explained why -- at 8am, an empty
+  // "today" (normal; the day is barely started) and a genuinely stale pull looked identical,
+  // and a glance at "Live Ops" with no reason to check the date value read as live current
+  // data. fellBackFrom holds the date that was actually requested when a fallback fires, null
+  // otherwise, so a banner can say so explicitly instead of only moving the date silently.
+  const [fellBackFrom, setFellBackFrom] = uSt(null);
+  // fetchRows' own setDate(yStr) in the fallback branch re-triggers the `[date, sharedDarRows]`
+  // effect below for the fallback date -- that re-entry would otherwise land in the success
+  // branch (data IS there, that's the whole point of the fallback) and immediately clear
+  // fellBackFrom right after it was set, in the same render pass. This ref marks the fallback
+  // date so that specific re-entry is a no-op (the data's already in state from the fallback
+  // call itself) instead of re-fetching and wiping the banner.
+  const skipNextFetchForRef = React.useRef(null);
   // Auto-refresh after a manual "↻ Sync Now" (owner report 2026-11-22: had to hard-refresh the
   // page to see synced data — the dispatch below returns almost immediately but the real rows
   // don't land in lifelenz_dar until the GitHub Actions pull finishes, ~10 min later, and
@@ -1165,6 +1179,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
   const rows = sharedMatch ? sharedDarRows : ownRows;
 
   const fetchRows = async (d) => {
+    if (d === skipNextFetchForRef.current) { skipNextFetchForRef.current = null; return; }
     if (d === todayStr && sharedDarRows?.length) {
       // Today's data is already in shared state; just surface it
       if (!sharedDarRows.length) {
@@ -1180,9 +1195,10 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
       const yd = new Date(); yd.setDate(yd.getDate() - 1);
       const yStr = yd.toISOString().slice(0, 10);
       const fallback = await loadDailyActivity({ date: yStr });
-      if (fallback.length) { setDate(yStr); setOwnRows(fallback); }
-      else setOwnRows([]);
+      if (fallback.length) { setFellBackFrom(d); skipNextFetchForRef.current = yStr; setDate(yStr); setOwnRows(fallback); }
+      else { setFellBackFrom(null); setOwnRows([]); }
     } else {
+      setFellBackFrom(null);
       setOwnRows(data);
     }
     setLoading(false);
@@ -1303,7 +1319,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
     // Toolbar
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: syncMsg ? 8 : 16, flexWrap: 'wrap' } },
       h('input', { type: 'date', value: date, max: todayStr,
-        onChange: e => { setDate(e.target.value); setSyncMsg(null); },
+        onChange: e => { skipNextFetchForRef.current = null; setDate(e.target.value); setSyncMsg(null); setFellBackFrom(null); },
         style: { padding: '5px 10px', borderRadius: 6, background: '#1a1f2e', border: `1px solid ${bdr}`, color: '#e5e7eb', fontSize: 12, cursor: 'pointer' },
       }),
       h('button', {
@@ -1318,6 +1334,8 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
       ),
       loading && h('span', { style: { fontSize: 11, color: muted } }, 'Loading…'),
     ),
+    fellBackFrom && h('div', { style: { marginBottom: 12, padding: '8px 12px', borderRadius: 6, fontSize: 12, fontWeight: 600, background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.25)', color: amber } },
+      `⚠ No data for ${fellBackFrom} yet — showing ${date} instead. If this persists past a normal data-lag window, the pull may be stuck; try ⟳ Sync Now.`),
     syncMsg && h('div', { style: { marginBottom: 12, padding: '8px 12px', borderRadius: 6, fontSize: 12, fontWeight: 500, background: syncMsg.type === 'ok' ? 'rgba(16,185,129,.08)' : 'rgba(239,68,68,.08)', border: `1px solid ${syncMsg.type === 'ok' ? 'rgba(16,185,129,.25)' : 'rgba(239,68,68,.25)'}`, color: syncMsg.type === 'ok' ? grn : red, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
       h('span', null, syncMsg.text),
       syncMsg.type === 'ok' && h('button', { onClick: () => { setSyncMsg(null); fetchRows(date); }, style: { padding: '3px 10px', borderRadius: 4, border: `1px solid rgba(16,185,129,.4)`, background: 'rgba(16,185,129,.1)', color: grn, fontSize: 11, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' } }, 'Reload'),

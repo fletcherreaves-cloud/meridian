@@ -86,3 +86,43 @@ silently confusing again even on a future outage the freshness model still misse
 
 Not implemented yet — presented to the owner for a decision on the threshold-model approach
 before touching cross-cutting freshness code.
+
+## ✅ RESOLVED (same day, v5.880) — Option 1 implemented, do not re-raise
+
+Owner chose **Option 1** (hour-granularity support, the correct long-term fix). Both fixes from
+this file shipped together:
+
+- **`src/engine/stream-freshness.js`**: added `WARN_GRACE_HOURS` (1) / `CRIT_GRACE_HOURS` (3) —
+  same 1:3 ratio as `WARN_GRACE_DAYS`/`CRIT_GRACE_DAYS`, scaled to hours. `lifelenzDar`'s STREAMS
+  entry now carries `cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS` instead of
+  `cadenceDays: 1`. `streamFreshness()` branches on `s.cadenceHours != null` to compute severity
+  in hours (effective WARN at 2h, CRIT at 4h) instead of days for this one stream; every other
+  stream's day-based path is unchanged.
+- **`scripts/scheduled-pull-watchdog.mjs`**: `computeStaleness` now delegates to a shared
+  `_staleFromThresholdHours` helper; new `computeStalenessFromHours(latestDateStr, cadenceHours,
+  now, graceHours)` export mirrors it in hours. `_computeStreamStaleness(streamMeta, latest, now)`
+  picks the hour or day path per the STREAMS entry's own declared cadence unit and threads
+  `watchdogGraceHours` through either — `checkStream`/`closeIfRecovered` both call it instead of
+  hardcoding `computeStaleness(..., streamMeta.cadenceDays, ...)`. Effective retrigger threshold
+  for `lifelenzDar` is now **4h**, not the old 40h (`cadenceDays:1` × 24 + this script's default
+  16h grace) — the exact ~19h live incident above would now trip it.
+- **`src/views/signals.js`**'s `LiveOpsTab` — the "worth a small fix regardless" item above also
+  shipped: a visible amber banner naming which date Live Ops actually requested whenever it falls
+  back ("⚠ No data for `<date>` yet — showing `<date>` instead..."), so the panel no longer reads
+  as live data with no explanation. Clears automatically once the user picks a different date.
+
+Tested: `src/__tests__/stream-freshness.test.js` (32 tests, new `lifelenzDar — hour-cadence
+severity` describe block including the exact 19h-stale scenario), `src/__tests__/scheduled-pull-
+watchdog.test.js` (23 tests, new `computeStalenessFromHours — pure math` + `checkStream() —
+lifelenzDar hour-cadence end-to-end` blocks proving the 19h case now retriggers and a ~2h-old row
+stays `ok`), `src/__tests__/dispatch-liveops-fallback-banner-2026-12-02.test.js` (3 new tests for
+the banner). Full suite 964 files / 8752 tests green, build clean (726.30 KB / 850 KB eager
+gzip). Immediate remediation (manual `workflow_dispatch` with `lookback_hours=24`) already landed
+the missing 2026-12-02 rows before this fix shipped — see Root cause #1 above, confirmed via
+`lifelenz_dar` row counts.
+
+**Not re-measured in this pass:** whether `lifelenzDar`'s entry needs similar treatment in
+At-A-Glance's own freshness strip / `groupFreshness()` beyond what `stream-freshness.js`'s shared
+`streamFreshness()` already provides — those consumers read the same function and should inherit
+the fix automatically, but that inheritance itself was not independently exercised end-to-end
+through the At-A-Glance UI in this pass.

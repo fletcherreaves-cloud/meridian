@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { describe, it, expect } from 'vitest';
-import { streamFreshness, worstStream, STREAMS, WARN_GRACE_DAYS, CRIT_GRACE_DAYS, severityColor, streamByKey } from '../engine/stream-freshness.js';
+import { streamFreshness, worstStream, STREAMS, WARN_GRACE_DAYS, CRIT_GRACE_DAYS, WARN_GRACE_HOURS, CRIT_GRACE_HOURS, severityColor, streamByKey } from '../engine/stream-freshness.js';
 
 const day = n => new Date(2026, 7, n, 12); // Aug n 2026, noon local
 const rowsAt = date => [{ loc: '1', date }];
@@ -73,7 +73,14 @@ describe('streamFreshness — per-stream, not pooled', () => {
     // 1+CRIT_GRACE_DAYS — nowhere near the old pooled 7/14-day thresholds. The 6 'month'-keyed
     // streams (added 2026-09-16) are genuinely monthly-grained and use cadenceDays:31 instead —
     // see stream-freshness.js's own comment on why a daily threshold would false-alarm them.
-    for (const s of STREAMS) expect(s.cadenceDays).toBe(s.dateField === 'month' ? 31 : 1);
+    // lifelenzDar (2026-12-02) is the one genuine exception: it declares cadenceHours instead
+    // of cadenceDays (see its own dedicated describe block below) because its real pull
+    // cadence is hourly, not daily -- a stream this file's own header comment admits was never
+    // anticipated ("every current stream here is pulled daily") until this fix.
+    for (const s of STREAMS) {
+      if (s.cadenceHours != null) { expect(s.cadenceDays).toBeUndefined(); continue; }
+      expect(s.cadenceDays).toBe(s.dateField === 'month' ? 31 : 1);
+    }
     expect(WARN_GRACE_DAYS).toBeLessThan(7);
     expect(CRIT_GRACE_DAYS).toBeLessThan(14);
   });
@@ -307,5 +314,44 @@ describe('coverage audit additions (2026-09-16) -- eBOS, Forecast Week Cache, an
     for (const key of ['ebos', 'forecastWeekCache', 'rosterStats', 'rosterRoleCounts', 'turnover', 'digitalApp', 'mcdelivery', 'shiftManager']) {
       expect(res.find(r => r.key === key)).toBeUndefined();
     }
+  });
+});
+
+// Dispatch 2026-12-02 -- lifelenzDar is the one genuinely hourly stream in this file; it used
+// to carry cadenceDays:1 (the same default every actually-daily stream uses), which meant a
+// real ~19h silent outage of its hourly pull never crossed even the WARN threshold (1 day + 1
+// day grace = 48h). See memory/finding-lifelenz-dar-stale-threshold-2026-12-02.md for the live
+// incident. These assert the hour-based severity math directly, at precision finer than a day.
+describe('lifelenzDar — hour-cadence severity (2026-12-02)', () => {
+  const asOf = new Date('2026-12-02T14:00:00Z');
+  const hoursAgo = h => new Date(asOf.getTime() - h * 3.6e6);
+
+  it('ok when fresher than cadenceHours + WARN_GRACE_HOURS', () => {
+    const ds = { lifelenzDarRows: [{ loc: '1', dt: hoursAgo(1) }] }; // 1h cadence + 1h grace = 2h threshold
+    const found = streamFreshness(ds, asOf).find(r => r.key === 'lifelenzDar');
+    expect(found.severity).toBe('ok');
+    expect(found.staleHours).toBeCloseTo(1, 1);
+  });
+
+  it('warn once past cadenceHours + WARN_GRACE_HOURS but within + CRIT_GRACE_HOURS', () => {
+    const ds = { lifelenzDarRows: [{ loc: '1', dt: hoursAgo(2.5) }] }; // past the 2h warn line, under the 4h crit line
+    const found = streamFreshness(ds, asOf).find(r => r.key === 'lifelenzDar');
+    expect(found.severity).toBe('warn');
+  });
+
+  it('crit once past cadenceHours + CRIT_GRACE_HOURS -- this is the exact live incident (~19h silent)', () => {
+    const ds = { lifelenzDarRows: [{ loc: '1', dt: hoursAgo(19) }] };
+    const found = streamFreshness(ds, asOf).find(r => r.key === 'lifelenzDar');
+    expect(found.severity).toBe('crit');
+    // Under the OLD cadenceDays:1 model this would have been staleDays=0 (19h < 24h), reading
+    // as fully fresh -- the whole bug this fix closes. staleHours makes the real gap visible.
+    expect(found.staleDays).toBe(0);
+    expect(found.staleHours).toBeCloseTo(19, 1);
+  });
+
+  it('WARN_GRACE_HOURS/CRIT_GRACE_HOURS keep the same 1:3 ratio as their day-based siblings, just scaled down', () => {
+    expect(WARN_GRACE_HOURS).toBe(1);
+    expect(CRIT_GRACE_HOURS).toBe(3);
+    expect(CRIT_GRACE_HOURS / WARN_GRACE_HOURS).toBe(CRIT_GRACE_DAYS / WARN_GRACE_DAYS);
   });
 });
