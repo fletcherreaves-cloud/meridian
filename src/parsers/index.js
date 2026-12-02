@@ -985,6 +985,17 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   const _summaryDate=_dateColIdx<0
     ?(defaultDateOverride||(_sheetDates.length?new Date(_sheetDates[_sheetDates.length-1]+'T12:00:00'):new Date()))
     :null;
+  // 2026-12-01: the FOB sheet's own date/month column always carries the FIRST day of the
+  // covered month, e.g. 2026-11-01 for a row covering all of November -- confirmed against two
+  // of the owner's real exports, one labeled "Month", the other labeled "Date" (the FOB sheet
+  // is always one row per store per month regardless of which header QSRSoft gives that
+  // column -- there is no genuinely daily FOB sheet shape this parser ever sees). Reading that
+  // literal value made fob_rows look ~20-30 days stale in every freshness check IMMEDIATELY
+  // after a prompt upload, since "today minus the 1st of the month" is always large even on
+  // upload day. The row genuinely covers the WHOLE month, so its as-of date should be the
+  // month's LAST day (the real freshness-relevant date) -- same convention the period-summary
+  // branch above already uses via defaultDateOverride/sheet-name dates.
+  const _endOfMonth=d=>{if(!(d instanceof Date)||isNaN(d))return d;return new Date(d.getFullYear(),d.getMonth()+1,0,12,0,0);};
   const C = {
     loc:        fc('Loc','Store','Location','NS#'),
     date:       _dateColIdx,
@@ -1021,7 +1032,8 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
     const locRaw=String(row[C.loc]||'').trim().split('-')[0].trim().replace(/[^0-9]/g,'');
     if(!locRaw||isNaN(+locRaw))continue;
     const loc=String(+locRaw);
-    const dt=C.date>=0?parseXLDate(row[C.date]):_summaryDate;
+    const _rawDt=C.date>=0?parseXLDate(row[C.date]):_summaryDate;
+    const dt=C.date>=0?_endOfMonth(_rawDt):_rawDt;
     rows.push({
       loc, date:dt,
       sales:      parseFloat(row[C.sales])||0,
