@@ -129,6 +129,58 @@ none left with a clean `getLatest*()` + no-Playwright profile — `lifelenz-peop
 helper, higher risk — see Phase 1's rationale). The rest of the ~22 unwired, non-compliance
 streams are QSRSoft `qsrsoft-*.mjs` scripts, not yet surveyed for this same easy-wiring shape.
 
+## Phase 5 — QSRSoft candidates surveyed (owner: "go ahead with the QSRSoft scripts")
+
+**Important scoping note first:** the ~32 credential-login QSRSoft scripts (`qsrsoft-ebos-pull.mjs`,
+`qsrsoft-dar-pull.mjs`, `qsrsoft-ops-pull.mjs`, etc.) are **not** candidates for this rollout at
+all — they're already in `COMPLIANCE_PAUSED_WORKFLOWS` (locked, no controls) per the 2026-11-16
+QSRSoft Operator Security Notice, and that section of CLAUDE.md is explicit: those scripts are
+"DELIBERATELY RETAINED, untouched — owner decision, do not disable or migrate them wholesale."
+Wiring the pause/cadence gate into a credential-login script would be editing exactly the thing
+that notice says not to touch, so none of them were considered here. Only 3 `qsrsoft-*` entries
+sit in the regular `PULL_CATALOG` at all (not compliance-paused): `qsrsoft-mcp-pull.yml`,
+`qsrsoft-email-parse.yml`, `qsrsoft-kb-analyze.yml` — the sanctioned-OAuth MCP pull and two
+non-scraping jobs, explicitly called out in their own catalog descriptions as unaffected by the
+notice.
+
+**`scripts/qsrsoft-mcp-pull.mjs` — wired.** No single `getLatest*()` watermark exists here (it
+always re-pulls a fixed trailing window and upserts idempotently, by design, so a transient
+failure self-heals without a backfill). Added `getLastRunAt()`, reading the newer of
+`qsr_mcp_time_slice_summary`/`qsr_mcp_service_time_stats`'s own `updated_at` — the real write
+timestamp the rows already carry, not a new run-log. `shouldSkipRun(supabase, lastRunAt)` then
+follows the same `isDueToRun` pattern as every LifeLenz stream, 1440-min default cadence
+matching its real daily cron. `wiredForSelfGating` flipped to `true`. 4 new tests in the existing
+`qsrsoft-mcp-pull.test.js`.
+
+**`scripts/qsrsoft-email-parse.mjs` — deliberately left unwired.** Two real mismatches with the
+`shouldSkipRun()` pattern, not just inconvenience:
+1. It already has its OWN self-gating mechanism (`shouldRunNow()`/`DENSE_CRON`), keyed off which
+   of the workflow's *three* cron expressions fired (`SCHEDULE_CRON` env) — two fixed daily times
+   that always run, plus a `*/30 * * * *` catch-up tick gated on the EOM count window + CT
+   business hours. Layering a second, differently-scoped gate on top risks the two interacting in
+   a way that's hard to reason about without a live dispatch to watch it.
+2. It has no single-table freshness signal: it processes `pending_reports` across 10+ `HANDLERS`
+   report types (sales ledger, daily glimpse, cash sheet, labor, ops, controls, register audit,
+   DAR-manual, product mix, FOB contributors, on-hand/variance...), and it isn't pulling from a
+   vendor API at all — it's parsing whatever already landed in Supabase storage. The pause/cadence
+   panel's real purpose (vendor-API load + GitHub Actions minutes) doesn't apply the same way to a
+   pure Supabase-to-Supabase parse step; picking 2-3 of its 10+ output tables as a "last run" proxy
+   would be an arbitrary, weakly-justified signal for something that already self-throttles.
+
+**`scripts/qsrsoft-kb-analyze.mjs` — deliberately left unwired.** It writes its output to
+*committed files* (`memory/qsrsoft-kb-digest.md`, `docs/qsrsoft-kb-index.json`, pushed back to
+`main` by the workflow itself), not a Supabase table — there is no Supabase row whose `updated_at`
+could serve as a "last run" signal the way `qsrsoft-mcp-pull.mjs`'s two tables do. A git-log-based
+freshness check was considered and rejected: `actions/checkout@v4`'s default shallow clone means
+`git log` on that file would frequently come back empty in CI, making the gate's "never run before"
+branch fire every time regardless of the real history — a broken fit, not just an awkward one.
+
+All 3 candidates in the regular catalog are now accounted for — either wired or documented why
+not. The ~22 remaining unwired non-compliance streams are the compliance-paused QSRSoft scripts
+(out of scope per the notice above) plus the two deferred Playwright-driven LifeLenz scripts from
+Phase 4. There is no further easy-shape candidate left to pick up with "wire the next pull
+script."
+
 ## Deliberately NOT done in Phase 1 (and why)
 
 **Wiring the other 27 active, non-compliance-paused workflows is mechanical** (one
