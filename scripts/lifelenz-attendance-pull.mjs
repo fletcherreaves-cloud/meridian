@@ -44,6 +44,7 @@ import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { logPartitionCoverage, checkFreshness } from './_pipeline-contract.mjs';
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { resolveLifelenzToken } from './lib/lifelenz-auth.mjs';
+import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
 
 const BASE          = 'https://us01-connect.lifelenz.com';
 const BUSINESS_ID   = '01979dbf-a166-759b-8702-aba9915c578e';
@@ -216,10 +217,30 @@ async function upsertSummary(row) {
   return true;
 }
 
+// Owner-controlled pause/cadence gate (2026-12-02; Settings → 🔄 Data Pulls panel) -- second
+// stream wired after lifelenz-dar-pull.mjs's proof of concept, same pattern: the workflow's own
+// `0 10 * * *` daily cron can never be live-edited, so it stays the fixed heartbeat and this is
+// what actually decides whether a given run does real work. See
+// scripts/lib/pull-schedule-config.mjs's header for the full "why". No manual-backfill env var
+// exists on this script (unlike lifelenz-dar-pull.mjs's LIFELENZ_DAR_START/END), so the gate
+// applies unconditionally -- there is no explicit-override case to bypass it for.
+export async function shouldSkipRun(supabaseClient, latestPeriodEnd) {
+  const schedConfig = (await loadPullScheduleConfig(supabaseClient))['lifelenz-attendance-pull.yml'];
+  const gate = isDueToRun(schedConfig, 1440, latestPeriodEnd);
+  return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
 async function main() {
+  const latestPeriodEnd = await getLatestPeriodEnd();
+
+  const gate = await shouldSkipRun(supabase, latestPeriodEnd);
+  if (gate.skip) {
+    console.log(`[lifelenz-attendance-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
   const token = await resolveLifelenzToken(BUSINESS_ID);
 
-  const latestPeriodEnd = await getLatestPeriodEnd();
   const fresh = checkFreshness(latestPeriodEnd, { warnAfterHours: 30, errorAfterHours: 54, label: 'lifelenz-attendance-pull' });
   if (fresh.message) (fresh.status === 'error' ? console.error : console.warn)(fresh.message);
 

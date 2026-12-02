@@ -86,6 +86,18 @@ panel says. The panel is explicit about this (`cronTickMinutes`, enforced in `ca
   backfill (`LIFELENZ_DAR_START`/`LIFELENZ_DAR_END` both set) always bypasses the gate — pause/
   cadence governs the automatic schedule, never an explicit owner-requested backfill.
 
+## Phase 2 — second stream wired (same day)
+
+`scripts/lifelenz-attendance-pull.mjs` is the second script wired to check this config
+end-to-end, following the exact same `shouldSkipRun()` pattern `lifelenz-dar-pull.mjs`
+established. Simpler than the first: no manual-backfill env var exists on this script, so the
+gate applies unconditionally (no bypass case to handle); `getLatestPeriodEnd()`'s existing
+freshness-check read doubles as the gate's `lastRunIso` input, same reuse as the first stream.
+Cadence: 1440 min (daily), matching its real `0 10 * * *` cron. `wiredForSelfGating` flipped to
+`true` in `pull-catalog.js`; `⏳ not yet enforced` no longer shows on this row in the panel.
+5 new tests in `lifelenz-attendance-pull.test.js` (no-override default cadence, paused,
+DB cadence override, never-run) mirroring `lifelenz-dar-pull.test.js`'s own block.
+
 ## Deliberately NOT done in Phase 1 (and why)
 
 **Wiring the other 27 active, non-compliance-paused workflows is mechanical** (one
