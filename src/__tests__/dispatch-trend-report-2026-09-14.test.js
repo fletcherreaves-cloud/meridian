@@ -282,9 +282,19 @@ vi.mock('../utils/print-html.js', () => ({ printHtml: vi.fn() }));
 // than trusting ds's default 60-day window -- mocked here the same way other Supabase-backed
 // panel tests in this suite do, so the fetch resolves instead of hanging on a real network call.
 // Kept tiny and exact so the "10.00%" Sales-comp assertion below stays hand-verifiable.
+//
+// Dates are computed relative to "today" (1 month back, and that same month 1 year earlier),
+// NOT hardcoded to a calendar month -- a hardcoded '2026-08-01' only falls inside the panel's
+// own rolling "3 trailing complete months" window for as long as "today" stays within a few
+// months of September 2026; it silently ages out once the real clock moves past that window
+// (measured: broke the moment "today" rolled to December 2026), same hardcoded-date class this
+// repo's own sweep already fixed across ~30 other test files.
+const _oneMonthBack = (() => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); return d; })();
+const _oneMonthBackLY = (() => { const d = new Date(_oneMonthBack); d.setFullYear(d.getFullYear() - 1); return d; })();
+const _ymd1st = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 const mockActRows = [
-  { loc: '3708', date: '2026-08-01', sales: 3300, gc: 190 },
-  { loc: '3708', date: '2025-08-01', sales: 3000, gc: 200 },
+  { loc: '3708', date: _ymd1st(_oneMonthBack), sales: 3300, gc: 190 },
+  { loc: '3708', date: _ymd1st(_oneMonthBackLY), sales: 3000, gc: 200 },
 ];
 // Store Detail ALSO now fetches loadQsrActSummary on entry (dispatch: "Two Months Back" was
 // silently reading ds's truncated 60-day window instead of a real full month -- same class of

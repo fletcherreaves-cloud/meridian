@@ -59,6 +59,23 @@ describe('parseDARData — manual Daily Activity Report export', () => {
     expect(row06.check).toBe(6.71);
   });
 
+  // Dispatch 2026-12-02: a real owner-supplied "Daily Activity Report" export (all-stores-in-
+  // one-table shape) carries BOTH "All Net Sales" and "Prod Net Sales" columns side by side —
+  // this parser must prefer the Prod Net figure (the same All-Net-vs-Product-Net mix-up
+  // measured ~1.4% wrong in the FOB Contributors handler applies here too), not silently keep
+  // reading "All Net Sales" just because it comes first in the header row.
+  it('prefers "Prod Net Sales"/"Prod Avg Check" over "All Net Sales"/"All Net Avg Check" when both are present', () => {
+    const salesAoaBoth = [
+      ['Loc', 'End Time', 'All Net Sales', 'All Net Avg Check', 'STW GC', 'Prod Net Sales', 'Prod Avg Check'],
+      ['3708', '06:00', 1300.00, 7.00, 185, 1240.55, 6.71],
+    ];
+    const wb = wbFromSheets([['Service', SERVICE_AOA], ['Sales', salesAoaBoth]]);
+    const row06 = parseDARData(wb, dateHint).find(r => r.hour === '06:00');
+    expect(row06.sales).toBe(1240.55); // the Prod Net figure, not All Net Sales' 1300.00
+    expect(row06.check).toBe(6.71);    // the Prod-basis avg check, not All Net's 7.00
+    expect(row06.gc).toBe(185);        // GC is basis-agnostic, unaffected
+  });
+
   it('a Sales-sheet row with no Service-sheet match still gets 0-defaulted sales fields, never dropped', () => {
     const serviceOnly = [['Loc', 'End Time', 'OEPE', 'OEPE W/O Parked', 'R2P', 'Avg CTP'], ['3708', '08:00', 200, 190, 40, 27]];
     const wb = wbFromSheets([['Service', serviceOnly], ['Sales', [['Loc', 'End Time', 'All Net Sales', 'STW GC', 'All Net Avg Check']]]]);
