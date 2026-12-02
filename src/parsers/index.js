@@ -234,6 +234,15 @@ function detectType(filename, wb){
     const _ssHdr=(XLSX.utils.sheet_to_json(wb.Sheets['Scheduling Setup'],{header:1,defval:null,raw:true})[1])||[];
     if(_ssHdr.some(c=>String(c||'').toLowerCase().trim()==='1st schedule week'))return{type:'org-structure',label:'Organization Structure (1st Schedule Week)',dr,confidence:'high'};
   }
+  // FOB / Food Cost Report — QSRSoft's real export filename is "Food Over Base" (the
+  // standalone report ds.fobRows/Supervisor Rollup's food-cost MTD actuals read), never
+  // literally "FOB" in the filename itself (owner's real export confirmed this 2026-12-01 —
+  // this check was previously entirely MISSING, so this report always fell through to
+  // 'unknown', requiring a manual type pick every time; believed to be the real reason
+  // fob_rows sat 30 days stale and Supervisor Rollup's food-cost figures went stale with it).
+  // The workbook itself carries a sheet literally named "FOB" that parseFOBData() already
+  // looks for by name, so no parser change is needed — only this filename detection was absent.
+  if(ext==='xlsx'&&(fn.includes('food over base')||fn.includes('food_over_base')))return{type:'fob',label:'FOB / Food Cost Report',dr,confidence:'high'};
   // Mesonet: all-digit filename
   if(/^\d+$/.test(fn)&&(ext==='csv'||ext==='txt'))return{type:'weather',label:'WeatherData (Mesonet)',dr,confidence:'high'};
   // Combined Meridian workbook
