@@ -21,6 +21,7 @@
 // Optional: COMPLETENESS_DAYS_BACK (default 60) · COMPLETENESS_DEBUG=1
 
 import { createClient } from '@supabase/supabase-js';
+import { PULL_REGISTRY } from './lib/scheduled-pull-registry.mjs';
 
 const supabase = createClient(process.env.VITE_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
 const DEBUG = process.env.COMPLETENESS_DEBUG === '1';
@@ -60,15 +61,22 @@ const KNOWN_LEGITIMATE = [
   { loc: '0043380', dateStart: '2026-01-25', dateEnd: '2026-01-26', cause: 'weather', note: 'OK winter storm' },
 ];
 
-const STREAMS = [
-  { name: 'qsr_service_stats', table: 'qsr_service_stats', locCol: 'loc', dateCol: 'dt' },
-  { name: 'qsr_daily_activity', table: 'qsr_daily_activity', locCol: 'loc', dateCol: 'dt' },
+// pausedKey maps to scheduled-pull-registry.mjs's PULL_REGISTRY — the same keys
+// stream-freshness.js's STREAMS already use, so this reuses the existing pause flag rather
+// than hand-rolling a second one. qsr_daily_activity has no registry entry of its own (the
+// registry's 'dar' entry is keyed to qsr_daily_activity_rollup, the ROLLUP table
+// stream-freshness.js's own freshness check reads) -- but both tables are written by the
+// SAME paused pull (qsrsoft-dar-pull.yml writes the raw hourly rows AND the rollup from one
+// run), so 'dar' is the correct pause signal for this raw table too.
+export const STREAMS = [
+  { name: 'qsr_service_stats', table: 'qsr_service_stats', locCol: 'loc', dateCol: 'dt', pausedKey: 'opsService' },
+  { name: 'qsr_daily_activity', table: 'qsr_daily_activity', locCol: 'loc', dateCol: 'dt', pausedKey: 'dar' },
 ];
 
 const dkey = d => d.toISOString().slice(0, 10);
 const addDays = (d, n) => { const r = new Date(d); r.setUTCDate(r.getUTCDate() + n); return r; };
 
-function isKnownLegitimate(loc, date) {
+export function isKnownLegitimate(loc, date) {
   for (const k of KNOWN_LEGITIMATE) {
     if (k.scope !== 'all' && k.loc !== loc) continue;
     if (k.date && k.date === date) return k;
@@ -120,7 +128,7 @@ async function fetchActualDaysForLocs(stream, locs, startDate, endDate) {
 
 // Group a sorted list of missing dates for one loc into contiguous [start,end] runs, so a
 // week-long outage is one incident, not seven.
-function groupConsecutive(dates) {
+export function groupConsecutive(dates) {
   const runs = [];
   let start = null, prev = null;
   for (const d of dates) {
@@ -155,7 +163,7 @@ function groupConsecutive(dates) {
 // ago it actually recovered. Fixed by fetching those out-of-window incidents' own ranges
 // directly — ONE extra query per stream (their combined min..max envelope, scoped to just
 // the locs with an out-of-window incident), not one query per incident.
-async function closeRecoveredIncidents(stream, actual, startDate, endDate) {
+export async function closeRecoveredIncidents(stream, actual, startDate, endDate) {
   const { data: priorOpen, error } = await supabase.from('data_completeness_incidents')
     .select('loc,date_start,date_end')
     .eq('stream', stream.name).eq('recovery_status', 'open');
@@ -193,7 +201,7 @@ async function closeRecoveredIncidents(stream, actual, startDate, endDate) {
   return closed;
 }
 
-async function checkStream(stream, startDate, endDate) {
+export async function checkStream(stream, startDate, endDate) {
   console.log(`[completeness] ${stream.name}: ${startDate} → ${endDate} × ${ALL_LOCS.length} stores`);
   const actual = await fetchActualDays(stream, startDate, endDate);
 
@@ -201,6 +209,20 @@ async function checkStream(stream, startDate, endDate) {
   // exactly "zero new incidents this run, but an old one just got backfilled," and an early
   // return on an empty `rows` array must never skip this.
   await closeRecoveredIncidents(stream, actual, startDate, endDate);
+
+  // 2026-12-01: a stream whose automated pull is currently paused (QSR_COMPLIANCE_PAUSE,
+  // memory/finding-qsrsoft-security-notice-2026-11-16.md) has EXPECTED gaps for the whole
+  // paused window -- not real incidents. Reuses scheduled-pull-registry.mjs's existing
+  // `paused` flag (the same one stream-freshness.js's checklist already trusts) rather than
+  // hand-rolling a second pause signal. Confirmed live: a wave of ~95 of the Incidents tab's
+  // 102 rows were exactly this -- every store, same Nov 17-30 window, the compliance pause,
+  // not a real per-store outage, burying the handful of genuinely old incidents underneath.
+  // The recovery pass above still runs (an incident opened BEFORE the pause can still close
+  // if it was backfilled) -- only NEW incident generation stops while paused.
+  if (stream.pausedKey && PULL_REGISTRY[stream.pausedKey]?.paused) {
+    console.log(`[completeness]   ⏸ ${stream.name}'s pull is paused (${PULL_REGISTRY[stream.pausedKey].pausedReason || 'compliance'}) — skipping new-incident generation for this run`);
+    return 0;
+  }
 
   const incidentsByLoc = {}; // loc -> [date, date, ...] missing, tolerated ones excluded up front
   let tolerated = 0;
@@ -242,12 +264,57 @@ async function checkStream(stream, startDate, endDate) {
     .eq('stream', stream.name).in('loc', Object.keys(incidentsByLoc));
   const already = new Map((existing || []).map(e => [`${e.loc}|${e.date_start}`, e]));
 
-  const toUpsert = rows.map(r => {
+  // 2026-12-01: the exact-date_start match above only recognizes the SAME ongoing gap when
+  // its date_start hasn't moved. A gap whose front keeps getting backfilled one day at a time
+  // (real pattern measured for store 0044689/"Lindsay" -- 60+ incident rows, each one day
+  // later than the last) shifts date_start forward every run, so it never matches here and a
+  // brand-new row gets inserted instead of extending the existing one. closeRecoveredIncidents
+  // above only closes an incident whose ENTIRE original range is now fully present, which a
+  // still-growing gap's tail end prevents — so the stale row never closes either, and it just
+  // accumulates duplicates forever.
+  //
+  // Fix: for any row whose exact date_start has no match, look for an OPEN incident for the
+  // same (loc,stream) whose range touches or overlaps the newly computed range (within 1 day
+  // either side) — that is the SAME ongoing gap with a shifted start, not a new incident.
+  // UPDATE that row in place (by its OLD date_start, the only way to address it under the
+  // current unique key) rather than inserting a second row for the same outage.
+  const { data: allOpenForStream } = await supabase.from('data_completeness_incidents')
+    .select('loc,date_start,date_end')
+    .eq('stream', stream.name).eq('recovery_status', 'open').in('loc', Object.keys(incidentsByLoc));
+  const openByLoc = {};
+  for (const inc of (allOpenForStream || [])) (openByLoc[inc.loc] ||= []).push(inc);
+
+  const toInsert = [];
+  const toShift = []; // {oldDateStart, loc, date_start, date_end}
+  for (const r of rows) {
+    if (already.has(`${r.loc}|${r.date_start}`)) { toInsert.push(r); continue; } // unchanged gap, handled by the upsert below
+    const match = (openByLoc[r.loc] || []).find(c => {
+      const gapBefore = Math.round((new Date(r.date_start) - new Date(c.date_end)) / 86400000);
+      const gapAfter = Math.round((new Date(c.date_start) - new Date(r.date_end)) / 86400000);
+      return gapBefore <= 1 && gapAfter <= 1; // touches or overlaps, either direction
+    });
+    if (match) toShift.push({ oldDateStart: match.date_start, loc: r.loc, date_start: r.date_start, date_end: r.date_end });
+    else toInsert.push(r);
+  }
+
+  let shifted = 0;
+  for (const s of toShift) {
+    const { error: shiftErr } = await supabase.from('data_completeness_incidents')
+      .update({ date_start: s.date_start, date_end: s.date_end, updated_at: new Date().toISOString() })
+      .eq('stream', stream.name).eq('loc', s.loc).eq('date_start', s.oldDateStart);
+    if (shiftErr) { console.warn(`[completeness]   ✗ shift update failed for ${s.loc} ${s.oldDateStart}→${s.date_start}: ${shiftErr.message}`); continue; }
+    shifted++;
+  }
+  if (shifted) console.log(`[completeness]   ↔ ${shifted} ongoing incident(s) re-dated in place (same outage, shifted start) instead of duplicated`);
+
+  const toUpsert = toInsert.map(r => {
     const prior = already.get(`${r.loc}|${r.date_start}`);
     return prior
       ? { ...r, classification: prior.classification, cause: prior.cause, recovery_status: prior.recovery_status, updated_at: new Date().toISOString() }
       : { ...r, updated_at: new Date().toISOString() };
   });
+
+  if (!toUpsert.length) { console.log(`[completeness]   ✓ no new incidents (${shifted} shifted in place)`); return 0; }
 
   const { error } = await supabase.from('data_completeness_incidents')
     .upsert(toUpsert, { onConflict: 'tenant_id,loc,stream,date_start' });
@@ -298,4 +365,9 @@ async function main() {
   if (worst) process.exit(worst);
 }
 
-main().catch(err => { console.error('[completeness] FATAL:', err); process.exit(1); });
+// CLI-run guard — matches every other script in this repo (eom-notification-resend.mjs,
+// qsrsoft-onhand-pull.mjs, etc.): lets test files import the exports above without also
+// firing a live run (and its process.exit calls) on import.
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch(err => { console.error('[completeness] FATAL:', err); process.exit(1); });
+}
