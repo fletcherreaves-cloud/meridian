@@ -10,7 +10,7 @@
 // what the real labels are. Guarded by `if (import.meta.url === ...)` in the script itself, so
 // importing it here does not also fire off a live LifeLenz pull.
 import { describe, it, expect } from 'vitest';
-import { parseComplianceAuditCSV, buildLabelMap, locFromName, stripReportPrefix } from '../../scripts/lifelenz-compliance-audit-pull.mjs';
+import { parseComplianceAuditCSV, buildLabelMap, locFromName, stripReportPrefix, shouldSkipRun } from '../../scripts/lifelenz-compliance-audit-pull.mjs';
 
 // Regression test for dispatch run 41366151365 (live, 2026-11-02): GetReportMeta's own
 // columns[].member comes back FULLY QUALIFIED as "compliance_audit_report.<field>", not bare --
@@ -153,5 +153,41 @@ describe('locFromName', () => {
   });
   it('returns null when no store number is present', () => {
     expect(locFromName('MCDOK/Emerald Arches/MCDOK')).toBeNull();
+  });
+});
+
+// Owner-controlled pause/cadence gate (2026-12-02; Settings → 🔄 Data Pulls panel) -- fourth
+// stream wired, same shouldSkipRun() pattern as the other LifeLenz Data Explorer pulls.
+describe('lifelenz-compliance-audit-pull: shouldSkipRun (pause/cadence gate)', () => {
+  const supabaseStub = (rows) => ({ from: () => ({ select: () => Promise.resolve({ data: rows, error: null }) }) });
+
+  it('no config row at all -> uses the default 1440-min (daily) cadence', async () => {
+    const supabase = supabaseStub([]);
+    const recent = new Date(Date.now() - 2 * 60 * 60000); // 2h ago
+    expect((await shouldSkipRun(supabase, recent)).skip).toBe(true); // not due yet
+
+    const stale = new Date(Date.now() - 25 * 60 * 60000); // 25h ago
+    expect((await shouldSkipRun(supabase, stale)).skip).toBe(false);
+  });
+
+  it('paused in the DB -> always skips, surfaces the pausedReason', async () => {
+    const supabase = supabaseStub([{ key: 'lifelenz-compliance-audit-pull.yml', cadence_minutes: null, paused: true, paused_reason: 'owner paused for testing' }]);
+    const r = await shouldSkipRun(supabase, null);
+    expect(r.skip).toBe(true);
+    expect(r.reason).toBe('paused');
+    expect(r.pausedReason).toBe('owner paused for testing');
+  });
+
+  it('a DB cadence override changes when it is due', async () => {
+    const supabase = supabaseStub([{ key: 'lifelenz-compliance-audit-pull.yml', cadence_minutes: 60, paused: false, paused_reason: null }]);
+    const r = await shouldSkipRun(supabase, new Date(Date.now() - 90 * 60000)); // 90 min ago
+    expect(r.skip).toBe(false); // 90 min elapsed >= 60-min override cadence
+  });
+
+  it('never run before (null latestShiftDate, no override) -> always runs', async () => {
+    const supabase = supabaseStub([]);
+    const r = await shouldSkipRun(supabase, null);
+    expect(r.skip).toBe(false);
+    expect(r.reason).toBe('never-run');
   });
 });

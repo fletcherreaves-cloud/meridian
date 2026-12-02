@@ -33,6 +33,7 @@ import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { logPartitionCoverage, checkFreshness } from './_pipeline-contract.mjs';
 import { resolveLifelenzToken } from './lib/lifelenz-auth.mjs';
+import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
 
 const BASE          = 'https://us01-connect.lifelenz.com';
 const GRAPHQL_URL   = `${BASE}/manager/graphql`;
@@ -434,10 +435,23 @@ async function getLatestPayPeriodStart() {
   return data?.[0]?.pay_period_start ? new Date(data[0].pay_period_start + 'T00:00:00') : null;
 }
 
+export async function shouldSkipRun(supabaseClient, latestPayPeriodStart) {
+  const schedConfig = (await loadPullScheduleConfig(supabaseClient))['lifelenz-payroll-readiness-pull.yml'];
+  const gate = isDueToRun(schedConfig, 1440, latestPayPeriodStart);
+  return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
 async function main() {
+  const latestPayPeriodStart = await getLatestPayPeriodStart();
+
+  const gate = await shouldSkipRun(supabase, latestPayPeriodStart);
+  if (gate.skip) {
+    console.log(`[lifelenz-payroll-readiness-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
   const token = await resolveLifelenzToken(BUSINESS_ID);
 
-  const latestPayPeriodStart = await getLatestPayPeriodStart();
   // Pay periods post less often than a daily shift log, so a looser freshness window than the
   // other Data Explorer pulls (which warn/error at 30h/54h) — 10/16 days, roughly one missed
   // bi-weekly cycle before erroring.
