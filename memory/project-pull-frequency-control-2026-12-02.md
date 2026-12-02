@@ -98,6 +98,14 @@ Cadence: 1440 min (daily), matching its real `0 10 * * *` cron. `wiredForSelfGat
 5 new tests in `lifelenz-attendance-pull.test.js` (no-override default cadence, paused,
 DB cadence override, never-run) mirroring `lifelenz-dar-pull.test.js`'s own block.
 
+## Phase 3 — third stream wired (same day)
+
+`scripts/lifelenz-schedule-variance-pull.mjs` is the third script wired, same `shouldSkipRun()`
+pattern. No manual-backfill override on this script either; its existing `getLatestOccurredAt()`
+freshness-check read doubles as the gate's input, same reuse pattern as the first two. Cadence:
+1440 min (daily), matching its real `0 10 * * *` cron. `wiredForSelfGating` flipped to `true`.
+4 new tests mirroring the other two streams' `shouldSkipRun` blocks.
+
 ## Deliberately NOT done in Phase 1 (and why)
 
 **Wiring the other 27 active, non-compliance-paused workflows is mechanical** (one

@@ -94,7 +94,7 @@ export const PULL_CATALOG = Object.freeze([
   S({ workflowFile: 'lifelenz-attendance-pull.yml', label: 'LifeLenz attendance summary', category: 'labor',
     description: 'Attendance summary pull.', cronTickMinutes: 1440, defaultCadenceMinutes: 1440, relatedStreamKeys: ['lifelenzAttendance'], wiredForSelfGating: true }),
   S({ workflowFile: 'lifelenz-schedule-variance-pull.yml', label: 'LifeLenz schedule variance', category: 'labor',
-    description: 'Scheduled-vs-actual variance pull.', cronTickMinutes: 1440, defaultCadenceMinutes: 1440, relatedStreamKeys: ['scheduleVariance'] }),
+    description: 'Scheduled-vs-actual variance pull.', cronTickMinutes: 1440, defaultCadenceMinutes: 1440, relatedStreamKeys: ['scheduleVariance'], wiredForSelfGating: true }),
   S({ workflowFile: 'lifelenz-compliance-audit-pull.yml', label: 'LifeLenz compliance audit', category: 'labor',
     description: 'Labor-law compliance audit pull.', cronTickMinutes: 1440, defaultCadenceMinutes: 1440, relatedStreamKeys: ['complianceAudit'] }),
   S({ workflowFile: 'lifelenz-employee-performance-pull.yml', label: 'LifeLenz employee performance', category: 'labor',
