@@ -1280,11 +1280,17 @@ function parseDARData(wb, dateHint) {
   const C0={loc:fc(h0,'Loc','Store'),hour:fc(h0,'End Time','Hour'),
     oepe:fc(h0,'OEPE','OEPE W/O Parked'),oepePk:findCol(h0,'OEPE W/O Parked'),
     r2p:findCol(h0,'R2P'),ctp:findCol(h0,'Avg CTP')};
-  // Sales sheet
+  // Sales sheet. `sales`/`check` prefer "Prod Net Sales"/"Prod Avg Check" over "All Net
+  // Sales"/"All Net Avg Check" -- the same All-Net-vs-Product-Net mix-up measured ~1.4% wrong
+  // in the FOB Contributors handler (qsrsoft-email-parse.mjs, 2026-12-01) applies here too: a
+  // real "Daily Activity Report" export (2026-12-02) carries both columns, and "sales" in this
+  // parser's own output/qsr_dar_manual.sales should mean Product Net Sales, matching every
+  // other sales figure this app treats as the canonical basis. "All Net ..." is kept only as a
+  // fallback for an older/narrower DAR export shape that might lack the Prod-prefixed columns.
   const s1=wb.SheetNames.find(s=>s.toLowerCase()==='sales')||wb.SheetNames[1];
   const r1=s1?parseRaw(wb,s1):[],h1=r1[0]||[];
   const C1={loc:fc(h1,'Loc','Store'),hour:fc(h1,'End Time','Hour'),
-    sales:fc(h1,'All Net Sales'),gc:findCol(h1,'STW GC'),check:findCol(h1,'All Net Avg Check')};
+    sales:fc(h1,'Prod Net Sales','All Net Sales'),gc:findCol(h1,'STW GC'),check:fc(h1,'Prod Avg Check','All Net Avg Check')};
   const salMap={};
   for(let i=1;i<r1.length;i++){const r=r1[i];if(!r||r[C1.loc]==null)continue;
     const k=String(r[C1.loc]).trim()+'_'+(r[C1.hour]||'');
