@@ -7,6 +7,7 @@ import { logOrgAssignmentChange, logAppAccess } from '../lib/supabase.js';
 import { DEFAULT_ROLES, getRoleById } from '../engine/permissions.js';
 import { InfoIcon, calibrateWeather } from '../engine/forecast.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
+import { PullScheduleEditor } from './pull-schedule-settings.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -632,7 +633,8 @@ function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClea
               // sm_am_dm/manager, per src/engine/permissions.js's DEFAULT_ROLES) -- both tabs
               // below were previously unreachable by any real profile, including the owner's own.
               ...(userRole==='admin'||userRole==='owner'?[['dev','🛠 Dev']]:[]),
-              ...(userRole==='admin'||userRole==='owner'?[['data','🗄 Data']]:[])]
+              ...(userRole==='admin'||userRole==='owner'?[['data','🗄 Data']]:[]),
+              ...(userRole==='admin'||userRole==='owner'?[['pulls','🔄 Data Pulls']]:[])]
           .map(([k,l])=>div({key:k,
             onClick:()=>setActiveSection(k),
             style:{padding:'8px 14px',fontSize:'10px',fontWeight:activeSection===k?700:400,
@@ -962,7 +964,9 @@ function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClea
               }
             },'🗑 Clear All Stored Data')
           )
-        )
+        ),
+
+        activeSection==='pulls'&&h(PullScheduleEditor)
       )// close content div
   );
 }

@@ -7,13 +7,14 @@
 // supabase/schema-lifelenz-dar.sql's header for why every FieldValue.value is parsed as
 // numeric (the wire shape is a bare String for every fieldCode, including the two that are
 // logically integer counts).
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   darIntervalToRow,
   locFromName,
   mostRecentlyCompletedHour,
   businessDateChicago,
   FIELD_CODES,
+  shouldSkipRun,
 } from '../../scripts/lifelenz-dar-pull.mjs';
 
 describe('lifelenz-dar-pull: businessDateChicago', () => {
@@ -114,5 +115,53 @@ describe('lifelenz-dar-pull: darIntervalToRow', () => {
   it('is null, not NaN or a crash, for a fieldCode missing from the response entirely', () => {
     const row = darIntervalToRow('0003708', { missingActuals: false, startTime: '2026-11-16T06:00:00Z', data: [] });
     for (const code of FIELD_CODES) expect(row[code]).toBeNull();
+  });
+});
+
+// Owner-controlled pause/cadence gate (2026-12-02; Settings → 🔄 Data Pulls panel) -- the Phase-1
+// proof-of-concept wiring of scripts/lib/pull-schedule-config.mjs's isDueToRun() into a real
+// production pull. shouldSkipRun() is exported specifically so this is testable without mocking
+// the rest of the pull pipeline (auth, fetchDarData, upsertRows, ...).
+describe('lifelenz-dar-pull: shouldSkipRun (pause/cadence gate)', () => {
+  const envNoOverride = {};
+  const supabaseStub = (rows) => ({ from: () => ({ select: () => Promise.resolve({ data: rows, error: null }) }) });
+
+  it('an explicit manual backfill window always runs, bypassing the gate entirely', async () => {
+    const supabase = supabaseStub([{ key: 'lifelenz-dar-pull.yml', cadence_minutes: null, paused: true, paused_reason: 'paused' }]);
+    const r = await shouldSkipRun(supabase, null, { LIFELENZ_DAR_START: '2026-11-01T00:00:00Z', LIFELENZ_DAR_END: '2026-11-02T00:00:00Z' });
+    expect(r.skip).toBe(false);
+    expect(r.reason).toBe('manual-backfill-window');
+  });
+
+  it('no config row at all -> uses the default 60-min cadence, due when stale enough', async () => {
+    const supabase = supabaseStub([]);
+    const staleRecently = new Date(Date.now() - 5 * 60000).toISOString(); // 5 min ago
+    const r1 = await shouldSkipRun(supabase, staleRecently, envNoOverride);
+    expect(r1.skip).toBe(true); // not due yet
+
+    const staleEnough = new Date(Date.now() - 65 * 60000).toISOString(); // 65 min ago
+    const r2 = await shouldSkipRun(supabase, staleEnough, envNoOverride);
+    expect(r2.skip).toBe(false);
+  });
+
+  it('paused in the DB -> always skips, surfaces the pausedReason', async () => {
+    const supabase = supabaseStub([{ key: 'lifelenz-dar-pull.yml', cadence_minutes: null, paused: true, paused_reason: 'owner paused for testing' }]);
+    const r = await shouldSkipRun(supabase, null, envNoOverride);
+    expect(r.skip).toBe(true);
+    expect(r.reason).toBe('paused');
+    expect(r.pausedReason).toBe('owner paused for testing');
+  });
+
+  it('a DB cadence override changes when it is due', async () => {
+    const supabase = supabaseStub([{ key: 'lifelenz-dar-pull.yml', cadence_minutes: 15, paused: false, paused_reason: null }]);
+    const r = await shouldSkipRun(supabase, new Date(Date.now() - 20 * 60000).toISOString(), envNoOverride);
+    expect(r.skip).toBe(false); // 20 min elapsed >= 15-min override cadence
+  });
+
+  it('never run before (null latestStartTime, no override) -> always runs', async () => {
+    const supabase = supabaseStub([]);
+    const r = await shouldSkipRun(supabase, null, envNoOverride);
+    expect(r.skip).toBe(false);
+    expect(r.reason).toBe('never-run');
   });
 });

@@ -43,6 +43,7 @@
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { logPartitionCoverage, checkFreshness } from './_pipeline-contract.mjs';
+import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
 
 const BASE        = 'https://us01-connect.lifelenz.com';
 const IDM_BASE     = 'https://idm.lifelenz.com';
@@ -262,10 +263,32 @@ function mostRecentlyCompletedHour(now = new Date()) {
   return floored;
 }
 
+// Owner-controlled pause/cadence gate (2026-12-02; Settings → 🔄 Data Pulls panel) -- see
+// scripts/lib/pull-schedule-config.mjs's header for why this is how "live, no deploy" cadence
+// control works at all: the workflow's own `5 * * * *` cron can never be live-edited, so it
+// stays the fixed hourly heartbeat and THIS is what actually decides whether a given tick does
+// real work. An explicit manual backfill (LIFELENZ_DAR_START/END both set) always runs
+// regardless -- pause/cadence governs the automatic schedule, never an explicit owner-requested
+// backfill. Exported (not inlined into main()) so it's directly testable without mocking the
+// rest of the pull pipeline (auth, fetchDarData, upsertRows, ...).
+export async function shouldSkipRun(supabaseClient, latestStartTime, env = process.env) {
+  if (env.LIFELENZ_DAR_START && env.LIFELENZ_DAR_END) return { skip: false, reason: 'manual-backfill-window' };
+  const schedConfig = (await loadPullScheduleConfig(supabaseClient))['lifelenz-dar-pull.yml'];
+  const gate = isDueToRun(schedConfig, 60, latestStartTime);
+  return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
 async function main() {
+  const latestStartTime = await getLatestStartTime();
+
+  const gate = await shouldSkipRun(supabase, latestStartTime);
+  if (gate.skip) {
+    console.log(`[lifelenz-dar-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
   const token = await resolveToken();
 
-  const latestStartTime = await getLatestStartTime();
   const fresh = checkFreshness(latestStartTime, { warnAfterHours: 3, errorAfterHours: 8, label: 'lifelenz-dar-pull' });
   if (fresh.message) (fresh.status === 'error' ? console.error : console.warn)(fresh.message);
 
