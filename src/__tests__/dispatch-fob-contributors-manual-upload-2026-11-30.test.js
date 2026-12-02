@@ -166,68 +166,23 @@ describe('WRITE SIDE — qsrsoft-email-parse.mjs FOB Contributors mapper/enrich/
     expect(m.mapFobContributorsManual(parsedRow).loc).toBe('0003708');
   });
 
-  it('mapFobContributorsManual() passes the date through unchanged and never sets prod_sales_amt (enrich\'s job)', () => {
+  it('mapFobContributorsManual() passes the date through unchanged and never sets prod_sales_amt', () => {
     const payload = m.mapFobContributorsManual(parsedRow);
     expect(payload.date).toBe('2026-11-29');
     expect(payload.prod_sales_amt).toBeUndefined();
   });
 
-  it('HANDLERS registers fob-contributors against the real table and a real enrich hook', () => {
+  // 2026-12-01: this handler USED to also carry an `enrich` hook
+  // (enrichFobContributorsWithSales) that filled prod_sales_amt from sales_ledger_daily's
+  // all_net_sales -- removed after it measured ~1.4% wrong against a real Operations Report
+  // ("All Net Sales" is not "Product Sales"). No replacement proxy was added; the existing
+  // manual-upload fallback in src/views/eom-supervisor.js already covers this correctly. This
+  // test guards against silently re-adding a sales proxy to this handler without the same
+  // scrutiny -- if `enrich` reappears here, it needs the same measurement this removal had.
+  it('HANDLERS registers fob-contributors against the real table with NO enrich hook (no sales proxy)', () => {
     expect(m.HANDLERS['fob-contributors']).toMatchObject({ table: 'qsr_fob' });
-    expect(typeof m.HANDLERS['fob-contributors'].enrich).toBe('function');
-  });
-
-  describe('enrichFobContributorsWithSales', () => {
-    it('sums sales_ledger_daily.all_net_sales over the padded row\'s [month-start, as-of date] window, using the SHORT (un-padded) loc', async () => {
-      const calls = [];
-      sbFromImpl = (table) => ({
-        select: () => ({
-          eq: (col, val) => {
-            calls.push({ table, eqCol: col, loc: val });
-            return {
-              gte: (col2, val2) => {
-                calls.push({ gteCol: col2, gte: val2 });
-                return {
-                  lte: (col3, val3) => {
-                    calls.push({ lteCol: col3, lte: val3 });
-                    return Promise.resolve({
-                      data: [{ all_net_sales: 100 }, { all_net_sales: 200.5 }],
-                      error: null,
-                    });
-                  },
-                };
-              },
-            };
-          },
-        }),
-      });
-      const row = { loc: '0003708', date: '2026-11-29' };
-      const out = await m.enrichFobContributorsWithSales([row]);
-      expect(out).toHaveLength(1);
-      expect(out[0].prod_sales_amt).toBeCloseTo(300.5, 5);
-      expect(calls).toEqual(expect.arrayContaining([
-        { table: 'sales_ledger_daily', eqCol: 'loc', loc: '3708' },
-        { gteCol: 'date', gte: '2026-11-01' },
-        { lteCol: 'date', lte: '2026-11-29' },
-      ]));
-    });
-
-    it('writes an honest null (never a fabricated 0) when sales_ledger_daily has no matching rows', async () => {
-      sbFromImpl = () => ({ select: () => ({ eq: () => ({ gte: () => ({ lte: () => Promise.resolve({ data: [], error: null }) }) }) }) });
-      const out = await m.enrichFobContributorsWithSales([{ loc: '0003708', date: '2026-11-29' }]);
-      expect(out[0].prod_sales_amt).toBeNull();
-    });
-
-    it('on a query error, logs it and passes the row through UNCHANGED rather than writing a bad value', async () => {
-      const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      sbFromImpl = () => ({ select: () => ({ eq: () => ({ gte: () => ({ lte: () => Promise.resolve({ data: null, error: { message: 'boom' } }) }) }) }) });
-      const row = { loc: '0003708', date: '2026-11-29' };
-      const out = await m.enrichFobContributorsWithSales([row]);
-      expect(out[0]).toEqual(row);
-      expect(out[0].prod_sales_amt).toBeUndefined();
-      expect(errSpy).toHaveBeenCalled();
-      errSpy.mockRestore();
-    });
+    expect(m.HANDLERS['fob-contributors'].enrich).toBeUndefined();
+    expect(m.enrichFobContributorsWithSales).toBeUndefined();
   });
 });
 
