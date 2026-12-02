@@ -5880,6 +5880,84 @@ export async function loadQsrVarianceStat({ period } = {}) {
   }));
 }
 
+// ── On-Hand / Variance Stat manual-upload save (2026-12-01) ──────────────────────────────────
+// Writes the in-app Data Manager's On-Hand/Variance Stat upload straight to the real
+// qsr_onhand/qsr_variance_stat tables, same tables the automated QSRSoft pull and the
+// monitored-folder route both already write. This reverses the "session-only, never
+// persisted" call in finding-onhand-variance-manual-upload-2026-11-28.md — that call rested on
+// an RLS/blast-radius worry (opening a client write path to these tables would be a real
+// Tier-C decision) that turned out false once actually measured: live `pg_policies` shows
+// qsr_onhand/qsr_variance_stat already carry the identical "public write"/for-all-using-true
+// policy as audit_rows/fob_rows, which already write from the client this exact way.
+//
+// Owner-specified priority rule (2026-12-01): a real automated pull should always outrank a
+// manual upload for the same (loc,period,wrin), but whatever source is actually PRESENT should
+// populate what it can. Implemented with a `source` column (migration in schema.sql, applied
+// 2026-12-01): the real pull scripts (qsrsoft-onhand-pull.mjs/qsrsoft-variance-pull.mjs) tag
+// every row `source:'auto'` and upsert unconditionally — auto always wins outright, no check
+// needed on that side. A manual write (this file, or the monitored-folder's
+// mapOnHandManual/mapVarianceManual) tags `source:'manual'` and must NEVER clobber an existing
+// `source:'auto'` row for the same key — _upsertAutoPriority below enforces that by querying
+// which of this batch's (loc,period,wrin) keys are already 'auto' before writing, and dropping
+// those rows from the upsert. Two manual sources overwriting each other (in-app vs monitored
+// folder) is fine and unguarded — same freshest-wins behavior every other manual-upload table
+// in this app already has.
+async function _upsertAutoPriority(table, rows, onConflict) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const keyCols = onConflict.split(',');
+  const pairs = [...new Map(rows.map(r => [r.loc + '|' + r.period, { loc: r.loc, period: r.period }])).values()];
+  const autoKeys = new Set();
+  for (const { loc, period } of pairs) {
+    const { data, error } = await supabase.from(table).select('wrin')
+      .eq('loc', loc).eq('period', period).eq('source', 'auto');
+    if (error) { console.warn(`[${table}] auto-priority check failed:`, error.message); continue; }
+    for (const row of (data || [])) autoKeys.add(loc + '|' + period + '|' + row.wrin);
+  }
+  const toSave = rows.filter(r => !autoKeys.has(r.loc + '|' + r.period + '|' + r.wrin));
+  const skippedAutoProtected = rows.length - toSave.length;
+  if (!toSave.length) return { saved: 0, errors: [], skippedAutoProtected };
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < toSave.length; i += CHUNK) {
+    const { error } = await supabase.from(table).upsert(toSave.slice(i, i + CHUNK), { onConflict });
+    if (error) { console.warn(`[${table}] save error:`, error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, toSave.length - i);
+  }
+  return { saved, errors, skippedAutoProtected, _keyCols: keyCols };
+}
+
+export async function saveOnHandManual(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.period && r.wrin).map(r => ({
+    loc: String(r.loc).padStart(7, '0'), period: r.period, wrin: r.wrin,
+    descr: r.descr ?? null, cls: r.cls ?? null,
+    cases: r.cases ?? null, packs: r.packs ?? null, loose: r.loose ?? null,
+    total_units: r.totalUnits ?? null, unit_price: r.unitPrice ?? null, on_hand_amt: r.onHandAmt ?? null,
+    active: r.active ?? null, recipe_item: r.recipeItem ?? null,
+    last_counted: r.lastCounted instanceof Date ? r.lastCounted.toISOString().slice(0, 10) : (r.lastCounted ?? null),
+    last_submitted: r.lastSubmitted instanceof Date ? r.lastSubmitted.toISOString().slice(0, 10) : (r.lastSubmitted ?? null),
+    source: 'manual',
+    updated_at: new Date().toISOString(),
+  }));
+  return _upsertAutoPriority('qsr_onhand', upsert, 'loc,period,wrin');
+}
+
+export async function saveVarianceManual(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.period && r.wrin).map(r => ({
+    loc: String(r.loc).padStart(7, '0'), period: r.period, wrin: r.wrin,
+    cls: r.cls ?? null, descr: r.descr ?? null,
+    raw_waste: r.rawWaste ?? null, comp_waste: r.compWaste ?? null,
+    exp_usage: r.expUsage ?? null, act_usage: r.actUsage ?? null,
+    variance: r.variance ?? null, dol_diff: r.dolDiff ?? null,
+    yield_val: r.yield ?? null, pct_sales: r.pctOfSales ?? null,
+    raw_item_id: r.rawItemId ?? null, yield_lo: r.yieldLo ?? null, yield_hi: r.yieldHi ?? null,
+    source: 'manual',
+    updated_at: new Date().toISOString(),
+  }));
+  return _upsertAutoPriority('qsr_variance_stat', upsert, 'loc,period,wrin');
+}
+
 // ── DAR-manual / Product Mix manual (2026-12-01, manual-pull-folder expansion) ──────────────
 // Both are lazy-fill sources (metric-source.js's LAZY_FILL_SOURCES / configureLazyFill, same
 // pattern as auditRows/wasteRows/pmixRows) -- loaded on demand the first time a metric chain

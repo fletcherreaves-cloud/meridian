@@ -495,6 +495,7 @@ function mapOnHandRow(item, nsn, period) {
     recipe_item:    recipeItemFlag(item.recipe_item),   // dispatch16 — Topic 6 rescue flag
     last_counted:   toISODate(item.last_counted),
     last_submitted: toISODate(item.last_submitted),
+    source:         'auto', // the real QSRSoft API pull -- outranks any manual-upload row for the same (loc,period,wrin)
     updated_at:     new Date().toISOString(),
   };
 }

@@ -41,6 +41,33 @@ carries real risk if done carelessly. **This is explicitly NOT the final state**
 wants cross-device visibility and has asked about automating ingestion (Supabase Storage +
 Edge Function is the live follow-on direction, not yet built — see Open Items below).
 
+**⚠️ CORRECTED 2026-12-01 — the RLS/blast-radius rationale above was never actually measured,
+and it's false. Do not re-raise "opening a client write path is a Tier-C decision" for these two
+tables.** Checked live `pg_policies` on production: `qsr_onhand`/`qsr_variance_stat` already
+carry the identical `"... : public write"` / `for all using (true)` policy as `audit_rows` and
+`fob_rows` — both of which `saveAuditRows`/`saveFobRows` already write to directly from the
+client, successfully, today. The write path was never closed; nobody had checked. **The in-app
+Data Manager upload now DOES save On-Hand/Variance Stat to Supabase immediately** —
+`saveOnHandManual`/`saveVarianceManual` (`src/lib/supabase.js`), wired into `App.js`'s
+`handleFiles` the same way `saveAuditRows`/`saveFobRows` already are (track fresh rows via
+before/after diff on `ds.onHandRows`/`ds.varianceRows`, save right after the merge loop).
+
+The thin-row concern is real but solved, not a reason to stay session-only: a new `source`
+column (`'auto'` | `'manual'`, `schema.sql`, applied 2026-12-01) lets the real automated pull
+(`qsrsoft-onhand-pull.mjs`/`qsrsoft-variance-pull.mjs`, tags every row `source:'auto'`) always
+outrank a manual upload for the same `(loc,period,wrin)` — owner-specified priority rule
+(2026-12-01): auto always wins when present, but whatever source IS present should populate
+what it can. `saveOnHandManual`/`saveVarianceManual`'s shared `_upsertAutoPriority()` helper
+enforces this by checking which of a manual batch's keys already have a `source:'auto'` row
+before writing, and dropping those from the upsert — a manual row never clobbers a real pull's
+row, but freely overwrites another manual row (no cross-manual protection, same freshest-wins
+discipline every other manual table in this app already has). The monitored-folder route
+(`mapOnHandManual`/`mapVarianceManual`, Open Item 1 below) is ALSO tagged `source:'manual'` —
+it's a human export too, not the real API pull, so it gets the same protection against being
+overwritten by, or overwriting, the real pull incorrectly.
+`src/__tests__/dispatch-onhand-variance-save-on-upload-2026-12-01.test.js` (6 tests) covers the
+payload shape and the auto-priority skip logic.
+
 **Merge discipline:** `mergeManualGapFill()` (`src/engine/eom-inventory.js`) — a manual row NEVER
 overrides a `(loc,wrin)` the cloud already covers for that period, same "auto always wins"
 discipline every other manual-upload stream in this app follows. Wired into the 3 real call

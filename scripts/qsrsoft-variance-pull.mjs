@@ -233,6 +233,7 @@ async function runPeriod(period, token) {
         // Yield STANDARD band (lo/hi) so the diagnosis can show actual-vs-standard %
         // (CoachQ-style over-portioning fingerprint). Computed above but wasn't persisted.
         yield_lo: v.yieldBand?.lo ?? null, yield_hi: v.yieldBand?.hi ?? null,
+        source: 'auto', // the real QSRSoft API pull -- outranks any manual-upload row for the same (loc,period,wrin)
       })).filter(r => r.wrin), 'loc,period,wrin');
 
       // Waste. manager is tokenized before it ever reaches qsr_waste -- dispatch #48's own
