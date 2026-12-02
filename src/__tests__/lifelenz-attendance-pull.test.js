@@ -5,7 +5,7 @@
 // `if (import.meta.url === ...)` in the script itself, so importing it here does not also
 // fire off a live LifeLenz pull (same pattern as qsrsoft-variance-pull-window.test.js).
 import { describe, it, expect } from 'vitest';
-import { parseAttendanceCSV, rollupEmployees } from '../../scripts/lifelenz-attendance-pull.mjs';
+import { parseAttendanceCSV, rollupEmployees, shouldSkipRun } from '../../scripts/lifelenz-attendance-pull.mjs';
 
 // Verbatim from the live job log (scripts/lifelenz-ta-probe.mjs, LIFELENZ_TA_FULL_CAPTURE=1,
 // run https://github.com/fletcherreaves-cloud/meridian/actions/runs/34071184894).
@@ -104,6 +104,42 @@ describe('rollupEmployees — store-level aggregation', () => {
       excused_absences: 0, unexcused_absences: 0, unfilled_shifts: 0,
       late_shift_starts: 0, early_shift_starts: 0, dropped_shifts: 0, swapped_shifts: 0,
     });
+  });
+});
+
+// Owner-controlled pause/cadence gate (2026-12-02; Settings → 🔄 Data Pulls panel) -- second
+// stream wired after lifelenz-dar-pull.mjs's proof of concept, same shouldSkipRun() pattern.
+describe('lifelenz-attendance-pull: shouldSkipRun (pause/cadence gate)', () => {
+  const supabaseStub = (rows) => ({ from: () => ({ select: () => Promise.resolve({ data: rows, error: null }) }) });
+
+  it('no config row at all -> uses the default 1440-min (daily) cadence', async () => {
+    const supabase = supabaseStub([]);
+    const recent = new Date(Date.now() - 2 * 60 * 60000); // 2h ago
+    expect((await shouldSkipRun(supabase, recent)).skip).toBe(true); // not due yet
+
+    const stale = new Date(Date.now() - 25 * 60 * 60000); // 25h ago
+    expect((await shouldSkipRun(supabase, stale)).skip).toBe(false);
+  });
+
+  it('paused in the DB -> always skips, surfaces the pausedReason', async () => {
+    const supabase = supabaseStub([{ key: 'lifelenz-attendance-pull.yml', cadence_minutes: null, paused: true, paused_reason: 'owner paused for testing' }]);
+    const r = await shouldSkipRun(supabase, null);
+    expect(r.skip).toBe(true);
+    expect(r.reason).toBe('paused');
+    expect(r.pausedReason).toBe('owner paused for testing');
+  });
+
+  it('a DB cadence override changes when it is due', async () => {
+    const supabase = supabaseStub([{ key: 'lifelenz-attendance-pull.yml', cadence_minutes: 60, paused: false, paused_reason: null }]);
+    const r = await shouldSkipRun(supabase, new Date(Date.now() - 90 * 60000)); // 90 min ago
+    expect(r.skip).toBe(false); // 90 min elapsed >= 60-min override cadence
+  });
+
+  it('never run before (null latestPeriodEnd, no override) -> always runs', async () => {
+    const supabase = supabaseStub([]);
+    const r = await shouldSkipRun(supabase, null);
+    expect(r.skip).toBe(false);
+    expect(r.reason).toBe('never-run');
   });
 });
 
