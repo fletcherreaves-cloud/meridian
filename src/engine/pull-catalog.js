@@ -79,7 +79,7 @@ export const PULL_CATALOG = Object.freeze([
     cronTickMinutes: 60, defaultCadenceMinutes: 60, relatedStreamKeys: ['lifelenzDar'], wiredForSelfGating: true }),
   S({ workflowFile: 'qsrsoft-mcp-pull.yml', label: 'QSRSoft Native MCP (Time Slice + Service Time)', category: 'sales',
     description: "Pulls QSRSoft's new OAuth2 Native MCP Server -- one of the vendor's own sanctioned alternatives named in the 2026-11-16 security notice, not the paused credential-login scraping.",
-    cronTickMinutes: 1440, defaultCadenceMinutes: 1440, relatedStreamKeys: ['qsrMcp'] }),
+    cronTickMinutes: 1440, defaultCadenceMinutes: 1440, relatedStreamKeys: ['qsrMcp'], wiredForSelfGating: true }),
   S({ workflowFile: 'qsrsoft-email-parse.yml', label: 'QSRSoft emailed reports (Sales Ledger, Daily Glimpse, Cash Sheet)', category: 'sales',
     description: 'Parses the CSVs QSRSoft emails daily into sales_ledger_daily/daily_glimpse_daily/cash_sheet_daily -- an emailed report, not credential-login scraping, so unaffected by the compliance pause.',
     cronTickMinutes: 1440, defaultCadenceMinutes: 1440, relatedStreamKeys: ['salesLedger'] }),

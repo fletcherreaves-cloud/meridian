@@ -33,6 +33,7 @@ import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { getFreshAccessToken } from './lib/qsrsoft-mcp-auth.mjs';
 import { callTool } from './lib/qsrsoft-mcp-client.mjs';
+import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
 
 const STORE_NSNS = [
   3708, 5183, 5985, 6178, 6838, 6972, 10034, 10422, 10915, 11657, 13113, 18213,
@@ -188,7 +189,36 @@ async function upsertRows(table, rows) {
   return payload.length;
 }
 
+// No getLatest*() freshness read exists here (unlike the LifeLenz Data Explorer pulls) --
+// this script always re-pulls a fixed trailing window (DAYS_BACK) and upserts idempotently
+// rather than tracking a single "latest date" watermark. So the gate's "when did this last
+// run" input comes from the newer of the two target tables' own updated_at, the same real
+// write-timestamp the rows themselves carry, not a separate run-log.
+async function getLastRunAt() {
+  let latest = null;
+  for (const table of ['qsr_mcp_time_slice_summary', 'qsr_mcp_service_time_stats']) {
+    const { data, error } = await supabase.from(table).select('updated_at').order('updated_at', { ascending: false }).limit(1);
+    if (error) { console.warn(`[freshness] could not read latest updated_at from ${table}:`, error.message); continue; }
+    const ts = data?.[0]?.updated_at ? new Date(data[0].updated_at) : null;
+    if (ts && (!latest || ts > latest)) latest = ts;
+  }
+  return latest;
+}
+
+export async function shouldSkipRun(supabaseClient, lastRunAt) {
+  const schedConfig = (await loadPullScheduleConfig(supabaseClient))['qsrsoft-mcp-pull.yml'];
+  const gate = isDueToRun(schedConfig, 1440, lastRunAt);
+  return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
 async function main() {
+  const lastRunAt = await getLastRunAt();
+  const gate = await shouldSkipRun(supabase, lastRunAt);
+  if (gate.skip) {
+    console.log(`[qsrsoft-mcp-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
   const accessToken = await getFreshAccessToken();
   console.log('[qsrsoft-mcp-pull] obtained fresh access token');
 
