@@ -106,6 +106,29 @@ freshness-check read doubles as the gate's input, same reuse pattern as the firs
 1440 min (daily), matching its real `0 10 * * *` cron. `wiredForSelfGating` flipped to `true`.
 4 new tests mirroring the other two streams' `shouldSkipRun` blocks.
 
+## Phase 4 — three more streams wired in one pass (same day, owner: "continue one after the other")
+
+`scripts/lifelenz-compliance-audit-pull.mjs`, `scripts/lifelenz-employee-performance-pull.mjs`,
+and `scripts/lifelenz-payroll-readiness-pull.mjs` — same `shouldSkipRun()` pattern as the three
+before them, each its own insertion point (right after the script's own `getLatest*()` freshness
+read, before `resolveLifelenzToken`/the expensive LifeLenz API work). None of the three has a
+manual-backfill override env var, so each gate applies unconditionally. All three use the
+1440-min (daily) default cadence, matching their real crons (`5 10`/`10 10`/unknown-but-daily UTC
+respectively). `wiredForSelfGating` flipped to `true` for all three in `pull-catalog.js`.
+Payroll Readiness had no dedicated `shouldSkipRun`-pattern test file yet — its 4 new tests landed
+in the existing `dispatch-lifelenz-payroll-readiness-2026-11-04.test.js` instead of a new file,
+same convention as the other two (whose tests landed in each script's own eponymous test file).
+12 new tests total across the three scripts.
+
+Six of the ~28 active, non-compliance-paused streams are now wired:
+`lifelenz-dar-pull.yml`, `lifelenz-attendance-pull.yml`, `lifelenz-schedule-variance-pull.yml`,
+`lifelenz-compliance-audit-pull.yml`, `lifelenz-employee-performance-pull.yml`,
+`lifelenz-payroll-readiness-pull.yml`. Remaining LifeLenz candidates of the same easy shape:
+none left with a clean `getLatest*()` + no-Playwright profile — `lifelenz-people-pull.mjs` and
+`lifelenz-pull.mjs` remain deliberately deferred (Playwright-driven, no existing freshness
+helper, higher risk — see Phase 1's rationale). The rest of the ~22 unwired, non-compliance
+streams are QSRSoft `qsrsoft-*.mjs` scripts, not yet surveyed for this same easy-wiring shape.
+
 ## Deliberately NOT done in Phase 1 (and why)
 
 **Wiring the other 27 active, non-compliance-paused workflows is mechanical** (one

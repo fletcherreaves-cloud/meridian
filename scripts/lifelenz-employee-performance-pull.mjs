@@ -28,6 +28,7 @@ import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { logPartitionCoverage, checkFreshness } from './_pipeline-contract.mjs';
 import { resolveLifelenzToken } from './lib/lifelenz-auth.mjs';
+import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
 
 const BASE          = 'https://us01-connect.lifelenz.com';
 const GRAPHQL_URL   = `${BASE}/manager/graphql`;
@@ -377,10 +378,23 @@ async function getLatestPeriodEnd() {
   return data?.[0]?.period_end ? new Date(data[0].period_end + 'T00:00:00') : null;
 }
 
+export async function shouldSkipRun(supabaseClient, latestPeriodEnd) {
+  const schedConfig = (await loadPullScheduleConfig(supabaseClient))['lifelenz-employee-performance-pull.yml'];
+  const gate = isDueToRun(schedConfig, 1440, latestPeriodEnd);
+  return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
 async function main() {
+  const latestPeriodEnd = await getLatestPeriodEnd();
+
+  const gate = await shouldSkipRun(supabase, latestPeriodEnd);
+  if (gate.skip) {
+    console.log(`[lifelenz-employee-performance-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
   const token = await resolveLifelenzToken(BUSINESS_ID);
 
-  const latestPeriodEnd = await getLatestPeriodEnd();
   const fresh = checkFreshness(latestPeriodEnd, { warnAfterHours: 30, errorAfterHours: 54, label: 'lifelenz-employee-performance-pull' });
   if (fresh.message) (fresh.status === 'error' ? console.error : console.warn)(fresh.message);
 

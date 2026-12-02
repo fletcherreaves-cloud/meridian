@@ -46,6 +46,7 @@ import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { logPartitionCoverage, checkFreshness } from './_pipeline-contract.mjs';
 import { resolveLifelenzToken } from './lib/lifelenz-auth.mjs';
+import { loadPullScheduleConfig, isDueToRun } from './lib/pull-schedule-config.mjs';
 
 const BASE          = 'https://us01-connect.lifelenz.com';
 const GRAPHQL_URL   = `${BASE}/manager/graphql`;
@@ -399,10 +400,23 @@ async function getLatestShiftDate() {
   return data?.[0]?.shift_date ? new Date(data[0].shift_date) : null;
 }
 
+export async function shouldSkipRun(supabaseClient, latestShiftDate) {
+  const schedConfig = (await loadPullScheduleConfig(supabaseClient))['lifelenz-compliance-audit-pull.yml'];
+  const gate = isDueToRun(schedConfig, 1440, latestShiftDate);
+  return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
+}
+
 async function main() {
+  const latestShiftDate = await getLatestShiftDate();
+
+  const gate = await shouldSkipRun(supabase, latestShiftDate);
+  if (gate.skip) {
+    console.log(`[lifelenz-compliance-audit-pull] skipping -- ${gate.reason}${gate.pausedReason ? ` (${gate.pausedReason})` : ''}`);
+    return;
+  }
+
   const token = await resolveLifelenzToken(BUSINESS_ID);
 
-  const latestShiftDate = await getLatestShiftDate();
   const fresh = checkFreshness(latestShiftDate, { warnAfterHours: 30, errorAfterHours: 54, label: 'lifelenz-compliance-audit-pull' });
   if (fresh.message) (fresh.status === 'error' ? console.error : console.warn)(fresh.message);
 
