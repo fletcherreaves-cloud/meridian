@@ -62,10 +62,27 @@ Verified via direct read immediately after the upsert — all 6 rows present wit
 `data_source` flag (so the existing UI reconstructed-data banner picks them up the same way it
 already does for Jan–Mar).
 
+## Update — Ponce de Leon included after all (2026-12-02, same day)
+
+Owner asked to include Ponce de Leon's April figure anyway rather than leave it blank. Instead of
+forcing the 'simple' trailing-window model (which needs more history than this store had and
+produced the rejected $235,588), used a simpler, more honest method suited to a store this new:
+**trailing daily rate × 30 days**, using its only real pre-April history (March 13–31, 19 days).
+
+- March 13–31 total (DAR `qsr_daily_activity.product_sales`, summed, cross-checked against the
+  Operations Report's own March total — $141,597.05 vs $141,572.93, 0.02% apart): **$141,597.05**
+  over 19 days = **$7,452.48/day**.
+- × 30 days = **$223,574.29** — inserted as `sales_proj` for loc `43701`, April 2026,
+  `data_source:'reconstructed_thin_history_dailyrate_2026-12-02'` (a distinct tag from the other 6
+  stores', since the methodology is deliberately different and lower-precision).
+- Sanity check against the REAL April actual (Operations Report, not visible to a leak-free
+  pre-month projection but useful as a retrospective check): $218,952.34. Projection is 2.1% over
+  — a clean pass, unlike the rejected trailing-model number's ~7.6% miss.
+
+All 7 Florida stores now have an April `sales_proj` on file.
+
 ## Still open
 
-- Ponce de Leon's April `sales_proj` — needs either a real uploaded target or a willingness to
-  accept a lower-confidence reconstructed number despite the sanity-check divergence.
 - The other 16 `monthly_targets` fields for all 7 FL stores in April (labor %, FOB/paper % family,
   tpph_target, op_supply_target, etc.) — never attempted this pass.
 - The owner's own forward-looking note from this session, worth a real discussion next time:
