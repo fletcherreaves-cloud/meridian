@@ -138,10 +138,54 @@ export function checkOrderTax(order, combinedSalesTaxRate, { rateTolerance = 0.0
   };
 }
 
+// ── Rate-mismatch attribution (owner request, 2026-12-03, Phase 7) ──────────────────────────
+// Real measurement against the full November order-detail history (all stores, not just the
+// one-store sample used while building the per-order check): 229/832 checkable orders had a
+// rate mismatch, and 101 of those (44%) landed EXACTLY on the store's own State+County rate --
+// the Municipal/city portion specifically missing -- confirmed by comparing each mismatched
+// order's effective rate against that store's own State_Tax_Rate + County_Local_Rate columns
+// (Organization Structure workbook), not a guess. Concentrated at Durant (5985, $55.55 net),
+// Ardmore-Cooper (24471, $19.14), Purcell (11657, $14.69), scattered across every day of the
+// month (not a one-time rate-change event). This decisively attributes that SPECIFIC pattern,
+// wherever it holds, and otherwise says plainly that it doesn't explain the gap -- it never
+// invents a cause for an order that doesn't fit. Full writeup:
+// memory/finding-november-tax-reconciliation-2026-12-03.md.
+//
+// `rateInfo` is the FULL per-store rate breakdown (loadStoreTaxRates()'s own row shape:
+// {combinedSalesTaxRate, stateTaxRate, countyLocalRate, municipalRate, ...}), not just the bare
+// combined number checkOrderTax takes -- the attribution needs the components, not just the
+// total. Returns null when there isn't enough rate-breakdown data to attempt it (checkOrderTax
+// already reports rateMatches itself; this only runs the attribution once that's already false).
+export function classifyRateMismatch(order, rateInfo, { rateTolerance = 0.002 } = {}) {
+  if (!order || !rateInfo || typeof rateInfo !== 'object') return null;
+  const sales = order.salesExclTax, taxOnSales = order.taxOnSales;
+  const { combinedSalesTaxRate, stateTaxRate, countyLocalRate } = rateInfo;
+  if (!(sales > 0) || taxOnSales == null || combinedSalesTaxRate == null) return null;
+  const effectiveRate = taxOnSales / sales;
+  const amount = taxOnSales - sales * combinedSalesTaxRate;
+  if (Math.abs(effectiveRate - combinedSalesTaxRate) <= rateTolerance) return { type: 'correct', amount: 0 };
+  if (stateTaxRate != null) {
+    const stateCounty = stateTaxRate + (countyLocalRate || 0);
+    if (Math.abs(effectiveRate - stateCounty) <= rateTolerance) {
+      return { type: 'missing_municipal', amount, appliedRate: stateCounty, expectedRate: combinedSalesTaxRate };
+    }
+  }
+  // Doesn't land on the one pattern measured so far -- say so plainly rather than guessing a
+  // second explanation; this is exactly the "orders defying this logic" case the owner asked
+  // to have surfaced for a human to look at, not silently folded into "missing_municipal".
+  return { type: 'unexplained', amount, appliedRate: effectiveRate, expectedRate: combinedSalesTaxRate };
+}
+
 // Batch version -- checks every order for one store against that store's known rate, and
 // summarizes the two axes separately. taxRatesByLoc: {[loc]: combinedSalesTaxRate} (e.g. built
 // from loadStoreTaxRates()'s rows, keyed by loc). Orders for a store with no known rate yet are
 // skipped (reported in `noRateCount`), not defaulted to some guessed rate.
+//
+// A value in taxRatesByLoc can ALSO be the full rate-breakdown object (loadStoreTaxRates()'s own
+// row shape) instead of a bare number -- when it is, every mismatched order additionally gets a
+// `diagnosis` (see classifyRateMismatch above), and the two new summary counts below are real.
+// A bare number still works exactly as before (no diagnosis, both new counts stay 0) -- this is
+// a purely additive change, kept for every existing caller that only has the combined rate.
 //
 // `rateMismatchCount` IS a real finding -- the wrong rate was applied, full stop.
 // `splitTaxNonZeroCount` is deliberately NOT named "...MismatchCount": per Uber's own FAQ, a
@@ -162,10 +206,14 @@ export function checkOrdersTax(orderDetailRows, taxRatesByLoc, opts) {
   let noRateCount = 0, notCompletedCount = 0;
   for (const order of (orderDetailRows || [])) {
     if (order.orderStatus != null && order.orderStatus !== 'Completed') { notCompletedCount++; continue; }
-    const rate = taxRatesByLoc?.[String(order.loc)];
-    if (rate == null) { noRateCount++; continue; }
-    const r = checkOrderTax(order, rate, opts);
-    if (r) results.push(r);
+    const rateInfo = taxRatesByLoc?.[String(order.loc)];
+    const combined = typeof rateInfo === 'number' ? rateInfo : rateInfo?.combinedSalesTaxRate;
+    if (combined == null) { noRateCount++; continue; }
+    const r = checkOrderTax(order, combined, opts);
+    if (r) {
+      r.diagnosis = r.rateMatches === false ? classifyRateMismatch(order, typeof rateInfo === 'object' ? rateInfo : null, opts) : null;
+      results.push(r);
+    }
   }
   return {
     results,
@@ -173,6 +221,8 @@ export function checkOrdersTax(orderDetailRows, taxRatesByLoc, opts) {
     noRateCount, notCompletedCount,
     rateMismatchCount: results.filter(r => r.rateMatches === false).length,
     splitTaxNonZeroCount: results.filter(r => r.fullyRemittedByFacilitator === false).length,
+    missingMunicipalCount: results.filter(r => r.diagnosis?.type === 'missing_municipal').length,
+    unexplainedMismatchCount: results.filter(r => r.diagnosis?.type === 'unexplained').length,
   };
 }
 
