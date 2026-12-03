@@ -309,6 +309,11 @@ function detectType(filename, wb){
   if(ext==='xlsx'&&(fn.includes('variance stat')||fn.includes('variance_stat')))return{type:'variance',label:'Variance Stat (EOM diagnosis)',dr,confidence:'high'};
   if(ext==='xlsx'&&wb&&detectOnHandWorkbook(wb))return{type:'onhand',label:'On-Hand Inventory (auto-detected from content)',dr,confidence:'high'};
   if(ext==='xlsx'&&wb&&detectVarianceWorkbook(wb))return{type:'variance',label:'Variance Stat (auto-detected from content)',dr,confidence:'high'};
+  // Uber Eats merchant-portal exports (2026-12-03) -- the filename is uninformative ("united_
+  // states.csv", confirmed on 2 real owner-supplied samples), so this is content-sniff only,
+  // same as the On-Hand/Variance sheet-fallback checks just above.
+  if(wb&&detectUberEatsOrderDetailWorkbook(wb))return{type:'uber-eats-orders',label:'Uber Eats Order Detail',dr,confidence:'high'};
+  if(wb&&detectUberEatsPayoutSummaryWorkbook(wb))return{type:'uber-eats-payout',label:'Uber Eats Payout Summary',dr,confidence:'high'};
   // Projections file: detected by filename before sniff
   if(fn.includes('projection')&&(filename.endsWith('.xlsm')||filename.endsWith('.xlsx')))
     return{type:'projections',label:'Restaurant Projections',dr,confidence:'high'};
@@ -1300,6 +1305,162 @@ function parseDARData(wb, dateHint) {
     rows.push({loc,date:dt,hour,oepe:parseFloat(r[C0.oepe])||0,
       oepePk:parseFloat(r[C0.oepePk])||0,r2p:parseFloat(r[C0.r2p])||0,
       ctp:parseFloat(r[C0.ctp])||0,sales:sal.sales||0,gc:sal.gc||0,check:sal.check||0});}
+  return rows;
+}
+
+// ── Uber Eats manual-upload reconciliation (2026-12-03) ─────────────────────────────────────
+// No DoorDash/Uber Eats API or Claude connector exists yet (owner: no developer access yet,
+// will explore it later) -- these parse the owner's own CSV exports from the Uber Eats
+// merchant portal (Payout Summary, Order Detail), same "manual now, automate later" pattern
+// every other external source in this app already follows. Real header rows captured
+// directly from owner-supplied samples, not guessed -- see
+// memory/plan-delivery-platform-reconciliation-2026-12-03.md.
+//
+// Both exports are plain CSV with the header on row 0 and no metadata preamble (unlike most
+// QSRSoft/LifeLenz exports) -- autoHdrRow() can't be reused as-is since it specifically hunts
+// for a 'Loc' column these files don't have. Both carry a UTF-8 BOM on the very first header
+// cell ("Store Name") that findCol()/fc()'s normalizer doesn't strip, so store_name is read by
+// fixed column index 0 (confirmed stable across both real sample files) rather than by name.
+// SheetJS's CSV type-inference converts a date-shaped string like '6/1/26' into an Excel
+// serial NUMBER during XLSX.read() itself (measured directly: '6/1/26' arrives at the parser
+// as the number 46174, not the string) -- so both helpers delegate to parseXLDate() for that
+// case (already handles the Excel-serial-to-noon-UTC conversion correctly) and only fall back
+// to a hand-rolled regex for the (expected to be rarer, but possible) case where the cell
+// survives as a literal string instead.
+function _ueShortDate(v){ // 'M/D/YY' or 'M/D/YYYY', e.g. '6/1/26', '11/1/26'
+  if(typeof v==='number'||v instanceof Date)return parseXLDate(v);
+  const m=String(v||'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+  if(!m)return null;
+  let yy=+m[3]; if(yy<100)yy+=2000;
+  return new Date(yy,+m[1]-1,+m[2],12,0,0);
+}
+function _ueDateTime(v){ // 'YYYY-MM-DD HH:MM:SS' (space, not 'T') or an Excel datetime serial
+  // NOT parseXLDate() here -- that helper's numeric branch unconditionally adds +12h to shift
+  // a DATE-ONLY midnight value to a tz-safe noon, which is wrong for a value that already
+  // carries a real time-of-day fraction (measured directly: a real 'Order Completion time'
+  // value like '2026-11-01 11:33:18' arrives as the serial 46327.481458333335, and reusing
+  // parseXLDate's +12h would silently shift it to 23:33:18). Converts the serial directly,
+  // with no artificial shift, since there's a real time to preserve, not a convention to
+  // protect against timezone display of a bare date.
+  if(v instanceof Date)return v;
+  if(typeof v==='number')return new Date(Math.round((v-25569)*86400000));
+  const s=String(v||'').trim();
+  if(!s)return null;
+  const m=s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if(m)return new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6]);
+  return _ueShortDate(s);
+}
+function detectUberEatsPayoutSummaryWorkbook(wb){
+  const h=parseRaw(wb,wb.SheetNames[0])[0]||[];
+  return fc(h,'Payout reference ID')>=0 && fc(h,'External Store ID')>=0 && fc(h,'Order ID')<0;
+}
+function detectUberEatsOrderDetailWorkbook(wb){
+  const h=parseRaw(wb,wb.SheetNames[0])[0]||[];
+  return fc(h,'Payout reference ID')>=0 && fc(h,'Order ID')>=0;
+}
+function parseUberEatsPayoutSummary(wb){
+  const raw=parseRaw(wb,wb.SheetNames[0]),h=raw[0]||[];
+  const C={
+    extStoreId:fc(h,'External Store ID'), storeUuid:fc(h,'Store UUID'),
+    orderCount:fc(h,'Order Count'), countMiscPayment:fc(h,'Count of Misc payment'), currency:fc(h,'Currency Code'),
+    salesExclTax:fc(h,'Sales (excl. tax)'), taxOnSales:fc(h,'Tax on Sales'), salesInclTax:fc(h,'Sales (incl. tax)'),
+    chargeback:fc(h,'Chargeback Amount'), taxOnChargeback:fc(h,'Tax on Chargeback Amount'), chargebackInclTax:fc(h,'Chargeback Amount (incl. tax)'),
+    priceAdjExclTax:fc(h,'Price adjustments (excl. tax)'), taxOnPriceAdj:fc(h,'Tax on Price Adjustments'), priceAdjInclTax:fc(h,'Price Adjustments (incl. tax)'),
+    offersOnItems:fc(h,'Offers on items (incl. tax)'), taxOnOffers:fc(h,'Tax On Offers on items'),
+    deliveryOfferRedemptions:fc(h,'Delivery Offer Redemptions (incl. tax)'), taxOnDeliveryOfferRedemptions:fc(h,'Tax On Delivery Offer Redemptions'),
+    offerRedemptionFee:fc(h,'Offer Redemption Fee'), marketingAdj:fc(h,'Marketing Adjustment'), bagFee:fc(h,'Bag Fee'),
+    marketplaceFee:fc(h,'Marketplace Fee'), taxOnMarketplaceFee:fc(h,'Tax on Marketplace Fee'),
+    deliveryNetworkFee:fc(h,'Delivery Network Fee'), taxOnDeliveryNetworkFee:fc(h,'Tax on Delivery Network Fee'),
+    orderProcessingFee:fc(h,'Order Processing Fee'), totalSalesAfterAdj:fc(h,'Total Sales after Adjustments (incl tax)'),
+    capitalPayments:fc(h,'Capital payments'), containerDepositFee:fc(h,'Container Deposit Fee'), otherPayments:fc(h,'Other payments'),
+    facilitatorTaxAdj:fc(h,'Marketplace Facilitator Tax Adjustment'), facilitatorTax:fc(h,'Marketplace Facilitator Tax'),
+    backupWithholdingTax:fc(h,'Backup Withholding Tax'), garnishment:fc(h,'Garnishment'),
+    totalPayout:fc(h,'Total payout'), payoutDate:fc(h,'Payout Date'), payoutRefId:fc(h,'Payout reference ID'),
+  };
+  const rows=[];
+  for(let i=1;i<raw.length;i++){const r=raw[i];if(!r||r[C.extStoreId]==null||r[C.payoutRefId]==null)continue;
+    rows.push({
+      loc:String(r[C.extStoreId]).trim(), storeName:String(r[0]||'').replace(/^﻿/,'').trim()||null,
+      storeUuid:r[C.storeUuid]||null, orderCount:parseNum(r[C.orderCount]), countMiscPayment:parseNum(r[C.countMiscPayment]),
+      currencyCode:r[C.currency]||null,
+      salesExclTax:parseNum(r[C.salesExclTax]), taxOnSales:parseNum(r[C.taxOnSales]), salesInclTax:parseNum(r[C.salesInclTax]),
+      chargebackAmount:parseNum(r[C.chargeback]), taxOnChargebackAmount:parseNum(r[C.taxOnChargeback]), chargebackAmountInclTax:parseNum(r[C.chargebackInclTax]),
+      priceAdjustmentsExclTax:parseNum(r[C.priceAdjExclTax]), taxOnPriceAdjustments:parseNum(r[C.taxOnPriceAdj]), priceAdjustmentsInclTax:parseNum(r[C.priceAdjInclTax]),
+      offersOnItemsInclTax:parseNum(r[C.offersOnItems]), taxOnOffersOnItems:parseNum(r[C.taxOnOffers]),
+      deliveryOfferRedemptionsInclTax:parseNum(r[C.deliveryOfferRedemptions]), taxOnDeliveryOfferRedemptions:parseNum(r[C.taxOnDeliveryOfferRedemptions]),
+      offerRedemptionFee:parseNum(r[C.offerRedemptionFee]), marketingAdjustment:parseNum(r[C.marketingAdj]), bagFee:parseNum(r[C.bagFee]),
+      marketplaceFee:parseNum(r[C.marketplaceFee]), taxOnMarketplaceFee:parseNum(r[C.taxOnMarketplaceFee]),
+      deliveryNetworkFee:parseNum(r[C.deliveryNetworkFee]), taxOnDeliveryNetworkFee:parseNum(r[C.taxOnDeliveryNetworkFee]),
+      orderProcessingFee:parseNum(r[C.orderProcessingFee]), totalSalesAfterAdjustmentsInclTax:parseNum(r[C.totalSalesAfterAdj]),
+      capitalPayments:parseNum(r[C.capitalPayments]), containerDepositFee:parseNum(r[C.containerDepositFee]), otherPayments:parseNum(r[C.otherPayments]),
+      marketplaceFacilitatorTaxAdjustment:parseNum(r[C.facilitatorTaxAdj]), marketplaceFacilitatorTax:parseNum(r[C.facilitatorTax]),
+      backupWithholdingTax:parseNum(r[C.backupWithholdingTax]), garnishment:parseNum(r[C.garnishment]),
+      totalPayout:parseNum(r[C.totalPayout]), payoutDate:_ueShortDate(r[C.payoutDate]), payoutReferenceId:String(r[C.payoutRefId]).trim(),
+    });
+  }
+  return rows;
+}
+function parseUberEatsOrderDetail(wb){
+  const raw=parseRaw(wb,wb.SheetNames[0]),h=raw[0]||[];
+  const C={
+    extStoreId:fc(h,'External Store ID'), storeUuid:fc(h,'Store UUID'), orderId:fc(h,'Order ID'), workflowId:fc(h,'Workflow ID'),
+    itemName:fc(h,'Item Name'), itemPricedBy:fc(h,'Item Priced By'), unitSoldBy:fc(h,'Unit Sold By'),
+    estAvgWeight:fc(h,'Estimated Average Weight'), reqWeight:fc(h,'Requested Weight'), finalWeight:fc(h,'Final Weight'),
+    reqCount:fc(h,'Requested Count'), finalCount:fc(h,'Final Count'), reqQty:fc(h,'Requested Quantity'), finalQty:fc(h,'Final Quantity'),
+    unitPrice:fc(h,'Unit price'), externalId:fc(h,'External ID'), diningMode:fc(h,'Dining Mode'), paymentMode:fc(h,'Payment Mode'),
+    orderChannel:fc(h,'Order Channel'), orderStatus:fc(h,'Order Status'), orderDate:fc(h,'Order Date'),
+    orderAcceptTime:fc(h,'Order Accept Time'), orderCompletionTime:fc(h,'Order Completion time'),
+    uberMembership:fc(h,'Customer Uber-Membership Status'), currency:fc(h,'Currency Code'),
+    salesExclTax:fc(h,'Sales (excl. tax)'), taxOnSales:fc(h,'Tax on Sales'), salesInclTax:fc(h,'Sales (incl. tax)'),
+    chargeback:fc(h,'Chargeback Amount'), taxOnChargeback:fc(h,'Tax on Chargeback Amount'), chargebackInclTax:fc(h,'Chargeback Amount (incl. tax)'),
+    priceAdjExclTax:fc(h,'Price adjustments (excl. tax)'), taxOnPriceAdj:fc(h,'Tax on Price Adjustments'),
+    offersOnItems:fc(h,'Offers on items (incl. tax)'), taxOnOffers:fc(h,'Tax On Offers on items'),
+    deliveryOfferRedemptions:fc(h,'Delivery Offer Redemptions (incl. tax)'), taxOnDeliveryOfferRedemptions:fc(h,'Tax On Delivery Offer Redemptions'),
+    offerRedemptionFee:fc(h,'Offer Redemption Fee'), bagFee:fc(h,'Bag Fee'), marketingAdj:fc(h,'Marketing Adjustment'),
+    totalSalesAfterAdj:fc(h,'Total Sales after Adjustments (incl tax)'),
+    marketplaceFee:fc(h,'Marketplace Fee'), marketplaceFeePct:fc(h,'Marketplace fee %'), taxOnMarketplaceFee:fc(h,'Tax on Marketplace Fee'),
+    deliveryNetworkFee:fc(h,'Delivery Network Fee'), taxOnDeliveryNetworkFee:fc(h,'Tax on Delivery Network Fee'),
+    orderProcessingFee:fc(h,'Order Processing Fee'), deliveryFee:fc(h,'Delivery Fee'), taxOnDeliveryFee:fc(h,'Tax On Delivery Fee'),
+    tips:fc(h,'Tips'), capitalPayments:fc(h,'Capital payments'), containerDepositFee:fc(h,'Container Deposit Fee'),
+    otherPaymentsDesc:fc(h,'Other payments description'), otherPayments:fc(h,'Other payments'),
+    facilitatorTaxAdj:fc(h,'Marketplace Facilitator Tax Adjustment'), facilitatorTax:fc(h,'Marketplace Facilitator Tax'),
+    backupWithholdingTax:fc(h,'Backup Withholding Tax'), garnishment:fc(h,'Garnishment'),
+    totalPayout:fc(h,'Total payout'), payoutDate:fc(h,'Payout Date'), markupAmount:fc(h,'Markup Amount'), markupTax:fc(h,'Markup Tax'),
+    retailerLoyaltyId:fc(h,'Retailer Loyalty ID'), payoutRefId:fc(h,'Payout reference ID'),
+  };
+  const rows=[];
+  for(let i=1;i<raw.length;i++){const r=raw[i];if(!r||r[C.extStoreId]==null||r[C.orderId]==null)continue;
+    rows.push({
+      loc:String(r[C.extStoreId]).trim(), storeName:String(r[0]||'').replace(/^﻿/,'').trim()||null,
+      storeUuid:r[C.storeUuid]||null, orderId:String(r[C.orderId]).trim(), workflowId:r[C.workflowId]||null,
+      itemName:r[C.itemName]||null, itemPricedBy:r[C.itemPricedBy]||null, unitSoldBy:r[C.unitSoldBy]||null,
+      estimatedAverageWeight:C.estAvgWeight>=0?parseNum(r[C.estAvgWeight]):null,
+      requestedWeight:C.reqWeight>=0?parseNum(r[C.reqWeight]):null, finalWeight:C.finalWeight>=0?parseNum(r[C.finalWeight]):null,
+      requestedCount:C.reqCount>=0?parseNum(r[C.reqCount]):null, finalCount:C.finalCount>=0?parseNum(r[C.finalCount]):null,
+      requestedQuantity:C.reqQty>=0?parseNum(r[C.reqQty]):null, finalQuantity:C.finalQty>=0?parseNum(r[C.finalQty]):null,
+      unitPrice:C.unitPrice>=0?parseNum(r[C.unitPrice]):null, externalId:r[C.externalId]||null,
+      diningMode:r[C.diningMode]||null, paymentMode:r[C.paymentMode]||null, orderChannel:r[C.orderChannel]||null, orderStatus:r[C.orderStatus]||null,
+      orderDate:_ueShortDate(r[C.orderDate]), orderAcceptTime:r[C.orderAcceptTime]||null, orderCompletionTime:_ueDateTime(r[C.orderCompletionTime]),
+      customerUberMembershipStatus:r[C.uberMembership]||null, currencyCode:r[C.currency]||null,
+      salesExclTax:parseNum(r[C.salesExclTax]), taxOnSales:parseNum(r[C.taxOnSales]), salesInclTax:parseNum(r[C.salesInclTax]),
+      chargebackAmount:parseNum(r[C.chargeback]), taxOnChargebackAmount:parseNum(r[C.taxOnChargeback]), chargebackAmountInclTax:parseNum(r[C.chargebackInclTax]),
+      priceAdjustmentsExclTax:parseNum(r[C.priceAdjExclTax]), taxOnPriceAdjustments:parseNum(r[C.taxOnPriceAdj]),
+      offersOnItemsInclTax:parseNum(r[C.offersOnItems]), taxOnOffersOnItems:parseNum(r[C.taxOnOffers]),
+      deliveryOfferRedemptionsInclTax:parseNum(r[C.deliveryOfferRedemptions]), taxOnDeliveryOfferRedemptions:parseNum(r[C.taxOnDeliveryOfferRedemptions]),
+      offerRedemptionFee:parseNum(r[C.offerRedemptionFee]), bagFee:parseNum(r[C.bagFee]), marketingAdjustment:parseNum(r[C.marketingAdj]),
+      totalSalesAfterAdjustmentsInclTax:parseNum(r[C.totalSalesAfterAdj]),
+      marketplaceFee:parseNum(r[C.marketplaceFee]), marketplaceFeePct:C.marketplaceFeePct>=0?parseNum(r[C.marketplaceFeePct]):null, taxOnMarketplaceFee:parseNum(r[C.taxOnMarketplaceFee]),
+      deliveryNetworkFee:parseNum(r[C.deliveryNetworkFee]), taxOnDeliveryNetworkFee:parseNum(r[C.taxOnDeliveryNetworkFee]),
+      orderProcessingFee:parseNum(r[C.orderProcessingFee]), deliveryFee:parseNum(r[C.deliveryFee]), taxOnDeliveryFee:parseNum(r[C.taxOnDeliveryFee]),
+      tips:parseNum(r[C.tips]), capitalPayments:parseNum(r[C.capitalPayments]), containerDepositFee:parseNum(r[C.containerDepositFee]),
+      otherPaymentsDescription:r[C.otherPaymentsDesc]||null, otherPayments:parseNum(r[C.otherPayments]),
+      marketplaceFacilitatorTaxAdjustment:parseNum(r[C.facilitatorTaxAdj]), marketplaceFacilitatorTax:parseNum(r[C.facilitatorTax]),
+      backupWithholdingTax:parseNum(r[C.backupWithholdingTax]), garnishment:parseNum(r[C.garnishment]),
+      totalPayout:parseNum(r[C.totalPayout]), payoutDate:_ueShortDate(r[C.payoutDate]),
+      markupAmount:C.markupAmount>=0?parseNum(r[C.markupAmount]):null, markupTax:C.markupTax>=0?parseNum(r[C.markupTax]):null,
+      retailerLoyaltyId:r[C.retailerLoyaltyId]||null, payoutReferenceId:r[C.payoutRefId]||null,
+    });
+  }
   return rows;
 }
 
@@ -2623,6 +2784,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays };
+export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';

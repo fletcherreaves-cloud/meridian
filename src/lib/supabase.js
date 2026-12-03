@@ -6037,6 +6037,109 @@ export async function saveProductMixManual(rows) {
   return { saved, errors };
 }
 
+// ── Uber Eats manual-upload reconciliation (2026-12-03, owner request) ──────────────────────
+// No DoorDash/Uber Eats API or connector exists yet -- these save the owner's own merchant-
+// portal CSV exports (Payout Summary, Order Detail), same manual-now pattern as every other
+// non-automated source in this app. See src/parsers/index.js's parseUberEatsPayoutSummary/
+// parseUberEatsOrderDetail for the real column shapes and
+// memory/plan-delivery-platform-reconciliation-2026-12-03.md for the full design.
+const _toSqlDate = d => (d instanceof Date ? d.toISOString().slice(0, 10) : (d ?? null));
+const _toSqlTimestamp = d => (d instanceof Date ? d.toISOString() : (d ?? null));
+
+export async function saveUberEatsPayoutSummary(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.payoutReferenceId).map(r => ({
+    loc: String(r.loc), store_name: r.storeName ?? null, store_uuid: r.storeUuid ?? null,
+    order_count: r.orderCount ?? null, count_of_misc_payment: r.countMiscPayment ?? null, currency_code: r.currencyCode ?? null,
+    sales_excl_tax: r.salesExclTax ?? null, tax_on_sales: r.taxOnSales ?? null, sales_incl_tax: r.salesInclTax ?? null,
+    chargeback_amount: r.chargebackAmount ?? null, tax_on_chargeback_amount: r.taxOnChargebackAmount ?? null, chargeback_amount_incl_tax: r.chargebackAmountInclTax ?? null,
+    price_adjustments_excl_tax: r.priceAdjustmentsExclTax ?? null, tax_on_price_adjustments: r.taxOnPriceAdjustments ?? null, price_adjustments_incl_tax: r.priceAdjustmentsInclTax ?? null,
+    offers_on_items_incl_tax: r.offersOnItemsInclTax ?? null, tax_on_offers_on_items: r.taxOnOffersOnItems ?? null,
+    delivery_offer_redemptions_incl_tax: r.deliveryOfferRedemptionsInclTax ?? null, tax_on_delivery_offer_redemptions: r.taxOnDeliveryOfferRedemptions ?? null,
+    offer_redemption_fee: r.offerRedemptionFee ?? null, marketing_adjustment: r.marketingAdjustment ?? null, bag_fee: r.bagFee ?? null,
+    marketplace_fee: r.marketplaceFee ?? null, tax_on_marketplace_fee: r.taxOnMarketplaceFee ?? null,
+    delivery_network_fee: r.deliveryNetworkFee ?? null, tax_on_delivery_network_fee: r.taxOnDeliveryNetworkFee ?? null,
+    order_processing_fee: r.orderProcessingFee ?? null, total_sales_after_adjustments_incl_tax: r.totalSalesAfterAdjustmentsInclTax ?? null,
+    capital_payments: r.capitalPayments ?? null, container_deposit_fee: r.containerDepositFee ?? null, other_payments: r.otherPayments ?? null,
+    marketplace_facilitator_tax_adjustment: r.marketplaceFacilitatorTaxAdjustment ?? null, marketplace_facilitator_tax: r.marketplaceFacilitatorTax ?? null,
+    backup_withholding_tax: r.backupWithholdingTax ?? null, garnishment: r.garnishment ?? null,
+    total_payout: r.totalPayout ?? null, payout_date: _toSqlDate(r.payoutDate), payout_reference_id: String(r.payoutReferenceId),
+    updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: 0, errors: [] };
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < upsert.length; i += CHUNK) {
+    const { error } = await supabase.from('uber_eats_payout_summary').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,payout_reference_id' });
+    if (error) { console.warn('[uber_eats_payout_summary] save error:', error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, upsert.length - i);
+  }
+  return { saved, errors };
+}
+
+export async function saveUberEatsOrderDetail(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.orderId).map(r => ({
+    loc: String(r.loc), store_name: r.storeName ?? null, store_uuid: r.storeUuid ?? null,
+    order_id: String(r.orderId), workflow_id: r.workflowId ?? null,
+    item_name: r.itemName ?? null, item_priced_by: r.itemPricedBy ?? null, unit_sold_by: r.unitSoldBy ?? null,
+    estimated_average_weight: r.estimatedAverageWeight ?? null, requested_weight: r.requestedWeight ?? null, final_weight: r.finalWeight ?? null,
+    requested_count: r.requestedCount ?? null, final_count: r.finalCount ?? null,
+    requested_quantity: r.requestedQuantity ?? null, final_quantity: r.finalQuantity ?? null,
+    unit_price: r.unitPrice ?? null, external_id: r.externalId ?? null,
+    dining_mode: r.diningMode ?? null, payment_mode: r.paymentMode ?? null, order_channel: r.orderChannel ?? null, order_status: r.orderStatus ?? null,
+    order_date: _toSqlDate(r.orderDate), order_accept_time: r.orderAcceptTime ?? null, order_completion_time: _toSqlTimestamp(r.orderCompletionTime),
+    customer_uber_membership_status: r.customerUberMembershipStatus ?? null, currency_code: r.currencyCode ?? null,
+    sales_excl_tax: r.salesExclTax ?? null, tax_on_sales: r.taxOnSales ?? null, sales_incl_tax: r.salesInclTax ?? null,
+    chargeback_amount: r.chargebackAmount ?? null, tax_on_chargeback_amount: r.taxOnChargebackAmount ?? null, chargeback_amount_incl_tax: r.chargebackAmountInclTax ?? null,
+    price_adjustments_excl_tax: r.priceAdjustmentsExclTax ?? null, tax_on_price_adjustments: r.taxOnPriceAdjustments ?? null,
+    offers_on_items_incl_tax: r.offersOnItemsInclTax ?? null, tax_on_offers_on_items: r.taxOnOffersOnItems ?? null,
+    delivery_offer_redemptions_incl_tax: r.deliveryOfferRedemptionsInclTax ?? null, tax_on_delivery_offer_redemptions: r.taxOnDeliveryOfferRedemptions ?? null,
+    offer_redemption_fee: r.offerRedemptionFee ?? null, bag_fee: r.bagFee ?? null, marketing_adjustment: r.marketingAdjustment ?? null,
+    total_sales_after_adjustments_incl_tax: r.totalSalesAfterAdjustmentsInclTax ?? null,
+    marketplace_fee: r.marketplaceFee ?? null, marketplace_fee_pct: r.marketplaceFeePct ?? null, tax_on_marketplace_fee: r.taxOnMarketplaceFee ?? null,
+    delivery_network_fee: r.deliveryNetworkFee ?? null, tax_on_delivery_network_fee: r.taxOnDeliveryNetworkFee ?? null,
+    order_processing_fee: r.orderProcessingFee ?? null, delivery_fee: r.deliveryFee ?? null, tax_on_delivery_fee: r.taxOnDeliveryFee ?? null,
+    tips: r.tips ?? null, capital_payments: r.capitalPayments ?? null, container_deposit_fee: r.containerDepositFee ?? null,
+    other_payments_description: r.otherPaymentsDescription ?? null, other_payments: r.otherPayments ?? null,
+    marketplace_facilitator_tax_adjustment: r.marketplaceFacilitatorTaxAdjustment ?? null, marketplace_facilitator_tax: r.marketplaceFacilitatorTax ?? null,
+    backup_withholding_tax: r.backupWithholdingTax ?? null, garnishment: r.garnishment ?? null,
+    total_payout: r.totalPayout ?? null, payout_date: _toSqlDate(r.payoutDate),
+    markup_amount: r.markupAmount ?? null, markup_tax: r.markupTax ?? null,
+    retailer_loyalty_id: r.retailerLoyaltyId ?? null, payout_reference_id: r.payoutReferenceId ?? null,
+    updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: 0, errors: [] };
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < upsert.length; i += CHUNK) {
+    const { error } = await supabase.from('uber_eats_order_detail').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,order_id,item_name,requested_quantity,unit_price' });
+    if (error) { console.warn('[uber_eats_order_detail] save error:', error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, upsert.length - i);
+  }
+  return { saved, errors };
+}
+
+export async function loadUberEatsPayoutSummary({ daysBack = 180 } = {}) {
+  if (!supabase) return [];
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
+  const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const data = await fetchAll((from, to) =>
+    supabase.from('uber_eats_payout_summary').select('*').gte('payout_date', cutoffStr).range(from, to),
+    1000, 'uber_eats_payout_summary');
+  return data || [];
+}
+
+export async function loadUberEatsOrderDetail({ daysBack = 180 } = {}) {
+  if (!supabase) return [];
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
+  const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const data = await fetchAll((from, to) =>
+    supabase.from('uber_eats_order_detail').select('*').gte('order_date', cutoffStr).range(from, to),
+    1000, 'uber_eats_order_detail');
+  return data || [];
+}
+
 export async function loadPmixManual(daysBack = 60) {
   if (!supabase) return [];
   const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);
