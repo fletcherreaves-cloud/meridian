@@ -348,6 +348,7 @@ const StoreAssessmentsPanel = lazyPanel(() => import('../views/store-assessments
 const TrendExplorerPanel = lazyPanel(() => import('../views/trends.js').then(m => ({ default: m.TrendExplorerPanel })), 'trend-explorer-panel');
 const TrendReportPanel = lazyPanel(() => import('../views/trend-report.js').then(m => ({ default: m.TrendReportPanel })), 'trend-report');
 const YoyTrendsPanel = lazyPanel(() => import('../views/yoy-trends.js').then(m => ({ default: m.YoyTrendsPanel })), 'yoy-trends');
+const DeliveryReconciliationPanel = lazyPanel(() => import('../views/delivery-reconciliation-panel.js').then(m => ({ default: m.DeliveryReconciliationPanel })), 'delivery-reconciliation');
 const FormsCompletionPanel = lazyPanel(() => import('../views/forms-panel.js').then(m => ({ default: m.FormsCompletionPanel })), 'forms-completion');
 const FormsReviewsPanel = lazyPanel(() => import('../views/forms-reviews-panel.js').then(m => ({ default: m.FormsReviewsPanel })), 'forms-reviews');
 const SquadleChecklistPanel = lazyPanel(() => import('../views/squadle-checklist-panel.js').then(m => ({ default: m.SquadleChecklistPanel })), 'squadle-checklist');
@@ -4972,6 +4973,7 @@ function App() {
         if(modal==='trends')         perm('analytics.store')&&goRoute('trends');
         if(modal==='trend-report')   perm('analytics.district')&&goRoute('trend-report');
         if(modal==='yoy-trends')     perm('analytics.district')&&goRoute('yoy-trends');
+        if(modal==='delivery-reconciliation') perm('analytics.store')&&goRoute('delivery-reconciliation');
         if(modal==='daily-review')   perm('analytics.store')&&goRoute('daily-review');
         if(modal==='security')       perm('security.view')&&goRoute('security');
         if(modal==='access-log')     perm('security.auditLog')&&goRoute('access-log');
@@ -5440,6 +5442,7 @@ function App() {
       routePanel==='trends'&&h(TrendExplorerPanel,{ds,onClose:()=>goRoute(null)}),
       routePanel==='trend-report'&&h(TrendReportPanel,{ds,onClose:()=>goRoute(null)}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,onClose:()=>goRoute(null)}),
+      routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goRoute(null)}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goRoute(null)}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goRoute(null)}),
       routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores,onClose:()=>goRoute(null)}),

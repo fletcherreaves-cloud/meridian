@@ -6154,6 +6154,77 @@ export async function saveUberEatsOrderDetail(rows) {
   return { saved, errors };
 }
 
+// Both loaders map snake_case DB columns back to the SAME camelCase shape
+// parseUberEatsPayoutSummary/parseUberEatsOrderDetail produce (the exact inverse of
+// saveUberEatsPayoutSummary/saveUberEatsOrderDetail's mapping above) -- so
+// src/engine/delivery-reconciliation.js's functions (payoutPeriodDateRange, checkOrderTax,
+// etc., which all read camelCase fields like r.payoutReferenceId/r.orderDate/r.taxOnSales) work
+// identically whether fed a freshly-parsed upload or a row loaded back from Supabase. Dates
+// come back as real Date objects (not the raw ISO strings Postgres returns) to match the
+// parser's own output exactly -- a date-shaped field used to differ in type depending on
+// whether it came from a parse or a reload, which is exactly the kind of silent mismatch
+// CLAUDE.md's "measure it, don't reason about it" rule warns against assuming away.
+const _fromSqlDate = s => (s ? new Date(s + 'T12:00:00') : null);
+const _fromSqlTimestamp = s => (s ? new Date(s) : null);
+
+// Pulled out as standalone, exported functions (rather than inlined in the loaders below) so
+// the mapping itself -- the actual fix, since the loaders previously returned raw snake_case
+// DB rows that didn't match what src/engine/delivery-reconciliation.js's functions read -- has
+// direct test coverage without needing to mock the Supabase query chain. See
+// src/__tests__/finding-delivery-reconciliation-panel-2026-12-03.test.js.
+export function uberEatsPayoutSummaryRowFromSql(r) {
+  return {
+    loc: r.loc, storeName: r.store_name, storeUuid: r.store_uuid,
+    orderCount: r.order_count, countMiscPayment: r.count_of_misc_payment, currencyCode: r.currency_code,
+    salesExclTax: r.sales_excl_tax, taxOnSales: r.tax_on_sales, salesInclTax: r.sales_incl_tax,
+    chargebackAmount: r.chargeback_amount, taxOnChargebackAmount: r.tax_on_chargeback_amount, chargebackAmountInclTax: r.chargeback_amount_incl_tax,
+    priceAdjustmentsExclTax: r.price_adjustments_excl_tax, taxOnPriceAdjustments: r.tax_on_price_adjustments, priceAdjustmentsInclTax: r.price_adjustments_incl_tax,
+    offersOnItemsInclTax: r.offers_on_items_incl_tax, taxOnOffersOnItems: r.tax_on_offers_on_items,
+    deliveryOfferRedemptionsInclTax: r.delivery_offer_redemptions_incl_tax, taxOnDeliveryOfferRedemptions: r.tax_on_delivery_offer_redemptions,
+    offerRedemptionFee: r.offer_redemption_fee, marketingAdjustment: r.marketing_adjustment, bagFee: r.bag_fee,
+    marketplaceFee: r.marketplace_fee, taxOnMarketplaceFee: r.tax_on_marketplace_fee,
+    deliveryNetworkFee: r.delivery_network_fee, taxOnDeliveryNetworkFee: r.tax_on_delivery_network_fee,
+    orderProcessingFee: r.order_processing_fee, totalSalesAfterAdjustmentsInclTax: r.total_sales_after_adjustments_incl_tax,
+    capitalPayments: r.capital_payments, containerDepositFee: r.container_deposit_fee, otherPayments: r.other_payments,
+    marketplaceFacilitatorTaxAdjustment: r.marketplace_facilitator_tax_adjustment, marketplaceFacilitatorTax: r.marketplace_facilitator_tax,
+    backupWithholdingTax: r.backup_withholding_tax, garnishment: r.garnishment,
+    totalPayout: r.total_payout, payoutDate: _fromSqlDate(r.payout_date), payoutReferenceId: r.payout_reference_id,
+    updatedAt: r.updated_at,
+  };
+}
+
+export function uberEatsOrderDetailRowFromSql(r) {
+  return {
+    loc: r.loc, storeName: r.store_name, storeUuid: r.store_uuid,
+    orderId: r.order_id, workflowId: r.workflow_id,
+    itemName: r.item_name, itemPricedBy: r.item_priced_by, unitSoldBy: r.unit_sold_by,
+    estimatedAverageWeight: r.estimated_average_weight, requestedWeight: r.requested_weight, finalWeight: r.final_weight,
+    requestedCount: r.requested_count, finalCount: r.final_count,
+    requestedQuantity: r.requested_quantity, finalQuantity: r.final_quantity,
+    unitPrice: r.unit_price, externalId: r.external_id,
+    diningMode: r.dining_mode, paymentMode: r.payment_mode, orderChannel: r.order_channel, orderStatus: r.order_status,
+    orderDate: _fromSqlDate(r.order_date), orderAcceptTime: r.order_accept_time, orderCompletionTime: _fromSqlTimestamp(r.order_completion_time),
+    customerUberMembershipStatus: r.customer_uber_membership_status, currencyCode: r.currency_code,
+    salesExclTax: r.sales_excl_tax, taxOnSales: r.tax_on_sales, salesInclTax: r.sales_incl_tax,
+    chargebackAmount: r.chargeback_amount, taxOnChargebackAmount: r.tax_on_chargeback_amount, chargebackAmountInclTax: r.chargeback_amount_incl_tax,
+    priceAdjustmentsExclTax: r.price_adjustments_excl_tax, taxOnPriceAdjustments: r.tax_on_price_adjustments,
+    offersOnItemsInclTax: r.offers_on_items_incl_tax, taxOnOffersOnItems: r.tax_on_offers_on_items,
+    deliveryOfferRedemptionsInclTax: r.delivery_offer_redemptions_incl_tax, taxOnDeliveryOfferRedemptions: r.tax_on_delivery_offer_redemptions,
+    offerRedemptionFee: r.offer_redemption_fee, bagFee: r.bag_fee, marketingAdjustment: r.marketing_adjustment,
+    totalSalesAfterAdjustmentsInclTax: r.total_sales_after_adjustments_incl_tax,
+    marketplaceFee: r.marketplace_fee, marketplaceFeePct: r.marketplace_fee_pct, taxOnMarketplaceFee: r.tax_on_marketplace_fee,
+    deliveryNetworkFee: r.delivery_network_fee, taxOnDeliveryNetworkFee: r.tax_on_delivery_network_fee,
+    orderProcessingFee: r.order_processing_fee, deliveryFee: r.delivery_fee, taxOnDeliveryFee: r.tax_on_delivery_fee,
+    tips: r.tips, capitalPayments: r.capital_payments, containerDepositFee: r.container_deposit_fee,
+    otherPaymentsDescription: r.other_payments_description, otherPayments: r.other_payments,
+    marketplaceFacilitatorTaxAdjustment: r.marketplace_facilitator_tax_adjustment, marketplaceFacilitatorTax: r.marketplace_facilitator_tax,
+    backupWithholdingTax: r.backup_withholding_tax, garnishment: r.garnishment,
+    totalPayout: r.total_payout, payoutDate: _fromSqlDate(r.payout_date), markupAmount: r.markup_amount, markupTax: r.markup_tax,
+    retailerLoyaltyId: r.retailer_loyalty_id, payoutReferenceId: r.payout_reference_id,
+    updatedAt: r.updated_at,
+  };
+}
+
 export async function loadUberEatsPayoutSummary({ daysBack = 180 } = {}) {
   if (!supabase) return [];
   const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
@@ -6161,7 +6232,7 @@ export async function loadUberEatsPayoutSummary({ daysBack = 180 } = {}) {
   const data = await fetchAll((from, to) =>
     supabase.from('uber_eats_payout_summary').select('*').gte('payout_date', cutoffStr).range(from, to),
     1000, 'uber_eats_payout_summary');
-  return data || [];
+  return (data || []).map(uberEatsPayoutSummaryRowFromSql);
 }
 
 export async function loadUberEatsOrderDetail({ daysBack = 180 } = {}) {
@@ -6171,7 +6242,7 @@ export async function loadUberEatsOrderDetail({ daysBack = 180 } = {}) {
   const data = await fetchAll((from, to) =>
     supabase.from('uber_eats_order_detail').select('*').gte('order_date', cutoffStr).range(from, to),
     1000, 'uber_eats_order_detail');
-  return data || [];
+  return (data || []).map(uberEatsOrderDetailRowFromSql);
 }
 
 export async function loadPmixManual(daysBack = 60) {
