@@ -81,17 +81,28 @@ function PeriodsTable({ rows }) {
   );
 }
 
-// Diagnosis pill -- decisive attribution where the real pattern holds (missing municipal/city
-// tax component, confirmed 2026-12-03 against the full November history: 44% of rate
+// Diagnosis pill -- decisive PATTERN attribution (effective rate lands exactly on this store's
+// own State+County rate, confirmed 2026-12-03 against the full November history: 44% of rate
 // mismatches), a plain unexplained flag otherwise. Never invents a cause an order doesn't fit --
 // see classifyRateMismatch's own header comment in delivery-reconciliation.js.
+//
+// ⚠️ CORRECTED 2026-12-03, same day this shipped: this pill used to read "Missing Municipal" and
+// implied the pattern IS an error. It isn't necessarily one. Oklahoma and Florida both use
+// destination-based sourcing for delivery orders -- the legally correct tax rate is the rate at
+// the CUSTOMER'S delivery address, not the store's. Every order in this dataset is a delivery
+// (confirmed: Dining Mode is 100% "Delivery - Partner Using Uber App", zero pickup, across all
+// three diagnosis buckets). A store near the edge of town plausibly delivers a real share of its
+// radius outside city limits, where no municipal tax is owed -- producing exactly this clean
+// State+County-only cluster as a matter of CORRECT tax law, not a calculation bug. Uber Eats'
+// order-detail export has no delivery-address field, so Meridian cannot tell the two apart from
+// data alone -- see memory/finding-november-tax-reconciliation-2026-12-03.md's "CORRECTED" section.
 function DiagnosisPill({ diagnosis }) {
   if (!diagnosis || diagnosis.type === 'correct') return null;
   if (diagnosis.type === 'missing_municipal') {
     return span({
       style: { fontSize: 10, fontWeight: 700, color: '#6d28d9', background: 'rgba(109,40,217,.1)', padding: '2px 7px', borderRadius: 'var(--r)', whiteSpace: 'nowrap' },
-      title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) matches this store's own State+County rate exactly -- the Municipal/city portion appears to be missing from this order.`,
-    }, `Missing Municipal (${fMoney(diagnosis.amount)})`);
+      title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) matches this store's own State+County rate exactly -- the Municipal/city portion is absent from this order. This may be a tax error, OR it may be correct destination-based sourcing for a delivery outside city limits (OK/FL both source delivery tax to the customer's address, not the store's) -- Meridian can't tell which from this data, and the delivery address isn't visible in Uber Eats Manager either. Unverifiable from any data on hand right now; Uber Eats merchant support is the only remaining avenue.`,
+    }, `State+County Only (${fMoney(diagnosis.amount)})`);
   }
   return span({
     style: { fontSize: 10, fontWeight: 700, color: '#ef4444', background: 'rgba(239,68,68,.1)', padding: '2px 7px', borderRadius: 'var(--r)', whiteSpace: 'nowrap' },
@@ -250,7 +261,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
           h(Tile, { label: 'Date Range Pending', value: pendingPeriods, tone: pendingPeriods ? 'warn' : 'good' }),
           h(Tile, { label: 'Orders Checked', value: taxSummary.checkedCount }),
           h(Tile, { label: 'Rate Mismatches', value: taxSummary.rateMismatchCount, tone: taxSummary.rateMismatchCount ? 'bad' : 'good' }),
-          h(Tile, { label: 'Missing Municipal', value: taxSummary.missingMunicipalCount, tone: taxSummary.missingMunicipalCount ? 'warn' : 'good' }),
+          h(Tile, { label: 'State+County Only', value: taxSummary.missingMunicipalCount, tone: taxSummary.missingMunicipalCount ? 'warn' : 'good' }),
           h(Tile, { label: 'Needs Investigation', value: taxSummary.unexplainedMismatchCount, tone: taxSummary.unexplainedMismatchCount ? 'bad' : 'good' }),
           h(Tile, { label: 'Split Tax To Review', value: taxSummary.splitTaxNonZeroCount, tone: taxSummary.splitTaxNonZeroCount ? 'warn' : 'good' }),
           h(Tile, { label: 'No Rate / Not Completed', value: taxSummary.noRateCount + taxSummary.notCompletedCount }),
@@ -277,13 +288,16 @@ export function DeliveryReconciliationPanel({ onClose }) {
           ),
           h(OrdersTable, { rows: shownOrders }),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
-            'Rate ✗ is a real finding — the wrong tax rate was applied. "Missing Municipal" means the effective rate matches ' +
-            'this store\'s own State+County rate exactly — the city/municipal portion appears to be missing — a decisive, ' +
-            'measured pattern (44% of November\'s mismatches). "⚠ Needs Investigation" means the mismatch doesn\'t fit that ' +
-            'pattern or any other checked here — it\'s real, but the cause isn\'t yet known. A "Self-remit" Split Tax is ' +
-            'expected in a non-facilitator jurisdiction per Uber\'s own FAQ, not an error on its own — review the amount, ' +
-            'don\'t treat it as a bug. Only "Completed" orders are checked (Canceled/Refund/Unfulfilled rolled into ' +
-            '"No Rate / Not Completed" above).'),
+            'Rate ✗ means the effective rate charged doesn\'t match this store\'s combined rate — that part is measured, ' +
+            'not assumed. "State+County Only" means the effective rate lands exactly on this store\'s own State+County ' +
+            'rate (the municipal/city portion absent) — a decisive, measured PATTERN, not a confirmed error: every order ' +
+            'here is a delivery, and Oklahoma/Florida both source delivery tax to the CUSTOMER\'S address, not the ' +
+            'store\'s, so this may be correct tax law for a delivery outside city limits. Neither Meridian\'s data nor ' +
+            'Uber Eats Manager shows the delivery address, so this currently can\'t be verified from anything on hand. ' +
+            '"⚠ Needs Investigation" means the mismatch doesn\'t fit that pattern or any other checked here — it\'s real, ' +
+            'but the cause isn\'t yet known. A "Self-remit" Split Tax is expected in a non-facilitator jurisdiction per ' +
+            'Uber\'s own FAQ, not an error on its own — review the amount, don\'t treat it as a bug. Only "Completed" ' +
+            'orders are checked (Canceled/Refund/Unfulfilled rolled into "No Rate / Not Completed" above).'),
         ),
         div(null,
           div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
