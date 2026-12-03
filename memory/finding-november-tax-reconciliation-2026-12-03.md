@@ -54,8 +54,7 @@ destinations) turned up a tight, multi-point match — real evidence, short of p
 meaningfully raises confidence this is destination-sourcing, not a defect. The remaining paths to
 close the gap further, neither cheap: (1) ask Uber Eats merchant support directly whether per-order
 tax is destination-sourced and, if so, whether they can supply the jurisdiction/address basis for
-specific flagged orders — the Kingston stale-rate finding below gives this a much more specific,
-answerable question to ask than "why is my tax sometimes wrong"; (2) a tax advisor familiar with
+specific flagged orders; (2) a tax advisor familiar with
 marketplace-facilitator mechanics may be able to get a more
 definitive answer on how Uber's engine actually sources delivery tax in OK/FL than either Gemini
 research pass did. Until one of those happens, treat the pattern below as a measured fact and its
@@ -207,12 +206,12 @@ sourcing question. **Finding 1 is now a strongly-corroborated-but-not-order-leve
 hypothesis**, not a closed one and not a dead end either: the per-order delivery address that
 would make it certain isn't in Meridian's data, and the owner confirmed 2026-12-03 it isn't in
 Uber Eats Manager either — but the statistical corroboration below (real rate clusters matching
-real nearby towns' real tax rates, including a specific stale-rate candidate at Kingston) moves
-this well past "unverified theory." The remaining paths to full certainty both go outside
-Meridian/Uber Eats Manager — asking Uber Eats merchant support the specific Kingston question
-below, or a tax advisor's read on how Uber's engine actually sources delivery tax in OK/FL.
-Re-run this same analysis once more months of real history accumulate, to see whether the pattern
-(and the same town-level clusters) persist or were November-specific.
+real nearby jurisdictions' real tax rates, in two different counties) moves this well past
+"unverified theory." The remaining paths to full certainty both go outside Meridian/Uber Eats
+Manager — asking Uber Eats merchant support directly whether delivery tax is destination-sourced,
+or a tax advisor's read on how Uber's engine actually sources delivery tax in OK/FL. Re-run this
+same analysis once more months of real history accumulate, to see whether the pattern (and the
+same town/county-level clusters) persist or were November-specific.
 
 ### Strong new corroborating evidence (2026-12-03): Durant's "unexplained" rate clusters match real neighboring-town tax rates
 
@@ -227,11 +226,11 @@ November mismatches and bucketing by effective rate turned up something not visi
 real combined tax rates of specific towns that are also real, measured delivery destinations for
 this exact store.**
 
-| Effective rate cluster | Count | Diagnosis | Candidate town (ZIP) | Town's real combined rate | That town's Durant customers (30-day / 12-week) |
+| Effective rate cluster | Count | Diagnosis | Candidate explanation | Rate | That ZIP's Durant customers (30-day / 12-week) |
 |---|---|---|---|---|---|
-| 4.95–5.05% | 43 | `missing_municipal` | — (any unincorporated address; not store-specific) | 5.000% (Durant's own State+County) | — |
-| 8.98–9.06% | 11 | `unexplained` | Calera (74730) and/or Colbert (74729/74733) | ~9.00% (both towns: 4.5% state + 0.5% Bryan Co. + 4.0% city, per SalesTaxHandbook/Avalara) | Calera 22/59, Colbert 4/16 |
-| 6.49–6.53% | 4 | `unexplained` | Kingston (73439) — but only its **outdated, pre-2022 rate** | 6.500% is STALE (pre-city-tax); the CURRENT real rate is **9.500%** (4.5% state + 2% Marshall Co. + 3% city), confirmed by SalesTaxHandbook, Avalara, and Taxwire | Kingston 2/12 |
+| 4.95–5.05% | 43 | `missing_municipal` | Unincorporated Bryan County address (no Durant city tax) | 5.000% = 4.5% state + 0.5% Bryan Co., no city | — |
+| 8.98–9.06% | 11 | `unexplained` | Calera (74730) and/or Colbert (74729/74733), full combined city rate | ~9.00% (4.5% state + 0.5% Bryan Co. + 4.0% city, per SalesTaxHandbook/Avalara) | Calera 22/59, Colbert 4/16 |
+| 6.49–6.53% | 4 | `unexplained` | Unincorporated Marshall County address (no city tax) — same mechanism as the 5.0% cluster, different county | 6.500% = 4.5% state + 2.0% Marshall Co., no city | Kingston (73439) 2/12 |
 | 8.06% | 1 | `unexplained` | Denison, TX (75020) — loose candidate, n=1 | 8.25% (6.25% state + 2% city, Grayson Co. 0%) — not a tight match | Denison 0/2 |
 
 (Cartwright 5.0% and Madill 9.5% were also looked up as candidates since they're real Durant
@@ -240,20 +239,45 @@ only one corroborating source and likewise doesn't match a cluster. Not every re
 to show up as its own cluster — Cartwright's 5.0% is indistinguishable from the State+County
 bucket, and the handful of Madill/Caney customers may simply not have ordered in November.)
 
-**This is real corroboration, not proof** — it's a statistical/pattern match (effective-rate
-clusters vs. town rates, both independently measured), not confirmation that any *specific*
-flagged order went to any specific address. But the convergence is hard to wave off: every
-distinct cluster in Durant's real November mismatch data lines up with a real town that is also a
-real, measured, recurring delivery destination for this exact store, pulled independently from
-Uber's own dashboard. That's much stronger support for destination-based sourcing being real and
-operative here than the original theoretical argument was.
+⚠️ **Self-correction, same conversation: the "Kingston stale-rate" theory below was checked
+against the real Oklahoma Tax Commission quarterly rate charts (`rate-charts-copos`,
+oklahoma.gov) and is WRONG — do not repeat it.** Fetched the OTC's own COPO PDFs for Q1 of 2014,
+2016, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025 (ten independent snapshots spanning 12
+years) and grepped each for Kingston's row: **its city rate has been a flat 3% (9.5% combined) in
+every single one — it has never changed.** The "6.5%, no city tax, as of a January 2022 snapshot"
+figure that two third-party aggregators (Sales-Taxes.com, SalesTaxHandbook's history table) had
+reported was simply wrong data on their part, not a real past Kingston rate — there was no rate
+change for any system, Uber's included, to be behind on. The 6.49–6.53% cluster is NOT a stale
+Kingston rate. It fits a cleaner, better explanation instead: **4.5% state + 2.0% Marshall County,
+no city, is the real rate for an unincorporated Marshall County address** — the same mechanism as
+the main 5.0% Bryan-County cluster above, just a different county with a different county rate.
+Kingston's own 73439 ZIP almost certainly covers rural county land outside the town's actual
+limits, same as Durant's 74701 does for Bryan County. This is a *stronger* fit for the
+destination-sourcing theory overall, not a weaker one — two independent clusters, two different
+counties, both landing exactly on "state + that county's rate, zero city," is a tighter pattern
+than "one real cluster plus one vendor bug" would have been. It just isn't the specific,
+Uber-side-bug story the paragraph below originally proposed.
 
-**It also sharpens the ask, if the owner raises this with Uber Eats merchant support** — not a
-vague "my tax looks wrong," but something concrete and checkable on Uber's side: *"Durant store
-5985's delivery orders to Kingston, OK (73439) appear to be taxed at 6.5%, which was Kingston's
-rate before its city sales tax took effect — the current rate is 9.5%. Please confirm whether your
-tax engine's jurisdiction rate table for Kingston is current."* That is a fundamentally different,
-and far more answerable, question than "why is my combined rate sometimes wrong" — and if true, it
+**This is real corroboration, not proof** — it's a statistical/pattern match (effective-rate
+clusters vs. town/county rates, both independently measured), not confirmation that any *specific*
+flagged order went to any specific address. But the convergence is hard to wave off: every
+distinct cluster in Durant's real November mismatch data lines up with a real, nameable
+jurisdiction basis that is also a real, measured, recurring delivery destination for this exact
+store, pulled independently from Uber's own dashboard. That's much stronger support for
+destination-based sourcing being real and operative here than the original theoretical argument
+was — and, per the correction just above, it is *consistently* destination-sourcing (same
+state+county-only mechanism in two counties), not destination-sourcing-plus-a-separate-vendor-bug.
+
+~~It also sharpens the ask, if the owner raises this with Uber Eats merchant support — not a vague
+"my tax looks wrong," but something concrete and checkable on Uber's side: "Durant store 5985's
+delivery orders to Kingston, OK (73439) appear to be taxed at 6.5%, which was Kingston's rate
+before its city sales tax took effect — the current rate is 9.5%. Please confirm whether your tax
+engine's jurisdiction rate table for Kingston is current." That is a fundamentally different, and
+far more answerable, question than "why is my combined rate sometimes wrong" — and if true, it
 would mean destination-based sourcing is conceptually correct here but running off at least one
 stale rate table, a genuine (if narrower and more specific) bug, distinct from the original
-"missing municipal" framing this file corrected away from above.
+"missing municipal" framing this file corrected away from above.~~ **Struck through, not deleted,
+per this file's correction above — Kingston's rate was never stale, so there is no specific
+Uber-side bug to raise here. If the owner wants to raise anything with Uber Eats merchant support,
+it's the general "please confirm you destination-source delivery tax to the customer's address"
+question from earlier in this file, not a Kingston-specific claim.**
