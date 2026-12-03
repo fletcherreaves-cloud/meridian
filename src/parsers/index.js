@@ -314,6 +314,8 @@ function detectType(filename, wb){
   // same as the On-Hand/Variance sheet-fallback checks just above.
   if(wb&&detectUberEatsOrderDetailWorkbook(wb))return{type:'uber-eats-orders',label:'Uber Eats Order Detail',dr,confidence:'high'};
   if(wb&&detectUberEatsPayoutSummaryWorkbook(wb))return{type:'uber-eats-payout',label:'Uber Eats Payout Summary',dr,confidence:'high'};
+  if(wb&&detectDeliveryTransactionsWorkbook(wb))return{type:'qsr-delivery-transactions',label:'QSRSoft Delivery Transactions',dr,confidence:'high'};
+  if(wb&&detectTaxDetailsWorkbook(wb))return{type:'qsr-tax-details',label:'QSRSoft Tax Details',dr,confidence:'high'};
   // Projections file: detected by filename before sniff
   if(fn.includes('projection')&&(filename.endsWith('.xlsm')||filename.endsWith('.xlsx')))
     return{type:'projections',label:'Restaurant Projections',dr,confidence:'high'};
@@ -2266,6 +2268,89 @@ function parseOrgStructureTaxRates(wb) {
   return out;
 }
 
+// ── QSRSoft delivery reconciliation sources (owner request, 2026-12-03) ──────────────────────
+// Two real QSRSoft exports, both one sheet, one header row (unlike the Organization Structure
+// workbook above -- these are standalone downloads, not a sheet within that workbook).
+// See supabase/schema-qsr-delivery-reconciliation.sql and memory/plan-delivery-platform-
+// reconciliation-2026-12-03.md (Phase 6): Tax Details' plain delivery-tax-by-platform columns
+// measured out fine (closely matching both Uber's own order-level tax and the Transactions
+// export below), but it's monthly grain only, so the engine's day-level check
+// (src/engine/delivery-reconciliation.js) reads Transactions -- raw per-transaction,
+// Vendor-tagged -- instead, since it gives the same real number at finer grain.
+function detectTaxDetailsWorkbook(wb) {
+  const h = parseRaw(wb, wb.SheetNames[0])[0] || [];
+  return fc(h, 'Delivery UberEats Tax') >= 0 && fc(h, 'Delivery DoorDash Tax') >= 0 && fc(h, 'Month') >= 0;
+}
+function parseTaxDetails(wb) {
+  const raw = parseRaw(wb, wb.SheetNames[0]), h = raw[0] || [];
+  const C = {
+    loc: fc(h, 'Loc'), month: fc(h, 'Month'),
+    eatIn: fc(h, 'Eat In Tax Amt'), takeout: fc(h, 'TakeOut Tax Amt'), fee1: fc(h, 'Fee 1 Amount'), fee2: fc(h, 'Fee 2 Amount'),
+    deposit: fc(h, 'Deposit Amt'), mobileEatIn: fc(h, 'Mobile Eat In Tax Total'), mobileTakeout: fc(h, 'Mobile Takeout Tax Total'),
+    deliveryTotal: fc(h, 'Delivery Tax Total'),
+    ddTax: fc(h, 'Delivery DoorDash Tax'), dd1ad: fc(h, 'Delivery DoorDash 1-AD Tax'),
+    ueTax: fc(h, 'Delivery UberEats Tax'), ue1ad: fc(h, 'Delivery UberEats 1-AD Tax'),
+    ghTax: fc(h, 'Delivery GrubHub Tax'), gh1ad: fc(h, 'Delivery GrubHub 1-AD Tax'),
+  };
+  const rows = [];
+  for (let i = 1; i < raw.length; i++) {
+    const r = raw[i]; if (!r || r[C.loc] == null) continue;
+    const locRaw = String(r[C.loc]).trim();
+    if (!locRaw || locRaw.toLowerCase() === 'total') continue; // grand-total row, not a store
+    const loc = String(parseInt(locRaw, 10) || '');
+    if (!loc || !STORE_NAMES[loc]) continue;
+    rows.push({
+      loc, month: parseXLDate(r[C.month]),
+      eatInTaxAmt: parseNum(r[C.eatIn]), takeoutTaxAmt: parseNum(r[C.takeout]),
+      fee1Amount: parseNum(r[C.fee1]), fee2Amount: parseNum(r[C.fee2]), depositAmt: parseNum(r[C.deposit]),
+      mobileEatInTaxTotal: parseNum(r[C.mobileEatIn]), mobileTakeoutTaxTotal: parseNum(r[C.mobileTakeout]),
+      deliveryTaxTotal: parseNum(r[C.deliveryTotal]),
+      deliveryDoorDashTax: parseNum(r[C.ddTax]), deliveryDoorDash1adTax: parseNum(r[C.dd1ad]),
+      deliveryUberEatsTax: parseNum(r[C.ueTax]), deliveryUberEats1adTax: parseNum(r[C.ue1ad]),
+      deliveryGrubHubTax: parseNum(r[C.ghTax]), deliveryGrubHub1adTax: parseNum(r[C.gh1ad]),
+    });
+  }
+  return rows;
+}
+
+function detectDeliveryTransactionsWorkbook(wb) {
+  const h = parseRaw(wb, wb.SheetNames[0])[0] || [];
+  return fc(h, 'Vendor') >= 0 && fc(h, 'Net Delivery Sales') >= 0 && fc(h, 'Channel') >= 0;
+}
+// Aggregated to (loc, date, vendor, channel) daily sums AT PARSE TIME -- a real monthly export
+// runs 30-40k raw transaction rows across 27 stores; nothing in this app needs register- or
+// manager-level granularity, and the daily aggregate is exactly the grain
+// src/engine/delivery-reconciliation.js's QSRSoft-vs-platform check matches against
+// uber_eats_order_detail's own per-day totals.
+function parseDeliveryTransactions(wb) {
+  const raw = parseRaw(wb, wb.SheetNames[0]), h = raw[0] || [];
+  const C = {
+    loc: fc(h, 'Loc'), date: fc(h, 'Date'), net: fc(h, 'Net Delivery Sales'), amount: fc(h, 'Amount'),
+    tax: fc(h, 'Tax'), channel: fc(h, 'Channel'), fee: fc(h, 'Delivery Fee'), vendor: fc(h, 'Vendor'),
+  };
+  const agg = new Map(); // `${loc}|${dateStr}|${vendor}|${channel}` -> accumulator
+  for (let i = 1; i < raw.length; i++) {
+    const r = raw[i]; if (!r || r[C.loc] == null) continue;
+    const locRaw = String(r[C.loc]).trim();
+    if (!locRaw || locRaw.toLowerCase() === 'total') continue; // grand-total row, not a store
+    const loc = String(parseInt(locRaw, 10) || '');
+    if (!loc || !STORE_NAMES[loc]) continue;
+    const vendor = r[C.vendor], channel = r[C.channel];
+    if (!vendor || !channel) continue; // a handful of non-delivery/blank rows in every real export
+    const d = parseXLDate(r[C.date]); if (!d) continue;
+    const dateStr = d.toISOString().slice(0, 10); // safe: parseXLDate always lands on noon UTC for the intended calendar day
+    const key = `${loc}|${dateStr}|${vendor}|${channel}`;
+    let acc = agg.get(key);
+    if (!acc) { acc = { loc, date: dateStr, vendor, channel, netDeliverySales: 0, amount: 0, tax: 0, deliveryFee: 0, txnCount: 0 }; agg.set(key, acc); }
+    acc.netDeliverySales += parseNum(r[C.net]) || 0;
+    acc.amount += parseNum(r[C.amount]) || 0;
+    acc.tax += parseNum(r[C.tax]) || 0;
+    acc.deliveryFee += parseNum(r[C.fee]) || 0;
+    acc.txnCount += 1;
+  }
+  return [...agg.values()];
+}
+
 // ── classifyOrgStructureImport — pure, testable classification for the Retention Rollup
 // pre-populate import (dispatch #146). Kept separate from the actual Supabase writes (App.js's
 // handleFiles) so the date gate and the skip-if-already-marked default can be unit-tested
@@ -2851,6 +2936,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail };
+export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';
