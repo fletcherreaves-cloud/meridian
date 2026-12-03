@@ -2199,6 +2199,73 @@ function parseOrgStructureCountDays(wb) {
   return out;
 }
 
+// A tax-rate cell on this sheet is either already a plain fraction (0.09125) or a percentage
+// STRING with a leading non-breaking space and a trailing '%' ('\xa09.125%') -- both forms
+// measured directly in the owner's real file, side by side in the SAME column for different
+// stores (10422/11657/33109/35064 are plain fractions; every other store is the '%' string
+// form) -- not a guess, a real mixed-format column. Normalizes either to a plain fraction.
+function _pctRate(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return v;
+  const s = String(v).replace(/[ \s]/g, '').replace('%', '');
+  const n = parseFloat(s);
+  if (isNaN(n)) return null;
+  return n > 1 ? n / 100 : n; // the '%' string form needs /100; a bare fraction does not
+}
+
+// ── Organization Structure — per-store sales-tax reference block (owner-added columns,
+// 2026-12-03) ────────────────────────────────────────────────────────────────────────────────
+// Owner's own tax-rate research, added directly to the Locations sheet: State_Tax_Rate +
+// County_Local_Rate + Municipal_Rate sum to Combined_Sales_Tax_Rate; RFM Tax Rate is a second,
+// independently-sourced rate the owner cross-checks it against; Tax Match? flags whether the
+// two agree (measured: 'Yes' for all 27 real stores in the owner's current file -- the two
+// numbers already agree everywhere, so Combined_Sales_Tax_Rate is a reliable single expected
+// rate for now). Feeds the DoorDash/Uber Eats tax-reconciliation work (memory/plan-delivery-
+// platform-reconciliation-2026-12-03.md, Phase 3): the expected per-store sales tax rate to
+// compare against a real marketplace order's own (tax_on_sales / sales_excl_tax). Has
+// DoorDash/Has Uber Eats/Has Grub Hub are the owner's own per-store flags for which delivery
+// platforms that store is actually live on -- lets reconciliation skip a store/platform pair
+// that was never active, rather than reporting a false "missing data" gap.
+// Same "Locations" sheet, header row 2 (index 1), loc at col 0, same STORE_NAMES gate as
+// parseOrgStructureCountDays() just above -- this is the SAME established convention, not a
+// new one.
+function parseOrgStructureTaxRates(wb) {
+  const ws = wb.Sheets['Locations'];
+  if (!ws) { console.warn('[parseOrgStructureTaxRates] No "Locations" sheet found. SheetNames:', wb.SheetNames); return []; }
+  const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
+  const h = raw[1] || [];
+  const C = {
+    state: fc(h, 'State_Tax_Rate'), county: fc(h, 'County_Local_Rate'), municipal: fc(h, 'Municipal_Rate'),
+    breakdown: fc(h, 'State_Local_Breakdown'), combined: fc(h, 'Combined_Sales_Tax_Rate'),
+    rfm: fc(h, 'RFM Tax Rate'), match: fc(h, 'Tax Match?'),
+    doorDash: fc(h, 'Has DoorDash'), uberEats: fc(h, 'Has Uber Eats'), grubHub: fc(h, 'Has Grub Hub'),
+  };
+  if (C.combined < 0) { console.warn('[parseOrgStructureTaxRates] "Combined_Sales_Tax_Rate" column not found on Locations.'); return []; }
+  const yn = v => v == null ? null : String(v).trim().toLowerCase() === 'yes';
+  const out = [];
+  for (let i = 2; i < raw.length; i++) {
+    const row = raw[i];
+    if (!row) continue;
+    const locRaw = row[0];
+    if (locRaw == null || locRaw === '') continue;
+    const loc = String(parseInt(locRaw, 10) || '');
+    if (!loc || !STORE_NAMES[loc]) continue; // skip "Above Store"/"All Locations"/legend rows
+    const combined = _pctRate(row[C.combined]);
+    if (combined == null) continue; // no tax-rate data entered for this store yet
+    out.push({
+      loc,
+      stateTaxRate: _pctRate(row[C.state]), countyLocalRate: _pctRate(row[C.county]), municipalRate: _pctRate(row[C.municipal]),
+      stateLocalBreakdown: row[C.breakdown] || null,
+      combinedSalesTaxRate: combined, rfmTaxRate: _pctRate(row[C.rfm]),
+      taxMatch: C.match >= 0 ? yn(row[C.match]) : null,
+      hasDoorDash: C.doorDash >= 0 ? yn(row[C.doorDash]) : null,
+      hasUberEats: C.uberEats >= 0 ? yn(row[C.uberEats]) : null,
+      hasGrubHub: C.grubHub >= 0 ? yn(row[C.grubHub]) : null,
+    });
+  }
+  return out;
+}
+
 // ── classifyOrgStructureImport — pure, testable classification for the Retention Rollup
 // pre-populate import (dispatch #146). Kept separate from the actual Supabase writes (App.js's
 // handleFiles) so the date gate and the skip-if-already-marked default can be unit-tested
@@ -2784,6 +2851,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail };
+export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';

@@ -1,0 +1,149 @@
+// @ts-nocheck
+// Uber Eats marketplace reconciliation engine (task spawned 2026-12-03, Phase 2 of
+// memory/plan-delivery-platform-reconciliation-2026-12-03.md).
+//
+// The real blocker Phase 1 left open: uber_eats_payout_summary.payout_date marks the END of a
+// payout cycle, but the exact day-range a given payout covers was not documented or measured
+// anywhere -- guessing it (e.g. "payout_date minus 7 days") risks silently matching dollars to
+// the wrong days. Uber's own merchant-help FAQ (owner-supplied, 2026-12-03) settles the real
+// mechanism: the Payment Summary report and the Payment Details (order-level) report share a
+// `Payout reference ID` -- "To reconcile payouts, use the Payout Reference ID in the 2
+// reports." So the period's real date range is DERIVED, not guessed: group the order-level
+// rows (uber_eats_order_detail) by payout_reference_id, and the min/max order_date in that
+// group IS the period's real covered range.
+//
+// Still open (deliberately NOT assumed here, see that memory file's own list): whether
+// cash_sheet_daily's ubereats_sales (measured to come from the 3PO-only 'UberEats Delivery
+// Amt' column, not the combined 'UberEats Delivery Amt Total') is even the same SCOPE of
+// revenue as this payout -- McDelivery's own report breaks UberEats into 3PO vs "1AD"/GMA Del
+// sub-components, and whether 1AD revenue settles through Uber's OWN merchant payout system at
+// all (vs. some other channel, since the order itself isn't placed through the Uber Eats app)
+// is unverified. So this file derives the real date RANGE a payout covers -- useful and
+// measured regardless of that open question -- but does not yet compare dollar totals against
+// cash_sheet_daily, which would require that scope question answered first.
+
+// Pure function: given this store's order-detail rows (any shape with loc/payoutReferenceId/
+// orderDate) and one payout_reference_id, returns the real {start,end,orderCount} the payout
+// covers, or null if no matching order-detail rows exist yet (e.g. only the payout summary has
+// been uploaded so far, not the matching order-detail export).
+export function payoutPeriodDateRange(orderDetailRows, loc, payoutReferenceId) {
+  if (!orderDetailRows?.length || !loc || !payoutReferenceId) return null;
+  const matches = orderDetailRows.filter(r =>
+    String(r.loc) === String(loc) && r.payoutReferenceId === payoutReferenceId && r.orderDate);
+  if (!matches.length) return null;
+  const dates = matches.map(r => r.orderDate instanceof Date ? r.orderDate : new Date(r.orderDate));
+  const start = new Date(Math.min(...dates));
+  const end = new Date(Math.max(...dates));
+  return { start, end, orderCount: matches.length };
+}
+
+// Derives every known payout period's real date range for one store, from whatever
+// order-detail rows have been uploaded so far. Periods with no matching order-detail rows are
+// simply absent from the result (same "if a day has no payouts, it isn't shown" sparsity
+// Uber's own FAQ describes for the payout summary report itself) -- not an error, just a gap
+// to fill once that payout's order-detail export is uploaded too.
+export function payoutPeriodDateRangesForStore(payoutSummaryRows, orderDetailRows, loc) {
+  const periods = (payoutSummaryRows || []).filter(r => String(r.loc) === String(loc));
+  const out = [];
+  for (const period of periods) {
+    const range = payoutPeriodDateRange(orderDetailRows, loc, period.payoutReferenceId);
+    if (range) out.push({ payoutReferenceId: period.payoutReferenceId, payoutDate: period.payoutDate, salesExclTax: period.salesExclTax, totalPayout: period.totalPayout, ...range });
+  }
+  return out;
+}
+
+// ── Per-order tax check (owner request, 2026-12-03) ──────────────────────────────────────────
+// "I want to... ensure correct taxes are applied and paid on our behalf... on a per order
+// basis." Checks ONE real order (uber_eats_order_detail row) against that store's expected
+// combined sales tax rate (store_tax_rates.combined_sales_tax_rate, src/parsers/index.js's
+// parseOrgStructureTaxRates) two separate ways:
+//   1. rateMatches -- does the order's own effective rate (tax_on_sales / sales_excl_tax)
+//      land within `rateTolerance` of the store's expected combined rate? Catches the wrong-
+//      rate-applied case the owner's own research flagged ("not all orders are taxed
+//      consistently... discounts and so on").
+//   2. splitTax / fullyRemittedByFacilitator -- Uber's own merchant-help FAQ (owner-supplied,
+//      2026-12-03) gives the REAL formula: "Split Tax" = Tax on Food Sales + Tax on
+//      Adjustments + Tax on Promotion on Food + Marketplace Facilitator Tax (confirmed field
+//      mapping, same FAQ's own glossary: "Tax on Offers on items: Tax on promotions you've
+//      applied to orders" IS "Tax on Promotion on Food" -- not a guess). A splitTax of ~0
+//      means Marketplace Facilitator Tax fully covered everything collected; a nonzero
+//      splitTax is the amount Uber passed back to the merchant to remit themselves ("Split
+//      Tax", their own term) -- this happens in NON-facilitator jurisdictions for that
+//      specific tax and is NOT by itself evidence of an error. The same FAQ: "If no
+//      Marketplace Facilitator Tax is being kept from your payout, this means all tax
+//      collected is being passed back from Uber to you to be remitted" -- a flat $0
+//      marketplace_facilitator_tax is a legitimate state, not a red flag on its own.
+//      An EARLIER version of this function only summed tax_on_sales + marketplace_facilitator_
+//      tax (missing the adjustments/promotion legs) -- happened to match Uber's real formula
+//      for the one sample order available (which had zero adjustment/promotion tax), but was
+//      wrong in general. Fixed before this ever shipped.
+// Verified against the one real order sample this session has (store 5985, order #F402F):
+// sales_excl_tax 7.34, tax_on_sales 0.69, store 5985's real combined rate 0.09375 ->
+// effective rate 0.69/7.34 = 0.09400..., delta from 0.09375 is 0.00025 (within a 0.002
+// default tolerance) -- and splitTax = 0.69 + 0 + 0 + (-0.69) = 0, so this one real order
+// checks out clean on both axes. That is NOT evidence every order will -- it's the one data
+// point available; the point of this function is to run that same check at scale once more
+// order-detail history exists.
+// A discount/adjustment can legitimately change the sales base tax is computed on (the
+// owner's own caveat) -- this function does NOT attempt to model that; it flags a mismatch
+// for a human to investigate the real cause of, never asserts what that cause is.
+export function checkOrderTax(order, combinedSalesTaxRate, { rateTolerance = 0.002, amountTolerance = 0.02 } = {}) {
+  if (!order || combinedSalesTaxRate == null) return null;
+  const sales = order.salesExclTax;
+  const taxOnSales = order.taxOnSales;
+  const hasSales = sales != null && sales > 0;
+  const effectiveRate = hasSales && taxOnSales != null ? taxOnSales / sales : null;
+  const expectedTax = hasSales ? sales * combinedSalesTaxRate : null;
+  const taxDelta = (taxOnSales != null && expectedTax != null) ? taxOnSales - expectedTax : null;
+  const rateMatches = effectiveRate != null ? Math.abs(effectiveRate - combinedSalesTaxRate) <= rateTolerance : null;
+  const haveSplitTaxInputs = [taxOnSales, order.taxOnPriceAdjustments, order.taxOnOffersOnItems, order.marketplaceFacilitatorTax]
+    .some(v => v != null);
+  const splitTax = haveSplitTaxInputs
+    ? (taxOnSales || 0) + (order.taxOnPriceAdjustments || 0) + (order.taxOnOffersOnItems || 0) + (order.marketplaceFacilitatorTax || 0)
+    : null;
+  const fullyRemittedByFacilitator = splitTax != null ? Math.abs(splitTax) <= amountTolerance : null;
+  return {
+    orderId: order.orderId, loc: order.loc,
+    salesExclTax: sales, taxOnSales, marketplaceFacilitatorTax: order.marketplaceFacilitatorTax,
+    expectedRate: combinedSalesTaxRate, effectiveRate, taxDelta, rateMatches,
+    splitTax, fullyRemittedByFacilitator,
+  };
+}
+
+// Batch version -- checks every order for one store against that store's known rate, and
+// summarizes the two axes separately. taxRatesByLoc: {[loc]: combinedSalesTaxRate} (e.g. built
+// from loadStoreTaxRates()'s rows, keyed by loc). Orders for a store with no known rate yet are
+// skipped (reported in `noRateCount`), not defaulted to some guessed rate.
+//
+// `rateMismatchCount` IS a real finding -- the wrong rate was applied, full stop.
+// `splitTaxNonZeroCount` is deliberately NOT named "...MismatchCount": per Uber's own FAQ, a
+// nonzero split tax is the expected, correct outcome in a non-facilitator jurisdiction for
+// that tax ("all tax collected is being passed back from Uber to you to be remitted") -- it
+// means the owner needs to remit that amount themselves, not that anything is wrong. Surfaced
+// as a count to review, not a count of errors.
+//
+// Only `order_status === 'Completed'` orders are checked (Uber's own enum, confirmed by their
+// merchant-help glossary: Completed/Canceled/Refund/Unfulfilled) -- a Canceled/Unfulfilled
+// order's sales/tax figures don't represent a real completed sale, and a Refund's sales_excl_tax
+// is typically negative (a credit), neither of which this check's rate math is meaningful
+// against. Skipped orders are counted in `notCompletedCount`, not silently dropped from the
+// totals. An order with no order_status field at all (e.g. an older/synthetic row) is treated
+// as checkable, not skipped -- the field didn't exist before this real data arrived.
+export function checkOrdersTax(orderDetailRows, taxRatesByLoc, opts) {
+  const results = [];
+  let noRateCount = 0, notCompletedCount = 0;
+  for (const order of (orderDetailRows || [])) {
+    if (order.orderStatus != null && order.orderStatus !== 'Completed') { notCompletedCount++; continue; }
+    const rate = taxRatesByLoc?.[String(order.loc)];
+    if (rate == null) { noRateCount++; continue; }
+    const r = checkOrderTax(order, rate, opts);
+    if (r) results.push(r);
+  }
+  return {
+    results,
+    checkedCount: results.length,
+    noRateCount, notCompletedCount,
+    rateMismatchCount: results.filter(r => r.rateMatches === false).length,
+    splitTaxNonZeroCount: results.filter(r => r.fullyRemittedByFacilitator === false).length,
+  };
+}
