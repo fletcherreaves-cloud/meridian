@@ -1,18 +1,19 @@
 // @ts-nocheck
 // Delivery Reconciliation (Uber Eats) -- owner request 2026-12-03, UI for the Phase 2-3 engine
-// shipped in PR #2129 (src/engine/delivery-reconciliation.js). No automated pull exists for
-// either Uber Eats report -- this panel reads back whatever the owner has manually uploaded
-// through the normal Data Manager upload flow (src/parsers/index.js's
-// parseUberEatsPayoutSummary/parseUberEatsOrderDetail, content-sniffed, not filename-matched --
-// see PR #2127). DoorDash is not built yet (no real sample exists as of this panel's build) --
-// this is Uber Eats only until that sibling ships; see
+// shipped in PR #2129 and the Phase 6 QSRSoft cross-check (src/engine/delivery-
+// reconciliation.js). No automated pull exists for any of these sources -- this panel reads
+// back whatever the owner has manually uploaded through the normal Data Manager upload flow
+// (src/parsers/index.js's parseUberEatsPayoutSummary/parseUberEatsOrderDetail/
+// parseDeliveryTransactions, content-sniffed, not filename-matched -- see PRs #2127/#2129).
+// DoorDash is not built yet (no real sample exists as of this panel's build) -- this is Uber
+// Eats only until that sibling ships; see
 // memory/plan-delivery-platform-reconciliation-2026-12-03.md for the full design history.
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates } from '../lib/supabase.js';
-import { buildPeriodRows, locsMissingTaxRate, checkOrdersTax } from '../engine/delivery-reconciliation.js';
+import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily } from '../lib/supabase.js';
+import { buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily } from '../engine/delivery-reconciliation.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -110,11 +111,40 @@ function OrdersTable({ rows }) {
   );
 }
 
+// QSRSoft (Transactions export) vs. Uber Eats' own order-level data, day by day. A day present
+// on only one side shows '—' on the other, never dropped -- a gap (e.g. this date's Order
+// Detail export not uploaded yet) is a visible status, same convention as PeriodsTable above.
+function DailyCompareTable({ rows }) {
+  if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No overlapping days for this filter.');
+  const cols = ['Store', 'Date', 'QSRSoft Tax', 'Uber Tax', 'Tax Δ', 'QSRSoft Sales', 'Uber Sales', 'Sales Δ'];
+  return div({ style: { overflowX: 'auto' } },
+    h('table', { style: { width: '100%', minWidth: 720, borderCollapse: 'collapse', fontSize: 11.5 } },
+      h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
+        ...cols.map((lbl, i) => h('th', { key: lbl, style: { textAlign: i >= 2 ? 'right' : 'left', padding: '6px 10px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, lbl)),
+      )),
+      h('tbody', null, ...rows.map((r, i) => {
+        const flagged = r.taxDelta == null || Math.abs(r.taxDelta) > 1;
+        return h('tr', { key: r.loc + '-' + r.date + '-' + i, style: { borderTop: '.5px solid var(--bdr)' } },
+          h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sNameC(r.loc)),
+          h('td', { style: { padding: '5px 10px', color: 'var(--text3)', whiteSpace: 'nowrap' } }, r.date),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.qsrTax)),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.uberTax)),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: flagged ? 700 : 400, color: flagged ? '#f59e0b' : 'var(--text)' } }, r.taxDelta == null ? '—' : fMoney(r.taxDelta)),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.qsrSales)),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.uberSales)),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, r.salesDelta == null ? '—' : fMoney(r.salesDelta)),
+        );
+      })),
+    ),
+  );
+}
+
 export function DeliveryReconciliationPanel({ onClose }) {
   const { useState, useMemo, useEffect } = React;
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
   const [orderFilter, setOrderFilter] = useState('flagged'); // 'flagged' | 'all'
-  const [data, setData] = useState(null); // { payoutRows, orderRows, taxRates }
+  const [dailyFilter, setDailyFilter] = useState('flagged'); // 'flagged' | 'all'
+  const [data, setData] = useState(null); // { payoutRows, orderRows, taxRates, transactionsDailyRows }
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -124,15 +154,17 @@ export function DeliveryReconciliationPanel({ onClose }) {
       loadUberEatsPayoutSummary({ daysBack: DAYS_BACK }),
       loadUberEatsOrderDetail({ daysBack: DAYS_BACK }),
       loadStoreTaxRates(),
-    ]).then(([payoutRows, orderRows, taxRates]) => setData({ payoutRows: payoutRows || [], orderRows: orderRows || [], taxRates: taxRates || [] }))
-      .catch(() => setData({ payoutRows: [], orderRows: [], taxRates: [] }))
+      loadDeliveryTransactionsDaily({ daysBack: DAYS_BACK }),
+    ]).then(([payoutRows, orderRows, taxRates, transactionsDailyRows]) =>
+      setData({ payoutRows: payoutRows || [], orderRows: orderRows || [], taxRates: taxRates || [], transactionsDailyRows: transactionsDailyRows || [] }))
+      .catch(() => setData({ payoutRows: [], orderRows: [], taxRates: [], transactionsDailyRows: [] }))
       .finally(() => setLoading(false));
   }, [data, loading]);
 
   const tree = useMemo(() => buildLocationHierarchy(ALL_STORES, INV_ORG_COORDS, STORE_NAMES), []);
   const scopedLocs = useMemo(() => locationSelectorLocs(scopeValue, tree), [scopeValue, tree]);
 
-  const { payoutRows, orderRows, taxRates } = data || { payoutRows: [], orderRows: [], taxRates: [] };
+  const { payoutRows, orderRows, taxRates, transactionsDailyRows } = data || { payoutRows: [], orderRows: [], taxRates: [], transactionsDailyRows: [] };
 
   const taxRatesByLoc = useMemo(() =>
     Object.fromEntries(taxRates.filter(r => r.combinedSalesTaxRate != null).map(r => [String(r.loc), r.combinedSalesTaxRate])),
@@ -152,6 +184,25 @@ export function DeliveryReconciliationPanel({ onClose }) {
 
   const pendingPeriods = periodRows.filter(r => !r.matched).length;
 
+  // QSRSoft (actual POS, via its Transactions export) vs. Uber's own order-level data, matched
+  // day-by-day -- the real second-source check, separate from the per-order rate/split-tax
+  // checks above (which only verify Uber's OWN numbers are internally consistent). See
+  // delivery-reconciliation.js's own header comment for why Transactions (not Tax Details) is
+  // the source used here, and why the 'UberEats' vendor match is exact (never the '-1AD' variant).
+  const DAILY_FLAG_THRESHOLD = 1; // $1 -- rounding/timing noise between two independent systems is expected; bigger than this is worth a look
+  const dailyCompareRows = useMemo(() => {
+    const out = [];
+    for (const loc of scopedLocs) out.push(...compareQsrTransactionsVsUberEatsDaily(transactionsDailyRows, orderRows, loc));
+    return out.sort((a, b) => (b.date > a.date ? 1 : -1));
+  }, [transactionsDailyRows, orderRows, scopedLocs]);
+  const shownDaily = useMemo(() => {
+    if (dailyFilter === 'all') return dailyCompareRows;
+    return dailyCompareRows.filter(r => r.taxDelta == null || Math.abs(r.taxDelta) > DAILY_FLAG_THRESHOLD);
+  }, [dailyCompareRows, dailyFilter]);
+  const dailyFlaggedCount = useMemo(() =>
+    dailyCompareRows.filter(r => r.taxDelta == null || Math.abs(r.taxDelta) > DAILY_FLAG_THRESHOLD).length,
+  [dailyCompareRows]);
+
   return h(RoutePanelShell, {
     icon: '🧾',
     title: 'Delivery Reconciliation',
@@ -169,6 +220,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
           h(Tile, { label: 'Rate Mismatches', value: taxSummary.rateMismatchCount, tone: taxSummary.rateMismatchCount ? 'bad' : 'good' }),
           h(Tile, { label: 'Split Tax To Review', value: taxSummary.splitTaxNonZeroCount, tone: taxSummary.splitTaxNonZeroCount ? 'warn' : 'good' }),
           h(Tile, { label: 'No Rate / Not Completed', value: taxSummary.noRateCount + taxSummary.notCompletedCount }),
+          h(Tile, { label: 'QSRSoft Days Flagged', value: dailyFlaggedCount, tone: dailyFlaggedCount ? 'warn' : 'good' }),
         ),
         noRateLocs.length > 0 && div({
           style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '.5px solid rgba(245,158,11,.3)', borderRadius: 'var(--r)', padding: '8px 12px' },
@@ -190,6 +242,20 @@ export function DeliveryReconciliationPanel({ onClose }) {
             'Rate ✗ is a real finding — the wrong tax rate was applied. A "Self-remit" Split Tax is expected in a non-facilitator ' +
             'jurisdiction per Uber\'s own FAQ, not an error on its own — review the amount, don\'t treat it as a bug. Only ' +
             '"Completed" orders are checked (Canceled/Refund/Unfulfilled rolled into "No Rate / Not Completed" above).'),
+        ),
+        div(null,
+          div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
+            div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)' } }, 'QSRSoft vs. Uber Eats — Daily'),
+            div({ style: { display: 'flex', gap: 4 } },
+              btn({ style: _pillStyle(dailyFilter === 'flagged'), onClick: () => setDailyFilter('flagged') }, 'Flagged Only'),
+              btn({ style: _pillStyle(dailyFilter === 'all'), onClick: () => setDailyFilter('all') }, 'All Days'),
+            ),
+          ),
+          h(DailyCompareTable, { rows: shownDaily }),
+          div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
+            'QSRSoft figures come from the Transactions export (its plain "UberEats" vendor tag only — never the "-1AD"/GMA ' +
+            'Delivery variant, which Uber\'s own export never covers). Flagged = more than $1 apart, or a day present on only ' +
+            'one side — small gaps are expected between two independent systems; a flagged day is a real one to look at.'),
         ),
       ),
   );

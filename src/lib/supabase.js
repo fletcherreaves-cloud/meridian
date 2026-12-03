@@ -6245,6 +6245,80 @@ export async function loadUberEatsOrderDetail({ daysBack = 180 } = {}) {
   return (data || []).map(uberEatsOrderDetailRowFromSql);
 }
 
+// ── QSRSoft delivery reconciliation sources (owner request, 2026-12-03) ──────────────────────
+// See src/parsers/index.js's parseTaxDetails/parseDeliveryTransactions and
+// memory/plan-delivery-platform-reconciliation-2026-12-03.md (Phase 6) for why Tax Details is
+// stored but not trusted for an automated cross-check, while Delivery Transactions (daily,
+// vendor-tagged) is the real reconciliation source.
+export async function saveTaxDetailsMonthly(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.month).map(r => ({
+    loc: String(r.loc), month: _toSqlDate(r.month),
+    eat_in_tax_amt: r.eatInTaxAmt ?? null, takeout_tax_amt: r.takeoutTaxAmt ?? null,
+    fee_1_amount: r.fee1Amount ?? null, fee_2_amount: r.fee2Amount ?? null, deposit_amt: r.depositAmt ?? null,
+    mobile_eat_in_tax_total: r.mobileEatInTaxTotal ?? null, mobile_takeout_tax_total: r.mobileTakeoutTaxTotal ?? null,
+    delivery_tax_total: r.deliveryTaxTotal ?? null,
+    delivery_doordash_tax: r.deliveryDoorDashTax ?? null, delivery_doordash_1ad_tax: r.deliveryDoorDash1adTax ?? null,
+    delivery_ubereats_tax: r.deliveryUberEatsTax ?? null, delivery_ubereats_1ad_tax: r.deliveryUberEats1adTax ?? null,
+    delivery_grubhub_tax: r.deliveryGrubHubTax ?? null, delivery_grubhub_1ad_tax: r.deliveryGrubHub1adTax ?? null,
+    updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: 0, errors: [] };
+  const { error } = await supabase.from('qsr_tax_details_monthly').upsert(upsert, { onConflict: 'loc,month' });
+  if (error) { console.warn('[qsr_tax_details_monthly] save error:', error); return { saved: 0, errors: [error.message] }; }
+  return { saved: upsert.length, errors: [] };
+}
+
+export async function loadTaxDetailsMonthly() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('qsr_tax_details_monthly').select('*');
+  if (error) { console.warn('[qsr_tax_details_monthly] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    loc: r.loc, month: _fromSqlDate(r.month),
+    eatInTaxAmt: r.eat_in_tax_amt, takeoutTaxAmt: r.takeout_tax_amt,
+    fee1Amount: r.fee_1_amount, fee2Amount: r.fee_2_amount, depositAmt: r.deposit_amt,
+    mobileEatInTaxTotal: r.mobile_eat_in_tax_total, mobileTakeoutTaxTotal: r.mobile_takeout_tax_total,
+    deliveryTaxTotal: r.delivery_tax_total,
+    deliveryDoorDashTax: r.delivery_doordash_tax, deliveryDoorDash1adTax: r.delivery_doordash_1ad_tax,
+    deliveryUberEatsTax: r.delivery_ubereats_tax, deliveryUberEats1adTax: r.delivery_ubereats_1ad_tax,
+    deliveryGrubHubTax: r.delivery_grubhub_tax, deliveryGrubHub1adTax: r.delivery_grubhub_1ad_tax,
+    updatedAt: r.updated_at,
+  }));
+}
+
+export async function saveDeliveryTransactionsDaily(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.date && r.vendor && r.channel).map(r => ({
+    loc: String(r.loc), date: r.date, vendor: r.vendor, channel: r.channel,
+    net_delivery_sales: r.netDeliverySales ?? null, amount: r.amount ?? null, tax: r.tax ?? null,
+    delivery_fee: r.deliveryFee ?? null, txn_count: r.txnCount ?? null,
+    updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: 0, errors: [] };
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < upsert.length; i += CHUNK) {
+    const { error } = await supabase.from('qsr_delivery_transactions_daily').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date,vendor,channel' });
+    if (error) { console.warn('[qsr_delivery_transactions_daily] save error:', error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, upsert.length - i);
+  }
+  return { saved, errors };
+}
+
+export async function loadDeliveryTransactionsDaily({ daysBack = 180 } = {}) {
+  if (!supabase) return [];
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
+  const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const data = await fetchAll((from, to) =>
+    supabase.from('qsr_delivery_transactions_daily').select('*').gte('date', cutoffStr).range(from, to),
+    1000, 'qsr_delivery_transactions_daily');
+  return (data || []).map(r => ({
+    loc: r.loc, date: r.date, vendor: r.vendor, channel: r.channel,
+    netDeliverySales: r.net_delivery_sales, amount: r.amount, tax: r.tax,
+    deliveryFee: r.delivery_fee, txnCount: r.txn_count, updatedAt: r.updated_at,
+  }));
+}
+
 export async function loadPmixManual(daysBack = 60) {
   if (!supabase) return [];
   const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);

@@ -175,3 +175,74 @@ export function checkOrdersTax(orderDetailRows, taxRatesByLoc, opts) {
     splitTaxNonZeroCount: results.filter(r => r.fullyRemittedByFacilitator === false).length,
   };
 }
+
+// ── QSRSoft-side cross-check (owner request, 2026-12-03, Phase 6) ──────────────────────────
+// Everything above checks Uber's OWN numbers for internal self-consistency. This is the second,
+// independent check: does what QSRSoft -- the actual POS -- recorded for the same orders agree
+// with what Uber Eats itself reported? Two real QSRSoft exports were measured (store 5985,
+// November 2026, src/parsers/index.js's parseTaxDetails/parseDeliveryTransactions):
+//   - Tax Details (monthly rollup): the plain "Delivery UberEats Tax" column reconciled closely
+//     ($345.78, matching both Uber's own order-level total and Transactions below almost
+//     exactly) -- an earlier draft of this file mis-transposed that column with its neighbor,
+//     "Delivery UberEats 1-AD Tax" ($1185.50 that same month), and wrongly called the plain
+//     column unreliable; corrected 2026-12-03. Still monthly grain only, so stored
+//     (qsr_tax_details_monthly) but not read here -- Transactions gives the same real number at
+//     daily grain.
+//   - Transactions (raw per-transaction, Vendor-tagged, aggregated to daily totals at parse
+//     time): reconciled within a few percent for that same store/month ($345.78 vs. ~$335-346,
+//     depending on whether canceled/refunded orders are included on Uber's side). This is the
+//     real day-level cross-check source, used below.
+//
+// The vendor-name match below is EXACT ('UberEats', never a prefix/substring match against
+// 'UberEats-1AD') by design, not an oversight: QSRSoft's Transactions export separately tags a
+// '<Vendor>-1AD' variant (channel 'GMA Delivery') for orders placed through the MERCHANT's own
+// channel but delivered via Uber's courier network ("Uber Direct"/white-label dispatch) --
+// those orders were never placed on the Uber Eats platform at all, so they never appear in
+// Uber's own order-detail export. Matching the plain vendor name only is what made the
+// measurement above reconcile; summing in the '-1AD' variant would silently inflate the QSRSoft
+// side with orders Uber never saw. This also answers Phase 1/2's open "does Uber's own export
+// cover 3PO only, or 3PO+1AD combined?" question: 3PO only.
+export function uberEatsDailyTotalsFromOrderDetail(orderDetailRows, loc) {
+  const byDate = new Map();
+  for (const r of (orderDetailRows || [])) {
+    if (String(r.loc) !== String(loc)) continue;
+    if (r.orderStatus != null && r.orderStatus !== 'Completed') continue;
+    if (!r.orderDate) continue;
+    const d = r.orderDate instanceof Date ? r.orderDate : new Date(r.orderDate);
+    if (isNaN(d)) continue;
+    const dateStr = d.toISOString().slice(0, 10);
+    let acc = byDate.get(dateStr);
+    if (!acc) { acc = { date: dateStr, salesExclTax: 0, taxOnSales: 0, orderCount: 0 }; byDate.set(dateStr, acc); }
+    acc.salesExclTax += r.salesExclTax || 0;
+    acc.taxOnSales += r.taxOnSales || 0;
+    acc.orderCount += 1;
+  }
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+export function compareQsrTransactionsVsUberEatsDaily(transactionsDailyRows, orderDetailRows, loc) {
+  const qsrByDate = new Map();
+  for (const r of (transactionsDailyRows || [])) {
+    if (String(r.loc) !== String(loc) || r.vendor !== 'UberEats') continue; // exact match, see header comment
+    let acc = qsrByDate.get(r.date);
+    if (!acc) { acc = { date: r.date, netDeliverySales: 0, tax: 0, txnCount: 0 }; qsrByDate.set(r.date, acc); }
+    acc.netDeliverySales += r.netDeliverySales || 0;
+    acc.tax += r.tax || 0;
+    acc.txnCount += r.txnCount || 0;
+  }
+  const uberByDate = new Map(uberEatsDailyTotalsFromOrderDetail(orderDetailRows, loc).map(d => [d.date, d]));
+  const allDates = new Set([...qsrByDate.keys(), ...uberByDate.keys()]);
+  const out = [];
+  for (const date of allDates) {
+    const qsr = qsrByDate.get(date);
+    const uber = uberByDate.get(date);
+    out.push({
+      loc, date,
+      qsrTax: qsr ? qsr.tax : null, qsrSales: qsr ? qsr.netDeliverySales : null, qsrTxnCount: qsr ? qsr.txnCount : null,
+      uberTax: uber ? uber.taxOnSales : null, uberSales: uber ? uber.salesExclTax : null, uberOrderCount: uber ? uber.orderCount : null,
+      taxDelta: (qsr && uber) ? qsr.tax - uber.taxOnSales : null,
+      salesDelta: (qsr && uber) ? qsr.netDeliverySales - uber.salesExclTax : null,
+    });
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1));
+}

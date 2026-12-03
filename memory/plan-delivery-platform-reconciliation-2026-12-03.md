@@ -274,10 +274,73 @@ too -- QSRSoft splits UberEats tax into plain `Delivery UberEats Tax` (presumabl
 .ubereats_sales`'s scope raised in Phase 1/2). Not acted on this session -- offered to the owner,
 awaiting a go-ahead and/or a real sample file before building the QSRSoft-tax-details side.
 
+## Phase 6 — QSRSoft-side cross-check: Tax Details + Transactions (same day)
+
+Owner asked whether QSRSoft's own Tax Details export would help, then separately supplied two
+real samples: Tax Details (now a full Jan-Nov 2026 pull, not just November) and a second export,
+**Transactions** (raw per-transaction, 36,138 rows for the one real November sample), offered as
+"another option if you think it good to have as well."
+
+**Real measurement, store 5985, November 2026:**
+- Tax Details' plain `Delivery UberEats Tax` column: **$345.78**.
+- Transactions, summed for `Vendor='UberEats'` (exact match, excluding the `-1AD` variant):
+  **$345.78** -- identical to Tax Details, strongly suggesting Tax Details' monthly rollup is
+  built from the same underlying Transactions data (or a shared source).
+- Uber Eats' own order-detail export, summed for that store/month: **~$335-346** (depending on
+  whether Canceled/Refund/Unfulfilled orders are included; $345.51 all-status, $335.19
+  Completed-only, 155-166 orders depending on filter vs. QSRSoft's 161 transactions -- close,
+  not exact, which is expected given two independent systems with different order-status
+  handling).
+
+**⚠️ Self-correction (same session, before this ever shipped):** an earlier draft of this
+finding, the engine file's own header comment, the schema SQL comment, and what was told to the
+owner in chat ALL mis-transposed two adjacent Tax Details columns -- `Delivery UberEats Tax`
+(index 12, $345.78) was confused with its neighbor `Delivery UberEats 1-AD Tax` (index 13,
+$1185.50), leading to a wrong claim that Tax Details was "3.4x off and unreliable." It isn't --
+the plain column reconciles fine. The real, separate, correctly-measured observation is that
+store 5985's `Delivery UberEats 1-AD Tax` column reads $0.00 every month January through
+October, then jumps to $1185.50 in November, while `Delivery DoorDash 1-AD Tax` drops sharply
+the same month ($1595.66 in October to $164.54 in November) -- consistent with QSRSoft
+correcting a DoorDash-1AD/UberEats-1AD miscategorization starting that month. This is about the
+**1-AD (GMA Delivery/Uber Direct)** channel specifically, which Uber's own order-detail export
+never covers at all (a 1-AD order is placed through the MERCHANT's own channel, not the Uber
+Eats platform, so Uber Eats has no record of it) -- it isn't comparable against Uber's data
+either way, and doesn't call the plain delivery-tax columns' reliability into question. Caught
+only because the first test fixture asserting the wrong number failed immediately on a fresh
+measurement -- exactly the "measure it, don't reason about it" rule paying for itself.
+
+**What shipped:**
+- `supabase/schema-qsr-delivery-reconciliation.sql` -- `qsr_tax_details_monthly` (PK `loc,month`,
+  14 real columns) and `qsr_delivery_transactions_daily` (PK `loc,date,vendor,channel` --
+  **aggregated at parse time**, not stored as 30-40k raw rows/month/store; no per-register/
+  per-manager-name analytic need exists anywhere in this app). Owner needs to run this once.
+- `src/parsers/index.js`: `detectTaxDetailsWorkbook`/`parseTaxDetails` and
+  `detectDeliveryTransactionsWorkbook`/`parseDeliveryTransactions` (the latter aggregates the
+  raw rows into daily (loc,date,vendor,channel) sums as it parses).
+- `src/lib/supabase.js`: `saveTaxDetailsMonthly`/`loadTaxDetailsMonthly`,
+  `saveDeliveryTransactionsDaily`/`loadDeliveryTransactionsDaily` -- same snake_case<->camelCase
+  mapping discipline as the Uber Eats loaders (Phase 4's own bug-fix precedent).
+- `src/app/App.js`: two new standalone `handleFiles` branches, same direct-save pattern as
+  Uber Eats.
+- `src/engine/delivery-reconciliation.js`: `uberEatsDailyTotalsFromOrderDetail` (Completed-only,
+  by day, one store) and `compareQsrTransactionsVsUberEatsDaily` (joins QSRSoft Transactions'
+  plain `'UberEats'` vendor rows against Uber's own order-detail daily totals; a day present on
+  only one side comes back with `null` on the missing side, never dropped). The vendor match is
+  **exact** -- `'UberEats'` never matches `'UBEREATS-1AD'` -- which is what makes the
+  measurement above reconcile, and incidentally answers Phase 1/2's open "does Uber's own
+  export cover 3PO only, or 3PO+1AD combined?" question: **3PO only**.
+- `src/views/delivery-reconciliation-panel.js`: new "QSRSoft vs. Uber Eats — Daily" section
+  (Flagged/All toggle, $1 threshold) plus a "QSRSoft Days Flagged" summary tile.
+- Tax Details is ingested (owner asked for it) but deliberately **not** read by the day-level
+  engine check -- it's monthly grain only and Transactions gives the identical real number at
+  daily grain, so there's nothing it adds to this specific check; it may still be useful on its
+  own for the non-delivery tax categories (Eat In/TakeOut/Mobile) outside this project's scope.
+
 ## Next step
 
-Once DoorDash login/sample access lands: build the DoorDash sibling ingestion the same way.
-Once more real Uber Eats order-detail history accumulates (the owner uploading more exports over
-time): run `checkOrdersTax()` at scale on real backfilled data. If the owner wants the QSRSoft
-Tax Details cross-check built, get a real sample file and resolve the 3PO-vs-1AD scope question
-above before writing anything that compares dollar totals.
+Once DoorDash login/sample access lands: build the DoorDash sibling ingestion the same way --
+the Transactions export already carries `DoorDash`/`DOORDASH-1AD` rows, so the QSRSoft side of a
+DoorDash cross-check is already ingested; only the Uber-Eats-equivalent DoorDash order-level
+source needs building once a real sample exists. Once more real Uber Eats order-detail/
+Transactions history accumulates: watch the "QSRSoft Days Flagged" tile for real recurring
+mismatches worth investigating, rather than one-off noise.
