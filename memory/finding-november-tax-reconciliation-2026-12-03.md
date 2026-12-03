@@ -148,6 +148,48 @@ both source delivery tax to the customer's address. That fits the data at least 
 better, see Harrah) without requiring Uber to have a geocoding bug at all. The per-order-lookup
 theory above isn't ruled out, but it's no longer the only — or necessarily the best — candidate.
 
+### Leading theory for *why*: a per-order jurisdiction/address lookup, not a static store misconfiguration
+
+Owner-supplied external research (a Gemini query on Uber Eats' marketplace-facilitator tax
+mechanics for OK/FL, 2026-12-03) adds a plausible mechanism that fits the measured pattern better
+than anything considered while building the engine. **Flagged here as a hypothesis from an
+external AI research tool, not a Meridian measurement or a primary-sourced fact** — the specific
+effective dates it cited (Oklahoma marketplace-facilitator Nov 1, 2019; Florida Oct 1, 2023) have
+not been independently verified against a primary source, and neither has its description of
+Uber's internal tax-engine mechanics. Two things it did confirm that matter and ARE consistent
+with established tax law: both Oklahoma and Florida are marketplace-facilitator states for Uber
+Eats (Uber itself is responsible for calculating, collecting, and remitting), and **prepared
+restaurant food is fully taxable in both states — no reduced-rate grocery/food-ingredient
+exemption applies to QSR menu items.** That closes off the one more benign alternative
+explanation this finding hadn't fully ruled out: the low-rate orders are not a legitimate reduced
+tax category, they are a real miscalculation.
+
+**The mechanism it suggests:** rather than a static misconfigured rate sitting in Uber's merchant
+dashboard for a store (which would hit *every* order at that store, every time), a per-order
+address/jurisdiction lookup that occasionally resolves to the wrong tax profile would explain
+something the dollar-pattern above doesn't on its own — **why only ~27-29% of a given store's
+orders are affected, not all of them.** A one-time dashboard misconfiguration doesn't naturally
+produce a stable minority-of-orders split; an occasional per-order geocoding/jurisdiction-
+resolution failure does. This is the better-fitting hypothesis of the two, but it remains
+unverified — Meridian has no visibility into Uber's internal tax engine, only the outcome.
+
+**A structural note this sharpens:** the "missing municipal" diagnosis is inherently
+**Oklahoma-shaped**. Oklahoma's combined rate is State + County + a distinct Municipal layer, so
+"the Municipal layer went missing" is a specific, nameable failure. Florida's combined rate is
+just State + County surtax — there is no separate Municipal layer to drop. If the same underlying
+jurisdiction-lookup issue exists on the Florida side, it would NOT show up as "missing municipal"
+the same way; it would need its own pattern check. Only one tiny Florida mismatch surfaced in this
+November sample ($0.12, Bonifay/10034) — nowhere near enough real data to say anything about
+Florida yet.
+
+**Recommended owner action (from the same research, and independently sensible):** verify each
+affected store's address and tax-jurisdiction profile directly in the Uber Eats merchant
+dashboard — if the per-order lookup theory is right, the store's configured address/jurisdiction
+mapping is the first place to check. Separately, confirm with your CPA/tax advisor that
+`Marketplace Facilitator Tax` withheld by Uber is not being remitted a second time on your own
+direct POS sales tax return — a real compliance question outside anything Meridian can check from
+this data.
+
 ## Finding 2: QSRSoft appears to be missing a chunk of orders at ONE store — OKC-I240/Sooner (20475)
 
 Running the day-level QSRSoft-vs-Uber comparison (`compareQsrTransactionsVsUberEatsDaily`) across
