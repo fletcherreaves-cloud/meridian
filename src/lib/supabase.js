@@ -5150,6 +5150,40 @@ export async function saveWeeklyCountDayOverrides(overridesByLoc = {}) {
   return { saved: true, count: rows.length };
 }
 
+// ── Per-store sales-tax reference data (owner request, 2026-12-03) ──────────────────────────
+// Same Organization Structure upload flow as saveWeeklyCountDayOverrides just above -- the
+// owner's own tax-rate research, added as new columns on the same Locations sheet. Feeds the
+// DoorDash/Uber Eats tax-reconciliation work. See src/parsers/index.js's
+// parseOrgStructureTaxRates for the real column shapes and memory/plan-delivery-platform-
+// reconciliation-2026-12-03.md for the full design.
+export async function saveStoreTaxRates(rows) {
+  if (!supabase || !rows?.length) return { saved: false, count: 0 };
+  const upsert = rows.filter(r => r.loc).map(r => ({
+    loc: String(r.loc),
+    state_tax_rate: r.stateTaxRate ?? null, county_local_rate: r.countyLocalRate ?? null, municipal_rate: r.municipalRate ?? null,
+    state_local_breakdown: r.stateLocalBreakdown ?? null,
+    combined_sales_tax_rate: r.combinedSalesTaxRate ?? null, rfm_tax_rate: r.rfmTaxRate ?? null,
+    tax_match: r.taxMatch ?? null, has_doordash: r.hasDoorDash ?? null, has_uber_eats: r.hasUberEats ?? null, has_grub_hub: r.hasGrubHub ?? null,
+    updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: true, count: 0 };
+  const { error } = await supabase.from('store_tax_rates').upsert(upsert, { onConflict: 'loc' });
+  if (error) { console.warn('[store_tax_rates] save error:', error.message); return { saved: false, count: 0, error: error.message }; }
+  return { saved: true, count: upsert.length };
+}
+
+export async function loadStoreTaxRates() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('store_tax_rates').select('*');
+  if (error) { console.warn('[store_tax_rates] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    loc: r.loc, stateTaxRate: r.state_tax_rate, countyLocalRate: r.county_local_rate, municipalRate: r.municipal_rate,
+    stateLocalBreakdown: r.state_local_breakdown, combinedSalesTaxRate: r.combined_sales_tax_rate, rfmTaxRate: r.rfm_tax_rate,
+    taxMatch: r.tax_match, hasDoorDash: r.has_doordash, hasUberEats: r.has_uber_eats, hasGrubHub: r.has_grub_hub,
+    updatedAt: r.updated_at,
+  }));
+}
+
 // ── Pull schedule config (owner request 2026-12-02) ───────────────────────────────────────────
 // Browser-side mirror of scripts/lib/pull-schedule-config.mjs's loadPullScheduleConfig() (same
 // table, same row shape) -- the Settings → 🔄 Data Pulls panel reads this to show current
