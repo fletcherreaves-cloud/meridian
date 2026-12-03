@@ -151,6 +151,18 @@ export function checkOrderTax(order, combinedSalesTaxRate, { rateTolerance = 0.0
 // invents a cause for an order that doesn't fit. Full writeup:
 // memory/finding-november-tax-reconciliation-2026-12-03.md.
 //
+// ⚠️ CORRECTED same day this shipped: "the Municipal/city portion specifically missing" is a
+// measured PATTERN, not a confirmed error. All 873 real orders checked are deliveries (Dining
+// Mode 100% "Delivery - Partner Using Uber App"), and Oklahoma/Florida both use destination-based
+// sourcing for delivery -- the legally correct rate is the CUSTOMER'S delivery address, not the
+// store's. A store delivering outside its own city limits would show exactly this clean
+// State+County-only cluster as correct tax law, not a bug. Meridian has no delivery-address data
+// to distinguish the two, and the owner confirmed Uber Eats Manager doesn't show it either -- this
+// is currently unverifiable from anything either side has access to. The function's return value
+// (type `'missing_municipal'`, kept as the internal/historical name) still means "effective rate
+// lands on State+County," nothing more. See the memory file's "CORRECTED" section for the full
+// reasoning and the (non-cheap) remaining paths.
+//
 // `rateInfo` is the FULL per-store rate breakdown (loadStoreTaxRates()'s own row shape:
 // {combinedSalesTaxRate, stateTaxRate, countyLocalRate, municipalRate, ...}), not just the bare
 // combined number checkOrderTax takes -- the attribution needs the components, not just the
