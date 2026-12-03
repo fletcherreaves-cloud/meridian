@@ -142,3 +142,48 @@ describe('saveVarianceManual', () => {
     expect(res.skippedAutoProtected).toBe(0);
   });
 });
+
+// Task #52 (2026-12-03) — Product Mix's own save-on-upload pass. No auto-priority check here
+// (unlike saveOnHandManual/saveVarianceManual above): qsr_pmix_manual has no `source` column
+// and no real auto counterpart at its (loc,date,item) key grain — the automated qsr_product_mix
+// keys on (loc,date,item,PRICE), which parsePMixData never extracts, so a manual row can never
+// collide with a real pull row on the full key. Plain upsert, same as audit_rows/fob_rows.
+describe('saveProductMixManual', () => {
+  it('maps rows (with loc/date already attached by the caller) onto the real qsr_pmix_manual columns', async () => {
+    const { saveProductMixManual } = await import('../lib/supabase.js');
+    const rows = [{
+      loc: '3708', date: '2026-11-30', item: '1001',
+      units: 452, disc: 12, discAmt: 38.4, desc: 'Big Mac', family: 'Sandwiches',
+    }];
+    const res = await saveProductMixManual(rows);
+    expect(res.saved).toBe(1);
+    expect(upsertCalls).toHaveLength(1);
+    const [payload] = upsertCalls[0].rows;
+    expect(upsertCalls[0].table).toBe('qsr_pmix_manual');
+    expect(upsertCalls[0].opts).toEqual({ onConflict: 'loc,date,item' });
+    expect(payload).toMatchObject({
+      loc: '0003708', date: '2026-11-30', item: '1001',
+      units: 452, disc: 12, disc_amt: 38.4, desc_: 'Big Mac', family_group: 'Sandwiches',
+    });
+  });
+
+  it('drops a row missing loc/date/item rather than writing a malformed key', async () => {
+    const { saveProductMixManual } = await import('../lib/supabase.js');
+    const res = await saveProductMixManual([
+      { loc: '3708', date: '2026-11-30', item: '1001', units: 1 },       // keeps
+      { loc: null,   date: '2026-11-30', item: '1002', units: 2 },       // no loc — drop
+      { loc: '3708', date: null,         item: '1003', units: 3 },       // no date — drop
+    ]);
+    expect(res.saved).toBe(1);
+    expect(upsertCalls[0].rows).toHaveLength(1);
+    expect(upsertCalls[0].rows[0].item).toBe('1001');
+  });
+
+  it('writes nothing (no upsert call) for an empty or all-invalid batch', async () => {
+    const { saveProductMixManual } = await import('../lib/supabase.js');
+    expect(await saveProductMixManual([])).toEqual({ saved: 0, errors: [] });
+    const res = await saveProductMixManual([{ units: 1 }]); // missing loc/date/item entirely
+    expect(res.saved).toBe(0);
+    expect(upsertCalls).toHaveLength(0);
+  });
+});

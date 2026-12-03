@@ -19,7 +19,7 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, ensureParsersXLSXReady } from '../src/parsers/index.js';
+import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 
@@ -73,8 +73,11 @@ const dateHintFrom = (s) => { const m = String(s || '').match(/(\d{4}-\d{2}-\d{2
 // variance. lastDateFrom takes the LAST date in the name, not the first -- same "as-of = the
 // range's END date, not its start" rule parseFobContributors already established for a
 // cumulative-range manual export; if start===end (a single-day export) it's a no-op either way.
-const locFrom = (s) => { const m = String(s || '').match(/(\d{4,7})/); return m ? m[1] : null; };
-const lastDateFrom = (s) => { const ms = [...String(s || '').matchAll(/(\d{4}-\d{2}-\d{2})/g)]; return ms.length ? ms[ms.length - 1][1] : null; };
+// Moved into src/parsers/index.js (2026-12-03, locFromFilename/lastDateFromFilename) so the
+// client-side Product Mix save-on-upload path can reuse the exact same convention instead of a
+// second hand-copied regex that could silently drift from this one.
+const locFrom = locFromFilename;
+const lastDateFrom = lastDateFromFilename;
 const num = (v) => (v === null || v === undefined || v === '' || Number.isNaN(v)) ? null : v;
 // camelCase -> snake_case (ageOfReport -> age_of_report). Matches on a lowercase/digit followed
 // by an uppercase letter, NOT on every uppercase letter — the latter (an earlier version of this
@@ -397,6 +400,14 @@ export function mapDarManual(r) {
   };
 }
 
+// dar_rows (task #53, 2026-12-03) dual-write shape -- re-derives dar_rows' existing UNPADDED
+// loc convention from mapDarManual()'s already-7-char-padded qsr_dar_manual payload. Exported
+// for direct testing without a full main()/Supabase-mocked integration test. See main()'s own
+// 'dar-manual' dual-write comment for the full rationale.
+export function toDarRowsPayload(mappedRows) {
+  return (mappedRows || []).map(r => ({ ...r, loc: String(parseInt(r.loc, 10)) }));
+}
+
 // qsr_pmix_manual's own columns -- loc/date already extracted from the filename by the HANDLERS
 // 'pmix-manual' parse step above (parsePMixData's own rows carry neither), so this mapper only
 // re-pads loc and renames fields, same shape as every other manual mapper above.
@@ -546,6 +557,35 @@ async function main() {
         const cn = await upsertRows('ctrl_rows', ctrlRows, 'loc,date');
         summary.ctrl_rows = (summary.ctrl_rows || 0) + cn;
         if (DEBUG) console.log(`  ✓ ${p.filename} → ctrl_rows: ${cn} row(s)`);
+      }
+      // dar-manual additionally dual-writes the SAME rows into the pre-existing dar_rows table
+      // (task #53, 2026-12-03): qsr_dar_manual and dar_rows turned out to be the identical
+      // column shape (loc/date/hour/oepe/oepe_pk/r2p/ctp/sales/gc/check_avg), built in parallel
+      // without anyone comparing the two — qsr_dar_manual only ever reaches metric-source.js's
+      // darManualDailyRows fallback chain, while dar_rows is read directly by ~8 panels
+      // (forecast.js, labor-tools.js, analytics.js, signals.js, curated-home.js, at-a-glance.js,
+      // morning-brief.js, lifelenz.js). A straight retarget (write ONLY to dar_rows, drop
+      // qsr_dar_manual) was considered and rejected: darManualDailyRows's lazy-fill loader reads
+      // via loadDarManual()'s date-as-STRING shape, while dar_rows' own loader (loadDarRows)
+      // returns date as a Date OBJECT -- swapping the fallback chain's read target would need a
+      // matching change there too, for no real benefit (it already works). A plain dual-write
+      // of the identical rows is lower-risk: zero change to any existing read path, and it's the
+      // SAME mapDarManual() output already computed above, no second parse.
+      //
+      // One real difference that is NOT safe to copy verbatim: mapDarManual() zero-pads loc to
+      // 7 chars ("0003708") for qsr_dar_manual (harmless there -- loadDarManual's own reader
+      // re-strips it). dar_rows' existing convention (saveDarRows, the in-app client upload
+      // path) is UNPADDED ("3708"), matching what parseDARData extracts raw off the sheet. Every
+      // one of dar_rows' direct consumers reads `loc` as-is, with no normalization of their own
+      // (unlike qsr_daily_activity's consumers, which already have to) -- writing a second,
+      // zero-padded loc convention into the SAME table would silently double every store (one
+      // row under "3708", a second under "0003708"), the exact trap CLAUDE.md's loc-padding
+      // rule warns about. So this re-strips the padding back off before writing here, rather
+      // than reusing `rows` as-is.
+      if (p.report_type === 'dar-manual') {
+        const dn = await upsertRows('dar_rows', toDarRowsPayload(rows), 'loc,date,hour');
+        summary.dar_rows = (summary.dar_rows || 0) + dn;
+        if (DEBUG) console.log(`  ✓ ${p.filename} → dar_rows: ${dn} row(s)`);
       }
     } catch (e) {
       failed++;

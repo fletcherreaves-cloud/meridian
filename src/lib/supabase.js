@@ -6011,6 +6011,32 @@ export async function loadDarManual(daysBack = 60) {
   }));
 }
 
+// ── Product Mix manual-upload save (task #52, 2026-12-03) ───────────────────────────────────
+// On-Hand/Variance Stat already got their save-on-upload pass (2026-12-01, above) via
+// _upsertAutoPriority since both have a real 'auto' counterpart at the same (loc,period,wrin)
+// key. Product Mix has no such counterpart at ITS key grain: the automated qsr_product_mix
+// keys on (loc,date,item,PRICE) -- parsePMixData never extracts price at all, so a manual row
+// can never collide with a real auto row on the full key, and there is nothing to protect
+// against. Plain upsert, no priority check, same as audit_rows'/fob_rows' own manual saves.
+export async function saveProductMixManual(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.date && r.item).map(r => ({
+    loc: String(r.loc).padStart(7, '0'), date: r.date, item: String(r.item),
+    units: r.units ?? null, disc: r.disc ?? null, disc_amt: r.discAmt ?? null,
+    desc_: r.desc ?? null, family_group: r.family ?? null,
+    updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: 0, errors: [] };
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < upsert.length; i += CHUNK) {
+    const { error } = await supabase.from('qsr_pmix_manual').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date,item' });
+    if (error) { console.warn('[qsr_pmix_manual] save error:', error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, upsert.length - i);
+  }
+  return { saved, errors };
+}
+
 export async function loadPmixManual(daysBack = 60) {
   if (!supabase) return [];
   const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);

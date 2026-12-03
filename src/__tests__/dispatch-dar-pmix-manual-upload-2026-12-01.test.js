@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import * as XLSX from 'xlsx';
-import { parseDARData, parsePMixData, ensureParsersXLSXReady } from '../parsers/index.js';
+import { parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../parsers/index.js';
 
 await ensureParsersXLSXReady();
 
@@ -25,6 +25,17 @@ function wbFromSheets(sheets) {
   }
   return wb;
 }
+
+describe('locFromFilename / lastDateFromFilename (shared with qsrsoft-email-parse.mjs\'s locFrom/lastDateFrom)', () => {
+  it('extracts the store number and the END date from a range filename', () => {
+    expect(locFromFilename('3708_Product Mix_2026-11-01_to_2026-11-30.xlsx')).toBe('3708');
+    expect(lastDateFromFilename('3708_Product Mix_2026-11-01_to_2026-11-30.xlsx')).toBe('2026-11-30');
+  });
+  it('returns null when the filename carries no number/date', () => {
+    expect(locFromFilename('Product Mix.xlsx')).toBeNull();
+    expect(lastDateFromFilename('Product Mix.xlsx')).toBeNull();
+  });
+});
 
 describe('parseDARData — manual Daily Activity Report export', () => {
   const SERVICE_AOA = [
@@ -171,6 +182,30 @@ describe('WRITE SIDE — qsrsoft-email-parse.mjs DAR-manual / Product-Mix-manual
       expect(m.HANDLERS['dar-manual']).toMatchObject({
         table: 'qsr_dar_manual', onConflict: 'loc,date,hour', requireKeys: ['date', 'hour'],
       });
+    });
+  });
+
+  // Task #53 (2026-12-03): dar-manual dual-writes the same mapped rows into the pre-existing
+  // dar_rows table (identical column shape, many more direct panel consumers) alongside
+  // qsr_dar_manual. toDarRowsPayload() is the one real transform that write needs: re-stripping
+  // mapDarManual()'s 7-char zero-pad back off, since dar_rows' own existing convention
+  // (saveDarRows, the in-app client upload) is unpadded and none of its direct consumers
+  // normalize loc themselves.
+  describe('toDarRowsPayload (dar_rows dual-write shape)', () => {
+    it('strips mapDarManual\'s zero-pad back to dar_rows\' own unpadded convention', () => {
+      const mapped = [m.mapDarManual({ loc: '3708', date: new Date('2026-11-25T12:00:00Z'), hour: '06:00', oepe: 215.4, oepePk: 198.1, r2p: 42.3, ctp: 28.5, sales: 1240.55, gc: 185, check: 6.71 })];
+      const payload = m.toDarRowsPayload(mapped);
+      expect(payload).toHaveLength(1);
+      expect(payload[0].loc).toBe('3708'); // not '0003708'
+      expect(payload[0].date).toBe(mapped[0].date);
+      expect(payload[0].hour).toBe('06:00');
+      expect(payload[0].oepe_pk).toBe(198.1); // every other column passes through unchanged
+      expect(payload[0].check_avg).toBe(6.71);
+    });
+
+    it('handles an empty/undefined input without throwing', () => {
+      expect(m.toDarRowsPayload([])).toEqual([]);
+      expect(m.toDarRowsPayload(undefined)).toEqual([]);
     });
   });
 
