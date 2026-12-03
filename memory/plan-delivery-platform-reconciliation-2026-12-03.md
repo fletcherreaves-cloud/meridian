@@ -204,9 +204,80 @@ yet to make a panel meaningful), and the discount/promotion effect on the taxabl
 flagged ("I am sure there are factors such as discounts... that affect this") is not modeled --
 `checkOrderTax()` flags a mismatch for a human to investigate, never asserts the cause.
 
+## Phase 4 — Delivery Reconciliation panel (same day, owner: "Let's work on a UI for this")
+
+Built the UI the "Next step" below used to defer. `src/views/delivery-reconciliation-panel.js`
+(new `kind:'test-kitchen'`, `section:'reports'` panel, `delivery-reconciliation`, tkOrder:22) --
+multi-store `LocationSelector`, summary tiles (payout periods / date-range-pending / orders
+checked / rate mismatches / split-tax-to-review / no-rate-or-not-completed), a Payout Periods
+table (matched periods show the real derived date range; still-unmatched ones show "⏳ Awaiting
+Order Detail" rather than being silently absent), and a Per-Order Tax Check table (Flagged Only /
+All Checked toggle) plus a callout naming any store that has order history but no
+`store_tax_rates` row yet.
+
+**Real bug caught building this, fixed before it shipped:** `loadUberEatsPayoutSummary`/
+`loadUberEatsOrderDetail` (`src/lib/supabase.js`) previously did a plain `select('*')` and
+returned the row AS-IS -- raw snake_case DB columns (`payout_reference_id`, `sales_excl_tax`,
+...). Every function in `delivery-reconciliation.js` reads camelCase fields
+(`r.payoutReferenceId`, `r.salesExclTax`, ...), so a row loaded back from Supabase silently
+matched nothing -- `payoutPeriodDateRange` always returned null, `checkOrderTax` always saw
+`undefined` sales/tax. This worked invisibly in the Phase 2-3 tests because those fed the
+engine functions freshly-parsed (already-camelCase) rows directly, never a reloaded one -- the
+exact "engine right, call site unwired" shape CLAUDE.md's own Dev Rules warn about. Fixed by
+extracting `uberEatsPayoutSummaryRowFromSql`/`uberEatsOrderDetailRowFromSql` (now exported,
+directly tested) as the loaders' per-row mapper -- the exact inverse of
+`saveUberEatsPayoutSummary`/`saveUberEatsOrderDetail`'s own mapping, dates converted back to
+real `Date` objects to match the parser's own output type.
+
+Two small new engine exports (`buildPeriodRows`, `locsMissingTaxRate` in
+`delivery-reconciliation.js`) hold the panel's join/gap logic so it's tested without mounting
+React -- same "thin view over a tested engine function" split `trend-report.js`/
+`engine/trend-report.js` already uses.
+
+## Phase 5 — second real Uber Eats export sample turned out to be a non-event (same day)
+
+Owner uploaded 3 files from a real monthly pull, worried one was a third report type requiring
+a new parser. Measured directly (not assumed): file 1 is the already-supported Payout Summary.
+Files 2 and 3 are the SAME Order Detail report, exported two different ways -- confirmed by
+comparing their Order ID sets directly: **854 distinct orders in each, 100% overlap, zero
+orders unique to either file.** File 3 (the one already supported) has one real header row and
+includes item-level sub-rows (3967 data rows for 854 orders). File 2 has an EXTRA leading
+human-readable description row ("Store name as per Uber Eats manager", etc.) before the real
+terse header row, and skips the item-level sub-rows (917 data rows for the same 854 orders) --
+a two-row-header shape, same class of bug already fixed once this project for QSRSoft's
+`parseOpsData`/`parseCtrlData`. Since it carries zero data not already in the already-supported
+file, and our `detectUberEatsOrderDetailWorkbook`'s substring column lookups mostly fail
+against file 2's verbose first row (e.g. `'Order Date'` never substring-matches "Local date the
+order was placed, or local date of the original order placed for which there is a refund"), it
+is NOT built as a second ingestion path -- there is no real-world data gap to close by doing so.
+**Owner guidance going forward:** keep uploading the Payout Summary + the terse-header,
+item-level Order Detail export (file 3's style); the verbose-header variant (file 2's style) can
+be skipped/discarded every month -- it is a redundant export of the same orders, not a separate
+report.
+
+## Open question raised, not yet acted on: QSRSoft Tax Details
+
+Owner asked (2026-12-03) whether QSRSoft's own **Tax Details** export (`Delivery DoorDash Tax`/
+`Delivery DoorDash 1-AD Tax`/`Delivery UberEats Tax`/`Delivery UberEats 1-AD Tax`, monthly, per
+store -- flagged back in Phase 1 as "noted for Phase 2, not acted on") would help. Real answer:
+yes, for a different check than anything built so far. `checkOrderTax`/`checkOrdersTax` only
+verify Uber's OWN numbers are internally self-consistent (effective rate vs. the owner's
+reference `combined_sales_tax_rate`, and whether `marketplace_facilitator_tax` covers the Split
+Tax) -- there is still no check against what QSRSoft, the actual POS, independently recorded as
+delivery tax for the same orders. Tax Details would be that second, independent source. Two
+real caveats before building it: (1) it's monthly/store-level, not per-order, so it complements
+the per-order check rather than replacing it -- a QSRSoft-vs-Uber comparison would run at the
+per-store-month grain; (2) the Phase 1-era open "1AD" scope question is directly in the way here
+too -- QSRSoft splits UberEats tax into plain `Delivery UberEats Tax` (presumably 3PO) and
+`Delivery UberEats 1-AD Tax` separately, and whether Uber's own payout/order-detail exports cover
+3PO only or 3PO+1AD combined is still unresolved (same open question `cash_sheet_daily
+.ubereats_sales`'s scope raised in Phase 1/2). Not acted on this session -- offered to the owner,
+awaiting a go-ahead and/or a real sample file before building the QSRSoft-tax-details side.
+
 ## Next step
 
 Once DoorDash login/sample access lands: build the DoorDash sibling ingestion the same way.
 Once more real Uber Eats order-detail history accumulates (the owner uploading more exports over
-time): run `checkOrdersTax()` at scale, and reconsider whether this needs a real UI panel rather
-than ad-hoc script runs.
+time): run `checkOrdersTax()` at scale on real backfilled data. If the owner wants the QSRSoft
+Tax Details cross-check built, get a real sample file and resolve the 3PO-vs-1AD scope question
+above before writing anything that compares dollar totals.

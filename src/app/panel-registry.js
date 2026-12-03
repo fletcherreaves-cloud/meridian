@@ -598,6 +598,16 @@ export const PANELS = [
   // standing promotion rule (dispatch #61) -- same perm tier as Performance Trends (a cross-store
   // rollup panel).
   { id:'yoy-trends', label:'YoY Trends', icon:'📅', perm:'analytics.district', kind:'test-kitchen', section:'analytics', route:true, tkOrder:19 },
+  // Delivery Reconciliation (owner request 2026-12-03, memory/plan-delivery-platform-
+  // reconciliation-2026-12-03.md) -- UI over the Uber Eats manual-upload ingestion (PR #2127)
+  // and the payout-period-derivation + per-order tax-check engine (PR #2129,
+  // src/engine/delivery-reconciliation.js). Store-scoped audit report -- same
+  // perm:'analytics.store' tier as the other 'reports' panels (FOB Reference Table, Cash
+  // Variance Pattern) it sits alongside. kind:'test-kitchen' with its real eventual
+  // section:'reports' set from day one, per the standing promotion rule (dispatch #61) -- it's
+  // new and unproven (DoorDash not built yet, Uber Eats history still backfilling), not because
+  // 'reports' is the wrong home for it.
+  { id:'delivery-reconciliation', label:'Delivery Reconciliation', icon:'🧾', perm:'analytics.store', kind:'test-kitchen', section:'reports', route:true, tkOrder:22 },
   // Trend Explorer (owner-requested 2026-09-05, memory/project-trends-panel.md) -- pick any
   // registry metric + store, a date range and a daily/weekly/monthly/yearly frequency, see the
   // series as a sparkline + table, and get a day-of-week diagnostic read plus what else moves

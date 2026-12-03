@@ -52,6 +52,34 @@ export function payoutPeriodDateRangesForStore(payoutSummaryRows, orderDetailRow
   return out;
 }
 
+// UI-facing join: every known payout period for a set of stores, matched periods (real derived
+// date range) PLUS still-unmatched ones (payout summary uploaded, Order Detail not yet matched
+// to it) -- so a gap in the upload is a visible row/status, never a silent omission, same
+// sparsity note as payoutPeriodDateRangesForStore's own comment. Sorted newest payout_date
+// first. Pulled out of the Delivery Reconciliation panel (src/views/delivery-reconciliation-
+// panel.js) so this join logic is independently testable without mounting React, the same
+// "thin view over a tested engine function" split trend-report.js/engine/trend-report.js uses.
+export function buildPeriodRows(payoutSummaryRows, orderDetailRows, locs) {
+  const out = [];
+  for (const loc of (locs || [])) {
+    const matched = payoutPeriodDateRangesForStore(payoutSummaryRows, orderDetailRows, loc);
+    const matchedIds = new Set(matched.map(m => m.payoutReferenceId));
+    out.push(...matched.map(m => ({ ...m, loc, matched: true })));
+    out.push(...(payoutSummaryRows || []).filter(p => String(p.loc) === String(loc) && !matchedIds.has(p.payoutReferenceId))
+      .map(p => ({ loc, payoutReferenceId: p.payoutReferenceId, payoutDate: p.payoutDate, salesExclTax: p.salesExclTax, totalPayout: p.totalPayout, orderCount: p.orderCount, matched: false })));
+  }
+  return out.sort((a, b) => (b.payoutDate?.getTime?.() || 0) - (a.payoutDate?.getTime?.() || 0));
+}
+
+// Stores that have real order-detail history but no store_tax_rates row yet -- surfaced so the
+// owner knows which stores still need the Organization Structure workbook's
+// Combined_Sales_Tax_Rate column filled in, rather than those orders silently falling into
+// checkOrdersTax's noRateCount with no indication of WHICH store needs it.
+export function locsMissingTaxRate(orderDetailRows, taxRatesByLoc) {
+  const haveOrders = new Set((orderDetailRows || []).map(r => String(r.loc)));
+  return [...haveOrders].filter(l => (taxRatesByLoc || {})[l] == null);
+}
+
 // ── Per-order tax check (owner request, 2026-12-03) ──────────────────────────────────────────
 // "I want to... ensure correct taxes are applied and paid on our behalf... on a per order
 // basis." Checks ONE real order (uber_eats_order_detail row) against that store's expected
