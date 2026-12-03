@@ -187,3 +187,67 @@ describe('saveProductMixManual', () => {
     expect(upsertCalls).toHaveLength(0);
   });
 });
+
+// Owner request (2026-12-03): reconcile DoorDash/Uber Eats marketplace data against POS. No
+// DoorDash/Uber Eats API or connector exists yet, so these save the owner's own Uber Eats
+// merchant-portal CSV exports (parsed by src/parsers/index.js's parseUberEatsPayoutSummary/
+// parseUberEatsOrderDetail — see that file's own tests for real-fixture parse coverage). Plain
+// upserts, same reasoning as saveProductMixManual above: no `source` column, no auto-pull
+// counterpart to protect against.
+describe('saveUberEatsPayoutSummary', () => {
+  it('maps a parsed row onto the real uber_eats_payout_summary columns', async () => {
+    const { saveUberEatsPayoutSummary } = await import('../lib/supabase.js');
+    const rows = [{
+      loc: '24471', storeName: "McDonald's® (1202 Cooper Dr)", storeUuid: 'abc-123',
+      orderCount: 14, salesExclTax: 303.96, taxOnSales: 21.52, salesInclTax: 325.48,
+      marketplaceFee: -38.31, marketplaceFacilitatorTax: -18.05,
+      totalPayout: 209.94, payoutDate: new Date(2026, 5, 1, 12, 0, 0), payoutReferenceId: 'ILDOX9WT8SUE3FK',
+    }];
+    const res = await saveUberEatsPayoutSummary(rows);
+    expect(res.saved).toBe(1);
+    expect(upsertCalls).toHaveLength(1);
+    expect(upsertCalls[0].table).toBe('uber_eats_payout_summary');
+    expect(upsertCalls[0].opts).toEqual({ onConflict: 'loc,payout_reference_id' });
+    expect(upsertCalls[0].rows[0]).toMatchObject({
+      loc: '24471', store_name: "McDonald's® (1202 Cooper Dr)",
+      order_count: 14, sales_excl_tax: 303.96, tax_on_sales: 21.52, sales_incl_tax: 325.48,
+      marketplace_fee: -38.31, marketplace_facilitator_tax: -18.05,
+      total_payout: 209.94, payout_date: '2026-06-01', payout_reference_id: 'ILDOX9WT8SUE3FK',
+    });
+  });
+
+  it('drops a row missing loc or payout_reference_id', async () => {
+    const { saveUberEatsPayoutSummary } = await import('../lib/supabase.js');
+    const res = await saveUberEatsPayoutSummary([{ loc: null, payoutReferenceId: 'X' }, { loc: '24471', payoutReferenceId: null }]);
+    expect(res.saved).toBe(0);
+    expect(upsertCalls).toHaveLength(0);
+  });
+});
+
+describe('saveUberEatsOrderDetail', () => {
+  it('maps a parsed order row onto the real uber_eats_order_detail columns', async () => {
+    const { saveUberEatsOrderDetail } = await import('../lib/supabase.js');
+    const rows = [{
+      loc: '5985', storeName: "McDonald's® (2227 W Main St)", orderId: '#F402F', workflowId: 'wf-1',
+      orderChannel: 'UberEats Android', orderStatus: 'Completed',
+      orderDate: new Date(2026, 10, 1, 12, 0, 0), orderCompletionTime: new Date(Date.UTC(2026, 10, 1, 11, 33, 18)),
+      salesExclTax: 7.34, taxOnSales: 0.69, totalPayout: 6.17, marketplaceFee: -1.17, marketplaceFeePct: 16,
+    }];
+    const res = await saveUberEatsOrderDetail(rows);
+    expect(res.saved).toBe(1);
+    expect(upsertCalls[0].table).toBe('uber_eats_order_detail');
+    expect(upsertCalls[0].opts).toEqual({ onConflict: 'loc,order_id,item_name,requested_quantity,unit_price' });
+    expect(upsertCalls[0].rows[0]).toMatchObject({
+      loc: '5985', order_id: '#F402F', workflow_id: 'wf-1',
+      order_channel: 'UberEats Android', order_status: 'Completed', order_date: '2026-11-01',
+      sales_excl_tax: 7.34, tax_on_sales: 0.69, total_payout: 6.17, marketplace_fee: -1.17, marketplace_fee_pct: 16,
+    });
+  });
+
+  it('drops a row missing loc or order_id', async () => {
+    const { saveUberEatsOrderDetail } = await import('../lib/supabase.js');
+    const res = await saveUberEatsOrderDetail([{ loc: null, orderId: '#X' }, { loc: '5985', orderId: null }]);
+    expect(res.saved).toBe(0);
+    expect(upsertCalls).toHaveLength(0);
+  });
+});

@@ -358,7 +358,7 @@ import { configureLazyFill } from '../engine/metric-source.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
+import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
@@ -402,7 +402,7 @@ import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAuto
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
-import { detectType, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, parseLifeLenzLabor, parseMbiLaborAnalysisWb, parsePeopleSkillsWb, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, opsReportIsDaily, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../parsers/index.js';
+import { detectType, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, parseLifeLenzLabor, parseMbiLaborAnalysisWb, parsePeopleSkillsWb, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, opsReportIsDaily, locFromFilename, lastDateFromFilename, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, ensureParsersXLSXReady } from '../parsers/index.js';
 import { ensureInventoryXLSXReady } from '../parsers/inventory-parse.js';
 import { TutorialOverlay, shouldShowTutorial, resetTutorial } from '../views/tutorial.js';
 import { QuickUploadView } from '../views/quick-upload-view.js';
@@ -4274,6 +4274,28 @@ function App() {
               saveSmgFullscale(fsRows).catch(e=>console.warn('[smg_fullscale] save error:',e));
             }
             loaded.push({name:file.name,type});
+          } else if(type.type==='uber-eats-payout'){
+            // Uber Eats merchant-portal Payout Summary -- reconciliation data, not part of
+            // the unified ds view (no panel reads it yet), so saved directly rather than
+            // threaded through mergeDS's generic diff-and-save pattern. See task spawned
+            // 2026-12-03, memory/plan-delivery-platform-reconciliation-2026-12-03.md.
+            const ueRows=parseUberEatsPayoutSummary(wb);
+            if(ueRows.length>0){
+              console.log(`[Meridian] Uber Eats Payout Summary: ${ueRows.length} row(s) from ${file.name}`);
+              saveUberEatsPayoutSummary(ueRows).catch(e=>console.warn('[uber_eats_payout_summary] save error:',e));
+            } else {
+              console.warn('[Meridian] Uber Eats Payout Summary matched but parsed 0 rows:',file.name);
+            }
+            loaded.push({name:file.name,type:{...type,label:type.label+` (${ueRows.length} row${ueRows.length===1?'':'s'})`}});
+          } else if(type.type==='uber-eats-orders'){
+            const ueRows=parseUberEatsOrderDetail(wb);
+            if(ueRows.length>0){
+              console.log(`[Meridian] Uber Eats Order Detail: ${ueRows.length} row(s) from ${file.name}`);
+              saveUberEatsOrderDetail(ueRows).catch(e=>console.warn('[uber_eats_order_detail] save error:',e));
+            } else {
+              console.warn('[Meridian] Uber Eats Order Detail matched but parsed 0 rows:',file.name);
+            }
+            loaded.push({name:file.name,type:{...type,label:type.label+` (${ueRows.length} row${ueRows.length===1?'':'s'})`}});
           } else if(type.type==='ll-labor'){
             const lfzRows=parseLifeLenzLabor(wb);
             if(lfzRows.length>0){
