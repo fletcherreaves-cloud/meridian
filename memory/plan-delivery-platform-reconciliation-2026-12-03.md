@@ -313,7 +313,9 @@ measurement -- exactly the "measure it, don't reason about it" rule paying for i
 - `supabase/schema-qsr-delivery-reconciliation.sql` -- `qsr_tax_details_monthly` (PK `loc,month`,
   14 real columns) and `qsr_delivery_transactions_daily` (PK `loc,date,vendor,channel` --
   **aggregated at parse time**, not stored as 30-40k raw rows/month/store; no per-register/
-  per-manager-name analytic need exists anywhere in this app). Owner needs to run this once.
+  per-manager-name analytic need exists anywhere in this app). ✅ **RESOLVED (2026-12-03) --
+  owner confirmed via "sql done."** Both tables exist in production; do not re-raise this as a
+  pending step.
 - `src/parsers/index.js`: `detectTaxDetailsWorkbook`/`parseTaxDetails` and
   `detectDeliveryTransactionsWorkbook`/`parseDeliveryTransactions` (the latter aggregates the
   raw rows into daily (loc,date,vendor,channel) sums as it parses).
