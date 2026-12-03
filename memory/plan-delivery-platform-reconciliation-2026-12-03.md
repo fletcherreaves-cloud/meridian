@@ -338,6 +338,18 @@ measurement -- exactly the "measure it, don't reason about it" rule paying for i
   daily grain, so there's nothing it adds to this specific check; it may still be useful on its
   own for the non-delivery tax categories (Eat In/TakeOut/Mobile) outside this project's scope.
 
+## Phase 7 — real November analysis + rate-mismatch attribution (same day)
+
+Owner asked for an actual analysis once a full month of real data existed on both sides, and then
+to wire the resulting attribution logic into the panel. Full findings, including a real district-
+wide tax-rate-mismatch problem (traced to a missing municipal/city tax component on 44% of
+mismatched orders) and a real QSRSoft capture gap at one store (20475): see
+`memory/finding-november-tax-reconciliation-2026-12-03.md`. Engine: `classifyRateMismatch` in
+`delivery-reconciliation.js`, wired into `checkOrdersTax`'s optional full-rate-breakdown input.
+UI: the panel's Per-Order Tax Check table now shows a Diagnosis column (purple "Missing
+Municipal ($X.XX)" where the pattern decisively holds, red "⚠ Needs Investigation" otherwise) plus
+two new summary tiles.
+
 ## Next step
 
 Once DoorDash login/sample access lands: build the DoorDash sibling ingestion the same way --
@@ -345,4 +357,5 @@ the Transactions export already carries `DoorDash`/`DOORDASH-1AD` rows, so the Q
 DoorDash cross-check is already ingested; only the Uber-Eats-equivalent DoorDash order-level
 source needs building once a real sample exists. Once more real Uber Eats order-detail/
 Transactions history accumulates: watch the "QSRSoft Days Flagged" tile for real recurring
-mismatches worth investigating, rather than one-off noise.
+mismatches worth investigating, rather than one-off noise, and re-run the Phase 7 analysis to see
+whether the missing-municipal pattern and the store-20475 gap persist month over month.

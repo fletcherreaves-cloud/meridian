@@ -81,11 +81,29 @@ function PeriodsTable({ rows }) {
   );
 }
 
+// Diagnosis pill -- decisive attribution where the real pattern holds (missing municipal/city
+// tax component, confirmed 2026-12-03 against the full November history: 44% of rate
+// mismatches), a plain unexplained flag otherwise. Never invents a cause an order doesn't fit --
+// see classifyRateMismatch's own header comment in delivery-reconciliation.js.
+function DiagnosisPill({ diagnosis }) {
+  if (!diagnosis || diagnosis.type === 'correct') return null;
+  if (diagnosis.type === 'missing_municipal') {
+    return span({
+      style: { fontSize: 10, fontWeight: 700, color: '#6d28d9', background: 'rgba(109,40,217,.1)', padding: '2px 7px', borderRadius: 'var(--r)', whiteSpace: 'nowrap' },
+      title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) matches this store's own State+County rate exactly -- the Municipal/city portion appears to be missing from this order.`,
+    }, `Missing Municipal (${fMoney(diagnosis.amount)})`);
+  }
+  return span({
+    style: { fontSize: 10, fontWeight: 700, color: '#ef4444', background: 'rgba(239,68,68,.1)', padding: '2px 7px', borderRadius: 'var(--r)', whiteSpace: 'nowrap' },
+    title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) doesn't match this store's combined rate OR its State+County rate -- doesn't fit the known pattern, needs a human look.`,
+  }, '⚠ Needs Investigation');
+}
+
 function OrdersTable({ rows }) {
   if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No orders match this filter.');
-  const cols = ['Store', 'Order', 'Sales (excl. tax)', 'Tax Charged', 'Effective Rate', 'Expected Rate', 'Rate', 'Split Tax', 'Remitted'];
+  const cols = ['Store', 'Order', 'Sales (excl. tax)', 'Tax Charged', 'Effective Rate', 'Expected Rate', 'Rate', 'Diagnosis', 'Split Tax', 'Remitted'];
   return div({ style: { overflowX: 'auto' } },
-    h('table', { style: { width: '100%', minWidth: 780, borderCollapse: 'collapse', fontSize: 11.5 } },
+    h('table', { style: { width: '100%', minWidth: 900, borderCollapse: 'collapse', fontSize: 11.5 } },
       h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
         ...cols.map((lbl, i) => h('th', { key: lbl, style: { textAlign: i >= 2 ? 'right' : 'left', padding: '6px 10px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, lbl)),
       )),
@@ -99,6 +117,7 @@ function OrdersTable({ rows }) {
         h('td', { style: { padding: '5px 10px', textAlign: 'right' } }, r.rateMatches == null ? '—' : (r.rateMatches
           ? span({ style: { color: '#10b981', fontWeight: 700 } }, '✓')
           : span({ style: { color: '#ef4444', fontWeight: 700 }, title: 'Effective rate is outside the default 0.2% tolerance of this store\'s known combined sales tax rate -- a real finding.' }, '✗'))),
+        h('td', { style: { padding: '5px 10px', textAlign: 'right' } }, h(DiagnosisPill, { diagnosis: r.diagnosis })),
         h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.splitTax)),
         h('td', { style: { padding: '5px 10px', textAlign: 'right' } }, r.fullyRemittedByFacilitator == null ? '—' : (r.fullyRemittedByFacilitator
           ? span({ style: { color: '#10b981', fontSize: 10, fontWeight: 700 } }, 'Facilitator')
@@ -166,8 +185,12 @@ export function DeliveryReconciliationPanel({ onClose }) {
 
   const { payoutRows, orderRows, taxRates, transactionsDailyRows } = data || { payoutRows: [], orderRows: [], taxRates: [], transactionsDailyRows: [] };
 
+  // The FULL per-store rate breakdown (not just the combined number) -- checkOrdersTax uses the
+  // breakdown to attribute a mismatch to "missing municipal" wherever that pattern actually
+  // holds (real measurement, 2026-12-03: 44% of November's rate mismatches did), see
+  // delivery-reconciliation.js's classifyRateMismatch.
   const taxRatesByLoc = useMemo(() =>
-    Object.fromEntries(taxRates.filter(r => r.combinedSalesTaxRate != null).map(r => [String(r.loc), r.combinedSalesTaxRate])),
+    Object.fromEntries(taxRates.filter(r => r.combinedSalesTaxRate != null).map(r => [String(r.loc), r])),
   [taxRates]);
 
   const scopedOrderRows = useMemo(() => orderRows.filter(r => scopedLocs.includes(String(r.loc))), [orderRows, scopedLocs]);
@@ -227,6 +250,8 @@ export function DeliveryReconciliationPanel({ onClose }) {
           h(Tile, { label: 'Date Range Pending', value: pendingPeriods, tone: pendingPeriods ? 'warn' : 'good' }),
           h(Tile, { label: 'Orders Checked', value: taxSummary.checkedCount }),
           h(Tile, { label: 'Rate Mismatches', value: taxSummary.rateMismatchCount, tone: taxSummary.rateMismatchCount ? 'bad' : 'good' }),
+          h(Tile, { label: 'Missing Municipal', value: taxSummary.missingMunicipalCount, tone: taxSummary.missingMunicipalCount ? 'warn' : 'good' }),
+          h(Tile, { label: 'Needs Investigation', value: taxSummary.unexplainedMismatchCount, tone: taxSummary.unexplainedMismatchCount ? 'bad' : 'good' }),
           h(Tile, { label: 'Split Tax To Review', value: taxSummary.splitTaxNonZeroCount, tone: taxSummary.splitTaxNonZeroCount ? 'warn' : 'good' }),
           h(Tile, { label: 'No Rate / Not Completed', value: taxSummary.noRateCount + taxSummary.notCompletedCount }),
           h(Tile, {
@@ -252,9 +277,13 @@ export function DeliveryReconciliationPanel({ onClose }) {
           ),
           h(OrdersTable, { rows: shownOrders }),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
-            'Rate ✗ is a real finding — the wrong tax rate was applied. A "Self-remit" Split Tax is expected in a non-facilitator ' +
-            'jurisdiction per Uber\'s own FAQ, not an error on its own — review the amount, don\'t treat it as a bug. Only ' +
-            '"Completed" orders are checked (Canceled/Refund/Unfulfilled rolled into "No Rate / Not Completed" above).'),
+            'Rate ✗ is a real finding — the wrong tax rate was applied. "Missing Municipal" means the effective rate matches ' +
+            'this store\'s own State+County rate exactly — the city/municipal portion appears to be missing — a decisive, ' +
+            'measured pattern (44% of November\'s mismatches). "⚠ Needs Investigation" means the mismatch doesn\'t fit that ' +
+            'pattern or any other checked here — it\'s real, but the cause isn\'t yet known. A "Self-remit" Split Tax is ' +
+            'expected in a non-facilitator jurisdiction per Uber\'s own FAQ, not an error on its own — review the amount, ' +
+            'don\'t treat it as a bug. Only "Completed" orders are checked (Canceled/Refund/Unfulfilled rolled into ' +
+            '"No Rate / Not Completed" above).'),
         ),
         div(null,
           div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
