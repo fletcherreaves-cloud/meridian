@@ -208,7 +208,16 @@ export function DeliveryReconciliationPanel({ onClose }) {
     title: 'Delivery Reconciliation',
     subtitle: 'Uber Eats payout periods (derived date range) + per-order tax verification — DoorDash once a real sample exists',
     onBack: onClose,
-    headerExtra: h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scopeValue, onChange: setScopeValue, variant: 'dropdown', multi: true }),
+    headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scopeValue, onChange: setScopeValue, variant: 'dropdown', multi: true }),
+      // Loads once on mount and caches in state (see the effect above) -- after uploading a new
+      // export through the normal Data Manager flow, this is how to see it without closing and
+      // reopening the whole panel. Resetting `data` to null re-triggers that same effect.
+      btn({
+        className: 'btn btn-sm', disabled: loading, onClick: () => setData(null),
+        title: 'Reload from Supabase -- use this after uploading a new Payout Summary/Order Detail/Tax Details/Transactions export.',
+      }, loading ? '↻ Loading…' : '↻ Refresh'),
+    ),
   },
     loading || data == null
       ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading Uber Eats payout + order history and store tax rates…')
@@ -220,7 +229,11 @@ export function DeliveryReconciliationPanel({ onClose }) {
           h(Tile, { label: 'Rate Mismatches', value: taxSummary.rateMismatchCount, tone: taxSummary.rateMismatchCount ? 'bad' : 'good' }),
           h(Tile, { label: 'Split Tax To Review', value: taxSummary.splitTaxNonZeroCount, tone: taxSummary.splitTaxNonZeroCount ? 'warn' : 'good' }),
           h(Tile, { label: 'No Rate / Not Completed', value: taxSummary.noRateCount + taxSummary.notCompletedCount }),
-          h(Tile, { label: 'QSRSoft Days Flagged', value: dailyFlaggedCount, tone: dailyFlaggedCount ? 'warn' : 'good' }),
+          h(Tile, {
+            label: 'QSRSoft Days Flagged',
+            value: transactionsDailyRows.length === 0 ? '—' : dailyFlaggedCount,
+            tone: transactionsDailyRows.length === 0 ? undefined : (dailyFlaggedCount ? 'warn' : 'good'),
+          }),
         ),
         noRateLocs.length > 0 && div({
           style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '.5px solid rgba(245,158,11,.3)', borderRadius: 'var(--r)', padding: '8px 12px' },
@@ -246,13 +259,22 @@ export function DeliveryReconciliationPanel({ onClose }) {
         div(null,
           div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
             div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)' } }, 'QSRSoft vs. Uber Eats — Daily'),
-            div({ style: { display: 'flex', gap: 4 } },
+            transactionsDailyRows.length > 0 && div({ style: { display: 'flex', gap: 4 } },
               btn({ style: _pillStyle(dailyFilter === 'flagged'), onClick: () => setDailyFilter('flagged') }, 'Flagged Only'),
               btn({ style: _pillStyle(dailyFilter === 'all'), onClick: () => setDailyFilter('all') }, 'All Days'),
             ),
           ),
-          h(DailyCompareTable, { rows: shownDaily }),
-          div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
+          // Distinguish "nothing has been uploaded for this check yet" from "a real flagged
+          // mismatch" -- every row reads qsrTax/qsrSales as null until a Transactions export
+          // has been uploaded (Tax Details alone does NOT feed this check, see the panel's own
+          // footnote below), and without this check the Daily table would otherwise render every
+          // single day across every store as "flagged" the moment ANY Uber Eats data exists,
+          // which reads as a wall of alarms rather than the true state: nothing to compare yet.
+          transactionsDailyRows.length === 0
+            ? div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } },
+              'No QSRSoft Transactions data uploaded yet — upload the Transactions export (not Tax Details, which this check doesn\'t read) through Data Manager to enable this comparison.')
+            : h(DailyCompareTable, { rows: shownDaily }),
+          transactionsDailyRows.length > 0 && div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
             'QSRSoft figures come from the Transactions export (its plain "UberEats" vendor tag only — never the "-1AD"/GMA ' +
             'Delivery variant, which Uber\'s own export never covers). Flagged = more than $1 apart, or a day present on only ' +
             'one side — small gaps are expected between two independent systems; a flagged day is a real one to look at.'),
