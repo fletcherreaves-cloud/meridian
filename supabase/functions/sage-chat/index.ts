@@ -32,6 +32,7 @@ import { closeWindowStartFor, ledgerScopeDiff, crossStoreRecountConsistency, cro
 // specifically so it's testable from the Vitest suite even though this import path isn't.
 import { streamRegistryEntries, classifyStream, summarizeDataHealth } from './data-health.js';
 import { aggregateFormsCompletion, FORMS_NOTE } from './forms-agg.js';
+import { checkOrdersTax } from '../../../src/engine/delivery-reconciliation.js';
 
 const SUPABASE_URL         = Deno.env.get('SUPABASE_URL')!;
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -371,6 +372,24 @@ RBAC: a restricted caller (anyone whose profile scopes them to specific stores) 
     },
   },
   {
+    name: 'check_delivery_tax_rates',
+    description: `Check Uber Eats delivery orders against each store's own sales tax rate, using the SAME engine (checkOrdersTax/classifyRateMismatch) the in-app Delivery Reconciliation panel uses -- this always agrees with that panel.
+Use for questions about: delivery tax rate mismatches, whether Uber Eats is charging the right tax, which stores/orders look off.
+IMPORTANT -- do not overclaim a bug. A mismatched order gets a diagnosis, never a verdict: 'missing_municipal' means the effective rate lands exactly on the store's own State+County rate (no city portion) -- this MAY be a calculation error, OR it may be CORRECT destination-based sourcing (Oklahoma and Florida both source delivery tax to the customer's delivery address, not the store's; a delivery outside city limits legitimately owes no city tax). Neither Meridian's data nor Uber Eats Manager exposes a per-order delivery address, so this cannot be settled at the order level from this tool alone. 'unexplained' means the mismatch fits no known pattern -- flag it for a human, never guess a cause. Always state both possibilities for 'missing_municipal' results; never tell the owner money is definitely owed.
+Only 'Completed' orders are checked. Returns district + per-store counts (checked, rate mismatches, missing_municipal, unexplained) and net dollar impact.
+Set save_finding=true only when the result is genuinely worth a durable record (a real pattern found, not a routine clean check) -- this persists a write-up to the Delivery Reconciliation history, visible to anyone with access to the stores involved.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        start_date: { type: 'string', description: 'Start date YYYY-MM-DD (inclusive). Defaults to 30 days ago.' },
+        end_date: { type: 'string', description: 'End date YYYY-MM-DD (inclusive). Defaults to today.' },
+        locs: { type: 'array', items: { type: 'string' }, description: 'Store loc IDs to filter. Omit for all stores you can see.' },
+        save_finding: { type: 'boolean', description: 'Persist a write-up of this result as a durable finding. Default false -- only set true for a genuinely noteworthy result.' },
+      },
+      required: [],
+    },
+  },
+  {
     name: 'search_qsr_kb',
     description: `Search the official QSRSoft Help Center / Knowledge Base — the vendor's own documentation for how QSRSoft reports, eBOS, DAR, food-cost/FOB, inventory counts, and forms work.
 Use this whenever a question is about HOW QSRSoft works, what a QSRSoft metric/report/field MEANS, how to do something in QSRSoft, or when you need the vendor's authoritative definition to ground an answer (e.g. "how does QSRSoft calculate stat variance", "what is OEPE", "how do I run the raw item report", "what does a red model mean").
@@ -536,7 +555,7 @@ const NO_EXOGENOUS_SIGNAL: TagCoverage = { tagged: {}, covStart: {}, covEnd: {} 
 // service-role client (SUPABASE_SERVICE_KEY, below) bypasses entirely. A no-op in today's
 // single-tenant deployment (every row shares the one tenant_id), but without it a future
 // second tenant's SAGE session would see every other tenant's memory_kb rows mixed in.
-async function runTool(name: string, input: Record<string, unknown>, allowed: Set<string> | null = null, role = 'admin', tenantId: string | null = null): Promise<string> {
+async function runTool(name: string, input: Record<string, unknown>, allowed: Set<string> | null = null, role = 'admin', tenantId: string | null = null, userId: string | null = null): Promise<string> {
   const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
   if (name === 'query_daily_activity') {
@@ -1093,6 +1112,100 @@ async function runTool(name: string, input: Record<string, unknown>, allowed: Se
     return `Logged "${label}" (${eventType}) at ${storeName} on ${dateStart}. ${impactLine}`;
   }
 
+  if (name === 'check_delivery_tax_rates') {
+    const today = new Date().toISOString().slice(0, 10);
+    const endDate = /^\d{4}-\d{2}-\d{2}$/.test(String(input.end_date || '')) ? String(input.end_date) : today;
+    const defaultStart = new Date(Date.now() - 30 * 86400e3).toISOString().slice(0, 10);
+    const startDate = /^\d{4}-\d{2}-\d{2}$/.test(String(input.start_date || '')) ? String(input.start_date) : defaultStart;
+    const locs = input.locs as string[] | undefined;
+    const saveFinding = input.save_finding === true;
+
+    const { data: orderRowsRaw, error: orderErr } = await fetchAllRows(() => {
+      let q = sb
+        .from('uber_eats_order_detail')
+        .select('loc,order_id,order_date,order_status,sales_excl_tax,tax_on_sales')
+        .gte('order_date', startDate).lte('order_date', endDate)
+        // Full upsert-conflict-target order (loc,order_id,item_name,requested_quantity,unit_price
+        // -- see saveUberEatsOrderDetail's onConflict in src/lib/supabase.js), required for
+        // deterministic offset paging: order_date/loc/order_id alone can tie across a single
+        // order's multiple item-line rows.
+        .order('order_date').order('loc').order('order_id').order('item_name').order('requested_quantity').order('unit_price');
+      if (locs?.length && !allowed) q = q.in('loc', locs.map(l => String(parseInt(l, 10)).padStart(7, '0')));
+      return q;
+    }, 500);
+    if (orderErr) return `Database error: ${orderErr.message}`;
+    if (!orderRowsRaw?.length) return `No Uber Eats Order Detail rows found for ${startDate} to ${endDate}. That export may not have been uploaded yet for this window.`;
+
+    const { data: rateRows, error: rateErr } = await sb
+      .from('store_tax_rates')
+      .select('loc,state_tax_rate,county_local_rate,municipal_rate,combined_sales_tax_rate');
+    if (rateErr) return `Database error reading store tax rates: ${rateErr.message}`;
+
+    const taxRatesByLoc: Record<string, { combinedSalesTaxRate: number; stateTaxRate: number | null; countyLocalRate: number | null; municipalRate: number | null }> = {};
+    for (const r of (rateRows || []) as Array<{ loc: string; state_tax_rate: number | null; county_local_rate: number | null; municipal_rate: number | null; combined_sales_tax_rate: number | null }>) {
+      if (r.combined_sales_tax_rate == null) continue;
+      taxRatesByLoc[String(r.loc)] = {
+        combinedSalesTaxRate: r.combined_sales_tax_rate, stateTaxRate: r.state_tax_rate,
+        countyLocalRate: r.county_local_rate, municipalRate: r.municipal_rate,
+      };
+    }
+
+    const orderRows = (orderRowsRaw as Array<{ loc: string; order_id: string; order_status: string | null; sales_excl_tax: number | null; tax_on_sales: number | null }>)
+      .map(r => ({ loc: r.loc, orderId: r.order_id, orderStatus: r.order_status, salesExclTax: r.sales_excl_tax, taxOnSales: r.tax_on_sales }));
+
+    const summary = checkOrdersTax(orderRows, taxRatesByLoc);
+    if (!summary.checkedCount) return `No checkable orders in ${startDate} to ${endDate} (${summary.noRateCount} had no store tax rate on file, ${summary.notCompletedCount} weren't Completed).`;
+
+    const byLoc: Record<string, { checked: number; mismatched: number; missingMunicipal: number; unexplained: number; netDollars: number }> = {};
+    for (const r of summary.results) {
+      const k = (byLoc[r.loc] ||= { checked: 0, mismatched: 0, missingMunicipal: 0, unexplained: 0, netDollars: 0 });
+      k.checked++;
+      if (r.rateMatches === false) {
+        k.mismatched++;
+        if (r.diagnosis?.type === 'missing_municipal') k.missingMunicipal++;
+        else if (r.diagnosis?.type === 'unexplained') k.unexplained++;
+        k.netDollars += r.diagnosis?.amount || 0;
+      }
+    }
+    const storesOut = Object.entries(byLoc).map(([loc, v]) => ({
+      loc, name: STORE_NAMES[loc] || `Store ${loc}`,
+      checked: v.checked, mismatched: v.mismatched,
+      missing_municipal: v.missingMunicipal, unexplained: v.unexplained,
+      net_dollars: Math.round(v.netDollars * 100) / 100,
+    }));
+    const sc = applyScope(storesOut, allowed);
+
+    const result: Record<string, unknown> = {
+      date_range: `${startDate} to ${endDate}`,
+      checked_count: summary.checkedCount, no_rate_count: summary.noRateCount, not_completed_count: summary.notCompletedCount,
+      district: {
+        rate_mismatch_count: summary.rateMismatchCount,
+        missing_municipal_count: summary.missingMunicipalCount,
+        unexplained_count: summary.unexplainedMismatchCount,
+      },
+      stores: sc.stores,
+      interpretation_note: `"missing_municipal" is a measured PATTERN (effective rate lands exactly on State+County), not a confirmed error -- it may be correct destination-based sourcing for a delivery outside city limits. Neither Meridian nor Uber Eats Manager exposes a per-order delivery address, so this cannot be settled at the order level. "unexplained" means the cause isn't known -- never guess one.`,
+    };
+
+    if (saveFinding && summary.rateMismatchCount > 0) {
+      const scopedLoc = (locs?.length === 1) ? locs[0] : null;
+      const title = `Delivery tax check, ${startDate} to ${endDate}${scopedLoc ? ` — ${STORE_NAMES[scopedLoc] || scopedLoc}` : ''}`;
+      const bodyMd = `**${summary.checkedCount} orders checked, ${summary.rateMismatchCount} rate mismatches** ` +
+        `(${summary.missingMunicipalCount} missing-municipal pattern, ${summary.unexplainedMismatchCount} unexplained).\n\n${result.interpretation_note}\n\n` +
+        `Per-store: ${sc.stores.map((s: Record<string, unknown>) => `${s.name} (${s.mismatched}/${s.checked} mismatched, net $${s.net_dollars})`).join('; ')}.`;
+      const { data: ins, error: insErr } = await sb.from('sage_findings').insert([{
+        loc: scopedLoc, title, body_md: bodyMd, confidence: 'corroborated',
+        evidence: [{ tool: 'check_delivery_tax_rates', date_range: `${startDate} to ${endDate}`, checked_count: summary.checkedCount }],
+        linked_panel: 'delivery-reconciliation', created_by: userId,
+      }]).select('id').single();
+      result.finding_saved = !insErr;
+      if (insErr) result.finding_save_error = insErr.message;
+      else result.finding_id = ins?.id;
+    }
+
+    return JSON.stringify(result);
+  }
+
   if (name === 'search_qsr_kb') {
     const raw = String((input.query as string) || '').trim();
     if (!raw) return 'Provide a search query (a QSRSoft concept, report, metric, or how-to).';
@@ -1289,8 +1402,8 @@ Deno.serve(async (req: Request) => {
 
   // RBAC scope for the caller — derived server-side from their profile, never trusted
   // from the client. accessible_locs: null/empty = full access; array = restricted set.
-  let scope: { restricted: boolean; allowed: Set<string> | null; role: string; name: string; tenantId: string | null } =
-    { restricted: false, allowed: null, role: 'admin', name: '', tenantId: null };
+  let scope: { restricted: boolean; allowed: Set<string> | null; role: string; name: string; tenantId: string | null; userId: string | null } =
+    { restricted: false, allowed: null, role: 'admin', name: '', tenantId: null, userId: null };
   try {
     const sbAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
     const { data: { user }, error } = await sbAdmin.auth.getUser(token);
@@ -1303,9 +1416,9 @@ Deno.serve(async (req: Request) => {
     const al = prof?.accessible_locs as string[] | null | undefined;
     const tenantId = (prof?.tenant_id as string | null | undefined) || null;
     if (Array.isArray(al) && al.length) {
-      scope = { restricted: true, allowed: new Set(al.map(normLoc)), role: prof?.role || 'manager', name: prof?.name || '', tenantId };
+      scope = { restricted: true, allowed: new Set(al.map(normLoc)), role: prof?.role || 'manager', name: prof?.name || '', tenantId, userId: user.id };
     } else {
-      scope = { restricted: false, allowed: null, role: prof?.role || 'admin', name: prof?.name || '', tenantId };
+      scope = { restricted: false, allowed: null, role: prof?.role || 'admin', name: prof?.name || '', tenantId, userId: user.id };
     }
   } catch (e) {
     console.warn('[sage-chat] Auth check error:', e);
@@ -1404,7 +1517,7 @@ Deno.serve(async (req: Request) => {
 
           const toolResults: unknown[] = await Promise.all(toolUses.map(async (tu: any) => {
             try {
-              const result = await runTool(tu.name, tu.input as Record<string, unknown>, scope.allowed, scope.role, scope.tenantId);
+              const result = await runTool(tu.name, tu.input as Record<string, unknown>, scope.allowed, scope.role, scope.tenantId, scope.userId);
               return { type: 'tool_result', tool_use_id: tu.id, content: result };
             } catch (e) {
               return { type: 'tool_result', tool_use_id: tu.id, content: `Error: ${e}`, is_error: true };
