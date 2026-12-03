@@ -1321,6 +1321,21 @@ function parseDARData(wb, dateHint) {
 // parent's item # appears exactly once, so the dedup is a no-op there.
 // The sheet's grand-total row (empty Desc, a nonsense Price) is dropped explicitly by its
 // empty Desc, not relied upon to fall out of the dedup.
+// ── Filename-derived loc/date (2026-12-03) ──────────────────────────────────────────────────
+// parsePMixData's own rows carry neither loc nor date (built for a client upload flow that
+// supplies both from already-known upload context) — scripts/qsrsoft-email-parse.mjs's
+// 'pmix-manual' HANDLERS entry already derives them from the filename this same way. Shared
+// here (not duplicated) so the client-side save-on-upload path and the Node local-watcher path
+// agree exactly on the convention, per this repo's own "check whether a helper exists before
+// writing one" rule. lastDateFromFilename takes the LAST date in the name, not the first — a
+// manual export's filename convention is "as of" the end date, same reasoning the Node script's
+// original comment already established for its own now-removed local copy.
+export function locFromFilename(s) { const m = String(s || '').match(/(\d{4,7})/); return m ? m[1] : null; }
+export function lastDateFromFilename(s) {
+  const ms = [...String(s || '').matchAll(/(\d{4}-\d{2}-\d{2})/g)];
+  return ms.length ? ms[ms.length - 1][1] : null;
+}
+
 function parsePMixData(wb) {
   const sh=wb.SheetNames.find(s=>s.toLowerCase().includes('pmix')||s.toLowerCase().includes('product mix'))||wb.SheetNames[0];
   const raw=parseRaw(wb,sh),hi=autoHdrRow(raw,3),h=raw[hi]||[];

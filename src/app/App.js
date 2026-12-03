@@ -358,7 +358,7 @@ import { configureLazyFill } from '../engine/metric-source.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
+import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
@@ -402,7 +402,7 @@ import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAuto
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
-import { detectType, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, parseLifeLenzLabor, parseMbiLaborAnalysisWb, parsePeopleSkillsWb, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, opsReportIsDaily, ensureParsersXLSXReady } from '../parsers/index.js';
+import { detectType, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, parseLifeLenzLabor, parseMbiLaborAnalysisWb, parsePeopleSkillsWb, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, opsReportIsDaily, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../parsers/index.js';
 import { ensureInventoryXLSXReady } from '../parsers/inventory-parse.js';
 import { TutorialOverlay, shouldShowTutorial, resetTutorial } from '../views/tutorial.js';
 import { QuickUploadView } from '../views/quick-upload-view.js';
@@ -4135,6 +4135,11 @@ function App() {
     let _retentionImport=null; // Organization Structure "1st Schedule Week" import summary (dispatch #146)
     const _toDs=r=>r.date instanceof Date?r.date.toISOString().slice(0,10):String(r.date).slice(0,10);
     const _prevDarKeys   =new Set((currentDS.darRows      ||[]).map(r=>r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
+    // Product Mix save-on-upload (task #52, 2026-12-03) — ds.pmixData is keyed by FILENAME
+    // (holding {rows,byFamily} per file), not a flat accumulating array like onHandRows/
+    // varianceRows, so it needs its own diff: track which filenames already existed before this
+    // batch, then after merging, any NEW filename key is this batch's fresh upload.
+    const _prevPmixFiles =new Set(Object.keys(currentDS.pmixData||{}));
     // Track rows parsed in this upload batch so we always upsert them to Supabase (overwrites stale data for corrected re-uploads)
     const _freshLaborRows=[],_freshFobRows=[],_freshOpsRows=[],_freshCtrlRows=[],_freshPeakSvcRows=[],_freshPeakSalesRows=[],_freshAuditRows=[],_freshOnHandRows=[],_freshVarianceRows=[];
     for(const file of fileArr){
@@ -4472,6 +4477,21 @@ function App() {
     if(supabase){
       const newDarRows=(currentDS.darRows||[]).filter(r=>!_prevDarKeys.has(r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
       const _freshPeaksAll=[..._freshPeakSvcRows,..._freshPeakSalesRows];
+      // Product Mix: for each newly-uploaded file, derive loc/date from its FILENAME (parsePMixData's
+      // own rows carry neither — same convention the Node local-watcher's 'pmix-manual' HANDLERS
+      // entry already established, via the shared locFromFilename/lastDateFromFilename helpers so
+      // both paths agree). A file whose name doesn't carry a recognizable store number/date is
+      // skipped (logged, not silently dropped) rather than guessing — mirrors the on-hand/variance
+      // parsers' own "fail loudly on a missing column" discipline.
+      const _freshPmixRows=[];
+      for(const fn of Object.keys(currentDS.pmixData||{})){
+        if(_prevPmixFiles.has(fn))continue;
+        const pmx=currentDS.pmixData[fn];
+        if(!pmx||!pmx.rows||!pmx.rows.length)continue;
+        const loc=locFromFilename(fn),date=lastDateFromFilename(fn);
+        if(!loc||!date){console.warn(`[qsr_pmix_manual] couldn't derive loc/date from filename "${fn}" — not saved to Supabase (still viewable this session).`);continue;}
+        _freshPmixRows.push(...pmx.rows.map(r=>({...r,loc,date})));
+      }
       if(_freshLaborRows .length>0) saveLaborRows (_freshLaborRows ).catch(e=>console.warn('[labor_rows] save error:',e));
       if(_freshFobRows   .length>0) saveFobRows   (_freshFobRows   ).catch(e=>console.warn('[fob_rows] save error:',e));
       if(_freshOpsRows   .length>0) saveOpsRows   (_freshOpsRows   ).catch(e=>console.warn('[ops_rows] save error:',e));
@@ -4481,6 +4501,7 @@ function App() {
       if(_freshAuditRows .length>0) saveAuditRows (_freshAuditRows ).catch(e=>console.warn('[audit_rows] save error:',e));
       if(_freshOnHandRows.length>0) saveOnHandManual(_freshOnHandRows).catch(e=>console.warn('[qsr_onhand] manual save error:',e));
       if(_freshVarianceRows.length>0) saveVarianceManual(_freshVarianceRows).catch(e=>console.warn('[qsr_variance_stat] manual save error:',e));
+      if(_freshPmixRows.length>0) saveProductMixManual(_freshPmixRows).catch(e=>console.warn('[qsr_pmix_manual] manual save error:',e));
     }
     const names=loaded.map(f=>f.name.replace(/\.[^.]+$/,'').split(' ').slice(0,3).join(' ')).join(', ');
     const _skipMsg=_skipped.length?'  ⚠ Skipped '+_skipped.length+' period-summary file'+(_skipped.length>1?'s':'')+' (no daily dates — upload the daily Operations Report instead)':'';
