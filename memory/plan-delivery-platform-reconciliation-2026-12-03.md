@@ -62,8 +62,9 @@ CLAUDE.md's own standing "manual sourcing is always temporary" rule).
   identity PK + a `unique(loc,order_id,item_name,requested_quantity,unit_price)` constraint —
   see that file's own comment for why no small composite key is provably unique without seeing
   a real multi-item-order sample). Same public-read/public-write RLS shape every other recent
-  manual-upload table already carries (`qsr_pmix_manual`/`qsr_dar_manual` precedent). **Needs
-  the owner to run this once in the Supabase SQL editor** — this session has no DDL path.
+  manual-upload table already carries (`qsr_pmix_manual`/`qsr_dar_manual` precedent). ✅
+  **RESOLVED (2026-12-03) — owner confirmed via "sql done."** Both tables exist in production;
+  do not re-raise this as a pending step.
 - **`src/parsers/index.js`**: `detectUberEatsPayoutSummaryWorkbook`/`detectUberEatsOrderDetailWorkbook`
   (content-sniff only — the filename is useless) and `parseUberEatsPayoutSummary`/
   `parseUberEatsOrderDetail`, wired into `detectType()`. Two small date helpers
