@@ -28,7 +28,7 @@ const ALL_STORES = Object.keys(STORE_NAMES).map(loc => ({ loc }));
 const DAYS_BACK = 730;
 
 const fMoney = n => (n == null ? '—' : (n < 0 ? '-$' + Math.abs(n).toFixed(2) : '$' + n.toFixed(2)));
-const fRate = n => (n == null ? '—' : (n * 100).toFixed(2) + '%');
+const fRate = n => (n == null ? '—' : (n * 100).toFixed(3) + '%'); // 3 decimals to match actual rate precision (e.g. 9.125%), and the diagnosis tooltips below which already use toFixed(3)
 const fDate = d => (d instanceof Date && !isNaN(d) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
 
 const _pillStyle = (active) => ({
