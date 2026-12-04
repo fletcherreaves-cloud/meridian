@@ -36,9 +36,14 @@ property of OK/FL tax law, not of which platform delivered the order — but mak
   One real, verified exception: store 3708 (Ardmore-Broadway), transaction `19256350629`, a
   genuine ~$0.52 shortfall on a $39.82 order (7.81% charged vs. the store's real 9.125% rate).
 - `Subtotal tax passed to merchant` (DoorDash's own self-remit column) is **$0.00 on every real
-  Order row** in the whole export — DoorDash is fully the marketplace facilitator for this
-  merchant/period. The facilitator check (`fullyRemittedByFacilitator`) is a real mechanism,
-  trivially clean today — unlike Uber Eats' routine non-facilitator cases.
+  Order row** in the whole export — re-confirmed 2026-12-04 district-wide, all 25 real stores,
+  zero exceptions. Per DoorDash's own Marketplace Facilitator FAQ (see
+  `memory/finding-marketplace-facilitator-faq-2026-12-04.md`), this means this merchant's POS
+  integration simply isn't on DoorDash's "split tax" list — DoorDash remits everything directly
+  for every store, full stop. The facilitator check (`fullyRemittedByFacilitator`) is a real
+  mechanism, trivially clean today — unlike Uber Eats, which per its own equivalent FAQ passes
+  locally-administered tax back to the merchant even within a facilitator state (not a
+  "non-facilitator" distinction, corrected in the linked file).
 
 ## Why the engine logic is NOT a reuse of Uber's functions
 

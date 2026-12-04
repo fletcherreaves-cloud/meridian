@@ -7,6 +7,19 @@ reimplementation) directly against the real November files across the whole dist
 not just the one-store sample used while building the Phase 2-3/6 engine. Two distinct, real,
 separately-caused problems surfaced.
 
+## ⭐ See also, 2026-12-04: `memory/finding-marketplace-facilitator-faq-2026-12-04.md`
+
+Both platforms' own official Marketplace Facilitator FAQs surfaced a far better-documented
+alternative to the destination-sourcing theory below: Uber Eats remits state-administered tax
+directly but passes locally-administered tax (food/beverage, etc.) back to the merchant — a
+general policy that operates *within* a facilitator state (Oklahoma and Florida both are, for
+Uber Eats), not instead of it. That fits Oklahoma's own tax administration (state+county jointly
+OTC-administered, many cities self-administering municipal tax) as well as or better than
+destination-based sourcing, without requiring an unverifiable per-order geocoding theory. Not
+claimed as fully certain — see that file for the honest caveats — but it's the strongest
+candidate explanation found so far, and the real, actionable consequence either way is the same:
+that municipal tax is sitting in the owner's own Uber Eats payouts, his to remit, not Uber's.
+
 ## ⚠️ CORRECTED same day — "missing municipal" may not be an error at all (destination-based sourcing)
 
 Everything below in Finding 1 was written, and shipped (Phase 7, PR #2135), on the assumption
