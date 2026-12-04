@@ -81,14 +81,25 @@ describe('parseReportCsv (real MCP server captures)', () => {
     expect(a['0010034']).toEqual(b['0010034']);
   });
 
-  it('correctly distinguishes near-identical labels "DT GCs" vs "DT GC"', () => {
+  it('correctly distinguishes near-identical labels "DT GCs" vs "DT Where Ordered GCs" (real capture, 2026-12-04)', () => {
+    // Real live MCP response, store 3708, 2026-12-03, requested with the exact field order
+    // TIME_SLICE_FIELDS uses for these two columns. A prior version of this file (and of
+    // scripts/qsrsoft-mcp-pull.mjs's own TIME_SLICE_FIELDS) guessed the dtTransactions column's
+    // header was "DT GC" (singular) based on post_getReportDetail's availableColumns text alone,
+    // never checked against a real response. The server never emits that label — the real one
+    // is "DT Where Ordered GCs" — so dt_transactions silently stayed NULL on all 642 existing
+    // rows until this was caught and the real label captured here.
+    // See memory/finding-qsrsoft-mcp-dt-transactions-label-fix-2026-12-04.md.
     const fields = [
       ['total_dt_transactions', 'totalDriveThruTransactions', 'DT GCs'],
-      ['dt_transactions', 'dtTransactions', 'DT GC'],
+      ['dt_transactions', 'dtTransactions', 'DT Where Ordered GCs'],
     ];
-    const text = `Time Slice Summary (timeSliceSummaryReport), 2026-11-14: 1 row.\n\nLoc,DT GCs,DT GC\n3708,798,750`;
+    const text = `Time Slice Summary (timeSliceSummaryReport), 2026-12-03: 1 row.
+
+Loc,STW GC,All Net Sales,DT Where Ordered GCs,DT Sales,DT GCs,All In Store Sales,All In Store GCs
+3708,1255,14518.22,772,10566.44,962,3951.78,293`;
     const out = parseReportCsv(text, fields);
-    expect(out['0003708']).toEqual({ total_dt_transactions: 798, dt_transactions: 750 });
+    expect(out['0003708']).toEqual({ total_dt_transactions: 962, dt_transactions: 772 });
   });
 
   it('returns an empty object when the header row cannot be located', () => {

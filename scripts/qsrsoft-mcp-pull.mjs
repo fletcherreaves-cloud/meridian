@@ -63,11 +63,17 @@ const addDays = (d, n) => { const r = new Date(d); r.setUTCDate(r.getUTCDate() +
 // the order the `fields` param was requested in (measured live, 2026-11-16 — do not assume
 // structuredContent.grids[x].rows exists; it doesn't). So each entry here carries three things:
 // [snake_case column, API field key for the `fields` request param, exact display label for
-// parsing the CSV header]. Labels are copied verbatim from post_getReportDetail's
-// availableColumns (the text before " - " in each definition) — do not guess or fuzzy-match
-// them; "DT GCs" (totalDriveThruTransactions) and "DT GC" (dtTransactions) are different real
-// fields with near-identical labels. *CompAmt vs-LY-delta fields are deliberately excluded —
-// see schema file header (Meridian computes its own vs-LY via vs-ly.js).
+// parsing the CSV header]. Labels are the ACTUAL CSV header text observed from a live query —
+// do not guess or fuzzy-match them from post_getReportDetail's availableColumns text, which can
+// differ from what the server actually renders: availableColumns describes dtTransactions as
+// "DT GCs", but a live query (2026-12-04) shows the real column header is "DT Where Ordered
+// GCs" (the server disambiguates it from totalDriveThruTransactions's own "DT GCs" column by
+// prefixing it with the row-group name it sits in). A prior version of this file guessed "DT
+// GC" (singular) for this column, which matches no real header, so dt_transactions silently
+// stayed NULL on every one of 642 rows until this was caught (memory/finding-qsrsoft-mcp-
+// dt-transactions-label-fix-2026-12-04.md) and re-verified against a live query before fixing.
+// *CompAmt vs-LY-delta fields are deliberately excluded — see schema file header (Meridian
+// computes its own vs-LY via vs-ly.js).
 const TIME_SLICE_FIELDS = [
   ['stw_gc', 'transactions', 'STW GC'],
   ['all_net_sales', 'allNetSales', 'All Net Sales'],
@@ -89,7 +95,7 @@ const TIME_SLICE_FIELDS = [
   ['mop_all_net_sales', 'mopAllNetSales', 'MOP Sales'],
   ['fc_all_net_sales', 'fcAllNetSales', 'FC All Net Sales'],
   ['dt_all_net_sales', 'dtAllNetSales', 'DT Where Ordered Sales'],
-  ['dt_transactions', 'dtTransactions', 'DT GC'],
+  ['dt_transactions', 'dtTransactions', 'DT Where Ordered GCs'],
   ['instore_all_net_sales', 'instoreAllNetSales', 'In-Store All Net Sales'],
   ['instore_transactions', 'instoreTransactions', 'In-Store GC'],
 ];
