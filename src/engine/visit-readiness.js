@@ -127,7 +127,10 @@ export const READINESS_GAPS = [
 // osat stay manual by necessity) or one that already reads an auto stream directly and
 // correctly (schedGap ← schedRows, LifeLenz). Do not add `srcs:` back to a migrated spec —
 // that is exactly the local-chain drift this dispatch closes.
-const SPEED = [
+// Exported (2026-12-04, composite-indices.js) — the Operational Coherence Score's "speed" and
+// "accuracy" legs reuse these exact specs + the subScore scoring engine below rather than
+// re-deriving the same already-tested, auto-first-sourced scoring logic a second time.
+export const SPEED = [
   { key: 'oepe', label: 'OEPE (DT total, sec)', tgt: 'tOepe', dir: 'lower', band: 0.22, unit: 's',
     pace: 'CFV DT OEPE ≤120s (8 pts, tiered) · RGRV S6 + S7 (trended)' },
   { key: 'kvst', label: 'KVS time (sec)',       tgt: 'tKvst', dir: 'lower', band: 0.35, unit: 's',
@@ -137,7 +140,7 @@ const SPEED = [
   { key: 'r2p',  label: 'R2P front counter (sec)', tgt: 'tR2p',  dir: 'lower', band: 0.30, unit: 's',
     pace: 'CFV In-Restaurant R2P ≤90s (8 pts) · RGRV S13 + S14 (trended)' },
 ];
-const ACCURACY = [
+export const ACCURACY = [
   // Genuinely manual — no API exists for SMG FullScale. Left on the legacy local resolver.
   { key: 'accB2B',  label: 'SMG accuracy (B2B) %', srcs: [['smgFullscale', 'accuracyB2B']],  tgt: 95, dir: 'higher', band: 0.06, unit: 'pct', monthly: true, pct: true,
     pace: 'CFV order accuracy (8 pts, all-or-nothing, every channel)' },
@@ -610,7 +613,7 @@ function scoreMetric(spec, actual, loc) {
 // `missing` names every metric in the group that could NOT be scored and why — the
 // score is a plain mean of the metrics that DID resolve, so the reader has to be able
 // to see what was left out rather than assume full coverage.
-function subScore(ds, specs, loc, cache, asOfMs = Date.now()) {
+export function subScore(ds, specs, loc, cache, asOfMs = Date.now()) {
   let sum = 0, n = 0; const drivers = []; const missing = [];
   for (const spec of specs) {
     const picked = pickValue(ds, spec, loc, cache, asOfMs);
