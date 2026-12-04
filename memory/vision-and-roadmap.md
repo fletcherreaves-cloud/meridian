@@ -149,7 +149,28 @@ See detailed design below. Delivers the visible win AND exercises Workstream A.
   already built inside the Projection Workflow — this just gave them a front door
   (didn't reinvent). The older "Proj vs Actuals" (`pvsa`) nav item is a separate
   forecast-accuracy MAPE backtest — leave it be.
-- **DT/Speed-of-Service → weekly-trend chart by patch/store.**
+- ✅ **DT/Speed-of-Service → weekly-trend chart by patch/store — already shipped, re-measured
+  2026-12-04, do not re-build.** This bullet sat unchecked for 4.5 months after the feature was
+  actually built (shallow-clone history only reaches back to v5.78x-era commits, but every
+  changelog entry from that point on already treats `dt-speedofservice.js` as mature/pre-existing
+  — the build itself predates this doc never being updated, not the other way around). Confirmed
+  live in `src/views/dt-speedofservice.js`'s `DTSpeedOfServicePanel`/`DtTrendChart`/
+  `weeklySeriesFor`: a "Weekly Trend" chart with an **Avg / By store / By patch** toggle
+  (`trendMode`), aggregating Mon–Sun weeks, selectable per station (DT/Front Counter/Kitchen/
+  Beverage — i.e. OEPE, R2P, KVS time), each store's own per-station target
+  (`tOepe`/`tR2p`/`tKvst`) as the green/amber band. Aggregation is dollar/count-weighted, never
+  mean-of-daily-ratios: `weeklySeriesFor` sums each week's raw numerator/denominator components
+  per group and applies the station's ratio formula (`oepeSeconds` for DT) ONCE per week, not an
+  average of daily averages. Nav door confirmed real and reachable:
+  `panel-registry.js`'s `{ id:'dt-sos', ..., kind:'nav', section:'analytics', route:true }`, wired
+  to `routePanel==='dt-sos'` in `App.js`. Scope toggle follows the standard `LocationSelector`
+  pill convention (`mode:'full', variant:'dropdown'`, All→State→Patch→Store), panel uses
+  `RoutePanelShell` (panel contract). Tested: `src/__tests__/dispatch-110-sos-panel.test.js`
+  exercises the real panel end-to-end, including "item 4: the redraw fix also holds in 'By store'
+  and 'By patch' trend modes" — asserting the series actually change (not just render) when the
+  toggle is switched. See `memory/finding-dt-speed-weekly-trend-already-shipped-2026-12-04.md`
+  for the full measurement. If a genuine gap is ever found here (e.g. a specific station or
+  metric not yet trended weekly), it's a small follow-on to this file, not a from-scratch build.
 
 ## Workstream D — UX Coherence & Audit (best-in-class pass)
 - ~~**Standardize modals:** one modal shell component, one close affordance (single ✕, top-right, 44px), consistent header/padding/safe-area, consistent surfaces/typography.~~ — ✅ DONE v4.938–v4.939 (PRs #102, #106). `src/components/ModalShell.js` built; every real close-button bug (state-dependent style switchers) and every remaining App.js-hosted modal (EOMDashboardPanel, AIBacktestScanner, ProjectionWorkflow, Forecasting Reference, Workflow Guide, About, Morning Brief, EOM Supervisor Summary, Signals) now routes through it; SAGE additionally promoted to a persistent top-bar button + right-side drawer instead of a full-screen overlay. Full detail in [[notes-63-queue]].
@@ -159,7 +180,17 @@ See detailed design below. Delivers the visible win AND exercises Workstream A.
 
 ## Workstream E — Differentiators (the frontier)
 - **Graded-Visit Predictor** (owner's flagship idea): ingest historical **CFV, RGR, Ecosure** grades; map the operational environment (speed, waste, labor, integrity, complaints) in the window preceding each grade; learn the pattern; score each store's current likelihood of passing + the specific levers to pull. New data source to ingest.
-  - ⏸️ **BLOCKED on data (2026-07-23):** owner doesn't have an **EcoSure sample** available yet — can't start ingestion/modeling until at least one graded-visit export is in hand. Resume the moment a sample lands. (Standing note carried per owner request.)
+  - ✅ **CORRECTED 2026-12-04 (strategic review) — the "blocked on data" note above is stale and
+    was superseded 2026-09-12, do not re-raise it.** A real EcoSure integration shipped (Visit
+    Readiness panel, `fsSource:'ecosure'`, see `memory/finding-ecosure-replaces-waste-proxy-2026-09-12.md`)
+    — EcoSure samples have been in hand and in production since then.
+    **But this does not mean the predictor itself was built.** What shipped is a transparent,
+    weighted rule-based composite (Speed/Accuracy/Quality/Leadership vs each store's own
+    DEFAULT_TARGETS) — genuinely valuable, but not a model *trained on the store's own graded-
+    visit history* to find a pattern a human wouldn't see, which was this workstream's original
+    ambition ("learn the pattern"). Do not conflate "Visit Readiness shipped" with "the predictor
+    was built" — they are different claims. Whether the stronger, learned version is still wanted
+    is an open decision, put to the owner 2026-12-04 (`memory/strategic-review-2026-12-04.md`).
 - **Novel composite indices** — e.g. Profit-Leak Index (waste+discount+O/S+OT), Operational Coherence Score (speed+labor+accuracy alignment), Traffic-vs-Sales divergence (guest-count leading indicator).
 - Rule: only build a target/signal when a correlation is established or industry-proven.
 

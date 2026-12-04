@@ -1,0 +1,135 @@
+[
+  {
+    "title": "App-wide Share button for any panel",
+    "body": "Owner asked whether any panel could get a native OS share-sheet button (text/email/Notes/etc.) to replace and enhance the current scattered print/export/copy buttons. The underlying primitive shipped and works, but it was only wired into two narrow link-copy buttons (Count Cycle, EOM Scoreboard) — the owner later asked 'where do I find that share feature' after the narrow version shipped, confirming the real, app-wide ask still doesn't exist.",
+    "source": "memory/project-backlog.md — \"Idea logged for later (2026-08-30, owner) — native OS Share sheet\", corrected 2026-09-01 (same section)",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Link cash-controls loss-prevention metrics into food-cost/FOB reporting",
+    "body": "Owner, mid-conversation, unprompted: \"which reminds me, at some point we have to link cash controls to food cost and report that as well.\" Specifically flagged meal-discount % as a real crossover metric (comp meals are real dollars leaving the food-cost bucket) worth surfacing in the EOM/FOB report family — the underlying Controls loss-prevention atoms already exist in Signals, just never pulled into that report.",
+    "source": "memory/project-backlog.md — \"Idea logged for later (2026-08-31, owner) — link cash controls to food cost / FOB reporting\"",
+    "confidence": "medium",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Make the location picker consistent everywhere (dropdown vs. cluttered full list)",
+    "body": "Owner asked to sweep the app so every location picker works the same way — some panels show a clean drill-down (All to State to Patch to Store), others dump every pill flat and look cluttered. Confirmed by grep: 5 panels still use the cluttered full-list mode while a dozen+ already use the cleaner progressive mode, and one panel (eom-dashboard.js) uses both inconsistently in different places within itself.",
+    "source": "memory/project-backlog.md — \"Queued 2026-11-01 — two pre-beta cleanup items\" §A",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Let an admin restrict individual users from specific panels, not just whole roles",
+    "body": "Owner said he'll want to restrict any panel for any specific person he chooses, ahead of handing out logins to outside operators. Confirmed by code review: access control today is 100% role-based with no per-user override of any kind anywhere in the schema or permission engine, so every person with the same role sees an identical panel set.",
+    "source": "memory/project-backlog.md — \"Queued 2026-11-01 — two pre-beta cleanup items\" §B",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Wire the new Lindsay store's sales-ramp model into actual Monthly Projections",
+    "body": "Owner explicitly asked to wire new-store Lindsay (44689) into Monthly Projections using the comparable-store ramp research already built. The org-structure setup and the data pulls for 44689 are live, and the store has since opened — but the actual comparable-store ramp-blend engine was shipped standalone and was never connected to what Projections/Smart Targets reads for that store's forecast.",
+    "source": "memory/project-backlog.md — \"Queued 2026-11-01 — wire 44689 (Lindsay relocation) into Monthly Projections\"",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Admin-authored announcement banner for app-wide outage/status messages",
+    "body": "Prompted by a real LifeLenz outage, owner asked for a way to push a dismissible bulletin-style banner to all users (like LifeLenz's own MFA notice bar) without needing a code deploy each time. Confirmed by grep: Meridian has three banners today and every one is hardcoded client-side copy — there is no admin-authored, server-driven announcement mechanism at all.",
+    "source": "memory/project-backlog.md — \"Queued 2026-11-01 — admin-authored mass-communication banner/alert\"",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Let a role delegate panel access to the roles below it",
+    "body": "In the same brain-dump session, owner asked for role-based panel active/inactive toggles plus letting a role grant additional panel access to lower roles it manages (a master/admin setup). This overlaps the separate per-user access-restriction ask above and was flagged to be reconciled with it, not built twice — neither has been built yet.",
+    "source": "memory/project-backlog.md — \"Queued 2026-11-02 — large owner brain-dump\", item 4",
+    "confidence": "medium",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Real interactive Getting Started tour, not just the narrow nav walkthrough",
+    "body": "Owner asked for a knowledge-base/help refresh plus a role-based interactive Getting Started tool covering core usage, settings, and rearranging the At-A-Glance layout. Only a narrow first-login nav walkthrough overlay shipped since — the fuller, role-aware onboarding tool covering settings and AAG customization doesn't appear to exist.",
+    "source": "memory/project-backlog.md — \"Queued 2026-11-02 — large owner brain-dump\", item 5",
+    "confidence": "medium",
+    "status_hint": "possibly already done, needs a quick check"
+  },
+  {
+    "title": "No Terms of Use, Privacy Policy, or copyright registration before wider deployment",
+    "body": "Ahead of bringing on outside operators and possibly a second organization, a dedicated planning pass recommended a ToS/EULA, a Privacy Policy, a Data Processing Agreement, and US copyright registration for the codebase — none of which exist today for an app that will hold another business's employee PII (names, pay rates, schedules, disciplinary records). A real step toward beta, not yet started.",
+    "source": "memory/project-backlog.md — \"Queued 2026-11-02 — large owner brain-dump\", item 11; memory/plan-legal-ip-protection-2026-11-04.md",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Targets can't get a genuinely new custom metric yet, only reshape existing ones",
+    "body": "Owner asked to be able to add or remove metrics/categories on Monthly and Yearly Targets. What shipped lets him hide, rename, and regroup EXISTING fields, but adding a metric that has no backing data column at all was explicitly scoped and then deliberately deferred as future work, pending a real schema change the owner would need to run himself.",
+    "source": "memory/plan-target-field-customization-2026-11-04.md — \"Tier 2 (future, NOT built, deliberately deferred)\"",
+    "confidence": "medium",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Two already-proven panels were never promoted out of Test Kitchen as recommended",
+    "body": "A dedicated real-estate review found Opportunity $ and Form Completions were both explicitly called out as proven, non-experimental panels that should be promoted out of the hidden-when-betaMode Test Kitchen — and three sibling panels from that same report (Projections, Proj vs Actuals, DI Calibration) WERE promoted the same week. These two were simply never flipped; confirmed still `kind:'test-kitchen'` in the live registry.",
+    "source": "memory/finding-realestate-review-2026-11-07.md (Notes 73 #5, task #112); verified against src/app/panel-registry.js (opportunity-dollars, forms-completion)",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Role-based depth tuning: the easy phase shipped, the real layout work never started",
+    "body": "Owner asked to systematically tune panel depth/terminology/perspective by role across the app, not just ad hoc. A scoping doc split this into three phases; Phase 1 (re-voicing SAGE, District Priority Brief, Intelligence Brief) shipped, but Phase 2 (real role-conditional layout changes to Store Dashboard and Visit Readiness) and Phase 3 (extending win-celebration to other role-voiced surfaces) are still sitting on five open questions the owner never answered.",
+    "source": "memory/plan-role-based-depth-tuning-2026-11-08.md (task #110, Notes 73 item 3)",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Huddle Phase 2: two of four planned features never built (Pre-Warn, Cross-Role Relay)",
+    "body": "A scoping pass named four Huddle Phase 2 concepts the owner and the team dreamed up together — Memory, The Save, Pre-Warn, and Cross-Role Relay. Memory and The Save shipped; Pre-Warn (warning a GM of a likely risk before the shift it matters for) and Cross-Role Relay (making sure the right role, not just whoever happened to see it, gets told about a flagged win or risk) were never started, still pending answers to their own open design questions.",
+    "source": "memory/plan-huddle-phase2-2026-11-08.md (task #125)",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "Forecasting Command Center's second phase (the exception rail) never started",
+    "body": "The Forecasting Command Center plan ported the owner's own real forecasting workbook logic into the app as Phase 1, which shipped and was explicitly confirmed complete. Phase 2 — a small panel surfacing which stores' forecasts are flagged as exceptions, meant to ship real value before the full landing page exists — was the clearly-scoped next step and was never started.",
+    "source": "memory/plan-forecasting-command-center-2026-11-04.md",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "\"The Bridge\" — the owner's own home-screen concept — was never built",
+    "body": "A \"Four Decks\" exploration sketched four role-based home screens: The Patch (supervisor), Game Plan (GM), Shift Scoreboard (SM/AM/DM), and The Bridge (district/VP/Owner/Admin — the owner's own view). The first three shipped for real; The Bridge, the top-tier screen, was never built and has zero code referencing it anywhere in the app.",
+    "source": "memory/plan-the-patch-front-door-2026-11-07.md and memory/plan-game-plan-front-door-2026-11-07.md (\"Deliberately out of scope for this pass\"); verified by grep against src/",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "SAGE never learned to patch its own knowledge gaps",
+    "body": "A design pass for SAGE's knowledge backbone named the natural next increment: when the existing 'wrong SAGE answer -> Task Queue ticket' feedback loop finds the cause was a knowledge gap (not a code bug), automatically feed that back into memory/sage_memory_kb so the same gap can't recur. Flagged as the next real step once the file was committed, and never picked up.",
+    "source": "memory/plan-knowledge-backbone-2026-11-03.md, section \"How this connects to the 'self-learning' conversation\"",
+    "confidence": "medium",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "The Insight Ledger — giving Meridian's own AI findings a memory — stalled after step 1",
+    "body": "Owner, verbatim: \"I remember this and want to not lose it. It is a great idea that needs consideration for proper implementation.\" The idea is a persistent, triaged journal of SAGE/engine findings (reviving the old AIInsightsLog concept, now wired to real producers). Work got as far as a one-time fire-volume measurement meant to decide whether the idea is even viable (step 1, ~2026-08) and explicitly needs a second reading to check whether findings are stable enough to dedupe — that second reading never happened, and the actual ledger was never built.",
+    "source": "memory/project-insight-ledger.md",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  },
+  {
+    "title": "SAGE's new tax-rate tool may still not be live in production",
+    "body": "SAGE++ Tier 1 shipped a real tool (check_delivery_tax_rates) and its backing table the same day this review was run, but the live sage-chat Edge Function was deliberately NOT redeployed — on purpose, pending a code review before it changes what SAGE can do in a live session. No later commit shows that redeploy happening, so the tool may still be inert for real users despite being fully built.",
+    "source": "memory/plan-sage-plus-plus-2026-12-03.md, \"Deliberately NOT done yet\"",
+    "confidence": "high",
+    "status_hint": "possibly already done, needs a quick check"
+  },
+  {
+    "title": "113 unstyled dropdown menus across 37 files were never cleaned up after the audit found them",
+    "body": "A dedicated UI/UX consistency audit (the owner's own ask, acting as \"final quality control engineer\") found 113 hand-rolled native <select> dropdowns across 37 files with no shared style, including one file that disagrees with itself between two dropdowns 29 lines apart. The fix plan (promote the existing private style object to a shared export, convert call sites opportunistically) was written down but never started — the style object is still private/unexported today.",
+    "source": "git commit 3514cd41 \"Audit UI/UX consistency across menus/dropdowns/selectors (Notes 73 #2)\"; verified against src/components/PanelControls.js (_selectStyle still unexported)",
+    "confidence": "high",
+    "status_hint": "still relevant"
+  }
+]

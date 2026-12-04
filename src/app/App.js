@@ -40,7 +40,6 @@ import { LifelenzGapPanel } from '../features/lifelenz.js';
 import { detectCleanDataStart, runModelAssignmentBacktest, calibrateStore } from '../engine/backtest.js';
 import { computeEventFactors } from '../utils/events.js';
 import { analyzeRegisterAudit } from '../utils/register-audit.js';
-import { computeSmartTargets, SmartTargetPanel } from '../features/smart-targets.js';
 // labor-tools.js / store-analytics.js are panel-only modules (155 KB + 161 KB of source) and
 // nothing in them is needed to paint the home screen, so they load on first open instead of being
 // parsed at startup. See the lazyPanel note below for why each gets its own Suspense boundary.
@@ -1659,7 +1658,6 @@ function App() {
   const [showFormsLibrary, setShowFormsLibrary] = useState(false);
   const [showKB, setShowKB] = useState(false);
   const [showEmailDigests, setShowEmailDigests] = useState(false);
-  const [showSmartTargets, setShowSmartTargets] = useState(false);
   // showLocIntel — dispatch #206: replaced by routePanel==='loc-intel' (see routePanel above).
   // showInventory — dispatch #206: replaced by routePanel==='inventory' (see routePanel above).
   // showFOB — Dispatch #55 Part B: replaced by routePanel==='fob-analysis' (see routePanel above).
@@ -4805,7 +4803,7 @@ function App() {
     showModelAssign||
     showPMix||showPVSA||showPace||showYearly||showSchedSum||
     showPriorityBrief||showProjBriefSA||
-    showRevIntel||showOpportunity||showSettings||showSmartTargets||showStoreKB||
+    showRevIntel||showOpportunity||showSettings||showStoreKB||
     showTargets||showUnifiedTargets||showWhyEngine||showAdminPanel||showScheduling||showMonthlyProj||showFormsReviews||showSage||showSmartTargetsV2||showLaborAnalysis||showSkillsMatrix||showPanelManager||showQuickCapture;
 
   // ── Universal Escape hatch  (v4.215) ────────────────────────────────────
@@ -4837,7 +4835,7 @@ function App() {
       setShowModelAssign(false);
       setShowPMix(false);setShowPVSA(false);
       setShowPriorityBrief(false);setShowProjBriefSA(false);
-      setShowRevIntel(false);setShowOpportunity(false);setShowSettings(false);setShowSmartTargets(false);
+      setShowRevIntel(false);setShowOpportunity(false);setShowSettings(false);
       // setShowPricingEngine(false) — retired 2026-09-01 with the showPricingEngine state itself
       // (see the comment at its old declaration site above); routePanel!==null already handles
       // Escape for it, same pattern as setShowPlanningHub below.
@@ -5079,7 +5077,6 @@ function App() {
         if(modal==='troubleshoot')   setShowTroubleshoot(true);
         if(modal==='kb')             setShowKB(true);
         if(modal==='email-digests')  setShowEmailDigests(true);
-        if(modal==='smart-targets')  setShowSmartTargets(true);
         if(modal==='loc-intel')      perm('analytics.store')&&goRoute('loc-intel');
         if(modal==='inventory')      perm('analytics.store')&&goRoute('inventory');
         if(modal==='launch-planner') perm('analytics.store')&&goRoute('launch-planner');
@@ -5592,7 +5589,11 @@ function App() {
     showKB&&h(KnowledgeBasePanel,{onClose:()=>setShowKB(false)}),
     showEmailDigests&&h(EmailDigestSubscriptionsPanel,{onClose:()=>setShowEmailDigests(false)}),
     uploadReport&&h(UploadSummaryModal,{report:uploadReport,onClose:()=>setUploadReport(null)}),
-    showSmartTargets&&h(SmartTargetPanel,{stores:scopedStores,ds,settings,onClose:()=>setShowSmartTargets(false)}),
+    // showSmartTargets/SmartTargetPanel — RETIRED (2026-12-04 strategic review): the v1 panel
+    // had no reachable nav entry or in-app link, only a dead URL deep-link nobody used. Its one
+    // genuinely live export (trendSlope) was relocated to engine/fob-reference.js; its one real,
+    // owner-requested feature still missing from the live v2 panel (custom lookback period) was
+    // delivered fresh there instead. See memory/strategic-review-2026-12-04.md.
     // showLocIntel — Dispatch #206: moved to the routePanel gate in the main content area
     // (LocationIntelligence carries RoutePanelShell internally when not embedded; see
     // routePanel==='loc-intel').

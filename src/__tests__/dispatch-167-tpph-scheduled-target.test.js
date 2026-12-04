@@ -2,16 +2,21 @@
 // @ts-nocheck
 // Dispatch #167 -- TPPH auto-target calc (FR: "TPPH - Calculate TPPH targets automatically").
 // The engine (schedule-summary.js's rollup()) already computed this correctly; this dispatch
-// only SURFACES it in two places: Smart Targets (additive "Scheduled" target alongside the
-// existing trailing-history "Trend" target) and Projection Workspace (a new integration point --
-// nothing in that file previously read computeSmartTargets or schedule-summary.js at all).
+// surfaced it in Projection Workspace (a new integration point -- nothing in that file
+// previously read schedule-summary.js at all).
 //
-// Renders the REAL SmartTargetPanel and the REAL ProjectionWorkflow (not the math in isolation),
-// per this repo's "would this verification still pass if reverted?" standing rule -- an
-// engine-only test can't prove either panel is actually wired to it. Also reconciles the
-// surfaced number against Schedule Summary's own `computeScheduleSummary().tpmh` for the
-// IDENTICAL store-week, per the "when two panels disagree on one number" rule -- all three
-// surfaces must show the same figure for the same computation.
+// ⚠️ TRIMMED 2026-12-04 (strategic review, retiring the dead v1 Smart Targets file) -- this
+// file originally also rendered features/smart-targets.js's SmartTargetPanel/computeSmartTargets
+// as a second "surface" of the same reconciliation, since dispatch #167 surfaced the Scheduled
+// TPPH figure there too at the time. That panel turned out to have no reachable nav entry or
+// in-app link (a dead URL deep-link only) and was retired; computeSmartTargets had no other
+// caller, so testing it protected nothing real. Removed both describe blocks that exercised
+// them. The ProjectionWorkflow block below is untouched and still independently reconciles
+// against Schedule Summary's own computeScheduleSummary().tpmh, which is the real, live surface.
+//
+// Renders the REAL ProjectionWorkflow (not the math in isolation), per this repo's "would this
+// verification still pass if reverted?" standing rule -- an engine-only test can't prove the
+// panel is actually wired to it.
 //
 // NOTE on the fixture rows: schedule row `date` fields are built with `new Date(...)` freshly
 // INSIDE each test/section (via mkSchedRows()), never once at module scope -- vi.setSystemTime
@@ -24,7 +29,6 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { computeScheduleSummary } from '../engine/schedule-summary.js';
-import { computeSmartTargets, SmartTargetPanel } from '../features/smart-targets.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,99 +67,6 @@ function baseDs(schedRows) {
     fobRows: [], targets: {}, storeIds: ['6838'], glimpseRows: [], qsrActSummaryRows: [], qsrFobRows: [],
   };
 }
-
-describe('#167 computeSmartTargets — Scheduled TPPH reconciles to Schedule Summary exactly', () => {
-  it('matches Schedule Summary\'s own tpmh for the identical store-week (4.92)', () => {
-    const schedRows = mkSchedRows();
-    const expectedTpmh = computeScheduleSummary(schedRows).weeks[0].stores.find(s => s.loc === '6838').tpmh;
-    expect(expectedTpmh).toBeCloseTo(4.92, 2);
-
-    const ds = baseDs(schedRows);
-    const now = new Date('2026-07-24T12:00:00'); // any day inside the fixture week
-    const results = computeSmartTargets('6838', ds, {}, now);
-    expect(results.tpph.scheduled).toBeTruthy();
-    expect(results.tpph.scheduled.tpmh).toBeCloseTo(expectedTpmh, 10); // exact reconciliation
-    expect(results.tpph.scheduled.tpmh).toBeCloseTo(4.92, 2);
-  });
-
-  it('is additive -- the existing trailing-history tpph target is untouched', () => {
-    const ds = baseDs(mkSchedRows());
-    const results = computeSmartTargets('6838', ds, {}, new Date('2026-07-24T12:00:00'));
-    // No laborRows at all in this fixture -> the trailing-trend engine legitimately has
-    // nothing to compute from (recent === null); the point is the KEY still exists and the
-    // scheduled figure lives alongside it, not in place of it.
-    expect(results.tpph).toHaveProperty('recent');
-    expect(results.tpph).toHaveProperty('proposedMonthly');
-    expect(results.tpph).toHaveProperty('scheduled');
-  });
-
-  it('is null when the store has no published schedule for the current week', () => {
-    const ds = baseDs(mkSchedRows());
-    // "now" far outside the fixture's week -> currentScheduleWeekRange finds no matching rows.
-    const results = computeSmartTargets('6838', ds, {}, new Date('2026-01-05T12:00:00'));
-    expect(results.tpph.scheduled).toBeNull();
-  });
-
-  it('accepts any loc zero-padding (matches computeScheduleRollup\'s own contract)', () => {
-    const ds = baseDs(mkSchedRows());
-    const results = computeSmartTargets('0006838', ds, {}, new Date('2026-07-24T12:00:00'));
-    expect(results.tpph.scheduled.tpmh).toBeCloseTo(4.92, 2);
-  });
-});
-
-describe('#167 SmartTargetPanel — real component surfaces the Scheduled TPPH target', () => {
-  let container, root;
-  beforeEach(() => {
-    vi.setSystemTime(new Date('2026-07-24T09:00:00')); // inside the fixture week
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-  });
-  afterEach(() => {
-    act(() => { root.unmount(); });
-    container.remove();
-    vi.useRealTimers();
-  });
-
-  // The panel's own grid computation runs behind a real setTimeout(...,50) (not a resolved
-  // promise), so this waits a fixed, comfortably-longer real duration across several act()
-  // ticks rather than exiting the moment two consecutive polls happen to read the same
-  // (still-"Computing…") text -- that early-exit shape reports "stable" before the 50ms
-  // timer has even fired.
-  async function flush(totalMs = 300, stepMs = 20) {
-    for (let waited = 0; waited < totalMs; waited += stepMs) {
-      await act(async () => { await new Promise(r => setTimeout(r, stepMs)); });
-    }
-  }
-
-  it('renders both a Trend target and a Scheduled target for TPPH, and they read as different figures', async () => {
-    const ds = baseDs(mkSchedRows());
-    const stores = [{ loc: '6838', org: 'Emerald Arches', supervisor: 'X' }];
-    await act(async () => {
-      root.render(React.createElement(SmartTargetPanel, { stores, ds, settings: {}, onClose: () => {} }));
-    });
-    await flush();
-
-    // Click the TPPH cell for the store to open its detail panel. Locate it by column
-    // position under the real rendered header (not a hardcoded index), so this stays correct
-    // if SMART_METRICS is ever reordered.
-    const headerCells = [...container.querySelectorAll('thead th')];
-    const tpphColIdx = headerCells.findIndex(th => th.textContent.trim() === 'TPPH');
-    expect(tpphColIdx).toBeGreaterThan(0);
-    const bodyRow = container.querySelector('tbody tr');
-    expect(bodyRow).toBeTruthy();
-    const tpphCell = bodyRow.querySelectorAll('td')[tpphColIdx];
-    expect(tpphCell).toBeTruthy();
-    await act(async () => { tpphCell.click(); });
-    await flush();
-
-    expect(container.textContent).toMatch(/TREND TARGET/);
-    expect(container.textContent).toMatch(/SCHEDULED TARGET/);
-    // The Scheduled figure must be the reconciled 4.92, in both the grid cell and detail panel.
-    expect(container.textContent).toMatch(/Sched 4\.92/);
-    expect(container.textContent).toMatch(/4\.92/);
-  });
-});
 
 describe('#167 ProjectionWorkflow — real component surfaces the same Scheduled TPPH figure', () => {
   let container, root;
