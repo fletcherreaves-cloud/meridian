@@ -176,6 +176,17 @@ export function checkOrderTax(order, combinedSalesTaxRate, { rateTolerance = 0.0
 // lands on State+County," nothing more. See the memory file's "CORRECTED" section for the full
 // reasoning and the (non-cheap) remaining paths.
 //
+// ADDENDUM 2026-12-04 (memory/finding-marketplace-facilitator-faq-2026-12-04.md): a much better-
+// documented alternative to destination-sourcing surfaced from Uber Eats' own Marketplace
+// Facilitator FAQ -- Uber remits state-administered tax directly but passes locally-administered
+// tax (food/beverage, etc.) back to the merchant, a general-purpose policy that applies WITHIN a
+// facilitator state, not a facilitator-vs-non-facilitator distinction. Oklahoma's state+county
+// tax is jointly OTC-administered while many OK cities self-administer their own municipal tax --
+// a plausible, better-fitting mechanism for the exact State+County-remitted/Municipal-passed-back
+// pattern below than a per-order geocoding theory neither Meridian nor the owner can verify. Not
+// claimed as fully certain (neither FAQ names Oklahoma's state/county/municipal split explicitly)
+// -- this does not replace the honest uncertainty above, it adds a stronger candidate to it.
+//
 // `rateInfo` is the FULL per-store rate breakdown (loadStoreTaxRates()'s own row shape:
 // {combinedSalesTaxRate, stateTaxRate, countyLocalRate, municipalRate, ...}), not just the bare
 // combined number checkOrderTax takes -- the attribution needs the components, not just the
@@ -650,12 +661,18 @@ export function summarizeUberEatsFacilitatorRemittance(orderDetailRows, taxRates
 // as checkDoorDashOrderTax's own header comment): facilitatorRemitted is
 // abs(subtotalTaxRemittedByDoordash) (negative on the real column when DoorDash withheld+
 // remitted it), selfRemitRemaining's signed input is subtotalTaxPassedToMerchant directly.
-// Expect this to read near-zero almost everywhere -- confirmed in
-// memory/finding-doordash-reconciliation-2026-12-04.md: `subtotalTaxPassedToMerchant` was $0.00
-// on every real Order row in the full November export except one real ~$0.52 shortfall at store
-// 3708 (Ardmore-Broadway). That's a correct result of DoorDash being fully the marketplace
-// facilitator for this merchant/period, not a bug to "fix" into showing something else. Same
-// scope as checkDoorDashOrdersTax: only real 'Order' transactions, only 'Delivered' ones count
+// CORRECTED 2026-12-04 (memory/finding-marketplace-facilitator-faq-2026-12-04.md): an earlier
+// version of this comment claimed "$0.00 except one real ~$0.52 shortfall at store 3708" -- that
+// exception is WRONG. Re-verified directly against live data, district-wide: `subtotalTaxPassed
+// ToMerchant` is $0 across ALL 25 real stores for the full November export, zero exceptions, no
+// conflation. The real $0.52 figure at store 3708 (transaction 19256350629) is a SEPARATE,
+// unrelated finding -- a rate-mismatch/under-collection case (DoorDash correctly remitted 100%
+// of the $3.11 it actually collected; it collected less than the store's real rate implies it
+// should have). Per DoorDash's own Marketplace Facilitator FAQ, this merchant's POS integration
+// is simply not on DoorDash's "split tax" list (the May-2026-rollout "select POS integrations"
+// cohort) -- DoorDash remits 100% of applicable tax directly for every store in this district,
+// full stop. Not a geography or per-store question. Same scope as checkDoorDashOrdersTax: only
+// real 'Order' transactions, only 'Delivered' ones count
 // as a completed sale.
 export function summarizeDoorDashFacilitatorRemittance(transactionRows) {
   const map = new Map();
