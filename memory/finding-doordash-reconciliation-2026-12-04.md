@@ -36,9 +36,14 @@ property of OK/FL tax law, not of which platform delivered the order — but mak
   One real, verified exception: store 3708 (Ardmore-Broadway), transaction `19256350629`, a
   genuine ~$0.52 shortfall on a $39.82 order (7.81% charged vs. the store's real 9.125% rate).
 - `Subtotal tax passed to merchant` (DoorDash's own self-remit column) is **$0.00 on every real
-  Order row** in the whole export — DoorDash is fully the marketplace facilitator for this
-  merchant/period. The facilitator check (`fullyRemittedByFacilitator`) is a real mechanism,
-  trivially clean today — unlike Uber Eats' routine non-facilitator cases.
+  Order row** in the whole export — re-confirmed 2026-12-04 district-wide, all 25 real stores,
+  zero exceptions. Per DoorDash's own Marketplace Facilitator FAQ (see
+  `memory/finding-marketplace-facilitator-faq-2026-12-04.md`), this means this merchant's POS
+  integration simply isn't on DoorDash's "split tax" list — DoorDash remits everything directly
+  for every store, full stop. The facilitator check (`fullyRemittedByFacilitator`) is a real
+  mechanism, trivially clean today — unlike Uber Eats, which per its own equivalent FAQ passes
+  locally-administered tax back to the merchant even within a facilitator state (not a
+  "non-facilitator" distinction, corrected in the linked file).
 
 ## Why the engine logic is NOT a reuse of Uber's functions
 
@@ -94,6 +99,16 @@ Transactions date range.
   understanding that gap would have shipped something wrong by construction.
 - Error Charges' own itemized reason-code taxonomy — out of scope per the original dispatch; raw
   text captured verbatim in `doordash_transactions.description` for any `'Error Charge'` row.
+- **The destination-based-sourcing question above is now partially answered — manually, not
+  automated.** `memory/finding-doordash-destination-sourcing-2026-12-04.md` (2026-12-04) pulled
+  real per-store delivery-destination data from a different DoorDash source (the merchant
+  portal's "Top delivery destinations" card, owner-captured via DevTools, 8 of ~25 stores) to
+  test three hypotheses for why some stores show disproportionate self-remit/rate-mismatch flags
+  (cross-state delivery, Tinker AFB proximity, tribal land). All three were ruled out. The real
+  pattern is ordinary county-convergence geography — Harrah (34222) and Tecumseh (33704) sit
+  where multiple county lines meet and show genuine cross-county delivery spread, while every
+  geographically-isolated store checked shows none. It does **not** explain the one
+  already-confirmed mismatch (store 3708/Ardmore-Broadway) above, which stays `'unexplained'`.
 
 ## Verification performed
 
