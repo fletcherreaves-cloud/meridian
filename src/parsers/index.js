@@ -316,6 +316,16 @@ function detectType(filename, wb){
   if(wb&&detectUberEatsPayoutSummaryWorkbook(wb))return{type:'uber-eats-payout',label:'Uber Eats Payout Summary',dr,confidence:'high'};
   if(wb&&detectDeliveryTransactionsWorkbook(wb))return{type:'qsr-delivery-transactions',label:'QSRSoft Delivery Transactions',dr,confidence:'high'};
   if(wb&&detectTaxDetailsWorkbook(wb))return{type:'qsr-tax-details',label:'QSRSoft Tax Details',dr,confidence:'high'};
+  // DoorDash "FINANCIAL" merchant-portal exports (2026-12-04) -- unlike Uber Eats, the filename
+  // IS informative ("FINANCIAL_DETAILED_TRANSACTIONS_...", "FINANCIAL_PAYOUT_SUMMARY_...", real
+  // owner-supplied samples), so each detect function checks filename first and content second.
+  // Order matters: Detailed/Payout Summary (the two real tables) are checked before the two
+  // byte-identical-subset exports (Simplified/Error Charges, routed to a no-op -- see
+  // parseDoorDashDetailedTransactions' own header comment for the measurement).
+  if(wb&&detectDoorDashDetailedTransactionsWorkbook(wb,filename))return{type:'doordash-transactions',label:'DoorDash Detailed Transactions',dr,confidence:'high'};
+  if(wb&&detectDoorDashPayoutSummaryWorkbook(wb,filename))return{type:'doordash-payout',label:'DoorDash Payout Summary',dr,confidence:'high'};
+  if(wb&&detectDoorDashSimplifiedTransactionsWorkbook(wb,filename))return{type:'doordash-simplified-redundant',label:'DoorDash Simplified Transactions (redundant with Detailed — not ingested)',dr,confidence:'high'};
+  if(wb&&detectDoorDashErrorChargesWorkbook(wb,filename))return{type:'doordash-error-charges-redundant',label:'DoorDash Error Charges & Adjustments (redundant with Detailed — not ingested)',dr,confidence:'high'};
   // Projections file: detected by filename before sniff
   if(fn.includes('projection')&&(filename.endsWith('.xlsm')||filename.endsWith('.xlsx')))
     return{type:'projections',label:'Restaurant Projections',dr,confidence:'high'};
@@ -1461,6 +1471,188 @@ function parseUberEatsOrderDetail(wb){
       totalPayout:parseNum(r[C.totalPayout]), payoutDate:_ueShortDate(r[C.payoutDate]),
       markupAmount:C.markupAmount>=0?parseNum(r[C.markupAmount]):null, markupTax:C.markupTax>=0?parseNum(r[C.markupTax]):null,
       retailerLoyaltyId:r[C.retailerLoyaltyId]||null, payoutReferenceId:r[C.payoutRefId]||null,
+    });
+  }
+  return rows;
+}
+
+// ── DoorDash manual-upload reconciliation (2026-12-04) ──────────────────────────────────────
+// DoorDash sibling to the Uber Eats block above -- see supabase/schema-doordash-manual.sql's
+// own header comment for the full measurement that shaped this. Real export: 4 CSVs, one
+// "FINANCIAL_" filename prefix each, informative (unlike Uber Eats' generic "united_states.csv"
+// -- filename IS a reliable detection signal here, content-sniff is only the fallback).
+//
+// Measured, not guessed: FINANCIAL_SIMPLIFIED_TRANSACTIONS' 32,120 distinct "DoorDash
+// transaction ID" values are IDENTICAL to FINANCIAL_DETAILED_TRANSACTIONS' (zero on either side
+// the other lacks), and Detailed carries every column Simplified has plus the ones the tax
+// check actually needs (`Subtotal for tax`, `Subtotal tax remitted by DoorDash to tax
+// authorities`). FINANCIAL_ERROR_CHARGES_AND_ADJUSTMENTS is likewise a byte-identical subset of
+// Detailed (all 1,154 real rows matched a Detailed row on the same DoorDash transaction ID with
+// the same Description text, zero mismatches). So only Detailed Transactions and Payout Summary
+// get real parsers/tables below; Simplified/Error Charges are detected (so they don't fall
+// through to "Unknown" and prompt a manual type pick) but parse to a no-op -- same "non-event"
+// precedent as the Uber Eats Phase 5 duplicate-export finding.
+//
+// DoorDash's own CSV export writes the literal text "NULL" into empty cells (confirmed across
+// all 4 real files) -- unlike most QSRSoft/Uber exports, which just leave the cell blank. _ddV
+// normalizes that (and a truly blank cell) to a real null before any date/text field is used;
+// parseNum already treats an unparseable string as 0, which _ddV being applied first makes
+// explicit rather than incidental.
+function _ddV(v){ const s=v==null?'':String(v).trim(); return (s===''||s.toUpperCase()==='NULL')?null:s; }
+// 'YYYY-MM-DD HH:MM:SS[.ffffff]' (space, not 'T') or an Excel datetime serial -- same real
+// gotcha _ueDateTime (above) was built for: parseXLDate()'s numeric branch unconditionally adds
+// +12h to shift a DATE-ONLY midnight value to a tz-safe noon, which would silently shift a real
+// time-of-day value. Local-component construction (no implicit shift), same convention.
+function _ddDateTime(v){
+  const s=_ddV(v); if(s==null)return null;
+  if(typeof v==='number')return new Date(Math.round((v-25569)*86400000));
+  const m=s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/);
+  if(m)return new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5],+m[6]);
+  return _ddShortDate(s);
+}
+function _ddShortDate(v){ // plain 'YYYY-MM-DD' (date-only columns: Timestamp UTC/local date, Payout date)
+  const s=_ddV(v); if(s==null)return null;
+  if(typeof v==='number')return parseXLDate(v);
+  const m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if(m)return new Date(+m[1],+m[2]-1,+m[3],12,0,0);
+  return parseXLDate(s);
+}
+function detectDoorDashDetailedTransactionsWorkbook(wb,filename){
+  const fn=(filename||'').toLowerCase();
+  if(fn.includes('financial_detailed_transactions'))return true;
+  const h=parseRaw(wb,wb.SheetNames[0])[0]||[];
+  return fc(h,'Subtotal tax remitted by DoorDash to tax authorities')>=0 && fc(h,'DoorDash transaction ID')>=0 && fc(h,'Delivery UUID')>=0;
+}
+function detectDoorDashPayoutSummaryWorkbook(wb,filename){
+  const fn=(filename||'').toLowerCase();
+  if(fn.includes('financial_payout_summary'))return true;
+  const h=parseRaw(wb,wb.SheetNames[0])[0]||[];
+  return fc(h,'Subtotal tax remitted by DoorDash to tax authorities')>=0 && fc(h,'Payout status')>=0 && fc(h,'DoorDash transaction ID')<0;
+}
+// Detect-only, no table/parser -- see this block's own header comment for why (byte-identical
+// subset of Detailed Transactions, measured 2026-12-04). Routed to a no-op in App.js so an
+// upload of either is recognized and reported, never falls through to "Unknown".
+function detectDoorDashSimplifiedTransactionsWorkbook(wb,filename){
+  const fn=(filename||'').toLowerCase();
+  if(fn.includes('financial_simplified_transactions'))return true;
+  const h=parseRaw(wb,wb.SheetNames[0])[0]||[];
+  return fc(h,'DoorDash transaction ID')>=0 && fc(h,'Tax (subtotal)')>=0 && fc(h,'Delivery UUID')<0 && fc(h,'Payout status')<0;
+}
+function detectDoorDashErrorChargesWorkbook(wb,filename){
+  const fn=(filename||'').toLowerCase();
+  if(fn.includes('financial_error_charges'))return true;
+  const h=parseRaw(wb,wb.SheetNames[0])[0]||[];
+  return fc(h,'DoorDash transaction ID')>=0 && fc(h,'Error charges')>=0 && fc(h,'Adjustments')>=0 && fc(h,'Subtotal')<0;
+}
+// FINANCIAL_DETAILED_TRANSACTIONS -- the one real per-transaction source (see header comment).
+// "DoorDash transaction ID" is the true primary key: measured 2026-12-04, every distinct id in
+// a real 32,120-data-row November export appeared exactly once (zero duplicates), across every
+// Transaction type ('Order'/'Error Charge'/'Adjustment') -- so this uses that id directly as
+// the row key, unlike Uber Eats' order_detail (which needed a generated identity PK because
+// Order ID itself repeats across item lines there).
+// Field names below deliberately mirror src/engine/delivery-reconciliation.js's existing
+// payoutPeriodDateRange()'s expected shape (`loc`/`orderDate`/`payoutReferenceId`) so that one
+// generic function can derive a DoorDash payout period's real date range exactly the same way
+// it already does for Uber Eats -- see that file's own header comment on why this is a
+// legitimate shared concept (both platforms' Payout Summary/Transaction-detail reports share
+// an id for this exact reconciliation purpose), not Uber's schema forced onto DoorDash's.
+function parseDoorDashDetailedTransactions(wb){
+  const raw=parseRaw(wb,wb.SheetNames[0]),h=raw[0]||[];
+  const C={
+    tsUtcTime:fc(h,'Timestamp UTC time'), tsUtcDate:fc(h,'Timestamp UTC date'),
+    tsLocalTime:fc(h,'Timestamp local time'), tsLocalDate:fc(h,'Timestamp local date'),
+    orderReceived:fc(h,'Order received local time'), orderPickup:fc(h,'Order pickup local time'),
+    payoutTime:fc(h,'Payout time'), payoutDate:fc(h,'Payout date'),
+    businessId:fc(h,'Business ID'), businessName:fc(h,'Business name'),
+    storeId:fc(h,'Store ID'), storeName:fc(h,'Store name'), merchantStoreId:fc(h,'Merchant store ID'),
+    txnType:fc(h,'Transaction type'), deliveryUuid:fc(h,'Delivery UUID'),
+    ddTxnId:fc(h,'DoorDash transaction ID'), ddOrderId:fc(h,'DoorDash order ID'),
+    merchantDeliveryId:fc(h,'Merchant delivery ID'), posOrderId:fc(h,'POS order ID'),
+    channel:fc(h,'Channel'), description:fc(h,'Description'), finalStatus:fc(h,'Final order status'), currency:fc(h,'Currency'),
+    subtotal:fc(h,'Subtotal'), taxPassedToMerchant:fc(h,'Subtotal tax passed to merchant'),
+    commission:fc(h,'Commission'), processingFee:fc(h,'Payment processing fee'),
+    marketingFees:fc(h,'Marketing fees | (including any applicable taxes)','Marketing fees'),
+    discYou:fc(h,'Customer discounts from marketing | (funded by you)'),
+    discDd:fc(h,'Customer discounts from marketing | (funded by DoorDash)'),
+    discThird:fc(h,'Customer discounts from marketing | (funded by a third-party)'),
+    ddCredit:fc(h,'DoorDash marketing credit'), thirdPartyContribution:fc(h,'Third-party contribution'),
+    errorCharges:fc(h,'Error charges'), adjustments:fc(h,'Adjustments'), netTotal:fc(h,'Net total'),
+    preAdjSubtotal:fc(h,'Pre-adjusted subtotal'), preAdjTaxSubtotal:fc(h,'Pre-adjusted tax subtotal'),
+    subtotalForTax:fc(h,'Subtotal for tax'), taxRemitted:fc(h,'Subtotal tax remitted by DoorDash to tax authorities'),
+    taxSourcingMethod:fc(h,'Tax sourcing method'), deliveryState:fc(h,'Delivery state code'),
+    deliveryCity:fc(h,'Delivery city'), deliveryZip:fc(h,'Delivery zip'), payoutId:fc(h,'Payout ID'),
+  };
+  const rows=[];
+  for(let i=1;i<raw.length;i++){const r=raw[i];if(!r||r[C.ddTxnId]==null||r[C.merchantStoreId]==null)continue;
+    rows.push({
+      doordashTransactionId:String(r[C.ddTxnId]).trim(),
+      loc:String(r[C.merchantStoreId]).trim(), storeId:_ddV(r[C.storeId]), storeName:_ddV(r[C.storeName]),
+      businessId:_ddV(r[C.businessId]), businessName:_ddV(r[C.businessName]),
+      timestampUtcTime:_ddDateTime(r[C.tsUtcTime]), timestampUtcDate:_ddShortDate(r[C.tsUtcDate]),
+      timestampLocalTime:_ddDateTime(r[C.tsLocalTime]), timestampLocalDate:_ddShortDate(r[C.tsLocalDate]),
+      orderDate:_ddShortDate(r[C.tsLocalDate]), // alias -- see this function's own header comment
+      orderReceivedLocalTime:_ddDateTime(r[C.orderReceived]), orderPickupLocalTime:_ddDateTime(r[C.orderPickup]),
+      payoutTime:_ddDateTime(r[C.payoutTime]), payoutDate:_ddShortDate(r[C.payoutDate]),
+      transactionType:_ddV(r[C.txnType]), deliveryUuid:_ddV(r[C.deliveryUuid]),
+      doordashOrderId:_ddV(r[C.ddOrderId]), merchantDeliveryId:_ddV(r[C.merchantDeliveryId]), posOrderId:_ddV(r[C.posOrderId]),
+      channel:_ddV(r[C.channel]), description:_ddV(r[C.description]), finalOrderStatus:_ddV(r[C.finalStatus]), currency:_ddV(r[C.currency]),
+      subtotal:parseNum(r[C.subtotal]), subtotalTaxPassedToMerchant:parseNum(r[C.taxPassedToMerchant]),
+      commission:parseNum(r[C.commission]), paymentProcessingFee:parseNum(r[C.processingFee]), marketingFees:parseNum(r[C.marketingFees]),
+      customerDiscountsFundedByYou:parseNum(r[C.discYou]), customerDiscountsFundedByDoorDash:parseNum(r[C.discDd]),
+      customerDiscountsFundedByThirdParty:parseNum(r[C.discThird]),
+      doordashMarketingCredit:parseNum(r[C.ddCredit]), thirdPartyContribution:parseNum(r[C.thirdPartyContribution]),
+      errorCharges:parseNum(r[C.errorCharges]), adjustments:parseNum(r[C.adjustments]), netTotal:parseNum(r[C.netTotal]),
+      preAdjustedSubtotal:parseNum(r[C.preAdjSubtotal]), preAdjustedTaxSubtotal:parseNum(r[C.preAdjTaxSubtotal]),
+      subtotalForTax:parseNum(r[C.subtotalForTax]), subtotalTaxRemittedByDoordash:parseNum(r[C.taxRemitted]),
+      taxSourcingMethod:_ddV(r[C.taxSourcingMethod]), deliveryStateCode:_ddV(r[C.deliveryState]),
+      deliveryCity:_ddV(r[C.deliveryCity]), deliveryZip:_ddV(r[C.deliveryZip]),
+      payoutId:_ddV(r[C.payoutId]), payoutReferenceId:_ddV(r[C.payoutId]), // alias -- see this function's own header comment
+    });
+  }
+  return rows;
+}
+// FINANCIAL_PAYOUT_SUMMARY -- per (store, payout date, channel). Measured 2026-12-04: a (Store
+// ID, Payout ID) group legitimately holds up to 3 rows (one per Channel -- 'Marketplace',
+// 'Storefront', the DoorDash-written literal "NULL" for misc/rebate-only rows), never more.
+// `salesExclTax`/`totalPayout` aliases mirror Subtotal/Net total -- again purely so
+// payoutPeriodDateRangesForStore/buildPeriodRows (src/engine/delivery-reconciliation.js) can be
+// reused unchanged for DoorDash's period-matching, same rationale as parseDoorDashDetailedTransactions.
+function parseDoorDashPayoutSummary(wb){
+  const raw=parseRaw(wb,wb.SheetNames[0]),h=raw[0]||[];
+  const C={
+    businessId:fc(h,'Business ID'), businessName:fc(h,'Business name'),
+    storeId:fc(h,'Store ID'), storeName:fc(h,'Store name'), merchantStoreId:fc(h,'Merchant store ID'),
+    payoutDate:fc(h,'Payout date'), currency:fc(h,'Currency'), channel:fc(h,'Channel'),
+    subtotal:fc(h,'Subtotal'), taxPassedToMerchant:fc(h,'Subtotal tax passed to merchant'),
+    commission:fc(h,'Commission'), processingFee:fc(h,'Payment processing fee'),
+    marketingFees:fc(h,'Marketing fees | (including any applicable taxes)','Marketing fees'),
+    discYou:fc(h,'Customer discounts from marketing | (funded by you)'),
+    discDd:fc(h,'Customer discounts from marketing | (funded by DoorDash)'),
+    discThird:fc(h,'Customer discounts from marketing | (funded by a third-party)'),
+    ddCredit:fc(h,'DoorDash marketing credit'), thirdPartyContribution:fc(h,'Third-party contribution'),
+    errorCharges:fc(h,'Error charges'), adjustments:fc(h,'Adjustments'), netTotal:fc(h,'Net total'),
+    subtotalForTax:fc(h,'Subtotal for tax'), taxRemitted:fc(h,'Subtotal tax remitted by DoorDash to tax authorities'),
+    payoutId:fc(h,'Payout ID'), payoutStatus:fc(h,'Payout status'),
+  };
+  const rows=[];
+  for(let i=1;i<raw.length;i++){const r=raw[i];if(!r||r[C.merchantStoreId]==null||r[C.payoutId]==null)continue;
+    const payoutId=_ddV(r[C.payoutId]); if(payoutId==null)continue; // no Payout ID yet (current, not-yet-paid week) -- skip, can't key a payout_summary row on a null id
+    rows.push({
+      loc:String(r[C.merchantStoreId]).trim(), storeId:_ddV(r[C.storeId]), storeName:_ddV(r[C.storeName]),
+      businessId:_ddV(r[C.businessId]), businessName:_ddV(r[C.businessName]),
+      payoutDate:_ddShortDate(r[C.payoutDate]), currency:_ddV(r[C.currency]),
+      channel:_ddV(r[C.channel]) ?? 'NULL', // literal sentinel, not a real null -- see schema-doordash-manual.sql's own comment (this column sits in the primary key)
+      payoutId, payoutReferenceId:payoutId, // alias -- see this function's own header comment
+      payoutStatus:_ddV(r[C.payoutStatus]),
+      subtotal:parseNum(r[C.subtotal]), salesExclTax:parseNum(r[C.subtotal]), // alias -- see header comment
+      subtotalTaxPassedToMerchant:parseNum(r[C.taxPassedToMerchant]),
+      commission:parseNum(r[C.commission]), paymentProcessingFee:parseNum(r[C.processingFee]), marketingFees:parseNum(r[C.marketingFees]),
+      customerDiscountsFundedByYou:parseNum(r[C.discYou]), customerDiscountsFundedByDoorDash:parseNum(r[C.discDd]),
+      customerDiscountsFundedByThirdParty:parseNum(r[C.discThird]),
+      doordashMarketingCredit:parseNum(r[C.ddCredit]), thirdPartyContribution:parseNum(r[C.thirdPartyContribution]),
+      errorCharges:parseNum(r[C.errorCharges]), adjustments:parseNum(r[C.adjustments]),
+      netTotal:parseNum(r[C.netTotal]), totalPayout:parseNum(r[C.netTotal]), // alias -- see header comment
+      subtotalForTax:parseNum(r[C.subtotalForTax]), subtotalTaxRemittedByDoordash:parseNum(r[C.taxRemitted]),
     });
   }
   return rows;
@@ -2936,6 +3128,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions };
+export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';
