@@ -227,6 +227,7 @@ const PerformanceReviewsPanel = lazyPanel(() => import('../views/performance-rev
 const NewsPanel = lazyPanel(() => import('../views/news-panel.js').then(m => ({ default: m.NewsPanel })), 'news');
 const SecurityPanel = lazyPanel(() => import('../views/security-panel.js').then(m => ({ default: m.SecurityPanel })), 'security');
 const AccessLogPanel = lazyPanel(() => import('../views/access-log.js').then(m => ({ default: m.AccessLogPanel })), 'access-log');
+const StreamHealthPanel = lazyPanel(() => import('../views/stream-health.js').then(m => ({ default: m.StreamHealthPanel })), 'stream-health');
 // TroubleshootingPanel — dispatch #196: the app's real "Help" (two modes, End User/Developer).
 const TroubleshootingPanel = lazyPanel(() => import('../views/troubleshooting.js').then(m => ({ default: m.TroubleshootingPanel })), 'troubleshooting-panel');
 // CountCyclePanel — dispatch #189: no longer its own lazyPanel entry here. It's still used,
@@ -5031,6 +5032,7 @@ function App() {
         if(modal==='daily-review')   perm('analytics.store')&&goRoute('daily-review');
         if(modal==='security')       perm('security.view')&&goRoute('security');
         if(modal==='access-log')     perm('security.auditLog')&&goRoute('access-log');
+        if(modal==='stream-health')  perm('data.upload')&&goRoute('stream-health');
         // No perm gate -- every role, including the top tier, can see what its own account is
         // set up for (fresh-eyes role audit, 2026-11-11, §4 Q11a).
         if(modal==='role-explainer') goRoute('role-explainer');
@@ -5444,6 +5446,12 @@ function App() {
         onBack:()=>goRoute(null),
         bodyStyle:{display:'flex',flexDirection:'column'},
       }, h(AccessLogPanel,{onClose:()=>goRoute(null)})),
+      routePanel==='stream-health'&&h(RoutePanelShell,{
+        title:'📡 Stream Health',
+        subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',
+        onBack:()=>goRoute(null),
+        bodyStyle:{display:'flex',flexDirection:'column'},
+      }, h(StreamHealthPanel,{ds,onClose:()=>goRoute(null)})),
       routePanel==='signals'&&h(RoutePanelShell,{
         title:'📡 Signals',
         onBack:()=>goRoute(null),

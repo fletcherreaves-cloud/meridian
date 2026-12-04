@@ -541,6 +541,14 @@ export const PANELS = [
   // regardless of who requested it, so promotion later is a one-field kind flip, nothing else.
   { id:'store-assessments', label:'Store Assessments', icon:'🗒️', perm:'analytics.store', kind:'test-kitchen', section:'operations', route:true, tkOrder:14 },
   { id:'store-kb', label:'Store KB', icon:'📍', perm:'analytics.store', kind:'internal', section:'admin' },
+  // Stream Health (task #Wren-1, owner request 2026-12-04) -- "a single place showing, for
+  // every data stream Meridian pulls or accepts: what it is, its source, its pull frequency,
+  // its current measured freshness, and a refresh button where one exists." Sibling nav entry
+  // next to Data Manager (same perm, same section), not folded into it -- route:true/kind:'nav'
+  // from day one: this is a finished tool the owner asked for directly, not an experiment, and
+  // he explicitly wants it "in front of me" now, so it skips the test-kitchen staging every
+  // brand-new/unproven panel otherwise starts in. See src/views/stream-health.js's own header.
+  { id:'stream-health', label:'Stream Health', icon:'📡', perm:'data.upload', kind:'nav', section:'admin', route:true },
   { id:'targets', label:'Targets', icon:'', perm:null, kind:'internal', section:'planning' },
   // Targets Editor (dispatch #132 item 3) -- company/state/patch/store override cascade for
   // Performance Review target fields that have no (or an adjustable) workbook source. Dispatch
