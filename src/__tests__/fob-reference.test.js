@@ -175,3 +175,54 @@ describe('computeFobReferenceTable — per-store Loc/L3M/L6W/LM/MTD/Projected/Tr
     expect(row.metrics.compWastePct.trend).toBe('flat');
   });
 });
+
+// Dedicated genuine-direction coverage for the trend's normalized-slope arithmetic (relocated
+// 2026-12-04 from features/smart-targets.js's trendSlope() -- see fob-reference.js's own
+// _relativeTrendSlope comment for why it's a distinct function from engine/smart-targets.js's
+// same-sounding export, not a reuse). The suite above only exercises the flat/deadband case
+// (every fixture holds a constant ratio); this covers a genuinely rising series so a broken
+// sign or a bad division guard in the relocated arithmetic would actually fail a test.
+describe('FOB reference trend — genuine up/down direction (relocated _relativeTrendSlope)', () => {
+  const asOf = new Date(2026, 9, 15); // Oct 15, 2026 -> trailing 6 completed months = Apr..Sep
+
+  // One qsr_fob row per day of each month, ratio held constant WITHIN a month but stepped
+  // UP month-to-month (Apr 1.0% -> Sep 2.0%), so the only thing driving the trend across the
+  // 6-month window is the real month-over-month ratio change, not day-of-month noise.
+  function buildRisingMonths() {
+    const rows = [];
+    const monthRatioPct = { 4: 1.0, 5: 1.2, 6: 1.4, 7: 1.6, 8: 1.8, 9: 2.0 };
+    for (const [month, pct] of Object.entries(monthRatioPct)) {
+      const daysInMonth = new Date(2026, +month, 0).getDate();
+      for (let day = 1; day <= daysInMonth; day++) {
+        const iso = `2026-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const sales = 10000 * day;
+        rows.push({ loc: '0003708', date: iso, prodSalesAmt: sales, compWasteAmt: sales * (pct / 100) });
+      }
+    }
+    return rows;
+  }
+
+  it('a steadily rising month-over-month ratio reports an up trend with a positive slope', () => {
+    const ds = { qsrFobRows: buildRisingMonths(), storeIds: ['3708'] };
+    const [row] = computeFobReferenceTable(ds, LOC, asOf);
+    expect(row.metrics.compWastePct.trend).toBe('up');
+    expect(row.metrics.compWastePct.trendSlope).toBeGreaterThan(0.02); // clear of the flat deadband
+  });
+
+  it('a steadily falling month-over-month ratio reports a down trend with a negative slope', () => {
+    const monthRatioPct = { 4: 2.0, 5: 1.8, 6: 1.6, 7: 1.4, 8: 1.2, 9: 1.0 };
+    const falling = [];
+    for (const [month, pct] of Object.entries(monthRatioPct)) {
+      const daysInMonth = new Date(2026, +month, 0).getDate();
+      for (let day = 1; day <= daysInMonth; day++) {
+        const iso = `2026-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const sales = 10000 * day;
+        falling.push({ loc: '0003708', date: iso, prodSalesAmt: sales, compWasteAmt: sales * (pct / 100) });
+      }
+    }
+    const ds = { qsrFobRows: falling, storeIds: ['3708'] };
+    const [row] = computeFobReferenceTable(ds, LOC, asOf);
+    expect(row.metrics.compWastePct.trend).toBe('down');
+    expect(row.metrics.compWastePct.trendSlope).toBeLessThan(-0.02);
+  });
+});

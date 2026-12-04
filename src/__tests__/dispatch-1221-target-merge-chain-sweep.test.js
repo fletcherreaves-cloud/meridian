@@ -4,11 +4,15 @@
 // pattern (bypasses settings.targets, App.js's already-fully-merged mergedTargets object) in
 // several more files beyond features/projections.js. Fixed the confirmed instances here:
 //   - views/at-a-glance.js's weekProjections (storeProjs) -- feeds forecastDay's tGrowth
-//   - features/smart-targets.js's computeSmartTargets -- feeds every metric's currentTarget
 //   - views/analytics.js's runBacktest (PVSA backtest) -- feeds forecastDay's tGrowth
 //   - views/analytics.js's runComparison (DI-vs-DOW model comparison) -- feeds forecastDay's tGrowth
 //   - views/analytics.js's FOBAnalysisPanel's allTargets -- was missing settings.targets, the
 //     Targets-panel/v2 top merge layer (ds.monthlyTargets was already merged in)
+// A fifth confirmed instance, features/smart-targets.js's computeSmartTargets, was fixed here
+// too at the time, but that whole file was retired 2026-12-04 (strategic review -- its
+// SmartTargetPanel had no reachable nav entry or in-app link, only a dead URL deep-link). Its
+// own describe block below was removed along with it; the three blocks below protect real,
+// still-live code and are untouched.
 // Two more sites (engine/tolerance-status.js's tolMergedTarget, and its call chain through
 // tolStatusesForStore/tolStatusesDistrict/ToleranceRollupTile) were investigated and deliberately
 // NOT fixed in this pass -- the chain reaches a component (ToleranceRollupTile) that doesn't
@@ -19,25 +23,8 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { DEFAULT_TARGETS } from '../constants.js';
-import { computeSmartTargets } from '../features/smart-targets.js';
 
 const LOC = Object.keys(DEFAULT_TARGETS)[0];
-
-describe('computeSmartTargets sources currentTarget through settings.targets (GH #1221)', () => {
-  it('prefers a settings.targets override over DEFAULT_TARGETS for the first metric (oepe/tOepe)', () => {
-    const ds = { loaded: true, laborRows: [], opsRows: [], ctrlRows: [], fobRows: [], storeIds: [LOC] };
-    const settings = { targets: { [LOC]: { tOepe: 999 } } };
-    const results = computeSmartTargets(LOC, ds, settings, new Date());
-    expect(results.oepe.currentTarget).toBe(999);
-    expect(DEFAULT_TARGETS[LOC].tOepe).not.toBe(999); // sanity: the constant really differs
-  });
-
-  it('falls back to DEFAULT_TARGETS when settings carries no override', () => {
-    const ds = { loaded: true, laborRows: [], opsRows: [], ctrlRows: [], fobRows: [], storeIds: [LOC] };
-    const results = computeSmartTargets(LOC, ds, {}, new Date());
-    expect(results.oepe.currentTarget).toBe(DEFAULT_TARGETS[LOC].tOepe || null);
-  });
-});
 
 // forecastDay is the only real consumer of the target object these fixes resolve (it reads
 // exactly t.tGrowth, per #167's own investigation) -- spying on it directly proves the RESOLVED

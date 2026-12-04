@@ -34,8 +34,24 @@
 // metric-source.js's metricAvg/metricSumRatio) rather than reinventing per-day resolution.
 import { metricAvg, metricSumRatio } from './metric-source.js';
 import { matchedVsLY, autoFirstTotal } from './vs-ly.js';
-import { trendSlope } from '../features/smart-targets.js';
 import { pLFoodCostFromRow, pLPaperCostFromRow } from './eom-inventory.js';
+
+// Relocated from the now-retired src/features/smart-targets.js (2026-12-04 strategic review --
+// that file's SmartTargetPanel/computeSmartTargets had no reachable nav entry or in-app link,
+// only a dead URL deep-link; this was its one genuinely live export). Deliberately renamed and
+// NOT reused from engine/smart-targets.js's own differently-named-but-identical-sounding
+// `trendSlope` export -- the two are different functions with different units: this one returns
+// a slope NORMALIZED to a per-4-period fraction of the series mean (min length 4), the engine
+// one returns a raw OLS slope in the series' own units (min length 3). The |slope| < 0.02
+// deadband below only makes sense against this normalized version -- swapping in the engine's
+// raw-units version would silently change what "flat" means.
+function _relativeTrendSlope(vals) {
+  if (!vals || vals.length < 4) return 0;
+  const n = vals.length, sumX = n * (n - 1) / 2, sumY = vals.reduce((a, b) => a + b, 0);
+  const sumXY = vals.reduce((a, v, i) => a + i * v, 0), sumX2 = vals.reduce((a, _, i) => a + i * i, 0);
+  const slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
+  return sumY / n ? (slope / (sumY / n) * 4) : 0;
+}
 
 // ── FOB $ legs, read from ds.qsrFobRows' cumulative MTD snapshot ─────────────────────────────
 // pLFoodPct/pLPaperPct legs reuse eom-inventory.js's own pLFoodCostFromRow/pLPaperCostFromRow
@@ -206,10 +222,9 @@ function _computeProjected(metric, windowVals, asOf) {
   return _blend(mtd, l3m, w);
 }
 
-// Trend = direction over the last up to 6 fully completed months, via smart-targets.js's own
-// trendSlope() (the same slope calc the TPPH trend-arrow logic already uses). |slope| < 0.02 is
-// called flat -- not a formal threshold study, just a small deadband so float noise on a nearly
-// constant metric doesn't flip-flop the arrow.
+// Trend = direction over the last up to 6 fully completed months, via this file's own
+// _relativeTrendSlope(). |slope| < 0.02 is called flat -- not a formal threshold study, just a
+// small deadband so float noise on a nearly constant metric doesn't flip-flop the arrow.
 function _computeTrend(ds, loc, metric, asOf, deltasForLoc) {
   const vals = [];
   for (let i = 6; i >= 1; i--) {
@@ -218,7 +233,7 @@ function _computeTrend(ds, loc, metric, asOf, deltasForLoc) {
     if (v != null) vals.push(v);
   }
   if (vals.length < 4) return { slope: 0, direction: 'flat' };
-  const slope = trendSlope(vals);
+  const slope = _relativeTrendSlope(vals);
   return { slope, direction: Math.abs(slope) < 0.02 ? 'flat' : (slope > 0 ? 'up' : 'down') };
 }
 
