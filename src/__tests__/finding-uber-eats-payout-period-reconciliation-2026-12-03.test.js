@@ -95,6 +95,20 @@ describe('checkOrderTax', () => {
     expect(Math.abs(withAdjustmentsAndPromo.taxOnSales + withAdjustmentsAndPromo.marketplaceFacilitatorTax)).toBeCloseTo(0.10, 5);
   });
 
+  it('splitTax includes marketplace_facilitator_tax_adjustment -- a SECOND real bug, found 2026-12-04 answering the owner\'s question about why any order would fall under a non-facilitator jurisdiction when every store is in a facilitator state', () => {
+    // Real order, store 20475, #E8D73 (2026-11-30): without the adjustment leg this summed to
+    // 0.65 + (-0.61) = 0.04, just over the 0.02 tolerance -- flagged "Self-remit" incorrectly.
+    // Measured against all 832 live completed orders: 32 were flagged "Self-remit" under the
+    // old 4-term formula; adding this field resolved 30 of them to ~$0 (see delivery-
+    // reconciliation.js's checkOrderTax header comment for the full measurement).
+    const realOrder = { orderId: '#E8D73', loc: '20475', salesExclTax: 7.39, taxOnSales: 0.65, taxOnPriceAdjustments: 0, taxOnOffersOnItems: 0, marketplaceFacilitatorTax: -0.61, marketplaceFacilitatorTaxAdjustment: -0.04 };
+    const r = checkOrderTax(realOrder, 0.088); // store 20475's rate isn't REAL_RATE above; splitTax doesn't depend on the rate anyway
+    expect(r.splitTax).toBeCloseTo(0, 5); // 0.65 + 0 + 0 + (-0.61) + (-0.04)
+    expect(r.fullyRemittedByFacilitator).toBe(true);
+    // Prove the 4-term (missing-adjustment) formula would have wrongly flagged this as Self-remit:
+    expect(Math.abs(realOrder.taxOnSales + realOrder.marketplaceFacilitatorTax)).toBeCloseTo(0.04, 5);
+  });
+
   it('a nonzero split tax is reported as a real figure, not collapsed to pass/fail -- per Uber\'s own FAQ this can be the CORRECT outcome in a non-facilitator jurisdiction', () => {
     const notRemitted = { ...REAL_ORDER, marketplaceFacilitatorTax: 0 }; // rate is right; nothing withheld -- Uber passes the tax back to the merchant to remit
     const r = checkOrderTax(notRemitted, REAL_RATE);
