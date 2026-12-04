@@ -13,7 +13,7 @@
 //   - Management (GM/AM/DM/SM): ds.employeePayRateChanges, already a logged change event
 //     (written by the pull script's own diff) -- managementRateChanges() just reshapes it.
 import * as React from 'react';
-import { ModalShell } from '../components/ModalShell.js';
+import { RoutePanelShell } from '../components/ModalShell.js';
 import { STORE_NAMES, sNameC, INV_ORG_COORDS, unpadLoc } from '../constants.js';
 import { loadLifeLenzShiftPay, loadLifeLenzShiftAssignments, logAppAccess } from '../lib/supabase.js';
 import {
@@ -182,8 +182,8 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
     return out;
   }, [storeRollup]);
 
-  return h(ModalShell, {
-    title: 'Pay Rate History', icon: '💰', maxWidth: 1000, onClose,
+  return h(RoutePanelShell, {
+    title: 'Pay Rate History', icon: '💰', onBack: onClose,
     // InfoIcon lives in subtitle, never title -- see metric-lineage.js/store-analytics.js for why
     // (dispatch 2026-11-10 KB rollout).
     subtitle: h('span', null, `Every detected pay-rate change, crew (trailing ${Math.round((new Date(range.e) - new Date(range.s)) / 604800000)} weeks) + management (full history on file) — Owner/Admin/DO only.`, h(InfoIcon, { articleKey: 'pay_rate_history_guide' })),
