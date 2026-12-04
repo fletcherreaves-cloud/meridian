@@ -116,6 +116,14 @@ export const PANELS = [
   // as calendar-manager's (#191) and corr-explorer's (#195) retirements.
   { id:'channel-intel', label:'Channel Intel', icon:'📊', perm:'analytics.store', kind:'internal', section:'analytics' },
   { id:'compare', label:'Store Compare', icon:'⇄', perm:'analytics.store', kind:'optional', section:'analytics' },
+  // composite-indices — Profit-Leak Index + Operational Coherence Score (memory/vision-and-
+  // roadmap.md Workstream E, built 2026-12-04 per the strategic review that flagged both as
+  // having fallen through the cracks since 2026-07-21). kind:'test-kitchen' per the standing
+  // rule every new panel starts there (CLAUDE.md, "kind: is lifecycle, section: is placement");
+  // section:'analytics' given from day one since that's its real eventual home (same company as
+  // Smart Targets/Signals/Visit Readiness). route:true from day one — a standalone, linkable
+  // scored list exactly like Visit Readiness, not an overlay.
+  { id:'composite-indices', label:'Composite Indices', icon:'🧮', perm:'analytics.store', kind:'test-kitchen', section:'analytics', route:true, tkOrder:23 },
   // corr-explorer — RETIRED as a standalone/optional panel (dispatch #195, 2026-08-28): its
   // engine (plain Pearson) was replaced by Scanner's own statistics (Pearson+Spearman+effect-
   // size floor+Benjamini-Hochberg FDR, src/engine/correlation-stats.js) and its presentation

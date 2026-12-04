@@ -379,13 +379,17 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // the Uber Eats manual-upload + payout-period/tax-check engine from PRs #2127/#2129) is a
     // brand-new panel -- route:true and kind:'test-kitchen' from day one, same treatment every
     // other new/unproven panel above got (sixty-six -> sixty-seven).
+    // 2026-12-04: 'composite-indices' (Composite Indices -- Profit-Leak Index + Operational
+    // Coherence Score, memory/vision-and-roadmap.md Workstream E) is a brand-new panel -- built
+    // route:true and kind:'test-kitchen' from day one, same treatment every other new/unproven
+    // panel above got (sixty-seven -> sixty-eight).
     // 2026-12-04: 'stream-health' (Stream Health, owner request -- "a single place showing,
     // for every data stream... what it is, its source, its pull frequency, its current
     // measured freshness, and a refresh button") is a brand-new panel -- route:true AND
     // kind:'nav' from day one (not test-kitchen: a finished tool built to the owner's own
-    // explicit spec, not an experiment) (sixty-seven -> sixty-eight).
+    // explicit spec, not an experiment) (sixty-eight -> sixty-nine).
     expect(ROUTE_IDS.slice().sort()).toEqual([
-      'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
+      'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
       'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-reports', 'forms-completion', 'graded-visits',
       'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
       'operator-summary', 'pay-rate-history', 'perf-reviews', 'planning', 'price-change-impact', 'pricing-engine', 'proj', 'promo-roi', 'ranking',
