@@ -94,6 +94,16 @@ Transactions date range.
   understanding that gap would have shipped something wrong by construction.
 - Error Charges' own itemized reason-code taxonomy — out of scope per the original dispatch; raw
   text captured verbatim in `doordash_transactions.description` for any `'Error Charge'` row.
+- **The destination-based-sourcing question above is now partially answered — manually, not
+  automated.** `memory/finding-doordash-destination-sourcing-2026-12-04.md` (2026-12-04) pulled
+  real per-store delivery-destination data from a different DoorDash source (the merchant
+  portal's "Top delivery destinations" card, owner-captured via DevTools, 8 of ~25 stores) to
+  test three hypotheses for why some stores show disproportionate self-remit/rate-mismatch flags
+  (cross-state delivery, Tinker AFB proximity, tribal land). All three were ruled out. The real
+  pattern is ordinary county-convergence geography — Harrah (34222) and Tecumseh (33704) sit
+  where multiple county lines meet and show genuine cross-county delivery spread, while every
+  geographically-isolated store checked shows none. It does **not** explain the one
+  already-confirmed mismatch (store 3708/Ardmore-Broadway) above, which stays `'unexplained'`.
 
 ## Verification performed
 

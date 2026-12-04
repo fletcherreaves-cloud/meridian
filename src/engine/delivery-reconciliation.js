@@ -360,6 +360,11 @@ export function checkDoorDashOrderTax(txn, combinedSalesTaxRate, { rateTolerance
 // platform carried the order). Kept as a separate function (not a shared helper) because its
 // inputs are DoorDash's own field names, not Uber's -- see checkDoorDashOrderTax's header
 // comment on why the two orders' shapes don't force-fit a shared implementation.
+// Risk-tiering note (not a behavior change): stores 34222 (Harrah) and 33704 (Tecumseh) are
+// owner-verified to have real cross-county delivery exposure (county-convergence geography,
+// not cross-state/base-proximity/tribal land) -- memory/finding-doordash-destination-sourcing-
+// 2026-12-04.md. A future real destination-sourcing 'unexplained' mismatch at those two
+// specifically would not be surprising.
 export function classifyDoorDashRateMismatch(txn, rateInfo, { rateTolerance = 0.002 } = {}) {
   if (!txn || !rateInfo || typeof rateInfo !== 'object') return null;
   const base = txn.subtotalForTax;
