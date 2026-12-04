@@ -84,7 +84,7 @@ for records that live at their own path: `dispatchNN-topic.md` above):
   ever writes that name.
 
 ## ⭐ READ FIRST — latest handoff & vision
-- **New Store Launch Planner (2026-11-06/07) — [project-new-store-launch-planner.md](project-new-store-launch-planner.md), PRs #1706/#1707/#1708.** Reusable day-by-day (and now hour-by-hour) sales-ramp planning tool for a newly opening/relocating store, built when the owner asked "where did we put the projections" for Lindsay (44689, opens 2026-11-14, grand opening 2026-11-17, 24-HOUR year one) and the honest answer was nowhere real yet — `DEFAULT_TARGETS['44689']` was a placeholder copy of predecessor 18213's old targets. Seeded from `src/engine/new-store-ramp.js`'s comparable-store ramp model (Tishomingo + Ponce de Leon, real `qsr_daily_activity` data) and editable in-app (`src/views/launch-planner.js`, panel id `launch-planner`). Real finding: both comparables show a **grand-opening BUMP, not a slow ramp** — days 1-7 ran 0.96x-1.81x mature, not below it. Hourly breakdown added same day (`hourlyShapeFor`/`blendHourlyShapes`, confirmed `qsr_daily_activity`'s `hour_slot` is genuinely hourly-only, 24 slots) with an overnight-comparability guard. **Known dangling reference, not yet fixed**: `launch-planner.js` cites a `launch_planner_guide` KB key that doesn't exist in `KB_ARTICLES` (flagged by PR #1710, task #75).
+- **New Store Launch Planner (2026-11-06/07) — [project-new-store-launch-planner.md](project-new-store-launch-planner.md), PRs #1706/#1707/#1708.** Reusable day-by-day (and now hour-by-hour) sales-ramp planning tool for a newly opening/relocating store, built when the owner asked "where did we put the projections" for Lindsay (44689, opens 2026-11-14, grand opening 2026-11-17, 24-HOUR year one) and the honest answer was nowhere real yet — `DEFAULT_TARGETS['44689']` was a placeholder copy of predecessor 18213's old targets. Seeded from `src/engine/new-store-ramp.js`'s comparable-store ramp model (Tishomingo + Ponce de Leon, real `qsr_daily_activity` data) and editable in-app (`src/views/launch-planner.js`, panel id `launch-planner`). Real finding: both comparables show a **grand-opening BUMP, not a slow ramp** — days 1-7 ran 0.96x-1.81x mature, not below it. Hourly breakdown added same day (`hourlyShapeFor`/`blendHourlyShapes`, confirmed `qsr_daily_activity`'s `hour_slot` is genuinely hourly-only, 24 slots) with an overnight-comparability guard. ~~**Known dangling reference, not yet fixed**: `launch-planner.js` cites a `launch_planner_guide` KB key that doesn't exist in `KB_ARTICLES` (flagged by PR #1710, task #75).~~ **✅ FIXED 2026-11-07, same week — this line had gone stale.** Confirmed live in code: `KB_ARTICLES.launch_planner_guide` is a real entry (`src/engine/forecast.js`), `src/views/launch-planner.js`'s `InfoIcon` resolves it, and `src/__tests__/dispatch-launch-planner-2026-11-06.test.js` asserts the fix by name ("was a dangling key, fixed 2026-11-07"). Caught 2026-12-04 during a memory-index audit — this entry was never corrected after the fix shipped.
   - **⚠️ CORRECTED 2026-11-07 — the hourly breakdown's "quarter-hour: not available" conclusion was wrong.** It only checked `qsr_daily_activity` (genuinely hourly-only). A SEPARATE, real, live, backfilled quarter-hour table — `qsr_sales_quarter_hour` — already existed from the unrelated "Record Hour" feature (`memory/finding-record-hour-quarter-hour-pull.md`, 2026-10-12/13): confirmed 96 distinct 15-min slots/store/day, backfilled to 2024-01-01. Being wired into the Launch Planner now (quarter-hour `hourlyShapeFor`/`blendHourlyShapes` equivalents) — check this file's own history or `git log` for the merged PR before re-deriving.
 - **HME Cloud + Squadle integration research (2026-11-06) — [finding-hme-squadle-integration-2026-11-06.md](finding-hme-squadle-integration-2026-11-06.md), PR #1709 (docs-only).** Owner got access to both systems (HME Cloud = DT timer/timing data all locations; Squadle = food-safety-checklist tablet app) and sent live curl captures of both. HME Cloud: clean REST API at `portal-service.hmecloud.com` confirmed working (store directory, dashboard data, day-comparison export); its embedded Power BI "Trends Dashboard" is a dead end for automation (embed-token plumbing, not a stable target). Squadle: clean Firebase Auth (Google Identity Toolkit) — `verifyPassword`/`getAccountInfo`/refresh-token exchange all confirmed live — cleaner than any other integration in this repo, no Playwright fallback needed; its dashboard export buttons are client-side-only (`datatables.net-buttons`, serializes the rendered DOM table, no network call fires on click) so report data has to come from the real data-loading endpoint instead, not the export button. Task #105 in the tracker: blocked on two more owner captures (HME's Custom-Dates+Hour report request + its own login/token-mint request; Squadle's real data-loading endpoint) before `scripts/hme-cloud-pull.mjs`/`scripts/squadle-pull.mjs` can be built.
 - **Pricing Engine data-pull unlock (2026-08-28) — dispatches #182-185, from 4 owner-captured live
@@ -4708,6 +4708,95 @@ in the "before you theorize" table because their absence has already cost real w
 ### Owner notes queues
 - [notes-33-queue.md](notes-33-queue.md) · [notes-54-56-triage.md](notes-54-56-triage.md) · [notes-66-bullseye-and-state-of-business.md](notes-66-bullseye-and-state-of-business.md) · [notes-66-staged-experiments-and-risk.md](notes-66-staged-experiments-and-risk.md)
 
+## 📇 Previously unindexed (added 2026-12-04)
+
+**The drift-check below printed 280 of 648 files (43%) — not the 43/124 (35%) this section's
+2026-08-16 predecessor fixed.** The gap regrew, worse, in under four months; this checkout's git
+history itself only goes back to 2026-11-16 (a squash/import point), so a large share of this
+backlog landed in one lump without ever being indexed at landing time, on top of the normal
+steady drip of new files that never get added here. **280 is too many to index carefully in one
+pass.** The 61 below were prioritized as the most load-bearing — the 4 standing-rule/process
+files CLAUDE.md itself already cites by name, every `project-*.md` design doc, the `dispatch-NNN-
+topic.md` engineer writeups (as opposed to bare `dispatch-NN.md` PM briefs, many of which are
+cited by number in prose elsewhere per this file's own "two naming conventions" note above), and
+every file dated after this index's last edit (2026-11-16) since those are least likely to be
+stale or already superseded by something that IS indexed. **The remaining ~219 — mostly older
+`finding-*.md` files and bare `dispatch-NN.md` briefs in the #67–#226 range — are an explicit,
+left-for-later backlog, not reviewed for this pass.** Also note: a large, contiguous block of
+bare dispatch briefs (**roughly #186–#226**) has **zero mentions anywhere in this file, by number
+or filename** — not even the prose-citation escape hatch the naming-convention note above
+describes applies to them. That block is worth a dedicated follow-up pass before assuming
+anything in it is either done or still open.
+
+### Standing-rule / process files (cited by CLAUDE.md, should have been here already)
+- [release-bar.md](release-bar.md) — the full pre-merge checklist every PR (sweep-originated or not) must clear before it's "done"
+- [standard-deploy-budget.md](standard-deploy-budget.md) — the Vercel 100-deployments/day limiter counts at deployment CREATION, before `ignoreCommand` runs; the only real lever is fewer pushes
+- [sweep-dimensions.md](sweep-dimensions.md) — the weekly self-maintenance sweep's rotation (panel contract, data-sourcing, dead code, duplication, doc drift, settings hygiene, KB accuracy) and the Tier A/B/C autonomy split
+- [runbook-supabase-pitr-dry-run.md](runbook-supabase-pitr-dry-run.md) — checklist for the first Supabase point-in-time-restore dry run; walked through with the owner 2026-10-08, **not yet executed**
+
+### Dispatch writeups (`dispatchNN-topic.md` shape, 2026-09-12/13/14 — fully unindexed, no prose citation either)
+- [dispatch-227-eom-reports.md](dispatch-227-eom-reports.md) — three new EOM report views: missing/uncounted-items, a simplified "send to teams" count snapshot, recount-impact
+- [dispatch-228-resend-count-notification.md](dispatch-228-resend-count-notification.md) — on-demand "regenerate with fresh data and resend" for the per-store EOM count-completion notification
+- [dispatch-229-metric-registry-unification.md](dispatch-229-metric-registry-unification.md) — CLOSED: routed 32 Signals/Trend Explorer/Scanner metrics through `metric-source.js`'s auto-first resolver; its own two follow-on files close out the exception list it left behind:
+  - [dispatch-229-final-keys-2026-09-13.md](dispatch-229-final-keys-2026-09-13.md) — closed `manualRefAmt`/`discCnt`/`promoCnt`, the last 3 of the original 7 no-chain keys
+  - [dispatch-229-fob-subitem-auto-first-2026-09-13.md](dispatch-229-fob-subitem-auto-first-2026-09-13.md) — condiment/empMeal/unexplained auto-first; narrows the no-chain exception list to the 4 FOB sub-item %'s that genuinely have no $ leg loaded anywhere
+- [dispatch-230-peak-visit-detail-bulk-backfill.md](dispatch-230-peak-visit-detail-bulk-backfill.md) — bulk-backfilling PEAK per-visit detail beyond the two manually-captured rows #1133 fixed
+- [dispatch-231-complaints-metric.md](dispatch-231-complaints-metric.md) — built the pull + wired Complaint Contacts/100K to a real Propel endpoint, replacing the `src:'manual'`-only metric
+- [dispatch-316-gc-traffic-attention-2026-09-13.md](dispatch-316-gc-traffic-attention-2026-09-13.md) — guest-count decline + traffic/sales divergence detector added to the Needs Attention feed (was the one uncovered input despite already being pulled elsewhere)
+- [dispatch-317-csat-needs-attention-2026-09-13.md](dispatch-317-csat-needs-attention-2026-09-13.md) — wires the already-built `rankCommentOpportunities()` CSAT detractor/theme engine into the cross-domain Needs Attention feed
+
+### Project / design docs (`project-*.md`, fully unindexed)
+- [project-access-log.md](project-access-log.md) — `app_access_log` usage/audit logging, v5.577
+- [project-competitive-closure-engine.md](project-competitive-closure-engine.md) — measures a competitor closure's real sales lift against a same-quarter district-wide control, not a flat before/after
+- [project-digital-checklists.md](project-digital-checklists.md) — QSRSoft Printable Forms Library pulled into real in-app fillable, Supabase-saved digital checklists
+- [project-events-calendar-redesign-2026-09-04.md](project-events-calendar-redesign-2026-09-04.md) — **research/proposal only, nothing built** — unified events/calendar/tagging/impact system design, extends the owner-signed `project-events-redesign.md`
+- [project-lifelenz-leadtime-capture-2026-09-11.md](project-lifelenz-leadtime-capture-2026-09-11.md) — captures LifeLenz's own 6-day-advance forecast so it can be compared apples-to-apples against Meridian's forecast accuracy
+- [project-location-demographics.md](project-location-demographics.md) — per-store Census-tract trade-area demographics (Location Intel 🏘 Demographics mode)
+- [project-ok-paper-cost-price-vs-controls.md](project-ok-paper-cost-price-vs-controls.md) — decomposes OK's elevated Paper Cost % into vendor price increase vs. controls/over-ordering using the backfilled eBOS purchase ledger
+- [project-printable-forms-expansion.md](project-printable-forms-expansion.md) — Printable Forms scored-option badges + self-serve form-pull request (task #59)
+- [project-pull-frequency-control-2026-12-02.md](project-pull-frequency-control-2026-12-02.md) — admin-RBAC'd panel to dynamically change any data stream's pull frequency / pause state, generalizing what Data Manager already does ad hoc
+- [project-qsrsoft-7year-backfill.md](project-qsrsoft-7year-backfill.md) — QSRSoft only retains 7 years rolling (new fact, 2026-10-15); metered full-history backfill campaign
+- [project-reports-redesign.md](project-reports-redesign.md) — **proposal stage, no code** — Reports hub redesign (categorized, run-with-criteria, printable) + Custom Report Builder; open decisions listed at the bottom
+- [project-rolling-forecast-snapshots-2026-11-09.md](project-rolling-forecast-snapshots-2026-11-09.md) — Rolling Forecast Commit & Drift: never-overwritten daily forecast capture log + a live drift alert when the committed plan swings
+- [project-share-screenshot.md](project-share-screenshot.md) — app-wide full-screen (incl. off-screen-scroll) screenshot share
+- [project-trends-panel.md](project-trends-panel.md) — **spec only, not built** — Trend Explorer panel: any registry metric, date range, frequency, sparkline, Scanner-reused pattern diagnostics
+
+### Recent findings & plans, 2026-11-17 through 2026-12-03 (all postdate this index's last edit)
+- [finding-qsrsoft-compliance-pause-watchdog-override-2026-11-17.md](finding-qsrsoft-compliance-pause-watchdog-override-2026-11-17.md) — the 2026-11-16 QSRSoft pause was being silently un-paused by two independent `workflow_dispatch` mechanisms (the stale-pull watchdog, pg_cron); **resolved same day**
+- [finding-freshness-audit-paused-streams-2026-11-17.md](finding-freshness-audit-paused-streams-2026-11-17.md) — audited every tile fed by a paused QSRSoft stream; fixed Register Audit's missing `stream-freshness.js` entry; ~10 more paused tables flagged, not auto-added
+- [finding-lifelenz-dar-schema-2026-11-17.md](finding-lifelenz-dar-schema-2026-11-17.md) — LifeLenz's own `darData` GraphQL query, pulled hourly, to fill the gap left by the paused QSRSoft DAR pull
+- [finding-equipment-catalog-mechanical-types-2026-11-17.md](finding-equipment-catalog-mechanical-types-2026-11-17.md) — HVAC/Remote Condenser/Exhaust Fan manufacturer catalog, researched from an owner-photographed table
+- [finding-night-shift-performance-ok-rewrite-2026-11-18.md](finding-night-shift-performance-ok-rewrite-2026-11-18.md) — Claude Docs artifact rewrite: OK-only, post-Hardee's-in-Bonifay, OEPE-w/o-parked focus
+- [finding-liveops-lifelenz-dar-fallback-2026-11-21.md](finding-liveops-lifelenz-dar-fallback-2026-11-21.md) — Signals LiveOps DAR tab (blank since the QSRSoft pause) now falls back to reshaped LifeLenz DAR rows, honest nulls for fields LifeLenz doesn't track
+- [finding-voice-mcdelivery-export-field-mapping-2026-11-23.md](finding-voice-mcdelivery-export-field-mapping-2026-11-23.md) — SMG VOICE / McDelivery manual-export field mapping reference; fixed B2B's inverted direction and McDelivery GC/R/D only capturing 1 of 6 vendor/channel streams
+- [plan-egress-reduction-2026-11-20.md](plan-egress-reduction-2026-11-20.md) — login-time Supabase read volume (not the paused pulls) is the real egress driver — `lifelenz_schedule` alone moves ~6.9MB/login; phased local-first-cache + delta-sync plan, Phase 2 needs an owner DDL decision
+- [finding-onhand-variance-manual-upload-2026-11-28.md](finding-onhand-variance-manual-upload-2026-11-28.md) — manual-upload fallback for On-Hand/Variance Stat, the two EOM streams the compliance pause took offline with no fallback
+- [finding-eom-routines-tidy-2026-11-29.md](finding-eom-routines-tidy-2026-11-29.md) — EOM-window pull acceleration for the local-watcher pipeline; found (and fixed) a live compliance exposure on the EOM Dashboard refresh button; flagged a larger version of the same bug in Data Manager, deliberately NOT fixed unattended
+- [finding-eom-scoreboard-tile-stale-count-status-2026-11-30.md](finding-eom-scoreboard-tile-stale-count-status-2026-11-30.md) — AAG "EOM Count Progress" tile frozen 13 days by the compliance pause; fixed; flagged the digest/notification pipeline as a related, larger, unfixed exposure
+- [finding-eom-digest-stale-count-status-2026-11-30.md](finding-eom-digest-stale-count-status-2026-11-30.md) — same bug class, fixed in the script that actually emails supervisors (`eom-digest-send.mjs`)
+- [finding-movers-strip-dar-paused-2026-11-30.md](finding-movers-strip-dar-paused-2026-11-30.md) — "Today's Movers" strip silently showing a 13-day-frozen DAR snapshot; fixed by flagging it frozen/paused rather than rewiring to a nonexistent live source
+- [finding-movers-active-stream-wiring-2026-12-02.md](finding-movers-active-stream-wiring-2026-12-02.md) — follow-on: wires Movers to a real active stream; 3 more bugs found along the way
+- [finding-lifelenz-schedule-watchdog-blind-spot-2026-11-30.md](finding-lifelenz-schedule-watchdog-blind-spot-2026-11-30.md) — LifeLenz schedule pull silently missed firing entirely once; both freshness watchdogs keyed off a column that always reads "fresh" regardless of when the pull last ran — fixed to key off `updated_at`
+- [finding-at-a-glance-worstauto-stale-deps-2026-11-30.md](finding-at-a-glance-worstauto-stale-deps-2026-11-30.md) — #171-class bug reintroduced by omission: AAG's `worstAuto` memo hand-lists stream fields and was never updated as `STREAMS` grew from 10 to 29+ entries
+- [finding-commit-this-week-wrong-monday-2026-11-30.md](finding-commit-this-week-wrong-monday-2026-11-30.md) — "Commit this week" reported 0/28 committed against 440+ real existing captures; Commit used the grid's `weekStartDay`-anchored week instead of the capture system's fixed Monday anchor
+- [finding-qsrsoft-mcp-token-recovery-2026-11-30.md](finding-qsrsoft-mcp-token-recovery-2026-11-30.md) — the QSRSoft MCP OAuth refresh token died silently 13 days earlier with zero monitoring; manual PKCE recovery runbook for next time (it will die again)
+- [finding-qsrsoft-mcp-panel-wiring-2026-11-30.md](finding-qsrsoft-mcp-panel-wiring-2026-11-30.md) — wires the recovered MCP tables into real loaders + 3 METRIC_SOURCES chains, deliberately scoped down from the full MCP surface
+- [finding-fob-contributors-manual-upload-2026-11-30.md](finding-fob-contributors-manual-upload-2026-11-30.md) — FOB Contributors manual-upload fallback, same local-watcher pipeline as On-Hand/Variance
+- [finding-headless-eom-diagnose-2026-11-30.md](finding-headless-eom-diagnose-2026-11-30.md) — headless `eom-diagnose.mjs` runner reproduces the EOM Dashboard's 🔬 Diagnose report so the owner doesn't have to paste it manually
+- [finding-ops-report-two-row-header-and-manual-bucket-2026-11-30.md](finding-ops-report-two-row-header-and-manual-bucket-2026-11-30.md) — unblocked an 11-upload Operations Report backlog (back to 07-02): missing HANDLERS entry + a silent storage-bucket mismatch affecting other manual-upload types
+- [plan-duplication-sweep-2026-12-01.md](plan-duplication-sweep-2026-12-01.md) — first formal duplication-dimension sweep; found/fixed 2 more hand-rolled week-boundary computations duplicating `weekStartOf()`
+- [finding-dec1-month-boundary-test-fixtures-2026-12-01.md](finding-dec1-month-boundary-test-fixtures-2026-12-01.md) — the "5 failing tests since Dec 1" report was a test-fixture bug (assumed "today" always falls inside a report's default window); production code was correct
+- [finding-manual-pull-folder-expansion-2026-12-01.md](finding-manual-pull-folder-expansion-2026-12-01.md) — expanded the local-watcher manual-pull folder to Register Audit (shipped); DAR-manual and Product Mix scoped but deliberately NOT built (shape mismatch risk)
+- [finding-april-fl-targets-backfill-2026-12-02.md](finding-april-fl-targets-backfill-2026-12-02.md) — `monthly_targets` had zero rows for all 7 FL stores in April 2026 — not a wrong value, no row at all; partial backfill
+- [finding-completeness-checker-paused-and-coalescing-2026-12-02.md](finding-completeness-checker-paused-and-coalescing-2026-12-02.md) — two bugs in `check-data-completeness.mjs`: no paused-stream suppression (flooding the Incidents tab) + a date-creep duplication bug
+- [finding-dar-manual-prod-net-sales-2026-12-02.md](finding-dar-manual-prod-net-sales-2026-12-02.md) — `parseDARData` was reading "All Net Sales" instead of "Prod Net Sales" from manual DAR exports
+- [finding-lifelenz-dar-stale-threshold-2026-12-02.md](finding-lifelenz-dar-stale-threshold-2026-12-02.md) — LifeLenz DAR had a silent 19-hour outage with no alarm; the date picker fell back to yesterday with no visible indicator
+- [project-pull-frequency-control-2026-12-02.md](project-pull-frequency-control-2026-12-02.md) — see Project docs above
+- [plan-sage-plus-plus-2026-12-03.md](plan-sage-plus-plus-2026-12-03.md) — SAGE++ Tier 1: `sage_findings` table + first agentic analysis tool, explicitly scoped below Tier 2 (agent-authored panels, deferred)
+- [plan-delivery-platform-reconciliation-2026-12-03.md](plan-delivery-platform-reconciliation-2026-12-03.md) — Uber Eats/DoorDash reconciliation against QSRSoft; Phase 1 (manual Uber Eats CSV) scoped; DoorDash not started (no login yet); 6 locations missing from the owner's own Uber Eats portal access
+- [finding-november-tax-reconciliation-2026-12-03.md](finding-november-tax-reconciliation-2026-12-03.md) — full-district Uber Eats tax reconciliation; **a same-day correction flags its own Finding 1 as possibly not a defect at all** (destination-based sourcing for delivery orders) — read the correction before acting on the finding
+- [finding-pmix-save-and-dar-rows-reconcile-2026-12-03.md](finding-pmix-save-and-dar-rows-reconcile-2026-12-03.md) — Product Mix save-on-upload (closing out the On-Hand/Variance pattern) + `dar_rows`/`qsr_dar_manual` reconciliation (tasks #52/#53)
+
 ---
 *Index maintenance: when adding a memory file, add it here. Newest handoff always pinned at top.*
 *Drift check — run it, don't trust the habit:*
@@ -4715,6 +4804,12 @@ in the "before you theorize" table because their absence has already cost real w
 comm -23 <(ls memory/*.md | xargs -n1 basename | grep -v '^MEMORY.md$' | sort) \
          <(grep -o '[a-z0-9-]*\.md' memory/MEMORY.md | sort -u)
 ```
-*Empty output = index complete. It printed **43 filenames** on 2026-08-16 and is empty as of that
-fix (125 files, 125 referenced). An index nobody can verify drifts back — run this, don't trust
-the habit of "I added it."*
+*Empty output = index complete. It printed **43 filenames** on 2026-08-16 and was empty as of
+that fix (125 files, 125 referenced). It had regrown to **280 of 648 (43%)** by 2026-12-04 — worse
+than the original ratio, and confirmed by this exact command before anything below was written,
+not estimated. That pass indexed the 61 most load-bearing (see "📇 Previously unindexed (added
+2026-12-04)" above) and left **220 as an explicit, not-yet-reviewed backlog** — mostly older
+`finding-*.md` files and bare `dispatch-NN.md` PM briefs in the #67–#226 range. Non-empty output
+is the expected state right now; treat the printed count as a floor on what a future indexing
+pass still owes, not evidence the index is broken. An index nobody can verify drifts back — run
+this, don't trust the habit of "I added it."*

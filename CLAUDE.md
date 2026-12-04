@@ -351,7 +351,7 @@ trusting either, same standing warning as the top of this paragraph.
   (turn-complete, archive, clear, session switch), never per stream chunk. Session archive is
   additionally size-capped at 300 KB (measured a realistic 25-session archive at 428–646 KB,
   genuinely over budget) by dropping the oldest sessions, not just count-capped. Zero new Supabase
-  schema — reuses the same `user_settings` table `model_assignments`/`mf_bt_summary`/`dialed_in`
+  schema — reuses the same `user_settings` table `model_assignments`/`model_backtest_summary`/`dialed_in`
   already prove live. 26 tests (`src/__tests__/sage-cloud-persistence.test.js`), including a
   direct test of the savedAt guard against a stale-cloud-arrives-after-newer-local-write
   scenario. This line had gone stale — the feature shipped but was never checked off here or in
@@ -457,7 +457,10 @@ backtest results/overrides ARE cloud-persisted — this line had gone stale. `_p
 (`src/views/labor-tools.js`) pushes the whole `MODEL_ASSIGNMENT_KEY` blob to Supabase `user_settings`
 (key `model_assignments`) after every backtest run, apply-winners, manual override, or reset
 (v4.544); the two backtest RESULT artifacts (daily summary + Period-Total Scoreboard matrix) round-
-trip the same way under `mf_bt_summary`/`mf_period_scoreboard` (v4.835). App.js hydrates from cloud
+trip the same way, via the same `pushBlob`/`hydrateBlob` pattern, under Supabase keys
+`model_backtest_summary`/`model_period_scoreboard` (v4.835) — `BT_SUMMARY_KEY`/`PT_SCORE_KEY` in
+`src/views/labor-tools.js` are the LOCAL storage key names for these (`mf_bt_summary`/
+`mf_period_scoreboard`), not the cloud ones; don't cite them interchangeably. App.js hydrates from cloud
 on startup (`loadUserSetting('model_assignments')`, ~line 2426). localStorage stays the instant
 read path; cloud wins when newer. Before assuming a "next up" item is undone, verify against the
 actual code — this note nearly caused a duplicate reimplementation.

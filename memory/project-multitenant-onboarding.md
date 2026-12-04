@@ -42,9 +42,21 @@ a redesign.
   store list would populate the UI without any app code change — once their `store_registry` row
   can actually exist (see gap #1 below).
 
+## ✅ RESOLVED 2026-12-04 — both migrations below have ALREADY been run live, verified directly
+
+Re-measured against the live database (not re-derived from this file's own prose) before a
+Brigade sweep nearly re-flagged both as still-open: `org_config`'s primary key is live as
+`(key, tenant_id)` (confirmed via `pg_constraint`), its `tenant_id` column default is now `null`
+(the hardcoded-literal default is gone), and `set_tenant_id_trg` exists on it — all three things
+`schema-fix-org-config-tenant-pk-2026-11-13.sql` was written to do. Spot-checked one of the 60
+tables from the other migration (`app_access_log`): `tenant_id` has no default and carries the
+same `set_tenant_id_trg` trigger — `schema-fix-tenant-id-hardcode-2026-11-03.sql` ran too. Do not
+re-raise either item below as pending; they're historical record of what the fix needed, not a
+live to-do.
+
 ## What's actually still open
 
-1. ✅ **Fix WRITTEN 2026-11-13, awaiting the owner's SQL-editor run** —
+1. ✅ **Fix WRITTEN 2026-11-13, RUN — confirmed live 2026-12-04, see note above** —
    `supabase/schema-fix-org-config-tenant-pk-2026-11-13.sql`. `org_config`'s primary key was just
    `key`, not `(key, tenant_id)` — flagged directly in `schema-multitenant-phase2-rls.sql`'s own
    comment on the `org_config` policy block. Today a second tenant's `org_config` row (including
