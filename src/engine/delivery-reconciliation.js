@@ -295,6 +295,167 @@ export function uberEatsDailyTotalsFromOrderDetail(orderDetailRows, loc) {
   return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
 }
 
+// ── DoorDash per-order tax check (task spawned 2026-12-04, DoorDash sibling to the Uber Eats
+// Phase 2-3/7 work above) ───────────────────────────────────────────────────────────────────
+// Deliberately NOT a thin reuse of checkOrderTax/classifyRateMismatch -- measured why not before
+// writing this. Uber's tax_on_sales is a single gross-tax-collected figure, and its splitTax
+// formula reconstructs the self-remit amount by summing 5 separate legs (tax on sales +
+// adjustments + offers + 2 facilitator-tax columns). DoorDash's real export is structured
+// differently and more directly: `Subtotal tax passed to merchant` IS the self-remit amount
+// already (no legs to sum), and `Subtotal tax remitted by DoorDash to tax authorities` is the
+// facilitator amount DIRECTLY -- summing the two gives the real gross tax collected. Naively
+// feeding a DoorDash row into checkOrderTax would have used its taxOnSales-shaped field as if it
+// were already the gross tax (it isn't -- DoorDash has no single "tax on sales" column at all)
+// and would have mis-derived "fully remitted" from fields that don't exist on a DoorDash row.
+//
+// ⚠️ Real finding that corrects this project's own premise for building this (see
+// supabase/schema-doordash-manual.sql's header comment for the measurement): `Tax sourcing
+// method` is 'N/A' for every real Order transaction in the one real export measured so far
+// (30,966/30,966), and `Delivery state code`/`city`/`zip` are 'N/A' on literally all 32,120 data
+// rows -- this export does NOT let Meridian compute a real destination-sourcing comparison the
+// way the task hoped. classifyDoorDashRateMismatch below still checks the same State+County
+// pattern Uber's classifyRateMismatch does (that pattern is a property of OK/FL tax law, not of
+// which platform delivered the order), but makes no stronger claim than Uber's version did.
+//
+// Taxable base: `Subtotal for tax` (the real post-discount base), NOT plain `Subtotal` -- proven
+// against this store fleet's real November data: averaging -remitted/subtotalForTax across each
+// store's full month landed within half a tenth of a percentage point of that store's own
+// store_tax_rates.combined_sales_tax_rate for all 25 stores (deltas 0.0001-0.0101, median
+// ~0.001), using plain Subtotal as the base does not reconcile nearly as cleanly.
+//
+// Result shape is deliberately IDENTICAL to checkOrderTax's (orderId/loc/salesExclTax/
+// taxOnSales/expectedRate/effectiveRate/taxDelta/rateMatches/splitTax/fullyRemittedByFacilitator/
+// diagnosis) so src/views/delivery-reconciliation-panel.js's existing OrdersTable/DiagnosisPill
+// components render a DoorDash result row exactly like an Uber one, with no new table component
+// needed -- "ONE reconciliation view," not a second silo, per the owner's own framing. Only the
+// MEANING behind splitTax/fullyRemittedByFacilitator differs (see above); the shape matches on
+// purpose, the math underneath does not get forced to match.
+export function checkDoorDashOrderTax(txn, combinedSalesTaxRate, { rateTolerance = 0.002, amountTolerance = 0.02 } = {}) {
+  if (!txn || combinedSalesTaxRate == null) return null;
+  const base = txn.subtotalForTax;
+  const hasBase = base != null && base > 0;
+  const selfRemit = txn.subtotalTaxPassedToMerchant; // DoorDash's own direct self-remit split -- no legs to reconstruct, unlike Uber's splitTax.
+  const facilitatorAmt = txn.subtotalTaxRemittedByDoordash; // negative when DoorDash withheld+remitted it.
+  const haveTaxInputs = selfRemit != null || facilitatorAmt != null;
+  const taxCollected = haveTaxInputs ? Math.abs(selfRemit || 0) + Math.abs(facilitatorAmt || 0) : null;
+  const effectiveRate = hasBase && taxCollected != null ? taxCollected / base : null;
+  const expectedTax = hasBase ? base * combinedSalesTaxRate : null;
+  const taxDelta = (taxCollected != null && expectedTax != null) ? taxCollected - expectedTax : null;
+  const rateMatches = effectiveRate != null ? Math.abs(effectiveRate - combinedSalesTaxRate) <= rateTolerance : null;
+  // "splitTax"/"fullyRemittedByFacilitator" named to match checkOrderTax's shape (see header
+  // comment) -- here splitTax IS simply the self-remit column itself, no formula to reconstruct.
+  const splitTax = selfRemit != null ? selfRemit : null;
+  const fullyRemittedByFacilitator = splitTax != null ? Math.abs(splitTax) <= amountTolerance : null;
+  return {
+    orderId: txn.doordashTransactionId, loc: txn.loc,
+    salesExclTax: base, taxOnSales: taxCollected,
+    expectedRate: combinedSalesTaxRate, effectiveRate, taxDelta, rateMatches,
+    splitTax, fullyRemittedByFacilitator,
+  };
+}
+
+// Same State+County-only pattern check as classifyRateMismatch, same honest caveat -- see that
+// function's own header comment for the full reasoning, which applies here unchanged (OK/FL's
+// destination-based delivery tax sourcing is a property of state law, not of which delivery
+// platform carried the order). Kept as a separate function (not a shared helper) because its
+// inputs are DoorDash's own field names, not Uber's -- see checkDoorDashOrderTax's header
+// comment on why the two orders' shapes don't force-fit a shared implementation.
+export function classifyDoorDashRateMismatch(txn, rateInfo, { rateTolerance = 0.002 } = {}) {
+  if (!txn || !rateInfo || typeof rateInfo !== 'object') return null;
+  const base = txn.subtotalForTax;
+  const taxCollected = Math.abs(txn.subtotalTaxPassedToMerchant || 0) + Math.abs(txn.subtotalTaxRemittedByDoordash || 0);
+  const { combinedSalesTaxRate, stateTaxRate, countyLocalRate } = rateInfo;
+  if (!(base > 0) || combinedSalesTaxRate == null) return null;
+  const effectiveRate = taxCollected / base;
+  const amount = taxCollected - base * combinedSalesTaxRate;
+  if (Math.abs(effectiveRate - combinedSalesTaxRate) <= rateTolerance) return { type: 'correct', amount: 0 };
+  if (stateTaxRate != null) {
+    const stateCounty = stateTaxRate + (countyLocalRate || 0);
+    if (Math.abs(effectiveRate - stateCounty) <= rateTolerance) {
+      return { type: 'missing_municipal', amount, appliedRate: stateCounty, expectedRate: combinedSalesTaxRate };
+    }
+  }
+  return { type: 'unexplained', amount, appliedRate: effectiveRate, expectedRate: combinedSalesTaxRate };
+}
+
+// Batch version -- same shape/semantics as checkOrdersTax (see that function's own header
+// comment for the summary-field naming rationale, which carries over unchanged). Only
+// `transactionType === 'Order'` rows are checkable at all (Error Charge/Adjustment rows have a
+// $0 taxable base by construction -- not a tax question); only `finalOrderStatus === 'Delivered'`
+// orders are checked for rate (DoorDash's own real status enum, measured 2026-12-04: 'Delivered'
+// plus 10 distinct 'Cancelled ...' reasons -- a cancelled order's figures don't represent a
+// completed, taxable sale). Both skip categories are counted, never silently dropped.
+export function checkDoorDashOrdersTax(transactionRows, taxRatesByLoc, opts) {
+  const results = [];
+  let noRateCount = 0, notDeliveredCount = 0, zeroBaseCount = 0;
+  for (const txn of (transactionRows || [])) {
+    if (txn.transactionType != null && txn.transactionType !== 'Order') continue; // Error Charge/Adjustment -- not a sale, not counted in any tile
+    if (txn.finalOrderStatus != null && txn.finalOrderStatus !== 'Delivered') { notDeliveredCount++; continue; }
+    const rateInfo = taxRatesByLoc?.[String(txn.loc)];
+    const combined = typeof rateInfo === 'number' ? rateInfo : rateInfo?.combinedSalesTaxRate;
+    if (combined == null) { noRateCount++; continue; }
+    if (!(txn.subtotalForTax > 0)) { zeroBaseCount++; continue; } // e.g. a 100%-discounted order -- no meaningful rate to check
+    const r = checkDoorDashOrderTax(txn, combined, opts);
+    if (r) {
+      r.diagnosis = r.rateMatches === false ? classifyDoorDashRateMismatch(txn, typeof rateInfo === 'object' ? rateInfo : null, opts) : null;
+      results.push(r);
+    }
+  }
+  return {
+    results,
+    checkedCount: results.length,
+    noRateCount, notDeliveredCount, zeroBaseCount,
+    rateMismatchCount: results.filter(r => r.rateMatches === false).length,
+    splitTaxNonZeroCount: results.filter(r => r.fullyRemittedByFacilitator === false).length,
+    missingMunicipalCount: results.filter(r => r.diagnosis?.type === 'missing_municipal').length,
+    unexplainedMismatchCount: results.filter(r => r.diagnosis?.type === 'unexplained').length,
+  };
+}
+
+// ── DoorDash payout-period date-range derivation ────────────────────────────────────────────
+// Reuses payoutPeriodDateRange() ABOVE completely unchanged -- it only ever reads loc/
+// payoutReferenceId/orderDate, and parseDoorDashDetailedTransactions names those three fields
+// identically on purpose (see that function's own header comment) specifically so this reuse is
+// real, not coincidental. Only the two field-name-touching wrapper functions need a DoorDash
+// version, because they read salesExclTax/totalPayout from the SUMMARY row, and
+// parseDoorDashPayoutSummary carries both DoorDash's real names (subtotal/netTotal) and these
+// aliases, so this, too, is deliberate, not a schema mismatch worked around.
+//
+// DoorDash's own Payout Summary groups by (loc, payoutId) into up to 3 CHANNEL rows (confirmed
+// 2026-12-04: 'Marketplace' real-order rows, plus 'Storefront'/misc-rebate rows with their own,
+// much smaller figures) -- only the 'Marketplace' channel's rows represent real delivery-order
+// volume comparable to a derived Transactions date range, so period-matching filters to that
+// channel; the other channel(s)' dollars are real but aren't a "payout period" in the sense this
+// table is about.
+export function doordashPayoutPeriodDateRangesForStore(payoutSummaryRows, transactionRows, loc) {
+  const periods = (payoutSummaryRows || []).filter(r => String(r.loc) === String(loc) && r.channel === 'Marketplace');
+  const out = [];
+  for (const period of periods) {
+    const range = payoutPeriodDateRange(transactionRows, loc, period.payoutReferenceId);
+    if (range) out.push({ payoutReferenceId: period.payoutReferenceId, payoutDate: period.payoutDate, salesExclTax: period.salesExclTax, totalPayout: period.totalPayout, ...range });
+  }
+  return out;
+}
+
+export function buildDoorDashPeriodRows(payoutSummaryRows, transactionRows, locs) {
+  const out = [];
+  for (const loc of (locs || [])) {
+    const matched = doordashPayoutPeriodDateRangesForStore(payoutSummaryRows, transactionRows, loc);
+    const matchedIds = new Set(matched.map(m => m.payoutReferenceId));
+    out.push(...matched.map(m => ({ ...m, loc, matched: true })));
+    out.push(...(payoutSummaryRows || []).filter(p => String(p.loc) === String(loc) && p.channel === 'Marketplace' && !matchedIds.has(p.payoutReferenceId))
+      .map(p => ({ loc, payoutReferenceId: p.payoutReferenceId, payoutDate: p.payoutDate, salesExclTax: p.salesExclTax, totalPayout: p.totalPayout, orderCount: null, matched: false })));
+  }
+  return out.sort((a, b) => (b.payoutDate?.getTime?.() || 0) - (a.payoutDate?.getTime?.() || 0));
+}
+
+// Same purpose as locsMissingTaxRate, DoorDash-side -- only real Order rows count (an
+// Error Charge/Adjustment-only store with no actual orders yet shouldn't show a false gap).
+export function doordashLocsMissingTaxRate(transactionRows, taxRatesByLoc) {
+  const haveOrders = new Set((transactionRows || []).filter(r => r.transactionType === 'Order').map(r => String(r.loc)));
+  return [...haveOrders].filter(l => (taxRatesByLoc || {})[l] == null);
+}
+
 export function compareQsrTransactionsVsUberEatsDaily(transactionsDailyRows, orderDetailRows, loc) {
   const qsrByDate = new Map();
   for (const r of (transactionsDailyRows || [])) {

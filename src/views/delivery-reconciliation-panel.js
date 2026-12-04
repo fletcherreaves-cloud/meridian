@@ -1,19 +1,19 @@
 // @ts-nocheck
-// Delivery Reconciliation (Uber Eats) -- owner request 2026-12-03, UI for the Phase 2-3 engine
-// shipped in PR #2129 and the Phase 6 QSRSoft cross-check (src/engine/delivery-
-// reconciliation.js). No automated pull exists for any of these sources -- this panel reads
-// back whatever the owner has manually uploaded through the normal Data Manager upload flow
-// (src/parsers/index.js's parseUberEatsPayoutSummary/parseUberEatsOrderDetail/
-// parseDeliveryTransactions, content-sniffed, not filename-matched -- see PRs #2127/#2129).
-// DoorDash is not built yet (no real sample exists as of this panel's build) -- this is Uber
-// Eats only until that sibling ships; see
-// memory/plan-delivery-platform-reconciliation-2026-12-03.md for the full design history.
+// Delivery Reconciliation (Uber Eats + DoorDash) -- owner request 2026-12-03/04, UI for the
+// Phase 2-3 engine shipped in PR #2129, the Phase 6 QSRSoft cross-check, and the DoorDash
+// sibling added 2026-12-04 (src/engine/delivery-reconciliation.js). No automated pull exists
+// for any of these sources -- this panel reads back whatever the owner has manually uploaded
+// through the normal Data Manager upload flow (src/parsers/index.js's
+// parseUberEatsPayoutSummary/parseUberEatsOrderDetail/parseDeliveryTransactions/
+// parseDoorDashDetailedTransactions/parseDoorDashPayoutSummary, content-sniffed + filename
+// matched -- see PRs #2127/#2129 and the DoorDash dispatch). ONE view for both platforms, per
+// the owner's own framing ("tie in to our reconciliation") -- not a second silo.
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily } from '../lib/supabase.js';
-import { buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily } from '../engine/delivery-reconciliation.js';
+import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily, loadDoorDashTransactions, loadDoorDashPayoutSummary } from '../lib/supabase.js';
+import { buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily, buildDoorDashPeriodRows, doordashLocsMissingTaxRate, checkDoorDashOrdersTax } from '../engine/delivery-reconciliation.js';
 import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
@@ -60,9 +60,9 @@ function Tile({ label, value, tone }) {
 // (payoutPeriodDateRangesForStore silently skips the rest, by design -- see that function's own
 // comment). This table shows BOTH matched and still-unmatched periods so a missing Order Detail
 // upload reads as a visible status ("Awaiting Order Detail"), never a silent gap in the report.
-function PeriodsTable({ rows }) {
+function PeriodsTable({ rows, kbPayoutStatus = 'delivery_payout_status', detailLabel = 'Order Detail' }) {
   if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No payout periods for this selection yet.');
-  const cols = ['Store', 'Payout Date', 'Period Covered', 'Orders', 'Sales (excl. tax)', 'Total Payout', { lbl: 'Status', kb: 'delivery_payout_status' }];
+  const cols = ['Store', 'Payout Date', 'Period Covered', 'Orders', 'Sales (excl. tax)', 'Total Payout', { lbl: 'Status', kb: kbPayoutStatus }];
   return div({ style: { overflowX: 'auto' } },
     h('table', { style: { width: '100%', minWidth: 680, borderCollapse: 'collapse', fontSize: 11.5 } },
       h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
@@ -76,7 +76,7 @@ function PeriodsTable({ rows }) {
         h('td', { style: { padding: '5px 10px', color: 'var(--text3)', whiteSpace: 'nowrap' } }, fDate(r.payoutDate)),
         h('td', {
           style: { padding: '5px 10px', color: 'var(--text3)', whiteSpace: 'nowrap' },
-          title: r.matched ? 'Derived from the min/max Order Date of this payout period\'s matching Order Detail rows.' : undefined,
+          title: r.matched ? `Derived from the min/max Order Date of this payout period's matching ${detailLabel} rows.` : undefined,
         }, r.matched ? (fDate(r.start) + ' – ' + fDate(r.end)) : '—'),
         h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, r.orderCount ?? '—'),
         h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.salesExclTax)),
@@ -85,8 +85,8 @@ function PeriodsTable({ rows }) {
           ? span({ style: { fontSize: 10, fontWeight: 700, color: '#10b981' } }, '✓ Matched')
           : span({
             style: { fontSize: 10, fontWeight: 700, color: '#f59e0b' },
-            title: 'No Order Detail export has been uploaded yet for this payout period -- the real date range can\'t be derived until it is.',
-          }, '⏳ Awaiting Order Detail')),
+            title: `No ${detailLabel} export has been uploaded yet for this payout period -- the real date range can't be derived until it is.`,
+          }, `⏳ Awaiting ${detailLabel}`)),
       ))),
     ),
   );
@@ -107,21 +107,28 @@ function PeriodsTable({ rows }) {
 // State+County-only cluster as a matter of CORRECT tax law, not a calculation bug. Uber Eats'
 // order-detail export has no delivery-address field, so Meridian cannot tell the two apart from
 // data alone -- see memory/finding-november-tax-reconciliation-2026-12-03.md's "CORRECTED" section.
-function DiagnosisPill({ diagnosis }) {
+// vendor: 'uber' | 'doordash' -- only the tooltip wording differs (what each platform's own
+// data can/can't show about the delivery address), never the underlying math or pattern check.
+const _VENDOR_LABEL = { uber: 'Uber Eats', doordash: 'DoorDash' };
+function DiagnosisPill({ diagnosis, vendor = 'uber' }) {
   if (!diagnosis || diagnosis.type === 'correct') return null;
+  const vlabel = _VENDOR_LABEL[vendor];
   if (diagnosis.type === 'missing_municipal') {
+    const unverifiable = vendor === 'doordash'
+      ? `Unverifiable from this data: DoorDash's own export HAS a Delivery state/city/zip field, but it reads "N/A" on every real order measured so far -- not populated for this merchant, so it can't settle the question either.`
+      : `Meridian can't tell which from this data, and the delivery address isn't visible in Uber Eats Manager either. Unverifiable from any data on hand right now; Uber Eats merchant support is the only remaining avenue.`;
     return span({
       style: { fontSize: 10, fontWeight: 700, color: '#6d28d9', background: 'rgba(109,40,217,.1)', padding: '2px 7px', borderRadius: 'var(--r)', whiteSpace: 'nowrap' },
-      title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) matches this store's own State+County rate exactly -- the Municipal/city portion is absent from this order. This may be a tax error, OR it may be correct destination-based sourcing for a delivery outside city limits (OK/FL both source delivery tax to the customer's address, not the store's) -- Meridian can't tell which from this data, and the delivery address isn't visible in Uber Eats Manager either. Unverifiable from any data on hand right now; Uber Eats merchant support is the only remaining avenue.`,
+      title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) matches this store's own State+County rate exactly -- the Municipal/city portion is absent from this order. This may be a tax error, OR it may be correct destination-based sourcing for a delivery outside city limits (OK/FL both source delivery tax to the customer's address, not the store's). ${unverifiable}`,
     }, `State+County Only (${fMoney(diagnosis.amount)})`);
   }
   return span({
     style: { fontSize: 10, fontWeight: 700, color: '#ef4444', background: 'rgba(239,68,68,.1)', padding: '2px 7px', borderRadius: 'var(--r)', whiteSpace: 'nowrap' },
-    title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) doesn't match this store's combined rate OR its State+County rate -- doesn't fit the known pattern, needs a human look.`,
+    title: `Effective rate (${(diagnosis.appliedRate * 100).toFixed(3)}%) doesn't match this store's combined rate OR its State+County rate -- doesn't fit the known pattern, needs a human look. (${vlabel})`,
   }, '⚠ Needs Investigation');
 }
 
-function OrdersTable({ rows }) {
+function OrdersTable({ rows, vendor = 'uber', kbSplitTax = 'delivery_split_tax' }) {
   if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No orders match this filter.');
   const cols = [
     'Store', 'Order', 'Sales (excl. tax)', 'Tax Charged',
@@ -129,9 +136,12 @@ function OrdersTable({ rows }) {
     { lbl: 'Expected Rate', kb: 'delivery_tax_rate_check' },
     { lbl: 'Rate', kb: 'delivery_tax_rate_check' },
     { lbl: 'Diagnosis', kb: 'delivery_tax_diagnosis' },
-    { lbl: 'Split Tax', kb: 'delivery_split_tax' },
-    { lbl: 'Remitted', kb: 'delivery_split_tax' },
+    { lbl: 'Split Tax', kb: kbSplitTax },
+    { lbl: 'Remitted', kb: kbSplitTax },
   ];
+  const selfRemitTooltip = vendor === 'doordash'
+    ? 'DoorDash\'s own "Subtotal tax passed to merchant" column is nonzero for this order -- that amount was passed back for the merchant to remit themselves, rather than withheld and remitted by DoorDash directly. Measured $0 on literally every real order in this store fleet\'s November export, so seeing this at all is itself worth a look.'
+    : 'Per Uber\'s own FAQ: no Marketplace Facilitator Tax withheld means this amount is passed back for the merchant to remit themselves -- expected in a non-facilitator jurisdiction, not by itself an error.';
   return div({ style: { overflowX: 'auto' } },
     h('table', { style: { width: '100%', minWidth: 900, borderCollapse: 'collapse', fontSize: 11.5 } },
       h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
@@ -150,14 +160,11 @@ function OrdersTable({ rows }) {
         h('td', { style: { padding: '5px 10px', textAlign: 'right' } }, r.rateMatches == null ? '—' : (r.rateMatches
           ? span({ style: { color: '#10b981', fontWeight: 700 } }, '✓')
           : span({ style: { color: '#ef4444', fontWeight: 700 }, title: 'Effective rate is outside the default 0.2% tolerance of this store\'s known combined sales tax rate -- a real finding.' }, '✗'))),
-        h('td', { style: { padding: '5px 10px', textAlign: 'right' } }, h(DiagnosisPill, { diagnosis: r.diagnosis })),
+        h('td', { style: { padding: '5px 10px', textAlign: 'right' } }, h(DiagnosisPill, { diagnosis: r.diagnosis, vendor })),
         h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.splitTax)),
         h('td', { style: { padding: '5px 10px', textAlign: 'right' } }, r.fullyRemittedByFacilitator == null ? '—' : (r.fullyRemittedByFacilitator
           ? span({ style: { color: '#10b981', fontSize: 10, fontWeight: 700 } }, 'Facilitator')
-          : span({
-            style: { color: '#f59e0b', fontSize: 10, fontWeight: 700 },
-            title: 'Per Uber\'s own FAQ: no Marketplace Facilitator Tax withheld means this amount is passed back for the merchant to remit themselves -- expected in a non-facilitator jurisdiction, not by itself an error.',
-          }, 'Self-remit'))),
+          : span({ style: { color: '#f59e0b', fontSize: 10, fontWeight: 700 }, title: selfRemitTooltip }, 'Self-remit'))),
       ))),
     ),
   );
@@ -196,7 +203,8 @@ export function DeliveryReconciliationPanel({ onClose }) {
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
   const [orderFilter, setOrderFilter] = useState('flagged'); // 'flagged' | 'all'
   const [dailyFilter, setDailyFilter] = useState('flagged'); // 'flagged' | 'all'
-  const [data, setData] = useState(null); // { payoutRows, orderRows, taxRates, transactionsDailyRows }
+  const [ddOrderFilter, setDdOrderFilter] = useState('flagged'); // 'flagged' | 'all' -- DoorDash's own Per-Transaction Tax Check
+  const [data, setData] = useState(null); // { payoutRows, orderRows, taxRates, transactionsDailyRows, ddTransactionRows, ddPayoutRows }
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -207,16 +215,18 @@ export function DeliveryReconciliationPanel({ onClose }) {
       loadUberEatsOrderDetail({ daysBack: DAYS_BACK }),
       loadStoreTaxRates(),
       loadDeliveryTransactionsDaily({ daysBack: DAYS_BACK }),
-    ]).then(([payoutRows, orderRows, taxRates, transactionsDailyRows]) =>
-      setData({ payoutRows: payoutRows || [], orderRows: orderRows || [], taxRates: taxRates || [], transactionsDailyRows: transactionsDailyRows || [] }))
-      .catch(() => setData({ payoutRows: [], orderRows: [], taxRates: [], transactionsDailyRows: [] }))
+      loadDoorDashTransactions({ daysBack: DAYS_BACK }),
+      loadDoorDashPayoutSummary({ daysBack: DAYS_BACK }),
+    ]).then(([payoutRows, orderRows, taxRates, transactionsDailyRows, ddTransactionRows, ddPayoutRows]) =>
+      setData({ payoutRows: payoutRows || [], orderRows: orderRows || [], taxRates: taxRates || [], transactionsDailyRows: transactionsDailyRows || [], ddTransactionRows: ddTransactionRows || [], ddPayoutRows: ddPayoutRows || [] }))
+      .catch(() => setData({ payoutRows: [], orderRows: [], taxRates: [], transactionsDailyRows: [], ddTransactionRows: [], ddPayoutRows: [] }))
       .finally(() => setLoading(false));
   }, [data, loading]);
 
   const tree = useMemo(() => buildLocationHierarchy(ALL_STORES, INV_ORG_COORDS, STORE_NAMES), []);
   const scopedLocs = useMemo(() => locationSelectorLocs(scopeValue, tree), [scopeValue, tree]);
 
-  const { payoutRows, orderRows, taxRates, transactionsDailyRows } = data || { payoutRows: [], orderRows: [], taxRates: [], transactionsDailyRows: [] };
+  const { payoutRows, orderRows, taxRates, transactionsDailyRows, ddTransactionRows, ddPayoutRows } = data || { payoutRows: [], orderRows: [], taxRates: [], transactionsDailyRows: [], ddTransactionRows: [], ddPayoutRows: [] };
 
   // The FULL per-store rate breakdown (not just the combined number) -- checkOrdersTax uses the
   // breakdown to attribute a mismatch to "missing municipal" wherever that pattern actually
@@ -259,10 +269,24 @@ export function DeliveryReconciliationPanel({ onClose }) {
     dailyCompareRows.filter(r => r.taxDelta == null || Math.abs(r.taxDelta) > DAILY_FLAG_THRESHOLD).length,
   [dailyCompareRows]);
 
+  // ── DoorDash (task spawned 2026-12-04) -- same shape as the Uber Eats derivations above, on
+  // purpose (see src/engine/delivery-reconciliation.js's checkDoorDashOrderTax header comment
+  // for why the underlying math is NOT shared, even though the result shape is).
+  const scopedDdTransactionRows = useMemo(() => ddTransactionRows.filter(r => scopedLocs.includes(String(r.loc))), [ddTransactionRows, scopedLocs]);
+  const ddPeriodRows = useMemo(() => buildDoorDashPeriodRows(ddPayoutRows, ddTransactionRows, scopedLocs), [ddPayoutRows, ddTransactionRows, scopedLocs]);
+  const ddTaxSummary = useMemo(() => checkDoorDashOrdersTax(scopedDdTransactionRows, taxRatesByLoc), [scopedDdTransactionRows, taxRatesByLoc]);
+  const shownDdOrders = useMemo(() => {
+    const rows = ddOrderFilter === 'flagged' ? ddTaxSummary.results.filter(r => r.rateMatches === false || r.fullyRemittedByFacilitator === false) : ddTaxSummary.results;
+    return [...rows].sort((a, b) => (a.rateMatches === false ? 0 : 1) - (b.rateMatches === false ? 0 : 1));
+  }, [ddTaxSummary, ddOrderFilter]);
+  const ddNoRateLocs = useMemo(() => doordashLocsMissingTaxRate(scopedDdTransactionRows, taxRatesByLoc), [scopedDdTransactionRows, taxRatesByLoc]);
+  const ddPendingPeriods = ddPeriodRows.filter(r => !r.matched).length;
+  const haveDoorDash = ddTransactionRows.length > 0 || ddPayoutRows.length > 0;
+
   return h(RoutePanelShell, {
     icon: '🧾',
     title: 'Delivery Reconciliation',
-    subtitle: 'Uber Eats payout periods (derived date range) + per-order tax verification — DoorDash once a real sample exists',
+    subtitle: 'Uber Eats + DoorDash — payout periods (derived date range) + per-order/per-transaction tax verification',
     onBack: onClose,
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
       h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scopeValue, onChange: setScopeValue, variant: 'dropdown', multi: true }),
@@ -271,13 +295,14 @@ export function DeliveryReconciliationPanel({ onClose }) {
       // reopening the whole panel. Resetting `data` to null re-triggers that same effect.
       btn({
         className: 'btn btn-sm', disabled: loading, onClick: () => setData(null),
-        title: 'Reload from Supabase -- use this after uploading a new Payout Summary/Order Detail/Tax Details/Transactions export.',
+        title: 'Reload from Supabase -- use this after uploading a new Payout Summary/Order Detail/Tax Details/Transactions/DoorDash export.',
       }, loading ? '↻ Loading…' : '↻ Refresh'),
     ),
   },
     loading || data == null
-      ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading Uber Eats payout + order history and store tax rates…')
+      ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading Uber Eats + DoorDash payout/transaction history and store tax rates…')
       : div({ style: { display: 'flex', flexDirection: 'column', gap: 18, padding: 16 } },
+        div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 6 } }, '🛵 Uber Eats'),
         div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
           h(Tile, { label: 'Payout Periods', value: periodRows.length }),
           h(Tile, { label: 'Date Range Pending', value: pendingPeriods, tone: pendingPeriods ? 'warn' : 'good' }),
@@ -344,6 +369,49 @@ export function DeliveryReconciliationPanel({ onClose }) {
             'Delivery variant, which Uber\'s own export never covers). Flagged = more than $1 apart, or a day present on only ' +
             'one side — small gaps are expected between two independent systems; a flagged day is a real one to look at.'),
         ),
+
+        div({ style: { borderTop: '1px solid var(--bdr)', margin: '4px 0' } }),
+        div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 6 } }, '🚪 DoorDash'),
+        !haveDoorDash
+          ? div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } },
+            'No DoorDash data uploaded yet — upload the "FINANCIAL_DETAILED_TRANSACTIONS" and "FINANCIAL_PAYOUT_SUMMARY" exports through Data Manager to enable this section.')
+          : [
+            div({ key: 'dd-tiles', style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              h(Tile, { label: 'Payout Periods', value: ddPeriodRows.length }),
+              h(Tile, { label: 'Date Range Pending', value: ddPendingPeriods, tone: ddPendingPeriods ? 'warn' : 'good' }),
+              h(Tile, { label: 'Transactions Checked', value: ddTaxSummary.checkedCount }),
+              h(Tile, { label: 'Rate Mismatches', value: ddTaxSummary.rateMismatchCount, tone: ddTaxSummary.rateMismatchCount ? 'bad' : 'good' }),
+              h(Tile, { label: 'State+County Only', value: ddTaxSummary.missingMunicipalCount, tone: ddTaxSummary.missingMunicipalCount ? 'warn' : 'good' }),
+              h(Tile, { label: 'Needs Investigation', value: ddTaxSummary.unexplainedMismatchCount, tone: ddTaxSummary.unexplainedMismatchCount ? 'bad' : 'good' }),
+              h(Tile, { label: 'Split Tax To Review', value: ddTaxSummary.splitTaxNonZeroCount, tone: ddTaxSummary.splitTaxNonZeroCount ? 'warn' : 'good' }),
+              h(Tile, { label: 'No Rate / Not Delivered', value: ddTaxSummary.noRateCount + ddTaxSummary.notDeliveredCount }),
+            ),
+            ddNoRateLocs.length > 0 && div({
+              key: 'dd-norate', style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '.5px solid rgba(245,158,11,.3)', borderRadius: 'var(--r)', padding: '8px 12px' },
+            }, '⚠ No store tax rate on file yet for: ' + ddNoRateLocs.map(l => sNameC(l)).join(', ') + ' — add it to the Organization Structure workbook\'s Locations sheet (Combined_Sales_Tax_Rate) and re-upload.'),
+            div({ key: 'dd-periods' },
+              div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', marginBottom: 8 } }, 'Payout Periods'),
+              h(PeriodsTable, { rows: ddPeriodRows, kbPayoutStatus: 'delivery_payout_status_doordash', detailLabel: 'Detailed Transactions' }),
+            ),
+            div({ key: 'dd-orders' },
+              div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
+                div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)' } }, 'Per-Transaction Tax Check'),
+                div({ style: { display: 'flex', gap: 4 } },
+                  btn({ style: _pillStyle(ddOrderFilter === 'flagged'), onClick: () => setDdOrderFilter('flagged') }, 'Flagged Only'),
+                  btn({ style: _pillStyle(ddOrderFilter === 'all'), onClick: () => setDdOrderFilter('all') }, 'All Checked'),
+                ),
+              ),
+              h(OrdersTable, { rows: shownDdOrders, vendor: 'doordash', kbSplitTax: 'delivery_split_tax_doordash' }),
+              div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
+                'Taxable base is DoorDash\'s own "Subtotal for tax" (post-discount), not plain Subtotal — measured to be the ' +
+                'correct denominator against this store fleet\'s real combined rates. Tax Charged is the sum of "Subtotal tax ' +
+                'passed to merchant" + "Subtotal tax remitted by DoorDash" — DoorDash has no single combined "tax on sales" ' +
+                'column the way Uber Eats does. "Facilitator" means DoorDash withheld and remitted the tax itself (measured ' +
+                '$0 self-remit on every real order in this fleet\'s November export); "Self-remit" means a real amount was ' +
+                'passed back to the merchant — worth a look given how rare it is here. Only "Delivered" transactions are ' +
+                'checked (Cancelled rolled into "No Rate / Not Delivered" above; Error Charge/Adjustment rows are never a sale).'),
+            ),
+          ],
       ),
   );
 }

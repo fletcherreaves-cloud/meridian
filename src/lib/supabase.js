@@ -6319,6 +6319,145 @@ export async function loadDeliveryTransactionsDaily({ daysBack = 180 } = {}) {
   }));
 }
 
+// ── DoorDash manual-upload reconciliation (2026-12-04) ──────────────────────────────────────
+// DoorDash sibling to the Uber Eats block above -- see src/parsers/index.js's
+// parseDoorDashDetailedTransactions/parseDoorDashPayoutSummary for the real column shapes and
+// supabase/schema-doordash-manual.sql for the table design + the measurement behind it.
+export async function saveDoorDashTransactions(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.doordashTransactionId).map(r => ({
+    doordash_transaction_id: String(r.doordashTransactionId), loc: String(r.loc),
+    store_id: r.storeId ?? null, store_name: r.storeName ?? null, business_id: r.businessId ?? null, business_name: r.businessName ?? null,
+    timestamp_utc_time: _toSqlTimestamp(r.timestampUtcTime), timestamp_utc_date: _toSqlDate(r.timestampUtcDate),
+    timestamp_local_time: _toSqlTimestamp(r.timestampLocalTime), timestamp_local_date: _toSqlDate(r.timestampLocalDate),
+    order_received_local_time: _toSqlTimestamp(r.orderReceivedLocalTime), order_pickup_local_time: _toSqlTimestamp(r.orderPickupLocalTime),
+    payout_time: _toSqlTimestamp(r.payoutTime), payout_date: _toSqlDate(r.payoutDate),
+    transaction_type: r.transactionType ?? null, delivery_uuid: r.deliveryUuid ?? null,
+    doordash_order_id: r.doordashOrderId ?? null, merchant_delivery_id: r.merchantDeliveryId ?? null, pos_order_id: r.posOrderId ?? null,
+    channel: r.channel ?? null, description: r.description ?? null, final_order_status: r.finalOrderStatus ?? null, currency: r.currency ?? null,
+    subtotal: r.subtotal ?? null, subtotal_tax_passed_to_merchant: r.subtotalTaxPassedToMerchant ?? null,
+    commission: r.commission ?? null, payment_processing_fee: r.paymentProcessingFee ?? null, marketing_fees: r.marketingFees ?? null,
+    customer_discounts_funded_by_you: r.customerDiscountsFundedByYou ?? null, customer_discounts_funded_by_doordash: r.customerDiscountsFundedByDoorDash ?? null,
+    customer_discounts_funded_by_third_party: r.customerDiscountsFundedByThirdParty ?? null,
+    doordash_marketing_credit: r.doordashMarketingCredit ?? null, third_party_contribution: r.thirdPartyContribution ?? null,
+    error_charges: r.errorCharges ?? null, adjustments: r.adjustments ?? null, net_total: r.netTotal ?? null,
+    pre_adjusted_subtotal: r.preAdjustedSubtotal ?? null, pre_adjusted_tax_subtotal: r.preAdjustedTaxSubtotal ?? null,
+    subtotal_for_tax: r.subtotalForTax ?? null, subtotal_tax_remitted_by_doordash: r.subtotalTaxRemittedByDoordash ?? null,
+    tax_sourcing_method: r.taxSourcingMethod ?? null, delivery_state_code: r.deliveryStateCode ?? null,
+    delivery_city: r.deliveryCity ?? null, delivery_zip: r.deliveryZip ?? null,
+    payout_id: r.payoutId ?? null, updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: 0, errors: [] };
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < upsert.length; i += CHUNK) {
+    const { error } = await supabase.from('doordash_transactions').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'doordash_transaction_id' });
+    if (error) { console.warn('[doordash_transactions] save error:', error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, upsert.length - i);
+  }
+  return { saved, errors };
+}
+
+export async function saveDoorDashPayoutSummary(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.filter(r => r.loc && r.payoutId).map(r => ({
+    loc: String(r.loc), payout_id: String(r.payoutId), channel: r.channel || 'NULL', // literal sentinel, never a real SQL null -- see schema's own comment, this column sits in the primary key
+    store_id: r.storeId ?? null, store_name: r.storeName ?? null, business_id: r.businessId ?? null, business_name: r.businessName ?? null,
+    payout_date: _toSqlDate(r.payoutDate), currency: r.currency ?? null, payout_status: r.payoutStatus ?? null,
+    subtotal: r.subtotal ?? null, subtotal_tax_passed_to_merchant: r.subtotalTaxPassedToMerchant ?? null,
+    commission: r.commission ?? null, payment_processing_fee: r.paymentProcessingFee ?? null, marketing_fees: r.marketingFees ?? null,
+    customer_discounts_funded_by_you: r.customerDiscountsFundedByYou ?? null, customer_discounts_funded_by_doordash: r.customerDiscountsFundedByDoorDash ?? null,
+    customer_discounts_funded_by_third_party: r.customerDiscountsFundedByThirdParty ?? null,
+    doordash_marketing_credit: r.doordashMarketingCredit ?? null, third_party_contribution: r.thirdPartyContribution ?? null,
+    error_charges: r.errorCharges ?? null, adjustments: r.adjustments ?? null, net_total: r.netTotal ?? null,
+    subtotal_for_tax: r.subtotalForTax ?? null, subtotal_tax_remitted_by_doordash: r.subtotalTaxRemittedByDoordash ?? null,
+    updated_at: new Date().toISOString(),
+  }));
+  if (!upsert.length) return { saved: 0, errors: [] };
+  const { error } = await supabase.from('doordash_payout_summary').upsert(upsert, { onConflict: 'loc,payout_id,channel' });
+  if (error) { console.warn('[doordash_payout_summary] save error:', error); return { saved: 0, errors: [error.message] }; }
+  return { saved: upsert.length, errors: [] };
+}
+
+// Mapper is the exact inverse of the save functions above -- same discipline as
+// uberEatsPayoutSummaryRowFromSql/uberEatsOrderDetailRowFromSql (Phase 4's own bug-fix
+// precedent: a loader that returns raw snake_case DB rows silently matches nothing against an
+// engine function that reads camelCase fields). Also restores the loc/orderDate/payoutReferenceId
+// and salesExclTax/totalPayout ALIASES the parser adds (see parseDoorDashDetailedTransactions/
+// parseDoorDashPayoutSummary's own header comments) -- a row loaded back from Supabase needs
+// the same generic-engine-function compatibility a freshly-parsed row already has.
+export function doordashTransactionRowFromSql(r) {
+  return {
+    doordashTransactionId: r.doordash_transaction_id, loc: r.loc,
+    storeId: r.store_id, storeName: r.store_name, businessId: r.business_id, businessName: r.business_name,
+    timestampUtcTime: _fromSqlTimestamp(r.timestamp_utc_time), timestampUtcDate: _fromSqlDate(r.timestamp_utc_date),
+    timestampLocalTime: _fromSqlTimestamp(r.timestamp_local_time), timestampLocalDate: _fromSqlDate(r.timestamp_local_date),
+    orderDate: _fromSqlDate(r.timestamp_local_date),
+    orderReceivedLocalTime: _fromSqlTimestamp(r.order_received_local_time), orderPickupLocalTime: _fromSqlTimestamp(r.order_pickup_local_time),
+    payoutTime: _fromSqlTimestamp(r.payout_time), payoutDate: _fromSqlDate(r.payout_date),
+    transactionType: r.transaction_type, deliveryUuid: r.delivery_uuid,
+    doordashOrderId: r.doordash_order_id, merchantDeliveryId: r.merchant_delivery_id, posOrderId: r.pos_order_id,
+    channel: r.channel, description: r.description, finalOrderStatus: r.final_order_status, currency: r.currency,
+    subtotal: r.subtotal, subtotalTaxPassedToMerchant: r.subtotal_tax_passed_to_merchant,
+    commission: r.commission, paymentProcessingFee: r.payment_processing_fee, marketingFees: r.marketing_fees,
+    customerDiscountsFundedByYou: r.customer_discounts_funded_by_you, customerDiscountsFundedByDoorDash: r.customer_discounts_funded_by_doordash,
+    customerDiscountsFundedByThirdParty: r.customer_discounts_funded_by_third_party,
+    doordashMarketingCredit: r.doordash_marketing_credit, thirdPartyContribution: r.third_party_contribution,
+    errorCharges: r.error_charges, adjustments: r.adjustments, netTotal: r.net_total,
+    preAdjustedSubtotal: r.pre_adjusted_subtotal, preAdjustedTaxSubtotal: r.pre_adjusted_tax_subtotal,
+    subtotalForTax: r.subtotal_for_tax, subtotalTaxRemittedByDoordash: r.subtotal_tax_remitted_by_doordash,
+    taxSourcingMethod: r.tax_sourcing_method, deliveryStateCode: r.delivery_state_code,
+    deliveryCity: r.delivery_city, deliveryZip: r.delivery_zip,
+    payoutId: r.payout_id, payoutReferenceId: r.payout_id,
+    updatedAt: r.updated_at,
+  };
+}
+
+export function doordashPayoutSummaryRowFromSql(r) {
+  return {
+    loc: r.loc, payoutId: r.payout_id, payoutReferenceId: r.payout_id, channel: r.channel,
+    storeId: r.store_id, storeName: r.store_name, businessId: r.business_id, businessName: r.business_name,
+    payoutDate: _fromSqlDate(r.payout_date), currency: r.currency, payoutStatus: r.payout_status,
+    subtotal: r.subtotal, salesExclTax: r.subtotal,
+    subtotalTaxPassedToMerchant: r.subtotal_tax_passed_to_merchant,
+    commission: r.commission, paymentProcessingFee: r.payment_processing_fee, marketingFees: r.marketing_fees,
+    customerDiscountsFundedByYou: r.customer_discounts_funded_by_you, customerDiscountsFundedByDoorDash: r.customer_discounts_funded_by_doordash,
+    customerDiscountsFundedByThirdParty: r.customer_discounts_funded_by_third_party,
+    doordashMarketingCredit: r.doordash_marketing_credit, thirdPartyContribution: r.third_party_contribution,
+    errorCharges: r.error_charges, adjustments: r.adjustments, netTotal: r.net_total, totalPayout: r.net_total,
+    subtotalForTax: r.subtotal_for_tax, subtotalTaxRemittedByDoordash: r.subtotal_tax_remitted_by_doordash,
+    updatedAt: r.updated_at,
+  };
+}
+
+// `.order()` on the FULL conflict-target/primary-key column set on every paginated query below --
+// NOT optional. Dispatch #85 (CLAUDE.md-cited precedent) found all 5 of sage-chat's fetchAllRows
+// call sites paging an UNORDERED query: Postgres leaves row order unspecified without an ORDER
+// BY, so successive .range() reads of the same table can overlap or skip rows across pages --
+// duplicated or dropped rows, with the total COUNT still looking plausible, which is a worse
+// failure than a truncation this helper exists to prevent (nothing about the output looks wrong).
+export async function loadDoorDashTransactions({ daysBack = 180 } = {}) {
+  if (!supabase) return [];
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
+  const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const data = await fetchAll((from, to) =>
+    supabase.from('doordash_transactions').select('*').gte('timestamp_local_date', cutoffStr)
+      .order('doordash_transaction_id').range(from, to),
+    1000, 'doordash_transactions');
+  return (data || []).map(doordashTransactionRowFromSql);
+}
+
+export async function loadDoorDashPayoutSummary({ daysBack = 180 } = {}) {
+  if (!supabase) return [];
+  const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
+  const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const data = await fetchAll((from, to) =>
+    supabase.from('doordash_payout_summary').select('*').gte('payout_date', cutoffStr)
+      .order('loc').order('payout_id').order('channel').range(from, to),
+    1000, 'doordash_payout_summary');
+  return (data || []).map(doordashPayoutSummaryRowFromSql);
+}
+
 export async function loadPmixManual(daysBack = 60) {
   if (!supabase) return [];
   const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);
