@@ -180,7 +180,17 @@ See detailed design below. Delivers the visible win AND exercises Workstream A.
 
 ## Workstream E — Differentiators (the frontier)
 - **Graded-Visit Predictor** (owner's flagship idea): ingest historical **CFV, RGR, Ecosure** grades; map the operational environment (speed, waste, labor, integrity, complaints) in the window preceding each grade; learn the pattern; score each store's current likelihood of passing + the specific levers to pull. New data source to ingest.
-  - ⏸️ **BLOCKED on data (2026-07-23):** owner doesn't have an **EcoSure sample** available yet — can't start ingestion/modeling until at least one graded-visit export is in hand. Resume the moment a sample lands. (Standing note carried per owner request.)
+  - ✅ **CORRECTED 2026-12-04 (strategic review) — the "blocked on data" note above is stale and
+    was superseded 2026-09-12, do not re-raise it.** A real EcoSure integration shipped (Visit
+    Readiness panel, `fsSource:'ecosure'`, see `memory/finding-ecosure-replaces-waste-proxy-2026-09-12.md`)
+    — EcoSure samples have been in hand and in production since then.
+    **But this does not mean the predictor itself was built.** What shipped is a transparent,
+    weighted rule-based composite (Speed/Accuracy/Quality/Leadership vs each store's own
+    DEFAULT_TARGETS) — genuinely valuable, but not a model *trained on the store's own graded-
+    visit history* to find a pattern a human wouldn't see, which was this workstream's original
+    ambition ("learn the pattern"). Do not conflate "Visit Readiness shipped" with "the predictor
+    was built" — they are different claims. Whether the stronger, learned version is still wanted
+    is an open decision, put to the owner 2026-12-04 (`memory/strategic-review-2026-12-04.md`).
 - **Novel composite indices** — e.g. Profit-Leak Index (waste+discount+O/S+OT), Operational Coherence Score (speed+labor+accuracy alignment), Traffic-vs-Sales divergence (guest-count leading indicator).
 - Rule: only build a target/signal when a correlation is established or industry-proven.
 
