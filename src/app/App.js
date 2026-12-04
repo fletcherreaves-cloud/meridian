@@ -226,6 +226,7 @@ const PerformanceReviewsPanel = lazyPanel(() => import('../views/performance-rev
 const NewsPanel = lazyPanel(() => import('../views/news-panel.js').then(m => ({ default: m.NewsPanel })), 'news');
 const SecurityPanel = lazyPanel(() => import('../views/security-panel.js').then(m => ({ default: m.SecurityPanel })), 'security');
 const AccessLogPanel = lazyPanel(() => import('../views/access-log.js').then(m => ({ default: m.AccessLogPanel })), 'access-log');
+const CompositeIndicesPanel = lazyPanel(() => import('../views/composite-indices.js').then(m => ({ default: m.CompositeIndicesPanel })), 'composite-indices');
 // TroubleshootingPanel — dispatch #196: the app's real "Help" (two modes, End User/Developer).
 const TroubleshootingPanel = lazyPanel(() => import('../views/troubleshooting.js').then(m => ({ default: m.TroubleshootingPanel })), 'troubleshooting-panel');
 // CountCyclePanel — dispatch #189: no longer its own lazyPanel entry here. It's still used,
@@ -5029,6 +5030,7 @@ function App() {
         if(modal==='daily-review')   perm('analytics.store')&&goRoute('daily-review');
         if(modal==='security')       perm('security.view')&&goRoute('security');
         if(modal==='access-log')     perm('security.auditLog')&&goRoute('access-log');
+        if(modal==='composite-indices') perm('analytics.store')&&goRoute('composite-indices');
         // No perm gate -- every role, including the top tier, can see what its own account is
         // set up for (fresh-eyes role audit, 2026-11-11, §4 Q11a).
         if(modal==='role-explainer') goRoute('role-explainer');
@@ -5479,6 +5481,8 @@ function App() {
         onClose:()=>goRoute(null)
       })),
       routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds,initialScope:visitReadyInit,onClose:()=>{goRoute(null);setVisitReadyInit(null);}}),
+      // CompositeIndicesPanel carries RoutePanelShell internally, same pattern as VisitReadinessPanel above.
+      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,onClose:()=>goRoute(null)}),
       routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{goRoute(null);setWeeklyCountStatusInit(null);}}),
       routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goRoute(null)}),
