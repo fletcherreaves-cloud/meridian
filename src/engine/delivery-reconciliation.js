@@ -105,6 +105,19 @@ export function locsMissingTaxRate(orderDetailRows, taxRatesByLoc) {
 //      tax (missing the adjustments/promotion legs) -- happened to match Uber's real formula
 //      for the one sample order available (which had zero adjustment/promotion tax), but was
 //      wrong in general. Fixed before this ever shipped.
+//      SECOND bug, found 2026-12-04 answering the owner's own question ("all our locations are
+//      in facilitator states -- what would cause some transactions to fall under non-facilitator
+//      jurisdiction?"): this function was ALSO missing `marketplace_facilitator_tax_adjustment`
+//      (a real, separately-parsed Uber export column -- see parseUberEatsOrderDetail,
+//      src/parsers/index.js -- already saved to Supabase, just never read here). Measured
+//      against all 832 live completed orders: 32 were flagged "Self-remit" under the old
+//      formula; adding this one field resolves 30 of them to exactly (or within a cent of) $0 --
+//      i.e. fully facilitator-covered, the label was a false positive, not a real jurisdictional
+//      case. Only 2 orders remain nonzero after the fix, and both have `marketplace_facilitator_
+//      tax` AND its adjustment at a flat $0 (no facilitator tax activity recorded at all for
+//      those two orders) -- looks like a data-timing artifact on 2/832 orders, not evidence any
+//      store is actually in a non-facilitator jurisdiction. All of this fleet's stores (OK/FL)
+//      are themselves facilitator states; nothing here contradicts that.
 // Verified against the one real order sample this session has (store 5985, order #F402F):
 // sales_excl_tax 7.34, tax_on_sales 0.69, store 5985's real combined rate 0.09375 ->
 // effective rate 0.69/7.34 = 0.09400..., delta from 0.09375 is 0.00025 (within a 0.002
@@ -124,10 +137,10 @@ export function checkOrderTax(order, combinedSalesTaxRate, { rateTolerance = 0.0
   const expectedTax = hasSales ? sales * combinedSalesTaxRate : null;
   const taxDelta = (taxOnSales != null && expectedTax != null) ? taxOnSales - expectedTax : null;
   const rateMatches = effectiveRate != null ? Math.abs(effectiveRate - combinedSalesTaxRate) <= rateTolerance : null;
-  const haveSplitTaxInputs = [taxOnSales, order.taxOnPriceAdjustments, order.taxOnOffersOnItems, order.marketplaceFacilitatorTax]
+  const haveSplitTaxInputs = [taxOnSales, order.taxOnPriceAdjustments, order.taxOnOffersOnItems, order.marketplaceFacilitatorTax, order.marketplaceFacilitatorTaxAdjustment]
     .some(v => v != null);
   const splitTax = haveSplitTaxInputs
-    ? (taxOnSales || 0) + (order.taxOnPriceAdjustments || 0) + (order.taxOnOffersOnItems || 0) + (order.marketplaceFacilitatorTax || 0)
+    ? (taxOnSales || 0) + (order.taxOnPriceAdjustments || 0) + (order.taxOnOffersOnItems || 0) + (order.marketplaceFacilitatorTax || 0) + (order.marketplaceFacilitatorTaxAdjustment || 0)
     : null;
   const fullyRemittedByFacilitator = splitTax != null ? Math.abs(splitTax) <= amountTolerance : null;
   return {

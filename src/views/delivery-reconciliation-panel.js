@@ -14,6 +14,7 @@ import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily } from '../lib/supabase.js';
 import { buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily } from '../engine/delivery-reconciliation.js';
+import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -30,6 +31,13 @@ const DAYS_BACK = 730;
 const fMoney = n => (n == null ? '—' : (n < 0 ? '-$' + Math.abs(n).toFixed(2) : '$' + n.toFixed(2)));
 const fRate = n => (n == null ? '—' : (n * 100).toFixed(3) + '%'); // 3 decimals to match actual rate precision (e.g. 9.125%), and the diagnosis tooltips below which already use toFixed(3)
 const fDate = d => (d instanceof Date && !isNaN(d) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+
+// Header label with an optional InfoIcon -- same inline-flex wrapper this app's other table
+// headers already use (e.g. analytics.js's Model Assignment "MAPE" column) when a column's
+// meaning isn't self-evident from its name alone.
+const thLabel = (label, kb) => kb
+  ? span({ style: { display: 'inline-flex', alignItems: 'center', gap: 2, whiteSpace: 'nowrap' } }, label, h(InfoIcon, { articleKey: kb }))
+  : label;
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',
@@ -54,11 +62,14 @@ function Tile({ label, value, tone }) {
 // upload reads as a visible status ("Awaiting Order Detail"), never a silent gap in the report.
 function PeriodsTable({ rows }) {
   if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No payout periods for this selection yet.');
-  const cols = ['Store', 'Payout Date', 'Period Covered', 'Orders', 'Sales (excl. tax)', 'Total Payout', 'Status'];
+  const cols = ['Store', 'Payout Date', 'Period Covered', 'Orders', 'Sales (excl. tax)', 'Total Payout', { lbl: 'Status', kb: 'delivery_payout_status' }];
   return div({ style: { overflowX: 'auto' } },
     h('table', { style: { width: '100%', minWidth: 680, borderCollapse: 'collapse', fontSize: 11.5 } },
       h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
-        ...cols.map((lbl, i) => h('th', { key: lbl, style: { textAlign: i >= 3 ? 'right' : 'left', padding: '6px 10px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, lbl)),
+        ...cols.map((c, i) => {
+          const lbl = typeof c === 'string' ? c : c.lbl;
+          return h('th', { key: lbl, style: { textAlign: i >= 3 ? 'right' : 'left', padding: '6px 10px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, thLabel(lbl, typeof c === 'string' ? null : c.kb));
+        }),
       )),
       h('tbody', null, ...rows.map((r, i) => h('tr', { key: r.loc + '-' + r.payoutReferenceId + '-' + i, style: { borderTop: '.5px solid var(--bdr)' } },
         h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sNameC(r.loc)),
@@ -112,11 +123,22 @@ function DiagnosisPill({ diagnosis }) {
 
 function OrdersTable({ rows }) {
   if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No orders match this filter.');
-  const cols = ['Store', 'Order', 'Sales (excl. tax)', 'Tax Charged', 'Effective Rate', 'Expected Rate', 'Rate', 'Diagnosis', 'Split Tax', 'Remitted'];
+  const cols = [
+    'Store', 'Order', 'Sales (excl. tax)', 'Tax Charged',
+    { lbl: 'Effective Rate', kb: 'delivery_tax_rate_check' },
+    { lbl: 'Expected Rate', kb: 'delivery_tax_rate_check' },
+    { lbl: 'Rate', kb: 'delivery_tax_rate_check' },
+    { lbl: 'Diagnosis', kb: 'delivery_tax_diagnosis' },
+    { lbl: 'Split Tax', kb: 'delivery_split_tax' },
+    { lbl: 'Remitted', kb: 'delivery_split_tax' },
+  ];
   return div({ style: { overflowX: 'auto' } },
     h('table', { style: { width: '100%', minWidth: 900, borderCollapse: 'collapse', fontSize: 11.5 } },
       h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
-        ...cols.map((lbl, i) => h('th', { key: lbl, style: { textAlign: i >= 2 ? 'right' : 'left', padding: '6px 10px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, lbl)),
+        ...cols.map((c, i) => {
+          const lbl = typeof c === 'string' ? c : c.lbl;
+          return h('th', { key: lbl, style: { textAlign: i >= 2 ? 'right' : 'left', padding: '6px 10px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, thLabel(lbl, typeof c === 'string' ? null : c.kb));
+        }),
       )),
       h('tbody', null, ...rows.map((r, i) => h('tr', { key: r.loc + '-' + r.orderId + '-' + i, style: { borderTop: '.5px solid var(--bdr)' } },
         h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sNameC(r.loc)),
@@ -301,7 +323,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
         ),
         div(null,
           div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
-            div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)' } }, 'QSRSoft vs. Uber Eats — Daily'),
+            div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', display: 'flex', alignItems: 'center' } }, 'QSRSoft vs. Uber Eats — Daily', h(InfoIcon, { articleKey: 'delivery_qsr_crosscheck' })),
             transactionsDailyRows.length > 0 && div({ style: { display: 'flex', gap: 4 } },
               btn({ style: _pillStyle(dailyFilter === 'flagged'), onClick: () => setDailyFilter('flagged') }, 'Flagged Only'),
               btn({ style: _pillStyle(dailyFilter === 'all'), onClick: () => setDailyFilter('all') }, 'All Days'),
