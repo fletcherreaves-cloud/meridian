@@ -487,3 +487,187 @@ export function compareQsrTransactionsVsUberEatsDaily(transactionsDailyRows, ord
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : 1));
 }
+
+// ── DoorDash-side daily totals + QSRSoft cross-check (task spawned 2026-12-04, root-caused the
+// same day) ──────────────────────────────────────────────────────────────────────────────────
+// The prior finding (memory/finding-doordash-reconciliation-2026-12-04.md, "Deliberately
+// deferred") left this unbuilt after a one-store/one-day spot check (store 20475, Nov 1) found
+// QSRSoft's net_delivery_sales ~12% below DoorDash's own numbers -- flagged as an unresolved
+// gap, NOT shipped on top of. Root-caused 2026-12-04 against real Supabase data: 16 real stores,
+// the full real November history, same-day vs. ±1-day-shifted alignment, two candidate DoorDash
+// bases (plain `Subtotal` vs. post-discount `Subtotal for tax`).
+//
+// RESULT: this is a NET-vs-GROSS definitional difference, NOT a day-boundary bug.
+//   - Same-day alignment against plain `subtotal` (gross, pre-discount): mean abs daily diff
+//     7.7%, one-directional (QSRSoft running ~4-6% below DoorDash in aggregate) -- this
+//     reproduces the original spot-check's "~12%" almost exactly for the specific store/day it
+//     used, which happened to be a day with an above-average discount rate for that store.
+//   - Same-day alignment against `subtotalForTax` (DoorDash's real post-discount taxable base --
+//     the SAME field checkDoorDashOrderTax already uses as the correct taxable base, see that
+//     function's own header comment): mean abs daily diff drops to 3.8%, 84% of store-days
+//     within 5%, and the per-store monthly aggregate reconciles within 0.5-4.8% for all 16 real
+//     stores measured -- no store is a true outlier (unlike Finding 2's store 20475 for Uber
+//     Eats). QSRSoft's "Net Delivery Sales" tracks DoorDash's post-discount base, not its
+//     pre-discount gross -- the same lesson the per-order tax check already learned the hard way
+//     for the TAXABLE base (see checkDoorDashOrderTax's own header comment).
+//   - The day-boundary hypothesis (CLAUDE.md's "4am business day" standing trap, this task's own
+//     leading hypothesis) is DECISIVELY RULED OUT, not just unconfirmed: shifting DoorDash's own
+//     `timestamp_local_date` by ±1 day against QSRSoft's `date` makes the fit roughly 15x WORSE
+//     (mean abs diff jumps to 56-59%) at every one of the 16 stores checked. Same-day, no shift, is
+//   correct -- DoorDash's own local-date field already reflects the real calendar day the order
+//   happened on, and QSRSoft's Transactions export `Date` column buckets the same way.
+// Full measurement (the actual per-store/per-alignment numbers, not just the summary above):
+// memory/finding-doordash-qsr-daily-crosscheck-2026-12-04.md.
+//
+// Shape deliberately mirrors uberEatsDailyTotalsFromOrderDetail -- {date,salesExclTax,
+// taxOnSales,orderCount} -- so compareQsrTransactionsVsDoorDashDaily below can be a straight
+// DoorDash-shaped copy of compareQsrTransactionsVsUberEatsDaily, not a re-derivation. Only
+// 'Order' transactions, only 'Delivered' ones -- same scope checkDoorDashOrdersTax already uses
+// (an Error Charge/Adjustment/Cancelled row isn't a completed sale).
+export function doordashDailyTotalsFromTransactions(transactionRows, loc) {
+  const byDate = new Map();
+  for (const r of (transactionRows || [])) {
+    if (String(r.loc) !== String(loc)) continue;
+    if (r.transactionType != null && r.transactionType !== 'Order') continue;
+    if (r.finalOrderStatus != null && r.finalOrderStatus !== 'Delivered') continue;
+    if (!r.orderDate) continue;
+    const d = r.orderDate instanceof Date ? r.orderDate : new Date(r.orderDate);
+    if (isNaN(d)) continue;
+    const dateStr = d.toISOString().slice(0, 10);
+    let acc = byDate.get(dateStr);
+    if (!acc) { acc = { date: dateStr, salesExclTax: 0, taxOnSales: 0, orderCount: 0 }; byDate.set(dateStr, acc); }
+    // `subtotalForTax` -- the post-discount base, NOT `subtotal` -- see this block's own header
+    // comment for the measurement that settled this; using plain `subtotal` here would reproduce
+    // the original "~12% gap" false alarm.
+    acc.salesExclTax += r.subtotalForTax || 0;
+    acc.taxOnSales += Math.abs(r.subtotalTaxPassedToMerchant || 0) + Math.abs(r.subtotalTaxRemittedByDoordash || 0);
+    acc.orderCount += 1;
+  }
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+// Straight DoorDash-shaped copy of compareQsrTransactionsVsUberEatsDaily -- same vendor-exact-
+// match convention (QSRSoft's Transactions export tags a separate 'DOORDASH-1AD'/'GMA Delivery'
+// variant for merchant-channel orders delivered via DoorDash's courier network, which never
+// appear in DoorDash's own Detailed Transactions export -- matching only the plain 'DoorDash'
+// vendor name is what makes this reconcile, exactly the same reasoning as the Uber Eats sibling's
+// own header comment).
+export function compareQsrTransactionsVsDoorDashDaily(transactionsDailyRows, transactionRows, loc) {
+  const qsrByDate = new Map();
+  for (const r of (transactionsDailyRows || [])) {
+    if (String(r.loc) !== String(loc) || r.vendor !== 'DoorDash') continue; // exact match, see header comment
+    let acc = qsrByDate.get(r.date);
+    if (!acc) { acc = { date: r.date, netDeliverySales: 0, tax: 0, txnCount: 0 }; qsrByDate.set(r.date, acc); }
+    acc.netDeliverySales += r.netDeliverySales || 0;
+    acc.tax += r.tax || 0;
+    acc.txnCount += r.txnCount || 0;
+  }
+  const ddByDate = new Map(doordashDailyTotalsFromTransactions(transactionRows, loc).map(d => [d.date, d]));
+  const allDates = new Set([...qsrByDate.keys(), ...ddByDate.keys()]);
+  const out = [];
+  for (const date of allDates) {
+    const qsr = qsrByDate.get(date);
+    const dd = ddByDate.get(date);
+    out.push({
+      loc, date,
+      qsrTax: qsr ? qsr.tax : null, qsrSales: qsr ? qsr.netDeliverySales : null, qsrTxnCount: qsr ? qsr.txnCount : null,
+      ddTax: dd ? dd.taxOnSales : null, ddSales: dd ? dd.salesExclTax : null, ddOrderCount: dd ? dd.orderCount : null,
+      taxDelta: (qsr && dd) ? qsr.tax - dd.taxOnSales : null,
+      salesDelta: (qsr && dd) ? qsr.netDeliverySales - dd.salesExclTax : null,
+    });
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : 1));
+}
+
+// ── Facilitator-Remittance Isolation (owner request 2026-12-04) ────────────────────────────
+// "How much tax [the platform] has already remitted to tax authorities on the restaurant's
+// behalf (as marketplace facilitator), and how much the store itself still has left to remit on
+// its own sales tax return" -- per store, per period. Monthly is the natural grain (matches how
+// sales-tax filing periods actually work), but the period key is derived generically so a future
+// weekly/quarterly grain would only need a second small key function, not a rewrite of either
+// summarizer below. Independent of the QSRSoft cross-check above -- this only reads each
+// platform's own already-parsed order data.
+//
+// Deliberately TWO summarizers, not one shared function forced across both shapes -- same
+// judgment checkDoorDashOrderTax's own header comment already made for the per-order check:
+// Uber's splitTax is a RECONSTRUCTED 5-leg sum (no single "amount passed back" column exists on
+// an Uber row), while DoorDash's `subtotalTaxPassedToMerchant` is that same concept read
+// directly off one real column. Forcing a shared implementation would mean one side either
+// fakes columns that don't exist or silently skips the reconstruction the other side needs.
+// What IS genuinely shared: the period-key derivation (periodKeyOf) and the per-(loc,period)
+// accumulation logic (_bumpFacilitatorRemittance) -- both summarizers feed the same small helper
+// once they've each computed their own facilitatorAmt/selfRemitAmt per order.
+export function periodKeyOf(date) {
+  if (date == null) return null;
+  const d = date instanceof Date ? date : new Date(date);
+  if (isNaN(d)) return null;
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+}
+
+// Shared accumulation for both summarizers. `selfRemitAmt` is the SIGNED per-order amount still
+// left for the store to remit -- a negative value means the facilitator remitted MORE than it
+// collected on that one order (a real, distinct state the owner's own framing called out as
+// "worth surfacing distinctly, not silently netted to zero"). Split into two buckets so a
+// store's real selfRemitRemaining total is never quietly reduced by an unrelated over-remit on a
+// different order in the same period -- `overRemitted` is always a magnitude (>=0),
+// `selfRemitRemaining` is the real amount still owed (also always >=0 once split this way).
+// `facilitatorAmt` has no such sign ambiguity (it's the gross amount the facilitator itself
+// remitted) and is summed straight through.
+function _bumpFacilitatorRemittance(map, loc, period, facilitatorAmt, selfRemitAmt) {
+  const key = loc + '|' + period;
+  let acc = map.get(key);
+  if (!acc) { acc = { loc, period, facilitatorRemitted: 0, selfRemitRemaining: 0, overRemitted: 0, orderCount: 0 }; map.set(key, acc); }
+  acc.facilitatorRemitted += facilitatorAmt || 0;
+  if (selfRemitAmt > 0) acc.selfRemitRemaining += selfRemitAmt;
+  else if (selfRemitAmt < 0) acc.overRemitted += -selfRemitAmt;
+  acc.orderCount += 1;
+}
+
+// Uber Eats side -- reuses checkOrderTax's own splitTax reconstruction (identical 5-leg formula,
+// identical scope: only Completed orders with a known store rate) rather than re-deriving it.
+// For one order, facilitatorRemitted = taxOnSales - splitTax -- the gross tax collected minus
+// whatever's left for the merchant to remit themselves; this already accounts for a negative
+// splitTax correctly (the subtraction naturally pushes facilitatorRemitted above taxOnSales when
+// the facilitator over-remitted on that order), no special case needed on that side.
+export function summarizeUberEatsFacilitatorRemittance(orderDetailRows, taxRatesByLoc, opts) {
+  const map = new Map();
+  let noRateCount = 0, notCompletedCount = 0;
+  for (const order of (orderDetailRows || [])) {
+    if (order.orderStatus != null && order.orderStatus !== 'Completed') { notCompletedCount++; continue; }
+    const rateInfo = taxRatesByLoc?.[String(order.loc)];
+    const combined = typeof rateInfo === 'number' ? rateInfo : rateInfo?.combinedSalesTaxRate;
+    if (combined == null) { noRateCount++; continue; }
+    const r = checkOrderTax(order, combined, opts);
+    if (!r || r.taxOnSales == null || r.splitTax == null) continue;
+    const period = periodKeyOf(order.orderDate);
+    if (!period) continue;
+    _bumpFacilitatorRemittance(map, String(order.loc), period, r.taxOnSales - r.splitTax, r.splitTax);
+  }
+  return { rows: [...map.values()], noRateCount, notCompletedCount };
+}
+
+// DoorDash side -- both legs read DIRECTLY off real columns, no reconstruction (same reasoning
+// as checkDoorDashOrderTax's own header comment): facilitatorRemitted is
+// abs(subtotalTaxRemittedByDoordash) (negative on the real column when DoorDash withheld+
+// remitted it), selfRemitRemaining's signed input is subtotalTaxPassedToMerchant directly.
+// Expect this to read near-zero almost everywhere -- confirmed in
+// memory/finding-doordash-reconciliation-2026-12-04.md: `subtotalTaxPassedToMerchant` was $0.00
+// on every real Order row in the full November export except one real ~$0.52 shortfall at store
+// 3708 (Ardmore-Broadway). That's a correct result of DoorDash being fully the marketplace
+// facilitator for this merchant/period, not a bug to "fix" into showing something else. Same
+// scope as checkDoorDashOrdersTax: only real 'Order' transactions, only 'Delivered' ones count
+// as a completed sale.
+export function summarizeDoorDashFacilitatorRemittance(transactionRows) {
+  const map = new Map();
+  let notDeliveredCount = 0;
+  for (const txn of (transactionRows || [])) {
+    if (txn.transactionType != null && txn.transactionType !== 'Order') continue;
+    if (txn.finalOrderStatus != null && txn.finalOrderStatus !== 'Delivered') { notDeliveredCount++; continue; }
+    const period = periodKeyOf(txn.orderDate);
+    if (!period) continue;
+    const facilitatorAmt = Math.abs(txn.subtotalTaxRemittedByDoordash || 0);
+    const selfRemitAmt = txn.subtotalTaxPassedToMerchant || 0;
+    _bumpFacilitatorRemittance(map, String(txn.loc), period, facilitatorAmt, selfRemitAmt);
+  }
+  return { rows: [...map.values()], notDeliveredCount };
+}

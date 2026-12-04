@@ -13,7 +13,11 @@ import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily, loadDoorDashTransactions, loadDoorDashPayoutSummary } from '../lib/supabase.js';
-import { buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily, buildDoorDashPeriodRows, doordashLocsMissingTaxRate, checkDoorDashOrdersTax } from '../engine/delivery-reconciliation.js';
+import {
+  buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily,
+  buildDoorDashPeriodRows, doordashLocsMissingTaxRate, checkDoorDashOrdersTax, compareQsrTransactionsVsDoorDashDaily,
+  periodKeyOf, summarizeUberEatsFacilitatorRemittance, summarizeDoorDashFacilitatorRemittance,
+} from '../engine/delivery-reconciliation.js';
 import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
@@ -170,12 +174,18 @@ function OrdersTable({ rows, vendor = 'uber', kbSplitTax = 'delivery_split_tax' 
   );
 }
 
-// QSRSoft (Transactions export) vs. Uber Eats' own order-level data, day by day. A day present
-// on only one side shows '—' on the other, never dropped -- a gap (e.g. this date's Order
-// Detail export not uploaded yet) is a visible status, same convention as PeriodsTable above.
-function DailyCompareTable({ rows }) {
+// QSRSoft (Transactions export) vs. the platform's own order-level data, day by day. A day
+// present on only one side shows '—' on the other, never dropped -- a gap (e.g. this date's
+// order-level export not uploaded yet, OR a real one-sided status like a platform-side order
+// that was later Cancelled/not-Delivered after it had already posted at the register -- see the
+// DoorDash KB article) is a visible status, same convention as PeriodsTable above.
+// `otherLabel`/`otherTaxKey`/`otherSalesKey`/`otherCountKey` let the DoorDash sibling reuse this
+// unchanged rather than duplicating it -- the only thing that differs between the two vendors is
+// which fields on the row hold the platform-side figures (uberTax/uberSales/uberOrderCount vs.
+// ddTax/ddSales/ddOrderCount), never the rendering logic itself.
+function DailyCompareTable({ rows, otherLabel = 'Uber', otherTaxKey = 'uberTax', otherSalesKey = 'uberSales' }) {
   if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No overlapping days for this filter.');
-  const cols = ['Store', 'Date', 'QSRSoft Tax', 'Uber Tax', 'Tax Δ', 'QSRSoft Sales', 'Uber Sales', 'Sales Δ'];
+  const cols = ['Store', 'Date', 'QSRSoft Tax', otherLabel + ' Tax', 'Tax Δ', 'QSRSoft Sales', otherLabel + ' Sales', 'Sales Δ'];
   return div({ style: { overflowX: 'auto' } },
     h('table', { style: { width: '100%', minWidth: 720, borderCollapse: 'collapse', fontSize: 11.5 } },
       h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
@@ -187,13 +197,53 @@ function DailyCompareTable({ rows }) {
           h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sNameC(r.loc)),
           h('td', { style: { padding: '5px 10px', color: 'var(--text3)', whiteSpace: 'nowrap' } }, r.date),
           h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.qsrTax)),
-          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.uberTax)),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r[otherTaxKey])),
           h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: flagged ? 700 : 400, color: flagged ? '#f59e0b' : 'var(--text)' } }, r.taxDelta == null ? '—' : fMoney(r.taxDelta)),
           h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.qsrSales)),
-          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.uberSales)),
+          h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r[otherSalesKey])),
           h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, r.salesDelta == null ? '—' : fMoney(r.salesDelta)),
         );
       })),
+    ),
+  );
+}
+
+// ── Facilitator-Remittance Isolation (owner request 2026-12-04) ────────────────────────────
+// "How much tax has the platform already remitted on our behalf vs. how much is still left for
+// us to remit ourselves" -- per store, per month (the natural grain: it's how a sales-tax filing
+// period actually works). One table renders either vendor's rows -- same shape
+// (loc/period/facilitatorRemitted/selfRemitRemaining/overRemitted/orderCount) coming out of
+// summarizeUberEatsFacilitatorRemittance/summarizeDoorDashFacilitatorRemittance (see those
+// functions' own header comment in delivery-reconciliation.js for why the two summarizers
+// themselves are NOT shared code, even though their output shape is).
+function FacilitatorRemittanceTable({ rows, totalRow }) {
+  if (!rows.length) return div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No orders for this store selection in this period.');
+  const cols = ['Store', { lbl: 'Facilitator Remitted', kb: 'delivery_facilitator_remittance' }, { lbl: 'Self-Remit Remaining', kb: 'delivery_facilitator_remittance' }, { lbl: 'Over-Remitted', kb: 'delivery_facilitator_remittance' }, 'Orders'];
+  const row = (r, isTotal) => h('tr', {
+    key: isTotal ? 'total' : r.loc,
+    style: { borderTop: isTotal ? '1px solid var(--bdr)' : '.5px solid var(--bdr)', fontWeight: isTotal ? 800 : 400, background: isTotal ? 'var(--surf2)' : 'transparent' },
+  },
+    h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, isTotal ? 'District Total' : sNameC(r.loc)),
+    h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#10b981' } }, fMoney(r.facilitatorRemitted)),
+    h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: r.selfRemitRemaining > 0.01 ? '#f59e0b' : 'var(--text)' } }, fMoney(r.selfRemitRemaining)),
+    h('td', {
+      style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: r.overRemitted > 0.01 ? '#6d28d9' : 'var(--text3)' },
+      title: r.overRemitted > 0.01 ? 'The facilitator remitted MORE than it collected on at least one real order this period -- a real, distinct state, not netted against this store\'s Self-Remit Remaining.' : undefined,
+    }, fMoney(r.overRemitted)),
+    h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: 'var(--text3)' } }, r.orderCount),
+  );
+  return div({ style: { overflowX: 'auto' } },
+    h('table', { style: { width: '100%', minWidth: 640, borderCollapse: 'collapse', fontSize: 11.5 } },
+      h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
+        ...cols.map((c, i) => {
+          const lbl = typeof c === 'string' ? c : c.lbl;
+          return h('th', { key: lbl, style: { textAlign: i >= 1 ? 'right' : 'left', padding: '6px 10px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, thLabel(lbl, typeof c === 'string' ? null : c.kb));
+        }),
+      )),
+      h('tbody', null,
+        ...rows.map(r => row(r, false)),
+        totalRow && row(totalRow, true),
+      ),
     ),
   );
 }
@@ -204,6 +254,8 @@ export function DeliveryReconciliationPanel({ onClose }) {
   const [orderFilter, setOrderFilter] = useState('flagged'); // 'flagged' | 'all'
   const [dailyFilter, setDailyFilter] = useState('flagged'); // 'flagged' | 'all'
   const [ddOrderFilter, setDdOrderFilter] = useState('flagged'); // 'flagged' | 'all' -- DoorDash's own Per-Transaction Tax Check
+  const [ddDailyFilter, setDdDailyFilter] = useState('flagged'); // 'flagged' | 'all' -- DoorDash's own QSRSoft daily cross-check
+  const [remitPeriod, setRemitPeriod] = useState(null); // 'YYYY-MM' | null ('All' periods) -- Facilitator-Remittance Isolation's own period selector
   const [data, setData] = useState(null); // { payoutRows, orderRows, taxRates, transactionsDailyRows, ddTransactionRows, ddPayoutRows }
   const [loading, setLoading] = useState(false);
 
@@ -282,6 +334,55 @@ export function DeliveryReconciliationPanel({ onClose }) {
   const ddNoRateLocs = useMemo(() => doordashLocsMissingTaxRate(scopedDdTransactionRows, taxRatesByLoc), [scopedDdTransactionRows, taxRatesByLoc]);
   const ddPendingPeriods = ddPeriodRows.filter(r => !r.matched).length;
   const haveDoorDash = ddTransactionRows.length > 0 || ddPayoutRows.length > 0;
+
+  // QSRSoft vs. DoorDash, daily -- DoorDash sibling to the Uber Eats cross-check above.
+  // Root-caused 2026-12-04 (memory/finding-doordash-qsr-daily-crosscheck-2026-12-04.md): NOT a
+  // day-boundary bug (ruled out directly against real data) -- a net-vs-gross definitional gap,
+  // already fixed inside compareQsrTransactionsVsDoorDashDaily/doordashDailyTotalsFromTransactions
+  // by using DoorDash's post-discount `Subtotal for tax`, not its pre-discount `Subtotal`.
+  const ddDailyCompareRows = useMemo(() => {
+    const out = [];
+    for (const loc of scopedLocs) out.push(...compareQsrTransactionsVsDoorDashDaily(transactionsDailyRows, ddTransactionRows, loc));
+    return out.sort((a, b) => (b.date > a.date ? 1 : -1));
+  }, [transactionsDailyRows, ddTransactionRows, scopedLocs]);
+  const shownDdDaily = useMemo(() => {
+    if (ddDailyFilter === 'all') return ddDailyCompareRows;
+    return ddDailyCompareRows.filter(r => r.taxDelta == null || Math.abs(r.taxDelta) > DAILY_FLAG_THRESHOLD);
+  }, [ddDailyCompareRows, ddDailyFilter]);
+  const ddDailyFlaggedCount = useMemo(() =>
+    ddDailyCompareRows.filter(r => r.taxDelta == null || Math.abs(r.taxDelta) > DAILY_FLAG_THRESHOLD).length,
+  [ddDailyCompareRows]);
+
+  // ── Facilitator-Remittance Isolation (owner request 2026-12-04) -- independent of everything
+  // above: only reads each platform's own already-parsed order data, no QSRSoft involved.
+  const ueRemit = useMemo(() => summarizeUberEatsFacilitatorRemittance(scopedOrderRows, taxRatesByLoc), [scopedOrderRows, taxRatesByLoc]);
+  const ddRemit = useMemo(() => summarizeDoorDashFacilitatorRemittance(scopedDdTransactionRows), [scopedDdTransactionRows]);
+  const remitPeriods = useMemo(() => {
+    const keys = new Set();
+    for (const r of ueRemit.rows) keys.add(r.period);
+    for (const r of ddRemit.rows) keys.add(r.period);
+    return [...keys].sort().reverse();
+  }, [ueRemit, ddRemit]);
+  // Default to the most recently seen period once the real data is in, rather than an empty
+  // 'All' view on first load -- same "don't make the person pick before they've seen anything"
+  // reasoning as other panels' own default-to-latest pickers.
+  useEffect(() => {
+    if (remitPeriod == null && remitPeriods.length) setRemitPeriod(remitPeriods[0]);
+  }, [remitPeriods, remitPeriod]);
+  const ueRemitRows = useMemo(() =>
+    (remitPeriod ? ueRemit.rows.filter(r => r.period === remitPeriod) : ueRemit.rows).sort((a, b) => a.loc.localeCompare(b.loc)),
+  [ueRemit, remitPeriod]);
+  const ddRemitRows = useMemo(() =>
+    (remitPeriod ? ddRemit.rows.filter(r => r.period === remitPeriod) : ddRemit.rows).sort((a, b) => a.loc.localeCompare(b.loc)),
+  [ddRemit, remitPeriod]);
+  const _remitTotal = (rows) => rows.length ? rows.reduce((acc, r) => ({
+    facilitatorRemitted: acc.facilitatorRemitted + r.facilitatorRemitted,
+    selfRemitRemaining: acc.selfRemitRemaining + r.selfRemitRemaining,
+    overRemitted: acc.overRemitted + r.overRemitted,
+    orderCount: acc.orderCount + r.orderCount,
+  }), { facilitatorRemitted: 0, selfRemitRemaining: 0, overRemitted: 0, orderCount: 0 }) : null;
+  const ueRemitTotal = useMemo(() => _remitTotal(ueRemitRows), [ueRemitRows]);
+  const ddRemitTotal = useMemo(() => _remitTotal(ddRemitRows), [ddRemitRows]);
 
   return h(RoutePanelShell, {
     icon: '🧾',
@@ -385,6 +486,11 @@ export function DeliveryReconciliationPanel({ onClose }) {
               h(Tile, { label: 'Needs Investigation', value: ddTaxSummary.unexplainedMismatchCount, tone: ddTaxSummary.unexplainedMismatchCount ? 'bad' : 'good' }),
               h(Tile, { label: 'Split Tax To Review', value: ddTaxSummary.splitTaxNonZeroCount, tone: ddTaxSummary.splitTaxNonZeroCount ? 'warn' : 'good' }),
               h(Tile, { label: 'No Rate / Not Delivered', value: ddTaxSummary.noRateCount + ddTaxSummary.notDeliveredCount }),
+              h(Tile, {
+                label: 'QSRSoft Days Flagged',
+                value: transactionsDailyRows.length === 0 ? '—' : ddDailyFlaggedCount,
+                tone: transactionsDailyRows.length === 0 ? undefined : (ddDailyFlaggedCount ? 'warn' : 'good'),
+              }),
             ),
             ddNoRateLocs.length > 0 && div({
               key: 'dd-norate', style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '.5px solid rgba(245,158,11,.3)', borderRadius: 'var(--r)', padding: '8px 12px' },
@@ -411,7 +517,62 @@ export function DeliveryReconciliationPanel({ onClose }) {
                 'passed back to the merchant — worth a look given how rare it is here. Only "Delivered" transactions are ' +
                 'checked (Cancelled rolled into "No Rate / Not Delivered" above; Error Charge/Adjustment rows are never a sale).'),
             ),
+            div({ key: 'dd-daily' },
+              div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8, flexWrap: 'wrap', gap: 8 } },
+                div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', display: 'flex', alignItems: 'center' } }, 'QSRSoft vs. DoorDash — Daily', h(InfoIcon, { articleKey: 'delivery_qsr_crosscheck_doordash' })),
+                transactionsDailyRows.length > 0 && div({ style: { display: 'flex', gap: 4 } },
+                  btn({ style: _pillStyle(ddDailyFilter === 'flagged'), onClick: () => setDdDailyFilter('flagged') }, 'Flagged Only'),
+                  btn({ style: _pillStyle(ddDailyFilter === 'all'), onClick: () => setDdDailyFilter('all') }, 'All Days'),
+                ),
+              ),
+              // Same "nothing uploaded yet" vs. "a real flagged mismatch" distinction as the
+              // Uber Eats version of this table, see that section's own comment above.
+              transactionsDailyRows.length === 0
+                ? div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } },
+                  'No QSRSoft Transactions data uploaded yet — upload the Transactions export (not Tax Details, which this check doesn\'t read) through Data Manager to enable this comparison.')
+                : h(DailyCompareTable, { rows: shownDdDaily, otherLabel: 'DoorDash', otherTaxKey: 'ddTax', otherSalesKey: 'ddSales' }),
+              transactionsDailyRows.length > 0 && div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
+                'QSRSoft figures come from the Transactions export (its plain "DoorDash" vendor tag only — never the "DOORDASH-1AD"/GMA ' +
+                'Delivery variant, which DoorDash\'s own export never covers). DoorDash figures use "Subtotal for tax" (post-discount), ' +
+                'not plain Subtotal — using the gross figure reproduces a false ~12% one-directional gap that root-caused to this, not ' +
+                'a day-boundary issue (ruled out directly against real data, see the KB article). Flagged = more than $1 apart, or a day ' +
+                'present on only one side — small gaps are expected between two independent systems; a flagged day is a real one to look ' +
+                'at. One real wrinkle this already surfaced: a DoorDash order that was later marked Cancelled can still show up as a real ' +
+                'QSRSoft sale if it had already posted at the register — that reads as a one-sided flagged day here, which is correct, not ' +
+                'a defect in this check.'),
+            ),
           ],
+
+        div({ style: { borderTop: '1px solid var(--bdr)', margin: '4px 0' } }),
+        div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 6 } },
+          '🧮 Facilitator-Remittance Isolation', h(InfoIcon, { articleKey: 'delivery_facilitator_remittance' })),
+        div({ style: { fontSize: 11, color: 'var(--text3)' } },
+          'How much sales tax each platform has already remitted to tax authorities on this restaurant\'s behalf as marketplace ' +
+          'facilitator, vs. how much is still left for the store to remit on its own sales tax return — independent of the ' +
+          'QSRSoft cross-checks above, sourced entirely from each platform\'s own order data.'),
+        (!haveDoorDash && orderRows.length === 0)
+          ? div({ style: { padding: 20, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, 'No Uber Eats or DoorDash order data uploaded yet.')
+          : div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+              span({ style: { fontSize: 11, color: 'var(--text3)' } }, 'Period:'),
+              h('select', {
+                value: remitPeriod || '',
+                onChange: (e) => setRemitPeriod(e.target.value || null),
+                style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: '11px', padding: '4px 8px' },
+              },
+                ...remitPeriods.map(p => h('option', { key: p, value: p }, p)),
+                h('option', { value: '' }, 'All periods'),
+              ),
+            ),
+            orderRows.length > 0 && div(null,
+              div({ style: { fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, '🛵 Uber Eats'),
+              h(FacilitatorRemittanceTable, { rows: ueRemitRows, totalRow: ueRemitTotal }),
+            ),
+            haveDoorDash && div(null,
+              div({ style: { fontSize: 12, fontWeight: 700, color: 'var(--text)', marginBottom: 6, marginTop: 4 } }, '🚪 DoorDash'),
+              h(FacilitatorRemittanceTable, { rows: ddRemitRows, totalRow: ddRemitTotal }),
+            ),
+          ),
       ),
   );
 }
