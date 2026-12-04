@@ -154,7 +154,7 @@ const ROOTS = ['src/views', 'src/features'];
 // not a sweep — see this file's own "NOT converted this pass" note above for the same posture
 // applied to the bottom-sheet/drawer family. Verified via a real render test (LogIssueModal
 // exported + mounted directly), not just this count dropping.
-const CEILING = 39;
+const CEILING = 38;
 
 const PATTERN = /position:\s*['"]fixed['"]\s*,\s*inset:\s*0\s*,\s*background:\s*['"]rgba\(0,0,0/;
 

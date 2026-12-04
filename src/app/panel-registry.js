@@ -531,7 +531,6 @@ export const PANELS = [
   // old section:'people' tag was inert (an unrelated grouping from a panel that never rendered
   // under "People" in the sidebar) -- caught and fixed alongside the 2026-11-05 People/HR merge.
   { id:'skills-matrix', label:'Skills Matrix', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
-  { id:'smart-targets', label:'Smart Targets', icon:'', perm:null, kind:'internal', section:'planning' },
   { id:'smart-targets-v2', label:'Smart Targets V2', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
   { id:'smg-voice', label:'Guest Voice', icon:'💬', perm:'analytics.store', kind:'nav', section:'operations', route:true },
   // Manual per-store rating tracker (Staged Experiments / Risk Tracking backlog, 2026-09-07) --
