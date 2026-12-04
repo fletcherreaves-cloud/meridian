@@ -149,7 +149,28 @@ See detailed design below. Delivers the visible win AND exercises Workstream A.
   already built inside the Projection Workflow — this just gave them a front door
   (didn't reinvent). The older "Proj vs Actuals" (`pvsa`) nav item is a separate
   forecast-accuracy MAPE backtest — leave it be.
-- **DT/Speed-of-Service → weekly-trend chart by patch/store.**
+- ✅ **DT/Speed-of-Service → weekly-trend chart by patch/store — already shipped, re-measured
+  2026-12-04, do not re-build.** This bullet sat unchecked for 4.5 months after the feature was
+  actually built (shallow-clone history only reaches back to v5.78x-era commits, but every
+  changelog entry from that point on already treats `dt-speedofservice.js` as mature/pre-existing
+  — the build itself predates this doc never being updated, not the other way around). Confirmed
+  live in `src/views/dt-speedofservice.js`'s `DTSpeedOfServicePanel`/`DtTrendChart`/
+  `weeklySeriesFor`: a "Weekly Trend" chart with an **Avg / By store / By patch** toggle
+  (`trendMode`), aggregating Mon–Sun weeks, selectable per station (DT/Front Counter/Kitchen/
+  Beverage — i.e. OEPE, R2P, KVS time), each store's own per-station target
+  (`tOepe`/`tR2p`/`tKvst`) as the green/amber band. Aggregation is dollar/count-weighted, never
+  mean-of-daily-ratios: `weeklySeriesFor` sums each week's raw numerator/denominator components
+  per group and applies the station's ratio formula (`oepeSeconds` for DT) ONCE per week, not an
+  average of daily averages. Nav door confirmed real and reachable:
+  `panel-registry.js`'s `{ id:'dt-sos', ..., kind:'nav', section:'analytics', route:true }`, wired
+  to `routePanel==='dt-sos'` in `App.js`. Scope toggle follows the standard `LocationSelector`
+  pill convention (`mode:'full', variant:'dropdown'`, All→State→Patch→Store), panel uses
+  `RoutePanelShell` (panel contract). Tested: `src/__tests__/dispatch-110-sos-panel.test.js`
+  exercises the real panel end-to-end, including "item 4: the redraw fix also holds in 'By store'
+  and 'By patch' trend modes" — asserting the series actually change (not just render) when the
+  toggle is switched. See `memory/finding-dt-speed-weekly-trend-already-shipped-2026-12-04.md`
+  for the full measurement. If a genuine gap is ever found here (e.g. a specific station or
+  metric not yet trended weekly), it's a small follow-on to this file, not a from-scratch build.
 
 ## Workstream D — UX Coherence & Audit (best-in-class pass)
 - ~~**Standardize modals:** one modal shell component, one close affordance (single ✕, top-right, 44px), consistent header/padding/safe-area, consistent surfaces/typography.~~ — ✅ DONE v4.938–v4.939 (PRs #102, #106). `src/components/ModalShell.js` built; every real close-button bug (state-dependent style switchers) and every remaining App.js-hosted modal (EOMDashboardPanel, AIBacktestScanner, ProjectionWorkflow, Forecasting Reference, Workflow Guide, About, Morning Brief, EOM Supervisor Summary, Signals) now routes through it; SAGE additionally promoted to a persistent top-bar button + right-side drawer instead of a full-screen overlay. Full detail in [[notes-63-queue]].
