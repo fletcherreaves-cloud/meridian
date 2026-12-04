@@ -446,3 +446,56 @@ in-progress month" fixtures), tripped by the real calendar crossing into Decembe
 genuine bug for the `data-sourcing`/`doc-drift` rotation to pick up another week, not this
 dimension's scope. 10/10 of this PR's own touched/added tests pass. Build clean, within payload
 budget (no new static import).
+
+## 2026-12-04 — dedicated audit pass (Test Kitchen / Finch), re-measured at the source
+
+Re-measured, not copied forward: **69 of 129** registered panels are `route:true`
+(`PANELS.filter(p=>p.route===true).length` / `PANELS.length`, actually importing the live module).
+The prior "68 of 128" figure above was correct when written — the +1/+1 is fully explained by
+`delivery-reconciliation` landing `route:true` on 2026-12-03, which the registry's own comment
+documents. Both ratchet `CEILING`s re-verified by actually running the tests: backdrop-bypass = 39
+(exact), mobile-scroll = 0 (exact). Neither drifted.
+
+**Real contract violation found and fixed same day:** `pay-rate-history.js` (`pay-rate-history`,
+`route:true`) was rendering via `ModalShell` instead of `RoutePanelShell` — the one `route:true`
+panel out of all 69 not actually using the route shell. Every other `route:true` panel traced uses
+`RoutePanelShell` directly or via `ReportShell` (itself a `RoutePanelShell` wrapper). Fixed:
+`ModalShell`→`RoutePanelShell`, `onClose`→`onBack`, `maxWidth` dropped (not a `RoutePanelShell`
+prop) — matching `graded-visits.js`'s exact shape. No `App.js` change needed; it already dispatches
+this panel through the generic `routePanel===id` route mechanism. Build clean, `ratchet-modal-
+backdrop-bypass`/`panel-registry`/`shell-nav-snapshot` suites re-run and passing.
+
+**Not fixed yet, logged as real backlog (scope/risk too large for an opportunistic same-night
+fix):** five hand-rolled `position:'fixed'` backdrops in `src/views/labor-tools.js` — `DARDaypartPanel`
+(`dar-daypart`), `ProductMixPanel` (`pmix`), `ModelAssignmentPanel` (`model-assign`),
+`PeriodTotalScoreboard` (opened from inside `ModelAssignmentPanel`), `StoreKBEditor` (`store-kb`) —
+none individually named in this file's existing exception list (`pace-to-target.js`/`schedule-
+summary.js`/`skills-matrix.js`/`yearly-projections.js`/`labor-analysis.js`/`features/lifelenz.js`,
+the "embedded ? hub tab : bottom-sheet" family — those are a *different*, already-documented
+pattern and are NOT the same hits as these five). Converting all five to `ModalShell` in one pass
+risks exactly the kind of visual/behavioral regression CLAUDE.md warns about for `ModelAssignmentPanel`
+specifically (its backtest matrices are called out as needing to "stay reachable and stay exact") —
+do this as its own dedicated, carefully-tested pass, not bundled opportunistically.
+
+**The 2026-11-02 "LocationSelector rollout is complete" claim (line ~284) is not fully accurate.**
+A full-tree grep for hand-rolled `h('select', ...)` location pickers with zero `LocationSelector`
+reference found two the prior sweep never looked at: `quick-capture.js` and `daily-review.js`. Both
+are very likely legitimate exceptions by this file's own existing logic (single-store action panels,
+same category already excused for `checklist-fill.js` — no filtering behavior to attach to), but the
+"complete across every panel" framing overstated what was actually checked. Treat as unconfirmed-but-
+likely-fine, not yet a violation needing a fix.
+
+**Promotion candidates for `route:true`** (verified by reading each panel's actual render, not
+inferring from name/kind): `pvsa` (Proj vs Actuals — same shape as the already-routed `fcst-
+accuracy`), `dialedin` (DI Calibration — its sibling `dicompare` is already routed, the asymmetry
+is itself notable), `forms-reviews` (sibling `forms-completion` already routed, already built on
+`DateRangeControl`+`LocationSelector`), `model-assign` (needs its backdrop fixed first, see above),
+`opportunity-dollars` (registry's own comment already calls it "flagship"), `lfz-gap`. None
+converted yet — logged for a deliberate pass, not opportunistic bundling.
+
+Coverage note from this pass, stated plainly rather than implied: 100% programmatic coverage on the
+route:true→shell-type mapping, the hand-rolled-backdrop scan, and the hand-rolled-`<select>` scan.
+~25 panel source files manually read in full. `analytics.js`'s 8 and `calendar.js`'s 7 backdrop
+hits were located but not individually traced against the exception categories — flagged unverified,
+not asserted compliant. Mobile viewport rendering was not visually checked; the passing `CEILING=0`
+ratchet was trusted as the contract's own enforcement mechanism, per this file's own framing.
