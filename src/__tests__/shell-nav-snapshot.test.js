@@ -218,7 +218,7 @@ function renderNavTexts(permFn) {
 // Its calendar icon already has another owner (the perm:null 'Date-Range Report' entry, which
 // renders regardless of any permission denial) -- see HIDDEN_WHEN_DENIED's 'analytics.district'
 // entry below, which only gains the new label, not the icon.
-const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Daily','🔴','Needs Attention','☀️','Daily Brief','🧭','Curated Home','📅','Date-Range Report','Notifications','📧','Email Digests','Reports','📄','Above-Store One-Pager','🛡️','Loss Prevention Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','FOB Reference Table','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Spot-Check Ruler','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','🗂','Reports Hub','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','Inventory','💲','Pricing Engine','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📋','Performance Reviews','🔒','Security','Analytics','🔭','Forecast Brief','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence','‼','Log Something','🧠','SAGE','📡','Signals','⚡','Task Queue','📈','Trend Explorer','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','📊','LifeLenz Gap','⚡','DI Compare','📐','Fcst Reference','✅','Form Completions','🔬','Forecast Audit','💰','Opportunity $','🗒️','Store Assessments','📊','Performance Trends','⭐','Review Forms','🪪','Access Log','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','Admin','ℹ️','About','🗄','Data Manager','📖','Knowledge Base','🔍','Metric Lineage','🧩','Panel Manager','⚙','Settings','📡','Stream Health','No data','v—'];
+const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Daily','🔴','Needs Attention','☀️','Daily Brief','🧭','Curated Home','📅','Date-Range Report','Notifications','📧','Email Digests','Reports','📄','Above-Store One-Pager','🛡️','Loss Prevention Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','FOB Reference Table','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Spot-Check Ruler','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','🗂','Reports Hub','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','Inventory','💲','Pricing Engine','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📋','Performance Reviews','🔒','Security','Analytics','🔭','Forecast Brief','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence','💰','Opportunity $','‼','Log Something','🧠','SAGE','📡','Signals','⚡','Task Queue','📈','Trend Explorer','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','✅','Form Completions','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','📊','LifeLenz Gap','⚡','DI Compare','📐','Fcst Reference','🔬','Forecast Audit','🗒️','Store Assessments','📊','Performance Trends','⭐','Review Forms','🪪','Access Log','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','Admin','ℹ️','About','🗄','Data Manager','📖','Knowledge Base','🔍','Metric Lineage','🧩','Panel Manager','⚙','Settings','📡','Stream Health','No data','v—'];
 
 // Part A's verification bar (tighter than Job B's): the nav must be IDENTICAL to the pre-Part-A
 // baseline except for exactly one lost label and one gained label. Frozen here so the diff is
@@ -584,11 +584,15 @@ describe('Part A membership diff (superseded) -- neither the old nor the renamed
     // 15 + 1 = 16, a deliberate growth, not drift. 2026-12-04 added 'composite-indices'
     // (Composite Indices, memory/vision-and-roadmap.md Workstream E) as a new kind:'test-kitchen'
     // panel, per the standing rule that every new panel starts there -- 16 + 1 = 17, a deliberate
-    // growth, not drift. 2026-12-05 added 'forecast-exceptions' (Forecast Exceptions, the
-    // Forecasting Command Center Phase 2 "exception rail" -- memory/plan-forecasting-command-
-    // center-2026-11-04.md) as a new kind:'test-kitchen' panel, per the standing rule that every
-    // new panel starts there -- 17 + 1 = 18, a deliberate growth, not drift.
-    expect(testKitchenIds.length, 'ratchet: ids may change (proj/pvsa/dialedin promoted 2026-11-07; yoy-trends added 2026-11-10; daily-review added 2026-11-12; squadle-checklist added 2026-11-14; equipment-layout promoted 2026-11-17; delivery-reconciliation added 2026-12-03; composite-indices added 2026-12-04; forecast-exceptions added 2026-12-05), the CENSUS must not drift silently').toBe(18);
+    // growth, not drift. 2026-12-05 two changes landed same-day: added 'forecast-exceptions'
+    // (Forecast Exceptions, the Forecasting Command Center Phase 2 "exception rail" --
+    // memory/plan-forecasting-command-center-2026-11-04.md) as a new kind:'test-kitchen' panel
+    // (17 + 1 = 18), and promoted 'opportunity-dollars' (Opportunity $) and 'forms-completion'
+    // (Form Completions) OUT of Test Kitchen (owner assigned this from the compiled backlog --
+    // both were explicitly called out by a prior real-estate review as proven, non-experimental
+    // panels that should have been promoted the same week three sibling panels were, and simply
+    // never got the one-line kind: flip) (18 - 2 = 16) -- net 17 + 1 - 2 = 16, deliberate, not drift.
+    expect(testKitchenIds.length, 'ratchet: ids may change (proj/pvsa/dialedin promoted 2026-11-07; yoy-trends added 2026-11-10; daily-review added 2026-11-12; squadle-checklist added 2026-11-14; equipment-layout promoted 2026-11-17; delivery-reconciliation added 2026-12-03; composite-indices added 2026-12-04; forecast-exceptions added + opportunity-dollars + forms-completion promoted 2026-12-05), the CENSUS must not drift silently').toBe(16);
     for (const p of testKitchenIds) expect(off).toContain(p.label);
 
     const html = ReactDOMServer.renderToStaticMarkup(h(AppSidebar, {
@@ -642,7 +646,7 @@ describe('the promotion test (dispatch #55 Part A / CLAUDE.md "kind is lifecycle
   // also hardcoded").
   const testKitchenPanels = Object.values(PANEL_BY_ID).filter(p => p.kind === 'test-kitchen');
 
-  it('covers all eighteen current Test Kitchen panels (ratchet: fails loudly if the census moves)', () => {
+  it('covers all sixteen current Test Kitchen panels (ratchet: fails loudly if the census moves)', () => {
     // 13 -> 12: dispatch #106 Phase B merged fcst-accuracy + lifelenz-bridge (both
     // kind:'test-kitchen') into one new kind:'test-kitchen' entry, forecast-reports.
     // 12 -> 11: dispatch #203 promoted 'top-bottom' OUT of Test Kitchen (kind:'test-kitchen' ->
@@ -667,8 +671,12 @@ describe('the promotion test (dispatch #55 Part A / CLAUDE.md "kind is lifecycle
     // 16 -> 17: 2026-12-04 added 'composite-indices' (Composite Indices, memory/vision-and-
     // roadmap.md Workstream E).
     // 17 -> 18: 2026-12-05 added 'forecast-exceptions' (Forecast Exceptions, Forecasting
-    // Command Center Phase 2 -- memory/plan-forecasting-command-center-2026-11-04.md).
-    expect(testKitchenPanels.length).toBe(18);
+    // Command Center Phase 2 -- memory/plan-forecasting-command-center-2026-11-04.md). Same day,
+    // 18 -> 16: promoted 'opportunity-dollars' (Opportunity $) and 'forms-completion' (Form
+    // Completions) OUT of Test Kitchen -- both had been explicitly recommended for promotion in
+    // a 2026-11-07 real-estate review alongside three sibling panels that WERE promoted that
+    // week; these two simply never got the flip. Net 17 + 1 - 2 = 16.
+    expect(testKitchenPanels.length).toBe(16);
   });
 
   it.each(testKitchenPanels.map(p => [p.id, p]))('promoting %s renders it under its own section header, exactly once, and no longer under Test Kitchen', (id, panel) => {
