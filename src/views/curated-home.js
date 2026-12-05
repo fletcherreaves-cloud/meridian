@@ -225,6 +225,21 @@ function EmptyState() {
   return div({ style: { fontSize: 13, color: 'var(--text3,#6b7280)', padding: '20px 0', textAlign: 'center' } }, 'Nothing flagged right now.');
 }
 
+// The loading state for `bodyReady===false` (2026-12-05 fix) -- replaces a format's real
+// flag-dependent body (never the stable header chrome above it: Huddle banner, format picker,
+// scope tag, Count Follow-Up prompt) while this account's cloud/auto streams are still landing.
+// Same honest wording convention as performance-reviews.js's own "Still loading live data from
+// the cloud" dataReady hint, scoped to what THIS panel reads (the morning-brief correlation
+// engine's full input set, not Performance Reviews' KPI sources).
+function LoadingBody() {
+  return div({
+    style: {
+      padding: '28px 20px', textAlign: 'center', fontSize: 13, color: 'var(--text3,#6b7280)',
+      background: 'var(--surf,#fff)', border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 14,
+    },
+  }, 'Still loading live data from the cloud — flag counts and store-level detail settle in a moment.');
+}
+
 // ── Format renderers ──────────────────────────────────────────────────────────
 // All three take the SAME `items` (src/engine/curated-home.js's buildCuratedHomeItems() output)
 // -- the facts and the action never change between formats, only how densely/how prose-like
@@ -434,7 +449,28 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
   );
 }
 
-export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName, viewAsScope }) {
+// `dataReady` (2026-12-05 fix, defaulted true so any existing render path/test that doesn't
+// pass it -- including the visual-regression test's clipped screenshot -- keeps working
+// unchanged, same convention performance-reviews.js's own `dataReady` prop already uses).
+// App.js threads its `cloudStreamsReady` state here (same signal Performance Reviews' KPITab
+// already gates its own auto-fill button on) -- true once T2 (the full auto/cloud stream load:
+// qsrActSummaryRows/glimpseRows/opsServiceRows plus smgFullscale/rosterStats/digitalApp/ebos/
+// qsrFob/etc) has actually landed in `ds`, not just `ds.loaded` (which flips true off the local
+// IDB restore alone, well before any network round trip resolves).
+//
+// Root cause this closes (memory/finding-visual-regression-2026-12-05.md's "determinism
+// finding", memory/finding-curated-home-race-fix-2026-12-05.md): this panel's district-wide
+// flag scan (computeMorningBrief -> buildCuratedHomeItems, below) reads the labor/controls/ops/
+// SMG-FullScale cloud streams DIRECTLY (via assembleBriefStoreData in features/morning-brief.js),
+// not through metric-source.js's auto-first helpers -- so whatever SUBSET of those streams has
+// finished loading at the moment this component first renders is exactly what the flag scan
+// sees, and that subset differs run to run depending on network timing. The scan itself is a
+// pure function of its input rows, not random; the input rows themselves were the moving part.
+// `bodyReady` (below) gates the rendered body on `dataReady` alone, deliberately NOT
+// `!!ds?.loaded && dataReady` (performance-reviews.js's KPITab literal gate) -- see `bodyReady`'s
+// own comment for why that extra half doesn't apply here and would break this panel's own
+// pre-existing test suite.
+export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName, viewAsScope, dataReady = true }) {
   const [briefDate] = React.useState(() => getLatestBriefDate(ds));
   const darByLoc = useBriefDarByLoc(briefDate, darRows);
   const brief = React.useMemo(() => computeMorningBrief(ds, briefDate, darByLoc), [ds, briefDate, darByLoc]);
@@ -507,6 +543,32 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
     () => (altitude === 'patch' || altitude === 'district' || operatorGroup || canFlexScope
       ? buildCuratedHomeItems(scopedBrief, 'gm').items : null),
     [scopedBrief, altitude, operatorGroup, canFlexScope]);
+
+  // Gates every format's actual flag-dependent BODY (GamePlanFormat/ShiftScoreboardFormat/
+  // PatchPlanFormat/BridgeFormat/OperatorLedgerFormat, and the generic Checklist/Bullets/
+  // Narrative renderer below) -- never the stable header chrome above it (Huddle banner, format
+  // picker, scope tag, Count Follow-Up prompt), which the visual-regression suite's clipped
+  // screenshot depends on staying unaffected by this. See this component's own header comment.
+  //
+  // Deliberately `dataReady` ALONE, not `!!ds?.loaded && dataReady` (performance-reviews.js's
+  // KPITab literal gate, which the assignment that produced this fix pointed at as the
+  // precedent to verify, not copy blind). Checked both halves before deciding:
+  //   - `ds?.loaded` flips true off the local IDB restore alone (App.js), well BEFORE
+  //     `cloudStreamsReady`/`dataReady` ever can -- by the time a lazy-loaded panel like this
+  //     one has even finished fetching its own chunk and mounted, `ds.loaded` is already true
+  //     in every real session. It adds no protection against the actual race this fix closes
+  //     (T2 cloud streams landing), and `computeMorningBrief` already defaults a null/undefined
+  //     `ds` to `{}` internally (see its own comment), so there's no crash risk this component
+  //     needs a separate `ds?.loaded` guard for, unlike `performance-reviews.js`'s KPITab (whose
+  //     OWN crash history is why ITS gate checks `ds?.loaded` first).
+  //   - Every one of this panel's own pre-existing tests (curated-home-panel.test.js,
+  //     curated-home-game-plan.test.js, curated-home-bridge.test.js, etc. -- 40+ tests) mounts
+  //     with a plain `ds: {}` fixture and asserts the real flagged body renders immediately,
+  //     with no `loaded` field and no awareness of this prop at all. Gating on `ds?.loaded` as
+  //     well would read every one of those as "not ready" and break them -- the opposite of
+  //     this fix's own explicit backward-compat requirement ("any existing render path/test
+  //     that doesn't pass `dataReady` keeps working unchanged").
+  const bodyReady = dataReady;
 
   // Cascading scope flexibility, continued -- the picker itself. Reuses the SAME LocationSelector
   // every other panel in this app uses (full All -> State -> Patch -> Store hierarchy, plus
@@ -814,10 +876,10 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
       h(HuddleNarrative, { stores: huddleStores, altitude, scopeKey: huddleScope, dateKey: huddleDateKey }),
       renderRulerPrompt(), rulerModal,
       div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginBottom: 14 } }, scopeTag, operatorPicker, formatPicker),
-      h(GamePlanFormat, {
+      bodyReady ? h(GamePlanFormat, {
         ds, loc: myStore?.loc, storeName: myStore?.name, items, summary, userName, onNav,
         onShowEverything: () => pickFormat('dataview'),
-      }),
+      }) : h(LoadingBody),
     );
   }
   if (effectiveFormat === 'scoreboard') {
@@ -825,7 +887,7 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
       h(HuddleNarrative, { stores: huddleStores, altitude, scopeKey: huddleScope, dateKey: huddleDateKey }),
       renderRulerPrompt(), rulerModal,
       div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginBottom: 14 } }, scopeTag, operatorPicker, formatPicker),
-      h(ShiftScoreboardFormat, { ds, loc: myStore?.loc, storeName: myStore?.name }),
+      bodyReady ? h(ShiftScoreboardFormat, { ds, loc: myStore?.loc, storeName: myStore?.name }) : h(LoadingBody),
     );
   }
   if (effectiveFormat === 'patch') {
@@ -833,7 +895,7 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
       h(HuddleNarrative, { stores: huddleStores, altitude, scopeKey: huddleScope, dateKey: huddleDateKey }),
       renderRulerPrompt(), rulerModal,
       div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginBottom: 14 } }, scopeTag, operatorPicker, formatPicker),
-      h(PatchPlanFormat, { ds, stores: scopedBrief.stores, items: storeLevelItems, userName, onNav }),
+      bodyReady ? h(PatchPlanFormat, { ds, stores: scopedBrief.stores, items: storeLevelItems, userName, onNav }) : h(LoadingBody),
     );
   }
   if (effectiveFormat === 'bridge') {
@@ -841,10 +903,10 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
       h(HuddleNarrative, { stores: huddleStores, altitude, scopeKey: huddleScope, dateKey: huddleDateKey }),
       renderRulerPrompt(), rulerModal,
       div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginBottom: 14 } }, scopeTag, operatorPicker, formatPicker),
-      h(BridgeFormat, {
+      bodyReady ? h(BridgeFormat, {
         ds, stores: scopedBrief.stores, items, gmItems: storeLevelItems, userName, onNav,
         onShowEverything: () => pickFormat('dataview'),
-      }),
+      }) : h(LoadingBody),
     );
   }
   if (effectiveFormat === 'ledger') {
@@ -855,7 +917,7 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
       renderRulerPrompt(), rulerModal,
       div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' } },
         scopeTag, operatorPicker, homeScopePicker, formatPicker),
-      h(OperatorLedgerFormat, { ds, stores: ledgerStores, allStores: scopedBrief.stores, items: storeLevelItems, userName, operatorGroup, scopeLabel: ledgerScopeLabel, onNav }),
+      bodyReady ? h(OperatorLedgerFormat, { ds, stores: ledgerStores, allStores: scopedBrief.stores, items: storeLevelItems, userName, operatorGroup, scopeLabel: ledgerScopeLabel, onNav }) : h(LoadingBody),
     );
   }
 
@@ -871,19 +933,23 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
           altitudeLabel + ' view'),
         div({ style: { fontSize: 20, fontWeight: 800, color: 'var(--text,#111827)', marginTop: 2 } }, 'Today’s focus'),
         div({ style: { fontSize: 12, color: 'var(--text3,#6b7280)', marginTop: 3 } },
-          summary.totalFlags + ' flag' + (summary.totalFlags !== 1 ? 's' : '') + ' · ' + items.length + ' item' + (items.length !== 1 ? 's' : '') + ' at ' + altitudeLabel.toLowerCase() + ' altitude'),
+          bodyReady
+            ? summary.totalFlags + ' flag' + (summary.totalFlags !== 1 ? 's' : '') + ' · ' + items.length + ' item' + (items.length !== 1 ? 's' : '') + ' at ' + altitudeLabel.toLowerCase() + ' altitude'
+            : 'Loading…'),
       ),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10 } }, scopeTag, operatorPicker, formatPicker),
     ),
-    div({ style: { display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 4 } },
-      h(StatTile, { sev: 'RED', count: summary.red || 0, label: 'Red stores' }),
-      h(StatTile, { sev: 'AMBER', count: summary.amber || 0, label: 'Amber stores' }),
-      h(StatTile, { sev: 'GREEN', count: summary.green || 0, label: 'Green stores' }),
-    ),
-    h(SeverityBar, { summary }),
-    div({ style: { background: 'var(--surf,#fff)', border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 14, padding: dataViewStyle === 'checklist' ? '14px 20px' : '20px 22px', marginTop: 16 } },
-      dataViewPicker,
-      h(Renderer, { items, summary, onNav }),
-    ),
+    bodyReady ? div(null,
+      div({ style: { display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 4 } },
+        h(StatTile, { sev: 'RED', count: summary.red || 0, label: 'Red stores' }),
+        h(StatTile, { sev: 'AMBER', count: summary.amber || 0, label: 'Amber stores' }),
+        h(StatTile, { sev: 'GREEN', count: summary.green || 0, label: 'Green stores' }),
+      ),
+      h(SeverityBar, { summary }),
+      div({ style: { background: 'var(--surf,#fff)', border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 14, padding: dataViewStyle === 'checklist' ? '14px 20px' : '20px 22px', marginTop: 16 } },
+        dataViewPicker,
+        h(Renderer, { items, summary, onNav }),
+      ),
+    ) : h(LoadingBody),
   );
 }
