@@ -520,6 +520,11 @@ function computeMorningBrief(ds, targetDate, darByLoc, managersByLoc){
 // trailing window, reused rather than re-derived (src/utils/date.js, re-exported here via
 // engine/swing-feed.js).
 function getLatestBriefDate(ds){
+  // ds can be null on the same cold-mount window computeMorningBrief guards against above (a
+  // direct ?panel=curated-home deep link, before App.js's data hydration finishes) -- this is
+  // called first (CuratedHomePanel's useState initializer), so it needs its own guard rather
+  // than relying on computeMorningBrief's.
+  ds = ds || {};
   const allDates = [
     ...(ds.laborRows||[]).map(r=>r.date),
     ...(ds.ctrlRows||[]).map(r=>r.date),
