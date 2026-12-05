@@ -555,6 +555,70 @@ export function isPanelGloballyEnabled(panelId, globalList) {
   return !(globalList || getGloballyDisabledPanels()).includes(panelId);
 }
 
+// ── Panel access overrides — the reconciled seam for BOTH outstanding access-control asks
+// (dispatch, 2026-12-05) ───────────────────────────────────────────────────────────────────────
+// Two backlog items were flagged "to be reconciled, not built twice": (1) per-user panel
+// restriction ahead of outside-operator logins, and (2) letting a role grant panels BEYOND its
+// own template to roles it manages. Both want the exact same primitive — a scoped ALLOW/DENY
+// override on top of the existing role-template check — so this is ONE mechanism serving both,
+// not two. Full design (exact Supabase schema, check-order rationale, admin-UI shape) is in
+// memory/plan-panel-access-overrides-2026-12-05.md; NOT run here — that's schema/DDL, Tier C per
+// CLAUDE.md's sweep policy, never applied unattended. This section is the safe, non-schema half:
+// a clean seam a future dispatch wires real rows into, once the owner approves the table.
+//
+// An override row's shape (matches the proposed `panel_access_overrides` table exactly, so wiring
+// real Supabase rows in later is a load, not a rewrite):
+//   { scope_type: 'user'|'role', scope_id: <profiles.id or a role id>, panel_id: <panel-registry id>,
+//     mode: 'allow'|'deny' }
+export const PANEL_OVERRIDE_MODES = ['allow', 'deny'];
+
+// Picks the single most-specific override that applies to (panelId, roleId, userId), or null if
+// none does. A user-scoped row always outranks a role-scoped row for the same panel — the whole
+// point of ask #1 is to restrict (or grant) one specific person regardless of what their role's
+// template says, so the more specific scope has to win, never average or merge with the broader
+// one. Multiple rows at the same specificity for the same panel is a data-integrity question for
+// whatever admin UI writes these (last-one-found wins here; the real UI should make it
+// unrepresentable, e.g. one row per (scope, panel)).
+export function resolvePanelOverride(overrides, { panelId, roleId, userId } = {}) {
+  const list = overrides || [];
+  const userRow = userId && list.find(o => o && o.scope_type === 'user' && o.scope_id === userId && o.panel_id === panelId);
+  if (userRow) return userRow.mode === 'deny' ? 'deny' : 'allow';
+  const roleRow = roleId && list.find(o => o && o.scope_type === 'role' && o.scope_id === roleId && o.panel_id === panelId);
+  if (roleRow) return roleRow.mode === 'deny' ? 'deny' : 'allow';
+  return null;
+}
+
+// The composed gate a panel's visibility SHOULD resolve through once overrides exist. Today,
+// App.js/shell.js compute `(!p.perm || perm(p.perm)) && panelOk(p.id)` inline at five call sites
+// (panelEnabled/perm, both defined once in App.js); this function reproduces that exact formula
+// (so calling it with `overrides` omitted/empty changes NOTHING about current behavior — verified
+// by the "parity" tests alongside this function) while adding the one splice point both asks need.
+//
+// Precedence, deliberately in this order (recorded here so the design doc and the code can never
+// drift on it):
+//   1. Systemwide kill switch (isPanelGloballyEnabled) — always wins, no bypass, unchanged.
+//   2. An explicit DENY override — wins even over a level-1 role's unconditional bypass. This is
+//      the load-bearing choice for ask #1: "restrict any panel for any specific person he
+//      chooses" has to mean even an admin-level login can be denied one specific panel, or the
+//      feature can't do the one thing it was asked for.
+//   3. An explicit ALLOW override — grants the panel even if the role's own template/perm key or
+//      disabledPanels would otherwise hide it. This is the load-bearing choice for ask #2: "grant
+//      additional panel access... beyond the fixed ladder" is meaningless if ALLOW can only ever
+//      narrow, the way disabledPanels does today.
+//   4. No override at all → fall through to exactly today's role-template logic, unchanged.
+// This function is NOT yet called from shell.js/App.js's render paths — wiring it in is a visible
+// behavior change (Tier B) that is also pointless before the table exists to feed it real rows.
+// That wiring is the explicit, separate follow-up this dispatch is asking the owner to approve.
+export function canSeePanel(panel, { roleId, userId, roles, overrides, globalList } = {}) {
+  if (!panel) return false;
+  if (!isPanelGloballyEnabled(panel.id, globalList)) return false;
+  const override = resolvePanelOverride(overrides, { panelId: panel.id, roleId, userId });
+  if (override === 'deny') return false;
+  if (override === 'allow') return true;
+  const permOk = !panel.perm || hasPermission(roleId, panel.perm, roles);
+  return permOk && isPanelEnabledForRole(panel.id, roleId, roles);
+}
+
 // Default permissions for a brand-new role at a given level. Picks the closest built-in template
 // at or below the requested level (i.e. the least-privileged built-in that's still >= as
 // authoritative) so a new role dropped between two existing rungs gets a sane starting point --

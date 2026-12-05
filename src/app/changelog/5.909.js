@@ -1,23 +1,33 @@
 // @ts-nocheck
 export default {version:'5.909', date:'2026-12-05', changes:[
-  'Location-picker + dropdown-cleanup UI consistency sweep -- two backlog items, same flavor ' +
-  '(panel-contract/UI-consistency QA).',
-  'Item 1 (memory/project-backlog.md §A, location-selector mode sweep): re-measured rather ' +
-  'than trusted the 2026-11-01 backlog table -- it was stale. Every one of the 5 named ' +
-  '\'full\'-mode panels (eom-dashboard.js, visit-readiness.js, weekly-count-status-report.js, ' +
-  'count-timing-report.js, missed-count-report.js) had already been converted to ' +
-  'mode:\'progressive\' or mode:\'full\'+variant:\'dropdown\'+multi:true by other dispatches ' +
-  'since then, including eom-dashboard.js\'s own flagged self-inconsistency. The one remaining ' +
-  'flat-pill-dump LocationSelector call (above-store-onepager.js) is deliberate -- guarded by ' +
-  'dispatch-160-panel-contract.test.js -- and was left alone. Zero code changes for this item; ' +
-  '§A marked RESOLVED. Full re-measurement: memory/finding-location-selector-sweep-2026-12-05.md.',
-  'Item 2 (Notes 73 #2 / finding-ui-consistency-audit-2026-11-07.md): promoted ' +
-  'PanelControls.js\'s private `_selectStyle` to an exported `simpleSelectStyle` (same literal ' +
-  'values, no behavior change) and converted 8 of the 113 named hand-rolled <select> call sites ' +
-  'across 6 files -- event-impact.js\'s own named self-disagreement (two selects 29 lines ' +
-  'apart), the customer-complaints.js/graded-visits.js and count-timing-report.js/' +
-  'fob-reference-table.js style clusters, and one free exact-match dedup ' +
-  '(delivery-reconciliation-panel.js). event-impact.js\'s dense per-row table-cell select was ' +
-  'deliberately left smaller (a real context difference, not drift). Remaining 105 call sites ' +
-  'across 31 files are an explicit, named remainder for future opportunistic conversion.',
+  'Reconciled two overlapping backlog asks flagged "to be reconciled, not built twice": letting ' +
+  'an admin restrict individual users from specific panels, and letting a role grant panels ' +
+  'beyond its own template to roles it manages. Both want the same primitive -- a scoped allow/ ' +
+  'deny override on top of today\'s role-template check -- so this ships ONE design for both, ' +
+  'not two. Re-measured the live code first: role-based panel toggles and delegated sub-role ' +
+  'management (a users.manage.lower holder editing roles below them) are already shipped ' +
+  '(2026-11-02); the real unbuilt gap is that the existing disabledPanels mechanism is opt-OUT ' +
+  'only -- it can narrow a role\'s panel set but never grant a panel beyond what its perm key ' +
+  'already allows, and there is still no per-user override of any kind anywhere in the schema.',
+  'New, additive, zero-behavior-change seam in `src/engine/permissions.js`: ' +
+  '`resolvePanelOverride(overrides, {panelId, roleId, userId})` (most-specific-wins -- a ' +
+  'user-scoped row always beats a role-scoped one) and `canSeePanel(panel, {roleId, userId, ' +
+  'roles, overrides, globalList})`, the composed gate both asks need. Verified byte-for-byte ' +
+  'parity with today\'s real inline formula (App.js\'s `(!p.perm||perm(p.perm))&&panelOk(p.id)`) ' +
+  'across every real panel for both a role with a live disabledPanels list (gm) and a level-1 ' +
+  'role (owner) when no overrides are passed -- this function is NOT wired into any render path ' +
+  'yet, by design (see below).',
+  'The real schema this is designed for (`panel_access_overrides` -- scope_type user|role, ' +
+  'scope_id, panel_id, mode allow|deny, RLS) is deliberately NOT created in this PR -- schema/ ' +
+  'DDL is Tier C per CLAUDE.md\'s sweep policy, never applied unattended. Full design, exact ' +
+  'columns, the one real precedence judgment call (should a per-user DENY override lock out even ' +
+  'an admin/owner login? recommended yes, flagged for the owner), and the specific decision ' +
+  'needed: `memory/plan-panel-access-overrides-2026-12-05.md`.',
+  'Safe, non-schema admin-UI preview in `src/views/admin.js`: a `PANEL_OVERRIDES_UI_ENABLED` ' +
+  'flag (false) gates a new per-user "🧩 Panel Access" modal in the Users tab -- local component ' +
+  'state only, Save permanently disabled with a note pointing at the design doc, no Supabase ' +
+  'read/write anywhere. With the flag false (today\'s state), the Users tab is byte-for-byte ' +
+  'unchanged. Also hoisted RolesTab\'s existing TOGGLABLE_PANELS/panel-grouping filter to module ' +
+  'scope so the new preview and the existing role-level panel toggles share one definition ' +
+  'instead of a second copy drifting.',
 ]};
