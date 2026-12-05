@@ -1,33 +1,33 @@
 // @ts-nocheck
 export default {version:'5.909', date:'2026-12-05', changes:[
-  'Bounded CFV-only logistic-regression experiment -- the one specific next step ' +
-  '`memory/finding-graded-visit-predictor-scoping-2026-12-04.md` (§3/§4) recommended and the ' +
-  'owner explicitly greenlit ("1, sounds intriguing and I agree with Finch!") after that ' +
-  'scoping investigation found the full "learned Graded-Visit Predictor" vision-doc item not ' +
-  'worth building. This is the one bounded experiment, not the vision-doc system: no new ' +
-  'panel, no new table, no production code path reads its output.',
-  'New standalone script `scripts/cfv-logistic-experiment.mjs` (not wired into any workflow): ' +
-  'pulls the live 229 real CFV visits from `graded_visits`, builds the exact same leak-free, ' +
-  '"as-of-visit-date" SPEED/ACCURACY/QUALITY/LEADERSHIP sub-scores Visit Readiness already ' +
-  'computes -- via the real `subScore()` export, not a re-derived feature set -- fits a plain ' +
-  'logistic regression on a TEMPORAL train (2023-2025, n=170) / test (2026, n=59) split, and ' +
-  'reports it directly against a freshly re-measured CFV ceiling.',
-  'Re-measured the CFV predictability ceiling on the current 229-visit set (prior measurement ' +
-  'was on 217, 2026-08-22): ICC=0.087, ceiling (sqrt ICC) ~0.295 -- essentially unchanged from ' +
-  'before, but the permutation p-value tightened from 0.092 (not significant) to ~0.013 ' +
-  '(significant) with the 12 additional visits.',
-  'Result: the logistic regression does NOT beat the shipped fixed-weight composite on the ' +
-  '2026 holdout (AUC 0.64 vs 0.75, Spearman 0.18 vs 0.38 against actual CFV score -- though ' +
-  'both 95% CIs are wide at this n and overlap each other and the ceiling itself). Confirms the ' +
-  'scoping finding\'s own prediction: the hand-tuned composite is already close enough to the ' +
-  'ceiling that 170 rows of CFV history give a learned model little room to improve on it.',
-  'Exported `QUALITY`/`LEADERSHIP` from `src/engine/visit-readiness.js` (SPEED/ACCURACY were ' +
-  'already exported for composite-indices.js, v5.907) so the experiment reuses the real spec ' +
-  'arrays through the real scoring engine rather than re-deriving a parallel feature set. No ' +
-  'other production code changed.',
-  '2027 caveat, stated explicitly in the script and the write-up: this trains and tests on ' +
-  'CURRENT, pre-2027 flat pass/fail CFV grading only. McDonald\'s partial-credit grading curve ' +
-  '(effective 2027, full detail still pending from the owner) is not reflected here in any way ' +
-  'and this result predicts nothing about it.',
-  'Full numbers, methodology, and honest verdict: `memory/finding-cfv-experiment-result-2026-12-05.md`.',
+  'Reconciled two overlapping backlog asks flagged "to be reconciled, not built twice": letting ' +
+  'an admin restrict individual users from specific panels, and letting a role grant panels ' +
+  'beyond its own template to roles it manages. Both want the same primitive -- a scoped allow/ ' +
+  'deny override on top of today\'s role-template check -- so this ships ONE design for both, ' +
+  'not two. Re-measured the live code first: role-based panel toggles and delegated sub-role ' +
+  'management (a users.manage.lower holder editing roles below them) are already shipped ' +
+  '(2026-11-02); the real unbuilt gap is that the existing disabledPanels mechanism is opt-OUT ' +
+  'only -- it can narrow a role\'s panel set but never grant a panel beyond what its perm key ' +
+  'already allows, and there is still no per-user override of any kind anywhere in the schema.',
+  'New, additive, zero-behavior-change seam in `src/engine/permissions.js`: ' +
+  '`resolvePanelOverride(overrides, {panelId, roleId, userId})` (most-specific-wins -- a ' +
+  'user-scoped row always beats a role-scoped one) and `canSeePanel(panel, {roleId, userId, ' +
+  'roles, overrides, globalList})`, the composed gate both asks need. Verified byte-for-byte ' +
+  'parity with today\'s real inline formula (App.js\'s `(!p.perm||perm(p.perm))&&panelOk(p.id)`) ' +
+  'across every real panel for both a role with a live disabledPanels list (gm) and a level-1 ' +
+  'role (owner) when no overrides are passed -- this function is NOT wired into any render path ' +
+  'yet, by design (see below).',
+  'The real schema this is designed for (`panel_access_overrides` -- scope_type user|role, ' +
+  'scope_id, panel_id, mode allow|deny, RLS) is deliberately NOT created in this PR -- schema/ ' +
+  'DDL is Tier C per CLAUDE.md\'s sweep policy, never applied unattended. Full design, exact ' +
+  'columns, the one real precedence judgment call (should a per-user DENY override lock out even ' +
+  'an admin/owner login? recommended yes, flagged for the owner), and the specific decision ' +
+  'needed: `memory/plan-panel-access-overrides-2026-12-05.md`.',
+  'Safe, non-schema admin-UI preview in `src/views/admin.js`: a `PANEL_OVERRIDES_UI_ENABLED` ' +
+  'flag (false) gates a new per-user "🧩 Panel Access" modal in the Users tab -- local component ' +
+  'state only, Save permanently disabled with a note pointing at the design doc, no Supabase ' +
+  'read/write anywhere. With the flag false (today\'s state), the Users tab is byte-for-byte ' +
+  'unchanged. Also hoisted RolesTab\'s existing TOGGLABLE_PANELS/panel-grouping filter to module ' +
+  'scope so the new preview and the existing role-level panel toggles share one definition ' +
+  'instead of a second copy drifting.',
 ]};
