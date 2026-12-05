@@ -23,7 +23,11 @@ const STATE_LABEL = { OK: 'Oklahoma', FL: 'Florida Panhandle' };
 // see its own comment).
 export const stateLabel = (code) => STATE_LABEL[code] || code;
 
-function RegionCard({ region, onPick }) {
+// Exported (The Bridge, 2026-12-05) so the district-wide State Comparison section can reuse the
+// exact same region card (map + rollup line) this file already built, instead of a second,
+// slightly-different one — same reuse convention as RollupStat/TerritoryMap/NeedsAttentionList
+// below being exported for THIS file's own reuse of patch-plan-view.js.
+export function RegionCard({ region, onPick }) {
   return div({ style: { flex: '1 1 300px', minWidth: 260, background: 'var(--surf,#fffdf7)',
     border: '1px solid var(--bdr,#e4dac4)', borderRadius: 16, padding: '16px 18px' } },
     span({ style: { fontSize: 13.5, fontWeight: 700, color: 'var(--text,#2b241a)' } }, stateLabel(region.state)),

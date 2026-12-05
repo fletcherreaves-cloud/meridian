@@ -128,7 +128,13 @@ describe('CuratedHomePanel — real render', () => {
   });
 
   it('shows one picker entry for Checklist/Bullets/Narrative (not three), drops the word "Format", and offers an in-panel "View" control to switch between them', async () => {
-    await mount({ ds: {}, settings: {}, role: 'admin', darRows: [] }); // district altitude defaults straight into the data view
+    // District altitude now defaults to The Bridge (owner request 2026-12-05 -- see
+    // curated-home-bridge.test.js for its own dedicated coverage), same "front-facing default,
+    // Checklist stays one click away" treatment store/patch altitude already got from Game
+    // Plan/The Patch -- so this picker-shape assertion explicitly selects Checklist first.
+    await mount({ ds: {}, settings: {}, role: 'admin', darRows: [] });
+    const checklistBtn0 = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Checklist');
+    await act(async () => { checklistBtn0.click(); });
     expect(container.textContent).not.toContain('Format');
     expect(container.textContent).toContain('View');
     const buttonText = Array.from(container.querySelectorAll('button')).map(b => b.textContent);
@@ -147,8 +153,10 @@ describe('CuratedHomePanel — real render', () => {
     expect(container.textContent).toContain('Patch view');
   });
 
-  it('shows district-altitude framing for an admin', async () => {
+  it('shows district-altitude framing for an admin once Checklist is selected (The Bridge is now the default there -- see curated-home-bridge.test.js)', async () => {
     await mount({ ds: {}, settings: {}, role: 'admin', darRows: [] });
+    const checklistBtn = Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Checklist');
+    await act(async () => { checklistBtn.click(); });
     expect(container.textContent).toContain('District view');
   });
 });

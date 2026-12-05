@@ -81,13 +81,19 @@ export function NeedsAttentionList({ ranked, onPick }) {
 // `stores` will legitimately only ever contain their own patch, so this renders nothing for that
 // account rather than a fabricated "1 of 1"; a DO/OM/VP/admin account whose own `ds` already
 // spans multiple patches gets a real, honest ranking).
-export function PatchStandingsCard({ standings }) {
+// `onPick` (The Bridge, 2026-12-05, optional): when given, each row becomes a real drill-down
+// into that patch's own The Patch (PatchPlanFormat) — "clicking a patch there should drill into
+// that patch's own real The Patch," per The Patch's own memory doc's forward-looking note. Left
+// undefined everywhere this card already renders (inside The Patch itself, viewing OTHER
+// patches it can't drill into) so nothing there changes shape or becomes unexpectedly clickable.
+export function PatchStandingsCard({ standings, onPick }) {
   if (!standings) return null;
   return div({ style: { background: 'var(--surf,#fffdf7)', border: '1px solid var(--bdr,#e4dac4)', borderRadius: 14, padding: '14px 16px' } },
     span({ style: { fontSize: 10.5, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--text3,#7a6f5c)' } }, 'Patch Standings'),
     div({ style: { marginTop: 8, display: 'flex', flexDirection: 'column', gap: 2 } },
-      standings.map(r => div({ key: r.patch, style: {
+      standings.map(r => div({ key: r.patch, onClick: onPick ? () => onPick(r.patch) : undefined, style: {
         display: 'flex', alignItems: 'center', gap: 10, padding: '6px 2px', borderBottom: '1px solid var(--bdr,#e4dac4)',
+        cursor: onPick ? 'pointer' : 'default',
       } },
         span({ style: { flexShrink: 0, width: 22, fontSize: 12.5, fontWeight: 700, color: 'var(--text3,#7a6f5c)' } }, '#' + r.rank),
         div({ style: { flex: 1, minWidth: 0 } },
@@ -97,6 +103,7 @@ export function PatchStandingsCard({ standings }) {
         span({ style: { flexShrink: 0, fontSize: 13, fontWeight: 700,
           color: r.vsLYPct == null ? 'var(--text3,#7a6f5c)' : (r.vsLYPct >= 0 ? 'var(--good,#2f8f5b)' : 'var(--crit,#b4432c)') } },
           fmtPct(r.vsLYPct)),
+        onPick && span({ style: { flexShrink: 0, fontSize: 11, fontWeight: 600, color: 'var(--teal,#1c6b63)' } }, 'Open →'),
       )),
     ),
   );
