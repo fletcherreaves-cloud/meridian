@@ -507,6 +507,21 @@ actual code — this note nearly caused a duplicate reimplementation.
   before being called done. An unattended sweep never edits this file directly — a CLAUDE.md
   change is proposed in the sweep's report for an interactive pass, never auto-applied, since
   this is the single highest-blast-radius file in the repo.
+- **Every dispatched Brigade station gets its own worktree — no exceptions for "it's small"
+  (measured 2026-12-05, `memory/finding-worktree-isolation-gap-2026-12-05.md`).** Dispatching an
+  agent without `isolation: "worktree"` hands it the coordinator's own working directory and
+  `.git`, not a copy. Two same-day dispatches (Sable, Dax) ran that way, and each ran its own
+  `git checkout -b` in what it believed was a private clone — actually the coordinator's live
+  checkout — repeatedly switching its branch out from under the coordinator and leaving
+  in-progress files for the Stop hook to flag as "uncommitted." Nothing was lost this time only
+  because the coordinator noticed and left the files alone rather than committing or discarding
+  them; a dispatch that ran `git checkout .`/`git clean -f`/a hard reset in that mode would have
+  destroyed real coordinator work with no recovery path. Any dispatched station that writes
+  files, runs git commands, or otherwise touches the working tree gets `isolation: "worktree"` on
+  its `Agent` call — a pure read-only research station is the only thing that can skip it, and
+  even then verify afterward that nothing was written. This does not apply to the coordinator's
+  own short-lived worktrees under the scratchpad directory for resolving a dispatched PR's merge
+  conflicts — that is the same isolation principle, applied correctly, in the other direction.
 - **Regenerate the loader field map after touching a loader:** `node scripts/gen-loader-emits.mjs --write`.
   `src/__tests__/metric-chains.test.js` asserts every metric chain names a field its loader
   actually emits — it caught a real error on every round of the 2026-08-08 data-contract work
