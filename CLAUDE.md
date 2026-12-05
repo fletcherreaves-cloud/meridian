@@ -751,6 +751,14 @@ actual code — this note nearly caused a duplicate reimplementation.
     **Never pull `employeeRoster` at all without an explicit field allow-list.** None of the above may
     reach Supabase or a log line. (`rosterStatistics`'s `under16`/`under17`/`under18` counts are
     aggregate, not per-person, and are safe.)
+    ✅ **`emailAddress`/`cellPhoneNumber` ARE now on that allow-list — owner decision, 2026-12-05,
+    for the Time Off system** ("use auto pull for lifelenz employee data... not blocked by them").
+    `scripts/lifelenz-pull.mjs`'s `pullEmployeeRoster()` — LifeLenz's equivalent of this same
+    `employeeRoster` endpoint, already live and already daily — parses these two fields now, alongside
+    the fields it already kept. They are written to a NEW, separate `lifelenz_employee_contact` table
+    (`schema-lifelenz-employee-contact.sql`), never into `lifelenz_employee_roster`, which stays
+    wage-data-gated to Owner/Admin/DO only. SSN/DOB/address/emergency-contact remain off the
+    allow-list entirely — this widened it by exactly two fields, not opened it up.
   - **Roster workbooks (local files carrying SSNs/DOBs/addresses) are to be deleted** — this is a
     local-filesystem action on the owner's own machine, not something in this repo: confirmed via
     `git log --all --diff-filter=A` that no such workbook has ever been committed here, so there is

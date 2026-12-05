@@ -36,6 +36,16 @@ create table if not exists public.profiles (
   -- general self-UPDATE policy that would also let a non-admin rewrite role/accessible_locs).
   notification_consent     text check (notification_consent in ('granted', 'declined')),
   notification_consent_at  timestamptz,
+  -- phone/phone_source/phone_verified_at: owner request 2026-12-05 (Time Off system). The real
+  -- ALTER TABLE lives in schema-profile-phone-2026-12-05.sql, a live-table touch kept in its own
+  -- file per this repo's own convention -- these three lines are the schema.sql-side declaration
+  -- the schema-drift test requires to stay in sync with that migration. See that file's header
+  -- for the full why (measured: no phone data exists anywhere in Supabase yet; LifeLenz's
+  -- employeeRoster does carry cellPhoneNumber but under a standing never-pull-without-an-
+  -- allow-list rule, so auto-population isn't wired here on its own).
+  phone              text,
+  phone_source       text check (phone_source in ('lifelenz','self_entered')),
+  phone_verified_at  timestamptz,
   created_at       timestamptz default now()
 );
 
