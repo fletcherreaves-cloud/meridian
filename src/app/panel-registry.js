@@ -250,7 +250,7 @@ export const PANELS = [
   // proven, live-data panel (shipped v5.098, iterated through v5.474) is reachable from the
   // Reports Hub catalog -- kind stays 'test-kitchen' per the one-field-flip promotion
   // convention; promoting it out of Test Kitchen is a separate, not-yet-made decision.
-  { id:'forms-completion', label:'Form Completions', icon:'✅', perm:'analytics.store', kind:'test-kitchen', section:'forms', tkOrder:9, route:true },
+  { id:'forms-completion', label:'Form Completions', icon:'✅', perm:'analytics.store', kind:'nav', section:'forms', tkOrder:9, route:true },
   // MCDOK People confidential review forms (Crew/Crew Trainer/Maintenance/Shift Manager Review)
   // -- a SEPARATE source from forms-completion above (qsr_forms_reviews, not qsr_forms_completion;
   // see src/engine/forms-reviews.js's header). kind:'test-kitchen' for the same reason
@@ -436,7 +436,7 @@ export const PANELS = [
   // becomes recoverable dollars" panel. kind:'test-kitchen' with its real eventual section:
   // 'analytics' set from day one (promotion is a `kind:` flip only, dispatch #61); it sits next
   // to the At-A-Glance headline tile that already links here (onOpenModal('opportunity-dollars')).
-  { id:'opportunity-dollars', label:'Opportunity $', icon:'💰', perm:'analytics.district', kind:'test-kitchen', section:'analytics', tkOrder:13 },
+  { id:'opportunity-dollars', label:'Opportunity $', icon:'💰', perm:'analytics.district', kind:'nav', section:'analytics', tkOrder:13 },
   { id:'operator-summary', label:'Org Summary', icon:'📊', perm:'analytics.district', kind:'nav', section:'reports', route:true },
   { id:'pace-target', label:'Pace Target', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
   { id:'panel-manager', label:'Panel Manager', icon:'🧩', perm:'settings.view', kind:'nav', section:'admin' },
