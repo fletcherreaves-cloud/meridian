@@ -895,6 +895,17 @@ export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixR
 
 let _lazyFillHook = null;                 // { setDs, loaders: { [src]: () => Promise<rows> } }
 const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'error'
+// Curated Home residual-race fix (2026-12-05): a reactive "this source has finished its one
+// fetch attempt" signal, additive to the pending/loaded/error state above. Nothing before this
+// needed it because every existing LAZY_FILL_SOURCES consumer is itself a component that
+// re-renders off its OWN ds/state once `_triggerLazyFill`'s `.then()` calls `setDs` -- the
+// consumer doesn't need to know WHEN that happens, only that it eventually will. App.js's
+// startup orchestration is different: it wants one boolean ("every stream Curated Home's
+// assembleBriefStoreData reads has genuinely landed") computed OUTSIDE any one panel, before
+// that panel ever mounts, so it needs an explicit settle notification rather than relying on a
+// future re-render to carry the news.
+const _lazySettleCbs = {};                // src -> Set<() => void>
+
 
 // App.js calls this once at startup with the REAL setDs (not the tiered loader's queueing
 // shadow — a lazy fill can resolve long after the tiered loader's own queue has been flushed
@@ -902,6 +913,12 @@ const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'erro
 // runs (e.g. in tests), which just means lazy sources stay unloaded — the existing behavior for
 // any manual source today, before its eager stage completes.
 export function configureLazyFill(hook) { _lazyFillHook = hook; }
+
+function _notifyLazySettled(src) {
+  const cbs = _lazySettleCbs[src];
+  if (!cbs || !cbs.size) return;
+  for (const cb of [...cbs]) { try { cb(); } catch {} }
+}
 
 function _triggerLazyFill(src) {
   if (!_lazyFillHook || !LAZY_FILL_SOURCES.includes(src)) return;
@@ -922,10 +939,36 @@ function _triggerLazyFill(src) {
     // _lazyWideState[src]==='loaded' already means ds[src] holds the wider array.
     if (_lazyWideState[src] === 'loaded') return;
     _lazyFillHook.setDs(prev => (prev ? { ...prev, [src]: rows || [] } : prev));
+    _notifyLazySettled(src);
   }).catch(e => {
     _lazyState[src] = 'error';   // no auto-retry — matches the eager loaders' own error handling
     console.warn(`[Meridian] lazy-fill ${src} failed:`, e);
+    _notifyLazySettled(src);
   });
+}
+
+// Curated Home residual-race fix (2026-12-05): fires `cb` once `src` has finished its one fetch
+// attempt (loaded OR error — "settled" the way a Promise settles, not "succeeded"). Fires
+// immediately, synchronously, if `src` already settled (or was never a LAZY_FILL_SOURCES
+// entry, or its fetch was never triggered at all — nothing to wait for either way) by the time
+// this is called, so a caller never hangs waiting on a fetch that already finished or that
+// nobody is going to start. Returns an unsubscribe function. NOT itself a trigger — pair with
+// `ensureLazyFill(src)` (called first) if the caller also needs the fetch to actually start.
+export function onLazyFillSettled(src, cb) {
+  // Anything other than 'pending' counts as settled here, INCLUDING `undefined` (never
+  // triggered at all -- e.g. `src` isn't a LAZY_FILL_SOURCES entry, or `ensureLazyFill(src)` was
+  // never called, or `_lazyFillHook`/its loader for `src` doesn't exist so `_triggerLazyFill`
+  // returned without ever setting 'pending'). All of those mean "nothing is going to load this,"
+  // which is exactly the non-wedging fallback every other startup-readiness flag in App.js
+  // already uses (e.g. `setCloudStreamsReady(true)` when `!supabase`) -- a caller waiting on a
+  // fetch that will never start must not wait forever.
+  if (_lazyState[src] !== 'pending') {
+    cb();
+    return () => {};
+  }
+  if (!_lazySettleCbs[src]) _lazySettleCbs[src] = new Set();
+  _lazySettleCbs[src].add(cb);
+  return () => { _lazySettleCbs[src]?.delete(cb); };
 }
 
 // For a "load on open" consumer that reads a lazy-fill source directly (bypassing the resolver)
