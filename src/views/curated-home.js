@@ -55,6 +55,7 @@ import { GamePlanFormat } from './game-plan-view.js';
 import { RULE_PANEL, RULE_PANEL_LABEL } from '../engine/game-plan.js';
 import { ShiftScoreboardFormat } from './shift-scoreboard-view.js';
 import { PatchPlanFormat } from './patch-plan-view.js';
+import { BridgeFormat } from './bridge-view.js';
 import { OperatorLedgerFormat, stateLabel } from './operator-ledger-view.js';
 import { freshCountSessionPrompts } from '../engine/spot-check-ruler.js';
 import { SpotCheckRulerModal } from './spot-check-ruler-view.js';
@@ -100,15 +101,30 @@ const HOME_SCOPE_LS_KEY = 'mf_curated_home_scope';
 // Checklist/Bullets/Narrative CHOICE moves to a small in-panel "View" control rendered alongside
 // the data itself (see dataViewPicker below), so only the chosen one is ever visible -- never
 // three competing buttons for what is, underneath, the identical item list.
+// 'bridge' (owner request 2026-11-07, built 2026-12-05 -- the 4th and last "Four Decks" screen)
+// is the district/VP/Owner/Admin front door -- district/company-wide rollups and cross-store
+// comparisons, same new-default-per-altitude treatment gameplan/patch already got. It is NOT
+// the same thing as 'ledger': The Ledger is one self-identified OPERATOR's own footprint (needs
+// operatorGroup or canFlexScope to even apply); The Bridge is the whole district every owner/
+// VP/admin account already sees, with no operator-identity concept involved at all -- see
+// formatFitsAltitude below, where 'bridge' uses the plain FORMAT_ALTITUDE gate every other
+// altitude-pinned format uses, same as gameplan/scoreboard/patch, rather than 'ledger''s special
+// case.
 const FORMATS = [
   { id: 'gameplan', label: 'Game Plan' },
   { id: 'scoreboard', label: 'Shift Scoreboard' },
   { id: 'patch', label: 'The Patch' },
+  { id: 'bridge', label: 'The Bridge' },
   { id: 'ledger', label: 'The Ledger' },
   { id: 'dataview', label: 'Checklist' }, // label unused -- overridden dynamically, see formatPicker
 ];
-const FORMAT_ALTITUDE = { gameplan: 'store', scoreboard: 'store', patch: 'patch' };
-const DEFAULT_FORMAT_BY_ALTITUDE = { store: 'gameplan', patch: 'patch', district: 'dataview' };
+const FORMAT_ALTITUDE = { gameplan: 'store', scoreboard: 'store', patch: 'patch', bridge: 'district' };
+// District altitude now defaults to 'bridge' (was 'dataview'/Checklist) for the same reason
+// store/patch altitude default to gameplan/patch -- one real front door per altitude, for
+// anyone who has never set a preference. canFlexScope (om/do/vp) and an operatorGroup-identified
+// owner/admin still default to 'ledger' first (see defaultFormat below) -- unchanged, since
+// those are real, more specific self-service choices this account already made.
+const DEFAULT_FORMAT_BY_ALTITUDE = { store: 'gameplan', patch: 'patch', district: 'bridge' };
 
 // The three data-view styles, now a SEPARATE per-user preference from the top-level format pick
 // (same Supabase user_settings + localStorage mirror pattern as FORMAT_KEY/FORMAT_LS_KEY above).
@@ -480,13 +496,16 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
     saveUserSetting(OPERATOR_GROUP_KEY, v || null).catch(() => {});
   };
 
-  // The Patch/The Ledger (owner requests 2026-11-07/08) both need PER-STORE items for their
-  // drill-down into a specific store's own Game Plan -- buildCuratedHomeItems() at patch/
-  // district altitude deliberately collapses those into multi-store pattern items, so this
-  // forces the SAME store-altitude grouping buildCuratedHomeItems() already uses for a GM,
-  // independent of the viewer's own role, computed only when it's actually needed.
+  // The Patch/The Ledger/The Bridge (owner requests 2026-11-07/08, Bridge 2026-12-05) all need
+  // PER-STORE items for their drill-down into a specific store's own Game Plan (and, for The
+  // Bridge, into a specific PATCH's own real The Patch, which itself needs the same per-store
+  // items one level further down) -- buildCuratedHomeItems() at patch/district altitude
+  // deliberately collapses those into multi-store pattern items, so this forces the SAME
+  // store-altitude grouping buildCuratedHomeItems() already uses for a GM, independent of the
+  // viewer's own role, computed only when it's actually needed.
   const storeLevelItems = React.useMemo(
-    () => (altitude === 'patch' || operatorGroup || canFlexScope ? buildCuratedHomeItems(scopedBrief, 'gm').items : null),
+    () => (altitude === 'patch' || altitude === 'district' || operatorGroup || canFlexScope
+      ? buildCuratedHomeItems(scopedBrief, 'gm').items : null),
     [scopedBrief, altitude, operatorGroup, canFlexScope]);
 
   // Cascading scope flexibility, continued -- the picker itself. Reuses the SAME LocationSelector
@@ -815,6 +834,17 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
       renderRulerPrompt(), rulerModal,
       div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginBottom: 14 } }, scopeTag, operatorPicker, formatPicker),
       h(PatchPlanFormat, { ds, stores: scopedBrief.stores, items: storeLevelItems, userName, onNav }),
+    );
+  }
+  if (effectiveFormat === 'bridge') {
+    return div({ style: { padding: '16px', maxWidth: 900, margin: '0 auto' } },
+      h(HuddleNarrative, { stores: huddleStores, altitude, scopeKey: huddleScope, dateKey: huddleDateKey }),
+      renderRulerPrompt(), rulerModal,
+      div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, marginBottom: 14 } }, scopeTag, operatorPicker, formatPicker),
+      h(BridgeFormat, {
+        ds, stores: scopedBrief.stores, items, gmItems: storeLevelItems, userName, onNav,
+        onShowEverything: () => pickFormat('dataview'),
+      }),
     );
   }
   if (effectiveFormat === 'ledger') {
