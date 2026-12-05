@@ -99,23 +99,34 @@ export const CRIT_GRACE_HOURS = 3;
 // removing them here — a stream whose pull is live again but still flagged `paused` would
 // silently stop alerting on a REAL future outage.
 const QSR_COMPLIANCE_PAUSE = 'QSRSoft Operator Security Notice compliance pause (2026-11-16) — see memory/finding-qsrsoft-security-notice-2026-11-16.md';
+
+// `vendor`/`what` (added task #Wren-1, 2026-12-04, for the new Stream Health panel) — every
+// entry now carries a short vendor/method tag and a one-line plain description of the data,
+// so a NEW page doesn't need a second hand-maintained table alongside this one (the exact
+// drift this file's own header already warns about -- "enumerated from the LOADERS... not
+// from #171's own table -- that table is stale by its own admission"). analytics.js's local
+// SRC_INFO map (DataManagerPanel) still has its own, slightly different-shaped descriptions
+// for the dsFields it renders -- left alone, not migrated, since unifying the two is a larger
+// refactor than this addition and SRC_INFO covers a few manual-only streams STREAMS does not
+// (laborRows/ctrlRows/opsRows/etc). This is the ONE place a stream's vendor/description lives
+// for anything reading STREAMS directly (src/views/stream-health.js).
 export const STREAMS = [
-  { key: 'dar',         label: 'DAR (QSRSoft daily activity)', dsField: 'qsrActSummaryRows', cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'fob',          label: 'FOB',                          dsField: 'qsrFobRows',        cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  { key: 'dar',         label: 'DAR (QSRSoft daily activity)', dsField: 'qsrActSummaryRows', cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Hourly sales, drive-thru times and labor by store.' },
+  { key: 'fob',          label: 'FOB',                          dsField: 'qsrFobRows',        cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Food cost / P&L actuals and waste for the FOB workbook.' },
   // Task #137 — lightweight {date}-only probes (see this file's header comment above), the
   // same pattern as 'inventorySummary' below. On-Hand pulls hourly during the count window
   // (qsrsoft-onhand-pull.yml, gated to ~8a-10p CT) and at least once daily outside it; Variance
   // pulls on a daily 10:30 UTC slot (qsrsoft-variance-pull.yml) — both genuinely daily-cadence,
   // same cadenceDays:1 as every other daily stream here.
-  { key: 'onHand',       label: 'QSRSoft On-Hand (EOM count progress)', dsField: 'qsrOnHandFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'variance',     label: 'QSRSoft Variance Stat (EOM diagnosis)', dsField: 'qsrVarianceFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'glimpse',      label: 'Daily Glimpse (email)',        dsField: 'glimpseRows',       cadenceDays: 1, group: 'service' },
-  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls' },
-  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales' },
-  { key: 'opsCash',      label: 'Ops Cash Sheet',               dsField: 'opsCashRows',       cadenceDays: 1, group: 'controls', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'opsLabor',     label: 'Ops Labor Summary',            dsField: 'opsLaborRows',      cadenceDays: 1, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'opsService',   label: 'Ops Service Stats',            dsField: 'opsServiceRows',    cadenceDays: 1, group: 'service', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'opsSalesMix',  label: 'Ops Sales Mix',                dsField: 'opsSalesMixRows',   cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  { key: 'onHand',       label: 'QSRSoft On-Hand (EOM count progress)', dsField: 'qsrOnHandFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM physical-count progress — items counted so far this cycle.' },
+  { key: 'variance',     label: 'QSRSoft Variance Stat (EOM diagnosis)', dsField: 'qsrVarianceFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM count variance / raw-item detail used to diagnose FOB swings.' },
+  { key: 'glimpse',      label: 'Daily Glimpse (email)',        dsField: 'glimpseRows',       cadenceDays: 1, group: 'service', vendor: 'QSRSoft (emailed report)', what: 'Channel mix, OEPE/KVS speed-of-service and controls, parsed from the emailed Daily Glimpse report.' },
+  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls', vendor: 'QSRSoft (emailed report)', what: '3PO delivery mix, cash over/short and refunds, parsed from the emailed Cash Sheet report.' },
+  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales', vendor: 'QSRSoft (emailed report)', what: 'Digital/channel sales detail, parsed from the emailed Sales Ledger report.' },
+  { key: 'opsCash',      label: 'Ops Cash Sheet',               dsField: 'opsCashRows',       cadenceDays: 1, group: 'controls', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Cash handling / over-short detail from the Operations Report pull.' },
+  { key: 'opsLabor',     label: 'Ops Labor Summary',            dsField: 'opsLaborRows',      cadenceDays: 1, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Labor hours and OT detail from the Operations Report pull.' },
+  { key: 'opsService',   label: 'Ops Service Stats',            dsField: 'opsServiceRows',    cadenceDays: 1, group: 'service', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Speed-of-service stats from the Operations Report pull.' },
+  { key: 'opsSalesMix',  label: 'Ops Sales Mix',                dsField: 'opsSalesMixRows',   cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Channel/sales-mix detail from the Operations Report pull.' },
   // 🔴 FOUND LIVE 2026-11-30 (owner, looking at the Scheduling panel: "we are genuinely
   // missing data for Lifelenz") — the comment this replaces was WRONG. LifeLenz publishes a
   // FORWARD schedule too, so an unfiltered max reads as "fresh" right through an outage; the
@@ -134,20 +145,20 @@ export const STREAMS = [
   // matching comment for the measurement. Fix: key on `updatedAt` (loadLifeLenzSchedule's
   // `r.updated_at` passthrough, a plain write timestamp with no forward-date skew to clamp
   // away) instead of the schedule-date `date` field.
-  { key: 'lifelenz',     label: 'LifeLenz labor/schedule',      dsField: 'schedRows',         dateField: 'updatedAt', cadenceDays: 1, group: 'scheduling' },
+  { key: 'lifelenz',     label: 'LifeLenz labor/schedule',      dsField: 'schedRows',         dateField: 'updatedAt', cadenceDays: 1, group: 'scheduling', vendor: 'LifeLenz API', what: 'Published labor schedule — who is scheduled, when, at which store.' },
   // lifelenz_attendance_summary rows are keyed by period_end, which advances by one day per
   // daily pull run -- checkable the same way as every other daily stream above, via its
   // `date` field. See scripts/lifelenz-attendance-pull.mjs / supabase/schema-lifelenz-
   // attendance.sql (2026-09-06).
-  { key: 'lifelenzAttendance', label: 'LifeLenz Attendance',    dsField: 'lifelenzAttendanceRows', cadenceDays: 1, group: 'people' },
+  { key: 'lifelenzAttendance', label: 'LifeLenz Attendance',    dsField: 'lifelenzAttendanceRows', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API', what: 'Rolling 28-day per-store attendance rollup (scheduled vs. worked).' },
   // New Data Explorer "Schedule Variance" pull (2026-11-01) -- rows key on `occurredAt`
   // (camelCased from occurred_at), not 'date', hence the dateField override. A store with
   // zero edits in the pull window legitimately has no new rows that day, same as every other
   // event-log-shaped stream here -- staleDays reads off the MOST RECENT edit across all
   // stores, not a per-store completeness check.
-  { key: 'scheduleVariance', label: 'LifeLenz Schedule Variance', dsField: 'scheduleVarianceRows', dateField: 'occurredAt', cadenceDays: 1, group: 'scheduling' },
-  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people' },
-  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people' },
+  { key: 'scheduleVariance', label: 'LifeLenz Schedule Variance', dsField: 'scheduleVarianceRows', dateField: 'occurredAt', cadenceDays: 1, group: 'scheduling', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-edit schedule-change audit trail — who edited a published schedule and the hours/cost impact.' },
+  { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
+  { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
   // LifeLenz's own hourly Daily Activity Report (2026-11-17) -- standing in for the 'dar' entry
   // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused. Rows
   // carry a derived `dt` business-date (4am Central cutover), hence the dateField override --
@@ -157,7 +168,7 @@ export const STREAMS = [
   // cadenceHours (not cadenceDays) -- this pull genuinely runs hourly (lifelenz-dar-pull.yml's
   // own cron, '5 * * * *'), the one stream in this file that isn't daily. See
   // WARN_GRACE_HOURS/CRIT_GRACE_HOURS above for why cadenceDays:1 was wrong here.
-  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'dt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales' },
+  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'dt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales', vendor: 'LifeLenz API', what: "LifeLenz's own hourly daily-activity feed — the compliant stand-in for QSRSoft's paused DAR pull." },
   // ⚠️ LifeLenz Payroll Readiness (task #85, 2026-11-04) is DELIBERATELY NOT added to this
   // array yet. This file's own standing invariant test (stream-freshness.test.js's "thresholds
   // are per-stream cadence + grace, not the old hardcoded 14 days") requires cadenceDays to be
@@ -190,7 +201,7 @@ export const STREAMS = [
   // is now populated by a dedicated lightweight freshness probe (App.js's
   // _stInventorySummaryFreshness / supabase.js's loadQsrInventorySummaryFreshness) -- a single
   // {date} row, not the full ~10.5k-row table, since this check only needs the newest sync time.
-  { key: 'inventorySummary', label: 'Inventory Summary/Usage',  dsField: 'qsrInventorySummaryRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  { key: 'inventorySummary', label: 'Inventory Summary/Usage',  dsField: 'qsrInventorySummaryRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Daily inventory usage/summary feeding Inventory Intelligence.' },
   // QSRSoft Native MCP Server pull (2026-11-16, the sanctioned OAuth2 alternative to credential-
   // login scraping -- supabase/schema-qsrsoft-mcp-reports.sql). Deliberately NOT paused -- this
   // is the compliant channel itself, not one of the 33 scraping scripts. Added here 2026-11-30
@@ -207,17 +218,17 @@ export const STREAMS = [
   // anything in the app has started reading the data yet. `dt` is a genuine completed-day
   // business date here (not a forward-looking schedule field), so no updatedAt-style clamp
   // workaround is needed the way lifelenz_schedule's entry above needed one.
-  { key: 'qsrMcp', label: 'QSRSoft MCP (Time Slice Summary)', dsField: 'qsrMcpTimeSliceRows', dateField: 'dt', cadenceDays: 1, group: 'sales' },
+  { key: 'qsrMcp', label: 'QSRSoft MCP (Time Slice Summary)', dsField: 'qsrMcpTimeSliceRows', dateField: 'dt', cadenceDays: 1, group: 'sales', vendor: 'QSRSoft Native MCP Server (OAuth2)', what: "Time Slice Summary + Service Time Statistics via QSRSoft's sanctioned OAuth2 API — the compliant alternative to credential-login scraping." },
   // ── Added 2026-09-16 (coverage audit) — 8 streams already eager-loaded into ds and consumed
   // by a live panel (Performance Reviews' auto-populate, One Pager, At-A-Glance's forecast) but
   // never covered here. Confirmed via a dedicated agent pass before adding, per this file's own
   // standing pattern of citing why each entry is safe to check, not just that a workflow exists.
-  { key: 'ebos', label: 'eBOS Purchases', dsField: 'ebosRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  { key: 'ebos', label: 'eBOS Purchases', dsField: 'ebosRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Vendor purchase/invoice detail (eBOS) feeding food-cost.' },
   // Derived precompute artifact (computed FROM already-covered streams like labor/DAR), not a
   // raw external pull -- "stale" here means a stale forecast cache, still a real thing to catch
   // (At-A-Glance's weekProjections uses it as the PRIMARY current-week source, falling back to
   // live forecastDay() only when missing/incomplete).
-  { key: 'forecastWeekCache', label: 'Forecast Week Cache', dsField: 'forecastWeekCache', cadenceDays: 1, group: 'sales' },
+  { key: 'forecastWeekCache', label: 'Forecast Week Cache', dsField: 'forecastWeekCache', cadenceDays: 1, group: 'sales', vendor: 'Meridian (derived)', what: "Precomputed current-week forecast — not a raw external pull, a cache of Meridian's own model." },
   // The 6 "monthly" Performance-Review streams below all pull DAILY (workflows run on a daily
   // cron) but the pulled row is keyed by `month` ('YYYY-MM', from the DB's period_month column),
   // not a daily date -- new Date('2026-08') parses as that month's 1st. A daily-cadence
@@ -229,17 +240,17 @@ export const STREAMS = [
   // "hasn't updated today" (which this row shape can't distinguish from "updated today, same
   // month as yesterday"). A coarser, monthly-grained signal, not a daily one -- correct for what
   // these rows actually are.
-  { key: 'rosterStats', label: 'Roster Statistics', dsField: 'rosterStatsRows', dateField: 'month', cadenceDays: 31, group: 'people', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'rosterRoleCounts', label: 'Employee Roster', dsField: 'rosterRoleCounts', dateField: 'month', cadenceDays: 31, group: 'people', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'turnover', label: 'Turnover', dsField: 'turnoverRows', dateField: 'month', cadenceDays: 31, group: 'people', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'digitalApp', label: 'Digital App', dsField: 'digitalAppRows', dateField: 'month', cadenceDays: 31, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'mcdelivery', label: 'McDelivery', dsField: 'mcdeliveryRows', dateField: 'month', cadenceDays: 31, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
-  { key: 'shiftManager', label: 'Shift Manager', dsField: 'shiftManagerRows', dateField: 'month', cadenceDays: 31, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  { key: 'rosterStats', label: 'Roster Statistics', dsField: 'rosterStatsRows', dateField: 'month', cadenceDays: 31, group: 'people', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Monthly headcount/roster statistics (incl. minor-labor counts).' },
+  { key: 'rosterRoleCounts', label: 'Employee Roster', dsField: 'rosterRoleCounts', dateField: 'month', cadenceDays: 31, group: 'people', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Monthly employee roster and role counts.' },
+  { key: 'turnover', label: 'Turnover', dsField: 'turnoverRows', dateField: 'month', cadenceDays: 31, group: 'people', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Monthly employee turnover rate.' },
+  { key: 'digitalApp', label: 'Digital App', dsField: 'digitalAppRows', dateField: 'month', cadenceDays: 31, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Monthly mobile-app order/usage stats.' },
+  { key: 'mcdelivery', label: 'McDelivery', dsField: 'mcdeliveryRows', dateField: 'month', cadenceDays: 31, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Monthly McDelivery (3P delivery) order stats.' },
+  { key: 'shiftManager', label: 'Shift Manager', dsField: 'shiftManagerRows', dateField: 'month', cadenceDays: 31, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Monthly Shift Manager app usage stats.' },
   // Added 2026-10-13 so scheduled-pull-watchdog.mjs can cover this cron -- see this file's
   // own comment above (near the pmixRows/auditRows/wasteRows exclusion note) for why this
   // is safe for the client checklist too. dateField defaults to 'date', which already
   // matches loadQsrSalesQuarterHour's row shape (src/lib/supabase.js) -- no override needed.
-  { key: 'qsrSalesQtrHour', label: 'Record Hour (Quarter-Hour Sales)', dsField: 'qsrSalesQtrHourRows', cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  { key: 'qsrSalesQtrHour', label: 'Record Hour (Quarter-Hour Sales)', dsField: 'qsrSalesQtrHourRows', cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Quarter-hour granularity sales detail ("Record Hour").' },
 
   // ✅ Uncommented 2026-11-13 (task #105 Phase 2) — both client-side loaders now exist
   // (loadHmeDtRows/loadSquadleChecklistRecords, src/lib/supabase.js), wired into ds via
@@ -247,8 +258,8 @@ export const STREAMS = [
   // Squadle's own consuming engine/panel is still a separate follow-on (its record is a raw
   // JSONB blob by design — see schema-squadle-checklist-records.sql) but its freshness is now
   // tracked like every other watched stream regardless.
-  { key: 'hmeDt', label: 'HME Cloud (DT timer)', dsField: 'hmeDtRows', cadenceDays: 1, group: 'service' },
-  { key: 'squadle', label: 'Squadle (food safety checklist)', dsField: 'squadleChecklistRows', cadenceDays: 1, group: 'foodcost' },
+  { key: 'hmeDt', label: 'HME Cloud (DT timer)', dsField: 'hmeDtRows', cadenceDays: 1, group: 'service', vendor: 'HME Cloud API', what: 'Drive-thru timer / DT timing data, all stations.' },
+  { key: 'squadle', label: 'Squadle (food safety checklist)', dsField: 'squadleChecklistRows', cadenceDays: 1, group: 'foodcost', vendor: 'Squadle API', what: 'Food-safety checklist tablet, item-level completion records.' },
   // Added 2026-11-15 — closes the gap memory/finding-security-events-reQuery-deny-2026-11-14.md
   // flagged ("this stream has no entry in STREAMS at all"). Lightweight single-{date}-row probe,
   // same pattern as 'onHand'/'variance' above (App.js's _stSecurityEventsFreshness,
@@ -257,7 +268,7 @@ export const STREAMS = [
   // well inside cadenceDays:1's WARN_GRACE_DAYS:1 (only warns past 2 days stale), so the standard
   // threshold is correct as-is for this stream, unlike the bi-weekly-cadence Payroll Readiness
   // entry commented out above.
-  { key: 'securityEvents', label: 'QSRSoft Security Events', dsField: 'qsrSecurityEventsFreshnessRows', cadenceDays: 1, group: 'controls', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  { key: 'securityEvents', label: 'QSRSoft Security Events', dsField: 'qsrSecurityEventsFreshnessRows', cadenceDays: 1, group: 'controls', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'POS security/loss-prevention events (voids, no-sales, overrides).' },
   // ⚠️ Register Audit (audit_rows) was ADDED here 2026-11-17 during the paused-stream freshness
   // audit, then REVERTED the same day once the full suite caught what the audit itself missed:
   // every STREAMS entry is required (scheduled-pull-registry.test.js's own two-directional guard)

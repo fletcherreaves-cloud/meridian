@@ -83,6 +83,35 @@ const WORKFLOWS: Record<string, { file: string; inputs: Record<string, string>; 
   // available for a future exact-formId flow but unused by today's UI. Inputs must stay in
   // sync with .github/workflows/qsrsoft-forms-pull.yml's own `workflow_dispatch.inputs` block.
   forms: { file: 'qsrsoft-forms-pull.yml', label: 'Printable Forms Library', inputs: { forms_ids: '', forms_match: '', debug: '0' } },
+
+  // ── Added for the Stream Health panel (src/views/stream-health.js, task #Wren-1, 2026-12-04) ──
+  // src/engine/stream-freshness.js's STREAMS array covers 31 streams; before this only 9 of them
+  // (dar/ebos/fob/lifelenz_dar/ops/lifelenz/onhand/variance/secevents) had ANY on-demand dispatch
+  // path at all, and CLAUDE.md's "In-app Sync buttons dispatch any pull workflow" claim measured
+  // false against the other ~20 — verified by reading this file's own WORKFLOWS keys and every
+  // triggerSync(...) call site in src/ directly (not assumed). The 11 entries below close that
+  // gap for every stream that is BOTH (a) a real, currently-scheduled automated pull and (b) not
+  // QSRSoft-credential-login-scraper-paused (the opsCash/opsLabor/opsService/opsSalesMix/ebos/
+  // dar/fob/inventorySummary/roster*/turnover/digitalApp/mcdelivery/shiftManager/qsrSalesQtrHour/
+  // securityEvents streams deliberately get NO new entry here — same QSRSoft Operator Security
+  // Notice compliance reasoning as every paused entry already in this file; re-enabling their
+  // dispatch would just reproduce the exact "button still runs the prohibited scrape" bug fixed
+  // in analytics.js/EOMDataRefreshButton.js). Inputs below are copied verbatim from each named
+  // workflow's own `workflow_dispatch.inputs` block (read directly, not guessed) — keep both in
+  // sync if either side's inputs change. NOT live-tested in this PR (no `supabase` CLI access in
+  // the dispatch's sandbox) — requires `supabase functions deploy trigger-dar-sync` after merge,
+  // same manual step CLAUDE.md documents for sage-chat.
+  glimpse:    { file: 'qsrsoft-email-parse.yml', label: 'Daily Glimpse', inputs: { days: '3', debug: '0' } },
+  cashSheet:  { file: 'qsrsoft-email-parse.yml', label: 'Cash Sheet', inputs: { days: '3', debug: '0' } },
+  salesLedger:{ file: 'qsrsoft-email-parse.yml', label: 'Sales Ledger', inputs: { days: '3', debug: '0' } },
+  lifelenzAttendance:  { file: 'lifelenz-attendance-pull.yml',        label: 'LifeLenz Attendance',          inputs: { window_days: '28', debug: '0' } },
+  scheduleVariance:    { file: 'lifelenz-schedule-variance-pull.yml', label: 'LifeLenz Schedule Variance',   inputs: { window_days: '14', debug: '0' } },
+  complianceAudit:     { file: 'lifelenz-compliance-audit-pull.yml',  label: 'LifeLenz Compliance Audit',    inputs: { window_days: '14', debug: '0' } },
+  employeePerformance: { file: 'lifelenz-employee-performance-pull.yml', label: 'LifeLenz Employee Performance', inputs: { window_days: '14', debug: '0' } },
+  hmeDt:      { file: 'hme-cloud-pull.yml', label: 'HME Cloud (DT timer)', inputs: { debug: '0' } },
+  squadle:    { file: 'squadle-pull.yml',   label: 'Squadle (food safety checklist)', inputs: { debug: '0' } },
+  qsrMcp:     { file: 'qsrsoft-mcp-pull.yml', label: 'QSRSoft MCP (Time Slice Summary)', inputs: { days_back: '4', debug: '0' } },
+  forecastWeekCache: { file: 'forecast-week-precompute.yml', label: 'Forecast Week Cache', inputs: {} },
 };
 
 const CORS = {
