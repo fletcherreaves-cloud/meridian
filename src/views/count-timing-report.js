@@ -21,7 +21,7 @@
 // when Monthly mode is picked.
 import * as React from 'react';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, simpleSelectStyle } from '../components/PanelControls.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
 import { loadQsrRawItemDetail } from '../lib/supabase.js';
@@ -291,11 +291,11 @@ export function CountTimingReportModal({ stores, rawDetail, period, onClose }) {
     h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locValue, onChange: setLocValue, mode: 'full', variant: 'dropdown', multi: true }),
     h('select', {
       value: mode, onChange: e => setMode(e.target.value),
-      style: { fontSize: 11, padding: '4px 8px', border: '.5px solid var(--bdr)', borderRadius: 6, background: 'var(--surf2)', color: 'var(--text)' },
+      style: simpleSelectStyle,
     }, Object.entries(MODE_LABEL).map(([k, v]) => h('option', { key: k, value: k }, v))),
     mode === 'monthly' && h('select', {
       value: trendN, onChange: e => setTrendN(Number(e.target.value)),
-      style: { fontSize: 11, padding: '4px 8px', border: '.5px solid var(--bdr)', borderRadius: 6, background: 'var(--surf2)', color: 'var(--text)' },
+      style: simpleSelectStyle,
     }, [3, 6, 12].map(n => h('option', { key: n, value: n }, `Last ${n} periods`))),
     span({ style: { fontSize: 9.5, color: 'var(--text3)' } }, `${scopeLabel} · ${new Set(sorted.map(r => r.loc)).size} stores`),
     span({ style: { flex: 1 } }),

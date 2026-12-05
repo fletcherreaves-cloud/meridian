@@ -7,6 +7,7 @@
 // metrics reconstruct true daily $ deltas instead of averaging qsr_fob's cumulative MTD rows).
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
+import { simpleSelectStyle } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { computeFobReferenceTable, FOB_REFERENCE_METRICS } from '../engine/fob-reference.js';
@@ -87,7 +88,7 @@ export function FobReferenceTablePanel({ ds, stores, onClose }) {
       h('label', { style: { fontSize: '10px', color: 'var(--text3)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.3px' } }, 'Metric'),
       h('select', {
         value: metricKey, onChange: e => setMetricKey(e.target.value),
-        style: { fontSize: '11px', padding: '4px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' },
+        style: simpleSelectStyle,
       }, ...FOB_REFERENCE_METRICS.map(m => h('option', { key: m.key, value: m.key }, m.label))),
     ),
     rows == null

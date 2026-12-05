@@ -524,7 +524,29 @@ picks them up.
 
 Owner: *"we also need to sweep the app for consistency of our location picker as well. Some
 places it is a dropdown, others it is just all listed out and in the latter it is very cluttered
-looking."* Confirmed by grep (2026-11-01), not assumed — `LocationSelector` (`PanelControls.js`)
+looking."*
+
+✅ **RESOLVED — re-measured 2026-12-05, do not re-raise.** The table below (as recorded
+2026-11-01) is now stale: between then and 2026-12-05, other dispatches independently converted
+every one of the 5 named `'full'`-mode panels — `eom-dashboard.js`'s own main header (now
+`mode:'progressive'`, matching its Digest modal — the self-inconsistency this section called out
+is gone), `visit-readiness.js`, `weekly-count-status-report.js`, `count-timing-report.js`, and
+`missed-count-report.js` (all four now `mode:'full', variant:'dropdown', multi:true` — a compact
+multi-select dropdown, not the flat pill wall). Re-grepped every `h(LocationSelector, …)` call
+site in `src/views/`+`src/components/` (48 call sites) on 2026-12-05: **exactly one** still
+renders the literal flat-pill-dump shape (`mode:'full'` default + `variant:'pills'` default, no
+`multi`) — `above-store-onepager.js`, and that one is DELIBERATE, not drift: its own in-file
+comment and a dedicated contract test (`dispatch-160-panel-contract.test.js`) pin pills specifically
+because a dropdown was tried there once and reverted (the panel used to have the old clunky
+multi-`<select>` UI pills themselves replaced). `analytics.js`'s Food Cost market-shortcut
+`<select>` is a separate, already-flagged exception (translation-layer conversion, out of scope,
+dispatch #188) — it was never pill-based to begin with. So the "decide which mode is the standard,
+then sweep the 5" step below never needed doing by this pass — it was already done, panel by
+panel, as each report shipped. Full re-measurement: `memory/finding-location-selector-sweep-2026-12-05.md`.
+
+<details><summary>Original 2026-11-01 entry (superseded, kept for history)</summary>
+
+Confirmed by grep (2026-11-01), not assumed — `LocationSelector` (`PanelControls.js`)
 is already used in exactly two modes, split roughly like this:
 
 | mode | panels | shape |
@@ -535,6 +557,8 @@ is already used in exactly two modes, split roughly like this:
 `eom-dashboard.js` itself uses BOTH modes in different places (full for its own main header, progressive for the Digest modal's inline selector) — this isn't hypothetical drift, it's visible within one file.
 
 **Next step when picked up:** decide which mode is the standard (progressive reads like the better default for a new/less-technical user; full is faster for a power user who knows exactly which store they want — may be worth keeping full as an *opt-in* density setting rather than eliminating it), then sweep the 5 `'full'`-mode panels to match. Don't just flip the mode prop blindly — confirm `'full'` doesn't exist in those 5 specifically because something about their workflow needs direct single-click access (e.g. a report meant to be handed around and reused quickly) before converting it.
+
+</details>
 
 ### B. Per-user panel access restriction (not just per-role)
 
@@ -560,9 +584,10 @@ per-user is an override layer on top — fails closed the same way the role syst
 Scope the first version to panel VISIBILITY only (hide/show in nav), not a parallel permission
 system for in-panel actions — that's a much bigger surface and not what was asked for.
 
-**§A is still open** — the work below is a related but separate feature (custom location groups
-+ a consolidated grouping tile), not the `'full'` vs `'progressive'` mode-consistency sweep this
-section describes. Don't mark §A done from the entry below.
+**§A is now RESOLVED (see the ✅ note above, re-measured 2026-12-05)** — the work below is a
+related but separate feature (custom location groups + a consolidated grouping tile), not the
+`'full'` vs `'progressive'` mode-consistency sweep this section originally described. Don't
+confuse the two when reading history here.
 
 ## Shipped 2026-11-01 — custom location groups + consolidated "Performance Summary" tile
 
