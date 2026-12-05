@@ -46,6 +46,15 @@ right behavior — that path requires real auth by design.
   --with-deps chromium` step and real per-PR runtime cost, which is a CI-pipeline change worth a
   deliberate decision rather than a side effect of adding the first test file.
 
+## Sibling suite: visual regression
+
+`e2e/visual/` is a **separate** Playwright suite (own config, `playwright.visual.config.js`, own
+`npm run test:e2e:visual` script) that screenshot-diffs a handful of representative panels against
+committed baselines. It reuses this suite's launch pattern (same dev-server `webServer`, same
+`/opt/pw-browsers/chromium` executablePath) but deliberately lives outside this `testDir` so it
+never becomes part of a plain `npm run test:e2e` run. See `e2e/visual/README.md` for what it
+covers and why it also stays out of CI.
+
 ## Local environment note
 
 This sandbox's `@playwright/test` version expects a `chrome-headless-shell` build the
