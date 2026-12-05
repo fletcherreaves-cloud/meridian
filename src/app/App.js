@@ -5479,7 +5479,17 @@ function App() {
         title:'Curated Home',
         subtitle:h('span',null,'Same correlation engine as Daily Brief · role-cascaded voice · your chosen format',h(InfoIcon,{articleKey:'curated_home_guide'})),
         onBack:()=>goRoute(null),
-      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,onNav:v=>goRoute(v),userName})),
+      // dataReady:cloudStreamsReady (2026-12-05 fix) -- same T2-complete signal Performance
+      // Reviews' KPITab already gates its own auto-fill button on (see that prop's own comment
+      // at its declaration above, ~L1827). Closes the real non-determinism a visual-regression
+      // probe found (memory/finding-visual-regression-2026-12-05.md's "determinism finding"):
+      // Curated Home's district-wide flag scan (computeMorningBrief -> buildCuratedHomeItems)
+      // reads the labor/controls/ops/SMG-FullScale cloud streams DIRECTLY through brief/
+      // scopedBrief, not through metric-source.js's auto-first helpers, so a render that fires
+      // before those streams land sees whatever partial subset has arrived so far -- different
+      // on every fresh load. See memory/finding-curated-home-race-fix-2026-12-05.md for the fix
+      // and measurement.
+      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,onNav:v=>goRoute(v),userName,dataReady:cloudStreamsReady})),
       // Dispatch #205 (URL migration batch 2) — one-pager/visit-readiness/graded-visits/
       // operator-summary/delivery-mix carry RoutePanelShell inside their own component (same
       // "shell inside the component" pattern as above-store/ranking/perf-reviews/fob-analysis
