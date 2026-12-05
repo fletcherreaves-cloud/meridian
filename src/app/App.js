@@ -5250,7 +5250,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -5283,6 +5283,11 @@ function App() {
           else if(modal==='labor-analytics'){setSchedTab&&setSchedTab('analytics');goRoute('sched-hub');}
           else if(modal==='fcst-accuracy'){setForecastReportsTab('fcst-accuracy');goRoute('forecast-reports');} // dispatch #106 Phase B merge
           else if(modal==='forecast-reports')goRoute('forecast-reports');
+          // scanner — Scanner Pulse's own deep link (2026-12-05), same tab-lift pattern as
+          // 'signals'/'corr-explorer' above: land directly on the Scanner tab, not Signals'
+          // default LiveOps tab, so the click goes straight to the finding instead of making
+          // the operator find the tab themselves.
+          else if(modal==='scanner')perm('analytics.store')&&(setSignalsTab('scanner'),goRoute('signals'));
         }}),
       view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,dateRange,userEvents,onSelectStore:goStore}),
       view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||stores[0],ds,settings,allStores:stores,onBack:()=>{setView('district');setSelStore(null);},onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),

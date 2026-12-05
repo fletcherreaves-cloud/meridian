@@ -1084,7 +1084,7 @@ function MetricDrillModal({ drill, onClose }) {
   );
 }
 
-function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows}) {
+function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm}) {
   // #189: extends App.js/shell.js's App-tree/AppSidebar span pattern one level deeper — this is
   // the default landing view, prime suspect for the block neither of those alone could name.
   // Reasoning + how the numbers combine: memory/project-instrument-fix-189.md.
@@ -1121,6 +1121,57 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   const [commentMode,setCommentMode] = React.useState(()=>localStorage.getItem('mf_comment_mode')||'rule');
   const [aiComment,setAiComment] = React.useState(null);
   const [aiLoading,setAiLoading] = React.useState(false);
+
+  // ── Scanner Pulse (owner, 2026-12-05: "Turn the Scanner from pull to push") ───────────────────
+  // Runs the Signals panel's own auto-correlation Scanner (scanAllPairs — unmodified, same
+  // effect-size floor + Benjamini-Hochberg FDR guardrails) headlessly, once per app load, and
+  // surfaces it here — the de facto home screen — so a real finding doesn't require anyone to
+  // remember to open Signals and click "Run scan." Reuses the live `ds` exactly as the Scanner
+  // tab does: RLS already scopes `ds` to this user's accessible_locs, so a district-wide sweep
+  // here sees exactly what that same user's own Scanner tab would see — no separate RBAC logic.
+  // "Unusual right now" = CHANGED since this device's last check (new FDR-confirmed pair, or an
+  // already-tracked one whose r moved >= SCANNER_PULSE_SHIFT_THRESHOLD) — see scanner-alert.js's
+  // header for why a plain "here's what's correlated" every session would be noise, not a finding.
+  // Dynamic-imported (not a static import) so signal-registry.js's ~1200 lines of Signals-only
+  // machinery stay out of AtAGlance's own lazy chunk unless this effect actually runs.
+  const [pulse,setPulse] = React.useState(null); // scannerPulseContent() result, or null
+  const pulseRanRef = React.useRef(false);
+  React.useEffect(()=>{
+    if(!ds?.loaded||pulseRanRef.current) return;
+    pulseRanRef.current = true;
+    let cancelled = false;
+    (async () => {
+      // Merge local + cloud baselines the same "newer wins" way blob-sync.js's hydrateBlob does,
+      // but as a single read (not hydrateBlob's own dual-callback shape) — this effect runs the
+      // scan exactly once per load, not once per source that resolves.
+      const { readBlobLocal, pushBlob } = await import('../lib/blob-sync.js');
+      const local = readBlobLocal('mf_scanner_pulse_v1');
+      let remote = null;
+      try { remote = await loadUserSetting('scanner_pulse_snapshot'); } catch {}
+      if(cancelled) return;
+      const prevBlob = (remote && (remote.savedAt||0) > (local?.savedAt||0)) ? remote : local;
+      const prev = prevBlob?.data || null;
+      await new Promise(r=>setTimeout(r,50)); // let the rest of the home screen paint first
+      if(cancelled) return;
+      try {
+        const [{ scanAllPairs }, { SCANNER_DEFAULT_MIN_ABS_R, SCANNER_DEFAULT_ALPHA }, { buildScannerPulseSnapshot, diffScannerPulse, scannerPulseContent }] =
+          await Promise.all([import('../engine/signal-registry.js'), import('../engine/correlation-stats.js'), import('../engine/scanner-alert.js')]);
+        const scan = scanAllPairs(ds, { granularity:'daily', minAbsR:SCANNER_DEFAULT_MIN_ABS_R, alpha:SCANNER_DEFAULT_ALPHA });
+        if(cancelled) return;
+        const diff = diffScannerPulse(scan.results, prev);
+        setPulse(scannerPulseContent(diff));
+        // Re-baseline at most once per calendar day — re-running the diff against the SAME
+        // snapshot on every reload the same day would just re-report yesterday's "new" finding
+        // as new forever; a day boundary is the same cadence the rest of this file's daily
+        // tiles already key off (`dKey`).
+        const todayKey = dKey(new Date());
+        if(!prev||prevBlob?.data?.asOf!==todayKey){
+          pushBlob('mf_scanner_pulse_v1','scanner_pulse_snapshot',{data:buildScannerPulseSnapshot(scan.results,todayKey)});
+        }
+      } catch(e) { /* non-fatal — a Scanner Pulse failure never blocks the home screen */ }
+    })();
+    return () => { cancelled = true; };
+  },[ds?.loaded]);
 
   // ── Section config ───────────────────────────────────────────
   const DEF_SECS=[
@@ -2651,6 +2702,26 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // flow content inside here now, not pinned flexShrink:0 siblings above it. The
     // scroll listener lives here too, since this is the only element that scrolls.
     div({style:{flex:1,overflowY:'auto',padding:'12px 24px'},onScroll:handleAAGScroll},
+
+      // ── SCANNER PULSE ─────────────────────────────────────────
+      // Renders nothing when there's nothing new/shifted since this device's last check — same
+      // "silent when healthy, loud when not" contract worstStream()/moversStrip already use on
+      // this exact screen. Gated on the same perm the Signals route itself requires
+      // (panel-registry.js: 'analytics.store') — never shows a role a finding it can't click
+      // through to.
+      pulse&&perm?.('analytics.store')&&div({
+        style:{background:'linear-gradient(90deg,rgba(192,132,252,.08),transparent)',
+          borderBottom:'.5px solid var(--bdr)',padding:'9px 24px',
+          display:'flex',alignItems:'flex-start',gap:12,flexWrap:'wrap',fontSize:'11px',cursor:'pointer'},
+        onClick:()=>onOpenModal&&onOpenModal('scanner'),
+        title:'Open Signals → Scanner for the full data behind this'},
+        span({style:{fontWeight:700,whiteSpace:'nowrap',color:'#c084fc'}},'🔎 Scanner Pulse'),
+        div({style:{display:'flex',flexDirection:'column',gap:2,flex:1,minWidth:200}},
+          div({style:{fontWeight:600,color:'var(--text)'}},pulse.title+(pulse.total>pulse.lines.length?' ('+pulse.lines.length+' shown)':'')),
+          ...pulse.lines.map((line,i)=>div({key:i,style:{color:'var(--text2)',fontSize:'10px'}},line))
+        ),
+        span({style:{fontSize:'9px',color:'#c084fc',whiteSpace:'nowrap',alignSelf:'center',fontWeight:600}},'Open Scanner →')
+      ),
 
       // ── TODAY'S MOVERS (auto-fresh) ─────────────────────────────
       // Owner bug report 2026-11-11 + follow-up design guidance ("fewer tiles... store specific
