@@ -11,7 +11,7 @@
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle } from '../components/PanelControls.js';
 import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily, loadDoorDashTransactions, loadDoorDashPayoutSummary } from '../lib/supabase.js';
 import {
   buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily,
@@ -558,7 +558,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
               h('select', {
                 value: remitPeriod || '',
                 onChange: (e) => setRemitPeriod(e.target.value || null),
-                style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: '11px', padding: '4px 8px' },
+                style: simpleSelectStyle,
               },
                 ...remitPeriods.map(p => h('option', { key: p, value: p }, p)),
                 h('option', { value: '' }, 'All periods'),

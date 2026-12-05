@@ -8,7 +8,7 @@ import { ensureLazyFill } from '../engine/metric-source.js';
 import { oepeSeconds } from '../utils/oepe.js';
 import { printHtml } from '../utils/print-html.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector } from '../components/PanelControls.js';
+import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector, simpleSelectStyle } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
@@ -664,7 +664,7 @@ export function GradedVisitsPanel({ ds, onClose }) {
       h(InfoIcon, { articleKey: 'graded_visits_guide' })),
     onBack: onClose,
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
-      types.length > 1 && h('select', { value: typeFilter, onChange: e => setTypeFilter(e.target.value), style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 10, padding: '3px 7px' } },
+      types.length > 1 && h('select', { value: typeFilter, onChange: e => setTypeFilter(e.target.value), style: simpleSelectStyle },
         h('option', { value: 'all' }, 'All Types'),
         types.map(t => h('option', { key: t, value: t }, t))),
       h(LocationSelector, {

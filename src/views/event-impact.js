@@ -15,7 +15,7 @@ import { loadEventImpact, saveEventImpact } from '../lib/supabase.js';
 import { setEventImpact } from '../engine/forecast.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle } from '../components/PanelControls.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -93,7 +93,7 @@ export function EventImpactPanel({ onClose }) {
   const sportsT = evType === 'sports';
 
   const headerExtra = div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
-    h('select', { value: evType, onChange: e => setEvType(e.target.value), style: { fontSize: '11px', background: 'var(--surf3)', color: 'var(--text)', border: '1px solid var(--bdr2)', borderRadius: 5, padding: '4px 7px' } },
+    h('select', { value: evType, onChange: e => setEvType(e.target.value), style: simpleSelectStyle },
       TYPES.map(([v, l]) => h('option', { key: v, value: v }, l))),
     h(LocationSelector, { stores: allStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locScope, onChange: setLocScope, mode: 'progressive' }));
 
