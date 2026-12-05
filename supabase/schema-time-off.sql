@@ -121,18 +121,59 @@ create policy "time_off_requests: self or overseer update" on public.time_off_re
           or ltrim(loc, '0') = any((select public.my_locs())) );
 
 -- ============================================================================
--- time_off_approval_steps -- snapshotted per request from the role ladder at submit time
+-- time_off_approval_routing -- WHO is responsible for approving, and their backups (owner
+-- request, 2026-12-05): a role-ladder snapshot alone doesn't say which specific GM/AS/DO a
+-- request actually routes to, nor what happens if that person never acts. This table is the
+-- live, editable routing config; time_off_approval_steps (below) is the per-request snapshot
+-- of it, taken at submit time so a later routing edit never rewrites a request already in
+-- flight. One row per (loc, step_order): step_order 1 = primary approver, 2 = first backup,
+-- 3 = second backup, etc. -- "a backup person or two" is just more rows, not a fixed column
+-- count, so an org can go deeper without a schema change. `loc` null = the org-wide default
+-- chain, used for any store that doesn't define its own override -- the rows below cascade
+-- the same way time_off_blackout_dates' loc-null-means-everywhere convention already does, so
+-- editing one store's routing never silently changes another's.
+create table if not exists public.time_off_approval_routing (
+  id                   uuid primary key default gen_random_uuid(),
+  loc                  text,  -- null = org-wide default; zero-stripped when set
+  step_order           int not null check (step_order > 0),
+  approver_person_id   uuid references public.profiles(id) not null,
+  escalate_after_hours numeric,  -- null = never auto-escalates past this step (e.g. the last one)
+  updated_at           timestamptz default now(),
+  unique (loc, step_order)
+);
+alter table public.time_off_approval_routing enable row level security;
+-- Public read -- "transparent" per the owner's own word; anyone can see who's responsible for
+-- approving their request and who the backups are, same spirit as blackout dates being public.
+drop policy if exists "time_off_approval_routing: public read" on public.time_off_approval_routing;
+create policy "time_off_approval_routing: public read" on public.time_off_approval_routing for select using (true);
+drop policy if exists "time_off_approval_routing: overseer write" on public.time_off_approval_routing;
+create policy "time_off_approval_routing: overseer write" on public.time_off_approval_routing for all
+  using ( loc is null
+          or (select public.my_locs()) is null
+          or ltrim(loc, '0') = any((select public.my_locs())) )
+  with check ( loc is null
+          or (select public.my_locs()) is null
+          or ltrim(loc, '0') = any((select public.my_locs())) );
+
+-- ============================================================================
+-- time_off_approval_steps -- snapshotted per request from time_off_approval_routing (falling
+-- back to the role ladder only if no routing row exists yet for that store) at submit time
 -- ============================================================================
 create table if not exists public.time_off_approval_steps (
-  id                 uuid primary key default gen_random_uuid(),
-  request_id         uuid references public.time_off_requests(id) on delete cascade not null,
-  step_order         int not null,
-  approver_role      text not null,       -- snapshotted role id, e.g. 'gm','area_supervisor'
-  approver_person_id uuid references public.profiles(id),  -- resolved specific person, if known
-  decision           text not null default 'pending'
-                     check (decision in ('pending','approved','denied')),
-  decided_at         timestamptz,
-  comment            text,
+  id                   uuid primary key default gen_random_uuid(),
+  request_id           uuid references public.time_off_requests(id) on delete cascade not null,
+  step_order           int not null,
+  approver_role        text not null,       -- snapshotted role id, e.g. 'gm','area_supervisor'
+  approver_person_id   uuid references public.profiles(id),  -- resolved specific person, if known
+  escalate_after_hours numeric,  -- snapshotted from time_off_approval_routing at submit time
+  -- 'escalated': this step's clock ran out with no decision and it moved on to the next step --
+  -- distinct from 'denied' (an active decision) so the audit trail never implies someone acted
+  -- who didn't.
+  decision             text not null default 'pending'
+                       check (decision in ('pending','approved','denied','escalated')),
+  decided_at           timestamptz,
+  escalated_at         timestamptz,
+  comment              text,
   unique (request_id, step_order)
 );
 alter table public.time_off_approval_steps enable row level security;
