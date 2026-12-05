@@ -149,7 +149,11 @@ export const ACCURACY = [
   { key: 'tRedA',   label: 'T-Reds after total %', tgt: 'tRedAPct', dir: 'lower', band: 0.60, unit: 'pct',
     pace: 'Post-total re-rings = orders rung wrong; best daily internal accuracy proxy' },
 ];
-const QUALITY = [
+// Exported (2026-12-05, scripts/cfv-logistic-experiment.mjs) — same reuse rationale as
+// SPEED/ACCURACY above: the bounded CFV logistic-regression experiment (per
+// memory/finding-graded-visit-predictor-scoping-2026-12-04.md §3) reuses this exact spec array
+// through the real subScore() scoring engine rather than re-deriving a parallel feature set.
+export const QUALITY = [
   { key: 'comp', label: 'Comp waste %', tgt: 'tCompWaste', dir: 'lower', band: 0.60, unit: 'pct', monthly: true,
     pace: 'RGRV Quality (75 pts) — holding discipline / remakes (ambiguous: discipline vs remakes)' },
   { key: 'raw',  label: 'Raw waste %',  tgt: 'tRawWaste',  dir: 'lower', band: 0.60, unit: 'pct', monthly: true,
@@ -158,7 +162,9 @@ const QUALITY = [
   { key: 'osat', label: 'SMG OSAT (B2B) %', srcs: [['smgFullscale', 'osatB2B']], tgt: 90, dir: 'higher', band: 0.10, unit: 'pct', monthly: true, pct: true,
     pace: 'Guest-rated overall satisfaction (taste/quality component of RGRV Quality)' },
 ];
-const LEADERSHIP = [
+// Exported (2026-12-05, scripts/cfv-logistic-experiment.mjs) — same reuse rationale as QUALITY
+// just above.
+export const LEADERSHIP = [
   { key: 'tpph',  label: 'TPPH (throughput/labor-hr)', tgt: 'tTpph', dir: 'higher', band: 0.22, unit: '',
     pace: 'RGRV Shift Leadership (33 pts) — positioning and peak deployment' },
   { key: 'labor', label: 'Labor % of sales', tgt: 'tCrewLabor', dir: 'lower', band: 0.18, unit: 'pct',
