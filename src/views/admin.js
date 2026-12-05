@@ -39,6 +39,86 @@ const inputStyle = {
   borderRadius:R, color:TEXT, fontSize:12, outline:'none',
 };
 
+// Panels a per-user/per-role override list can cover -- same filter RolesTab's own panel-access
+// toggles already use (independently-navigable kinds only, excluding hub-tab/internal/orphan).
+// Hoisted to module scope so UsersTab's preview below (see PANEL_OVERRIDES_UI_ENABLED) and
+// RolesTab's existing disabledPanels toggles share one definition instead of two copies drifting.
+const TOGGLABLE_PANELS = PANELS.filter(p => p.kind==='nav'||p.kind==='optional'||p.kind==='test-kitchen');
+const panelGroupIdOf = (p) => p.kind==='test-kitchen' ? '__tk' : (p.section||'__other');
+const panelGroupLabelOf = (gid) => gid==='__tk' ? '⚗ Test Kitchen' : (SECTIONS.find(s=>s.id===gid)||{}).label || 'Other';
+
+// ── Per-user panel access overrides — PREVIEW ONLY, not wired to Supabase (owner dispatch,
+// 2026-12-05) ────────────────────────────────────────────────────────────────────────────────
+// Reconciles two overlapping backlog asks ("let an admin restrict individual users from specific
+// panels" + "let a role grant panel access beyond its own template") into ONE mechanism: a
+// scoped allow/deny override, resolved by permissions.js's new canSeePanel/resolvePanelOverride
+// (same file, see that section's header comment for the full design). That mechanism needs a new
+// Supabase table (`panel_access_overrides`) this dispatch deliberately does NOT create — schema/
+// DDL is Tier C per CLAUDE.md's sweep policy, never applied unattended. Full design, exact
+// columns and RLS: memory/plan-panel-access-overrides-2026-12-05.md.
+//
+// This flag stays `false` until that table exists and a follow-up dispatch wires real load/save
+// calls in. Flipping it on today would be shipping a UI that can never actually save anything --
+// exactly what this dispatch was told not to do -- so the modal below is explicitly a PREVIEW:
+// local component state only, no Supabase read/write, Save disabled with a note explaining why.
+// It exists so the owner can review the planned shape before approving the schema, not as a
+// shipped feature.
+const PANEL_OVERRIDES_UI_ENABLED = false;
+
+function UserPanelAccessPreviewModal({ user, onClose }) {
+  const [modeByPanel, setModeByPanel] = useState({}); // panelId -> 'allow'|'deny' (local only)
+  const groupIds = [...new Set(TOGGLABLE_PANELS.map(panelGroupIdOf))];
+  const cycle = (panelId) => setModeByPanel(prev => {
+    const cur = prev[panelId];
+    const next = cur === undefined ? 'deny' : cur === 'deny' ? 'allow' : undefined;
+    const copy = { ...prev };
+    if (next === undefined) delete copy[panelId]; else copy[panelId] = next;
+    return copy;
+  });
+  const changedCount = Object.keys(modeByPanel).length;
+
+  return h(ModalShell, {
+    title: 'Panel Access (preview)', subtitle: user.name || user.email,
+    onClose, maxWidth: 640, scroll: true,
+    footer: div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 12 } },
+      span({ style: { fontSize: 10.5, color: TEXT3, lineHeight: 1.5 } },
+        'Preview only — nothing here is saved yet. This control activates once the owner approves ',
+        'the per-user override table (memory/plan-panel-access-overrides-2026-12-05.md).'),
+      btn({ disabled: true, title: 'Needs schema approval — see memory/plan-panel-access-overrides-2026-12-05.md',
+        style: { padding: '7px 14px', background: S2, color: TEXT3, border: `1px solid ${BDR}`,
+          borderRadius: R, fontSize: 12, fontWeight: 700, cursor: 'not-allowed', flexShrink: 0 } },
+        changedCount ? `Save (${changedCount}) — disabled` : 'Save — disabled')),
+  },
+    div({ style: { fontSize: 11, color: TEXT3, lineHeight: 1.6, marginBottom: 14, padding: 10,
+      background: S2, borderRadius: R, border: `1px solid ${BDR}` } },
+      'Click a panel to cycle Inherit → Deny → Allow → Inherit. "Inherit" means this person sees ',
+      'exactly what their role (', user.role || 'manager', ') normally shows; "Deny"/"Allow" would ',
+      'override that for this person specifically, regardless of role.'),
+    ...groupIds.map(gid => {
+      const panels = TOGGLABLE_PANELS.filter(p => panelGroupIdOf(p) === gid);
+      if (!panels.length) return null;
+      return div({ key: gid, style: { marginBottom: 14 } },
+        div({ style: { fontSize: 10, fontWeight: 700, color: TEXT3, textTransform: 'uppercase',
+          letterSpacing: '.5px', marginBottom: 6 } }, panelGroupLabelOf(gid)),
+        div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: 6 } },
+          ...panels.map(p => {
+            const mode = modeByPanel[p.id];
+            const color = mode === 'deny' ? '#ef4444' : mode === 'allow' ? '#22c55e' : BDR;
+            const bg = mode === 'deny' ? 'rgba(239,68,68,.08)' : mode === 'allow' ? 'rgba(34,197,94,.08)' : 'transparent';
+            return div({ key: p.id, onClick: () => cycle(p.id),
+              style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px',
+                borderRadius: R, background: bg, border: `1px solid ${color}`, cursor: 'pointer' } },
+              span({ style: { fontSize: 11, flexShrink: 0 } }, p.icon),
+              span({ style: { fontSize: 11, color: mode ? TEXT : TEXT3, flex: 1,
+                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.label),
+              span({ style: { fontSize: 9, fontWeight: 700, color, flexShrink: 0 } },
+                mode === 'deny' ? 'DENY' : mode === 'allow' ? 'ALLOW' : 'inherit'));
+          })
+        ));
+    })
+  );
+}
+
 // ── Shared Components ──────────────────────────────────────────────────────────
 function RoleDot({ color, size = 10 }) {
   return div({style:{
@@ -71,6 +151,9 @@ function UsersTab({ orgRoles }) {
   // just a usable editor for it. locsModalUser holds the full user row being edited, or null.
   const [locsModalUser, setLocsModalUser] = useState(null);
   const [savingLocsFor, setSavingLocsFor] = useState(null);
+  // Preview-only per-user Panel Access modal (see PANEL_OVERRIDES_UI_ENABLED's header comment
+  // above) -- stays null-only (feature off) until the owner approves the override table.
+  const [panelAccessPreviewUser, setPanelAccessPreviewUser] = useState(null);
   // Dispatch #151: profiles.person — admin-set mapping onto the staff_assignments reports-to
   // graph identity space (a geid for a roster-sourced role, or a plain supervisor name string
   // for AS/OM/DO — see src/engine/assignment-graph.js's header comment). Not auto-derived (no
@@ -137,6 +220,8 @@ function UsersTab({ orgRoles }) {
   };
 
   const sortedRoles = [...orgRoles].sort((a,b)=>a.level-b.level);
+  const usersGridCols = PANEL_OVERRIDES_UI_ENABLED ? '1fr 110px 1fr 1fr 150px' : '1fr 110px 1fr 1fr';
+  const usersGridMinWidth = PANEL_OVERRIDES_UI_ENABLED ? 860 : 720;
 
   if (!supabase) return div({style:{padding:32,textAlign:'center',color:TEXT3,
     background:S2,borderRadius:R,border:`1px solid ${BDR}`}},
@@ -183,11 +268,12 @@ function UsersTab({ orgRoles }) {
     // Users table
     div({style:{background:S2,borderRadius:R,border:`1px solid ${BDR}`,overflow:'hidden',
       overflowX:'auto'}},
-      div({style:{display:'grid',gridTemplateColumns:'1fr 110px 1fr 1fr',minWidth:720,
+      div({style:{display:'grid',gridTemplateColumns:usersGridCols,minWidth:usersGridMinWidth,
         padding:'8px 14px',borderBottom:`1px solid ${BDR}`,
         fontSize:10,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.4px',gap:12}},
         span(null,'User'), span(null,'Role'), span(null,'Accessible Stores (blank = all)'),
-        span(null,'Person (assignment graph)')
+        span(null,'Person (assignment graph)'),
+        PANEL_OVERRIDES_UI_ENABLED && span(null,'Panel Access')
       ),
       loading && div({style:{padding:28,textAlign:'center',color:TEXT3,fontSize:12}},'Loading users…'),
       error   && div({style:{padding:14,color:'var(--crit)',fontSize:12}}, error),
@@ -202,7 +288,7 @@ function UsersTab({ orgRoles }) {
         const isEditingPerson = editingPerson[user.id] !== undefined;
         const isSavingPerson  = savingPerson[user.id];
         return div({key:user.id,
-          style:{display:'grid',gridTemplateColumns:'1fr 110px 1fr 1fr',minWidth:720,
+          style:{display:'grid',gridTemplateColumns:usersGridCols,minWidth:usersGridMinWidth,
             padding:'12px 14px',gap:12,alignItems:'center',
             borderBottom:idx<users.length-1?`1px solid ${BDR}`:'none',
             background:idx%2===0?'transparent':'var(--surf2)'}},
@@ -266,7 +352,11 @@ function UsersTab({ orgRoles }) {
                   overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},
                   user.person||'Not mapped — click to set'),
                 span({style:{fontSize:10,color:TEXT3,flexShrink:0}},'✎')
-              )
+              ),
+          PANEL_OVERRIDES_UI_ENABLED && btn({onClick:()=>setPanelAccessPreviewUser(user),
+            style:{padding:'4px 9px',background:'none',color:TEXT2,
+              border:`1px solid ${BDR}`,borderRadius:R,fontSize:10.5,cursor:'pointer',flexShrink:0}},
+            '🧩 Panel Access')
         );
       })
     ),
@@ -274,6 +364,10 @@ function UsersTab({ orgRoles }) {
       user: locsModalUser, saving: savingLocsFor === locsModalUser.id,
       onClose: () => setLocsModalUser(null),
       onSave: (locs) => saveLocs(locsModalUser.id, locs),
+    }),
+    panelAccessPreviewUser && h(UserPanelAccessPreviewModal, {
+      user: panelAccessPreviewUser,
+      onClose: () => setPanelAccessPreviewUser(null),
     })
   );
 }
@@ -379,10 +473,11 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
   // Panels a role's toggle list can cover -- independently-navigable kinds only (same filter
   // panel-registry.js's own panelsForSection/testKitchenPanels apply), grouped by section with
   // Test Kitchen pulled into its own bucket, matching App.js's PanelManagerPanel categorization
-  // style (that one is per-device/localStorage; this one is per-role/Supabase).
-  const TOGGLABLE_PANELS = PANELS.filter(p => p.kind==='nav'||p.kind==='optional'||p.kind==='test-kitchen');
-  const panelGroupIds = [...new Set(TOGGLABLE_PANELS.map(p => p.kind==='test-kitchen' ? '__tk' : (p.section||'__other')))];
-  const panelGroupLabel = (gid) => gid==='__tk' ? '⚗ Test Kitchen' : (SECTIONS.find(s=>s.id===gid)||{}).label || 'Other';
+  // style (that one is per-device/localStorage; this one is per-role/Supabase). Hoisted to module
+  // scope (TOGGLABLE_PANELS/panelGroupIdOf/panelGroupLabelOf, above UsersTab) so the per-user
+  // Panel Access preview doesn't carry a second, driftable copy of the same filter/grouping.
+  const panelGroupIds = [...new Set(TOGGLABLE_PANELS.map(panelGroupIdOf))];
+  const panelGroupLabel = panelGroupLabelOf;
 
   const persist = async (roles) => {
     setSaving(true);
