@@ -475,3 +475,103 @@ alter table public.time_off_request_drafts enable row level security;
 drop policy if exists "time_off_request_drafts: self only" on public.time_off_request_drafts;
 create policy "time_off_request_drafts: self only" on public.time_off_request_drafts for all
   using ( person_id = auth.uid() ) with check ( person_id = auth.uid() );
+
+-- ============================================================================
+-- time_off_account_status / time_off_exception_dismissals -- Sync Exceptions guardrails (owner
+-- decision, 2026-12-05): "I want to make sure if someone is marked inactive by mistake it is
+-- easily recoverable by admin and all other actions logged appropriately" -- applied to BOTH
+-- exception directions (new/possibly-eligible, and flagged-inactive), not just one.
+--
+-- The shared principle both tables below implement: nothing here is a one-way door. Deactivating
+-- someone doesn't delete anything -- it flips a status field that flips back exactly as easily as
+-- it was set, with the full history still on the row. Dismissing a new-candidate suggestion
+-- doesn't drop them -- it hides them from the list until undone, and the dismissal row itself is
+-- never deleted, only marked undone. Logging isn't left to the app to remember to call: a trigger
+-- on each table writes to time_off_audit_log itself, so a write to either table is ALWAYS logged,
+-- not logged-if-the-call-site-remembered-to.
+-- ============================================================================
+
+-- One row per person who has ever had their Time Off account's status touched. Absent = never
+-- deactivated (the common case) -- the Sync Exceptions "flagged inactive" flow only inserts/
+-- updates a row here once an admin actually acts (Deactivate), never automatically.
+create table if not exists public.time_off_account_status (
+  person_id    uuid primary key references public.profiles(id) on delete cascade,
+  status       text not null default 'active' check (status in ('active','deactivated')),
+  reason       text,  -- free text -- e.g. "LifeLenz shows inactive since Dec 3, no termination_date on file"
+  changed_by   uuid references public.profiles(id),
+  changed_at   timestamptz default now()
+);
+alter table public.time_off_account_status enable row level security;
+drop policy if exists "time_off_account_status: self or admin read" on public.time_off_account_status;
+create policy "time_off_account_status: self or admin read" on public.time_off_account_status for select
+  using ( person_id = auth.uid() or public.is_time_off_admin() );
+drop policy if exists "time_off_account_status: admin write" on public.time_off_account_status;
+create policy "time_off_account_status: admin write" on public.time_off_account_status for all
+  using ( public.is_time_off_admin() ) with check ( public.is_time_off_admin() );
+
+create or replace function public.log_time_off_account_status()
+returns trigger
+language plpgsql
+as $$
+begin
+  insert into public.time_off_audit_log (actor_id, action, target_type, target_id, before_data, after_data)
+  values (
+    coalesce(NEW.changed_by, auth.uid()),
+    case when NEW.status = 'active' then 'account.reactivate' else 'account.deactivate' end,
+    'time_off_account_status',
+    NEW.person_id::text,
+    case when TG_OP = 'UPDATE' then to_jsonb(OLD) else null end,
+    to_jsonb(NEW)
+  );
+  return NEW;
+end;
+$$;
+drop trigger if exists time_off_account_status_audit on public.time_off_account_status;
+create trigger time_off_account_status_audit
+  after insert or update on public.time_off_account_status
+  for each row execute function public.log_time_off_account_status();
+
+-- One row per (store, candidate) a Sync Exceptions "new/possibly eligible" suggestion was
+-- dismissed for. `candidate_key` matches whatever identifies that row in the exceptions report --
+-- a LifeLenz person_key when resolved, else the same synthetic 'name:<normalized>' fallback
+-- scripts/lifelenz-pull.mjs's resolveRosterPersonKeys() already uses, so this never needs its own
+-- separate identity scheme. A row here is NEVER deleted -- undone_at/undone_by record a reversal
+-- in place, same reasoning as time_off_account_status never deleting history.
+create table if not exists public.time_off_exception_dismissals (
+  id            uuid primary key default gen_random_uuid(),
+  loc           text not null,  -- zero-stripped
+  candidate_key text not null,
+  reason        text,
+  dismissed_by  uuid references public.profiles(id),
+  dismissed_at  timestamptz default now(),
+  undone_by     uuid references public.profiles(id),
+  undone_at     timestamptz,
+  unique (loc, candidate_key)
+);
+create index if not exists time_off_exception_dismissals_loc_idx on public.time_off_exception_dismissals(loc);
+alter table public.time_off_exception_dismissals enable row level security;
+drop policy if exists "time_off_exception_dismissals: admin only" on public.time_off_exception_dismissals;
+create policy "time_off_exception_dismissals: admin only" on public.time_off_exception_dismissals for all
+  using ( public.is_time_off_admin() ) with check ( public.is_time_off_admin() );
+
+create or replace function public.log_time_off_exception_dismissal()
+returns trigger
+language plpgsql
+as $$
+begin
+  insert into public.time_off_audit_log (actor_id, action, target_type, target_id, before_data, after_data)
+  values (
+    coalesce(NEW.undone_by, NEW.dismissed_by, auth.uid()),
+    case when NEW.undone_at is not null then 'exception.dismiss_undo' else 'exception.dismiss' end,
+    'time_off_exception_dismissals',
+    NEW.id::text,
+    case when TG_OP = 'UPDATE' then to_jsonb(OLD) else null end,
+    to_jsonb(NEW)
+  );
+  return NEW;
+end;
+$$;
+drop trigger if exists time_off_exception_dismissals_audit on public.time_off_exception_dismissals;
+create trigger time_off_exception_dismissals_audit
+  after insert or update on public.time_off_exception_dismissals
+  for each row execute function public.log_time_off_exception_dismissal();
