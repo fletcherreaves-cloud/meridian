@@ -263,7 +263,9 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
     return()=>{live=false;};
   },[]);
 
-  const txnsByLocMonth=React.useMemo(()=>avgDailyTxnsByLocMonth(ds.qsrActSummaryRows),[ds.qsrActSummaryRows]);
+  // ds can be briefly null on a cold mount (e.g. a direct ?panel=inventory deep link, before
+  // App.js's data hydration finishes) -- guard every direct read so that race doesn't throw.
+  const txnsByLocMonth=React.useMemo(()=>avgDailyTxnsByLocMonth(ds?.qsrActSummaryRows),[ds?.qsrActSummaryRows]);
   const{rows:cloudInvRows,unrecognizedClasses}=React.useMemo(
     ()=>cloudRows?cloudRowsToPanelShape(cloudRows,txnsByLocMonth):{rows:[],unrecognizedClasses:[]},
     [cloudRows,txnsByLocMonth]);
@@ -271,7 +273,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
   // Manual upload is gap-fill ONLY — never overrides a (loc,wrin) the cloud stream covers.
   const effRows=React.useMemo(()=>{
     const cloudKeys=new Set(cloudInvRows.map(r=>r.loc+'|'+r.wrin));
-    const manualGapFill=(ds.inventoryRows||[])
+    const manualGapFill=(ds?.inventoryRows||[])
       .map(r=>({...r,loc:unpad(r.loc)}))
       .filter(r=>!cloudKeys.has(r.loc+'|'+r.wrin));
     const merged=[...cloudInvRows,...manualGapFill];
@@ -283,7 +285,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
     // read -- a no-op for a real, unscoped login.
     const allowed=new Set((stores||[]).map(s=>unpad(s.loc)));
     return allowed.size?merged.filter(r=>allowed.has(unpad(r.loc))):merged;
-  },[cloudInvRows,ds.inventoryRows,stores]);
+  },[cloudInvRows,ds?.inventoryRows,stores]);
   const hasCloud=cloudInvRows.length>0;
   const manualFillCount=effRows.length-cloudInvRows.length;
 
