@@ -92,10 +92,25 @@ const _dateInputStyle = {
   color: 'var(--text)', fontSize: '11px', padding: '4px 8px',
 };
 
-const _selectStyle = {
+// Shared style for an ordinary "pick one from a short list" hand-rolled native <select> —
+// a status filter, a metric picker, a weeks-back/months-back picker, etc. (Notes 73 #2,
+// 2026-11-07 UI-consistency audit, `memory/finding-ui-consistency-audit-2026-11-07.md`): 113
+// such call sites across 37 files existed with no shared style, each hand-rolling its own inline
+// `style` object, with three near-identical-but-not-quite clusters and one file (event-impact.js)
+// that disagreed with ITSELF between two selects 29 lines apart. This was already
+// `PanelControls.js`'s own private `_selectStyle` (used internally by `DateRangeControl`'s
+// `variant:'dropdown'` and by `LocationSelector`'s dropdown variant) — promoted to an export per
+// that audit's plan, not redesigned: same literal values, so every existing internal caller
+// (`_selectStyle` below) is byte-identical. Convert hand-rolled selects to this opportunistically,
+// same standing rule as the close-button/date-picker/LocationSelector panel contract — see that
+// finding file for the full call-site inventory and the ones intentionally left alone (dense
+// per-row table-cell selects, which are a legitimately smaller, different context, not a style
+// bug to converge).
+export const simpleSelectStyle = {
   background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)',
   color: 'var(--text)', fontSize: '11px', padding: '4px 8px',
 };
+const _selectStyle = simpleSelectStyle;
 
 // value: {id, s, e} — id is a preset id, or 'custom' with explicit s/e.
 // onChange receives the same shape. `presets` lets each panel pick its own subset (owner
