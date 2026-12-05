@@ -127,7 +127,12 @@ produce the same numbers through a new pipe. Recommend against it.
   shipped too). What's genuinely still open from this Phase 1: nothing — proceed to Phase 2
   below.
 - **Phase 2: the exception rail**, as its own small panel, reading Phase 1's flags — ships value
-  before the full landing page exists. Still not started.
+  before the full landing page exists.
+  ✅ **Shipped 2026-12-05** — `forecast-exceptions` panel (`src/views/forecast-exceptions.js`) +
+  a new pure union layer (`src/engine/forecast-exceptions.js`) over Phase 1's two engines, no new
+  forecasting math. "Exception" = sales comp%'s own REVIEW flag, or labor%/TPPH's own trend-arrow
+  break (that model has no separate REVIEW flag — the trend arrow IS its exception signal, per
+  Phase 1's own note above). Full writeup: `memory/finding-forecast-exceptions-2026-12-05.md`.
 - **Phase 3: the unified landing page** (§4's three zones), reusing Phase 1/2 wholesale plus
   `ReportShell`/existing rollup panels.
 - **Phase 4: print/export options**, once the live shape is settled and there's something real to
