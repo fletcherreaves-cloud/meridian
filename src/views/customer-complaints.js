@@ -14,7 +14,7 @@
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle } from '../components/PanelControls.js';
 import { withAlpha } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
 
@@ -101,7 +101,7 @@ export function CustomerComplaintsPanel({ ds, stores, onClose }) {
       h(InfoIcon, { articleKey: 'customer_complaints_guide' })),
     onBack: onClose,
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
-      statuses.length > 1 && h('select', { value: statusFilter, onChange: e => setStatusFilter(e.target.value), style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 10, padding: '3px 7px' } },
+      statuses.length > 1 && h('select', { value: statusFilter, onChange: e => setStatusFilter(e.target.value), style: simpleSelectStyle },
         h('option', { value: 'all' }, 'All Statuses'),
         statuses.map(s => h('option', { key: s, value: s }, s))),
       div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
