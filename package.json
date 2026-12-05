@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:visual": "playwright test --config=playwright.visual.config.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.2",
