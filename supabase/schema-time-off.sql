@@ -17,6 +17,24 @@
 -- `my_locs()`'s own output and this repo's own "loc must be normalized before comparing"
 -- standing trap (CLAUDE.md Dev Rules, 2026-11-18).
 --
+-- Eligible-candidate sourcing (owner decision, 2026-12-05): the Users & Balances / Sync
+-- Exceptions screens pre-populate from TWO sources, not one -- "source from lifelenz and our org
+-- roster [and] in app assignments, denoting with an info hover over where the data came from."
+--   1. lifelenz_employee_contact / lifelenz_employee_roster -- store-level manager-tier staff
+--      (GM/SM/AM/DM), keyed by person_key (= LifeLenz's own employment id, a.k.a. geid).
+--   2. staff_assignments (schema.sql) -- the app's OWN org-assignment system of record, keyed by
+--      the SAME identity space (person = geid for GM/AM/DM/SM, a plain name string for AS/OM/DO).
+--      This is what catches patch/district-tier people (Area Supervisor/OM/DO) that LifeLenz has
+--      no reason to know about at all, since they aren't scheduled at a single store.
+-- This is deliberately an APP-LAYER union, not a SQL view: staff_assignments' "current holder"
+-- resolution (latest start_date wins, end_date never consulted, reports-to graph for AS/OM/DO
+-- scope) already exists and is non-trivial -- src/engine/assignment-graph.js's
+-- currentHolderOfTarget()/resolveScope(). Re-deriving that same logic in SQL would be exactly the
+-- "two files that can disagree" trap this repo's own Dev Rules warn about (see CLAUDE.md's
+-- 2026-08-17 feedback). The real loader reuses those functions directly; nothing here reimplements
+-- them. Per-person provenance ('lifelenz' | 'staff_assignment' | 'both') is computed by that same
+-- union step and is what drives the ⓘ hover shown next to each name in the mockup.
+
 -- Idempotent -- safe to re-run.
 
 -- ============================================================================
@@ -235,6 +253,44 @@ drop trigger if exists time_off_requests_balance_floor on public.time_off_reques
 create trigger time_off_requests_balance_floor
   before insert or update on public.time_off_requests
   for each row execute function public.enforce_time_off_balance();
+
+-- ============================================================================
+-- time_off_overlap_count -- owner decision, 2026-12-05: "let's not have the submitting person
+-- able to see who else has time off requested, but do leave the part visible that 2 teammates
+-- already have these dates. On approver level for that individual, continue to show the names
+-- though." A UI label alone does NOT enforce this -- the requester's own `accessible_locs`
+-- almost certainly already covers their own store (that's what lets Main.dc.html/Calendar.dc.html
+-- show "Off this week"/the team calendar at all), so a raw select against time_off_requests
+-- already returns other people's names to them under the existing RLS above. Hiding the name in
+-- the Request form's own markup would be cosmetic only -- open dev tools and the name is still
+-- sitting in the network response. This function is the actual boundary: it returns a COUNT,
+-- never a row, so there is no name to find regardless of what the client renders. The overseer
+-- (approver) path does NOT call this -- it reads time_off_requests directly, which already
+-- returns full rows (names included) to anyone RLS already treats as an overseer for that loc;
+-- that path is correct as-is and deliberately unchanged.
+create or replace function public.time_off_overlap_count(
+  p_loc        text,
+  p_start_date date,
+  p_end_date   date,
+  p_exclude_person_id uuid default auth.uid()
+)
+returns int
+language sql stable security definer
+set search_path = public
+as $$
+  select count(*)::int
+  from public.time_off_requests r
+  where ltrim(r.loc, '0') = ltrim(p_loc, '0')
+    and r.person_id <> coalesce(p_exclude_person_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    and r.status in ('pending', 'approved')
+    and r.start_date <= p_end_date
+    and r.end_date >= p_start_date;
+$$;
+-- SECURITY DEFINER so it can count across people regardless of the caller's own accessible_locs
+-- or RLS visibility -- intentional, since the whole point is counting without exposing rows the
+-- caller may not otherwise be able to read. revoke/grant make that explicit rather than implicit.
+revoke all on function public.time_off_overlap_count(text, date, date, uuid) from public;
+grant execute on function public.time_off_overlap_count(text, date, date, uuid) to authenticated;
 
 -- ============================================================================
 -- time_off_approval_routing -- WHO is responsible for approving, and their backups (owner
