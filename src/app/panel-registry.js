@@ -214,6 +214,17 @@ export const PANELS = [
   // derived Test Kitchen loop doesn't need to special-case this id -- shell.js maps the key to
   // the actual `!selStore` predicate (the registry has no access to component-local state).
   { id:'forecast-audit', label:'Forecast Audit', icon:'🔬', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', tkOrder:10, disabledWhen:'noStore' },
+  // forecast-exceptions — Forecasting Command Center Phase 2 (memory/plan-forecasting-command-
+  // center-2026-11-04.md §6, "the exception rail", built 2026-12-05). Phase 1 (both owner-model
+  // ports, src/engine/owner-sales-forecast.js + owner-labor-tpph-forecast.js) already shipped;
+  // this is the small panel reading their existing REVIEW/trend flags via the new pure union
+  // layer src/engine/forecast-exceptions.js — no new forecasting math. kind:'test-kitchen' per
+  // the standing rule every new panel starts there; section:'forecasting' given from day one
+  // since that's its real eventual home (the plan doc's own "exception rail" sits at the top of
+  // the eventual unified Forecasting landing page, alongside every other panel in this section).
+  // route:true from day one — a standalone, linkable list, same shape as composite-indices/
+  // visit-readiness, not an overlay.
+  { id:'forecast-exceptions', label:'Forecast Exceptions', icon:'🚨', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', route:true, tkOrder:24 },
   // NEW 2026-08-24 (dispatch #106 Phase B) — one parent entry, route:true, replacing the two
   // former standalone route entries above/below (fcst-accuracy, lifelenz-bridge — both now
   // kind:'hub-tab', see their own comments), each now an internal tab of ForecastReportsPanel

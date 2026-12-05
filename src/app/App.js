@@ -228,6 +228,10 @@ const SecurityPanel = lazyPanel(() => import('../views/security-panel.js').then(
 const AccessLogPanel = lazyPanel(() => import('../views/access-log.js').then(m => ({ default: m.AccessLogPanel })), 'access-log');
 const StreamHealthPanel = lazyPanel(() => import('../views/stream-health.js').then(m => ({ default: m.StreamHealthPanel })), 'stream-health');
 const CompositeIndicesPanel = lazyPanel(() => import('../views/composite-indices.js').then(m => ({ default: m.CompositeIndicesPanel })), 'composite-indices');
+// ForecastExceptionsPanel — Forecasting Command Center Phase 2 (memory/plan-forecasting-command-
+// center-2026-11-04.md §6). Reads Phase 1's already-shipped owner-sales-forecast.js/owner-labor-
+// tpph-forecast.js REVIEW/trend flags via the new src/engine/forecast-exceptions.js union layer.
+const ForecastExceptionsPanel = lazyPanel(() => import('../views/forecast-exceptions.js').then(m => ({ default: m.ForecastExceptionsPanel })), 'forecast-exceptions');
 // TroubleshootingPanel — dispatch #196: the app's real "Help" (two modes, End User/Developer).
 const TroubleshootingPanel = lazyPanel(() => import('../views/troubleshooting.js').then(m => ({ default: m.TroubleshootingPanel })), 'troubleshooting-panel');
 // CountCyclePanel — dispatch #189: no longer its own lazyPanel entry here. It's still used,
@@ -5033,6 +5037,7 @@ function App() {
         if(modal==='access-log')     perm('security.auditLog')&&goRoute('access-log');
         if(modal==='stream-health')  perm('data.upload')&&goRoute('stream-health');
         if(modal==='composite-indices') perm('analytics.store')&&goRoute('composite-indices');
+        if(modal==='forecast-exceptions') perm('analytics.forecasting')&&goRoute('forecast-exceptions');
         // No perm gate -- every role, including the top tier, can see what its own account is
         // set up for (fresh-eyes role audit, 2026-11-11, §4 Q11a).
         if(modal==='role-explainer') goRoute('role-explainer');
@@ -5491,6 +5496,12 @@ function App() {
       routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds,initialScope:visitReadyInit,onClose:()=>{goRoute(null);setVisitReadyInit(null);}}),
       // CompositeIndicesPanel carries RoutePanelShell internally, same pattern as VisitReadinessPanel above.
       routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,onClose:()=>goRoute(null)}),
+      // ForecastExceptionsPanel carries RoutePanelShell internally, same pattern as above.
+      // onOpenMonthly: same deep-link shape as ProjectionWorkflow's onOpenYearly above —
+      // jumps into the Planning hub's Monthly tab, where the real override UI (task #80's
+      // suggestion badge + click-to-edit cell) already lives. This panel never writes a target.
+      routePanel==='forecast-exceptions'&&h(ForecastExceptionsPanel,{ds,onClose:()=>goRoute(null),
+        onOpenMonthly:perm('analytics.store')?(()=>{setPlanningTab('monthly');goRoute('planning');}):undefined}),
       routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{goRoute(null);setWeeklyCountStatusInit(null);}}),
       routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goRoute(null)}),
