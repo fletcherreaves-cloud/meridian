@@ -452,11 +452,13 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
 // `dataReady` (2026-12-05 fix, defaulted true so any existing render path/test that doesn't
 // pass it -- including the visual-regression test's clipped screenshot -- keeps working
 // unchanged, same convention performance-reviews.js's own `dataReady` prop already uses).
-// App.js threads its `cloudStreamsReady` state here (same signal Performance Reviews' KPITab
-// already gates its own auto-fill button on) -- true once T2 (the full auto/cloud stream load:
-// qsrActSummaryRows/glimpseRows/opsServiceRows plus smgFullscale/rosterStats/digitalApp/ebos/
-// qsrFob/etc) has actually landed in `ds`, not just `ds.loaded` (which flips true off the local
-// IDB restore alone, well before any network round trip resolves).
+// App.js threads its `curatedHomeReady` state here -- originally `cloudStreamsReady` alone (the
+// same signal Performance Reviews' KPITab gates its own auto-fill button on, true once T2, the
+// full auto/cloud stream load, has landed in `ds`), widened the same day
+// (memory/finding-curated-home-residual-race-fix-2026-12-05.md) to also AND in the standalone
+// loadLaborRows() Supabase merge, T3 (fobRows/opsRows/ctrlRows), and the peaksSvcRows lazy-fill
+// -- three more streams `assembleBriefStoreData` (features/morning-brief.js) reads that T2 alone
+// doesn't cover. This component only ever sees one boolean either way; nothing below changed.
 //
 // Root cause this closes (memory/finding-visual-regression-2026-12-05.md's "determinism
 // finding", memory/finding-curated-home-race-fix-2026-12-05.md): this panel's district-wide

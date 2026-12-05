@@ -84,6 +84,18 @@ const _panelFallback = () => React.createElement('div', {
 // own name) -- optional only so a test or a future call site that genuinely has no name doesn't
 // break. NOT yet wired to any capture/reporting backend -- that's task #103, deliberately out of
 // scope here; today this only makes the name available to componentDidCatch's existing console.error.
+// Curated Home residual-race fix (2026-12-05) -- the real AND-composition App.js's render uses
+// to produce CuratedHomePanel's `dataReady` prop (see `curatedHomeReady` at its declaration,
+// ~L1845, and the render site further down). Pulled out as a small, pure, exported function
+// (same convention as the other exported helpers in this file) purely so it's unit-testable
+// without mounting the whole App component -- `src/__tests__/
+// dispatch-curated-home-residual-race-2026-12-05.test.js` calls this directly, the actual
+// function App.js's own render calls, not a reimplementation of its logic. See
+// memory/finding-curated-home-residual-race-fix-2026-12-05.md.
+export function computeCuratedHomeReady({ cloudStreamsReady, laborMergeSettled, t3Settled, peaksSvcSettled }) {
+  return !!(cloudStreamsReady && laborMergeSettled && t3Settled && peaksSvcSettled);
+}
+
 export const lazyPanel = (importFn, panelName) => {
   const Inner = React.lazy(() => importFn().catch((err) => {
     try {
@@ -360,7 +372,7 @@ const SquadleChecklistPanel = lazyPanel(() => import('../views/squadle-checklist
 const QuickCapturePanel = lazyPanel(() => import('../views/quick-capture.js').then(m => ({ default: m.QuickCapturePanel })), 'quick-capture');
 const RoleExplainerPanel = lazyPanel(() => import('../views/role-explainer.js').then(m => ({ default: m.RoleExplainerPanel })), 'role-explainer');
 import { computeInsights } from '../engine/insights.js';
-import { configureLazyFill } from '../engine/metric-source.js';
+import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/metric-source.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
@@ -1338,6 +1350,15 @@ function App() {
         qsrSalesQtrHourRows: () => loadQsrSalesQuarterHour(daysBackTo('2022-01-01')),
       },
     });
+    // Curated Home residual-race fix (2026-12-05): peaksSvcRows is normally a "load on open"
+    // source (nothing fetches it until some consumer calls ensureLazyFill — e.g. Curated Home's
+    // own computeStoreNorms, or graded-visits.js/store-dash.js on open). Triggering it eagerly
+    // here, at the same moment T1/T2/T3 kick off, starts that fetch as early as everything else
+    // instead of leaving it to whichever consumer happens to mount first — narrowing the window
+    // this fix closes rather than just detecting it. onLazyFillSettled must be registered AFTER
+    // ensureLazyFill (it reports "nothing to wait for" if the source was never triggered).
+    ensureLazyFill('peaksSvcRows');
+    onLazyFillSettled('peaksSvcRows', () => setPeaksSvcSettled(true));
   }, []);
   // Owner request 2026-11-02: user-configurable default landing panel (Settings -> Appearance).
   // readDefaultLandingPanel() fails safe to null (home) for an unset/invalid value -- a plain
@@ -1843,6 +1864,23 @@ function App() {
   // source the button's own auto-fill actually depends on. See performance-reviews.js's KPITab
   // `dataReady` prop, threaded from here.
   const [cloudStreamsReady, setCloudStreamsReady] = useState(false);
+  // Curated Home residual-race fix (2026-12-05), additive to `cloudStreamsReady` above —
+  // does NOT change what that flag means or when it flips (PerformanceReviewsPanel keeps its
+  // existing T2-only timing). `memory/finding-curated-home-race-fix-2026-12-05.md`'s "What's
+  // still open" named two more streams `assembleBriefStoreData` (morning-brief.js, the function
+  // Curated Home's flag scan reads data through) depends on that T2 doesn't cover: the
+  // standalone `loadLaborRows()` merge effect below, and T3 (fobRows/opsRows/ctrlRows, chained
+  // to start only AFTER T2 resolves, i.e. after `cloudStreamsReady` is already true). A third
+  // was found investigating this follow-up: `ds.peaksSvcRows` is a metric-source.js
+  // LAZY_FILL_SOURCES entry (egress audit, 2026-11-20) — it loads only once SOME consumer calls
+  // `ensureLazyFill('peaksSvcRows')`, on a completely separate timer from T1/T2/T3, and
+  // `computeStoreNorms`/`getLatestBriefDate` (morning-brief.js) both read it. Three booleans
+  // below track each; `curatedHomeReady` (further down) is true only once cloudStreamsReady AND
+  // all three have settled. See memory/finding-curated-home-residual-race-fix-2026-12-05.md.
+  const [laborMergeSettled, setLaborMergeSettled] = useState(false);
+  const [t3Settled, setT3Settled] = useState(false);
+  const [peaksSvcSettled, setPeaksSvcSettled] = useState(false);
+  const curatedHomeReady = computeCuratedHomeReady({ cloudStreamsReady, laborMergeSettled, t3Settled, peaksSvcSettled });
 
   // Auto-migrate flat targets → v2 on startup
 
@@ -2100,7 +2138,10 @@ function App() {
   React.useEffect(()=>{
     // No Supabase client configured (dev/offline) — nothing for T1 to load, so don't leave
     // cloudStreamsReady permanently false (that would wedge the Auto-fill gate forever).
-    if (!supabase) { setCloudStreamsReady(true); return; }
+    // Curated Home residual-race fix (2026-12-05): the loadLaborRows() merge below never runs
+    // in this branch, so laborMergeSettled must flip here too or curatedHomeReady wedges false
+    // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
+    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); return; }
     setSupabaseClient(supabase);
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
     loadLaborRows().then(sbRows=>{
@@ -2126,7 +2167,7 @@ function App() {
         if(supplemented===merged&&!fresh.length) return prev;
         return {...prev, laborRows:supplemented, laborIdx:_mkIdx(supplemented), laborByLoc:bLocIdx(supplemented), storeIds:[...new Set(supplemented.map(r=>r.loc))].sort()};
       });
-    }).catch(()=>{});
+    }).catch(()=>{}).finally(()=>setLaborMergeSettled(true)); // Curated Home residual-race fix (2026-12-05)
     // Labor Analysis / Labor Exceptions (emailed QSRSoft reports, scripts/qsrsoft-email-parse.mjs)
     // — owner request 2026-11-16 ("go ahead and wire it in its own careful pass"). Deliberately a
     // SEPARATE effect from the loadLaborRows merge just above (not folded into its .then()), so
@@ -3721,6 +3762,12 @@ function App() {
       // _t2Done is guaranteed set here — T3 is chained off _t2 resolving, and the T2-completion
       // .then() above is registered before T3's, so it runs first once _t2 settles.
       console.log(`[Meridian] T3 manual-fallback backfill complete — ${_ms()}ms (total) (tier: ${_tierMs(_t2Done)}ms)`);
+      // Curated Home residual-race fix (2026-12-05): fobRows/opsRows/ctrlRows (T3) land AFTER
+      // cloudStreamsReady already flipped true (that happens in _t2's own .then(), above, before
+      // T3 has even started) -- this is the second of the two gaps
+      // memory/finding-curated-home-race-fix-2026-12-05.md's "What's still open" named.
+      // Promise.allSettled above never rejects, so this always fires once T3 is done either way.
+      setT3Settled(true);
 
     })();
   },[]);
@@ -5479,17 +5526,22 @@ function App() {
         title:'Curated Home',
         subtitle:h('span',null,'Same correlation engine as Daily Brief · role-cascaded voice · your chosen format',h(InfoIcon,{articleKey:'curated_home_guide'})),
         onBack:()=>goRoute(null),
-      // dataReady:cloudStreamsReady (2026-12-05 fix) -- same T2-complete signal Performance
-      // Reviews' KPITab already gates its own auto-fill button on (see that prop's own comment
-      // at its declaration above, ~L1827). Closes the real non-determinism a visual-regression
-      // probe found (memory/finding-visual-regression-2026-12-05.md's "determinism finding"):
-      // Curated Home's district-wide flag scan (computeMorningBrief -> buildCuratedHomeItems)
-      // reads the labor/controls/ops/SMG-FullScale cloud streams DIRECTLY through brief/
-      // scopedBrief, not through metric-source.js's auto-first helpers, so a render that fires
-      // before those streams land sees whatever partial subset has arrived so far -- different
-      // on every fresh load. See memory/finding-curated-home-race-fix-2026-12-05.md for the fix
-      // and measurement.
-      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,onNav:v=>goRoute(v),userName,dataReady:cloudStreamsReady})),
+      // dataReady:curatedHomeReady -- originally cloudStreamsReady alone (2026-12-05 v5.918
+      // fix, memory/finding-curated-home-race-fix-2026-12-05.md), the same T2-complete signal
+      // Performance Reviews' KPITab gates its own auto-fill button on (see that prop's own
+      // comment at its declaration above, ~L1827). Closes the real non-determinism a
+      // visual-regression probe found (memory/finding-visual-regression-2026-12-05.md's
+      // "determinism finding"): Curated Home's district-wide flag scan (computeMorningBrief ->
+      // buildCuratedHomeItems) reads the labor/controls/ops/SMG-FullScale/peaksSvc cloud streams
+      // DIRECTLY through brief/scopedBrief, not through metric-source.js's auto-first helpers,
+      // so a render that fires before those streams land sees whatever partial subset has
+      // arrived so far -- different on every fresh load. Widened to `curatedHomeReady`
+      // (2026-12-05 follow-up, memory/finding-curated-home-residual-race-fix-2026-12-05.md) --
+      // `cloudStreamsReady` alone (T1+T2) left a real residual window open (the standalone
+      // loadLaborRows() merge, T3, and the peaksSvcRows lazy-fill all race it independently);
+      // `curatedHomeReady` ANDs in all three without changing what `cloudStreamsReady` itself
+      // means for PerformanceReviewsPanel above, which keeps its original timing untouched.
+      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,onNav:v=>goRoute(v),userName,dataReady:curatedHomeReady})),
       // Dispatch #205 (URL migration batch 2) — one-pager/visit-readiness/graded-visits/
       // operator-summary/delivery-mix carry RoutePanelShell inside their own component (same
       // "shell inside the component" pattern as above-store/ranking/perf-reviews/fob-analysis
