@@ -5636,7 +5636,7 @@ function App() {
     // MetricCorrelationExplorer render line — RETIRED (dispatch #195, 2026-08-28): see
     // signalsTab above and the corr-explorer modal handler.
     showDistrictLens&&h(DistrictLensPanel,{stores,ds,settings,onClose:()=>setShowDistrictLens(false)}),
-    showModelAssign&&h(ModelAssignmentPanel,{stores,ds,settings,userEvents,onClose:()=>setShowModelAssign(false)}),
+    showModelAssign&&h(ModelAssignmentPanel,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowModelAssign(false)}),
     // showOnePager — Dispatch #205: moved to the routePanel gate in the main content area
     // (StoreOnePager carries RoutePanelShell internally; see routePanel==='one-pager').
     showGMBrief&&h(GMCoachingBrief,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowGMBrief(false)}),
