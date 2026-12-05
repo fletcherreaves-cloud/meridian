@@ -645,6 +645,17 @@ actual code — this note nearly caused a duplicate reimplementation.
     "6,000 build minutes/month" — again a **build-time** framing for a **deployment-count** problem.
     **When a deploy limit fires, read the error's resource name first** (`api-deployments-free-per-day`),
     not the build charts.
+  🟢 **SUPERSEDED 2026-12-05 — the project moved to Vercel Pro, and the cap this whole bullet is
+  about no longer applies.** Measured directly off Vercel's own current docs (not assumed): Pro's
+  real limit is **6,000 deployments/day, team-scoped** (vs Hobby's 100/day) — a 60x jump — plus a
+  450/hr and 120/5min cap, neither remotely close to anything this repo's actual push pattern has
+  ever produced (the 681-line measurement below, 27 merges in 24h against 102 live branches, is
+  nowhere near 6,000). The Pro upgrade itself was for a real reason (Hobby's own terms don't permit
+  the commercial use this app now is, onboarding 250+ real employees), not primarily to chase this
+  cap — but it does resolve it as a side effect. **Do not re-raise `api-deployments-free-per-day` as
+  a live constraint; re-measure if a cap error ever fires again, don't assume the old 100/day number
+  still applies.** The "push less often" discipline below is still good practice on its own merits
+  (batching, not pushing WIP) but is no longer urgent the way a scarce-100/day budget made it.
 - **Preview deployments are OFF by design — main is the deploy path (owner-stated 2026-08-21).**
   *"As long as we are pushing to main, no… not necessary."* Nobody opens the preview URL before
   merging, so every `claude/**` push was spending a scarce daily deployment on an artifact no one
