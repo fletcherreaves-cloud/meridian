@@ -384,3 +384,36 @@ just the two tracked files this dispatch touched) screenshotted the REAL, unrest
 on the real dev server before and after the change — pixel-identical, confirming the "every
 existing user's render is unchanged today" property live, not just in a unit test. Harness files
 deleted before push; `git status` confirmed clean.
+
+## 8. Third consumer: Time Off's "App access" toggle (2026-12-06, follow-on dispatch)
+
+`AddUserManuallyModal` (`src/views/time-off.js`, Time Off > Users & Balances > "+ Add User
+Manually") shipped earlier the same day with a real, interactive "Time Off only" toggle that was
+intentionally inert — its own inline note said so. This dispatch is what actually wires it to the
+mechanism above, and is the first real caller of `savePanelAccessOverride` outside `admin.js`'s own
+editor.
+
+**The exact mechanism:** selecting "Time Off only"
+1. Forces the form's Role field to `manager` (`DEFAULT_ROLES`' lowest non-system/non-owner level)
+   regardless of whatever was picked before the toggle flipped — narrows what the ROLE TEMPLATE
+   grants, same as it would for any `manager`-role account.
+2. Once the invite send resolves to a real `profiles.id` (the same best-effort lookup-by-email this
+   form already did), writes one `savePanelAccessOverride(supabase, {scope_type:'user', scope_id:
+   <id>, panel_id:'time-off', mode:'allow', note:'Added via Time Off > Users & Balances, Time Off
+   only'})` — a belt-and-suspenders guarantee they see Time Off even if `manager`'s template
+   somehow didn't already include it.
+
+**The honest limitation (this is the load-bearing part, not a footnote):** this is NOT a hard
+technical lockdown of every other panel. §1's own finding stands — the override table is per-PANEL
+allow/deny, not a "lock to exactly one panel" switch. Writing a DENY row for every one of the other
+~94 panels in `panel-registry.js`'s `PANELS` array would be impractical to maintain and wouldn't
+automatically cover a panel added later. So "Time Off only" here means "lowest-privilege role +
+guaranteed Time Off access," never "this person technically cannot reach anything else." The
+toggle's own inline note says this plainly, and `AddUserManuallyModal`'s header comment spells out
+the same limitation for the next engineer who touches it. A real per-panel lockdown for a specific
+person still goes through Admin > Users' own 🧩 Panel Access editor (§5 step 4), one DENY at a
+time, same as it always has.
+
+**Not done, and not this dispatch's scope:** the role-scoped editor inside `RolesTab` (§5 step 4's
+own "deliberately NOT done" item) is still open — nothing about this dispatch depends on it or
+changes its status.

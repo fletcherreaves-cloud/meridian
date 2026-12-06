@@ -41,10 +41,15 @@ test.describe('Time Off panel', () => {
     if (await skip.isVisible().catch(() => false)) await skip.click();
 
     await expect(page.getByText('My Time Off').first()).toBeVisible({ timeout: 15_000 });
-    // With no logged-in profile, balances/requests are empty, but the request form itself
-    // (date pickers, submit button) must still render -- this is the exact shape of bug the
-    // panel's own null-ds-crash pattern elsewhere in this app has hit before.
-    await expect(page.getByText(/request time off/i).first()).toBeVisible();
+    // With no logged-in profile, balances/requests are empty, but the Home layout itself (the
+    // "+ Request Time Off" button, which opens the request form -- date pickers, submit button --
+    // in a modal, per the 2026-12-06 mockup rebuild) must still render without crashing -- this is
+    // the exact shape of bug the panel's own null-ds-crash pattern elsewhere in this app has hit
+    // before.
+    const openBtn = page.getByRole('button', { name: /request time off/i }).first();
+    await expect(openBtn).toBeVisible();
+    await openBtn.click();
+    await expect(page.getByRole('button', { name: /submit request/i })).toBeVisible();
   });
 
   // Added alongside the Team Calendar tab (2026-12-06). With no logged-in profile the Approvals/
@@ -63,7 +68,10 @@ test.describe('Time Off panel', () => {
     if (await skip.isVisible().catch(() => false)) await skip.click();
 
     await page.getByRole('button', { name: 'Team Calendar' }).click();
-    await expect(page.getByText('Approved & pending requests, color-coded by type')).toBeVisible({ timeout: 15_000 });
+    // The 2026-12-06 mockup rebuild replaced the old eyebrow line with the legend row -- "Blackout"
+    // is always present (a real, never-empty legend entry), unlike the leave-type entries, which
+    // depend on real requests existing.
+    await expect(page.getByText('Blackout', { exact: true })).toBeVisible({ timeout: 15_000 });
     // Day "1" always exists in the current month's grid regardless of what day it is today.
     await page.getByRole('button', { name: '1', exact: true }).first().click();
     await expect(page.getByText('No requests cover this date')).toBeVisible();
@@ -86,7 +94,7 @@ test.describe('Time Off panel', () => {
     if (await skip.isVisible().catch(() => false)) await skip.click();
 
     await page.getByRole('button', { name: 'Team Calendar' }).click();
-    await expect(page.getByText('Approved & pending requests, color-coded by type')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Blackout', { exact: true })).toBeVisible({ timeout: 15_000 });
 
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
     const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
