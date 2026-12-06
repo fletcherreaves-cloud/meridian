@@ -125,7 +125,9 @@ describe('visibleTimeOffTabs (pure)', () => {
 
   it('an admin sees every flat peer tab, Approvals included, even with nothing pending (the documented judgment call)', () => {
     const tabs = visibleTimeOffTabs({ isAdmin: true, iOversee: false });
-    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'users', 'sync', 'routing', 'reports', 'policies']);
+    // Consolidated 2026-12-06 (same-night follow-up): 'sync' moved under 'reports' as a
+    // sub-section, 'routing' + 'policies' merged into 'settings' -- six flat peer tabs, not eight.
+    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'users', 'reports', 'settings']);
   });
 
   it('never produces a nested "admin" wrapper tab id', () => {
