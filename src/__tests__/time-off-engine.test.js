@@ -53,6 +53,13 @@ describe('buildEligibleRoster', () => {
     expect(buildEligibleRoster({ profiles })).toHaveLength(0);
   });
 
+  it('office_staff (added 2026-12-06) IS eligible -- an ordinary employee, not a bypass-everything role', () => {
+    const profiles = [{ id: 'u9', name: 'Pat Office', email: 'pat@x.com', role: 'office_staff', accessible_locs: null, person: null }];
+    const roster = buildEligibleRoster({ profiles });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ personId: 'u9', role: 'office_staff' });
+  });
+
   it('email/phone enrich from lifelenz_employee_contact by person_key, independent of the roster-RLS gate', () => {
     const profiles = [{ id: 'u4', name: 'Jennifer S.', email: null, role: 'sm_am_dm', accessible_locs: ['0005985'], person: 'geid-11' }];
     const lifelenzContact = [{ loc: '0005985', personKey: 'geid-11', email: 'jennifer@x.com', cellPhone: '555-0100' }];

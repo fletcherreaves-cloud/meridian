@@ -35,6 +35,11 @@ const dismissTimeOffException = vi.fn().mockResolvedValue({ error: null });
 // lockdown, not just one ALLOW row for time-off; see engine/permissions.js's
 // buildTimeOffOnlyOverrideRows and this file's own updated header comment above).
 const savePanelAccessOverridesBatch = vi.fn().mockResolvedValue({ error: null, rows: [] });
+// Auto grant-calculation + balance-change requests (2026-12-06 follow-on dispatch) -- spied the
+// same way as the mocks above, so individual tests can assert call args / override resolution.
+const applyAutoGrant = vi.fn().mockResolvedValue({ error: null, applied: true });
+const proposeBalanceChange = vi.fn().mockResolvedValue({ error: null, id: 'bcr1' });
+const decideBalanceChangeRequest = vi.fn().mockResolvedValue({ error: null });
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
@@ -74,10 +79,16 @@ vi.mock('../lib/supabase.js', () => ({
   deleteTimeOffApprovalRoutingRow: vi.fn().mockResolvedValue({ error: null }),
   saveTimeOffBlackoutDate: vi.fn().mockResolvedValue({ error: null }),
   deleteTimeOffBlackoutDate: vi.fn().mockResolvedValue({ error: null }),
+  // Auto grant-calculation + balance-change requests (2026-12-06 follow-on dispatch).
+  loadLifelenzHireDates: vi.fn().mockResolvedValue([]),
+  applyAutoGrant: (...a) => applyAutoGrant(...a),
+  loadBalanceChangeRequests: vi.fn().mockResolvedValue([]),
+  proposeBalanceChange: (...a) => proposeBalanceChange(...a),
+  decideBalanceChangeRequest: (...a) => decideBalanceChangeRequest(...a),
 }));
 
 import { timeOffUtilizationReport, timeOffReportCsvRows } from '../engine/time-off.js';
-import { buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
+import { buildTimeOffOnlyOverrideRows, DEFAULT_ROLES } from '../engine/permissions.js';
 import { PANELS } from '../app/panel-registry.js';
 import {
   visibleTimeOffTabs, AdminUsersTab, AdminReportsTab, RosterInviteModal, AddUserManuallyModal,
@@ -108,6 +119,10 @@ beforeEach(() => {
   dismissTimeOffException.mockClear();
   savePanelAccessOverridesBatch.mockClear();
   savePanelAccessOverridesBatch.mockResolvedValue({ error: null, rows: [] });
+  applyAutoGrant.mockClear();
+  applyAutoGrant.mockResolvedValue({ error: null, applied: true });
+  proposeBalanceChange.mockClear();
+  decideBalanceChangeRequest.mockClear();
   fromMock.mockReset();
 });
 
@@ -322,6 +337,72 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Invite from LifeLenz Roster');
   });
+
+  // ── Auto grant-calculation (2026-12-06 follow-on dispatch) ──────────────────────────────────
+  const year = new Date().getFullYear();
+  const autoRoster = [
+    { key: 'p1', personId: 'p1', personKey: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708', provenance: 'both', jobTitleCode: '00647' },
+  ];
+
+  it('shows a data-grant-source-badge for both auto and manual balances, with the right label', async () => {
+    const balances = [
+      { personId: 'p1', loc: '3708', bucket: 'vacation', year, grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0, grantSource: 'auto' },
+      { personId: 'p1', loc: '3708', bucket: 'pto', year, grantedDays: 2, carriedInDays: 0, adjustedDays: 0, usedDays: 0, grantSource: 'manual' },
+    ];
+    const { container } = await mount(h(AdminUsersTab, {
+      roster: autoRoster, balances, admins: [], onChanged: () => {}, onGoToSync: () => {},
+      statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+    }));
+    expect(container.querySelector('[data-grant-source-badge="auto"]')?.textContent).toBe('Auto');
+    expect(container.querySelector('[data-grant-source-badge="manual"]')?.textContent).toBe('Manual');
+  });
+
+  it('a balance with no grant_source at all (pre-migration row) renders no badge -- never a guessed label', async () => {
+    const balances = [
+      { personId: 'p1', loc: '3708', bucket: 'vacation', year, grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    ];
+    const { container } = await mount(h(AdminUsersTab, {
+      roster: autoRoster, balances, admins: [], onChanged: () => {}, onGoToSync: () => {},
+      statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+    }));
+    expect(container.querySelector('[data-grant-source-badge]')).toBe(null);
+  });
+
+  it('"Apply Auto Grants" computes from job code + hire date and calls applyAutoGrant per bucket, never for someone with no personId', async () => {
+    const roster2 = [
+      ...autoRoster,
+      { key: 'p2', personId: null, name: 'No Login Yet', role: null, loc: '3708', provenance: 'lifelenz', jobTitleCode: '00647' },
+    ];
+    const hireDates = [{ personKey: 'p1', hireDate: `${year - 2}-01-01` }]; // eligible, 2 years of service
+    const onChanged = vi.fn();
+    const { container } = await mount(h(AdminUsersTab, {
+      roster: roster2, balances: [], admins: [], onChanged, onGoToSync: () => {},
+      statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {}, hireDates,
+    }));
+    const applyBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants'));
+    expect(applyBtn).toBeTruthy();
+    await act(async () => { applyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    // Only p1 (has a personId, matched job code, has a hire date) gets written -- vacation + PTO,
+    // never p2 (no personId at all).
+    expect(applyAutoGrant).toHaveBeenCalledTimes(2);
+    expect(applyAutoGrant.mock.calls.every(c => c[0].personId === 'p1')).toBe(true);
+    expect(applyAutoGrant.mock.calls.some(c => c[0].bucket === 'vacation')).toBe(true);
+    expect(applyAutoGrant.mock.calls.some(c => c[0].bucket === 'pto')).toBe(true);
+    expect(onChanged).toHaveBeenCalled();
+    expect(container.textContent).toContain('Applied');
+  });
+
+  it('a row with an unmapped job code or no hire date is silently skipped by the bulk apply -- no error, no write', async () => {
+    const roster2 = [{ key: 'p3', personId: 'p3', name: 'Unmapped Person', role: 'manager', loc: '3708', provenance: 'both', jobTitleCode: '00650' }];
+    const { container } = await mount(h(AdminUsersTab, {
+      roster: roster2, balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {},
+      statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {}, hireDates: [],
+    }));
+    const applyBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants'));
+    await act(async () => { applyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(applyAutoGrant).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Applied 0 auto grants');
+  });
 });
 
 // ============================================================================
@@ -333,16 +414,28 @@ describe('RosterInviteModal -- real invite mechanism', () => {
   const roster = [
     { key: 'geid-1', personId: null, name: 'Casey T.', role: null, loc: '3708', email: 'casey@example.com', personKey: 'geid-1', provenance: 'lifelenz', jobTitleCode: '00641' },
     { key: 'geid-2', personId: null, name: 'No Email Person', role: null, loc: '3708', email: null, personKey: 'geid-2', provenance: 'lifelenz', jobTitleCode: '00647' },
-    { key: 'p1', personId: 'p1', name: 'Already Has Account', role: 'gm', loc: '3708' }, // filtered out (has a login already)
+    { key: 'p1', personId: 'p1', name: 'Already Has Account', role: 'gm', loc: '3708', provenance: 'lifelenz', jobTitleCode: '00641' },
     { key: 'geid-3', personId: null, name: 'Crew Person', role: null, loc: '3708', email: 'crew@example.com', personKey: 'geid-3', provenance: 'lifelenz', jobTitleCode: '00650' }, // filtered out (hourly crew)
   ];
 
-  it('lists only roster rows with no personId yet, manager-level and above only', async () => {
+  // Owner-reported 2026-12-06 ("not seeing GMs listed... should show them regardless, with the
+  // Invite button greyed out or changed") -- a `!r.personId` filter used to drop anyone who
+  // already had an account, which silently hid most real GMs (they're typically early sign-ups).
+  // Manager-level+ now ALWAYS shows, with account status driving the control, not list membership.
+  it('lists every manager-level+ roster row regardless of account status; hourly crew still excluded by job code', async () => {
     const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
     expect(container.textContent).toContain('Casey T.');
     expect(container.textContent).toContain('No Email Person');
-    expect(container.textContent).not.toContain('Already Has Account'); // has a login already
+    expect(container.textContent).toContain('Already Has Account'); // shown now, not hidden
     expect(container.textContent).not.toContain('Crew Person'); // hourly crew -- excluded by job code
+  });
+
+  it('a candidate who already has an account gets a disabled status pill instead of an active Invite button', async () => {
+    const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
+    const rows = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Already Has Account') && d.querySelector('button, [class]'));
+    expect(container.textContent).toContain('Already has an account');
+    // No active "Invite" control for this specific person -- only 2 Invite buttons total (Casey T., No Email Person).
+    expect([...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite' || b.textContent === 'Sending…').length).toBe(2);
   });
 
   it('an org-assigned candidate with no confirmed LifeLenz job code still qualifies (staff_assignments targets are never hourly crew)', async () => {
@@ -424,6 +517,17 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(signInWithOtp).not.toHaveBeenCalled();
     expect(container.textContent).toContain('required');
+  });
+
+  it('the Role picker now offers admin, owner and office_staff (owner ask, 2026-12-06 -- previously admin/owner were excluded and office_staff did not exist)', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    const roleSelect = container.querySelector('select');
+    const values = [...roleSelect.querySelectorAll('option')].map(o => o.value);
+    expect(values).toContain('admin');
+    expect(values).toContain('owner');
+    expect(values).toContain('office_staff');
+    // Every real DEFAULT_ROLES id is offered now -- no filter at all.
+    expect(values).toHaveLength(DEFAULT_ROLES.length);
   });
 
   it('picking "Time Off only" shows the real-lockdown note (explicit Deny for every other panel, independent of role) and locks the Role picker to Manager', async () => {

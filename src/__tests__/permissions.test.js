@@ -17,12 +17,15 @@ import {
 const LADDER_IDS_BOTTOM_TO_TOP = ['sm_am_dm', 'gm', 'area_supervisor', 'om', 'do', 'vp', 'owner'];
 
 describe('permissions.js — DEFAULT_ROLES shape', () => {
-  it('contains all 7 review-hierarchy ladder rungs plus the pre-existing admin/manager utility roles', () => {
+  it('contains all 7 review-hierarchy ladder rungs plus the pre-existing admin/manager/office_staff utility roles', () => {
     const ids = DEFAULT_ROLES.map(r => r.id);
     for (const id of LADDER_IDS_BOTTOM_TO_TOP) expect(ids).toContain(id);
     expect(ids).toContain('admin');
     expect(ids).toContain('manager');
-    expect(ids.length).toBe(9); // 7 ladder rungs + admin + manager, no duplicates
+    // office_staff added 2026-12-06 (owner ask) -- a utility role outside the review-hierarchy
+    // ladder, same shape as admin/manager, not one of the 7 ladder rungs.
+    expect(ids).toContain('office_staff');
+    expect(ids.length).toBe(10); // 7 ladder rungs + admin + manager + office_staff, no duplicates
     expect(new Set(ids).size).toBe(ids.length); // every id is unique
   });
 

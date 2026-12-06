@@ -1,0 +1,126 @@
+// @ts-nocheck
+// Time Off auto grant-calculation engine (owner ask 2026-12-06) -- src/engine/time-off-grants.js.
+// Pure-logic tests only; no Supabase I/O here, same split as time-off-engine.test.js.
+import { describe, it, expect } from 'vitest';
+import { computeAutoGrantEntitlement, autoGrantForRosterRow, GRANT_TABLE_BY_JOB_CODE, VACATION_DAYS_PER_WEEK } from '../engine/time-off-grants.js';
+
+describe('computeAutoGrantEntitlement', () => {
+  it('an unmapped job code returns matched:false and zero entitlement, never a guess', () => {
+    const out = computeAutoGrantEntitlement({ jobTitleCode: '00650', hireDate: '2020-01-01', asOfYear: 2026 });
+    expect(out.matched).toBe(false);
+    expect(out.reason).toBe('unmapped_job_code');
+    expect(out.eligible).toBe(false);
+    expect(out.vacationDays).toBe(0);
+    expect(out.ptoDaysPerYear).toBe(0);
+  });
+
+  it('a matched code with no hire date is matched but not eligible (missing data, not a real 0)', () => {
+    const out = computeAutoGrantEntitlement({ jobTitleCode: '00647', hireDate: null, asOfYear: 2026 });
+    expect(out.matched).toBe(true);
+    expect(out.eligible).toBe(false);
+    expect(out.reason).toBe('no_hire_date');
+  });
+
+  it('hired/promoted 2024-03-01, as-of 2024 -- not yet eligible (same year as hire), zero entitlement, not a fraction', () => {
+    const out = computeAutoGrantEntitlement({ jobTitleCode: '00647', hireDate: '2024-03-01', asOfYear: 2024 });
+    expect(out.matched).toBe(true);
+    expect(out.eligible).toBe(false);
+    expect(out.vacationDays).toBe(0);
+    expect(out.ptoDaysPerYear).toBe(0);
+  });
+
+  it('hired/promoted 2024-03-01 -- full bank on 1/1/2025 per the manual\'s own example (no proration for the hire month)', () => {
+    const out = computeAutoGrantEntitlement({ jobTitleCode: '00647', hireDate: '2024-03-01', asOfYear: 2025 });
+    expect(out.eligible).toBe(true);
+    expect(out.yearsOfService).toBe(1);
+    expect(out.vacationWeeks).toBe(1);
+    expect(out.vacationDays).toBe(1 * VACATION_DAYS_PER_WEEK);
+    expect(out.ptoDaysPerYear).toBe(2);
+  });
+
+  it('hired January vs December of the same year both get the identical full allotment the following Jan 1 -- no month-of-hire proration', () => {
+    const jan = computeAutoGrantEntitlement({ jobTitleCode: '10001', hireDate: '2024-01-05', asOfYear: 2025 });
+    const dec = computeAutoGrantEntitlement({ jobTitleCode: '10001', hireDate: '2024-12-28', asOfYear: 2025 });
+    expect(jan.vacationDays).toBe(dec.vacationDays);
+    expect(jan.ptoDaysPerYear).toBe(dec.ptoDaysPerYear);
+    expect(jan.vacationDays).toBe(1 * VACATION_DAYS_PER_WEEK);
+  });
+
+  it('Hourly Assistant/Dept Manager (10001/10002) -- 1 week vacation after 1yr, 3 PTO, no 5yr tier (flat)', () => {
+    const y1 = computeAutoGrantEntitlement({ jobTitleCode: '10001', hireDate: '2020-06-01', asOfYear: 2021 });
+    const y10 = computeAutoGrantEntitlement({ jobTitleCode: '10002', hireDate: '2010-06-01', asOfYear: 2026 });
+    expect(y1.vacationWeeks).toBe(1);
+    expect(y1.ptoDaysPerYear).toBe(3);
+    expect(y10.vacationWeeks).toBe(1); // still 1 week -- this code has no 5-year tier
+    expect(y10.ptoDaysPerYear).toBe(3);
+  });
+
+  it('Salaried Assistant Manager (845/846/847) -- 1 week after 1yr, 2 weeks after 5yrs, 3 PTO', () => {
+    const y1 = computeAutoGrantEntitlement({ jobTitleCode: '00846', hireDate: '2024-01-01', asOfYear: 2025 });
+    const y4 = computeAutoGrantEntitlement({ jobTitleCode: '00846', hireDate: '2020-01-01', asOfYear: 2024 });
+    const y5 = computeAutoGrantEntitlement({ jobTitleCode: '00846', hireDate: '2019-01-01', asOfYear: 2024 });
+    const y10 = computeAutoGrantEntitlement({ jobTitleCode: '00845', hireDate: '2014-01-01', asOfYear: 2026 });
+    expect(y1.vacationWeeks).toBe(1);
+    expect(y4.vacationWeeks).toBe(1);
+    expect(y5.vacationWeeks).toBe(2); // yearsOfService===5 crosses the 5yr tier
+    expect(y10.vacationWeeks).toBe(2);
+    expect(y1.ptoDaysPerYear).toBe(3);
+  });
+
+  it('GM / Area Supervisor Dept 30 (045/541/641) -- 2 weeks annually (flat), 5 PTO', () => {
+    const out = computeAutoGrantEntitlement({ jobTitleCode: '00641', hireDate: '2023-07-15', asOfYear: 2025 });
+    expect(out.vacationWeeks).toBe(2);
+    expect(out.vacationDays).toBe(2 * VACATION_DAYS_PER_WEEK);
+    expect(out.ptoDaysPerYear).toBe(5);
+    // Flat -- no higher tier even decades out.
+    const later = computeAutoGrantEntitlement({ jobTitleCode: '00045', hireDate: '1999-01-01', asOfYear: 2026 });
+    expect(later.vacationWeeks).toBe(2);
+  });
+
+  it('three JTCs (845, 847, 541) are flagged unconfirmedLive -- not independently measured against production', () => {
+    expect(GRANT_TABLE_BY_JOB_CODE['00845'].unconfirmedLive).toBe(true);
+    expect(GRANT_TABLE_BY_JOB_CODE['00847'].unconfirmedLive).toBe(true);
+    expect(GRANT_TABLE_BY_JOB_CODE['00541'].unconfirmedLive).toBe(true);
+    // The other six are real, live-confirmed codes -- no flag.
+    for (const code of ['00647', '10001', '10002', '00846', '00045', '00641']) {
+      expect(GRANT_TABLE_BY_JOB_CODE[code].unconfirmedLive).toBeUndefined();
+    }
+  });
+
+  it('a Date object or a full ISO timestamp for hireDate resolves to the same year as a plain YYYY-MM-DD string', () => {
+    const a = computeAutoGrantEntitlement({ jobTitleCode: '00647', hireDate: '2024-03-01', asOfYear: 2025 });
+    const b = computeAutoGrantEntitlement({ jobTitleCode: '00647', hireDate: new Date('2024-03-01T00:00:00Z'), asOfYear: 2025 });
+    expect(a.vacationDays).toBe(b.vacationDays);
+  });
+});
+
+describe('autoGrantForRosterRow', () => {
+  it('resolves hireDate by lifelenzPersonKey first, falling back to personKey', () => {
+    const row = { jobTitleCode: '00647', lifelenzPersonKey: 'geid-1', personKey: 'geid-1' };
+    const map = new Map([['geid-1', '2023-01-01']]);
+    const out = autoGrantForRosterRow(row, { hireDateByKey: map, asOfYear: 2025 });
+    expect(out.matched).toBe(true);
+    expect(out.hireDate).toBe('2023-01-01');
+    expect(out.vacationWeeks).toBe(1);
+  });
+
+  it('a row whose key is not in the hire-date map (e.g. RLS blocked the read) degrades to eligible:false, never a crash', () => {
+    const row = { jobTitleCode: '00647', lifelenzPersonKey: 'geid-404', personKey: 'geid-404' };
+    const out = autoGrantForRosterRow(row, { hireDateByKey: new Map(), asOfYear: 2025 });
+    expect(out.matched).toBe(true); // the job code IS recognized
+    expect(out.eligible).toBe(false);
+    expect(out.reason).toBe('no_hire_date');
+    expect(out.hireDate).toBe(null);
+  });
+
+  it('a plain object map also works (not Map-only)', () => {
+    const row = { jobTitleCode: '10001', personKey: 'p1' };
+    const out = autoGrantForRosterRow(row, { hireDateByKey: { p1: '2020-01-01' }, asOfYear: 2026 });
+    expect(out.matched).toBe(true);
+    expect(out.vacationWeeks).toBe(1);
+  });
+
+  it('a null row never throws', () => {
+    expect(autoGrantForRosterRow(null)).toMatchObject({ matched: false, hireDate: null });
+  });
+});

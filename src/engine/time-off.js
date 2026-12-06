@@ -76,8 +76,10 @@ export function buildEligibleRoster({
   // 1) Profiles -- anyone who can already log in. Eligible roles only (store/district/patch
   // manager tiers); 'admin'/'owner' excluded on purpose -- they bypass Time Off Admin entirely
   // per the owner's own "my primary role should simply remain able to access everything" and
-  // don't need a balance row of their own to use the app.
-  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager']);
+  // don't need a balance row of their own to use the app. 'office_staff' added 2026-12-06 (owner
+  // ask) -- outside the operational ladder entirely, but still an ordinary employee who should be
+  // able to request/track their own Time Off like any manager-tier person.
+  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff']);
   for (const p of profiles) {
     if (!ELIGIBLE_ROLES.has(p.role)) continue;
     const key = p.person ? `person:${_key(p.person)}` : `profile:${p.id}`;

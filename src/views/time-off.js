@@ -31,6 +31,7 @@ import {
   loadLifelenzRosterStatusChanges,
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
+  loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -39,6 +40,7 @@ import {
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
 } from '../engine/time-off.js';
+import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
@@ -139,6 +141,25 @@ function InfoDot({ title }) {
       marginLeft: 6, cursor: 'help', verticalAlign: 'middle',
     },
   }, 'i');
+}
+
+// Auto vs. manual provenance badge (owner ask, 2026-12-06: "show, in the Users & Balances UI,
+// which balances are auto-computed vs. manually set -- a small badge/label is enough"). Reads
+// grant_source straight off the balance row (loadTimeOffBalances/time-off.js's `grantSource`,
+// default 'manual' for any row that predates this column -- see
+// schema-time-off-auto-grants-2026-12-06.sql's header for why that's the safe default). Renders
+// nothing for a balance that doesn't exist yet (no grantSource to show).
+function GrantSourceBadge({ grantSource }) {
+  if (!grantSource) return null;
+  const isAuto = grantSource === 'auto';
+  return span({
+    'data-grant-source-badge': grantSource,
+    title: isAuto ? 'Computed by the auto grant-calculation engine -- safe to recompute, not yet touched by a human' : 'Set by an admin (or an approved balance-change request) -- never auto-recalculated',
+    style: {
+      fontSize: 9.5, fontWeight: 800, letterSpacing: '.03em', textTransform: 'uppercase',
+      color: isAuto ? 'var(--text2)' : 'var(--good)', marginTop: 2, display: 'block',
+    },
+  }, isAuto ? 'Auto' : 'Manual');
 }
 
 function card(children, style) {
@@ -559,10 +580,30 @@ export function adminLandingSignals({
 export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
   isAdmin = false, roster = [], balances = [], policies, accountStatus = [], dismissals = [], statusChanges, onGoToSync, onGoToReports,
+  balanceChangeRequests = [],
 }) {
   const [busyId, setBusyId] = useState(null);
+  const [balanceBusyId, setBalanceBusyId] = useState(null);
   const pending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
   const myLevel = roleLevel(me?.role);
+  // Who may DECIDE a direct-report-proposed balance change (owner ask, 2026-12-06: "OM/DO or
+  // higher") -- om=4, do=3, vp=2, admin/owner=1, so myLevel<=4 covers exactly that set; `isAdmin`
+  // (a Time Off Admin, independent of role -- see src/lib/supabase.js's is_time_off_admin) can
+  // also decide, same authority convention this whole panel already uses. Reused here rather than
+  // duplicated: the DB's own guard trigger (schema-time-off-balance-change-requests-
+  // 2026-12-06.sql) is the real enforcement; this is only what decides whether the UI offers the
+  // buttons at all, same "the trigger enforces, the UI just doesn't dangle an action nobody can
+  // actually take" posture the blackout-override section below already has.
+  const canDecideBalanceChanges = isAdmin || (myLevel != null && myLevel <= 4);
+  const pendingBalanceChanges = canDecideBalanceChanges ? balanceChangeRequests.filter(r => r.status === 'pending') : [];
+
+  async function decideBalance(id, status) {
+    setBalanceBusyId(id);
+    const res = await decideBalanceChangeRequest({ id, status });
+    setBalanceBusyId(null);
+    if (res?.error) { alert(res.error); return; }
+    onDecided();
+  }
   // Admin-only "what's important and on deck" -- the one new section this pass adds. Gated on
   // the CALLER's effective-admin flag (TimeOffPanel passes `effectiveAdmin`, which the Employee/
   // Admin preview toggle already forces false while "viewing as Employee") so this section
@@ -639,11 +680,42 @@ export function ApprovalsTab({
       div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, offThisWeekCount))),
   );
 
-  if (!pending.length) return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } }, landingSection, kpiRow,
+  // Pending direct-report-proposed BALANCE changes (owner ask, 2026-12-06) -- only rendered at all
+  // for an OM/DO-or-higher / Time Off Admin viewer, same reasoning as `landing` above. A separate
+  // card, not folded into the time-off-REQUEST cards below: this is a different kind of decision
+  // (granted/carried/adjusted days on a balance, not approve/deny a date range), reusing this tab's
+  // own Avatar/card/IconButton patterns per this dispatch's explicit "don't invent a parallel UI
+  // language" instruction.
+  const balanceChangesSection = pendingBalanceChanges.length > 0 && card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
+    div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
+      div({ style: { fontSize: 13.5, fontWeight: 800 } }, 'Pending balance-change requests'),
+      h(StatusPill, { label: String(pendingBalanceChanges.length), tone: 'warn' })),
+    div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Proposed by a direct manager (GM+) for someone reporting to them -- these take effect only once you decide them.'),
+    div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pendingBalanceChanges.map(r => {
+      const who = profilesById[r.targetPersonId];
+      const proposer = profilesById[r.proposerId];
+      const changes = [];
+      if (r.proposedGrantedDays != null) changes.push(`Granted → ${r.proposedGrantedDays}`);
+      if (r.proposedCarriedInDays != null) changes.push(`Carried in → ${r.proposedCarriedInDays}`);
+      if (r.proposedAdjustedDays != null) changes.push(`Adjustment → ${r.proposedAdjustedDays}`);
+      return div({ key: r.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, border: '.5px solid var(--bdr)' } },
+        div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+          h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role), size: 28 }),
+          div({ style: { minWidth: 0 } },
+            div({ style: { fontWeight: 700, fontSize: 12.5 } }, (who?.name || who?.email || r.targetPersonId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket) + ' ' + r.year),
+            div({ style: { fontSize: 11.5, color: 'var(--text2)' } }, changes.join(' · ') || 'No numeric change given'),
+            div({ style: { fontSize: 11, color: 'var(--text3)' } }, `Proposed by ${proposer?.name || proposer?.email || r.proposerId}` + (r.reason ? ` · ${r.reason}` : '')))),
+        div({ style: { display: 'flex', gap: 8, flex: 'none' } },
+          h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: balanceBusyId === r.id, onClick: () => decideBalance(r.id, 'denied') }),
+          h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: balanceBusyId === r.id, onClick: () => decideBalance(r.id, 'approved') })));
+    }))));
+
+  if (!pending.length) return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } }, landingSection, balanceChangesSection, kpiRow,
     div({ style: { fontSize: 12, color: 'var(--text3)', padding: 16 } }, 'Nothing waiting on your decision.'));
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     landingSection,
+    balanceChangesSection,
     kpiRow,
     div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(r => {
       const who = profilesById[r.personId];
@@ -677,6 +749,100 @@ export function ApprovalsTab({
                 bl.conflicts.some(c => c.requiresLevel == null) ? 'No override is allowed for this window.' : 'Your role isn’t senior enough to override this window.')),
       ), { key: r.id });
     })),
+  );
+}
+
+// ============================================================================
+// "My Team" -- a GM+ who is NOT a Time Off Admin PROPOSES a balance change for their own direct
+// reports only (owner ask, 2026-12-06). A deliberately NARROWER surface than Users & Balances
+// (which this viewer cannot see at all -- that screen is isAdmin-gated): `directReports` is
+// already filtered to exactly this viewer's own reports (buildDirectReports, resolved one level
+// up in TimeOffPanel), so there is nothing here to pick a wider audience from even by mistake.
+// Submitting writes a PENDING time_off_balance_change_requests row only -- never touches the real
+// balance (see src/lib/supabase.js's proposeBalanceChange / decideBalanceChangeRequest and
+// schema-time-off-balance-change-requests-2026-12-06.sql).
+// ============================================================================
+function ProposeBalanceChangeModal({ person, year, balances, onClose, onSaved }) {
+  const vac = balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && b.year === year);
+  const pto = balances.find(b => b.personId === person.personId && b.bucket === 'pto' && b.year === year);
+  const [vacGranted, setVacGranted] = useState(vac ? String(vac.grantedDays) : '');
+  const [ptoGranted, setPtoGranted] = useState(pto ? String(pto.grantedDays) : '');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function send() {
+    if (!person.personId) { setMsg('This person has no account yet -- invite them from Sync Exceptions first.'); return; }
+    const vacNum = vacGranted === '' ? null : Number(vacGranted);
+    const ptoNum = ptoGranted === '' ? null : Number(ptoGranted);
+    if (vacNum == null && ptoNum == null) { setMsg('Enter at least one proposed value.'); return; }
+    setSaving(true); setMsg('');
+    const calls = [];
+    if (vacNum != null && vacNum !== (vac ? vac.grantedDays : null)) {
+      calls.push(proposeBalanceChange({ targetPersonId: person.personId, loc: person.loc, bucket: 'vacation', year, proposedGrantedDays: vacNum, reason }));
+    }
+    if (ptoNum != null && ptoNum !== (pto ? pto.grantedDays : null)) {
+      calls.push(proposeBalanceChange({ targetPersonId: person.personId, loc: person.loc, bucket: 'pto', year, proposedGrantedDays: ptoNum, reason }));
+    }
+    if (!calls.length) { setSaving(false); setMsg('Nothing changed from the current value.'); return; }
+    const results = await Promise.all(calls);
+    setSaving(false);
+    const err = results.find(r => r?.error);
+    if (err) { setMsg('Could not submit: ' + err.error); return; }
+    onSaved();
+    onClose();
+  }
+
+  return h(ModalShell, { title: `Propose a balance change for ${person.name}`, subtitle: 'Goes to an OM/DO (or higher) for approval -- nothing changes until they decide it', onClose },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, `Vacation days granted, ${year} (today: ${vac ? vac.grantedDays : '—'})`),
+        h('input', { type: 'number', value: vacGranted, onChange: e => setVacGranted(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, `PTO days granted, ${year} (today: ${pto ? pto.grantedDays : '—'})`),
+        h('input', { type: 'number', value: ptoGranted, onChange: e => setPtoGranted(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Reason'),
+        h('textarea', { value: reason, onChange: e => setReason(e.target.value), rows: 2,
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } })),
+      msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--text2)' } }, msg),
+      div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+        btn({ onClick: onClose, style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontWeight: 700 } }, 'Cancel'),
+        btn({ onClick: send, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+          saving ? 'Submitting…' : 'Submit for approval')),
+    ),
+  );
+}
+
+export function TeamBalancesTab({ me, directReports = [], balances = [], myProposals = [], onChanged }) {
+  const [proposing, setProposing] = useState(null);
+  const year = YEAR();
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+    div(null, h(Eyebrow, null, 'Your direct reports'), h(PageTitle, null, 'My Team')),
+    div({ style: { fontSize: 12, color: 'var(--text3)' } },
+      'Propose a vacation/PTO balance adjustment for someone who reports to you. It needs OM/DO (or higher) approval before it takes effect.'),
+    !directReports.length
+      ? card(div({ style: { padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Nobody resolves as reporting to you yet.'))
+      : card(div(null, directReports.map((p, idx) => {
+          const vac = balances.find(b => b.personId === p.personId && b.bucket === 'vacation' && b.year === year);
+          const pto = balances.find(b => b.personId === p.personId && b.bucket === 'pto' && b.year === year);
+          const mine = myProposals.filter(r => r.targetPersonId === p.personId && r.status === 'pending');
+          return div({ key: p.key, style: {
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
+            borderBottom: idx < directReports.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+          } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+              h(Avatar, { name: p.name, color: roleColor(p.role) }),
+              div({ style: { minWidth: 0 } },
+                div({ style: { fontWeight: 700, fontSize: 12.5 } }, p.name),
+                div({ style: { fontSize: 11, color: 'var(--text3)' } },
+                  `Vacation: ${vac ? availableDays(vac).toFixed(1) : '—'} · PTO: ${pto ? availableDays(pto).toFixed(1) : '—'}`),
+                mine.length > 0 && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 2 } }, `${mine.length} proposal${mine.length === 1 ? '' : 's'} awaiting approval`))),
+            p.personId && btn({ onClick: () => setProposing(p),
+              style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
+              'Propose adjustment'));
+        }))),
+    proposing && h(ProposeBalanceChangeModal, { person: proposing, year, balances, onClose: () => setProposing(null), onSaved: onChanged }),
   );
 }
 
@@ -982,12 +1148,18 @@ export async function sendRosterInvite(row) {
   return { ok: true, msg: `Sign-in link sent to ${row.email}.` };
 }
 
+// Owner-reported 2026-12-06: GMs were missing from this picker entirely. Root cause was the
+// `!r.personId` filter -- it was written as "show who still needs an invite", but most GMs
+// already have a Time Off account by now, so they were silently dropped from the list rather
+// than shown as already-set-up. The filter is gone; EVERY manager-candidate now shows regardless
+// of account status, with the control itself telling the two cases apart (an already-invited
+// person gets a disabled, differently-worded pill instead of an active "Invite" button) -- a
+// person is never simply missing from this list once they qualify as manager-level+.
 export function RosterInviteModal({ roster, onChanged, onClose }) {
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
   const candidates = useMemo(() => roster
-    .filter(r => !r.personId)
     .filter(isManagerCandidate)
     .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search]);
@@ -1000,13 +1172,14 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
     if (res.ok) onChanged();
   }
 
-  return h(ModalShell, { title: 'Invite from LifeLenz Roster', subtitle: `${candidates.length} manager-level+ with no Time Off account yet`, onClose },
+  return h(ModalShell, { title: 'Invite from LifeLenz Roster', subtitle: `${candidates.length} manager-level+`, onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
-      !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now); everyone eligible already has an account, or is already dismissed.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row =>
-          div({ key: row.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+      !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
+          const hasAccount = !!row.personId;
+          return div({ key: row.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
               div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
                 h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
@@ -1014,12 +1187,15 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
                   div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
                   div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch') + (row.email ? ' · ' + row.email : ' · no email on file'))),
               ),
-              btn({ onClick: () => invite(row), disabled: busyKey === row.key,
-                style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
-                busyKey === row.key ? 'Sending…' : 'Invite'),
+              hasAccount
+                ? h(StatusPill, { label: 'Already has an account', tone: 'good' })
+                : btn({ onClick: () => invite(row), disabled: busyKey === row.key,
+                    style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
+                    busyKey === row.key ? 'Sending…' : 'Invite'),
             ),
             msgByKey[row.key] && div({ style: { fontSize: 11, color: msgByKey[row.key].startsWith('Could not') || msgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--good)', padding: '0 10px' } }, msgByKey[row.key]),
-          ))),
+          );
+        })),
     ),
   );
 }
@@ -1073,7 +1249,13 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
 // buildTimeOffOnlyOverrideRows' own header comment for the full writeup. Re-running this (the
 // "🔒 Apply Time Off only lockdown" button in Admin > Users' Panel Access editor, src/views/
 // admin.js) re-covers any panel added since the last run.
-const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.filter(r => r.id !== 'admin' && r.id !== 'owner');
+// Was: DEFAULT_ROLES.filter(r => r.id !== 'admin' && r.id !== 'owner') -- Owner/Operator accounts
+// could not be created from this flow at all, only by editing profiles.role by hand afterward
+// (owner ask, 2026-12-06: fix this, plus add 'office_staff'). No filter now -- every real role is
+// selectable here, including admin/owner/office_staff; DEFAULT_ROLES' own array order already
+// puts office_staff last, right after manager, which is exactly where a brand-new, non-operational
+// utility role belongs in this list (see permissions.js's own placement comment on office_staff).
+const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES;
 
 export function AddUserManuallyModal({ onChanged, onClose }) {
   const [name, setName] = useState('');
@@ -1387,8 +1569,10 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [] }) {
   const [editing, setEditing] = useState(null); // key of row being edited
+  const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
+  const [autoMsg, setAutoMsg] = useState('');
   // Sort/group control (owner ask, 2026-12-06): flat A-Z (the long-standing default) or grouped by
   // management tier (engine/time-off.js's rosterTierOf/groupRosterByTier -- the classification
   // and its order live there, not here).
@@ -1409,7 +1593,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const presentRoles = useMemo(() => {
     const s = new Set();
     for (const r of roster) if (r.role) s.add(r.role);
-    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'om', 'do', 'vp'].filter(id => s.has(id));
+    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'om', 'do', 'vp'].filter(id => s.has(id));
   }, [roster]);
   const roleLabel = id => DEFAULT_ROLES.find(r => r.id === id)?.label || id;
 
@@ -1479,12 +1663,71 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     onChanged();
   }
 
+  // ── Auto grant-calculation (owner ask, 2026-12-06) ──────────────────────────────────────────
+  // `hireDates` ({personKey, hireDate}[]) comes straight off a plain lifelenz_employee_roster
+  // read (RLS-gated to Owner/Admin/DO -- see src/lib/supabase.js's loadLifelenzHireDates); empty
+  // for any other viewer, which just means every row below computes matched:false/
+  // reason:'no_hire_date' -- a visible "—", never a guessed number or a crash.
+  const hireDateByKey = useMemo(() => {
+    const m = new Map();
+    for (const r of hireDates) if (r.personKey) m.set(r.personKey, r.hireDate);
+    return m;
+  }, [hireDates]);
+
+  // Computes AND applies the suggested grant for one row -- a no-op (but never an error) for a
+  // row with no personId (no login yet -- nothing to write a balance against) or an unmatched/
+  // ineligible job code (autoGrantForRosterRow's own matched/eligible flags).
+  async function applyAutoGrantsTo(row) {
+    if (!row.personId) return { applied: 0 };
+    const auto = autoGrantForRosterRow(row, { hireDateByKey, asOfYear: year });
+    if (!auto.matched || !auto.eligible) return { applied: 0 };
+    const results = await Promise.all([
+      applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'vacation', year, grantedDays: auto.vacationDays }),
+      applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'pto', year, grantedDays: auto.ptoDaysPerYear }),
+    ]);
+    return { applied: results.filter(r => r.applied).length, errors: results.filter(r => r.error).map(r => r.error) };
+  }
+
+  async function applyAutoGrantsOne(row) {
+    setAutoBusyKey(row.key); setAutoMsg('');
+    const res = await applyAutoGrantsTo(row);
+    setAutoBusyKey(null);
+    setAutoMsg(res.errors?.length ? `Could not apply: ${res.errors[0]}` : res.applied ? `Applied ${res.applied} auto grant${res.applied === 1 ? '' : 's'} for ${row.name}.` : `No auto suggestion available for ${row.name} (unmapped job code, no hire date, or not yet eligible).`);
+    onChanged();
+  }
+
+  // Bulk run over whatever the current filters show -- "Apply Auto Grants" never touches anyone
+  // outside the visible, filtered list, same "the filter is the scope" convention the rest of
+  // this screen's bulk-ish actions (role/location filters) already follow.
+  async function applyAutoGrantsBulk() {
+    setAutoBusyKey('bulk'); setAutoMsg('');
+    let applied = 0, skipped = 0, errors = [];
+    for (const row of filtered) {
+      const res = await applyAutoGrantsTo(row);
+      applied += res.applied || 0;
+      if (!res.applied) skipped++;
+      if (res.errors?.length) errors.push(...res.errors);
+    }
+    setAutoBusyKey(null);
+    setAutoMsg(`Applied ${applied} auto grant${applied === 1 ? '' : 's'} across ${filtered.length} visible people (${skipped} had no matched/eligible suggestion, or already had a manual value -- never overwritten).` + (errors.length ? ` ${errors.length} error(s), e.g. ${errors[0]}` : ''));
+    onChanged();
+  }
+
   const COLS = '2.4fr .9fr .7fr .7fr auto';
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'All locations · OK & FL'), h(PageTitle, null, 'Users & Balances')),
       div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        // Auto grant-calculation (owner ask, 2026-12-06) -- computes from
+        // src/engine/time-off-grants.js's GRANT_TABLE_BY_JOB_CODE (the real 2027 Manager Benefit
+        // Guide table) and writes ONLY where nobody has manually set a value yet (applyAutoGrant's
+        // own grant_source guard) -- never a bulk overwrite. Title says so explicitly so this
+        // isn't mistaken for a reset-everything action.
+        btn({ onClick: applyAutoGrantsBulk, disabled: autoBusyKey === 'bulk',
+          title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoBusyKey === 'bulk' ? .6 : 1 } },
+          autoBusyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
         btn({ onClick: () => setRosterInviteOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           'Invite from LifeLenz Roster'),
@@ -1492,6 +1735,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           '+ Add User Manually')),
     ),
+    autoMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, autoMsg),
     exceptionCount > 0 && div({ style: {
       display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
       borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--warn)',
@@ -1564,11 +1808,15 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
             isEditing
               ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
-              : div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, vac ? availableDays(vac).toFixed(1) : '—'),
+              : div(null,
+                  div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, vac ? availableDays(vac).toFixed(1) : '—'),
+                  h(GrantSourceBadge, { grantSource: vac?.grantSource })),
             isEditing
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
-              : div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, pto ? availableDays(pto).toFixed(1) : '—'),
+              : div(null,
+                  div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, pto ? availableDays(pto).toFixed(1) : '—'),
+                  h(GrantSourceBadge, { grantSource: pto?.grantSource })),
             isEditing
               ? div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
                   btn({ onClick: () => save(row), style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' } }, 'Save'),
@@ -1922,7 +2170,7 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
 // approval -- the picker shows role LABELS but stores the LEVEL int, since several roles share a
 // level and the gate is level-based, not role-id-based (src/engine/permissions.js's own ladder).
 // ============================================================================
-function AdminBlackoutsTab({ blackouts, onChanged }) {
+export function AdminBlackoutsTab({ blackouts, onChanged }) {
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
   const [startDate, setStartDate] = useState('');
@@ -1931,31 +2179,64 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
   const [requiresLevel, setRequiresLevel] = useState('');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
+  // Editing (owner ask, 2026-12-06) -- saveTimeOffBlackoutDate already upserts by `id` (it was
+  // always edit-capable at the data layer, src/lib/supabase.js), this form just never offered a
+  // way to load an existing row back into it; the only prior path to fix a typo or wrong date was
+  // delete-and-re-add, which also throws away the row's `id` and its audit-log history under a
+  // fresh one. `editingId` is that existing row's id while editing, null while adding a new one.
+  const [editingId, setEditingId] = useState(null);
 
-  async function addRow() {
+  function resetForm() {
+    setEditingId(null); setScope('org'); setLoc(STORE_OPTIONS[0] || '');
+    setStartDate(''); setEndDate(''); setReason(''); setRequiresLevel('');
+  }
+
+  function startEdit(b) {
+    setEditingId(b.id);
+    setScope(b.loc ? 'store' : 'org');
+    setLoc(b.loc ? unpadLoc(b.loc) : (STORE_OPTIONS[0] || ''));
+    setStartDate(b.startDate); setEndDate(b.endDate);
+    setReason(b.reason || ''); setRequiresLevel(b.requiresLevel == null ? '' : String(b.requiresLevel));
+    setMsg('');
+  }
+
+  async function saveRow() {
     if (!startDate || !endDate) { setMsg('Pick a start and end date first.'); return; }
     setSaving(true); setMsg('');
     const { error } = await saveTimeOffBlackoutDate({
+      id: editingId || undefined,
       loc: scope === 'store' ? loc : null,
       startDate, endDate, reason: reason || null,
       requiresLevel: requiresLevel === '' ? null : Number(requiresLevel),
     });
     setSaving(false);
     if (error) { setMsg('Could not save: ' + error); return; }
-    setStartDate(''); setEndDate(''); setReason(''); setRequiresLevel(''); setMsg('Added.');
+    const wasEditing = !!editingId;
+    resetForm();
+    setMsg(wasEditing ? 'Changes saved.' : 'Added.');
     onChanged();
   }
 
   async function removeRow(id) {
+    if (editingId === id) resetForm();
     await deleteTimeOffBlackoutDate(id);
     onChanged();
   }
 
   const BLACKOUT_COLS = '1.8fr 1.1fr 1.6fr 1.6fr auto';
 
+  function BlackoutRowActions({ b }) {
+    return div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+      btn({ onClick: () => startEdit(b), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
+      btn({ onClick: () => removeRow(b.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
+    );
+  }
+
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
   card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
-    div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a blackout window'),
+    div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+      div({ style: { fontWeight: 700, fontSize: 13 } }, editingId ? 'Edit blackout window' : 'Add a blackout window'),
+      editingId && btn({ onClick: resetForm, style: { fontSize: 11.5, fontWeight: 700, color: 'var(--text3)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Cancel edit')),
     h(SegmentedPills, { value: scope, onChange: setScope, options: [{ id: 'org', label: 'Org-wide' }, { id: 'store', label: 'Specific store' }] }),
     scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
       h('select', { value: loc, onChange: e => setLoc(e.target.value),
@@ -1978,8 +2259,10 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
         h('option', { value: '' }, 'No override allowed, period'),
         OVERRIDE_LEVELS.map(({ level, label }) => h('option', { key: level, value: level }, label + ' and above')))),
     msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-    btn({ onClick: addRow, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
-      saving ? 'Saving…' : '+ Add Blackout Date'),
+    div({ style: { display: 'flex', gap: 8 } },
+      btn({ onClick: saveRow, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+        saving ? 'Saving…' : editingId ? 'Save Changes' : '+ Add Blackout Date'),
+      editingId && btn({ onClick: resetForm, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer' } }, 'Cancel')),
   )),
   card(div(null,
     div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Blackout dates · ${blackouts.length}`),
@@ -1990,7 +2273,8 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
           span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires'), span(null, '')),
         blackouts.map((b, idx) => div({ key: b.id, style: {
           display: 'grid', gridTemplateColumns: BLACKOUT_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 620,
-          borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+          borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none',
+          background: editingId === b.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
         } },
           span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sNameC(unpadLoc(b.loc)) : 'Org-wide'),
@@ -1998,7 +2282,7 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
           b.requiresLevel != null
             ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
             : h(StatusPill, { label: 'No override', tone: 'crit' }),
-          btn({ onClick: () => removeRow(b.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer', justifySelf: 'end' } }, 'Remove'),
+          h(BlackoutRowActions, { b }),
         )),
       ),
   )),
@@ -2390,11 +2674,25 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
 // owner meant by "run on with one another" this round, same spirit as the earlier flat-vs-nested
 // pass, just one level further: fewer top-level tabs, with the former tabs' real functionality
 // still fully reachable as sub-sections, not removed or hidden.
-export function visibleTimeOffTabs({ isAdmin, iOversee }) {
+//
+// `iManageDirectReports` (added same night, additive/optional -- every existing call site that
+// passes only {isAdmin, iOversee} is unaffected) is true for a GM+ who has at least one direct
+// report per buildDirectReports() -- the "propose a balance change for my own direct reports"
+// surface this dispatch adds. Shown REGARDLESS of isAdmin (a Time Off Admin who also manages
+// people keeps seeing it too -- same "every employee-visible tab is still a valid admin tab"
+// invariant this function's own header comment already promises, which a `!isAdmin` guard here
+// would have quietly broken: flipping the Employee/Admin preview toggle while sitting on this tab
+// would otherwise land on a tab no longer in either tab bar). It's additive to, not a replacement
+// for, Users & Balances -- a Time Off Admin already has the full screen; this is just a lighter-
+// weight "my people only" view they can also use. Not folded into the existing Approvals tab
+// either: that tab is about TIME OFF REQUEST decisions; the propose step here is a different
+// action with no decision for the proposer to make, by a different population of viewer.
+export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false }) {
   return [
     { id: 'request', label: 'My Time Off' },
     { id: 'calendar', label: 'Team Calendar' },
     (isAdmin || iOversee) && { id: 'approvals', label: 'Approvals' },
+    iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     isAdmin && { id: 'users', label: 'Users & Balances' },
     isAdmin && { id: 'reports', label: 'Reports' },
     isAdmin && { id: 'settings', label: 'Settings' },
@@ -2429,6 +2727,16 @@ export function TimeOffPanel({ onClose }) {
   const [dismissals, setDismissals] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [statusChanges, setStatusChanges] = useState(null);
+  // Direct-report balance-change requests (owner ask, 2026-12-06) -- loaded for everyone (cheap,
+  // RLS already scopes what comes back to "mine as proposer/target, or I'm an approver/admin" --
+  // see schema-time-off-balance-change-requests-2026-12-06.sql's read policy), used by both
+  // ApprovalsTab's OM/DO+ decision section and TeamBalancesTab's "awaiting approval" note.
+  const [balanceChangeRequests, setBalanceChangeRequests] = useState([]);
+  // LifeLenz hire dates for the auto grant-calculation engine -- RLS-gated to Owner/Admin/DO (see
+  // loadLifelenzHireDates' own header); only fetched for an admin session, same gate as the other
+  // admin-only reads below (loadLifelenzRosterStatusChanges). A non-admin viewer never needs this
+  // -- they can't see Users & Balances' "Apply Auto Grants" action at all.
+  const [hireDates, setHireDates] = useState([]);
   // Shared "click a name" drill-down (2026-12-06) -- one piece of state at the shell level so
   // Admin Users & Balances, Sync Exceptions, Approvals, and the new Team Calendar tab can all open
   // the SAME modal instead of each rolling its own. See PersonDrilldownModal's own header for why
@@ -2459,11 +2767,11 @@ export function TimeOffPanel({ onClose }) {
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
-        loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(),
+        loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}),
       ]);
       setAdmins(adminRows);
       setPolicies(pol);
@@ -2475,6 +2783,7 @@ export function TimeOffPanel({ onClose }) {
       setAccountStatus(status);
       setDismissals(dism);
       setStaffAssignments(assignRows);
+      setBalanceChangeRequests(balChanges);
       setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
@@ -2482,6 +2791,9 @@ export function TimeOffPanel({ onClose }) {
       // request for everyone else. null = log unavailable (draft migration not run yet) -> the
       // tab falls back to snapshot-only detection; see detectSyncExceptions().
       setStatusChanges(amIAdmin ? await loadLifelenzRosterStatusChanges() : null);
+      // Hire dates for the auto grant-calculation engine -- admin-only fetch (RLS-gated anyway;
+      // see loadLifelenzHireDates' own header -- a non-admin session would just get []).
+      setHireDates(amIAdmin ? await loadLifelenzHireDates() : []);
     } catch (e) {
       setError('Failed to load Time Off data: ' + (e?.message || String(e)));
     }
@@ -2495,6 +2807,12 @@ export function TimeOffPanel({ onClose }) {
     for (const p of profiles) m[p.id] = p;
     return m;
   }, [profiles]);
+
+  // "My Team" (owner ask, 2026-12-06) -- Map<roster row key, direct-report rows>, over the FULL
+  // eligibleRoster + staffAssignments every admin surface already has in state. Computed here
+  // (with every other hook) rather than after the loading/!supabase early returns below, so hook
+  // call order stays identical across renders regardless of load state (rules of hooks).
+  const directReportsMap = useMemo(() => buildDirectReports(eligibleRoster, { staffAssignments }), [eligibleRoster, staffAssignments]);
 
   // Normalizes whatever a call site has in hand -- a full eligibleRoster row (Admin tables, which
   // already have one), or a bare personId (Approvals/Team Calendar, which only have requests'
@@ -2526,7 +2844,7 @@ export function TimeOffPanel({ onClose }) {
   useEffect(() => {
     if (!viewingAsEmployee) return;
     const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending');
-    const employeeTabs = visibleTimeOffTabs({ isAdmin: false, iOversee: iOverseeNow });
+    const employeeTabs = visibleTimeOffTabs({ isAdmin: false, iOversee: iOverseeNow, iManageDirectReports: myDirectReports.length > 0 });
     if (!employeeTabs.some(t => t.id === tab)) setTab('request');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewingAsEmployee]);
@@ -2565,7 +2883,13 @@ export function TimeOffPanel({ onClose }) {
   // view toggle should affect). This is what makes "Employee" view a pure render-time filter: no
   // data is re-fetched or dropped, only what's DRAWN from state already in memory changes.
   const effectiveAdmin = isAdmin && !viewingAsEmployee;
-  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee });
+  // "My Team" eligibility (owner ask, 2026-12-06) -- this viewer's OWN roster row (by personId,
+  // not by role) and whatever buildDirectReports() resolved for it (directReportsMap, computed
+  // above with the other hooks -- see rules-of-hooks note there for why it can't live here,
+  // after the loading/!supabase early returns).
+  const myRosterRow = eligibleRoster.find(r => r.personId === me?.id) || null;
+  const myDirectReports = myRosterRow ? (directReportsMap.get(myRosterRow.key) || []) : [];
+  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0 });
 
   return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: 'var(--bg)' } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
@@ -2582,9 +2906,14 @@ export function TimeOffPanel({ onClose }) {
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
       tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); } }),
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
-        isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports') }),
+        isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
+        balanceChangeRequests }),
+      tab === 'team-balances' && h(TeamBalancesTab, {
+        me, directReports: myDirectReports, balances,
+        myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
+      }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); } }),
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
