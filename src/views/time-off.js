@@ -36,6 +36,11 @@ import { buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availa
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { sNameC, unpadLoc, STORE_NAMES } from '../constants.js';
 import { DEFAULT_ROLES } from '../engine/permissions.js';
+import { Avatar, StatusPill, Eyebrow, PageTitle } from '../components/PersonBadge.js';
+
+function roleColor(roleId) {
+  return DEFAULT_ROLES.find(r => r.id === roleId)?.color || '#64748b';
+}
 
 // Dedup DEFAULT_ROLES by level for the blackout "who can override" picker -- several role ids
 // share a level (admin/owner both 1, do/manager both 3), and the picker is choosing a LEVEL
@@ -252,10 +257,13 @@ function ApprovalsTab({ me, requests, profilesById, onDecided }) {
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(r => {
     const who = profilesById[r.personId];
     return card(div({ style: { padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
-      div(null,
-        div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
-        div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`),
-        r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
+      div({ style: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 } },
+        h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
+        div(null,
+          div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
+          div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`),
+          r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
+        ),
       ),
       div({ style: { display: 'flex', gap: 8, flex: 'none' } },
         btn({ onClick: () => decide(r.id, 'denied'), disabled: busyId === r.id,
@@ -270,10 +278,35 @@ function ApprovalsTab({ me, requests, profilesById, onDecided }) {
 // ============================================================================
 // Admin > Users & Balances
 // ============================================================================
-function AdminUsersTab({ roster, balances, admins, onChanged }) {
+function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [form, setForm] = useState({ vacation: '', pto: '' });
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
   const year = YEAR();
+
+  // Role filter pills only show roles actually present in the roster -- never a dead filter for
+  // a role this district has nobody in.
+  const presentRoles = useMemo(() => {
+    const s = new Set();
+    for (const r of roster) if (r.role) s.add(r.role);
+    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'om', 'do', 'vp'].filter(id => s.has(id));
+  }, [roster]);
+  const roleLabel = id => DEFAULT_ROLES.find(r => r.id === id)?.label || id;
+
+  const filtered = useMemo(() => roster.filter(r => {
+    if (roleFilter !== 'all' && r.role !== roleFilter) return false;
+    if (search && !r.name.toLowerCase().includes(search.toLowerCase())) return false;
+    return true;
+  }), [roster, roleFilter, search]);
+
+  // Same exception count Sync Exceptions itself computes (detectSyncExceptions, real LifeLenz
+  // change-log detection when available) -- read-only here, just a summary banner pointing at
+  // that tab; no detection logic duplicated or reimplemented.
+  const exceptionCount = useMemo(() => {
+    const { newOrEligible, flaggedInactive } = detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals });
+    return newOrEligible.length + flaggedInactive.length;
+  }, [roster, statusChanges, accountStatus, dismissals]);
 
   function openEdit(row) {
     const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
@@ -299,35 +332,74 @@ function AdminUsersTab({ roster, balances, admins, onChanged }) {
     onChanged();
   }
 
-  return div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, roster.map(row => {
-    const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
-    const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year);
-    const isAdmin = row.personId && admins.some(a => a.personId === row.personId);
-    return card(div({ style: { padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-      div(null,
-        div({ style: { fontWeight: 700, fontSize: 13 } }, row.name, h(InfoDot, { title: PROVENANCE_TITLE[row.provenance] })),
-        div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } },
-          (row.loc ? sNameC(row.loc) : 'District/patch') + (row.role ? ' · ' + row.role : '') + (row.email ? ' · ' + row.email : '') +
-          (!row.personId ? ' · no Meridian login yet' : '')),
-      ),
-      editing === row.key
-        ? div({ style: { display: 'flex', gap: 8, alignItems: 'center' } },
-          h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }), placeholder: 'Vacation days',
-            style: { width: 90, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
-          h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }), placeholder: 'PTO days',
-            style: { width: 90, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
-          btn({ onClick: () => save(row), style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer' } }, 'Save'),
-          btn({ onClick: () => setEditing(null), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Cancel'),
-        )
-        : div({ style: { display: 'flex', gap: 10, alignItems: 'center' } },
-          div({ style: { fontSize: 12, color: 'var(--text2)' } }, `Vac ${vac ? availableDays(vac).toFixed(1) : '—'} · PTO ${pto ? availableDays(pto).toFixed(1) : '—'}`),
-          row.personId && btn({ onClick: () => openEdit(row), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } }, 'Edit balance'),
-          row.personId && btn({ onClick: () => toggleAdmin(row),
-            style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', cursor: 'pointer', fontSize: 11.5 } },
-            isAdmin ? '✓ Time Off Admin' : 'Make admin'),
-        ),
-    ), { key: row.key });
-  }));
+  const COLS = '2.4fr .9fr .7fr .7fr auto';
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+    div(null, h(Eyebrow, null, 'All locations · OK & FL'), h(PageTitle, null, 'Users & Balances')),
+    exceptionCount > 0 && div({ style: {
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
+      borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--warn)',
+    } },
+      span({ style: { fontSize: 12, color: 'var(--text)' } },
+        span({ style: { fontWeight: 700 } }, 'LifeLenz roster sync'), ` — ${exceptionCount} exception${exceptionCount === 1 ? '' : 's'} found`),
+      onGoToSync && btn({ onClick: onGoToSync, style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Review exceptions →')),
+    div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
+      h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
+        style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
+      div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+        ['all', ...presentRoles].map(id => btn({
+          key: id, onClick: () => setRoleFilter(id),
+          style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
+            background: roleFilter === id ? 'var(--surf2)' : 'transparent', color: roleFilter === id ? 'var(--text)' : 'var(--text2)' },
+        }, id === 'all' ? 'All Roles' : roleLabel(id)))),
+    ),
+    card(div(null,
+      div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+        fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+        span(null, 'Name'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, '')),
+      !filtered.length
+        ? div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No one matches.')
+        : filtered.map((row, idx) => {
+          const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
+          const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year);
+          const isAdmin = row.personId && admins.some(a => a.personId === row.personId);
+          const isEditing = editing === row.key;
+          return div({ key: row.key, style: {
+            display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px',
+            borderBottom: idx < filtered.length - 1 ? '.5px solid var(--bdr)' : 'none',
+            background: idx % 2 ? 'var(--surf2)' : 'transparent',
+          } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+              h(Avatar, { name: row.name, color: roleColor(row.role) }),
+              div({ style: { minWidth: 0 } },
+                div({ style: { fontWeight: 700, fontSize: 12.5, display: 'flex', alignItems: 'center' } },
+                  span({ style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name),
+                  h(InfoDot, { title: PROVENANCE_TITLE[row.provenance] })),
+                div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                  (row.loc ? sNameC(row.loc) : 'District/patch') + (row.email ? ' · ' + row.email : '')),
+              )),
+            h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
+            isEditing
+              ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
+                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              : div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, vac ? availableDays(vac).toFixed(1) : '—'),
+            isEditing
+              ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
+                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              : div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, pto ? availableDays(pto).toFixed(1) : '—'),
+            isEditing
+              ? div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+                  btn({ onClick: () => save(row), style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' } }, 'Save'),
+                  btn({ onClick: () => setEditing(null), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11.5, cursor: 'pointer' } }, 'Cancel'))
+              : div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+                  row.personId && btn({ onClick: () => openEdit(row), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } }, 'Adjust'),
+                  row.personId && btn({ onClick: () => toggleAdmin(row),
+                    style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
+                    isAdmin ? '✓ Admin' : 'Make admin')),
+          );
+        }),
+    )),
+  );
 }
 
 // ============================================================================
@@ -768,7 +840,7 @@ export function TimeOffPanel({ onClose }) {
               background: adminTab === id ? 'var(--surf2)' : 'transparent', color: adminTab === id ? 'var(--text)' : 'var(--text2)' },
           }, id === 'users' ? 'Users & Balances' : id === 'sync' ? 'Sync Exceptions' : id === 'routing' ? 'Routing' : 'Policies')),
         ),
-        adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll }),
+        adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setAdminTab('sync'), statusChanges, accountStatus, dismissals }),
         adminTab === 'sync' && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, statusChanges, onChanged: loadAll }),
         adminTab === 'routing' && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll }),
         adminTab === 'policies' && h(AdminPoliciesTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll }),
