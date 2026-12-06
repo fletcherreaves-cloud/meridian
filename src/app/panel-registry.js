@@ -168,7 +168,10 @@ export const PANELS = [
   // tier as Visit Readiness, which this sits beside) -- standing promotion rule (dispatch #61).
   { id:'daily-review', label:'Daily Review', icon:'🧭', perm:'analytics.store', kind:'test-kitchen', section:'operations', route:true, tkOrder:20 },
   { id:'dar-daypart', label:'DAR Analysis', icon:'⏱', perm:'analytics.store', kind:'optional', section:'analytics' },
-  { id:'data-manager', label:'Data Manager', icon:'🗄', perm:'data.upload', kind:'nav', section:'admin' },
+  // perm 'data.opsVisibility', not 'data.upload' (RBAC audit §4.4, task #88, 2026-12-06) -- this
+  // panel's real content is cross-stream pull health + org-wide GitHub Actions sync triggers,
+  // not "upload your own store's file," which is what data.upload actually gates elsewhere.
+  { id:'data-manager', label:'Data Manager', icon:'🗄', perm:'data.opsVisibility', kind:'nav', section:'admin' },
   { id:'delivery-mix', label:'3PO Delivery', icon:'🛵', perm:'analytics.store', kind:'nav', section:'operations', route:true },
   { id:'dialedin', label:'DI Calibration', icon:'◎', perm:'analytics.forecasting', kind:'nav', section:'forecasting' },
   { id:'dicompare', label:'DI Compare', icon:'⚡', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', route:true, tkOrder:7 },
@@ -182,7 +185,11 @@ export const PANELS = [
   // now selects EOMDashboardPanel's Count Cycle tab and routes to 'eom-dashboard', exactly
   // like 'targets-editor' selects PerformanceReviewsPanel's Customize>Targets tab. Its own
   // component (CountCycleSection, src/views/count-cycle-panel.js) is reused as-is, not deleted.
-  { id:'count-cycle', label:'Count Cycle', icon:'📋', perm:'analytics.store', kind:'hub-tab', section:'inventory-food-cost' },
+  // perm corrected 'analytics.store' -> 'analytics.district' 2026-12-06 (RBAC audit §4.7/§3.11,
+  // task #88) -- this is a doc-only fix. The real redirect handler (App.js, modal==='count-cycle')
+  // has always enforced perm('analytics.district'), the stricter check, so this field was
+  // misleading (not under-enforcing) and nothing here changes live behavior.
+  { id:'count-cycle', label:'Count Cycle', icon:'📋', perm:'analytics.district', kind:'hub-tab', section:'inventory-food-cost' },
   // perm widened 'analytics.district' -> 'analytics.store' 2026-09-28 (owner: "Narrower fix, store
   // specific at that level unless overridden in settings") so manager/gm/sm_am_dm can reach the
   // panel at all -- they land on the single-store 'mystore' recap tab (eom-dashboard.js's
@@ -516,7 +523,10 @@ export const PANELS = [
   // Promoted out of Test Kitchen 2026-09-01 (owner: "We should make it a URL page for
   // starters") -- one-field flip per CLAUDE.md's promotion rule, section unchanged.
   { id:'pricing-engine', label:'Pricing Engine', icon:'💲', perm:'analytics.store', kind:'nav', section:'inventory-food-cost', route:true },
-  { id:'priority-brief', label:'Priority Actions', icon:'🎯', perm:'analytics.brief', kind:'optional', section:'notifications' },
+  // perm 'analytics.district' (RBAC audit §4.6, task #88, 2026-12-06) -- kept in sync with the
+  // real App.js dispatch-site check and constants.js's OPTIONAL_PANELS twin entry; see either's
+  // own comment for why.
+  { id:'priority-brief', label:'Priority Actions', icon:'🎯', perm:'analytics.district', kind:'optional', section:'notifications' },
   // Owner req 2026-09-01, verbatim: "allow anyone to sign up or opt in to whichever reports they
   // want emailed to them." perm:null -- deliberately open to any authenticated role, matching
   // that framing (this only lets a user manage their OWN subscription rows; it grants no new data
@@ -573,6 +583,17 @@ export const PANELS = [
   // this"), a sibling hub tab, same kind/section shape.
   { id:'sched-retention-rollup', label:'Retention Rollup', icon:'📊', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
   { id:'sched-summary', label:'Sched Summary', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
+  // 'scheduling' -- NOT deleted (RBAC audit §4.7/task #88 recommended deleting it as "byte-for-
+  // byte redundant with sched-hub"; measured, not just reasoned through, before acting on that:
+  // App.js's own comment on its `modal==='scheduling'` branch says "Legacy per-panel ids
+  // deep-link to the right tab" -- this IS the sched-hub folding's preserved legacy-redirect id,
+  // the exact same "its own id stays registered" pattern count-cycle/sched-retention/
+  // sched-retention-rollup all use deliberately, not an accidental duplicate. Deleting it was
+  // tried and reverted: panel-registry.test.js's "every onOpenModal handler is registered"
+  // ratchet (dispatchIds() vs PANEL_BY_ID) fails immediately, because App.js still dispatches
+  // `modal==='scheduling'` and always will, for the same backward-compat reason count-cycle's
+  // redirect was kept. Kept as-is; only the label/perm/kind/section SHAPE match sched-hub's,
+  // which is expected for a legacy alias of the same tab, not a sign it's safe to remove.
   { id:'scheduling', label:'Scheduling', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
   // Static nav gate only (admin/supervisor always match, manager sees the entry per
   // permissions.js's comment) -- the REAL RLS-tier check, including the manager
@@ -604,7 +625,9 @@ export const PANELS = [
   // from day one: this is a finished tool the owner asked for directly, not an experiment, and
   // he explicitly wants it "in front of me" now, so it skips the test-kitchen staging every
   // brand-new/unproven panel otherwise starts in. See src/views/stream-health.js's own header.
-  { id:'stream-health', label:'Stream Health', icon:'📡', perm:'data.upload', kind:'nav', section:'admin', route:true },
+  // perm 'data.opsVisibility' as of 2026-12-06 (RBAC audit §4.4) -- see data-manager's own note
+  // above; same panel pair, same perm change, same reasoning.
+  { id:'stream-health', label:'Stream Health', icon:'📡', perm:'data.opsVisibility', kind:'nav', section:'admin', route:true },
   { id:'targets', label:'Targets', icon:'', perm:null, kind:'internal', section:'planning' },
   // Targets Editor (dispatch #132 item 3) -- company/state/patch/store override cascade for
   // Performance Review target fields that have no (or an adjustable) workbook source. Dispatch
