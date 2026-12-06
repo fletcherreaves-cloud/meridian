@@ -5096,7 +5096,15 @@ function App() {
         if(modal==='eom-dashboard'||modal.startsWith('eom-dashboard:'))
           perm('analytics.store')&&(setEomInitialMode('scoreboard'),setEomInitialStore(modal.includes(':')?modal.split(':')[1]:null),goRoute('eom-dashboard'));
         if(modal==='brief')          perm('analytics.brief')&&(selStore?setBriefScope({scope:'store',label:sNameC(selStore),locs:[selStore]}):setBriefScope({scope:'district',label:settings.districtNameShort||'District',locs:null}),goRoute('brief'));
-        if(modal==='priority-brief') perm('analytics.brief')&&setShowPriorityBrief(true);
+        // perm 'analytics.district', not 'analytics.brief' (RBAC audit §4.6, task #88,
+        // 2026-12-06) -- DistrictPriorityBrief's own header comment (analytics.js) already
+        // documents its intended role set as "area_supervisor/om/do/vp/owner/admin, all pass
+        // analytics.district"; the dispatch-site check here was the universal 'analytics.brief'
+        // instead, a dead/wrong perm wire (confirmed low blast radius today: this panel's
+        // `stores` prop is always the pre-scoped `scopedStores`, so a GM denied here previously
+        // saw only their own store reflected back regardless). Corrected to match the
+        // component's own documented intent, per the audit's recommendation.
+        if(modal==='priority-brief') perm('analytics.district')&&setShowPriorityBrief(true);
         if(modal==='operator-summary')  perm('analytics.district')&&goRoute('operator-summary');
         // Planning hub (Notes 24): one modal, five tabs. Legacy per-panel ids deep-link to the right tab.
         if(modal==='planning')          perm('analytics.store')&&(setPlanningTab('targets'),goRoute('planning'));
@@ -5117,7 +5125,7 @@ function App() {
         if(modal==='top-bottom')     perm('analytics.district')&&(setLeaderboardMode('top-bottom'),goRoute('ranking'));
         if(modal==='opportunity-dollars') perm('analytics.district')&&setShowOpportunity(true);
         if(modal==='pricing-engine') perm('analytics.store')&&goRoute('pricing-engine');
-        if(modal==='data-manager')   perm('data.upload')&&setShowDataManager(true);
+        if(modal==='data-manager')   perm('data.opsVisibility')&&setShowDataManager(true);
         if(modal==='settings')       perm('settings.view')&&setShowSettings(true);
         if(modal==='panel-manager')  perm('settings.view')&&setShowPanelManager(true);
         if(modal==='perf-reviews')   perm('reviews.view')&&goRoute('perf-reviews');
@@ -5161,7 +5169,7 @@ function App() {
         // "My Time Off" to a plain employee and adds Approvals/Admin tabs based on who oversees
         // what and who holds an explicit time_off_admins grant (RLS-enforced server-side too).
         if(modal==='time-off')       goRoute('time-off');
-        if(modal==='stream-health')  perm('data.upload')&&goRoute('stream-health');
+        if(modal==='stream-health')  perm('data.opsVisibility')&&goRoute('stream-health');
         if(modal==='composite-indices') perm('analytics.store')&&goRoute('composite-indices');
         if(modal==='forecast-exceptions') perm('analytics.forecasting')&&goRoute('forecast-exceptions');
         // No perm gate -- every role, including the top tier, can see what its own account is
@@ -5834,7 +5842,11 @@ function App() {
     showPriorityBrief&&h(DistrictPriorityBrief,{stores:scopedStores,ds,settings,userEvents,effectiveRole,onSelectStore:s=>{goStore(s);setShowPriorityBrief(false);},onClose:()=>setShowPriorityBrief(false)}),
     // showOperatorSummary — Dispatch #205: moved to the routePanel gate in the main content area
     // (OperatorSummaryPanel carries RoutePanelShell internally; see routePanel==='operator-summary').
-    showStoreKB&&h(StoreKBEditor,{onClose:()=>setShowStoreKB(false),ds}),
+    // stores:scopedStores added (RBAC audit §4.5, task #88, 2026-12-06) -- StoreKBEditor's
+    // picker previously enumerated every company store (Object.keys(STORE_NAMES)) regardless of
+    // caller; scopedStores is the same real-RLS + View-As-Role-narrowed list every sibling fix
+    // (DARDaypartPanel etc.) already uses at this altitude.
+    showStoreKB&&h(StoreKBEditor,{onClose:()=>setShowStoreKB(false),ds,stores:scopedStores}),
     // showFcstRef ModalShell — Dispatch #121: converted to routePanel==='fcst-ref' (see the
     // routePanel gates above, near fob-analysis) using RoutePanelShell instead.
     // showDtSoS — Dispatch #206: moved to the routePanel gate in the main content area

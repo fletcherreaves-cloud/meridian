@@ -15,17 +15,19 @@ const SHELL = readFileSync(new URL('../app/shell.js', import.meta.url), 'utf8');
 
 const dispatchIds = () => {
   const i = APP.indexOf('onOpenModal: (modal) => {');
-  // Window bumped 16000 -> 20000 (2026-10-08, adding 'forms-reviews'): the prior "real headroom"
-  // comment was wrong about being real -- a single new one-line dispatch branch
-  // (`if(modal==='forms-reviews') ...`) pushed 'forms-library' (offset 16056) and
-  // 'metric-lineage' (offset 15989, but its own match pattern ran past the 16000 cutoff mid-
-  // string) both out of the 16000-char window, failing this test with exactly the misleading
-  // "unopenable" message the PRIOR bump's comment warned about. Measured this time: the
-  // dispatcher's last real branch now ends at offset 18,396 -- 20000 leaves ~1,600 chars of
-  // actual headroom, not a re-measured exact fit either. Re-measure (see the node snippet this
-  // comment summarizes: slice from `onOpenModal: (modal) => {`, matchAll `modal\s*===\s*'...'`,
+  // Window bumped 20000 -> 22000 (2026-12-06, RBAC audit task #88): same trap the 16000->20000
+  // bump's own comment already warned about, hit again -- explanatory comments added to three
+  // existing dispatch lines (data-manager/stream-health's perm rename, priority-brief's perm
+  // fix) pushed 'forms-library' (end offset 20320) out of the 20000-char window, failing this
+  // test with the same misleading "unopenable" message. Measured this time (bounded correctly by
+  // the SECOND, unrelated 'onOpenModal: (modal) => {' occurrence at relative offset 22346, not by
+  // scanning to EOF, which would wrongly sweep in later/nested onOpenModal handlers' own
+  // modal==='...' branches): the dispatcher's last real branch ('forms-library') ends at offset
+  // 20320 -- 22000 leaves ~1,680 chars of headroom, not a re-measured exact fit either.
+  // Re-measure (see the node snippet this comment summarizes: find i and the NEXT
+  // 'onOpenModal: (modal) => {' occurrence, slice between them, matchAll `modal\s*===\s*'...'`,
   // check the last match's end offset) before assuming this headroom still holds.
-  const seg = APP.slice(i, i + 20000);
+  const seg = APP.slice(i, i + 22000);
   return new Set([...seg.matchAll(/modal\s*===\s*'([a-z0-9:_-]+)'/g)].map(m => m[1]));
 };
 // Dispatch #54 Job A moved most nav items from literal onOpenModal('id') call sites to
