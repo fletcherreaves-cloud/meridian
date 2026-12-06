@@ -56,6 +56,16 @@ export const PERMISSION_GROUPS = [
     group: 'Administration',
     items: [
       { key: 'data.upload',        label: 'Upload data files' },
+      // Split off `data.upload` (task #88 / RBAC audit §4.4, owner-approved 2026-12-06):
+      // `data.upload` was designed around "who can upload their own store's Ops Report/FOB
+      // Excel" (a legitimate Store-tier need, still gated by this key alone -- see shell.js's
+      // "↑ Load files" item) but was ALSO the sole gate on Data Manager / Stream Health, whose
+      // real content is cross-stream pull health + triggering org-wide GitHub Actions sync
+      // workflows for every store, not "upload a file." Those are two different questions that
+      // shared one key -- this key answers the second one. District altitude (om/do/vp) and
+      // above, not Patch (area_supervisor) or Store (gm/sm_am_dm/manager): confirmed by reading
+      // every ROLE_PERMISSION_TEMPLATES entry below, not assumed.
+      { key: 'data.opsVisibility',  label: 'View data-stream health & trigger org-wide syncs (Data Manager / Stream Health)' },
       { key: 'settings.view',      label: 'View settings panel' },
       { key: 'settings.edit',      label: 'Edit app settings & preferences' },
       { key: 'users.manage.all',   label: 'Full user management (Admin Panel)' },
@@ -131,6 +141,10 @@ const SUPERVISOR_PERMS = {
   'analytics.ai':           true,
   'analytics.integrity':    false,
   'data.upload':            true,
+  // Patch altitude -- recommended OUT of the sync-trigger surface (RBAC audit §4.4/§2); OM_PERMS
+  // below overrides this back to true at District altitude, where the panels' content actually
+  // matches.
+  'data.opsVisibility':     false,
   'settings.view':          false,
   'settings.edit':          false,
   'users.manage.all':       false,
@@ -157,6 +171,7 @@ const MANAGER_PERMS = {
   'analytics.ai':           false,
   'analytics.integrity':    false,
   'data.upload':            false,
+  'data.opsVisibility':     false,
   'settings.view':          false,
   'settings.edit':          false,
   'users.manage.all':       false,
@@ -194,6 +209,9 @@ const VP_PERMS = {
   'analytics.ai':           true,
   'analytics.integrity':    true,
   'data.upload':            true,
+  // District/Executive altitude -- the tier Data Manager/Stream Health's content actually
+  // matches (RBAC audit §4.4/§2). Inherited by DO_PERMS' spread below with no override needed.
+  'data.opsVisibility':     true,
   'settings.view':          true,
   'settings.edit':          false,
   'users.manage.all':       false,
@@ -223,6 +241,9 @@ const DO_PERMS = {
 const OM_PERMS = {
   ...SUPERVISOR_PERMS,
   'analytics.integrity':    true,
+  // District altitude -- SUPERVISOR_PERMS (area_supervisor, Patch) sets this false; OM is the
+  // lowest District rung and the recommended floor for Data Manager/Stream Health (§4.4/§2).
+  'data.opsVisibility':     true,
 };
 
 const GM_PERMS = {
@@ -241,6 +262,7 @@ const GM_PERMS = {
   'analytics.ai':           false,
   'analytics.integrity':    false,
   'data.upload':            true,
+  'data.opsVisibility':     false,
   'settings.view':          false,
   'settings.edit':          false,
   'users.manage.all':       false,
@@ -267,6 +289,7 @@ const SM_AM_DM_PERMS = {
   'analytics.ai':           false,
   'analytics.integrity':    false,
   'data.upload':            false,
+  'data.opsVisibility':     false,
   'settings.view':          false,
   'settings.edit':          false,
   'users.manage.all':       false,

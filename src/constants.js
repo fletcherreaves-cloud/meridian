@@ -815,7 +815,14 @@ const OPTIONAL_PANELS = [
   { id:'district-lens', label:'District Lens',      icon:'🌐', perm:'analytics.district', cat:'Store & Analytics', blurb:'District-wide lens / rollup view.' },
   { id:'aiscan',        label:'Anomaly Scan',       icon:'🔍', perm:'analytics.ai',       cat:'AI', blurb:'AI anomaly scan across metrics.' },
   { id:'why-engine',    label:'Why Engine',         icon:'🔬', perm:'analytics.ai',       cat:'AI', blurb:'Root-cause "why" explainer for a metric move.' },
-  { id:'priority-brief',label:'Priority Actions',   icon:'🎯', perm:'analytics.brief',    cat:'AI', blurb:'AI-ranked priority actions for the period.' },
+  // perm 'analytics.district', not 'analytics.brief' (RBAC audit §4.6, task #88, 2026-12-06) --
+  // matches the real dispatch-site check (App.js, modal==='priority-brief') and the panel's own
+  // documented intended role set (DistrictPriorityBrief's header comment, analytics.js). Kept in
+  // sync with that dispatch-site check deliberately: this entry is what sees() (shell.js) reads
+  // to decide whether the nav/toggle item even shows -- leaving it at 'analytics.brief' after
+  // tightening the dispatch-site check alone would have shown the toggle to manager/gm/sm_am_dm
+  // and then silently no-op'd on click.
+  { id:'priority-brief',label:'Priority Actions',   icon:'🎯', perm:'analytics.district', cat:'AI', blurb:'AI-ranked priority actions for the period.' },
 ];
 const PANEL_VIS_KEY = 'mf.optionalPanelVis';   // localStorage {id: true} — absent/false = hidden
 function loadPanelVis() {
