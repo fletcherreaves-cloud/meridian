@@ -5609,7 +5609,7 @@ function App() {
         title:'📡 Signals',
         onBack:()=>goRoute(null),
       }, h(SignalsPanel,{ds,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab})),
-      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,onClose:()=>goRoute(null)}),
+      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
         title:'Morning Intelligence Brief',
@@ -5687,7 +5687,7 @@ function App() {
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goRoute(null)}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goRoute(null)}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goRoute(null)}),
-      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores,onClose:()=>goRoute(null)}),
+      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goRoute(null)}),
       // Dispatch #206 (URL migration batch 3) — dt-sos/news/inventory/loc-intel/my-reports/
       // smg-voice/task-queue all carry RoutePanelShell inside their own component (same "shell
       // inside the component" pattern as one-pager/graded-visits/operator-summary/delivery-mix
