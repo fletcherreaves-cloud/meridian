@@ -421,9 +421,14 @@ const HIDDEN_WHEN_DENIED = {
   // analytics.store alone no longer removes every '📡' text node from the sidebar (Stream
   // Health still renders) -- same "icon has another owner" convention 'settings.view'/'🧩'
   // below already demonstrates in the other direction.
+  // 2026-12-06 (RBAC audit §4.4, task #88): Data Manager/Stream Health's registry perm moved
+  // from 'data.upload' to the new, narrower 'data.opsVisibility' -- data.upload now gates ZERO
+  // sidebar entries (its only other consumer, shell.js's "↑ Load files" item, isn't a sidebar
+  // nav label this render-based test can see at all), so denying it hides nothing here.
+  'data.upload': [],
   // 'Stream Health' (same perm as Data Manager) joins this list -- its icon '📡' does NOT
   // join, for the same reason in reverse: 'Signals' (analytics.store) still renders it.
-  'data.upload': ['Data Manager', 'Stream Health', '🗄'],
+  'data.opsVisibility': ['Data Manager', 'Stream Health', '🗄'],
   // 2026-10-15: 'Pay Rate History' (People section, owner request) is a brand-new entry, perm
   // payroll.view. '💰' does NOT join this list -- 'Opportunity $' (perm analytics.district)
   // already owns that icon, same "icon has another owner" shape noted on that entry above.

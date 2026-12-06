@@ -34,8 +34,16 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 });
 
 import { StoreKBEditor } from '../views/labor-tools.js';
+import { STORE_NAMES } from '../constants.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+// RBAC audit §4.5 (task #88, 2026-12-06): StoreKBEditor's picker now derives from the `stores`
+// prop instead of enumerating Object.keys(STORE_NAMES) directly (same View-As-Role scoping fix
+// as DARDaypartPanel etc. -- see that component's own header comment). This test is about the
+// Store Format/VLH-autopull fields, not scoping, so it passes every real store -- an unscoped
+// login, unchanged from this file's pre-existing behavior/intent.
+const ALL_STORES = Object.keys(STORE_NAMES).map(loc => ({ loc }));
 
 async function flush(container, maxTicks = 15) {
   let last = null;
@@ -72,7 +80,7 @@ describe('Restaurant Profiles — Store Format options (owner req 2026-10-12)', 
   });
 
   it('Store Format no longer offers Dessert Kiosk, and offers the three new non-traditional formats', async () => {
-    await act(async () => { root.render(React.createElement(StoreKBEditor, { onClose: () => {} })); });
+    await act(async () => { root.render(React.createElement(StoreKBEditor, { onClose: () => {}, stores: ALL_STORES })); });
     await flush(container);
     const profileTab = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Profile'));
     await act(async () => { profileTab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -103,7 +111,7 @@ describe('Restaurant Profiles — Layout & Equipment auto-pull from Store VLH Co
   });
 
   async function openProfileTab() {
-    await act(async () => { root.render(React.createElement(StoreKBEditor, { onClose: () => {} })); });
+    await act(async () => { root.render(React.createElement(StoreKBEditor, { onClose: () => {}, stores: ALL_STORES })); });
     await flush(container);
     const profileTab = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Profile'));
     await act(async () => { profileTab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -171,7 +179,7 @@ describe('Restaurant Profiles — a store with no Store VLH Config row degrades 
   it('no config row (this file\'s own default mock is overridden to {}) -- no crash, no badge, fields sit unselected', async () => {
     const supabaseLib = await import('../lib/supabase.js');
     const spy = vi.spyOn(supabaseLib, 'loadVlhStoreConfigs').mockResolvedValue({});
-    await act(async () => { root.render(React.createElement(StoreKBEditor, { onClose: () => {} })); });
+    await act(async () => { root.render(React.createElement(StoreKBEditor, { onClose: () => {}, stores: ALL_STORES })); });
     await flush(container);
     const profileTab = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Profile'));
     await act(async () => { profileTab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
