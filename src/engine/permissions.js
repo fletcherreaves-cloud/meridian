@@ -22,6 +22,11 @@
 // strictly for timeOffLockdownPanelIds()/buildTimeOffOnlyOverrideRows() below, so the "deny every
 // OTHER registered panel" list is derived from the real registry rather than hand-maintained.
 import { PANELS } from '../app/panel-registry.js';
+// The 5-tier default-nav preset (task #88 Stage 2) -- DEFAULT_ROLES below is run through it so the
+// code defaults and an org's persisted Settings -> Roles list (admin.js's "Apply 5-tier preset")
+// resolve through the exact same formula. That module imports only panel-registry.js, never this
+// file, so there is no import cycle.
+import { applyTierPreset } from './rbac-tier-preset.js';
 
 const ORG_ROLES_KEY = 'mf_org_roles_v1';
 
@@ -50,6 +55,12 @@ export const PERMISSION_GROUPS = [
       { key: 'analytics.brief',       label: 'Morning Brief' },
       { key: 'analytics.ai',          label: 'AI Scan, Why Engine, insights' },
       { key: 'analytics.integrity',   label: 'Data integrity & audit tools' },
+      // Signals' analyst-grade tabs (task #88 Stage 2, owner-approved 2026-12-06 -- memory/
+      // master-rbac-release-recommendation-2026-12-05.md §2/§1). The Signals PANEL stays open to
+      // every tier (its LiveOps tab is in every tier's default set), so a whole-panel
+      // disabledPanels entry can't express this; this key gates just the Scanner / Signal Lab /
+      // Graveyard tabs inside SignalsPanel. District altitude and up (om/do/vp + level-1).
+      { key: 'analytics.signalsLab',  label: 'Signals analyst tabs (Scanner, Signal Lab)' },
     ],
   },
   {
@@ -140,6 +151,7 @@ const SUPERVISOR_PERMS = {
   'analytics.brief':        true,
   'analytics.ai':           true,
   'analytics.integrity':    false,
+  'analytics.signalsLab':   false,  // Patch -- §2: Scanner/Signal Lab are Store/Patch-excluded
   'data.upload':            true,
   // Patch altitude -- recommended OUT of the sync-trigger surface (RBAC audit §4.4/§2); OM_PERMS
   // below overrides this back to true at District altitude, where the panels' content actually
@@ -170,6 +182,7 @@ const MANAGER_PERMS = {
   'analytics.brief':        true,
   'analytics.ai':           false,
   'analytics.integrity':    false,
+  'analytics.signalsLab':   false,
   'data.upload':            false,
   'data.opsVisibility':     false,
   'settings.view':          false,
@@ -208,6 +221,7 @@ const VP_PERMS = {
   'analytics.brief':        true,
   'analytics.ai':           true,
   'analytics.integrity':    true,
+  'analytics.signalsLab':   true,   // Executive -- inherited by DO_PERMS' spread
   'data.upload':            true,
   // District/Executive altitude -- the tier Data Manager/Stream Health's content actually
   // matches (RBAC audit §4.4/§2). Inherited by DO_PERMS' spread below with no override needed.
@@ -244,6 +258,9 @@ const OM_PERMS = {
   // District altitude -- SUPERVISOR_PERMS (area_supervisor, Patch) sets this false; OM is the
   // lowest District rung and the recommended floor for Data Manager/Stream Health (§4.4/§2).
   'data.opsVisibility':     true,
+  // District -- same floor as data.opsVisibility just above (§2: Scanner/Signal Lab default-visible
+  // at District/Executive only).
+  'analytics.signalsLab':   true,
 };
 
 const GM_PERMS = {
@@ -261,6 +278,7 @@ const GM_PERMS = {
   'analytics.brief':        true,
   'analytics.ai':           false,
   'analytics.integrity':    false,
+  'analytics.signalsLab':   false,
   'data.upload':            true,
   'data.opsVisibility':     false,
   'settings.view':          false,
@@ -288,6 +306,7 @@ const SM_AM_DM_PERMS = {
   'analytics.brief':        true,
   'analytics.ai':           false,
   'analytics.integrity':    false,
+  'analytics.signalsLab':   false,
   'data.upload':            false,
   'data.opsVisibility':     false,
   'settings.view':          false,
@@ -315,7 +334,14 @@ export const ROLE_PERMISSION_TEMPLATES = {
 // ── Built-in roles ─────────────────────────────────────────────────────────────
 // Ordered top (most authority, level 1) to bottom (least authority, level 7+) for readability;
 // `level` is the field that actually governs authority, not array order.
-export const DEFAULT_ROLES = [
+//
+// Wrapped in applyTierPreset (task #88 Stage 2, owner-approved 2026-12-06): every tiered role's
+// disabledPanels is (the literal below − §2's IN for its tier) ∪ §2's OUT for its tier -- see
+// src/engine/rbac-tier-preset.js's header for the exact rule, and for why some §2 entries are
+// deliberately NOT expressed as disabledPanels. The literal arrays below are the PRE-preset
+// baseline (e.g. gm's 2026-11-03 trim) and stay as written so the preset's "§2 is silent -> keep
+// what was there" behavior is visible and testable, not folded away.
+export const DEFAULT_ROLES = applyTierPreset([
   // Pre-existing system/utility roles -- kept exactly as they were (see file-header note).
   { id: 'admin',           label: 'Admin',            level: 1, color: '#f59e0b', system: true,  permissions: ADMIN_PERMS },
   // The 7-rung review-hierarchy ladder (new, dispatch #148).
@@ -331,6 +357,10 @@ export const DEFAULT_ROLES = [
   // validation which stays visible via Food Cost, cross-store comparison/correlation tools, and
   // the Reports Hub's newer analytical deep-dives). A GM with no panel named here behaves exactly
   // as before this change -- this is purely a trim, not a new restriction mechanism.
+  // ⚠️ This literal is the PRE-preset baseline, not the effective list: applyTierPreset (above)
+  // removes every id §2 puts IN the Store tier (loc-intel/trends/signals/conversion-efficiency/
+  // oil-efficiency/weather-impact/item-velocity/channel-mix/cash-variance-pattern) and adds §2's
+  // Store OUT. 'ranking' survives because §2 never mentions it for Store.
   { id: 'gm',              label: 'GM (General Manager)', level: 6, color: '#14b8a6', system: true,  permissions: GM_PERMS,
     disabledPanels: ['pricing-engine', 'promo-roi', 'loc-intel', 'trends', 'signals', 'ranking',
       'conversion-efficiency', 'oil-efficiency', 'weather-impact', 'price-change-impact',
@@ -339,7 +369,7 @@ export const DEFAULT_ROLES = [
   { id: 'sm_am_dm',        label: 'SM / AM / DM',      level: 7, color: '#84cc16', system: true,  permissions: SM_AM_DM_PERMS },
   // Pre-existing system/utility role -- kept exactly as it was (see file-header note).
   { id: 'manager',         label: 'Manager',          level: 3, color: '#22c55e', system: false, permissions: MANAGER_PERMS },
-];
+]);
 
 // ── "N levels above" resolver (dispatch #148) ──────────────────────────────────
 // Pure function: given two role ids and a ladder (an array of role-like objects each carrying
@@ -431,6 +461,28 @@ export function mergeMissingDefaultRoles(roles) {
   return missing.length ? [...roles, ...missing] : roles;
 }
 
+// A THIRD instance of the same "persisted list wins wholesale" masking, measured live 2026-12-06
+// (task #88 Stage 2): production's persisted org_config.org_roles (last saved 2026-11-13) predates
+// every permission key added since -- e.g. its vp/do entries carry no `payroll.view`,
+// `projections.own` or `data.opsVisibility` key at all. hasPermission() reads a missing key as
+// false (`!!undefined`), so Stage 1's `data.opsVisibility` split (#2201) silently took Data
+// Manager / Stream Health AWAY from om/do/vp in production instead of keeping it for them, and VP
+// has never actually received the owner's 2026-11-11 payroll.view correction. A missing key is
+// never an owner decision (RolesTab writes an explicit true/false for anything it toggles), so
+// this fills ONLY absent keys, ONLY on the 9 built-in role ids, from that role's own code template
+// -- an explicitly persisted value (true or false) is never touched, and a custom role gets
+// nothing filled (fail closed, same as hasPermission for an unknown key).
+export function mergeMissingPermissionKeys(roles) {
+  return roles.map(r => {
+    const tpl = ROLE_PERMISSION_TEMPLATES[r?.id];
+    if (!tpl) return r;
+    const have = r.permissions || {};
+    const missing = Object.keys(tpl).filter(k => !(k in have));
+    if (!missing.length) return r;
+    return { ...r, permissions: { ...have, ...Object.fromEntries(missing.map(k => [k, tpl[k]])) } };
+  });
+}
+
 // The 7 rungs dispatch #148 defined the real ladder over -- see DEFAULT_ROLES' own "7-rung
 // review-hierarchy ladder" comment above. 'admin'/'manager' are DELIBERATELY excluded (kept
 // "exactly as they were", per that same file-header note) -- their level never gets reconciled.
@@ -461,7 +513,7 @@ export function getOrgRoles() {
     const raw = localStorage.getItem(ORG_ROLES_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length) return reconcileLadderLevels(mergeMissingDefaultRoles(parsed));
+      if (Array.isArray(parsed) && parsed.length) return mergeMissingPermissionKeys(reconcileLadderLevels(mergeMissingDefaultRoles(parsed)));
     }
   } catch {}
   return DEFAULT_ROLES.map(r => ({ ...r, permissions: { ...r.permissions } }));
@@ -476,7 +528,7 @@ export async function syncOrgRolesFromSupabase(sb) {
   try {
     const { data } = await sb.from('org_config').select('data').eq('key', 'org_roles').maybeSingle();
     if (data?.data && Array.isArray(data.data) && data.data.length) {
-      const merged = reconcileLadderLevels(mergeMissingDefaultRoles(data.data));
+      const merged = mergeMissingPermissionKeys(reconcileLadderLevels(mergeMissingDefaultRoles(data.data)));
       saveOrgRoles(merged);
       return merged;
     }

@@ -8,6 +8,14 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_ROLES, isPanelEnabledForRole } from '../engine/permissions.js';
 import { PANEL_BY_ID } from '../app/panel-registry.js';
+import { TIER_PRESET, tierDisabledPanels } from '../engine/rbac-tier-preset.js';
+
+// ⚠️ SUPERSEDED IN PART 2026-12-06 by the owner-approved 5-tier preset (task #88 Stage 2,
+// memory/dispatch-rbac-5tier-preset-2026-12-06.md): GM_DISABLED below is still the literal
+// pre-preset baseline in DEFAULT_ROLES, but the effective list is now
+// (GM_DISABLED − Store-tier IN) ∪ Store-tier OUT. The 2026-11-03 trims §2 is silent about (e.g.
+// 'ranking') still hold; the ones §2 explicitly puts IN the Store default (signals, trends,
+// loc-intel, ...) are now visible. The "exactly 18" assertion was retired for that reason.
 
 const GM_DISABLED = ['pricing-engine', 'promo-roi', 'loc-intel', 'trends', 'signals', 'ranking',
   'conversion-efficiency', 'oil-efficiency', 'weather-impact', 'price-change-impact',
@@ -30,23 +38,27 @@ describe('GM disabledPanels — applied from the role-routines plan (2026-11-03)
     for (const id of GM_KEEP_VISIBLE) expect(PANEL_BY_ID[id], `unknown panel id: ${id}`).toBeTruthy();
   });
 
-  it('DEFAULT_ROLES gm carries exactly the 18 recommended ids, nothing more or fewer', () => {
-    expect(gmRole.disabledPanels).toBeTruthy();
-    expect([...gmRole.disabledPanels].sort()).toEqual([...GM_DISABLED].sort());
+  it('DEFAULT_ROLES gm = (2026-11-03 trim − §2 Store IN) ∪ §2 Store OUT', () => {
+    const storeIn = new Set(TIER_PRESET.store.in);
+    const expected = new Set([...GM_DISABLED.filter(id => !storeIn.has(id)), ...tierDisabledPanels('store')]);
+    expect([...gmRole.disabledPanels].sort()).toEqual([...expected].sort());
   });
 
-  it('isPanelEnabledForRole denies every panel on the trim list for gm', () => {
-    for (const id of GM_DISABLED) expect(isPanelEnabledForRole(id, 'gm', DEFAULT_ROLES)).toBe(false);
+  it('isPanelEnabledForRole denies every trim-list panel §2 does not put IN the Store default, and allows the ones it does', () => {
+    const storeIn = new Set(TIER_PRESET.store.in);
+    for (const id of GM_DISABLED) expect(isPanelEnabledForRole(id, 'gm', DEFAULT_ROLES), id).toBe(storeIn.has(id));
+    expect(isPanelEnabledForRole('ranking', 'gm', DEFAULT_ROLES)).toBe(false); // §2-silent trim kept
+    expect(isPanelEnabledForRole('signals', 'gm', DEFAULT_ROLES)).toBe(true);  // §2 Store IN (LiveOps)
   });
 
   it('isPanelEnabledForRole still allows every direct-match routine panel for gm', () => {
     for (const id of GM_KEEP_VISIBLE) expect(isPanelEnabledForRole(id, 'gm', DEFAULT_ROLES)).toBe(true);
   });
 
-  it('the same trimmed panels stay fully visible to area_supervisor and om (no change for those roles)', () => {
+  it('the gm trim never leaks to area_supervisor/om -- they only lose what their OWN tier\'s §2 OUT names', () => {
     for (const id of GM_DISABLED) {
-      expect(isPanelEnabledForRole(id, 'area_supervisor', DEFAULT_ROLES)).toBe(true);
-      expect(isPanelEnabledForRole(id, 'om', DEFAULT_ROLES)).toBe(true);
+      expect(isPanelEnabledForRole(id, 'area_supervisor', DEFAULT_ROLES), id).toBe(!tierDisabledPanels('patch').includes(id));
+      expect(isPanelEnabledForRole(id, 'om', DEFAULT_ROLES), id).toBe(!tierDisabledPanels('district').includes(id));
     }
   });
 
