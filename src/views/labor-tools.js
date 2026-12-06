@@ -716,7 +716,7 @@ function ModelAssignmentPanel({stores, ds, settings, userEvents, onClose}) {
       alert('Load an Operations Report first — no data to backtest.'); return;
     }
     if (!window.confirm(
-      'Re-run Model Assignment Backtest for all '+Object.keys(STORE_NAMES).length+' stores × 3 horizons?\n\n' +
+      'Re-run Model Assignment Backtest for '+LOCS.length+' store'+(LOCS.length===1?'':'s')+' × 3 horizons?\n\n' +
       'This tests DOW, AE, EWMA, and DI (where calibrated) on live forecastDay data ' +
       'and writes the winners back as model assignments.\n\n' +
       'Manual overrides you\'ve set are preserved.\n' +
@@ -726,7 +726,7 @@ function ModelAssignmentPanel({stores, ds, settings, userEvents, onClose}) {
     cancelRef.current = false;
     setBtRunning(true);
     setBtSummary(null);
-    setBtProg({storesDone:0, storesTotal:Object.keys(STORE_NAMES).length, storeName:'Starting…', hz:'', model:'', status:''});
+    setBtProg({storesDone:0, storesTotal:LOCS.length, storeName:'Starting…', hz:'', model:'', status:''});
 
     try {
       const result = await runModelAssignmentBacktest(
@@ -734,7 +734,8 @@ function ModelAssignmentPanel({stores, ds, settings, userEvents, onClose}) {
         (info) => {
           if (cancelRef.current) return;
           setBtProg({...info});
-        }
+        },
+        LOCS
       );
       if (!cancelRef.current) {
         // Persist the summary only — the full per-store × horizon MAPE matrix

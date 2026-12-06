@@ -8805,3 +8805,397 @@ export async function loadEmployeeTenure() {
   if (error || !data) { console.warn('[qsr_employee_tenure] load error:', error); return []; }
   return data;
 }
+
+// ============================================================================
+// Time Off (Vacation + PTO) -- owner request 2026-12-05, schema live 2026-12-06
+// (supabase/schema-time-off.sql, 11 tables). RLS already scopes every read/write to self,
+// overseer (accessible_locs/my_locs()), or Time Off Admin per that file's own policies -- no
+// extra client-side scoping here, same convention as every loader above. Pure resolution logic
+// (eligible-roster union, approval-chain resolution, balance/blackout math) lives in
+// src/engine/time-off.js, not here -- this file is I/O only, per the repo's own engine/lib split.
+// ============================================================================
+
+async function _currentUid() {
+  if (!supabase) return null;
+  const { data } = await supabase.auth.getUser();
+  return data?.user?.id || null;
+}
+
+// Generic app-side audit write -- covers every write surface above EXCEPT the two tables
+// (time_off_account_status / time_off_exception_dismissals) that already log themselves via a
+// DB trigger (schema-time-off.sql's log_time_off_account_status()/log_time_off_exception_
+// dismissal()). Calling this for those two as well would double-log, so their own save
+// functions below deliberately do NOT call it.
+export async function writeTimeOffAuditLog({ action, targetType, targetId, before = null, after = null }) {
+  if (!supabase) return;
+  const uid = await _currentUid();
+  const { error } = await supabase.from('time_off_audit_log').insert({
+    actor_id: uid, action, target_type: targetType, target_id: targetId != null ? String(targetId) : null,
+    before_data: before, after_data: after,
+    device_info: (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : null,
+  });
+  if (error) console.warn('[time_off_audit_log] write error:', error.message);
+}
+
+export async function loadTimeOffAuditLog({ limit = 200 } = {}) {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_audit_log')
+    .select('id, actor_id, action, target_type, target_id, before_data, after_data, device_info, created_at')
+    .order('created_at', { ascending: false }).limit(limit);
+  if (error) { console.warn('[time_off_audit_log] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, actorId: r.actor_id, action: r.action, targetType: r.target_type, targetId: r.target_id,
+    before: r.before_data, after: r.after_data, deviceInfo: r.device_info, createdAt: r.created_at,
+  }));
+}
+
+export async function loadTimeOffPolicies() {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from('time_off_policies').select('*').eq('id', 1).maybeSingle();
+  if (error) { console.warn('[time_off_policies] load error:', error.message); return null; }
+  if (!data) return null;
+  return {
+    vacationDaysPerYear: Number(data.vacation_days_per_year), ptoDaysPerYear: Number(data.pto_days_per_year),
+    carryoverRule: data.carryover_rule, carryoverCapDays: data.carryover_cap_days,
+    grantMonth: data.grant_month, grantDay: data.grant_day, prorationMethod: data.proration_method,
+  };
+}
+
+export async function saveTimeOffPolicies(patch) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const row = { id: 1, updated_at: new Date().toISOString() };
+  if (patch.vacationDaysPerYear != null) row.vacation_days_per_year = patch.vacationDaysPerYear;
+  if (patch.ptoDaysPerYear != null) row.pto_days_per_year = patch.ptoDaysPerYear;
+  if (patch.carryoverRule != null) row.carryover_rule = patch.carryoverRule;
+  if (patch.carryoverCapDays !== undefined) row.carryover_cap_days = patch.carryoverCapDays;
+  if (patch.grantMonth != null) row.grant_month = patch.grantMonth;
+  if (patch.grantDay != null) row.grant_day = patch.grantDay;
+  if (patch.prorationMethod != null) row.proration_method = patch.prorationMethod;
+  const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'policy.edit', targetType: 'time_off_policies', targetId: '1', after: patch });
+  return { error: null };
+}
+
+export async function loadTimeOffAdmins() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_admins').select('person_id, super_admin, granted_by, granted_at');
+  if (error) { console.warn('[time_off_admins] load error:', error.message); return []; }
+  return (data || []).map(r => ({ personId: r.person_id, superAdmin: !!r.super_admin, grantedBy: r.granted_by, grantedAt: r.granted_at }));
+}
+
+export async function grantTimeOffAdmin({ personId, superAdmin = false }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await _currentUid();
+  const { error } = await supabase.from('time_off_admins').upsert(
+    { person_id: personId, super_admin: !!superAdmin, granted_by: uid, granted_at: new Date().toISOString() },
+    { onConflict: 'person_id' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'admin.grant', targetType: 'time_off_admins', targetId: personId, after: { superAdmin } });
+  return { error: null };
+}
+
+export async function revokeTimeOffAdmin(personId) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_admins').delete().eq('person_id', personId);
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'admin.revoke', targetType: 'time_off_admins', targetId: personId });
+  return { error: null };
+}
+
+export async function loadTimeOffBalances({ year } = {}) {
+  if (!supabase) return [];
+  let q = supabase.from('time_off_balances')
+    .select('person_id, loc, bucket, year, granted_days, carried_in_days, used_days, adjusted_days, updated_at');
+  if (year) q = q.eq('year', year);
+  const { data, error } = await q;
+  if (error) { console.warn('[time_off_balances] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    personId: r.person_id, loc: r.loc, bucket: r.bucket, year: r.year,
+    grantedDays: Number(r.granted_days), carriedInDays: Number(r.carried_in_days),
+    usedDays: Number(r.used_days), adjustedDays: Number(r.adjusted_days), updatedAt: r.updated_at,
+  }));
+}
+
+export async function saveTimeOffBalance({ personId, loc, bucket, year, grantedDays, carriedInDays, adjustedDays }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const row = { person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket, year, updated_at: new Date().toISOString() };
+  if (grantedDays != null) row.granted_days = grantedDays;
+  if (carriedInDays != null) row.carried_in_days = carriedInDays;
+  if (adjustedDays != null) row.adjusted_days = adjustedDays;
+  const { error } = await supabase.from('time_off_balances').upsert(row, { onConflict: 'person_id,bucket,year' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'balance.adjust', targetType: 'time_off_balances', targetId: `${personId}:${bucket}:${year}`, after: { grantedDays, carriedInDays, adjustedDays } });
+  return { error: null };
+}
+
+export async function loadTimeOffRequests({ personId } = {}) {
+  if (!supabase) return [];
+  let q = supabase.from('time_off_requests')
+    .select('id, person_id, loc, bucket, start_date, end_date, days_requested, note, status, current_step, awarded_by, paid, created_at, decided_at');
+  if (personId) q = q.eq('person_id', personId);
+  const { data, error } = await q.order('created_at', { ascending: false });
+  if (error) { console.warn('[time_off_requests] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, personId: r.person_id, loc: r.loc, bucket: r.bucket, startDate: r.start_date, endDate: r.end_date,
+    daysRequested: Number(r.days_requested), note: r.note, status: r.status, currentStep: r.current_step,
+    awardedBy: r.awarded_by, paid: r.paid, createdAt: r.created_at, decidedAt: r.decided_at,
+  }));
+}
+
+export async function submitTimeOffRequest({ personId, loc, bucket, startDate, endDate, daysRequested, note }) {
+  if (!supabase) return { error: 'Supabase not configured', id: null };
+  const row = {
+    person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket,
+    start_date: startDate, end_date: endDate, days_requested: daysRequested, note: note || null,
+  };
+  const { data, error } = await supabase.from('time_off_requests').insert(row).select('id').single();
+  if (error) return { error: error.message, id: null };
+  await writeTimeOffAuditLog({ action: 'request.submit', targetType: 'time_off_requests', targetId: data.id, after: row });
+  return { error: null, id: data.id };
+}
+
+export async function decideTimeOffRequest({ id, status, comment }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { data: before } = await supabase.from('time_off_requests').select('status').eq('id', id).maybeSingle();
+  const { error } = await supabase.from('time_off_requests')
+    .update({ status, decided_at: new Date().toISOString() }).eq('id', id);
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({
+    action: status === 'approved' ? 'request.approve' : 'request.deny',
+    targetType: 'time_off_requests', targetId: id, before: before || null, after: { status, comment: comment || null },
+  });
+  return { error: null };
+}
+
+export async function cancelTimeOffRequest(id) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_requests')
+    .update({ status: 'cancelled', decided_at: new Date().toISOString() }).eq('id', id);
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'request.cancel', targetType: 'time_off_requests', targetId: id });
+  return { error: null };
+}
+
+// Admin-awarded supplemental time off (owner decision, 2026-12-05) -- the ONE write path that
+// inserts a request row NOT keyed to the caller's own auth.uid(); relies on the "admin insert"
+// RLS policy added alongside the original self-insert one. `bucket`/`paid` pass through as
+// given rather than being forced -- only 'unpaid' forces paid=false, per the DB check constraint.
+export async function awardTimeOff({ personId, loc, bucket, startDate, endDate, daysRequested, note, paid = true }) {
+  if (!supabase) return { error: 'Supabase not configured', id: null };
+  const uid = await _currentUid();
+  const row = {
+    person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''),
+    bucket: bucket === 'unpaid' ? 'unpaid' : bucket, paid: bucket === 'unpaid' ? false : !!paid,
+    start_date: startDate, end_date: endDate, days_requested: daysRequested, note: note || null,
+    status: 'approved', awarded_by: uid, decided_at: new Date().toISOString(),
+  };
+  const { data, error } = await supabase.from('time_off_requests').insert(row).select('id').single();
+  if (error) return { error: error.message, id: null };
+  await writeTimeOffAuditLog({ action: 'request.award', targetType: 'time_off_requests', targetId: data.id, after: row });
+  return { error: null, id: data.id };
+}
+
+export async function getTimeOffOverlapCount({ loc, startDate, endDate }) {
+  if (!supabase) return 0;
+  const { data, error } = await supabase.rpc('time_off_overlap_count', {
+    p_loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), p_start_date: startDate, p_end_date: endDate,
+  });
+  if (error) { console.warn('[time_off_overlap_count] rpc error:', error.message); return 0; }
+  return Number(data) || 0;
+}
+
+export async function loadTimeOffApprovalRouting() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_approval_routing')
+    .select('id, loc, person_id, step_order, approver_person_id, escalate_after_hours')
+    .order('step_order', { ascending: true });
+  if (error) { console.warn('[time_off_approval_routing] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, loc: r.loc, personId: r.person_id, stepOrder: r.step_order,
+    approverPersonId: r.approver_person_id, escalateAfterHours: r.escalate_after_hours,
+  }));
+}
+
+export async function saveTimeOffApprovalRoutingRow({ id, loc, personId, stepOrder, approverPersonId, escalateAfterHours }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const row = {
+    loc: loc || null, person_id: personId || null, step_order: stepOrder,
+    approver_person_id: approverPersonId, escalate_after_hours: escalateAfterHours ?? null,
+    updated_at: new Date().toISOString(),
+  };
+  if (id) row.id = id;
+  const { error } = await supabase.from('time_off_approval_routing').upsert(row, { onConflict: 'id' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({
+    action: 'routing.edit', targetType: 'time_off_approval_routing',
+    targetId: id || `${loc || 'org'}:${personId || ''}:${stepOrder}`, after: row,
+  });
+  return { error: null };
+}
+
+export async function deleteTimeOffApprovalRoutingRow(id) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_approval_routing').delete().eq('id', id);
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'routing.edit', targetType: 'time_off_approval_routing', targetId: id, after: { deleted: true } });
+  return { error: null };
+}
+
+export async function loadTimeOffApprovalSteps(requestId) {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_approval_steps')
+    .select('id, request_id, step_order, approver_role, approver_person_id, escalate_after_hours, decision, decided_at, escalated_at, comment')
+    .eq('request_id', requestId).order('step_order', { ascending: true });
+  if (error) { console.warn('[time_off_approval_steps] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, requestId: r.request_id, stepOrder: r.step_order, approverRole: r.approver_role,
+    approverPersonId: r.approver_person_id, escalateAfterHours: r.escalate_after_hours,
+    decision: r.decision, decidedAt: r.decided_at, escalatedAt: r.escalated_at, comment: r.comment,
+  }));
+}
+
+// Snapshots a resolved approval chain (src/engine/time-off.js's resolveApprovalChain output,
+// with `approverRole` attached by the caller from its own already-loaded profiles map) onto one
+// request at submit time -- schema-time-off.sql's own documented design: a later routing edit
+// must never rewrite a request already in flight.
+export async function saveTimeOffApprovalSteps(requestId, steps) {
+  if (!supabase || !steps?.length) return { error: null };
+  const rows = steps.map(s => ({
+    request_id: requestId, step_order: s.stepOrder, approver_role: s.approverRole || 'manager',
+    approver_person_id: s.approverPersonId || null, escalate_after_hours: s.escalateAfterHours ?? null,
+  }));
+  const { error } = await supabase.from('time_off_approval_steps').insert(rows);
+  if (error) console.warn('[time_off_approval_steps] write error:', error.message);
+  return { error: error ? error.message : null };
+}
+
+export async function decideTimeOffApprovalStep({ id, decision, comment }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_approval_steps')
+    .update({ decision, decided_at: new Date().toISOString(), comment: comment || null }).eq('id', id);
+  return { error: error ? error.message : null };
+}
+
+export async function loadTimeOffBlackoutDates() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_blackout_dates')
+    .select('id, loc, start_date, end_date, reason, requires_level').order('start_date', { ascending: true });
+  if (error) { console.warn('[time_off_blackout_dates] load error:', error.message); return []; }
+  return (data || []).map(r => ({ id: r.id, loc: r.loc, startDate: r.start_date, endDate: r.end_date, reason: r.reason, requiresLevel: r.requires_level }));
+}
+
+export async function saveTimeOffBlackoutDate({ id, loc, startDate, endDate, reason, requiresLevel }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const row = { loc: loc || null, start_date: startDate, end_date: endDate, reason: reason || null, requires_level: requiresLevel ?? null };
+  if (id) row.id = id;
+  const { error } = await supabase.from('time_off_blackout_dates').upsert(row, { onConflict: 'id' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'blackout.edit', targetType: 'time_off_blackout_dates', targetId: id || `${loc || 'org'}:${startDate}`, after: row });
+  return { error: null };
+}
+
+export async function deleteTimeOffBlackoutDate(id) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_blackout_dates').delete().eq('id', id);
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'blackout.edit', targetType: 'time_off_blackout_dates', targetId: id, after: { deleted: true } });
+  return { error: null };
+}
+
+export async function loadTimeOffRequestDraft(personId) {
+  if (!supabase || !personId) return null;
+  const { data, error } = await supabase.from('time_off_request_drafts').select('payload, updated_at').eq('person_id', personId).maybeSingle();
+  if (error) { console.warn('[time_off_request_drafts] load error:', error.message); return null; }
+  return data ? { payload: data.payload, updatedAt: data.updated_at } : null;
+}
+
+export async function saveTimeOffRequestDraft({ personId, payload }) {
+  if (!supabase || !personId) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_request_drafts')
+    .upsert({ person_id: personId, payload, updated_at: new Date().toISOString() }, { onConflict: 'person_id' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'request.draft_save', targetType: 'time_off_request_drafts', targetId: personId, after: payload });
+  return { error: null };
+}
+
+export async function clearTimeOffRequestDraft(personId) {
+  if (!supabase || !personId) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_request_drafts').delete().eq('person_id', personId);
+  return { error: error ? error.message : null };
+}
+
+export async function loadTimeOffAccountStatus() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_account_status').select('person_id, status, reason, changed_by, changed_at');
+  if (error) { console.warn('[time_off_account_status] load error:', error.message); return []; }
+  return (data || []).map(r => ({ personId: r.person_id, status: r.status, reason: r.reason, changedBy: r.changed_by, changedAt: r.changed_at }));
+}
+
+// No app-side writeTimeOffAuditLog() call here -- the log_time_off_account_status() DB trigger
+// (schema-time-off.sql) writes it automatically on every insert/update of this table.
+export async function setTimeOffAccountStatus({ personId, status, reason }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await _currentUid();
+  const { error } = await supabase.from('time_off_account_status')
+    .upsert({ person_id: personId, status, reason: reason || null, changed_by: uid, changed_at: new Date().toISOString() }, { onConflict: 'person_id' });
+  return { error: error ? error.message : null };
+}
+
+export async function loadTimeOffExceptionDismissals() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_exception_dismissals')
+    .select('id, loc, candidate_key, reason, dismissed_by, dismissed_at, undone_by, undone_at');
+  if (error) { console.warn('[time_off_exception_dismissals] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, loc: r.loc, candidateKey: r.candidate_key, reason: r.reason,
+    dismissedBy: r.dismissed_by, dismissedAt: r.dismissed_at, undoneBy: r.undone_by, undoneAt: r.undone_at,
+  }));
+}
+
+// No app-side writeTimeOffAuditLog() call here either -- log_time_off_exception_dismissal()
+// covers it, same reasoning as setTimeOffAccountStatus above.
+export async function dismissTimeOffException({ loc, candidateKey, reason }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await _currentUid();
+  const row = {
+    loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), candidate_key: candidateKey,
+    reason: reason || null, dismissed_by: uid, dismissed_at: new Date().toISOString(), undone_by: null, undone_at: null,
+  };
+  const { error } = await supabase.from('time_off_exception_dismissals').upsert(row, { onConflict: 'loc,candidate_key' });
+  return { error: error ? error.message : null };
+}
+
+export async function undoTimeOffExceptionDismissal(id) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await _currentUid();
+  const { error } = await supabase.from('time_off_exception_dismissals')
+    .update({ undone_by: uid, undone_at: new Date().toISOString() }).eq('id', id);
+  return { error: error ? error.message : null };
+}
+
+// Eligible-roster union sources (src/engine/time-off.js's buildEligibleRoster consumes all
+// three). loadLifelenzEmployeeRoster() legitimately returns [] for any caller who isn't
+// admin/owner/do -- that table's RLS is wage-data-gated (schema-lifelenz-employee-roster.sql),
+// not a bug in this loader; see that engine function's own header comment.
+export async function loadTimeOffEligibleProfiles() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person');
+  if (error) { console.warn('[profiles] load error (time off eligible roster):', error.message); return []; }
+  return data || [];
+}
+
+export async function loadLifelenzEmployeeRoster() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('lifelenz_employee_roster')
+    .select('loc, person_key, full_name, job_title_code, status');
+  if (error) { console.warn('[lifelenz_employee_roster] load error:', error.message); return []; }
+  return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, fullName: r.full_name, jobTitleCode: r.job_title_code, status: r.status }));
+}
+
+export async function loadLifelenzEmployeeContact() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('lifelenz_employee_contact').select('loc, person_key, email, cell_phone');
+  if (error) { console.warn('[lifelenz_employee_contact] load error:', error.message); return []; }
+  return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, email: r.email, cellPhone: r.cell_phone }));
+}

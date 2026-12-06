@@ -155,6 +155,12 @@ export const PANELS = [
   // inconsistency; see supabase/schema-payroll-view-add-vp-2026-11-11.sql) -- this key only
   // gates the nav entry, same relationship every permission key here has to its own RLS.
   { id:'pay-rate-history', label:'Pay Rate History', icon:'💰', perm:'payroll.view', kind:'nav', section:'people', route:true },
+  // Time Off (Vacation + PTO) -- owner request 2026-12-05, schema live + real build 2026-12-06.
+  // perm:null -- every logged-in role is a potential requester; the panel itself differentiates
+  // My Time Off / Approvals / Admin internally (RLS-enforced server-side too, not just UI).
+  // kind:'test-kitchen' per the standing rule every new panel starts there; section:'people' is
+  // its real eventual home already, so promotion later is the usual one-field kind: flip.
+  { id:'time-off', label:'Time Off', icon:'🌴', perm:null, kind:'test-kitchen', section:'people', route:true, tkOrder:25 },
   // Daily Review (Notes 75, owner 2026-11-12 night) -- "answer the questions up front each day":
   // Sales/Service/Controls/FOB vs target for yesterday, one store at a time, Service daypart-
   // called-out (engine/daily-review.js). GM-only for now; Supervisor/OM notes still pending.

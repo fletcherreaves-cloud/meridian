@@ -5,9 +5,14 @@
 // lifelenz-punch-edit-audit test file already gives for testing this scripts/ module this way.
 //
 // All fixtures below are 100% synthetic (fake names, fake ids, fake SSN/DOB/address/phone/email)
-// -- matching this repo's standing PII-fixture discipline. The SSN/DOB/address/phone/email
+// -- matching this repo's standing PII-fixture discipline. The SSN/DOB/address/emergency-contact
 // columns are deliberately INCLUDED in the fixture CSV (exactly like the real LifeLenz report)
 // specifically to prove parseEmployeeRosterCSV() never reads them into a row.
+//
+// ⚠️ UPDATED 2026-12-05 (owner decision, Time Off system): email/cellPhone are now DELIBERATELY
+// parsed (see ROSTER_ALLOWED_HEADERS in scripts/lifelenz-pull.mjs) -- the test below was changed
+// from asserting their absence to asserting their presence. SSN/DOB/address/emergency-contact
+// are unaffected and still must never appear in a parsed row.
 import { describe, it, expect } from 'vitest';
 import { parseEmployeeRosterCSV, resolveRosterPersonKeys, normalizeRosterName } from '../../scripts/lifelenz-pull.mjs';
 
@@ -43,15 +48,28 @@ describe('parseEmployeeRosterCSV()', () => {
     expect(r.status).toBe('Active');
     expect(r.hireDate).toBeInstanceOf(Date);
 
-    // The real point of this test: none of the PII columns the CSV carries ever make it into
-    // the parsed row object at all -- not as a named field, not under any key.
+    // email/cellPhone ARE now deliberately parsed (owner decision, 2026-12-05, Time Off system) --
+    // this is the one place in the CSV's wide PII surface the allowlist intentionally includes.
+    expect(r.email).toBe('jordan.rivera@example.test');
+    expect(r.cellPhone).toBe('5557654321');
+
+    // The real point of this test now: every OTHER PII column the CSV carries still never makes
+    // it into the parsed row object at all -- not as a named field, not under any key.
     const json = JSON.stringify(r).toLowerCase();
     expect(json).not.toContain('555-00-1234'); // SSN
     expect(json).not.toContain('01/15/1995');   // DOB
     expect(json).not.toContain('123 fake st');  // street address
-    expect(json).not.toContain('5551234567');   // phone
-    expect(json).not.toContain('jordan.rivera@example.test'); // email
+    expect(json).not.toContain('5551234567');   // home phone (note: NOT cellPhone -- that one IS kept, asserted above)
     expect(json).not.toContain('pat rivera');   // emergency contact
+  });
+
+  it('parses a row with no email/cellphone as null, not a missing key', () => {
+    const text = csv([
+      '0099999,Alex,Kim,,,,,,,,,,,,,,,2026-02-01,2026-02-01,00650,12.00,,,,,,Active,,',
+    ]);
+    const r = parseEmployeeRosterCSV(text)[0];
+    expect(r.email).toBeNull();
+    expect(r.cellPhone).toBeNull();
   });
 
   it('parses a terminated employee row (termination date/reason)', () => {

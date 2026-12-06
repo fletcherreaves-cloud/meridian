@@ -24,9 +24,12 @@
 -- ask for fewer columns (unlike QSRSoft's roster endpoint) — the discipline has to live entirely
 -- in how the pull script PARSES the response. This table only ever gets the columns the parser
 -- explicitly reads: loc, name, job title, hire/restaurant-start date, pay rate, status,
--- termination date/reason. SSN/DOB/address/phone/email/emergency-contact are never parsed into
--- a row at all, so they can't land here even by accident — see
--- scripts/lifelenz-pull.mjs's parseEmployeeRosterCSV() for the exact allowlist-by-omission.
+-- termination date/reason. SSN/DOB/address/emergency-contact are never parsed into a row at all,
+-- so they can't land here even by accident. ⚠️ UPDATED 2026-12-05: email/cellPhone ARE now parsed
+-- (owner decision, for the Time Off system) but are routed to the separate
+-- lifelenz_employee_contact table, never written into THIS wage-gated one — see
+-- scripts/lifelenz-pull.mjs's parseEmployeeRosterCSV()/upsertEmployeeContact() and
+-- schema-lifelenz-employee-contact.sql's header for the full why.
 --
 -- person_key: the roster report's response CSV does NOT echo back an employee ID (only
 -- first/last name), even though the REQUEST takes a LifeLenz employment-id array. The pull

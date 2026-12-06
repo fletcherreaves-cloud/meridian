@@ -1317,11 +1317,21 @@ async function pullShiftAssignments(token, schedules, start, end) {
 // -- there is no selectCols-style param to ask for fewer, unlike QSRSoft's roster endpoint. The
 // allowlist is enforced here, at parse time, by simply never reading those columns into a row at
 // all -- see ROSTER_ALLOWED_HEADERS below. Nothing outside that set is ever looked up.
+//
+// email/cellPhone (added 2026-12-05, owner decision for the Time Off system -- "use auto pull for
+// lifelenz employee data... not blocked by them"): a deliberate, explicit widening of the
+// allowlist by exactly these two fields, confirmed real and populated in a live owner-provided
+// export. They are parsed here alongside everything else, but NEVER written to
+// lifelenz_employee_roster (that table is wage-data-gated, Owner/Admin/DO only) -- see
+// upsertEmployeeContact() below, which writes them to the separate, more-widely-readable
+// lifelenz_employee_contact table instead. SSN/DOB/address/emergency-contact remain off the
+// allowlist entirely; this did not loosen those.
 const ROSTER_ALLOWED_HEADERS = {
   loc: 'home store nsn', firstName: 'first name', lastName: 'last name',
   hireDate: 'hire date', restaurantStartDate: 'restaurant start date',
   jobTitleCode: 'primary jtc', payRate: 'pay rate', status: 'status',
   terminationDate: 'termination date', terminationReason: 'termination reason',
+  email: 'email', cellPhone: 'cellphone',
 };
 
 function normalizeRosterName(first, last) {
@@ -1366,6 +1376,8 @@ function parseEmployeeRosterCSV(text) {
       status: I.status >= 0 ? (r[I.status] || null) : null,
       terminationDate: I.terminationDate >= 0 ? parseDate(r[I.terminationDate]) : null,
       terminationReason: I.terminationReason >= 0 ? (r[I.terminationReason] || null) : null,
+      email: I.email >= 0 ? (r[I.email] || null) : null,
+      cellPhone: I.cellPhone >= 0 ? (r[I.cellPhone] || null) : null,
     });
   }
   return rows;
@@ -1458,6 +1470,22 @@ async function upsertEmployeeRoster(rows) {
   return upsert.length;
 }
 
+// Separate table, separate (much less restrictive) RLS from upsertEmployeeRoster() above -- see
+// schema-lifelenz-employee-contact.sql's header for why. Only email/cellPhone ever reach here;
+// nothing else this run parsed (pay rate, termination reason, etc.) is written to this table.
+async function upsertEmployeeContact(rows) {
+  if (!rows.length) return 0;
+  const now = new Date().toISOString();
+  const upsert = rows
+    .filter(r => r.email || r.cellPhone)
+    .map(r => ({ loc: r.loc, person_key: r.personKey, email: r.email, cell_phone: r.cellPhone, updated_at: now }));
+  if (!upsert.length) return 0;
+  const { error } = await supabase.from('lifelenz_employee_contact')
+    .upsert(upsert, { onConflict: 'tenant_id,loc,person_key' });
+  if (error) { console.warn('[employee-contact] upsert error:', error.message); return 0; }
+  return upsert.length;
+}
+
 // MUST run before upsertEmployeeRoster() above -- same reasoning as
 // qsrsoft-employee-roster-pull.mjs's own detectAndRecordPayRateChanges(): reads the value the
 // upsert is about to overwrite, so a real change is never lost even though
@@ -1513,8 +1541,9 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
 
     const changes = await detectAndRecordLifelenzRosterChanges(rows);
     const saved = await upsertEmployeeRoster(rows);
+    const contactSaved = await upsertEmployeeContact(rows);
     totalRows += rows.length; totalSaved += saved; totalChanges += changes;
-    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${changes} pay-rate change(s), ${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id`);
+    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id`);
   }
   console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
   return totalSaved;

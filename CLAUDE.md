@@ -645,6 +645,17 @@ actual code — this note nearly caused a duplicate reimplementation.
     "6,000 build minutes/month" — again a **build-time** framing for a **deployment-count** problem.
     **When a deploy limit fires, read the error's resource name first** (`api-deployments-free-per-day`),
     not the build charts.
+  🟢 **SUPERSEDED 2026-12-05 — the project moved to Vercel Pro, and the cap this whole bullet is
+  about no longer applies.** Measured directly off Vercel's own current docs (not assumed): Pro's
+  real limit is **6,000 deployments/day, team-scoped** (vs Hobby's 100/day) — a 60x jump — plus a
+  450/hr and 120/5min cap, neither remotely close to anything this repo's actual push pattern has
+  ever produced (the 681-line measurement below, 27 merges in 24h against 102 live branches, is
+  nowhere near 6,000). The Pro upgrade itself was for a real reason (Hobby's own terms don't permit
+  the commercial use this app now is, onboarding 250+ real employees), not primarily to chase this
+  cap — but it does resolve it as a side effect. **Do not re-raise `api-deployments-free-per-day` as
+  a live constraint; re-measure if a cap error ever fires again, don't assume the old 100/day number
+  still applies.** The "push less often" discipline below is still good practice on its own merits
+  (batching, not pushing WIP) but is no longer urgent the way a scarce-100/day budget made it.
 - **Preview deployments are OFF by design — main is the deploy path (owner-stated 2026-08-21).**
   *"As long as we are pushing to main, no… not necessary."* Nobody opens the preview URL before
   merging, so every `claude/**` push was spending a scarce daily deployment on an artifact no one
@@ -751,6 +762,14 @@ actual code — this note nearly caused a duplicate reimplementation.
     **Never pull `employeeRoster` at all without an explicit field allow-list.** None of the above may
     reach Supabase or a log line. (`rosterStatistics`'s `under16`/`under17`/`under18` counts are
     aggregate, not per-person, and are safe.)
+    ✅ **`emailAddress`/`cellPhoneNumber` ARE now on that allow-list — owner decision, 2026-12-05,
+    for the Time Off system** ("use auto pull for lifelenz employee data... not blocked by them").
+    `scripts/lifelenz-pull.mjs`'s `pullEmployeeRoster()` — LifeLenz's equivalent of this same
+    `employeeRoster` endpoint, already live and already daily — parses these two fields now, alongside
+    the fields it already kept. They are written to a NEW, separate `lifelenz_employee_contact` table
+    (`schema-lifelenz-employee-contact.sql`), never into `lifelenz_employee_roster`, which stays
+    wage-data-gated to Owner/Admin/DO only. SSN/DOB/address/emergency-contact remain off the
+    allow-list entirely — this widened it by exactly two fields, not opened it up.
   - **Roster workbooks (local files carrying SSNs/DOBs/addresses) are to be deleted** — this is a
     local-filesystem action on the owner's own machine, not something in this repo: confirmed via
     `git log --all --diff-filter=A` that no such workbook has ever been committed here, so there is

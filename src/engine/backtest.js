@@ -155,10 +155,18 @@ function detectCleanDataStart(rows, opts={}){
 // onProgress(info) fires at each yield point:
 //   {storesDone, storesTotal, storeName, hz, model, status}
 // ─────────────────────────────────────────────────────────────────────────────
-async function runModelAssignmentBacktest(ds, settings, userEvents, onProgress) {
+// `locs` (RBAC audit finding, 2026-12-05): the caller's own RLS/View-As-Role-scoped store list
+// (labor-tools.js's ModelAssignmentPanel derives it from its `stores` prop). Without this param
+// the backtest defaulted to every store in the company regardless of who triggered it -- a
+// Patch-tier Area Supervisor or District-tier OM (both have analytics.forecasting) could run a
+// bulk backtest that overwrote live model-assignment winners for stores entirely outside their
+// own scope. Defaults to the full company only when no `locs` is passed, so any other hypothetical
+// caller keeps today's behavior rather than silently losing results.
+async function runModelAssignmentBacktest(ds, settings, userEvents, onProgress, locs) {
   if (!ds || !ds.laborRows || !ds.laborRows.length) return null;
 
-  const LOCS = Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
+  const LOCS = (locs && locs.length ? locs : Object.keys(STORE_NAMES))
+    .sort((a,b)=>(STORE_NAMES[a]||a).localeCompare(STORE_NAMES[b]||b));
   const HORIZONS = [
     {id:'weekly',  lookbackWeeks:12,  minN:14,  label:'Weekly'},
     {id:'monthly', lookbackWeeks:26,  minN:28,  label:'Monthly'},

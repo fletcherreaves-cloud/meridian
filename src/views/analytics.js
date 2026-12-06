@@ -6293,7 +6293,13 @@ function DialedInPanel({stores, ds, settings, userEvents, onUpdateSettings, onCl
   const runAll = async () => {
     if(!ds||!ds.loaded) return;
     setRunning(true); setProgress(0); setStoreLog([]);
-    const locs=ds.storeIds.filter(l=>/^\d+$/.test(l)); // exclude 'NaN'/'Total' rows
+    // RBAC audit finding (2026-12-05): this used to read ds.storeIds -- the full company's
+    // store list regardless of the caller's own accessible_locs -- so a Patch-tier Area
+    // Supervisor or District-tier OM (both of whom have analytics.forecasting) could trigger a
+    // "Calibrate All" that overwrote live DI calibration for every store, including ones
+    // entirely outside their scope. Derive LOCS from the `stores` prop instead, same fix
+    // DARDaypartPanel already carries for the identical 2026-11-11 View-As-Role scoping gap.
+    const locs=(stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc); // exclude 'NaN'/'Total' rows
     const updated={...results};
     const log=[];
     for(let i=0;i<locs.length;i++){
