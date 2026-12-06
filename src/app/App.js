@@ -5096,7 +5096,15 @@ function App() {
         if(modal==='eom-dashboard'||modal.startsWith('eom-dashboard:'))
           perm('analytics.store')&&(setEomInitialMode('scoreboard'),setEomInitialStore(modal.includes(':')?modal.split(':')[1]:null),goRoute('eom-dashboard'));
         if(modal==='brief')          perm('analytics.brief')&&(selStore?setBriefScope({scope:'store',label:sNameC(selStore),locs:[selStore]}):setBriefScope({scope:'district',label:settings.districtNameShort||'District',locs:null}),goRoute('brief'));
-        if(modal==='priority-brief') perm('analytics.brief')&&setShowPriorityBrief(true);
+        // perm 'analytics.district', not 'analytics.brief' (RBAC audit §4.6, task #88,
+        // 2026-12-06) -- DistrictPriorityBrief's own header comment (analytics.js) already
+        // documents its intended role set as "area_supervisor/om/do/vp/owner/admin, all pass
+        // analytics.district"; the dispatch-site check here was the universal 'analytics.brief'
+        // instead, a dead/wrong perm wire (confirmed low blast radius today: this panel's
+        // `stores` prop is always the pre-scoped `scopedStores`, so a GM denied here previously
+        // saw only their own store reflected back regardless). Corrected to match the
+        // component's own documented intent, per the audit's recommendation.
+        if(modal==='priority-brief') perm('analytics.district')&&setShowPriorityBrief(true);
         if(modal==='operator-summary')  perm('analytics.district')&&goRoute('operator-summary');
         // Planning hub (Notes 24): one modal, five tabs. Legacy per-panel ids deep-link to the right tab.
         if(modal==='planning')          perm('analytics.store')&&(setPlanningTab('targets'),goRoute('planning'));
@@ -5117,7 +5125,7 @@ function App() {
         if(modal==='top-bottom')     perm('analytics.district')&&(setLeaderboardMode('top-bottom'),goRoute('ranking'));
         if(modal==='opportunity-dollars') perm('analytics.district')&&setShowOpportunity(true);
         if(modal==='pricing-engine') perm('analytics.store')&&goRoute('pricing-engine');
-        if(modal==='data-manager')   perm('data.upload')&&setShowDataManager(true);
+        if(modal==='data-manager')   perm('data.opsVisibility')&&setShowDataManager(true);
         if(modal==='settings')       perm('settings.view')&&setShowSettings(true);
         if(modal==='panel-manager')  perm('settings.view')&&setShowPanelManager(true);
         if(modal==='perf-reviews')   perm('reviews.view')&&goRoute('perf-reviews');
@@ -5161,7 +5169,7 @@ function App() {
         // "My Time Off" to a plain employee and adds Approvals/Admin tabs based on who oversees
         // what and who holds an explicit time_off_admins grant (RLS-enforced server-side too).
         if(modal==='time-off')       goRoute('time-off');
-        if(modal==='stream-health')  perm('data.upload')&&goRoute('stream-health');
+        if(modal==='stream-health')  perm('data.opsVisibility')&&goRoute('stream-health');
         if(modal==='composite-indices') perm('analytics.store')&&goRoute('composite-indices');
         if(modal==='forecast-exceptions') perm('analytics.forecasting')&&goRoute('forecast-exceptions');
         // No perm gate -- every role, including the top tier, can see what its own account is
@@ -5600,8 +5608,8 @@ function App() {
       routePanel==='signals'&&h(RoutePanelShell,{
         title:'📡 Signals',
         onBack:()=>goRoute(null),
-      }, h(SignalsPanel,{ds,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab})),
-      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,onClose:()=>goRoute(null)}),
+      }, h(SignalsPanel,{ds,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab})),
+      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
         title:'Morning Intelligence Brief',
@@ -5651,7 +5659,7 @@ function App() {
       })),
       routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds,initialScope:visitReadyInit,onClose:()=>{goRoute(null);setVisitReadyInit(null);}}),
       // CompositeIndicesPanel carries RoutePanelShell internally, same pattern as VisitReadinessPanel above.
-      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,onClose:()=>goRoute(null)}),
+      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       // ForecastExceptionsPanel carries RoutePanelShell internally, same pattern as above.
       // onOpenMonthly: same deep-link shape as ProjectionWorkflow's onOpenYearly above —
       // jumps into the Planning hub's Monthly tab, where the real override UI (task #80's
@@ -5673,13 +5681,13 @@ function App() {
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
       }, h(FormsCompletionPanel,{stores,userRole:effectiveRole,onClose:()=>goRoute(null)})),
       routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores,onClose:()=>goRoute(null)}),
-      routePanel==='trends'&&h(TrendExplorerPanel,{ds,onClose:()=>goRoute(null)}),
-      routePanel==='trend-report'&&h(TrendReportPanel,{ds,onClose:()=>goRoute(null)}),
-      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,onClose:()=>goRoute(null)}),
+      routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
+      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
+      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goRoute(null)}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goRoute(null)}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goRoute(null)}),
-      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores,onClose:()=>goRoute(null)}),
+      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goRoute(null)}),
       // Dispatch #206 (URL migration batch 3) — dt-sos/news/inventory/loc-intel/my-reports/
       // smg-voice/task-queue all carry RoutePanelShell inside their own component (same "shell
       // inside the component" pattern as one-pager/graded-visits/operator-summary/delivery-mix
@@ -5688,7 +5696,7 @@ function App() {
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
       routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores,ds,onClose:()=>goRoute(null)}),
-      routePanel==='news'&&h(NewsPanel,{stores,onClose:()=>goRoute(null)}),
+      routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='inventory'&&h(InventoryIntelligence,{stores,ds,settings,onClose:()=>goRoute(null)}),
       routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goRoute(null)}),
       routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:stores,ds,settings,scope:'district',onClose:()=>goRoute(null)}),
@@ -5728,12 +5736,12 @@ function App() {
     // perfReviewsEntry above and the perf-calc modal handler.
     // MetricCorrelationExplorer render line — RETIRED (dispatch #195, 2026-08-28): see
     // signalsTab above and the corr-explorer modal handler.
-    showDistrictLens&&h(DistrictLensPanel,{stores,ds,settings,onClose:()=>setShowDistrictLens(false)}),
+    showDistrictLens&&h(DistrictLensPanel,{stores:scopedStores,ds,settings,onClose:()=>setShowDistrictLens(false)}),
     showModelAssign&&h(ModelAssignmentPanel,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowModelAssign(false)}),
     // showOnePager — Dispatch #205: moved to the routePanel gate in the main content area
     // (StoreOnePager carries RoutePanelShell internally; see routePanel==='one-pager').
     showGMBrief&&h(GMCoachingBrief,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowGMBrief(false)}),
-    showDARDaypart&&h(DARDaypartPanel,{stores,ds,settings,onClose:()=>setShowDARDaypart(false)}),
+    showDARDaypart&&h(DARDaypartPanel,{stores:scopedStores,ds,settings,onClose:()=>setShowDARDaypart(false)}),
     showDataManager&&h(DataManagerPanel,{ds,idbCoverage,onClose:()=>setShowDataManager(false),
       onStreamSynced,
       onOpenStoreConfig:()=>{setShowDataManager(false);setShowStoreVlhConfig(true);}}),
@@ -5842,7 +5850,11 @@ function App() {
     showPriorityBrief&&h(DistrictPriorityBrief,{stores:scopedStores,ds,settings,userEvents,effectiveRole,onSelectStore:s=>{goStore(s);setShowPriorityBrief(false);},onClose:()=>setShowPriorityBrief(false)}),
     // showOperatorSummary — Dispatch #205: moved to the routePanel gate in the main content area
     // (OperatorSummaryPanel carries RoutePanelShell internally; see routePanel==='operator-summary').
-    showStoreKB&&h(StoreKBEditor,{onClose:()=>setShowStoreKB(false),ds}),
+    // stores:scopedStores added (RBAC audit §4.5, task #88, 2026-12-06) -- StoreKBEditor's
+    // picker previously enumerated every company store (Object.keys(STORE_NAMES)) regardless of
+    // caller; scopedStores is the same real-RLS + View-As-Role-narrowed list every sibling fix
+    // (DARDaypartPanel etc.) already uses at this altitude.
+    showStoreKB&&h(StoreKBEditor,{onClose:()=>setShowStoreKB(false),ds,stores:scopedStores}),
     // showFcstRef ModalShell — Dispatch #121: converted to routePanel==='fcst-ref' (see the
     // routePanel gates above, near fob-analysis) using RoutePanelShell instead.
     // showDtSoS — Dispatch #206: moved to the routePanel gate in the main content area
@@ -5867,7 +5879,7 @@ function App() {
       subtitle:h(InfoIcon,{articleKey:'anomaly_scan_guide'}),
       onClose:()=>setShowAIScan(false),maxWidth:940,zIndex:Z.modal,bodyStyle:{padding:'16px'}
     },
-      h(AIBacktestScanner,{stores,ds,settings,userEvents,onTagEvent:(loc,dk,note,evType,opts)=>{
+      h(AIBacktestScanner,{stores:scopedStores,ds,settings,userEvents,onTagEvent:(loc,dk,note,evType,opts)=>{
           // Handle _refresh_ signal from EventEntryModal — receives complete new state
           // already written to localStorage; just sync React state with it.
           if(loc==='_refresh_'&&opts&&opts._refreshState){

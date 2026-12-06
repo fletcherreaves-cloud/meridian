@@ -1306,9 +1306,22 @@ const DEFAULT_PROFILE = {
   characteristics:'',
 };
 
-function StoreKBEditor({onClose, ds}) {
+function StoreKBEditor({onClose, ds, stores}) {
+  // View As Role scoping (RBAC audit §4.5, task #88, 2026-12-06) -- same standing fix as
+  // DARDaypartPanel above (own comment there: "LOCS used to enumerate every store in the
+  // system (Object.keys(STORE_NAMES)) regardless of the `stores` prop this panel receives").
+  // StoreKBEditor had the identical gap, independently: its picker enumerated ALL 27 stores'
+  // candid per-GM notes (STORE_KB is a hardcoded client-bundle constant, visible to any role
+  // via the universal analytics.store perm) with no `accessibleLocs`/`stores` prop at all.
+  // `stores` is already the real, RLS-scoped list for an actual restricted login (the
+  // underlying ds query only returns rows for accessible_locs) AND the admin View-As-Role
+  // preview's narrowed `scopedStores` -- so deriving LOCS from it, same as every sibling fix,
+  // closes both the real-login UI leak and the preview-sandbox gap in one change. This is a
+  // UI-layer mitigation only: STORE_KB itself still ships client-side (moving it server-side
+  // with real RLS is a separate, larger, explicitly-deferred lift -- not done here).
+  const KB_LOCS = (stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc).sort((a,b)=>(STORE_NAMES[a]||a).localeCompare(STORE_NAMES[b]||b));
   const [edits,      setEdits]      = React.useState(getKBEdits);
-  const [selLoc,     setSelLoc]     = React.useState(Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))[0]);
+  const [selLoc,     setSelLoc]     = React.useState(KB_LOCS[0]);
   const [draft,      setDraft]      = React.useState(null);
   const [saved,      setSaved]      = React.useState(false);
   // Store VLH Config auto-pull (owner req 2026-10-12) -- loaded once per panel open, keyed by
@@ -1458,7 +1471,7 @@ function StoreKBEditor({onClose, ds}) {
     catch { return []; }
   },[ds, selLoc]);
 
-  const ALL_KB_LOCS = Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
+  const ALL_KB_LOCS = KB_LOCS;
   const filteredLocs = ALL_KB_LOCS.filter(l=>{
     if(!search) return true;
     const q=search.toLowerCase();

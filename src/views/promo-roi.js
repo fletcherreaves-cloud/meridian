@@ -17,10 +17,11 @@
 // instead of reusing an endogenous split a third time.
 import * as React from 'react';
 import { computePromoDiscountRoi } from '../engine/promo-roi.js';
-import { STORE_NAMES } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, unpadLoc } from '../constants.js';
 import { printHtml } from '../utils/print-html.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 
 // Dispatch #147 -- ExportDropdown lives in store-dash.js, a 145 KB module this panel would
 // otherwise drag into its own chunk on every open. React.lazy defers the actual import() to
@@ -109,6 +110,32 @@ function LeverSection({ title, icon, data, marginRate }) {
         )))))
     : null,
   );
+}
+
+// ── Location scope (owner audit: zero location affordance -- every lever rendered one
+// scrollable all-~27-stores table with no way to narrow) ──────────────────────────────────────
+// Filters the raw per-day row arrays buildDailyRecords/computePromoDiscountRoi read, BEFORE the
+// matched-day engine runs, rather than filtering its already-aggregated byStore/district output.
+// Each store's matched-day calculation is entirely self-contained (confirmed by reading
+// matchedLift in engine/promo-roi.js -- no cross-store dependency), so narrowing the INPUT rows
+// reuses the exact same, already-measured-correct aggregation for both the per-store table AND
+// the district verdict card, rather than re-deriving a second, parallel "district for this
+// subset" rollup here that could silently disagree with it (CLAUDE.md: "when two panels disagree
+// on one number, diff the two computations before debugging either"). unpadLoc (constants.js) is
+// the canonical loc-normalizer -- never a local re-implementation, per CLAUDE.md's qsr_daily_activity
+// loc-padding trap note.
+const PROMO_DS_ROW_KEYS = ['glimpseRows', 'salesLedgerRows', 'laborRows', 'qsrActSummaryRows', 'opsCashRows', 'ctrlRows'];
+function scopeDsToLocs(ds, locSet) {
+  if (!ds || !locSet) return ds;
+  const out = { ...ds };
+  for (const k of PROMO_DS_ROW_KEYS) out[k] = (ds[k] || []).filter(r => locSet.has(unpadLoc(r.loc)));
+  return out;
+}
+function scopeEventsToLocs(userEvents, locSet) {
+  if (!userEvents || !locSet) return userEvents;
+  const out = {};
+  for (const loc of Object.keys(userEvents)) if (locSet.has(unpadLoc(loc))) out[loc] = userEvents[loc];
+  return out;
 }
 
 function statCard(label, val, col) {
@@ -230,10 +257,24 @@ function promoRoiPrintHtml(roi, marginPct, covWindow) {
     reportSection('Methodology', '<p style="font-size:11px;color:#6b7280;line-height:1.6">Matched-day design: tagged days (a real national promo-calendar window) are compared against untagged days within the same day-of-week, so the split controls for the weekly pattern. GP Δ/day = sales lift × incremental margin − extra give-away. This is a directional screen (association with controls), not a randomized trial.</p>'));
 }
 
-export function PromoRoiPanel({ ds, userEvents, onClose }) {
+export function PromoRoiPanel({ ds, userEvents, onClose, stores }) {
   const { useState, useMemo } = React;
   const [marginPct, setMarginPct] = useState(35);
-  const roi = useMemo(() => computePromoDiscountRoi(ds, userEvents, { marginRate: marginPct / 100 }), [ds, userEvents, marginPct]);
+  const [scope, setScope] = useState({ level: 'all', id: null });
+
+  // Scope affordance (All -> State -> Patch -> Store, pill-style per CLAUDE.md's Location
+  // Selector convention) -- 'all' is a true no-op (identical ds/userEvents references passed
+  // through unchanged) so the default, unfiltered view can't regress even if `stores` ever
+  // disagrees with what `ds` actually covers.
+  const locTree = useMemo(() => buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES), [stores]);
+  const locSet = useMemo(() => {
+    if (!scope || scope.level === 'all') return null;
+    return new Set(locationSelectorLocs(scope, locTree).map(unpadLoc));
+  }, [scope, locTree]);
+  const scopedDs = useMemo(() => scopeDsToLocs(ds, locSet), [ds, locSet]);
+  const scopedEvents = useMemo(() => scopeEventsToLocs(userEvents, locSet), [userEvents, locSet]);
+
+  const roi = useMemo(() => computePromoDiscountRoi(scopedDs, scopedEvents, { marginRate: marginPct / 100 }), [scopedDs, scopedEvents, marginPct]);
   const cov = roi?.promo?.coverage;
   const covWindow = cov && Object.keys(cov.covStart || {}).length
     ? [...new Set(Object.values(cov.covStart))].sort()[0] + ' → ' + [...new Set(Object.values(cov.covEnd))].sort().slice(-1)[0]
@@ -270,6 +311,12 @@ export function PromoRoiPanel({ ds, userEvents, onClose }) {
   },
       // Body
       h('div', { style: { padding: '0 0 14px' } },
+        // Scope row -- always visible, even in the empty state below, so narrowing to a single
+        // store with data is itself the fix for "not enough district-wide data loaded yet."
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '10px 14px 4px' } },
+          h('span', { style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Scope'),
+          h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive', value: scope, onChange: setScope }),
+        ),
         (!roi || roi.nRecords < 20) ? h('div', { style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 13 } },
           h('div', { style: { fontSize: 26, marginBottom: 10 } }, '🎟️'),
           'Not enough daily promo/discount data loaded yet. This reads the auto-synced Daily Glimpse (promo) and Controls (discount) streams — sync or upload a few weeks and it fills in.')
