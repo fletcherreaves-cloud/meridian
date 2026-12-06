@@ -99,6 +99,17 @@ export const JOB_TITLE_CODE_NAMES = {
 
 export const resolveJobTitleByCode = code => (code && JOB_TITLE_CODE_NAMES[code]) || null;
 
+// ── Management TIER per job code (owner ask, 2026-12-06: Time Off Users & Balances sort/group) ──
+// Collapses the confirmed MANAGEMENT codes above onto the three store-level tiers the owner
+// named. Only the 4 confirmed manager codes map to a named tier; everything else -- the three
+// confirmed crew codes, the two real-but-unnamed codes ('00671'/'10002', deliberately unmapped per
+// the comment above), any other unknown code, and null -- is 'Unclassified'. Never guessed into a
+// named tier. AS/OM/DO are NOT here on purpose: they are never LifeLenz job titles at all (Meridian
+// `profiles.role` only) -- see engine/time-off.js's rosterTierOf(), which layers role on top.
+export const JOB_TIER = { GM: 'General Manager', SM: 'Shift Manager', DM: 'Department Manager', UNCLASSIFIED: 'Unclassified' };
+const _TIER_BY_CODE = { '00641': JOB_TIER.GM, '00647': JOB_TIER.SM, '00739': JOB_TIER.SM, '10001': JOB_TIER.DM };
+export const tierForJobCode = code => (code != null && _TIER_BY_CODE[String(code).trim()]) || JOB_TIER.UNCLASSIFIED;
+
 // Pure join: `rows` are shiftsForEmployeeSchedule()'s own output shape ({employmentId, jobTitle,
 // ...}); `rosterRows` are a plain read of lifelenz_employee_roster for this store ({person_key,
 // job_title_code}). Only fills `jobTitle` when the row doesn't already have one (never overwrites
