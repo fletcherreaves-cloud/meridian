@@ -149,14 +149,18 @@ function TimeOffIconTile() {
 }
 
 // `perm` — same hasPermission(effectiveRole, key)-backed function App.js already builds for the
-// real AppSidebar/AppTopbar; passed straight through so NotificationBell's own existing gate
-// (perm('analytics.store')) decides for itself whether it has anything to show this user, rather
-// than this file re-deriving that decision. `onOpenModal` — NotificationBell's own deep-link
-// callback; a restricted user has nothing else this app could route a click into, so App.js
-// passes a no-op rather than this file inventing a destination. `onOpenProfile` — see
-// MinimalAvatarMenu's own header comment just above: the hook for the parallel Profile-screen
-// dispatch to wire a real destination into, once both PRs are merged.
-export function MinimalTimeOffShell({ perm, onOpenModal, onOpenProfile, children }) {
+// real AppSidebar/AppTopbar. `seesPanel` (owner-reported 2026-12-06, "notification bell leak") —
+// App.js's own override-aware canSeePanel closure, passed straight through so NotificationBell
+// decides per-source/per-row what THIS restricted account can actually see, instead of the old
+// single perm('analytics.store') check that was blind to panel_access_overrides -- this is the
+// one real call site that gate existed for (a Time-Off-only locked account is exactly the
+// restriction seesPanel enforces), so wiring it through here is the actual fix landing, not just
+// the real AppTopbar's copy of it. `onOpenModal` — NotificationBell's own deep-link callback; a
+// restricted user has nothing else this app could route a click into, so App.js passes a no-op
+// rather than this file inventing a destination. `onOpenProfile` — see MinimalAvatarMenu's own
+// header comment just above: the hook for the parallel Profile-screen dispatch to wire a real
+// destination into, once both PRs are merged.
+export function MinimalTimeOffShell({ perm, seesPanel, onOpenModal, onOpenProfile, children }) {
   return div({
     className: 'mf-app-root-minimal',
     style: {
@@ -181,7 +185,7 @@ export function MinimalTimeOffShell({ perm, onOpenModal, onOpenProfile, children
         }, 'TIME OFF'),
       ),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 } },
-        h(NotificationBell, { perm, onOpenModal }),
+        h(NotificationBell, { seesPanel, onOpenModal }),
         h(MinimalAvatarMenu, { onOpenProfile }),
       ),
     ),

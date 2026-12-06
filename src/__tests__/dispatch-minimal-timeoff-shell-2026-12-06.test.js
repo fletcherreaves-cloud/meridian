@@ -138,15 +138,18 @@ describe('MinimalTimeOffShell — real render, right content, no full-shell leak
     }
   });
 
-  it('NotificationBell hides itself when perm() denies analytics.store (same gate it already has)', () => {
-    // MinimalTimeOffShell passes `perm` straight through to the real NotificationBell
-    // (src/app/shell.js) rather than reimplementing its own notification logic -- this proves
-    // that pass-through is real: NotificationBell's own existing gate still applies under this
-    // shell exactly as it does under the real AppTopbar.
+  // Owner-reported 2026-12-06 ("notification bell leak") — NotificationBell's old gate was a
+  // single blanket perm('analytics.store') check that hid the ENTIRE bell for a role lacking
+  // that permission, even for a Time-Off-only restricted account's own time_off notifications.
+  // That gate is gone: the bell toggle now always renders (visibility is decided per-row/per-
+  // source against `seesPanel`, not by hiding the whole bell). This replaces the old "hides
+  // itself" test with the deliberate opposite assertion, and proves `seesPanel` threads through
+  // this shell to the real NotificationBell without crashing.
+  it('NotificationBell always renders its toggle under this shell, even when seesPanel denies every panel', () => {
     const html = ReactDOMServer.renderToStaticMarkup(
-      h(MinimalTimeOffShell, { perm: (key) => key !== 'analytics.store', onOpenModal: () => {} }, 'x'),
+      h(MinimalTimeOffShell, { seesPanel: () => false, onOpenModal: () => {} }, 'x'),
     );
-    expect(html).not.toContain('🔔');
+    expect(html).toContain('🔔');
   });
 
   it('renders the owner-confirmed icon tile (an svg glyph, not an emoji) using real theme tokens, never a literal hex', () => {

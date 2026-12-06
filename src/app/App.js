@@ -1725,6 +1725,21 @@ function App() {
   // showDeliveryMix — dispatch #205: replaced by routePanel==='delivery-mix' (see routePanel above).
   const [showScheduling,      setShowScheduling]      = useState(false);
   const [userRole,            setUserRole]            = useState('admin');
+  // identityResolved (owner-reported 2026-12-06, "flashed entire site before rendering" on a
+  // Time-Off-only locked account) -- userRole defaults to 'admin' above so local dev (AuthGate
+  // bypasses auth on localhost, no real session to read a role from) isn't stuck with a null
+  // role; in production that same default means every fresh login renders as a full admin for
+  // the brief gap before the profile fetch below resolves. For most roles that's invisible (the
+  // real role narrows the UI a beat later); for a panel_access_overrides-restricted account it
+  // is the bug -- the full AppSidebar+AppTopbar shell paints once, under the 'admin' default,
+  // before timeOffOnlyRestricted (below) can even be computed, since that needs userRole AND
+  // panelAccessOverrides to have actually loaded. Starts true when there's no supabase at all
+  // (test harnesses, local-no-backend) so those paths render immediately as before; otherwise
+  // false until the identity effect below reaches one of its terminal branches (no user, or the
+  // profile+overrides fetch settling) and flips it. While false, render the lightweight gate
+  // below instead of either real shell -- neither 'admin' nor the final resolved role's chrome
+  // ever paints before the real answer is known.
+  const [identityResolved,    setIdentityResolved]    = useState(!supabase);
   const [userName,            setUserName]            = useState('');
   // The signed-in profile's own store-scope list (RLS `accessible_locs`, single source per
   // CLAUDE.md's RBAC section) — fetched alongside role/name below and handed to panels that need
@@ -2296,7 +2311,7 @@ function App() {
       }).catch(()=>{});
     // Fetch the logged-in user's role from their Supabase profile
     supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!user) return;
+      if (!user) { setIdentityResolved(true); return; }
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
       supabase.from('profiles').select('role,name,email,accessible_locs').eq('id', user.id).maybeSingle()
@@ -2313,7 +2328,13 @@ function App() {
           // against effectiveRole, not userRole. A custom role added via RolesTab moments before
           // this fetch resolves, before its own org_roles sync lands, is the one edge this
           // doesn't cover -- vanishingly unlikely for a feature this new with ~0 rows yet.
-          loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
+          // Returned (not fire-and-forget) so the .finally below -- which flips
+          // identityResolved -- actually waits for this to land too, not just the role fetch
+          // above it. Those overrides are the other half of timeOffOnlyRestricted's answer;
+          // resolving identity before they arrive would reopen the exact race this gate exists
+          // to close (flash of the full shell under a role that, overrides aside, looks
+          // unrestricted).
+          const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
             .then(setPanelAccessOverrides).catch(()=>{});
           if (data?.role) {
             setUserRole(data.role);
@@ -2342,9 +2363,11 @@ function App() {
               localStorage.setItem('mf_beta_mode', 'true');
             }
           }
+          return overridesLoaded;
         })
-        .catch(() => {});
-    });
+        .catch(() => {})
+        .finally(() => setIdentityResolved(true));
+    }).catch(() => setIdentityResolved(true));
     // ── Auto-ingest pending QSRSoft reports ───────────────────────────────────
     // Check for files uploaded by the Gmail poller (pending_reports table).
     // Per-device tracking via localStorage: the global 'processed' flag is only
@@ -5002,6 +5025,18 @@ function App() {
     );
   }
 
+  // Identity gate (owner-reported 2026-12-06, "flashed entire site before rendering") — renders
+  // neither real shell below until identityResolved (declared alongside userRole above) is true.
+  // Deliberately role-blind and data-blind: no sidebar, no topbar, no panel content, nothing that
+  // could itself leak under the wrong role for the same instant this gate exists to close. Checked
+  // after every hook above, same hook-safety placement as timeOffOnlyRestricted just below it.
+  if (!identityResolved) {
+    return div({style:{height:'100vh',display:'flex',alignItems:'center',justifyContent:'center',
+      background:'var(--bg)',color:'var(--text3)',fontFamily:'var(--sans)',fontSize:13}},
+      'Loading Meridian…'
+    );
+  }
+
   // Minimal top-level shell (dispatch 2026-12-06) — a user whose entire visible panel surface
   // (panel_access_overrides-restricted) reduces to exactly Time Off gets MinimalTimeOffShell
   // (src/app/shell-minimal.js) instead of the real AppSidebar+AppTopbar below: a dedicated,
@@ -5023,7 +5058,7 @@ function App() {
     // fallback (a small sign-out-only dropdown) covers this gap until it lands. Once that PR
     // merges, wire a real callback here (e.g. a goRoute/openModal call into that screen) — that
     // one prop is the entire remaining integration step on this side.
-    return h(MinimalTimeOffShell, { perm, onOpenModal: () => {} },
+    return h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {} },
       h(TimeOffPanel, { onClose: () => {} }),
     );
   }
@@ -5304,6 +5339,14 @@ function App() {
         locScope, onScopeChange: setLocScope,
         loadMsg,
         perm,
+        // Notification bell leak fix (owner-reported 2026-12-06) -- the bell's own gate used to
+        // be a single blanket perm('analytics.store') check, blind to panel_access_overrides: a
+        // Time-Off-only locked account whose role template still has that permission got the
+        // bell in full, both sources, no override check at all. seesPanel is the one function
+        // that already knows about overrides (see its own comment above) -- passed through so
+        // NotificationBell can gate each source/row by the panel it actually deep-links into,
+        // instead of one role-level permission string.
+        seesPanel,
         onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
         onSaveSession: handleSaveSession,
         onRestoreSession: handleRestoreSession,

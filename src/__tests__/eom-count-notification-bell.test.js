@@ -135,10 +135,58 @@ describe('NotificationBell — bell + unread badge', () => {
     expect(container.textContent).toContain('2');
   });
 
-  it('renders nothing when the caller lacks analytics.district (same perm as the panel it deep-links into)', async () => {
-    await mount({ onOpenModal: vi.fn(), perm: () => false });
+  // Owner-reported 2026-12-06 ("notification bell leak") -- the bell used to gate its entire
+  // self on a single perm('analytics.store') check, blind to panel_access_overrides: a
+  // Time-Off-only locked account whose role template still granted that permission got both
+  // sources in full. That blanket gate is gone; visibility is now per-source/per-row against
+  // seesPanel (src/engine/permissions.js's canSeePanel, the one function that actually knows
+  // about overrides). These replace the old single "renders nothing" test.
+  it('with no seesPanel prop (back-compat), still renders the bell and both sources\' counts', async () => {
+    await mount({ onOpenModal: vi.fn() });
     await flush();
-    expect(container.querySelector('button')).toBeNull();
+    expect(container.querySelector('button')).not.toBeNull();
+    expect(container.textContent).toContain('2');
+  });
+
+  it('a seesPanel that denies every panel suppresses the EOM source entirely but still renders the bell', async () => {
+    await mount({ onOpenModal: vi.fn(), seesPanel: () => false });
+    await flush();
+    // EOM count never even queried-for in the badge -- only the generic source's count (which
+    // is itself filtered to 0 since ROW_GENERIC's link isn't visible either).
+    expect(countUnreadEomCountNotifications).not.toHaveBeenCalled();
+    expect(container.querySelector('button')).not.toBeNull();
+    expect(container.textContent).not.toContain('2');
+  });
+
+  it('a seesPanel that denies every panel filters BOTH sources out of the open dropdown', async () => {
+    await mount({ onOpenModal: vi.fn(), seesPanel: () => false });
+    await flush();
+    await openBell();
+    expect(loadEomCountNotifications).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('No notifications yet');
+    expect(document.body.textContent).not.toContain('Food + Condiment complete');
+    expect(document.body.textContent).not.toContain('LifeLenz pull failing');
+  });
+
+  it('a seesPanel that allows only eom-dashboard shows EOM rows but filters out the generic row', async () => {
+    await mount({ onOpenModal: vi.fn(), seesPanel: (panel) => panel && panel.id === 'eom-dashboard' });
+    await flush();
+    await openBell();
+    expect(document.body.textContent).toContain('Food + Condiment complete');
+    expect(document.body.textContent).not.toContain('LifeLenz pull failing');
+  });
+
+  it('a linkless panel_ownership-type row is hidden when the viewer cannot see the projections panel (the owner\'s reported leak)', async () => {
+    loadAppNotifications.mockResolvedValue([{
+      id: 'g2', type: 'panel_ownership', loc: '3708', period: '2026-12', severity: 'info',
+      title: 'Projection lock changed', detail: 'Store 3708 projections locked by fletcher.reaves',
+      link: null, resolve_key: null, payload: null,
+      created_at: new Date(Date.now() - 60000).toISOString(), read_at: null,
+    }]);
+    await mount({ onOpenModal: vi.fn(), seesPanel: (panel) => panel && panel.id !== 'proj' && panel.id !== 'eom-dashboard' });
+    await flush();
+    await openBell();
+    expect(document.body.textContent).not.toContain('Projection lock changed');
   });
 });
 
