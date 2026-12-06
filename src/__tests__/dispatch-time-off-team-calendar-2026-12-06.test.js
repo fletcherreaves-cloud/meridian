@@ -157,6 +157,33 @@ describe('TeamCalendarTab render', () => {
     await act(async () => { day1.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('No requests cover this date');
   });
+
+  // Owner ask, 2026-12-06: "something clear to differentiate on the calendar whether a request is
+  // pending or approved" -- a solid pill always meant "approved" but rendered IDENTICALLY to a
+  // pending one, with no way to tell them apart without opening the day. Pins "today" into
+  // December 2026 (vi.setSystemTime) so the fixture's Dec 10 requests fall inside the rendered
+  // month regardless of when this suite actually runs -- the grid only renders the viewed month's
+  // real cells.
+  it('renders an approved request as a solid pill and a pending request as a dashed-outline pill, plus a legend for both', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-15T12:00:00Z'));
+      const { container } = await mount(h(TeamCalendarTab, {
+        me: { id: 'me' }, requests, blackouts: [], profilesById, onOpenPerson: () => {}, onDecided: async () => {},
+      }));
+      expect(container.textContent).toContain('Approved');
+      expect(container.textContent).toContain('Pending');
+      // calendarPillName() abbreviates to "First L." -- not the full name.
+      const approvedPill = [...container.querySelectorAll('span')].find(s => s.textContent === 'Alex R.');
+      const pendingPill = [...container.querySelectorAll('span')].find(s => s.textContent === 'Jordan C.');
+      expect(approvedPill).toBeTruthy();
+      expect(pendingPill).toBeTruthy();
+      expect(approvedPill.style.border).toContain('none');
+      expect(pendingPill.style.border).toContain('dashed');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('PersonDrilldownModal', () => {
@@ -209,18 +236,50 @@ describe('PersonDrilldownModal', () => {
       person, me: { id: 'me' }, isAdmin: false, balances, requests: [], accountStatus: [], statusChanges,
       onClose: () => {}, onDecide: async () => {},
     }));
-    expect(container.textContent).not.toContain('Account & sync');
+    expect(container.textContent).not.toContain('LifeLenz Roster Sync');
   });
 
-  it('shows the admin-only account/sync section to an admin viewer', async () => {
+  // Reworded from "Account & sync (admin only)" (owner ask, 2026-12-06: "what does that mean") --
+  // a plain content title plus its own explicit visibility line, not a cryptic parenthetical.
+  it('shows the admin-only LifeLenz Roster Sync section to an admin viewer', async () => {
     const person = { key: 'p1', personId: 'p1', personKey: 'geid-5', name: 'Alex Rivera', role: 'gm', loc: '3708' };
     const statusChanges = [{ personKey: 'geid-5', detectedAt: '2026-12-01', priorStatus: 'active', newStatus: 'inactive' }];
     const { container } = await mount(h(PersonDrilldownModal, {
       person, me: { id: 'me' }, isAdmin: true, balances, requests: [], accountStatus: [], statusChanges,
       onClose: () => {}, onDecide: async () => {},
     }));
-    expect(container.textContent).toContain('Account & sync');
+    expect(container.textContent).toContain('LifeLenz Roster Sync');
+    expect(container.textContent).toContain('Visible to admins only');
     expect(container.textContent).toContain('active → inactive');
+  });
+
+  // Owner ask, 2026-12-06: "add job title and location and hierarchy for reporting" -- a roster
+  // row with no Time Off account yet (role: null) used to show a bare "—" where its title should
+  // be, even though its real LifeLenz job title (jobTitleCode) was already in hand.
+  it('falls back to the LifeLenz job title (not a bare dash) in the header when there is no Time Off role yet, and shows it again in the info line', async () => {
+    const person = { key: 'geid-9', personId: null, name: 'Aliyah Richardson', role: null, loc: '34222', jobTitleCode: '00641', lifelenzStatus: 'active' };
+    const { container } = await mount(h(PersonDrilldownModal, {
+      person, me: { id: 'me' }, isAdmin: false, balances: [], requests: [], accountStatus: [], statusChanges: [],
+      onClose: () => {}, onDecide: async () => {},
+    }));
+    expect(container.textContent).not.toMatch(/—\s*·/); // no bare dash before the " · Location" separator
+    expect(container.textContent).toContain('Job title:');
+    expect(container.textContent).toContain('Location:');
+  });
+
+  it('shows the reporting chain (whoOversees) for a person with a known store, from staffAssignments', async () => {
+    const person = { key: 'p1', personId: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708' };
+    const staffAssignments = [
+      { person: 'Zukarr Eaves', role: 'area_supervisor', target_type: 'store', target: '3708', start: '', end: null },
+      { person: 'Hugh Bonner', role: 'do', target_type: 'person', target: 'Zukarr Eaves', start: '', end: null },
+    ];
+    const { container } = await mount(h(PersonDrilldownModal, {
+      person, me: { id: 'me' }, isAdmin: false, balances: [], requests: [], accountStatus: [], statusChanges: [], staffAssignments,
+      onClose: () => {}, onDecide: async () => {},
+    }));
+    expect(container.textContent).toContain('Reports to:');
+    expect(container.textContent).toContain('Zukarr Eaves');
+    expect(container.textContent).toContain('Hugh Bonner');
   });
 });
 
