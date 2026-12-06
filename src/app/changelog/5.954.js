@@ -1,33 +1,24 @@
 // @ts-nocheck
 export default {version:'5.954', date:'2026-12-06', changes:[
-  'Fixed the notification bell leaking company-wide broadcasts (incl. Projections lock/unlock ' +
-  'events) to a Time-Off-only panel_access_overrides-locked account: owner report, confirmed via ' +
-  'a live test account. Root cause was NotificationBell (src/app/shell.js) gating its entire self ' +
-  'on a single `perm(\'analytics.store\')` check, written before panel_access_overrides existed -- ' +
-  'blind to per-user DENY overrides, so a role template that still grants that permission sailed ' +
-  'straight through regardless of override state. Replaced with per-source/per-row filtering ' +
-  'against `seesPanel` (src/engine/permissions.js\'s override-aware `canSeePanel`, already threaded ' +
-  'through App.js): the EOM-count source is suppressed entirely when the viewer can\'t see ' +
-  '`eom-dashboard`; each generic `app_notifications` row is checked against the panel its own ' +
-  '`link` points to, with a `panel_ownership`-type/linkless row mapped to the `proj` panel it\'s ' +
-  'actually about. An unmapped/unknown target now fails CLOSED (hidden), not open -- the opposite ' +
-  'of the old blanket gate\'s failure direction. This also fixes the flip side of the same bug: a ' +
-  'role genuinely lacking `analytics.store` used to get NO bell at all, not even for its own ' +
-  '`time_off` status notifications; it now always renders, filtered per-row instead of all-or-' +
-  'nothing. `seesPanel` is now threaded into both the real AppTopbar and MinimalTimeOffShell (the ' +
-  'actual restricted-account shell) so the fix lands under both.' +
-  '\n\n' +
-  'Also fixed the "flashed the entire site before rendering" report on the same account\'s first ' +
-  'load: `userRole` defaults to \'admin\' at mount (so local dev, where AuthGate bypasses auth, ' +
-  'isn\'t stuck with no role) -- in production that default rendered the FULL AppSidebar/AppTopbar ' +
-  'shell for every fresh login until the async profile+overrides fetch resolved and flipped to ' +
-  'MinimalTimeOffShell a beat later. New `identityResolved` gate renders a lightweight, role-blind ' +
-  'loading screen instead of either real shell until both the role AND panel_access_overrides have ' +
-  'actually loaded (or the fetch has settled on no-user/error), closing the gap at its source ' +
-  'instead of racing it.' +
-  '\n\n' +
-  '8 new/updated tests across src/__tests__/eom-count-notification-bell.test.js and ' +
-  'dispatch-minimal-timeoff-shell-2026-12-06.test.js (the old "hides itself"/"renders nothing" ' +
-  'assertions, written for the blanket gate, are replaced with assertions on the new per-row ' +
-  'behavior). Full suite + build clean.',
+  'Time Off > Users & Balances: new "Name A–Z / Group by tier" control. Tiers, in order: General ' +
+  'Manager, Shift Manager, Department Manager, Supervisor, OM, DO, VP, Unclassified -- name-sorted ' +
+  'within each. Store-level tiers come from the confirmed LifeLenz job codes (00641 GM; 00647/00739 ' +
+  'Shift Manager; 10001 Department Manager -- new `tierForJobCode()` in lifelenz-shift-jobs.js); ' +
+  'Supervisor/OM/DO/VP come from the Meridian role, unchanged. People never synced from LifeLenz ' +
+  'fall back to their Meridian role (a profile-only GM groups as General Manager). The two real but ' +
+  'unnamed codes (00671/10002), the `sm_am_dm`/`manager` roles (no single tier) and anything ' +
+  'unknown show as Unclassified -- listed, never hidden or guessed into a named tier.',
+  'Each row now shows email AND phone (from lifelenz_employee_contact) on its own line, or "No email ' +
+  'or phone on file". Rows with no Time Off account get an Invite button right in the table -- the ' +
+  'same real send the "Invite from LifeLenz Roster" modal uses (extracted to one shared ' +
+  '`sendRosterInvite()`, not a second copy).',
+  'Direct reports: GM-tier rows expand to list the other managers at the same store; Supervisor/OM/' +
+  'DO rows list who reports to them via the existing reports-to assignments (unchanged). Same-store ' +
+  'grouping is deliberate -- the assignment graph keeps one holder per store, so it cannot express ' +
+  '"a GM plus four shift managers" (memory/finding-timeoff-tiers-direct-reports-2026-12-06.md).',
+  'Approval routing suggestions: for anyone with no individual routing override, the org structure ' +
+  '(their store GM, or the reports-to chain above a GM) is offered as a suggested approver -- on the ' +
+  'GM card ("Review in Routing →") and in a new "Suggested from org structure" list on the Routing ' +
+  'tab. Pre-fill only fills the existing add-step form; nothing is saved until "Add step" is ' +
+  'clicked, existing overrides are never suggested over, and the manual editor is unchanged.',
 ]}
