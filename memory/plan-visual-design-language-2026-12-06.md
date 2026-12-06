@@ -71,3 +71,15 @@ they belong in this same file or a sibling in `src/components/`, not duplicated 
   in this pass -- the latter was concurrently being edited by a separately-dispatched background
   station (Sync Exceptions roster-diff reconciliation); the others are form-heavy screens that
   were already reasonably structured and lower-priority for this first pass.
+- **v5.928, same day -- the rest of the Time Off panel finished ("buttoned up the WHOLE build").**
+  `RequestTab` (segmented Vacation/PTO toggle with live balances, a Current-balance→If-approved
+  preview, a numbered approval-chain stepper, DateChip'd request rows), `ApprovalsTab` (added: a
+  Pending/Off-this-week KPI row, icon-button Approve/Deny, a blackout-conflict warn treatment with
+  a role-gated "Override & Approve"), `AdminSyncTab` (header + "Last compared" timestamp, card +
+  grid-table per section), `AdminRoutingTab` (SegmentedPills scope selector, numbered-circle
+  chains per store/person group), `AdminBlackoutsTab` (card + grid-table), `AdminPoliciesTab`
+  (exposed the grant-date/proration/carryover-cap fields the backend already round-tripped but the
+  form never showed). New shared pieces added to `PersonBadge.js`: `SegmentedPills`, `StepCircle`,
+  `DateChip`, `IconButton`. Full writeup, including a real pre-existing `Banner`-renders-no-text
+  bug found and fixed along the way: `memory/project-time-off-system.md`'s "Visual-design-language
+  pass (v5.928...)" section.
