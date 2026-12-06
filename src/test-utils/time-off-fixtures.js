@@ -151,6 +151,15 @@ export function buildTimeOffFixture(opts = {}) {
     scope_type: 'user', scope_id: restrictedUser.id, panel_id: p.id, mode: 'deny', note: 'fixture: Time Off only',
   }));
 
+  // office_staff (added 2026-12-06) -- a single ordinary store-scoped login, same shape as any
+  // other store-level profile. Exists here solely so time-off-e2e-harness.test.js's "covers every
+  // role in DEFAULT_ROLES" completeness check stays true as new roles are added -- not otherwise
+  // wired into any district/staff_assignments structure, since office_staff is never a
+  // staff_assignments target (same as admin/owner).
+  const officeStaffHome = org.stores[0].loc;
+  const officeStaffUser = mkProfile('office_staff', [officeStaffHome], `G${geid++}`);
+  storeStaff[officeStaffHome].push(officeStaffUser);
+
   // ── staff_assignments (engine shape: start/end, not start_date/end_date) ──
   // Store targets carry ONE holder each (the GM) -- assignment-graph.js's own one-holder-per-target
   // model. AS/OM/DO/VP are linked through person-type targets (the reports-to graph):

@@ -201,6 +201,20 @@ const MANAGER_PERMS = {
   'projections.own':        false,
 };
 
+// ── office_staff (owner ask, live, 2026-12-06) ──────────────────────────────────
+// "when adding user manually, add roles for admin, owner and office staff" -- no exact permission
+// spec was given beyond that one sentence, so this is a JUDGMENT CALL, flagged explicitly here and
+// in the PR body for the owner to sanity-check, not asserted as obviously correct: a straight copy
+// of MANAGER_PERMS (no elevated operational-data access -- same conservative baseline a brand-new
+// store-level signup gets) rather than a hand-tuned template. Office staff's one must-have --
+// "full ability to use Time Off" -- doesn't actually need a permission key at all: the `time-off`
+// panel is registered with `perm: null` (panel-registry.js), i.e. open to every role regardless of
+// template, same as `about`/`sage`/`kb`/etc. Everything else "office/administrative" MANAGER_PERMS
+// already grants (reviews.view/create/submit, the Morning Brief, Store analytics/labor/dashboard)
+// carries over unchanged. If the owner wants office_staff to see LESS than manager in some
+// specific area, that is a one-line override here, not a reason to block shipping this baseline.
+const OFFICE_STAFF_PERMS = { ...MANAGER_PERMS };
+
 // ── The 7-rung review-hierarchy ladder (dispatch #148) ─────────────────────────
 // SM/AM/DM (bottom, level 7) → GM → AS (`area_supervisor`, id reused from the old 3-tier stub --
 // same concept, same real profiles.role values) → OM → DO → VP → Owner/Developer (top, level 1).
@@ -329,6 +343,7 @@ export const ROLE_PERMISSION_TEMPLATES = {
   gm:              GM_PERMS,
   sm_am_dm:        SM_AM_DM_PERMS,
   manager:         MANAGER_PERMS,
+  office_staff:    OFFICE_STAFF_PERMS,
 };
 
 // ── Built-in roles ─────────────────────────────────────────────────────────────
@@ -369,6 +384,15 @@ export const DEFAULT_ROLES = applyTierPreset([
   { id: 'sm_am_dm',        label: 'SM / AM / DM',      level: 7, color: '#84cc16', system: true,  permissions: SM_AM_DM_PERMS },
   // Pre-existing system/utility role -- kept exactly as it was (see file-header note).
   { id: 'manager',         label: 'Manager',          level: 3, color: '#22c55e', system: false, permissions: MANAGER_PERMS },
+  // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
+  // judgment-call flag on its permission template). level:7 -- outside the store/district
+  // operational ladder entirely (never a staff_assignments target, never a buildDirectReports
+  // overseer/report), so it's placed at the ladder's least-authoritative rung rather than given a
+  // level that would imply it outranks or reports into any operational tier. Deliberately absent
+  // from rbac-tier-preset.js's TIER_OF_ROLE map (not a store/patch/district/executive tier role at
+  // all) -- applyTierPreset above passes an unmapped role id through untouched, so this entry is
+  // unaffected by the 5-tier preset, per this dispatch's own "don't touch that work" instruction.
+  { id: 'office_staff',    label: 'Office Staff',     level: 7, color: '#94a3b8', system: false, permissions: OFFICE_STAFF_PERMS },
 ]);
 
 // ── "N levels above" resolver (dispatch #148) ──────────────────────────────────
