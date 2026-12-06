@@ -1,4 +1,13 @@
 -- ── LifeLenz employee contact info — email + cell phone (owner decision, 2026-12-05) ───────────
+-- ⚠️ Live since 2026-12-06 -- found NOT actually run against production despite being merged with
+-- the rest of the Time Off schema weeks earlier (#2177): every read/write against this table had
+-- been silently failing (PostgREST 42P01/PGRST205, "relation does not exist") the whole time,
+-- surfacing in-app as the Data Manager "DATA INCOMPLETE: lifelenz_employee_contact" banner that
+-- persisted across reloads. Confirmed live via the Management API the same way every other
+-- migration in this file is verified: table exists with rowsecurity true, exactly the 2 expected
+-- policies (tenant/loc read), all 6 columns match. Row count was 0 at that moment -- expected, the
+-- daily LifeLenz pull populates it going forward.
+--
 -- Built for the Time Off system: invites need a real email to send to, and the owner asked for a
 -- phone field "auto populated if we have the data from lifelenz". Both fields are already
 -- carried by the SAME employee_roster_report CSV scripts/lifelenz-pull.mjs already fetches daily
