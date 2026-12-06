@@ -2887,7 +2887,7 @@ function liveOpsPrintHtml(data) {
 // #195: the retired corr-explorer panel redirects here via App.js's signalsInitialTab.
 const SIGNALS_TAB_IDS = ['liveops', 'projacc', 'parkoepe', 'controls', 'builtin', 'lab', 'scanner', 'corr', 'csat', 'graveyard'];
 
-export function SignalsPanel({ ds, signals, customSignalDefs, customSignals, onCustomDefsChange, darRows, refreshDar, initialTab }) {
+export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSignals, onCustomDefsChange, darRows, refreshDar, initialTab }) {
   const [tab, setTab] = uSt(SIGNALS_TAB_IDS.includes(initialTab) ? initialTab : 'liveops');
   const [expanded, setExpanded] = uSt(null);
   const [filterDomain, setFilterDomain] = uSt(null);
@@ -2905,7 +2905,23 @@ export function SignalsPanel({ ds, signals, customSignalDefs, customSignals, onC
   // qsr_daily_activity stream and never touches laborRows/schedRows/opsRows at all), so a
   // cloud-only store didn't even appear in its own tab's filter dropdown. Same fix as
   // SignalBuilder/ScannerTab above.
-  const availLocs = uM(() => Object.keys(STORE_NAMES).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])), []);
+  // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- this used to always enumerate
+  // Object.keys(STORE_NAMES) regardless of a `stores` prop (SignalsPanel didn't even accept
+  // one), so this panel-wide location filter -- and the Projection Accuracy tab it's also passed
+  // into as `stores` below -- could reach any store in the company even while an admin was
+  // simulating a lower role's narrower scope. Derive from the new `stores` prop instead,
+  // falling back to the full company list when no prop is given (defensive only; the real
+  // App.js render site always passes the role-scoped list now). Same fix shape as
+  // district-lens.js. NOTE: ScannerTab/CorrelationsTab/SignalBuilder/CsatDriversTab/
+  // StoreControlsTab each still compute their OWN independent availLocs/LOCS straight off
+  // STORE_NAMES and are not wired to this prop -- a separate, deeper fix (those tabs don't
+  // accept a `stores` prop at all today), flagged but out of scope here.
+  const availLocs = uM(
+    () => (stores === undefined ? Object.keys(STORE_NAMES).map(l => ({ loc: l })) : (stores || []))
+      .filter(s => /^\d+$/.test(s.loc)).map(s => s.loc)
+      .sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])),
+    [stores]
+  );
 
   const filteredDs = uM(() => {
     if (!filterLoc) return ds;

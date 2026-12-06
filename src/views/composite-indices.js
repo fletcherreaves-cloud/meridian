@@ -20,8 +20,10 @@ const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
-const ALL_LOCS = Object.keys(STORE_NAMES);
 const sName = loc => STORE_NAMES?.[String(loc)] || ('Store ' + loc);
+// Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
+// the prop), never when a real, deliberately-narrowed (including empty) array is passed.
+const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
 
 const scoreColor = s => s == null ? '#6b7280' : s >= 85 ? '#10b981' : s >= 70 ? '#f59e0b' : '#ef4444';
 const BAND_LABEL = {
@@ -35,11 +37,14 @@ const pctOf = v => v == null ? '—' : (v * 100).toFixed(0) + '%';
 // Resolves a LocationSelector {level,id} value to a concrete loc list, via the SAME hierarchy
 // (buildLocationHierarchy) every other LocationSelector consumer uses — so a patch here is the
 // same live, Settings-editable patch everywhere else in the app, not a re-derived approximation.
-const _hierarchy = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
-function locsForSelection(sel) {
+// `hierarchy` is built per-render from the panel's `stores` prop (see CompositeIndicesPanel)
+// rather than a module-level constant, so a View-As-Role simulation's narrowed store list is
+// honored — including the 'all' case, which callers must resolve against their own ALL_LOCS
+// (this returns null for 'all' on purpose; it never re-introduces the full company list itself).
+function locsForSelection(sel, hierarchy) {
   if (!sel || sel.level === 'all') return null;
-  if (sel.level === 'state') return (_hierarchy.states.find(s => s.id === sel.id) || {}).locs || [];
-  if (sel.level === 'patch') return (_hierarchy.patches.find(p => p.id === sel.id) || {}).locs || [];
+  if (sel.level === 'state') return (hierarchy.states.find(s => s.id === sel.id) || {}).locs || [];
+  if (sel.level === 'patch') return (hierarchy.patches.find(p => p.id === sel.id) || {}).locs || [];
   if (sel.level === 'store') return [sel.id];
   return null;
 }
@@ -131,15 +136,33 @@ function CoherenceRow({ store, open, onToggle }) {
   );
 }
 
-export function CompositeIndicesPanel({ ds, onClose }) {
+export function CompositeIndicesPanel({ ds, stores, onClose }) {
   const { useState, useMemo } = React;
   const [tab, setTab] = useState('leak'); // 'leak' | 'coherence'
   const [sel, setSel] = useState({ level: 'all', id: null });
   const [openRow, setOpenRow] = useState(null);
 
-  const locs = useMemo(() => locsForSelection(sel), [sel]);
-  const leak = useMemo(() => computeProfitLeakIndex(ds || {}, locs ? { locs } : {}), [ds, locs]);
-  const coherence = useMemo(() => computeOperationalCoherence(ds || {}, locs ? { locs } : {}), [ds, locs]);
+  // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_LOCS/the hierarchy used to
+  // be built from Object.keys(STORE_NAMES) at module scope regardless of the `stores` prop, so
+  // the location picker (and the 'all' selection it defaults to) could reach any store in the
+  // company even while an admin was simulating a lower role's narrower scope. Derive from the
+  // `stores` prop instead -- identical to the full company list for a real, unscoped login.
+  // Same fix shape as district-lens.js/labor-tools.js's DARDaypartPanel.
+  const ALL_LOCS = useMemo(
+    () => (stores === undefined ? _FULL_STORES_FALLBACK : (stores || [])).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc),
+    [stores]
+  );
+  const hierarchy = useMemo(
+    () => buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES),
+    [ALL_LOCS]
+  );
+  // 'all' resolves to null from locsForSelection on purpose (see its own comment) -- fold in
+  // ALL_LOCS here so the engine call below always gets an explicit locs list, even for the
+  // default 'all' selection, instead of falling through to computeProfitLeakIndex's own
+  // unscoped DEFAULT_TARGETS-wide default.
+  const locs = useMemo(() => locsForSelection(sel, hierarchy) || ALL_LOCS, [sel, hierarchy, ALL_LOCS]);
+  const leak = useMemo(() => computeProfitLeakIndex(ds || {}, { locs }), [ds, locs]);
+  const coherence = useMemo(() => computeOperationalCoherence(ds || {}, { locs }), [ds, locs]);
 
   const TabBtn = (id, label) => btn({
     onClick: () => { setTab(id); setOpenRow(null); },
