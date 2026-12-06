@@ -93,7 +93,7 @@ function DatePicker({value, onChange}) {
   );
 }
 
-function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, initialCollapsed=false}) {
+function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, initialCollapsed=false}) {
   // Diagnostic (2026-08-09, ?clicktrace=1): tapping the mobile hamburger (mf:toggleNav) shows
   // up as a ~480ms "App tree" render on every single capture, but mobileOpen is AppSidebar's
   // OWN local state — a child's local update should not force the App() parent to re-render at
@@ -291,8 +291,23 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
   // isPanelEnabledForRole(id, userRole, orgRoles)) -- finer-grained than `can`/perm keys, which
   // several panels share, so disabling one panel for a role can't accidentally hide its siblings.
   const panelOk = panelEnabled || (() => true);
-  // pis = stable (always visible), pi = experimental (hidden when betaMode=true)
-  const pis = (permKey, ...args) => (!permKey || can(permKey)) ? navItem(...args) : null;
+  // ── Panel access overrides (dispatch 2026-12-06) — the ONE composed, override-aware
+  // visibility check every REGISTRY-PANEL call site below should use from here down, in place of
+  // the old `(!p.perm||can(p.perm))&&panelOk(p.id)` composition. `seesPanel` is App.js's
+  // canSeePanel(panel,{...}) (takes a full panel object, not a bare id/permKey, because an
+  // explicit ALLOW override has to bypass p.perm entirely — a plain perm-key check can't express
+  // that). Falls back to exactly the old composition when the prop is omitted, same fail-open-
+  // only-when-omitted convention `can`/`panelOk` already use above — keeps this component safe to
+  // render/test without the new prop (see shell-nav-snapshot.test.js, which doesn't pass it).
+  // `can`/`panelOk` themselves stay defined and in use below for the one case that is NOT a
+  // registry panel lookup — pi() being called with a bare permission-key literal that has no
+  // panel.id at all (e.g. the 'analytics.district' View-switcher item below), where there is no
+  // panel object for an override to key on.
+  const sees = seesPanel || ((p) => !!p && (!p.perm || can(p.perm)) && panelOk(p.id));
+  // pi = experimental (hidden when betaMode=true), bare-permKey nav item. Its stable-visibility
+  // twin `pis` was removed (dispatch 2026-12-06) once every call site that used it was converted
+  // to `sees(p)` + a direct navItem(...) call instead — see navP/navPBeta and the OPTIONAL_PANELS
+  // filters below, none of which route through it any more.
   const pi  = (permKey, ...args) => (!permKey || can(permKey)) && !betaMode ? navItem(...args) : null;
 
   // ── Registry-backed nav (dispatch #54 Job A) ─────────────────────────────
@@ -303,17 +318,22 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
   // this refactor and fixed in panel-registry.js, not silently left to disagree).
   // navP = pis()-equivalent (always visible if permitted); navPBeta = pi()-equivalent (also
   // hidden when betaMode is on, same as every Test Kitchen item).
+  // Both now check `sees(p)` (the full composed, override-aware decision) instead of the old
+  // panelOk(id)-alone + pis()/pi()'s own separate can(p.perm) check -- that split was the real
+  // gap: an ALLOW override resolving true inside `sees` would still get re-blocked by pis/pi's
+  // bare can(p.perm), since p.perm genuinely isn't in the role's template. Calling navItem
+  // directly (not through pis/pi) is what lets `sees` be the only decision made.
   const navP = (id, extra) => {
-    if (!panelOk(id)) return null;
     const p = PANEL_BY_ID[id];
+    if (!p || !sees(p)) return null;
     const { onClick, active, badge, disabled } = extra || {};
-    return pis(p.perm, p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
   };
   const navPBeta = (id, extra) => {
-    if (!panelOk(id)) return null;
     const p = PANEL_BY_ID[id];
+    if (!p || !sees(p) || betaMode) return null;
     const { onClick, active, badge, disabled } = extra || {};
-    return pi(p.perm, p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
   };
 
   // ── Section-driven rendering (dispatch #54 Job B) ────────────────────────
@@ -336,7 +356,11 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
     'smg-voice': { badge: ds && ds.smgRows && ds.smgRows.length ? ds.smgRows.length : null },
   };
   const renderSection = (sectionId) => {
-    const panels = panelsForSection(sectionId, can);
+    // Passes `sees` (override-aware), not `can` -- panelsForSection's own filter now needs the
+    // full panel object to let an ALLOW override resurrect something the role's own perm key
+    // would otherwise exclude from this array entirely (dispatch 2026-12-06; see that function's
+    // header comment in panel-registry.js).
+    const panels = panelsForSection(sectionId, sees);
     if (!panels.length) return null;
     const meta = SECTIONS.find(s => s.id === sectionId);
     // Classic stays the flat pre-2026-10-07 render (no header click needed, ever); v2's icon-rail
@@ -385,7 +409,8 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
   const DISABLED_WHEN = { noStore: !selStore };
   const renderTestKitchen = () => {
     if (betaMode) return null;
-    const panels = testKitchenPanels(can);
+    // `sees`, not `can` -- same reason as renderSection above (dispatch 2026-12-06).
+    const panels = testKitchenPanels(sees);
     if (!panels.length) return null;
     return [
       navLabel('⚗ TEST KITCHEN'),
@@ -418,30 +443,40 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
     document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, []);
+  // Panel access overrides (dispatch 2026-12-06) -- all three passes below now drive inclusion
+  // off `sees(p)` (the full composed, override-aware decision) instead of panelsForSection(…,
+  // can) / testKitchenPanels(can) PLUS a separate trailing `!panelOk(p.id)` check. That trailing
+  // check used to be the FIRST gap: even once panelsForSection/testKitchenPanels were fixed to
+  // accept an override-aware predicate, re-ANDing a non-override-aware panelOk(p.id) here would
+  // have silently thrown an ALLOW override straight back out before it ever reached navIndex.
+  // The OPTIONAL_PANELS pass is the SECOND gap (a composed inline site, not a pre-filtered one --
+  // see shell.js's own call-site-mapping comment above navP/navPBeta): it used to recompute
+  // `(p.perm && !can(p.perm)) || !panelOk(p.id)` by hand instead of going through panelsForSection
+  // at all, so it needed the same `sees(p)` substitution directly.
   const navIndex = useMemo(() => {
     const seen = new Set();
     const items = [];
     for (const s of SECTIONS) {
-      for (const p of panelsForSection(s.id, can)) {
-        if (seen.has(p.id) || (betaMode && BETA_HIDDEN_EXTRAS.has(p.id)) || !panelOk(p.id)) continue;
+      for (const p of panelsForSection(s.id, sees)) {
+        if (seen.has(p.id) || (betaMode && BETA_HIDDEN_EXTRAS.has(p.id))) continue;
         seen.add(p.id);
         items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: s.label });
       }
     }
     if (!betaMode) {
-      for (const p of testKitchenPanels(can)) {
-        if (seen.has(p.id) || !panelOk(p.id)) continue;
+      for (const p of testKitchenPanels(sees)) {
+        if (seen.has(p.id)) continue;
         seen.add(p.id);
         items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: 'Test Kitchen' });
       }
     }
     for (const p of OPTIONAL_PANELS) {
-      if (seen.has(p.id) || !(panelVis && panelVis[p.id]) || (p.perm && !can(p.perm)) || !panelOk(p.id)) continue;
+      if (seen.has(p.id) || !(panelVis && panelVis[p.id]) || !sees(p)) continue;
       seen.add(p.id);
       items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: 'Deep Dive' });
     }
     return items;
-  }, [can, betaMode, panelOk, panelVis]);
+  }, [sees, betaMode, panelVis]);
   const navResults = useMemo(() => {
     const q = navQuery.trim().toLowerCase();
     if (!q) return [];
@@ -605,15 +640,20 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       // OPTIONAL_PANELS (kind:'optional') is a different category from Test Kitchen
       // (kind:'test-kitchen') with its own visibility toggle (panelVis, set in Panel Manager) --
       // it has no reason to also hide with betaMode. pis() (not betaMode-gated) is correct here.
+      // Panel access overrides (dispatch 2026-12-06) -- both OPTIONAL_PANELS filters below now
+      // gate on `sees(p)` alone (the full composed, override-aware decision) and build the item
+      // with navItem(...) directly instead of routing through pis(p.perm,...), which would
+      // re-apply a bare can(p.perm) check after `sees` already decided -- the composed-inline-
+      // site half of the same gap navP/navPBeta's own comment above describes.
       ...(navStyle==='classic' ? [
         ...(renderTestKitchen() || []),
-        ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&(!p.perm||can(p.perm))&&panelOk(p.id))
-          .map(p=>pis(p.perm, p.label, p.icon, ()=>onOpenModal(p.id), false)),
+        ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&sees(p))
+          .map(p=>navItem(p.label, p.icon, ()=>onOpenModal(p.id), false)),
       ] : (() => {
         const items=[
           ...(renderTestKitchen() || []),
-          ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&(!p.perm||can(p.perm))&&panelOk(p.id))
-            .map(p=>pis(p.perm, p.label, p.icon, ()=>onOpenModal(p.id), false)),
+          ...OPTIONAL_PANELS.filter(p=>(panelVis&&panelVis[p.id])&&sees(p))
+            .map(p=>navItem(p.label, p.icon, ()=>onOpenModal(p.id), false)),
         ].filter(Boolean);
         if(!items.length) return [];
         return [

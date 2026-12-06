@@ -739,29 +739,50 @@ export const SECTIONS = [
 
 export const PANEL_BY_ID = Object.fromEntries(PANELS.map(p => [p.id, p]));
 
-/** Panels a caller may see, for one section. `can` is App's perm(key) helper. */
-export function panelsForSection(sectionId, can, { includeTestKitchen = false } = {}) {
+/** Panels a caller may see, for one section. `sees` is a predicate over a FULL panel object --
+ * normally App.js's seesPanel(panel), which composes today's perm-key + disabledPanels +
+ * systemwide-kill-switch formula with any panel_access_overrides row
+ * (src/engine/permissions.js's canSeePanel; dispatch 2026-12-06).
+ *
+ * This parameter used to be `can`, a bare perm-KEY predicate (`can(p.perm)`) -- disabledPanels
+ * and the global kill switch were deliberately left to a SEPARATE trailing `panelOk()` check at
+ * every call site, so a panel a role's perm key excluded never even reached this array for
+ * panelOk to have a say over. That shape is exactly what let an explicit ALLOW override (which
+ * is supposed to resurrect a panel the role's own template would otherwise hide) silently never
+ * work for anything reached through this function -- shell.js's renderSection/navIndex never
+ * saw the panel in the first place, so no later check could ever add it back. Taking the FULL
+ * decision predicate here closes that gap: there is no longer a separate panelOk pass needed
+ * after this filter, and callers should not add one back. */
+export function panelsForSection(sectionId, sees, { includeTestKitchen = false } = {}) {
   return PANELS.filter(p =>
     p.section === sectionId &&
     (p.kind === 'nav' || (includeTestKitchen && p.kind === 'test-kitchen')) &&
-    (!p.perm || can(p.perm)));
+    sees(p));
 }
 
 /** Panels a caller may see, for the ⚗ TEST KITCHEN block (dispatch #61). Derived from
- * kind:'test-kitchen' + the permission filter, ordered by `tkOrder` -- NOT declaration order,
+ * kind:'test-kitchen' + the visibility filter, ordered by `tkOrder` -- NOT declaration order,
  * which is alphabetical and does not match the curated order the sidebar has always rendered
  * (see memory/dispatch-61.md). Promoting a panel out of Test Kitchen is now just flipping its
  * `kind:` -- it drops out of this filter and picks up wherever its `section:` already routes it,
- * with no second edit in shell.js and no duplicate render. */
-export function testKitchenPanels(can) {
+ * with no second edit in shell.js and no duplicate render.
+ * `sees` is the same full-panel predicate panelsForSection takes now (see its own comment above
+ * for why this changed from a bare perm-key predicate, dispatch 2026-12-06). */
+export function testKitchenPanels(sees) {
   return PANELS
-    .filter(p => p.kind === 'test-kitchen' && (!p.perm || can(p.perm)))
+    .filter(p => p.kind === 'test-kitchen' && sees(p))
     .sort((a, b) => a.tkOrder - b.tkOrder);
 }
 
-/** Single permission gate. Replaces the duplicate check in nav AND in onOpenModal. */
-export function canOpen(id, can) {
+/** Single visibility gate. Replaces the duplicate check in nav AND in onOpenModal.
+ * `sees` is the same full-panel predicate panelsForSection/testKitchenPanels take (dispatch
+ * 2026-12-06) -- previously a bare perm-key predicate (`can(p.perm)`), which could not express
+ * an ALLOW override bypassing p.perm entirely. Currently unused by any real call site (App.js's
+ * onOpenModal does its own per-modal perm(...) checks, not this) -- kept + updated for the
+ * tests that exercise it directly and as the one obvious place a future modal-open gate should
+ * route through instead of re-deriving the composition inline. */
+export function canOpen(id, sees) {
   const p = PANEL_BY_ID[id];
   if (!p) return false;          // unknown id — caller should treat as a bug, not a no-op
-  return !p.perm || can(p.perm);
+  return sees(p);
 }
