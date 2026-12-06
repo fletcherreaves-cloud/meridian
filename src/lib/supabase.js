@@ -9226,24 +9226,41 @@ export async function decideTimeOffRequest({ id, status, comment }) {
   const { error } = await supabase.from('time_off_requests')
     .update({ status, decided_at: new Date().toISOString() }).eq('id', id);
   if (error) return { error: error.message };
+  // A reopen (status 'pending' coming FROM 'denied' -- see undoTimeOffDenial() below, the
+  // Denied Requests report's "Undo" action, 2026-12-06) is a real, distinct event, not an
+  // approve/deny -- label and notify it as its own thing rather than letting the ternary below
+  // silently mislabel it as a deny (status !== 'approved' would otherwise catch it).
+  const reopening = status === 'pending' && before?.status === 'denied';
+  const action = status === 'approved' ? 'request.approve' : reopening ? 'request.reopen' : status === 'denied' ? 'request.deny' : `request.${status}`;
   await writeTimeOffAuditLog({
-    action: status === 'approved' ? 'request.approve' : 'request.deny',
-    targetType: 'time_off_requests', targetId: id, before: before || null, after: { status, comment: comment || null },
+    action, targetType: 'time_off_requests', targetId: id, before: before || null, after: { status, comment: comment || null },
   });
   // Tell the requester -- the one person this event is actually about. before.person_id is read
   // from the row itself (never trusts a caller-supplied personId), so this fires correctly no
   // matter which of the 3 UI call sites (My Approvals, Calendar quick-decide, admin override)
-  // triggered the decision.
-  if (before?.person_id && (status === 'approved' || status === 'denied')) {
+  // triggered the decision, plus the Denied Requests report's Undo action.
+  if (before?.person_id && (status === 'approved' || status === 'denied' || reopening)) {
     const when = before.start_date && before.end_date
       ? (before.start_date === before.end_date ? before.start_date : `${before.start_date} – ${before.end_date}`) : '';
+    const title = status === 'approved' ? 'Time off request approved'
+      : status === 'denied' ? 'Time off request denied'
+      : 'Time off request reopened for review';
     await notifyTimeOffEvent({
-      userId: before.person_id, loc: before.loc,
-      title: `Time off request ${status}`,
+      userId: before.person_id, loc: before.loc, title,
       detail: [when, comment].filter(Boolean).join(' · ') || null,
     });
   }
   return { error: null };
+}
+
+// Denied Requests report's "Undo" action (owner ask, 2026-12-06: "need to be able to see where
+// i denied it in a report so it can be managed, undone or just reviewed") -- reopens a denied
+// request back to 'pending' so the normal approve/deny flow can run again, rather than directly
+// flipping it to 'approved' (which would skip a second look and silently bypass the blackout/
+// balance checks a fresh approval goes through). Thin wrapper over decideTimeOffRequest so the
+// reopen gets the exact same audit-log + notification treatment as every other decision.
+export async function undoTimeOffDenial({ id, note }) {
+  return decideTimeOffRequest({ id, status: 'pending', comment: note });
 }
 
 export async function cancelTimeOffRequest(id) {

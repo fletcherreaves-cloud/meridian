@@ -216,7 +216,9 @@ describe('PersonDrilldownModal', () => {
     const approveBtn = [...container.querySelectorAll('button')].find(b => b.title === 'Approve');
     expect(approveBtn).toBeTruthy();
     await act(async () => { approveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(onDecide).toHaveBeenCalledWith('r2', 'approved');
+    // decide() now threads a 3rd (comment) param through to onDecide -- undefined on approve
+    // since approving never opens the deny-reason prompt (2026-12-06, denial-reason dispatch).
+    expect(onDecide).toHaveBeenCalledWith('r2', 'approved', undefined);
   });
 
   it('a person with no Time Off account yet (personId null) shows the "no account" message, not balances', async () => {

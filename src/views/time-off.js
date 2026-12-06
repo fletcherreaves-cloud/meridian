@@ -32,6 +32,7 @@ import {
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
+  loadTimeOffAuditLog, undoTimeOffDenial,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -223,6 +224,40 @@ export function Banner(props = {}, children) {
   const colors = { info: ['var(--surf2)', 'var(--text2)'], warn: ['var(--surf2)', 'var(--warn)'], crit: ['var(--surf2)', 'var(--crit)'] };
   const [bg, fg] = colors[tone] || colors.info;
   return div({ style: { background: bg, color: fg, borderRadius: 10, padding: '10px 14px', fontSize: 12, lineHeight: 1.5 } }, content);
+}
+
+// Shared "Deny" reason prompt (owner ask, 2026-12-06: "add a text block to input a reason when
+// denying a request please. needs to be logged and communicated to employee"). ONE modal reused
+// by all three places a request can be denied (ApprovalsTab's list, TeamCalendarTab's day
+// drill-down, PersonDrilldownModal's history list) rather than three ad-hoc popups -- same
+// "don't invent a parallel UI language" posture this file already applies elsewhere. The
+// logging + employee notification were ALREADY built (decideTimeOffRequest's own `comment`
+// param already writes it into time_off_audit_log's after_data and into the requester's
+// notifyTimeOffEvent detail) -- no UI call site ever passed one. This is the missing text box,
+// not new plumbing. Reason is optional (an approver denying for an obvious/already-discussed
+// reason shouldn't be blocked from doing so), matching this file's existing optional-note
+// conventions (RequestTab's own note field).
+function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
+  const [reason, setReason] = useState('');
+  return h(ModalShell, {
+    title: 'Deny this request?',
+    subtitle: `${who?.name || who?.email || request.personId} · ${BUCKET_LABEL[request.bucket] || request.bucket} · ${fmtDate(request.startDate)}${request.startDate !== request.endDate ? ` – ${fmtDate(request.endDate)}` : ''}`,
+    onClose: onCancel,
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { fontSize: 12, fontWeight: 700 } }, 'Reason (optional, but recommended)'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Shown to the employee and recorded in the audit log.'),
+      h('textarea', {
+        value: reason, onChange: e => setReason(e.target.value), rows: 3, autoFocus: true,
+        placeholder: 'e.g. Blackout window, already short-staffed those dates…',
+        style: { width: '100%', resize: 'vertical', padding: 10, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' },
+      }),
+      div({ style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 } },
+        btn({ onClick: onCancel, type: 'button', disabled: busy,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, 'Cancel'),
+        btn({ onClick: () => onConfirm(reason.trim() || null), type: 'button', disabled: busy,
+          style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, busy ? 'Denying…' : 'Deny request')),
+  ));
 }
 
 // ============================================================================
@@ -675,12 +710,16 @@ export function ApprovalsTab({
 
   const blackoutInfo = r => blackoutOverrideInfo({ request: r, blackouts, requests, profilesById, myLevel });
 
-  async function decide(id, status) {
+  async function decide(id, status, comment) {
     setBusyId(id);
-    await decideTimeOffRequest({ id, status });
+    await decideTimeOffRequest({ id, status, comment });
     setBusyId(null);
     onDecided();
   }
+
+  // Deny-reason prompt state -- holds the request waiting on a reason, not just a boolean, so
+  // the modal can show which request is about to be denied (see DenyReasonModal above).
+  const [denyTarget, setDenyTarget] = useState(null);
 
   async function overrideApprove(r) {
     setBusyId(r.id);
@@ -756,7 +795,7 @@ export function ApprovalsTab({
             ),
           ),
           div({ style: { display: 'flex', gap: 10, flex: 'none', alignItems: 'center' } },
-            h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+            h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
             h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
           ),
         ),
@@ -771,6 +810,11 @@ export function ApprovalsTab({
                 bl.conflicts.some(c => c.requiresLevel == null) ? 'No override is allowed for this window.' : 'Your role isn’t senior enough to override this window.')),
       ), { key: r.id });
     })),
+    denyTarget && h(DenyReasonModal, {
+      request: denyTarget, who: profilesById[denyTarget.personId], busy: busyId === denyTarget.id,
+      onCancel: () => setDenyTarget(null),
+      onConfirm: async (reason) => { await decide(denyTarget.id, 'denied', reason); setDenyTarget(null); },
+    }),
   );
 }
 
@@ -948,11 +992,12 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
     setViewM(m); setViewY(y);
   }
 
-  async function decide(id, status) {
+  async function decide(id, status, comment) {
     setBusyId(id);
-    await onDecided(id, status);
+    await onDecided(id, status, comment);
     setBusyId(null);
   }
+  const [denyTarget, setDenyTarget] = useState(null);
 
   const navBtnStyle = { width: 32, height: 32, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 14, fontWeight: 700 };
   const selectedCell = selectedDk != null ? month.cells.find(c => c.dk === selectedDk) : null;
@@ -1073,13 +1118,18 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
             ),
             div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
               h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
-              canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+              canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
               canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
             ),
           )));
         }),
       ),
     ),
+    denyTarget && h(DenyReasonModal, {
+      request: denyTarget, who: profilesById[denyTarget.personId], busy: busyId === denyTarget.id,
+      onCancel: () => setDenyTarget(null),
+      onConfirm: async (reason) => { await decide(denyTarget.id, 'denied', reason); setDenyTarget(null); },
+    }),
   );
 }
 
@@ -1131,13 +1181,14 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
     try { reportChain = whoOversees(person.loc, new Date(), staffAssignments); } catch { reportChain = []; }
   }
 
-  async function decide(id, status) {
+  async function decide(id, status, comment) {
     setBusyId(id);
-    await onDecide(id, status);
+    await onDecide(id, status, comment);
     setBusyId(null);
   }
+  const [denyTarget, setDenyTarget] = useState(null);
 
-  return h(ModalShell, {
+  return h(React.Fragment, null, h(ModalShell, {
     title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sNameC(person.loc) : ''}`,
     icon: h(Avatar, { name: person.name, color: roleColor(person.role) }), onClose,
   },
@@ -1170,7 +1221,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
                   span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, `${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`))),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
-                canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+                canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
                 canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
               ));
           }))),
@@ -1188,6 +1239,12 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
               `${e.changedAt || '?'} -- ${e.priorStatus || '?'} → ${e.newStatus || '?'}`))),
       ),
     ),
+  ),
+    denyTarget && h(DenyReasonModal, {
+      request: denyTarget, who: person, busy: busyId === denyTarget.id,
+      onCancel: () => setDenyTarget(null),
+      onConfirm: async (reason) => { await decide(denyTarget.id, 'denied', reason); setDenyTarget(null); },
+    }),
   );
 }
 
@@ -2702,7 +2759,7 @@ function _reportsScopeLocs(scopeValue) {
   return locationSelectorLocs(scopeValue, _locTree);
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -2727,8 +2784,13 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
     const { newOrEligible, flaggedInactive } = detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals });
     return newOrEligible.length + flaggedInactive.length;
   }, [roster, statusChanges, accountStatus, dismissals]);
+  // Live count for the sub-nav label, same convention as Sync Exceptions' own count above --
+  // owner ask, 2026-12-06: "need to be able to see where i denied it in a report so it can be
+  // managed, undone or just reviewed."
+  const deniedCount = requests.filter(r => r.status === 'denied').length;
   const REPORTS_SECTIONS = [
     { id: 'utilization', label: 'Utilization' },
+    { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
   ];
 
@@ -2869,7 +2931,99 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
           ))),
     )),
     ),
+    section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }),
+  );
+}
+
+// Denied Requests report (owner ask, 2026-12-06: "need to be able to see where i denied it in a
+// report so it can be managed, undone or just reviewed") -- every denied time_off_requests row,
+// with WHO denied it and WHY, and an Undo action to reopen it for a second look. The request row
+// itself never stores a reason (see schema-time-off.sql -- no reason/comment column), only
+// `decided_at`; the actual reason is wherever DenyReasonModal's comment lands, which is
+// decideTimeOffRequest's own writeTimeOffAuditLog call, as after_data.comment on a
+// 'request.deny' row in time_off_audit_log. So this loads the audit log once and joins it to
+// `requests` client-side rather than duplicating the reason onto the request row -- one source
+// of truth for "why", same as every other decision this panel logs.
+function AdminDenialsTab({ requests, roster, nameOf, onChanged, onOpenPerson }) {
+  const [auditLog, setAuditLog] = useState([]);
+  const [loadingLog, setLoadingLog] = useState(true);
+  const [busyId, setBusyId] = useState(null);
+  const [undoTarget, setUndoTarget] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoadingLog(true);
+    loadTimeOffAuditLog({ limit: 500 }).then(rows => { if (alive) { setAuditLog(rows); setLoadingLog(false); } });
+    return () => { alive = false; };
+  }, []);
+
+  const denied = requests.filter(r => r.status === 'denied').sort((a, b) => (b.decidedAt || '').localeCompare(a.decidedAt || ''));
+
+  // Most recent 'request.deny' audit entry per request id -- auditLog is already newest-first
+  // (loadTimeOffAuditLog's own order), so the first match per targetId is the one that produced
+  // the CURRENT denial, even for a request that was denied, reopened, and denied again.
+  const denyLogById = useMemo(() => {
+    const m = new Map();
+    for (const e of auditLog) {
+      if (e.action === 'request.deny' && !m.has(e.targetId)) m.set(e.targetId, e);
+    }
+    return m;
+  }, [auditLog]);
+
+  async function doUndo(id, note) {
+    setBusyId(id);
+    await undoTimeOffDenial({ id, note });
+    setBusyId(null);
+    setUndoTarget(null);
+    onChanged();
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Reviewed decisions'), h(PageTitle, null, 'Denied Requests')),
+    !denied.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No denied requests on file.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, denied.map(r => {
+        const logEntry = denyLogById.get(r.id);
+        const reason = logEntry?.after?.comment || null;
+        const deniedByName = logEntry?.actorId ? nameOf(logEntry.actorId) : null;
+        return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
+          div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+            btn({
+              onClick: () => onOpenPerson && onOpenPerson(r.personId),
+              style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+            },
+              h(Avatar, { name: nameOf(r.personId), color: roleColor(roster.find(x => x.personId === r.personId)?.role) }),
+              div(null,
+                div({ style: { fontWeight: 700, fontSize: 13 } }, `${nameOf(r.personId)} · ${BUCKET_LABEL[r.bucket] || r.bucket}`),
+                div({ style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 2 } },
+                  `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`)),
+            ),
+            btn({ onClick: () => setUndoTarget(r), type: 'button', disabled: busyId === r.id,
+              style: { padding: '7px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 11.5, whiteSpace: 'nowrap' } },
+              busyId === r.id ? 'Reopening…' : 'Undo (reopen)'),
+          ),
+          div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+            `Denied ${r.decidedAt ? fmtDate(String(r.decidedAt).slice(0, 10)) : '(date unknown)'}` + (deniedByName ? ` by ${deniedByName}` : loadingLog ? ' · loading who denied this…' : '')),
+          reason ? div({ style: { fontSize: 12, color: 'var(--text2)', background: 'var(--surf2)', borderRadius: 8, padding: '8px 10px' } },
+              h('b', null, 'Reason: '), reason)
+            : !loadingLog && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } }, 'No reason was given.'),
+        ), { key: r.id });
+      })),
+    undoTarget && h(ModalShell, {
+      title: 'Reopen this request?',
+      subtitle: `${nameOf(undoTarget.personId)} · ${BUCKET_LABEL[undoTarget.bucket] || undoTarget.bucket} · ${fmtDate(undoTarget.startDate)}`,
+      onClose: () => setUndoTarget(null),
+    },
+      div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+        div({ style: { fontSize: 12.5, color: 'var(--text2)' } },
+          'This sends the request back to Pending -- it goes through the normal approve/deny flow again. The employee is told it was reopened for review.'),
+        div({ style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+          btn({ onClick: () => setUndoTarget(null), type: 'button', disabled: busyId === undoTarget.id,
+            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, 'Cancel'),
+          btn({ onClick: () => doUndo(undoTarget.id), type: 'button', disabled: busyId === undoTarget.id,
+            style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } },
+            busyId === undoTarget.id ? 'Reopening…' : 'Reopen request'))),
+    ),
   );
 }
 
@@ -3115,7 +3269,7 @@ export function TimeOffPanel({ onClose }) {
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); } }),
+      tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
         balanceChangeRequests }),
@@ -3125,13 +3279,13 @@ export function TimeOffPanel({ onClose }) {
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments,
       onClose: () => setPersonModal(null),
-      onDecide: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); },
+      onDecide: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); },
     }),
   );
 }
