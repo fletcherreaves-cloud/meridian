@@ -137,7 +137,17 @@ export function buildEligibleRoster({
   // LifeLenz who hasn't logged into Meridian and has no staff_assignments row (brand-new hire,
   // or an assignment nobody has entered yet). Listed as lifelenz-only; the Sync Exceptions
   // "new or possibly eligible" flow is exactly what surfaces these for an invite.
+  //
+  // Crew-leak fix (owner report 2026-12-06): this loop had no job-code filter at all, so every
+  // active LifeLenz row that didn't already match a profile/staff_assignment -- the ~1400-person
+  // roster is mostly crew, per detectSyncExceptions' own header comment below -- landed in
+  // Users & Balances. detectSyncExceptions already excludes NON_MANAGER_JOB_CODES (Crew Person/
+  // Crew Trainer/Backup Maintenance) from ITS "new or possibly eligible" list; this is the base
+  // roster the Users & Balances table itself reads, and it never had the same filter. An unknown/
+  // unmapped job code still gets listed (same "possibly eligible, never silently dropped" policy
+  // NON_MANAGER_JOB_CODES' own call site already documents), it just isn't excluded here either.
   for (const r of lifelenzRoster) {
+    if (r.jobTitleCode && NON_MANAGER_JOB_CODES.has(String(r.jobTitleCode).trim())) continue;
     const key = `person:${_key(r.personKey)}`;
     if (byKey.has(key)) continue;
     const matchedContact = contactByPersonKey.get(_key(r.personKey));
