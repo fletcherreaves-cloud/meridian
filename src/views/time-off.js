@@ -30,7 +30,7 @@ import {
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
   loadLifelenzRosterStatusChanges,
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
-  saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverride, notifyTimeOffEvent,
+  saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -41,7 +41,7 @@ import {
 } from '../engine/time-off.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
-import { DEFAULT_ROLES } from '../engine/permissions.js';
+import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
@@ -1031,34 +1031,39 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
 // this looks the profile up right after sending rather than waiting for a real login, matching
 // admin.js's own sendInvite()'s ~2.5s reload-the-list timing.)
 //
-// The App-access toggle is REAL, interactive UI, and as of this pass (2026-12-06, follow-on
-// dispatch) its "Time Off only" position is REALLY WIRED -- not inert -- to the now-live
-// panel_access_overrides mechanism (src/lib/supabase.js's savePanelAccessOverride,
-// src/engine/permissions.js's canSeePanel/resolvePanelOverride, both merged and enforced in the
-// real render path; see memory/plan-panel-access-overrides-2026-12-05.md).
+// The App-access toggle is REAL, interactive UI, and as of THIS pass (2026-12-06, "build this
+// out to completion" follow-on) its "Time Off only" position is a GENUINE, independently-enforced
+// lockdown, not the role-template approximation this comment used to describe.
 //
-// **The exact mechanism, and its honest limitation (read before changing this):** the override
-// table is per-PANEL allow/deny, not a single "lock this person to one panel" switch -- locking
-// someone to ONLY Time Off via individual DENY rows would mean writing one row per OTHER panel in
-// panel-registry.js's PANELS array (~94 rows today), which is impractical and silently stale the
-// moment a new panel is added (it would never get an automatic DENY). So "Time Off only" here
-// means two real, narrower things, both of which DO happen:
-//   1. The new user is given the LOWEST-privilege role that still makes sense (`manager`, per
-//      DEFAULT_ROLES/MANUAL_ROLE_OPTIONS -- already this form's own default) rather than whatever
-//      role was selected before switching to "Time Off only". This narrows what their ROLE
-//      TEMPLATE grants, same as it would for anyone given that role, but it is not a guarantee:
-//      `manager`'s template may still include other panels (nav items, reports, etc.) that
-//      weren't individually denied.
-//   2. A belt-and-suspenders ALLOW override for the `time-off` panel itself IS written
-//      (`savePanelAccessOverride`, scope_type:'user'), so they are guaranteed to see Time Off even
-//      if `manager`'s template didn't already grant it on its own.
-// **What this does NOT guarantee:** a hard technical lockout of every other panel. If `manager`'s
-// role template grants something else, this person can still see it -- there is no DENY written
-// for anything. An admin who wants a true per-panel lockdown for this person still has to do it
-// explicitly, one panel at a time, via Admin > Users' own 🧩 Panel Access editor (DENY rows),
-// which already exists and already works for exactly this. The inline note below says this
-// honestly, the same way the original (pre-wiring) note said "not wired yet" rather than silently
-// pretending otherwise.
+// **What changed, and why the old version wasn't enough.** The original wiring (same night,
+// earlier dispatch) did two things: (1) pin the new user to `manager` (the lowest-privilege role
+// template) and (2) write one belt-and-suspenders ALLOW override for the `time-off` panel itself.
+// That is an honest approximation, not a hard lock: "every other panel is hidden" was an emergent
+// property of `manager`'s own permission template (which still says yes to every perm:null panel
+// -- about/workflow/troubleshoot/sage/kb/forms-library/forms-print/role-explainer/quick-capture/
+// email-digests/report/task-queue -- and to whatever `manager`'s real perm keys grant), never an
+// independent fact about this person. If their role were ever changed later, or if `manager`'s
+// template were ever widened for an unrelated reason, they could end up seeing panels they were
+// never meant to -- nothing was denying those panels on its own.
+//
+// **The real mechanism now:** `buildTimeOffOnlyOverrideRows` (src/engine/permissions.js) derives,
+// from the live PANELS registry itself, an explicit DENY override for EVERY OTHER registered
+// panel (not just the ones a nav section renders -- hub-tab/internal/optional/test-kitchen too,
+// since panel-registry.js's isRestrictedToTimeOffOnly checks literally all of them) plus one ALLOW
+// for `time-off`, and `savePanelAccessOverridesBatch` writes the whole set in one round trip.
+// canSeePanel's own precedence (permissions.js) makes a DENY override win even over a level-1
+// role's unconditional admin/owner bypass -- so this lockdown holds even if the person's role is
+// later changed to admin, not just today while they're `manager`. The role pin to `manager` below
+// is kept as a sane, lowest-privilege DEFAULT (defense in depth, matches every other "App access"
+// invite's own sensible starting point) -- it is no longer what does the actual restricting.
+// **The one honest residual gap, left exactly as flagged, not hidden:** this denies every panel
+// that EXISTS as of the moment it runs. A panel added to the registry after that moment has no
+// DENY row yet and falls through to the role template until the lockdown is re-applied -- closing
+// that for good would need a schema-level default-deny flag on the profile (a real product
+// decision, Tier C, not something to add unattended) rather than more rows. See
+// buildTimeOffOnlyOverrideRows' own header comment for the full writeup. Re-running this (the
+// "🔒 Apply Time Off only lockdown" button in Admin > Users' Panel Access editor, src/views/
+// admin.js) re-covers any panel added since the last run.
 const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.filter(r => r.id !== 'admin' && r.id !== 'owner');
 
 export function AddUserManuallyModal({ onChanged, onClose }) {
@@ -1095,17 +1100,16 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
       applyNote = updErr
         ? `Role/store could not be set automatically (${updErr.message}). An Owner/Admin will need to set them on the Users & Balances row.`
         : 'Role and store were set.';
-      // The belt-and-suspenders ALLOW override for Time Off itself (see this file's header
-      // comment) -- only attempted once the real profile id is known, and only for the
-      // "Time Off only" path (a "Full Meridian access" invite writes no override row at all).
+      // The real lockdown (see this file's header comment) -- DENY every other registered panel
+      // + ALLOW time-off, one batch write -- only attempted once the real profile id is known,
+      // and only for the "Time Off only" path (a "Full Meridian access" invite writes no override
+      // rows at all).
       if (access === 'timeoff_only') {
-        const { error: overrideErr } = await savePanelAccessOverride(supabase, {
-          scope_type: 'user', scope_id: prof.id, panel_id: 'time-off', mode: 'allow',
-          note: 'Added via Time Off > Users & Balances, Time Off only',
-        });
+        const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users & Balances, Time Off only' });
+        const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
         applyNote += overrideErr
-          ? ` Guaranteed Time Off access could not be saved (${overrideErr}) -- they should still see Time Off via the manager role, but confirm after they sign in.`
-          : ' Guaranteed Time Off access saved.';
+          ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they may see more than Time Off until an admin re-applies it (Admin > Users > 🧩 Panel Access > Apply Time Off only lockdown).`
+          : ` Time Off only lockdown applied (${rows.length} panel rules).`;
       }
     }
     setSaving(false);
@@ -1125,14 +1129,14 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
         h('select', { value: role, disabled: access === 'timeoff_only', onChange: e => setRole(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', opacity: access === 'timeoff_only' ? .6 : 1 } },
           MANUAL_ROLE_OPTIONS.map(r => h('option', { key: r.id, value: r.id }, r.label))),
-        access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Locked to Manager (lowest privilege) while "Time Off only" is selected.')),
+        access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Set to Manager (lowest privilege) as a sane default while "Time Off only" is selected -- the real lockdown below is independent of this.')),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store / scope'),
         h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', value: locValue, onChange: setLocValue })),
       div(null,
         div({ style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, 'App access'),
         h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
         access === 'timeoff_only' && div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6, lineHeight: 1.4 } },
-          '"Time Off only" gives them the lowest-privilege role (Manager) and guarantees they\'ll see Time Off -- it does NOT hide every other panel their role would normally show. For a hard lockdown of a specific panel, deny it for them individually from Admin > Users (🧩 Panel Access) after they\'re added.')),
+          '"Time Off only" writes an explicit Deny for every other panel in the app (not just a role-based narrowing) plus a guaranteed Allow for Time Off -- independent of whatever role they end up with, including later changes. One known limit: a panel added to the app after this is applied isn\'t covered until the lockdown is re-applied (Admin > Users > 🧩 Panel Access).')),
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--text2)' } }, msg),
       div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
         btn({ onClick: onClose, style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontWeight: 700 } }, 'Cancel'),

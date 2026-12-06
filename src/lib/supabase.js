@@ -4967,6 +4967,30 @@ export async function deletePanelAccessOverride(sb, id) {
   return { error: null };
 }
 
+// Batch sibling of savePanelAccessOverride — one upsert call for N rows instead of N round trips.
+// Built for the "Time Off only" hard lockdown (engine/permissions.js's buildTimeOffOnlyOverrideRows
+// writes ~190 rows — one DENY per registered panel but 'time-off', plus one ALLOW for 'time-off'
+// itself); per CLAUDE.md's standing "prefer a batch whenever writing more than a couple rows" rule,
+// this is that batch, not a loop of savePanelAccessOverride calls. Same upsert-on-conflict shape
+// (so re-running a lockdown just updates existing rows rather than erroring on the unique index),
+// same never-throws/{error, rows} return shape as every other function in this section.
+export async function savePanelAccessOverridesBatch(sb, rows) {
+  if (!sb || !Array.isArray(rows) || !rows.length) return { error: null, rows: [] };
+  const { data: { user } = {} } = await sb.auth.getUser();
+  const payload = rows
+    .filter(r => r && r.scope_type && r.scope_id && r.panel_id && r.mode)
+    .map(r => ({
+      scope_type: r.scope_type, scope_id: r.scope_id, panel_id: r.panel_id,
+      mode: r.mode, note: r.note || null, created_by: user?.id || null,
+    }));
+  if (!payload.length) return { error: 'no valid rows', rows: [] };
+  const { data, error } = await sb.from('panel_access_overrides')
+    .upsert(payload, { onConflict: 'scope_type,scope_id,panel_id' })
+    .select();
+  if (error) { console.warn('[panel_access_overrides] batch save error:', error.message); return { error: error.message, rows: [] }; }
+  return { error: null, rows: data || [] };
+}
+
 // ── Org assignment audit (owner, 2026-10-06) ──────────────────────────────────
 // "I want to ensure the effective dates for changes are retained so if I remove a supervisor
 // from a location assignment, I need to know that we have a stored record somewhere of the
