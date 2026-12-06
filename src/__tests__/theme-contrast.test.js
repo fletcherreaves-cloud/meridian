@@ -38,6 +38,16 @@ function themeBlocks() {
       out.push({ theme: m[1], mode, tokens });
     }
   }
+  // [data-timeoff-root] (2026-12-06): a standalone, forced-light token set outside the
+  // html[data-theme][data-mode] ladder above -- the regex loop never saw it, which is exactly
+  // how its own --text3 (#9A9A9A, 2.8:1) shipped unguarded until checked directly. Scanned here
+  // as its own pseudo-theme (light-mode only; the block has no dark counterpart to check) so a
+  // future regression on this selector fails the same way one on any real theme family would.
+  const tor = CSS.match(/\[data-timeoff-root\]\{([^}]*)\}/);
+  if (tor) {
+    const tokens = Object.fromEntries([...tor[1].matchAll(/--([a-z0-9]+):\s*(#[0-9A-Fa-f]{3,6})/g)].map(x => [x[1], x[2]]));
+    out.push({ theme: 'timeoff-root', mode: 'light', tokens });
+  }
   return out;
 }
 
