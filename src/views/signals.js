@@ -2887,8 +2887,29 @@ function liveOpsPrintHtml(data) {
 // #195: the retired corr-explorer panel redirects here via App.js's signalsInitialTab.
 const SIGNALS_TAB_IDS = ['liveops', 'projacc', 'parkoepe', 'controls', 'builtin', 'lab', 'scanner', 'corr', 'csat', 'graveyard'];
 
-export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSignals, onCustomDefsChange, darRows, refreshDar, initialTab }) {
-  const [tab, setTab] = uSt(SIGNALS_TAB_IDS.includes(initialTab) ? initialTab : 'liveops');
+// Analyst-grade tabs gated by the `analytics.signalsLab` permission key (task #88 Stage 2,
+// owner-approved 2026-12-06 -- memory/master-rbac-release-recommendation-2026-12-05.md §2): Store
+// and Patch keep the Signals panel (LiveOps is in every tier's default set) but not Scanner /
+// Signal Lab, which §2 puts at District/Executive altitude. Graveyard is Signal Lab's own archive
+// (retired custom signal defs) -- showing it without Lab would be a tab of orphaned Lab output, so
+// it rides the same gate. A whole-panel disabledPanels entry can't express this split, which is
+// exactly why §1/§4.4 called for a tab-level gate here.
+export const SIGNALS_ANALYST_TAB_IDS = ['lab', 'scanner', 'graveyard'];
+
+/** The tabs a caller may open. `canSeeAnalystTabs` defaults to FALSE (fail closed, same direction
+ *  as hasPermission) -- App.js always passes perm('analytics.signalsLab'). */
+export function visibleSignalsTabIds(canSeeAnalystTabs) {
+  return canSeeAnalystTabs ? SIGNALS_TAB_IDS : SIGNALS_TAB_IDS.filter(t => !SIGNALS_ANALYST_TAB_IDS.includes(t));
+}
+
+export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSignals, onCustomDefsChange, darRows, refreshDar, initialTab, canSeeAnalystTabs = false }) {
+  const allowedTabs = visibleSignalsTabIds(canSeeAnalystTabs);
+  // An initialTab the caller can't see (e.g. App.js's modal==='scanner' deep link for a GM) lands
+  // on LiveOps instead -- same fallback an unknown tab id already got.
+  // `tab` is DERIVED, not the raw state, so a permission that drops mid-session (View-As-Role
+  // switching from VP to GM with Scanner open) can never keep rendering a now-forbidden tab.
+  const [tabState, setTab] = uSt(allowedTabs.includes(initialTab) ? initialTab : 'liveops');
+  const tab = allowedTabs.includes(tabState) ? tabState : 'liveops';
   const [expanded, setExpanded] = uSt(null);
   const [filterDomain, setFilterDomain] = uSt(null);
   const [filterLoc, setFilterLoc] = uSt(null);
@@ -3053,11 +3074,11 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
       h('button', { onClick: () => setTab('parkoepe'), style: TAB_STYLE(tab === 'parkoepe') }, '🅿️ Park × OEPE'),
       h('button', { onClick: () => setTab('controls'), style: TAB_STYLE(tab === 'controls') }, '🎛️ Store Controls'),
       h('button', { onClick: () => setTab('builtin'), style: TAB_STYLE(tab === 'builtin') }, `Built-in (${(signals || []).length})`),
-      h('button', { onClick: () => setTab('lab'), style: TAB_STYLE(tab === 'lab') }, `Signal Lab${activeDefs.length ? ` (${activeDefs.length})` : ''}`),
-      h('button', { onClick: () => setTab('scanner'), style: TAB_STYLE(tab === 'scanner') }, '🔎 Scanner'),
+      canSeeAnalystTabs && h('button', { onClick: () => setTab('lab'), style: TAB_STYLE(tab === 'lab') }, `Signal Lab${activeDefs.length ? ` (${activeDefs.length})` : ''}`),
+      canSeeAnalystTabs && h('button', { onClick: () => setTab('scanner'), style: TAB_STYLE(tab === 'scanner') }, '🔎 Scanner'),
       h('button', { onClick: () => setTab('corr'), style: TAB_STYLE(tab === 'corr') }, '🔗 Correlations'),
       h('button', { onClick: () => setTab('csat'), style: TAB_STYLE(tab === 'csat') }, '😊 CSAT Drivers'),
-      h('button', { onClick: () => setTab('graveyard'), style: TAB_STYLE(tab === 'graveyard', true) }, `⚰ Graveyard${graveyardCount ? ` (${graveyardCount})` : ''}`),
+      canSeeAnalystTabs && h('button', { onClick: () => setTab('graveyard'), style: TAB_STYLE(tab === 'graveyard', true) }, `⚰ Graveyard${graveyardCount ? ` (${graveyardCount})` : ''}`),
     ),
 
     // Dispatch #143 -- print/export toolbar for the active tab. Hidden entirely when the active

@@ -39,14 +39,17 @@ const roles = DEFAULT_ROLES.map(r => ({ ...r }));
 //     gm.disabledPanels — a GM has the 'analytics.store' perm key but is still excluded today.
 //   'pay-rate-history' (section:'people', kind:'nav', perm:'payroll.view') is excluded for
 //     sm_am_dm because sm_am_dm never holds 'payroll.view' at all (not a disabledPanels case).
-//   'composite-indices' (section:'analytics', kind:'test-kitchen', perm:'analytics.store') is
-//     plainly visible to gm today (gm holds 'analytics.store', not in disabledPanels).
+//   'daily-review' (section:'operations', kind:'test-kitchen', perm:'analytics.store') is
+//     plainly visible to gm today (gm holds 'analytics.store', not in disabledPanels). Was
+//     'daily-review' until 2026-12-06, when the owner-approved 5-tier preset (task #88
+//     Stage 2) put composite-indices OUT of the Store default -- swapped for a fixture §2 is
+//     silent about, so this file keeps testing override precedence, not the preset.
 it('fixtures still match the 2026-12-05 baseline this file builds on', () => {
   expect(PANEL_BY_ID['pricing-engine'].section).toBe('inventory-food-cost');
   expect((roles.find(r => r.id === 'gm').disabledPanels || [])).toContain('pricing-engine');
   expect(PANEL_BY_ID['pay-rate-history'].perm).toBe('payroll.view');
-  expect(PANEL_BY_ID['composite-indices'].kind).toBe('test-kitchen');
-  expect(canSeePanel(PANEL_BY_ID['composite-indices'], { roleId: 'gm', roles })).toBe(true);
+  expect(PANEL_BY_ID['daily-review'].kind).toBe('test-kitchen');
+  expect(canSeePanel(PANEL_BY_ID['daily-review'], { roleId: 'gm', roles })).toBe(true);
 });
 
 function seesFor(roleId, overrides) {
@@ -76,17 +79,17 @@ describe('panelsForSection — ALLOW override reaches the pre-filter, not just a
 });
 
 describe('testKitchenPanels — DENY override removes a panel the role could otherwise see', () => {
-  it('without an override, composite-indices is present for gm', () => {
+  it('without an override, daily-review is present for gm', () => {
     const panels = testKitchenPanels(seesFor('gm', []));
-    expect(panels.find(p => p.id === 'composite-indices')).toBeTruthy();
+    expect(panels.find(p => p.id === 'daily-review')).toBeTruthy();
   });
 
   it('a user-scoped DENY override removes it from testKitchenPanels\'s OWN result, for that user only', () => {
-    const overrides = [{ scope_type: 'user', scope_id: 'u1', panel_id: 'composite-indices', mode: 'deny' }];
+    const overrides = [{ scope_type: 'user', scope_id: 'u1', panel_id: 'daily-review', mode: 'deny' }];
     const seesU1 = (panel) => canSeePanel(panel, { roleId: 'gm', userId: 'u1', roles, overrides });
     const seesU2 = (panel) => canSeePanel(panel, { roleId: 'gm', userId: 'u2', roles, overrides });
-    expect(testKitchenPanels(seesU1).find(p => p.id === 'composite-indices')).toBeUndefined();
-    expect(testKitchenPanels(seesU2).find(p => p.id === 'composite-indices')).toBeTruthy();
+    expect(testKitchenPanels(seesU1).find(p => p.id === 'daily-review')).toBeUndefined();
+    expect(testKitchenPanels(seesU2).find(p => p.id === 'daily-review')).toBeTruthy();
   });
 });
 
@@ -141,10 +144,10 @@ describe('AppSidebar — the real sidebar/search-index consumer, with seesPanel 
 
   it('a DENY override also removes a panel from the rendered ⚗ Test Kitchen block', () => {
     const baseline = renderNavTexts({ roleId: 'gm', overrides: [] });
-    expect(baseline).toContain('Composite Indices');
-    const overrides = [{ scope_type: 'role', scope_id: 'gm', panel_id: 'composite-indices', mode: 'deny' }];
+    expect(baseline).toContain('Daily Review');
+    const overrides = [{ scope_type: 'role', scope_id: 'gm', panel_id: 'daily-review', mode: 'deny' }];
     const texts = renderNavTexts({ roleId: 'gm', overrides });
-    expect(texts).not.toContain('Composite Indices');
+    expect(texts).not.toContain('Daily Review');
   });
 
   it('a systemwide kill switch still wins over an ALLOW override in the real render (unchanged precedence)', () => {

@@ -8,7 +8,8 @@ import {
   hasPermission, canManageRole,
   timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows,
 } from '../engine/permissions.js';
-import { PANELS, SECTIONS } from '../app/panel-registry.js';
+import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
+import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, DEF_SETTINGS } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -635,6 +636,25 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
     persist(next);
   };
 
+  // 5-tier RBAC preset (task #88 Stage 2, owner-approved 2026-12-06). This org's persisted role
+  // list wins wholesale over DEFAULT_ROLES (getOrgRoles/syncOrgRolesFromSupabase), so changing the
+  // code defaults alone never reaches an org that has ever saved this tab -- production included
+  // (measured 2026-12-06). This is the one explicit, owner-clicked path that brings a persisted list
+  // onto the preset: same formula as the code defaults (src/engine/rbac-tier-preset.js), shown as a
+  // per-role hide/unhide diff BEFORE anything is written, so every reversal of an earlier manual
+  // toggle is visible, not silent. Touches disabledPanels only -- never permissions/levels/labels.
+  const applyPreset = () => {
+    const diff = tierPresetDiff(orgRoles);
+    const name = (id) => PANEL_BY_ID[id]?.label || id;
+    if (!diff.length) { alert('Every tiered role already matches the 5-tier preset -- nothing to change.'); return; }
+    const lines = diff.map(d => `${d.label || d.id} (${d.tier}):` +
+      (d.hide.length ? `\n  hide: ${d.hide.map(name).join(', ')}` : '') +
+      (d.unhide.length ? `\n  un-hide: ${d.unhide.map(name).join(', ')}` : ''));
+    if (!confirm('Apply the 5-tier default-nav preset? Panel visibility changes per role:\n\n' + lines.join('\n\n') +
+      '\n\nHidden panels stay reachable via Reports Hub / direct links. Permissions are not changed.')) return;
+    persist(applyTierPreset(orgRoles));
+  };
+
   const startEdit = (role) => {
     setEditingId(role.id);
     setEditLabel(role.label);
@@ -695,11 +715,16 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
         h(InfoIcon,{articleKey:'roles_and_permissions',inline:true}),
         saving && span({style:{marginLeft:10,color:AMBER,fontSize:10}},'Saving…')
       ),
-      fullAccess && btn({onClick:()=>setShowAddForm(v=>!v),
+      fullAccess && div({style:{display:'flex',gap:6,flexShrink:0}},
+      btn({onClick:applyPreset, title:'Set each role\'s panel visibility to the Store / Patch / District / Executive preset (shows the exact changes first)',
+        style:{padding:'5px 12px',background:'transparent',color:TEXT3,border:`1px solid ${BDR}`,
+          borderRadius:R,fontSize:11,fontWeight:700,cursor:'pointer'}},
+        'Apply 5-tier preset'),
+      btn({onClick:()=>setShowAddForm(v=>!v),
         style:{padding:'5px 12px',background:showAddForm?'transparent':AMBER,
           color:showAddForm?TEXT3:'#000',border:`1px solid ${showAddForm?BDR:AMBER}`,
           borderRadius:R,fontSize:11,fontWeight:700,cursor:'pointer'}},
-        showAddForm ? 'Cancel' : '+ New Role')
+        showAddForm ? 'Cancel' : '+ New Role'))
     ),
 
     // Add role form
