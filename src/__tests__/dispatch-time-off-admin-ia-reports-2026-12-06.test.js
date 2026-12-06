@@ -1,0 +1,402 @@
+// @vitest-environment happy-dom
+// @ts-nocheck
+// Time Off: mockup parity pass (2026-12-06 dispatch) -- owner feedback comparing the live app to
+// the mockup, tonight: (1) Admin > Users & Balances needs an "All Stores" location filter, an
+// "Invite from LifeLenz Roster" button and a "+ Add User Manually" form; (2) the top-level tab
+// structure should be the mockup's flat, peer-level underline tabs, not a nested "Admin" wrapper
+// with its own sub-tab row; (3) a real Reports tab (utilization & balance reporting), which did
+// not exist before this dispatch.
+//
+// Covers:
+//   1. visibleTimeOffTabs() -- the pure rule behind the flat tab restructure, including the
+//      documented Approvals judgment call (always shown to an admin, same as before for a
+//      non-admin overseer).
+//   2. UnderlineTabs -- the new shared peer-tab component (PersonBadge.js): bold+bordered active,
+//      muted+borderless inactive, onChange wiring.
+//   3. timeOffUtilizationReport() / timeOffReportCsvRows() -- the pure Reports derivation (engine/
+//      time-off.js): bucket aggregation (unpaid excluded), scope filtering (locs/person), the
+//      three carryover-rule at-risk-of-forfeiture formulas, district/patch (loc===null) handling,
+//      and the by-store breakdown.
+//   4. AdminReportsTab render -- KPI row, scope selector, at-risk banner, Export CSV wiring.
+//   5. AdminUsersTab render -- the "All Stores" LocationSelector dropdown actually filters the
+//      roster list, and the two new buttons open their modals.
+//   6. RosterInviteModal / AddUserManuallyModal -- the real invite mechanisms (signInWithOtp),
+//      the honest no-email fallback, and the honest "Time Off only" deferred-toggle note.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as React from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react';
+
+const signInWithOtp = vi.fn().mockResolvedValue({ error: null });
+const fromMock = vi.fn();
+const dismissTimeOffException = vi.fn().mockResolvedValue({ error: null });
+
+vi.mock('../lib/supabase.js', () => ({
+  supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
+  loadTimeOffPolicies: vi.fn().mockResolvedValue(null),
+  saveTimeOffPolicies: vi.fn().mockResolvedValue({ error: null }),
+  loadTimeOffAdmins: vi.fn().mockResolvedValue([]),
+  grantTimeOffAdmin: vi.fn().mockResolvedValue({ error: null }),
+  revokeTimeOffAdmin: vi.fn().mockResolvedValue({ error: null }),
+  loadTimeOffBalances: vi.fn().mockResolvedValue([]),
+  saveTimeOffBalance: vi.fn().mockResolvedValue({ error: null }),
+  loadTimeOffRequests: vi.fn().mockResolvedValue([]),
+  submitTimeOffRequest: vi.fn().mockResolvedValue({ error: null, id: 'r1' }),
+  decideTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
+  cancelTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
+  awardTimeOff: vi.fn().mockResolvedValue({ error: null }),
+  getTimeOffOverlapCount: vi.fn().mockResolvedValue(0),
+  loadTimeOffApprovalRouting: vi.fn().mockResolvedValue([]),
+  loadTimeOffBlackoutDates: vi.fn().mockResolvedValue([]),
+  loadTimeOffRequestDraft: vi.fn().mockResolvedValue(null),
+  saveTimeOffRequestDraft: vi.fn().mockResolvedValue({ error: null }),
+  clearTimeOffRequestDraft: vi.fn().mockResolvedValue({ error: null }),
+  loadTimeOffAccountStatus: vi.fn().mockResolvedValue([]),
+  setTimeOffAccountStatus: vi.fn().mockResolvedValue({ error: null }),
+  loadTimeOffExceptionDismissals: vi.fn().mockResolvedValue([]),
+  dismissTimeOffException: (...a) => dismissTimeOffException(...a),
+  undoTimeOffExceptionDismissal: vi.fn().mockResolvedValue({ error: null }),
+  loadTimeOffEligibleProfiles: vi.fn().mockResolvedValue([]),
+  loadLifelenzEmployeeRoster: vi.fn().mockResolvedValue([]),
+  loadLifelenzEmployeeContact: vi.fn().mockResolvedValue([]),
+  loadStaffAssignments: vi.fn().mockResolvedValue([]),
+  loadLifelenzRosterStatusChanges: vi.fn().mockResolvedValue(null),
+  saveTimeOffApprovalSteps: vi.fn().mockResolvedValue({ error: null }),
+  writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
+  saveTimeOffApprovalRoutingRow: vi.fn().mockResolvedValue({ error: null }),
+  deleteTimeOffApprovalRoutingRow: vi.fn().mockResolvedValue({ error: null }),
+  saveTimeOffBlackoutDate: vi.fn().mockResolvedValue({ error: null }),
+  deleteTimeOffBlackoutDate: vi.fn().mockResolvedValue({ error: null }),
+}));
+
+import { timeOffUtilizationReport, timeOffReportCsvRows } from '../engine/time-off.js';
+import {
+  visibleTimeOffTabs, AdminUsersTab, AdminReportsTab, RosterInviteModal, AddUserManuallyModal,
+} from '../views/time-off.js';
+import { UnderlineTabs } from '../components/PersonBadge.js';
+
+const h = React.createElement;
+
+// Setting el.value directly doesn't notify React's own value tracking in jsdom/happy-dom --
+// same native-setter workaround this codebase's own tests already use (command-palette.test.js,
+// crew-schedule-panel.test.js, et al.) for a controlled text input.
+function setNativeValue(el, value) {
+  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+  setter.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+async function mount(el) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(el); });
+  return { container, root };
+}
+
+beforeEach(() => {
+  signInWithOtp.mockClear();
+  dismissTimeOffException.mockClear();
+  fromMock.mockReset();
+});
+
+// ============================================================================
+describe('visibleTimeOffTabs (pure)', () => {
+  it('a plain non-admin, non-overseer viewer only sees My Time Off + Team Calendar', () => {
+    const tabs = visibleTimeOffTabs({ isAdmin: false, iOversee: false });
+    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar']);
+  });
+
+  it('a non-admin who oversees a pending request sees Approvals, nothing else admin-only', () => {
+    const tabs = visibleTimeOffTabs({ isAdmin: false, iOversee: true });
+    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals']);
+  });
+
+  it('an admin sees every flat peer tab, Approvals included, even with nothing pending (the documented judgment call)', () => {
+    const tabs = visibleTimeOffTabs({ isAdmin: true, iOversee: false });
+    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'users', 'sync', 'routing', 'reports', 'policies']);
+  });
+
+  it('never produces a nested "admin" wrapper tab id', () => {
+    const tabs = visibleTimeOffTabs({ isAdmin: true, iOversee: true });
+    expect(tabs.find(t => t.id === 'admin')).toBeUndefined();
+  });
+});
+
+// ============================================================================
+describe('UnderlineTabs render', () => {
+  it('renders bold text + accent bottom border on the active tab, muted/transparent border on the rest', async () => {
+    const tabs = [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Bravo' }];
+    const { container } = await mount(h(UnderlineTabs, { tabs, value: 'b', onChange: () => {} }));
+    const buttons = [...container.querySelectorAll('button')];
+    const alpha = buttons.find(b => b.textContent === 'Alpha');
+    const bravo = buttons.find(b => b.textContent === 'Bravo');
+    expect(alpha.style.fontWeight).toBe('600');
+    expect(alpha.style.borderBottom).toContain('transparent');
+    expect(bravo.style.fontWeight).toBe('800');
+    expect(bravo.style.borderBottom).not.toContain('transparent');
+  });
+
+  it('calls onChange with the clicked tab id', async () => {
+    const onChange = vi.fn();
+    const tabs = [{ id: 'a', label: 'Alpha' }, { id: 'b', label: 'Bravo' }];
+    const { container } = await mount(h(UnderlineTabs, { tabs, value: 'a', onChange }));
+    const bravo = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bravo');
+    await act(async () => { bravo.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(onChange).toHaveBeenCalledWith('b');
+  });
+});
+
+// ============================================================================
+describe('timeOffUtilizationReport (pure)', () => {
+  const YEAR = 2026;
+  const balances = [
+    // Store 3708: p1 granted 10, used 2 -- 80% utilized.
+    { personId: 'p1', loc: '3708', bucket: 'vacation', year: YEAR, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+    { personId: 'p1', loc: '3708', bucket: 'pto', year: YEAR, grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 1 },
+    // Store 5183: p2 granted 10, used 0 -- 0% utilized.
+    { personId: 'p2', loc: '5183', bucket: 'vacation', year: YEAR, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 0 },
+    // District/patch person (loc null): p3.
+    { personId: 'p3', loc: null, bucket: 'vacation', year: YEAR, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 10 },
+    // unpaid bucket -- never balance-backed, must be excluded entirely.
+    { personId: 'p1', loc: '3708', bucket: 'unpaid', year: YEAR, grantedDays: 999, carriedInDays: 0, adjustedDays: 0, usedDays: 999 },
+    // A different year -- must be excluded.
+    { personId: 'p4', loc: '3708', bucket: 'vacation', year: YEAR - 1, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 10 },
+  ];
+
+  it('aggregates granted/used across buckets per person, excludes unpaid and off-year rows', () => {
+    const r = timeOffUtilizationReport({ balances, policies: null, year: YEAR });
+    expect(r.peopleCount).toBe(3); // p1, p2, p3 -- not p4 (wrong year)
+    expect(r.totalGrantedDays).toBeCloseTo(10 + 5 + 10 + 10, 5); // p1(vac+pto) + p2 + p3, no unpaid
+    expect(r.totalUsedDays).toBeCloseTo(2 + 1 + 0 + 10, 5);
+  });
+
+  it('scopeLocs narrows to only the given stores, dropping district/patch (loc null) people', () => {
+    const r = timeOffUtilizationReport({ balances, policies: null, year: YEAR, scopeLocs: ['3708'] });
+    expect(r.peopleCount).toBe(1); // p1 only
+    expect(r.totalGrantedDays).toBeCloseTo(15, 5);
+  });
+
+  it('scopePersonId narrows to exactly one person, overriding scopeLocs', () => {
+    const r = timeOffUtilizationReport({ balances, policies: null, year: YEAR, scopeLocs: ['5183'], scopePersonId: 'p1' });
+    expect(r.peopleCount).toBe(1);
+    expect(r.totalGrantedDays).toBeCloseTo(15, 5);
+  });
+
+  it('groups "Utilization by store" per loc, with district/patch people under a loc:null group', () => {
+    const r = timeOffUtilizationReport({ balances, policies: null, year: YEAR });
+    const byLoc = Object.fromEntries(r.byStore.map(g => [g.loc, g]));
+    expect(byLoc['3708'].peopleCount).toBe(1);
+    expect(byLoc['3708'].utilizationPct).toBeCloseTo(3 / 15, 5);
+    expect(byLoc['5183'].utilizationPct).toBeCloseTo(0, 5);
+    expect(byLoc[null].peopleCount).toBe(1); // p3, district/patch
+    expect(byLoc[null].utilizationPct).toBeCloseTo(1, 5);
+  });
+
+  it('use_it_or_lose_it (the default): everyone with any unused balance is at risk, for their full unused amount', () => {
+    const r = timeOffUtilizationReport({ balances, policies: { carryoverRule: 'use_it_or_lose_it' }, year: YEAR });
+    const byId = Object.fromEntries(r.atRisk.map(p => [p.personId, p]));
+    expect(byId.p1.atRiskDays).toBeCloseTo(12, 5); // 15 granted - 3 used
+    expect(byId.p2.atRiskDays).toBeCloseTo(10, 5);
+    expect(byId.p3).toBeUndefined(); // fully used -- nothing at risk
+    expect(r.atRiskCount).toBe(2);
+  });
+
+  it('capped_carryover: only the amount OVER the cap is at risk', () => {
+    const r = timeOffUtilizationReport({ balances, policies: { carryoverRule: 'capped_carryover', carryoverCapDays: 5 }, year: YEAR });
+    const byId = Object.fromEntries(r.atRisk.map(p => [p.personId, p]));
+    expect(byId.p1.atRiskDays).toBeCloseTo(7, 5); // 12 available - 5 cap
+    expect(byId.p2.atRiskDays).toBeCloseTo(5, 5); // 10 available - 5 cap
+    expect(r.atRiskCount).toBe(2);
+  });
+
+  it('unlimited_carryover: nobody is ever at risk', () => {
+    const r = timeOffUtilizationReport({ balances, policies: { carryoverRule: 'unlimited_carryover' }, year: YEAR });
+    expect(r.atRiskCount).toBe(0);
+    expect(r.atRisk).toEqual([]);
+  });
+
+  it('defaults to use_it_or_lose_it when no policy is loaded yet', () => {
+    const withPolicy = timeOffUtilizationReport({ balances, policies: { carryoverRule: 'use_it_or_lose_it' }, year: YEAR });
+    const withNull = timeOffUtilizationReport({ balances, policies: null, year: YEAR });
+    expect(withNull.atRiskCount).toBe(withPolicy.atRiskCount);
+  });
+});
+
+describe('timeOffReportCsvRows (pure)', () => {
+  it('produces a flat {headers, rows} shape matching report-export.js\'s exportReportCSV contract', () => {
+    const report = timeOffUtilizationReport({
+      balances: [{ personId: 'p1', loc: '3708', bucket: 'vacation', year: 2026, grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 }],
+      policies: { carryoverRule: 'use_it_or_lose_it' }, year: 2026,
+    });
+    const { headers, rows } = timeOffReportCsvRows(report, { nameOf: id => `Name-${id}`, storeLabelOf: loc => `Store-${loc}` });
+    expect(Array.isArray(headers)).toBe(true);
+    expect(headers).toContain('Utilization %');
+    expect(rows.every(r => Array.isArray(r))).toBe(true);
+    // TOTAL row present.
+    expect(rows.some(r => r[0] === 'TOTAL')).toBe(true);
+    // At-risk section present, with the name lookup actually applied.
+    expect(rows.some(r => r[0] === 'Name-p1')).toBe(true);
+  });
+});
+
+// ============================================================================
+describe('AdminReportsTab render', () => {
+  const balances = [
+    { personId: 'p1', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+  ];
+  const roster = [{ key: 'p1', personId: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708' }];
+
+  it('shows the KPI row, the scope selector, and the Export CSV button', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
+    expect(container.textContent).toContain('Reports');
+    expect(container.textContent).toContain('Days granted');
+    expect(container.textContent).toContain('Days used');
+    expect(container.textContent).toContain('Utilization %');
+    expect(container.textContent).toContain('At risk of forfeiture');
+    expect(container.textContent).toContain('Viewing:');
+    expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Export CSV'))).toBe(true);
+  });
+
+  it('shows the at-risk banner with the carryover-rule note when someone is at risk', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
+    expect(container.textContent).toContain('at risk of losing unused vacation/PTO days');
+    expect(container.textContent).toContain('use-it-or-lose-it');
+  });
+});
+
+// ============================================================================
+describe('AdminUsersTab render -- location filter + new buttons', () => {
+  const roster = [
+    { key: 'p1', personId: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708', provenance: 'both' },
+    { key: 'p2', personId: 'p2', name: 'Jordan Casey', role: 'gm', loc: '5183', provenance: 'both' },
+  ];
+
+  it('the "All Stores" LocationSelector dropdown narrows the roster list to the chosen store', async () => {
+    const { container } = await mount(h(AdminUsersTab, {
+      roster, balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {},
+      statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+    }));
+    expect(container.textContent).toContain('Alex Rivera');
+    expect(container.textContent).toContain('Jordan Casey');
+    const selects = [...container.querySelectorAll('select')];
+    const locSelect = selects.find(s => [...s.querySelectorAll('option')].some(o => o.value === 'store:3708'));
+    expect(locSelect).toBeTruthy();
+    await act(async () => {
+      locSelect.value = 'store:3708';
+      locSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('Alex Rivera');
+    expect(container.textContent).not.toContain('Jordan Casey');
+  });
+
+  it('renders "Invite from LifeLenz Roster" and "+ Add User Manually" buttons that open their modals', async () => {
+    const { container } = await mount(h(AdminUsersTab, {
+      roster, balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {},
+      statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
+    }));
+    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Invite from LifeLenz Roster'));
+    const addBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('+ Add User Manually'));
+    expect(inviteBtn).toBeTruthy();
+    expect(addBtn).toBeTruthy();
+
+    await act(async () => { addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('Add a user manually');
+
+    // Close it, then open the roster-invite modal.
+    const cancelBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Cancel');
+    await act(async () => { cancelBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('Invite from LifeLenz Roster');
+  });
+});
+
+// ============================================================================
+describe('RosterInviteModal -- real invite mechanism', () => {
+  const roster = [
+    { key: 'geid-1', personId: null, name: 'Casey T.', role: null, loc: '3708', email: 'casey@example.com', personKey: 'geid-1' },
+    { key: 'geid-2', personId: null, name: 'No Email Person', role: null, loc: '3708', email: null, personKey: 'geid-2' },
+    { key: 'p1', personId: 'p1', name: 'Already Has Account', role: 'gm', loc: '3708' }, // filtered out
+  ];
+
+  it('lists only roster rows with no personId yet', async () => {
+    const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
+    expect(container.textContent).toContain('Casey T.');
+    expect(container.textContent).toContain('No Email Person');
+    expect(container.textContent).not.toContain('Already Has Account');
+  });
+
+  it('sends a real signInWithOtp invite (same mechanism as admin.js) and marks the sync exception invited', async () => {
+    const onChanged = vi.fn();
+    const { container } = await mount(h(RosterInviteModal, { roster, onChanged, onClose: () => {} }));
+    // The modal sorts candidates alphabetically by name -- 'Casey T.' < 'No Email Person' -- so
+    // the Invite buttons come back in that same deterministic order.
+    const inviteBtn = [...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite')[0];
+    await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(signInWithOtp).toHaveBeenCalledTimes(1);
+    expect(signInWithOtp.mock.calls[0][0].email).toBe('casey@example.com');
+    expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'Casey T.' });
+    expect(dismissTimeOffException).toHaveBeenCalledWith({ loc: '3708', candidateKey: 'geid-1', reason: 'invited' });
+    expect(onChanged).toHaveBeenCalled();
+    expect(container.textContent).toContain('Sign-in link sent to casey@example.com');
+  });
+
+  it('a candidate with no email on file gets an honest message and never calls signInWithOtp', async () => {
+    const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
+    const inviteBtn = [...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite')[1]; // 'No Email Person', 2nd alphabetically
+    await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('No email on file');
+  });
+});
+
+// ============================================================================
+describe('AddUserManuallyModal -- real invite + honest deferred toggle', () => {
+  it('sends signInWithOtp with the name as user metadata, and reports when the new profile could not be found yet', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') {
+          return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) };
+        }
+        throw new Error('unexpected table ' + table);
+      });
+      const onChanged = vi.fn();
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged, onClose: () => {} }));
+      const nameInput = container.querySelector('input[type="text"]');
+      const emailInput = container.querySelector('input[type="email"]');
+      await act(async () => { setNativeValue(nameInput, 'New Manager'); });
+      await act(async () => { setNativeValue(emailInput, 'newmgr@example.com'); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      // The component waits ~1.5s (best-effort) before looking the new profile up by email --
+      // advance fake time past that under the same act() so the resulting state update is flushed.
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(signInWithOtp).toHaveBeenCalledTimes(1);
+      expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
+      expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });
+      expect(container.textContent).toContain('Invite sent to newmgr@example.com');
+      expect(container.textContent).toContain('hasn’t shown up here yet');
+      expect(onChanged).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('requires both name and email before sending', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+    await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('required');
+  });
+
+  it('picking "Time Off only" shows the honest deferred-scoping note, never a silent fake restriction', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    expect(container.textContent).not.toContain('takes effect once the access-control rollout lands');
+    const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
+    await act(async () => { toggleBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('takes effect once the access-control rollout lands');
+    expect(container.textContent).toContain('ships with normal role-based access for now');
+  });
+});

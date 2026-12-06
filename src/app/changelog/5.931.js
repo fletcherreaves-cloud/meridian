@@ -1,32 +1,48 @@
 // @ts-nocheck
 export default {version:'5.931', date:'2026-12-06', changes:[
-  'Panel access overrides: wired the designed-but-unwired canSeePanel/resolvePanelOverride seam ' +
-  '(permissions.js, dispatch 2026-12-05) into the real render path. src/lib/supabase.js gets ' +
-  'loadPanelAccessOverrides/savePanelAccessOverride/deletePanelAccessOverride (thin wrappers over ' +
-  'the panel_access_overrides table, same error-handling shape as loadPanelOwnerGrants and ' +
-  'siblings); App.js loads the active override set once alongside orgRoles/globalDisabledPanels ' +
-  'and composes a new seesPanel(panel) = canSeePanel(panel,{...}) -- the one function every ' +
-  'panel-visibility call site should route through now.',
-  'The real gap: panel-registry.js\'s panelsForSection/testKitchenPanels (and canOpen) used to ' +
-  'pre-filter on a bare perm-key predicate (can(p.perm)) BEFORE a panel ever reached shell.js\'s ' +
-  'nav/search rendering -- so an explicit ALLOW override, which is supposed to resurrect a panel ' +
-  'a role\'s own template/disabledPanels would otherwise hide, could never work for anything ' +
-  'reached through the sidebar or search index, only the 3 call sites that composed the check ' +
-  'inline. All three now take the full override-aware predicate instead, and every call site in ' +
-  'shell.js (navP/navPBeta, renderSection, renderTestKitchen, the nav search index, both ' +
-  'OPTIONAL_PANELS filters) passes `sees` (seesPanel, falling back to today\'s exact composition ' +
-  'when the prop is omitted) in place of the old can+panelOk split.',
-  'admin.js: PANEL_OVERRIDES_UI_ENABLED flipped true. The per-user Panel Access modal (2026-12-05\'s ' +
-  'local-state-only preview, Save permanently disabled) now loads a user\'s real override rows on ' +
-  'open and saves/deletes real rows on Save -- same Inherit -> Deny -> Allow -> Inherit cycling UI, ' +
-  'now against a real baseline instead of starting blank every time.',
-  'New wiring-proof test file (dispatch-panel-access-overrides-wiring-2026-12-06.test.js, 11 tests) ' +
-  'exercises the REAL consumers -- panelsForSection/testKitchenPanels directly, and a full ' +
-  'ReactDOMServer render of the real AppSidebar with a real seesPanel prop -- not canSeePanel in ' +
-  'isolation (the 2026-12-05 parity tests, confirmed still passing unchanged). Verified these new ' +
-  'tests actually catch a reverted wiring: temporarily reverting one call site back to the old ' +
-  '`can`-only predicate failed 2 of them before the revert was undone.',
-  'Full suite 1000 files / 9175+ tests passing. Build clean; eager payload 750.29 KB gzipped ' +
-  '(750.29 vs 749.09 KB before this change, well within the 850 KB budget). Live-screenshotted the ' +
-  'sidebar with zero overrides present to confirm parity holds in the real UI, not just tests.',
+  'Time Off: Admin tab structure now matches the mockup\'s flat, peer-level underline tabs -- ' +
+  'Approvals / Users & Balances / Sync Exceptions / Routing / Reports / Policies sit alongside ' +
+  'My Time Off / Team Calendar, no longer nested under a separate "Admin" wrapper tab with its ' +
+  'own sub-tab row. New shared component, UnderlineTabs (PersonBadge.js) -- bold text + accent ' +
+  'bottom border on the active tab, muted/borderless on the rest -- promoting a visual idiom ' +
+  '~15 files already hand-rolled inline, not inventing a new one. Judgment call: an admin now ' +
+  'always sees Approvals, even with nothing pending (matching the mockup\'s always-present tab); ' +
+  'a non-admin who merely oversees someone keeps the prior behavior (shown only when they ' +
+  'actually have something to decide).',
+  'Time Off > Users & Balances: added the three pieces the owner\'s screenshot was missing -- an ' +
+  '"All Stores" location-scope dropdown (the app\'s existing shared LocationSelector, same one ' +
+  'composite-indices.js/above-store-onepager.js already use, not a second hand-rolled picker), ' +
+  'an "Invite from LifeLenz Roster" picker, and a "+ Add User Manually" form (name/email/role/' +
+  'store/App-access toggle). Both invite paths send a REAL magic-link sign-in ' +
+  '(supabase.auth.signInWithOtp, byte-identical to admin.js\'s own Users-tab invite) -- closing a ' +
+  'real pre-existing gap where Sync Exceptions\' own "Invite" button only ever marked a candidate ' +
+  '"invited" without sending anything. The manual-add form\'s role/store selection is applied ' +
+  'best-effort right after sending (profiles.update, same calls admin.js\'s own Users tab makes) ' +
+  'and reports the real outcome honestly, including the real RLS limitation that this can fail ' +
+  'for a Time Off Admin who isn\'t literally role \'admin\' (schema.sql\'s "profiles: admin all" ' +
+  'policy, pre-existing, untouched). The App-access toggle is real and interactive but its ' +
+  '"Time Off only" position does not restrict anything yet -- a parallel dispatch is wiring the ' +
+  'real panel_access_overrides table this would need; every invite ships with normal role-based ' +
+  'access for now, with an honest inline note next to the toggle saying so.',
+  'Time Off: new Reports tab (Admin > Reports) -- utilization & balance reporting, built entirely ' +
+  'from balances/policies this panel already loads, no new Supabase read. Scope selector ' +
+  '(Organization/Operator/Patch/Location, via the same shared LocationSelector, plus an ' +
+  'Individual leaf that selector doesn\'t have, added as a second control once a Location is ' +
+  'picked) drives a KPI row (Days granted / Days used / Utilization % / At risk of forfeiture), ' +
+  'a per-store utilization breakdown, and an at-risk-of-forfeiture banner driven by the REAL, ' +
+  'already-editable carryover policy (use-it-or-lose-it forfeits every unused day; capped-' +
+  'carryover forfeits only the amount over the cap; unlimited-carryover never forfeits anything) ' +
+  '-- not a guessed threshold. Export CSV reuses the shared exportReportCSV contract ' +
+  '(utils/report-export.js) instead of a 21st hand-rolled CSV-via-Blob.',
+  'New pure engine functions (engine/time-off.js): timeOffUtilizationReport, ' +
+  'timeOffReportCsvRows. New pure view helper: visibleTimeOffTabs (the flat-tab rule, extracted ' +
+  'so it\'s testable without mounting the whole shell).',
+  '25 new unit/render tests (dispatch-time-off-admin-ia-reports-2026-12-06.test.js): the flat-tab ' +
+  'rule and its Approvals judgment call, UnderlineTabs rendering, the utilization report\'s ' +
+  'bucket aggregation/scope filtering/all three carryover formulas/district-patch handling, the ' +
+  'CSV shape, the Reports tab\'s KPIs and banner, the Users & Balances location filter actually ' +
+  'narrowing the list, and both invite modals\' real signInWithOtp calls (including the honest ' +
+  'no-email and deferred-toggle messages). Full suite and build both clean; this panel is lazy-' +
+  'loaded (lazyPanel) so the eager payload is unchanged (749.11 KB gzipped, same before/after) -- ' +
+  'the lazy time-off chunk grew from 15.92 KB to 19.67 KB gzipped.',
 ]};

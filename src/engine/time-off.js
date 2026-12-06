@@ -468,3 +468,108 @@ export function planEscalations({ requests = [], steps = [], now = new Date() } 
   }
   return out;
 }
+
+// ============================================================================
+// Reports (2026-12-06) -- utilization & balance reporting, built from data TimeOffPanel already
+// loads for every other tab (`balances`, `eligibleRoster`) -- no new query, no new table. Mirrors
+// AdminReports.dc.html's structure (eyebrow+title, scope selector, KPI row, utilization-by-store
+// breakdown, at-risk-of-forfeiture banner), translated onto this app's real schema rather than
+// copied verbatim: "Days granted"/"Days used"/"Utilization %" come straight off
+// time_off_balances' own grantedDays/carriedInDays/adjustedDays/usedDays (availableDays()'s own
+// math, summed); "At risk of forfeiture" is driven by the REAL carryover policy already live in
+// AdminPoliciesTab (time_off_policies.carryoverRule/carryoverCapDays), not a guessed threshold.
+//
+// `scopeLocs`/`scopePersonId` are resolved at the UI layer (the LocationSelector's {level,id}
+// value -> a plain loc list via locationSelectorLocs(), same boundary every other LocationSelector
+// consumer in this app already uses -- composite-indices.js, above-store-onepager.js) and passed
+// in here as plain values, so this function stays pure and makes no UI-shape assumption.
+// scopeLocs===null means "everyone" (Organization level); scopePersonId sets the Individual leaf
+// (overrides scopeLocs when set, since one person can be scoped to even without knowing their
+// store up front).
+//
+// `unpaid`-bucket balances are excluded -- schema-time-off.sql's own documented design is that the
+// unpaid bucket is never balance-backed (admin-award-only, no grant/accrual of its own), so it has
+// no "utilization" to report.
+//
+// A district/patch-tier person (AS/OM/DO) has balances.loc === null (schema-time-off.sql: a
+// request/balance row's own loc, which is null for someone whose scope is a set of stores, not
+// one). They are included at Organization scope (scopeLocs===null) but excluded from any
+// State/Patch/Location scope (there's no single loc to test against) and from the "Utilization by
+// store" breakdown's per-store rows -- grouped instead under a `loc:null` ("District/patch") row
+// so they're never silently dropped from the total, just not attributable to one store's bar.
+export function timeOffUtilizationReport({ balances = [], policies = null, scopeLocs = null, scopePersonId = null, year = new Date().getFullYear() } = {}) {
+  const rows = balances.filter(b => {
+    if (b.year !== year || b.bucket === 'unpaid') return false;
+    if (scopePersonId) return b.personId === scopePersonId;
+    if (scopeLocs) return !!b.loc && scopeLocs.includes(unpadLoc(b.loc));
+    return true;
+  });
+
+  const byPerson = new Map();
+  for (const b of rows) {
+    const cur = byPerson.get(b.personId) || { personId: b.personId, loc: b.loc ? unpadLoc(b.loc) : null, granted: 0, used: 0 };
+    const granted = (b.grantedDays || 0) + (b.carriedInDays || 0) + (b.adjustedDays || 0);
+    cur.granted += granted;
+    cur.used += (b.usedDays || 0);
+    byPerson.set(b.personId, cur);
+  }
+  const people = [...byPerson.values()].map(p => ({ ...p, available: p.granted - p.used }));
+
+  const totalGrantedDays = people.reduce((s, p) => s + p.granted, 0);
+  const totalUsedDays = people.reduce((s, p) => s + p.used, 0);
+  const utilizationPct = totalGrantedDays > 0 ? totalUsedDays / totalGrantedDays : null;
+
+  // At-risk-of-forfeiture -- driven by the real, already-editable carryover policy, not a
+  // standalone guess: use_it_or_lose_it forfeits every unused day at year-end; capped_carryover
+  // forfeits only the amount OVER the cap; unlimited_carryover never forfeits anything.
+  const rule = policies?.carryoverRule || 'use_it_or_lose_it';
+  const cap = policies?.carryoverCapDays;
+  const atRiskDaysOf = (p) => {
+    if (rule === 'unlimited_carryover') return 0;
+    if (rule === 'capped_carryover') return cap == null ? 0 : Math.max(0, p.available - cap);
+    return Math.max(0, p.available); // use_it_or_lose_it (and any unrecognized value -- the safer default)
+  };
+  const atRisk = people
+    .map(p => ({ ...p, atRiskDays: atRiskDaysOf(p) }))
+    .filter(p => p.atRiskDays > 0.0001)
+    .sort((a, b) => b.atRiskDays - a.atRiskDays);
+
+  const byLocMap = new Map();
+  for (const p of people) {
+    const lk = p.loc || '__district';
+    const cur = byLocMap.get(lk) || { loc: p.loc, granted: 0, used: 0, peopleCount: 0 };
+    cur.granted += p.granted; cur.used += p.used; cur.peopleCount += 1;
+    byLocMap.set(lk, cur);
+  }
+  const byStore = [...byLocMap.values()]
+    .map(g => ({ ...g, utilizationPct: g.granted > 0 ? g.used / g.granted : null }))
+    .sort((a, b) => (b.utilizationPct ?? -1) - (a.utilizationPct ?? -1));
+
+  return {
+    year, peopleCount: people.length, carryoverRule: rule, carryoverCapDays: cap ?? null,
+    totalGrantedDays, totalUsedDays, utilizationPct,
+    atRiskCount: atRisk.length, atRisk, byStore,
+  };
+}
+
+// Pure: a timeOffUtilizationReport() result -> {headers, rows}, the exact flat shape
+// src/utils/report-export.js's exportReportCSV() already consumes -- reused rather than a new
+// CSV-via-Blob (the ~20-copy pattern that file's own header comment says to stop growing).
+// `nameOf`/`storeLabelOf` are caller-supplied lookups (the view already has roster/STORE_NAMES in
+// hand) so this stays a pure data transform with no identity-resolution of its own.
+export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc } = {}) {
+  const headers = ['Location', 'People', 'Days granted', 'Days used', 'Utilization %'];
+  const rows = (report?.byStore || []).map(g => [
+    g.loc ? storeLabelOf(g.loc) : 'District/patch', g.peopleCount,
+    Number(g.granted.toFixed(1)), Number(g.used.toFixed(1)),
+    g.utilizationPct == null ? '' : Number((g.utilizationPct * 100).toFixed(1)),
+  ]);
+  rows.push(['TOTAL', report?.peopleCount ?? 0, Number((report?.totalGrantedDays ?? 0).toFixed(1)),
+    Number((report?.totalUsedDays ?? 0).toFixed(1)), report?.utilizationPct == null ? '' : Number((report.utilizationPct * 100).toFixed(1))]);
+  if (report?.atRisk?.length) {
+    rows.push(['', '', '', '', '']);
+    rows.push(['At risk of forfeiture', 'Store', '', 'Days at risk', '']);
+    for (const p of report.atRisk) rows.push([nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch', '', Number(p.atRiskDays.toFixed(1)), '']);
+  }
+  return { headers, rows };
+}
