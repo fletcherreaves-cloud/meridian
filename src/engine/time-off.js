@@ -206,6 +206,40 @@ export function buildEligibleRoster({
 // row plus { reason, signal, effectiveStatus, changedAt, priorStatus, newStatus }.
 export const NON_MANAGER_JOB_CODES = new Set(['00650', '00648', '00670']);
 
+// ============================================================================
+// Manager-and-above candidate filter (2026-12-06, owner ask: the "Invite from LifeLenz Roster"
+// picker must show management-tier people only -- "exclude hourly crew entirely from that
+// candidate list for now"). Deliberately NOT a copy/extension of NON_MANAGER_JOB_CODES above --
+// that's an exclusion list tuned for Sync Exceptions' lenient "possibly eligible, unknown codes
+// stay listed" design; this is a POSITIVE allow-list for a stricter feature (an actual invite-
+// send action), so an unconfirmed/unknown job code is excluded here, not included.
+//
+// Measured, not guessed: `jobTitleCode` on an eligibleRoster row is `lifelenz_employee_roster.
+// job_title_code` (see buildEligibleRoster above). The confirmed code->title map is
+// src/engine/lifelenz-shift-jobs.js's `JOB_TITLE_CODE_NAMES` (confirmed against real roster data,
+// 2026-11-11 service-role read) -- of its 7 confirmed codes, these 4 are real management titles:
+// '00641' General Manager, '00647' Cert. Swing Mgr., '00739' Shift Manager Trainee, '10001' Dept
+// Mgr I. The other 3 confirmed codes are exactly NON_MANAGER_JOB_CODES above (Crew Person/Crew
+// Trainer/Backup Maintenance). Two more codes ('00671', '10002') are confirmed to be REAL and
+// LIVE in production data but have NO confirmed title at all (lifelenz-shift-jobs.js's own
+// comment: "deliberately left OUT rather than guessed") -- they are excluded here along with
+// every other unmapped code, since this is an allow-list, not a guess.
+export const MANAGER_JOB_CODES = new Set(['00641', '00647', '00739', '10001']);
+
+// A roster row (buildEligibleRoster's output) qualifies for the manager-and-above invite picker
+// when either: (a) it carries org-assignment provenance -- `staff_assignments`' targets are
+// themselves store/district/patch MANAGEMENT positions (GM/AM/DM/SM/AS/OM/DO/VP), so a row
+// sourced from it is never hourly crew, regardless of whether a LifeLenz job code is on file for
+// them too; or (b) its LifeLenz job code is a CONFIRMED management title (MANAGER_JOB_CODES). A
+// LifeLenz-only row with no job code, or an unconfirmed/unmapped one, is excluded -- never
+// guessed in.
+export function isManagerCandidate(row) {
+  if (!row) return false;
+  if (row.provenance === 'staff_assignment' || row.provenance === 'both') return true;
+  if (!row.jobTitleCode) return false;
+  return MANAGER_JOB_CODES.has(String(row.jobTitleCode).trim());
+}
+
 export function detectSyncExceptions({ roster = [], statusChanges = null, accountStatus = [], dismissals = [] } = {}) {
   const mode = Array.isArray(statusChanges) ? 'change_log' : 'snapshot';
   const evTime = e => `${e.detectedAt || ''}|${e.effectiveDate || ''}`;
