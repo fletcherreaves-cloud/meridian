@@ -278,7 +278,7 @@ function ApprovalsTab({ me, requests, profilesById, onDecided }) {
 // ============================================================================
 // Admin > Users & Balances
 // ============================================================================
-function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync }) {
+function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [form, setForm] = useState({ vacation: '', pto: '' });
   const [search, setSearch] = useState('');
@@ -300,11 +300,13 @@ function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync }) {
     return true;
   }), [roster, roleFilter, search]);
 
-  // Same exception count Sync Exceptions itself computes (lifelenzStatus on each roster row) --
-  // read-only here, just a summary banner pointing at that tab; no detection logic duplicated.
-  const exceptionCount = useMemo(() => roster.filter(r =>
-    (!r.personId && r.lifelenzStatus !== 'inactive') || (r.personId && r.lifelenzStatus === 'inactive')
-  ).length, [roster]);
+  // Same exception count Sync Exceptions itself computes (detectSyncExceptions, real LifeLenz
+  // change-log detection when available) -- read-only here, just a summary banner pointing at
+  // that tab; no detection logic duplicated or reimplemented.
+  const exceptionCount = useMemo(() => {
+    const { newOrEligible, flaggedInactive } = detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals });
+    return newOrEligible.length + flaggedInactive.length;
+  }, [roster, statusChanges, accountStatus, dismissals]);
 
   function openEdit(row) {
     const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
@@ -838,7 +840,7 @@ export function TimeOffPanel({ onClose }) {
               background: adminTab === id ? 'var(--surf2)' : 'transparent', color: adminTab === id ? 'var(--text)' : 'var(--text2)' },
           }, id === 'users' ? 'Users & Balances' : id === 'sync' ? 'Sync Exceptions' : id === 'routing' ? 'Routing' : 'Policies')),
         ),
-        adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setAdminTab('sync') }),
+        adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setAdminTab('sync'), statusChanges, accountStatus, dismissals }),
         adminTab === 'sync' && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, statusChanges, onChanged: loadAll }),
         adminTab === 'routing' && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll }),
         adminTab === 'policies' && h(AdminPoliciesTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll }),
