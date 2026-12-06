@@ -1,11 +1,12 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, deletePanelAccessOverride } from '../lib/supabase.js';
+import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride } from '../lib/supabase.js';
 import {
   PERMISSION_GROUPS, DEFAULT_ROLES,
   getOrgRoles, saveOrgRoles, pushOrgRolesToSupabase,
   defaultPermissionsForLevel, makeRoleId,
   hasPermission, canManageRole,
+  timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows,
 } from '../engine/permissions.js';
 import { PANELS, SECTIONS } from '../app/panel-registry.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
@@ -79,7 +80,38 @@ function UserPanelAccessModal({ user, onClose }) {
   const [loadError, setLoadError] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  // "🔒 Apply Time Off only lockdown" (dispatch 2026-12-06, follow-on) -- the genuine, independent
+  // restriction for an EXISTING user, same mechanism src/views/time-off.js's AddUserManuallyModal
+  // now applies at invite time (engine/permissions.js's buildTimeOffOnlyOverrideRows): an explicit
+  // DENY for every other registered panel + ALLOW for 'time-off', written in one batch, holding
+  // regardless of this person's role or any later role change (canSeePanel's DENY-wins precedence).
+  // Separate saving/error state from the per-panel cycle-and-Save flow above -- this writes
+  // immediately on click (it IS the save), rather than queuing into `pending` first.
+  const [applyingLockdown, setApplyingLockdown] = useState(false);
+  const [lockdownMsg, setLockdownMsg] = useState('');
   const groupIds = [...new Set(TOGGLABLE_PANELS.map(panelGroupIdOf))];
+
+  // True once baseline (this person's REAL current override rows, just loaded/reloaded above)
+  // already matches the full lockdown exactly: every panel but 'time-off' denied, 'time-off'
+  // allowed. Purely a display fact ("is this person locked down right now"), not a cache of the
+  // button's own effect -- recomputed from `baseline` every render, so it reflects a lockdown
+  // applied from a DIFFERENT session/tab too, not just this one's own click.
+  const isFullyLockedToTimeOffOnly = !!baseline && timeOffLockdownPanelIds().every(id => baseline[id]?.mode === 'deny')
+    && baseline['time-off']?.mode === 'allow';
+
+  const applyLockdown = async () => {
+    setApplyingLockdown(true); setLockdownMsg('');
+    try {
+      const rows = buildTimeOffOnlyOverrideRows(user.id, { note: 'Applied via Admin > Users > 🧩 Panel Access' });
+      const { error } = await savePanelAccessOverridesBatch(supabase, rows);
+      if (error) { setLockdownMsg(`Could not apply lockdown: ${error}`); return; }
+      setPending({}); // any unsaved per-panel edits are superseded by the real written state
+      reload();
+      setLockdownMsg(`Applied — ${rows.length} panel rules written.`);
+    } finally {
+      setApplyingLockdown(false);
+    }
+  };
 
   const reload = React.useCallback(() => {
     setLoadError('');
@@ -169,6 +201,24 @@ function UserPanelAccessModal({ user, onClose }) {
       'Click a panel to cycle Inherit → Deny → Allow → Inherit. "Inherit" means this person sees ',
       'exactly what their role (', user.role || 'manager', ') normally shows; "Deny"/"Allow" ',
       'overrides that for this person specifically, regardless of role.'),
+    // "🔒 Apply Time Off only lockdown" -- see the state/handler comment above for the full
+    // reasoning. Shown for every user (not just ones created via the Time Off "App access"
+    // toggle) since any existing user can be locked down this same way, independent of role.
+    !loading && div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14,
+      padding: 10, borderRadius: R, border: `1px solid ${isFullyLockedToTimeOffOnly ? 'rgba(34,197,94,.4)' : BDR}`,
+      background: isFullyLockedToTimeOffOnly ? 'rgba(34,197,94,.08)' : 'transparent' } },
+      isFullyLockedToTimeOffOnly
+        ? span({ style: { fontSize: 11, fontWeight: 700, color: '#22c55e', flex: 1 } }, '🔒 Time Off only — locked (every other panel denied)')
+        : span({ style: { fontSize: 11, color: TEXT2, flex: 1, lineHeight: 1.5 } },
+            'Lock this person to Time Off only: writes an explicit Deny for every other panel in the app plus an Allow for Time Off — holds regardless of their role, including a later role change.'),
+      btn({ disabled: applyingLockdown, onClick: applyLockdown,
+        style: { padding: '6px 12px', background: applyingLockdown ? S2 : (isFullyLockedToTimeOffOnly ? 'transparent' : AMBER),
+          color: applyingLockdown ? TEXT3 : (isFullyLockedToTimeOffOnly ? TEXT2 : '#000'),
+          border: `1px solid ${isFullyLockedToTimeOffOnly ? BDR : AMBER}`, borderRadius: R, fontSize: 11, fontWeight: 700,
+          cursor: applyingLockdown ? 'not-allowed' : 'pointer', flexShrink: 0, whiteSpace: 'nowrap' } },
+        applyingLockdown ? 'Applying…' : (isFullyLockedToTimeOffOnly ? 'Re-apply' : '🔒 Apply Time Off only lockdown'))),
+    lockdownMsg && div({ style: { fontSize: 11, color: lockdownMsg.startsWith('Could not') ? '#ef4444' : 'var(--good,#22c55e)',
+      marginBottom: 10 } }, lockdownMsg),
     loading ? div({ style: { padding: 28, textAlign: 'center', color: TEXT3, fontSize: 12 } }, 'Loading current access…') :
     groupIds.map(gid => {
       const panels = TOGGLABLE_PANELS.filter(p => panelGroupIdOf(p) === gid);
