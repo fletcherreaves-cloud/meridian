@@ -114,7 +114,13 @@ const MODEL_ASSIGNMENT_KEY = 'mf_model_assignments';
 
 const DEF_SETTINGS={
   districtName:'McDOK | Emerald Arches',districtNameShort:'McDOK',userName:'',
-  theme:'command',     // 'golden'|'command'|'dualbrand'|'refined'
+  // Default theme — changed to 'daybreak' 2026-12-06 (owner: "if you think best, add this as
+  // primary and default theme view, while still allowing others. up to you"). Only affects
+  // settings that have never been saved (new accounts, a device that's never opened Settings ->
+  // Appearance) -- every existing user's own saved `theme` value round-trips through the
+  // `{...DEF_SETTINGS,...saved}` merge in App.js and is untouched by this change, so Fletcher and
+  // every other long-standing user keeps whatever theme/colorMode they already have persisted.
+  theme:'daybreak',    // 'golden'|'command'|'dualbrand'|'refined'|'daybreak'
   colorMode:'light',   // 'light'|'dark'
   // Nav regroup pilot (2026-10-07, owner-approved, ships active by default): 'v2' wraps the
   // existing Test Kitchen + optional-panel items (already kind:'test-kitchen'/'optional' in
