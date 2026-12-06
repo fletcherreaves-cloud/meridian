@@ -22,8 +22,9 @@ const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
-
-const ALL_STORES = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+// Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
+// the prop), never when a real, deliberately-narrowed (including empty) array is passed.
+const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',
@@ -233,8 +234,21 @@ function printSummary(scopeTables) {
   import('../utils/print-html.js').then(m => m.printHtml(html));
 }
 
-export function TrendReportPanel({ ds, onClose }) {
+export function TrendReportPanel({ ds, stores, onClose }) {
   const { useState, useMemo, useEffect } = React;
+  // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_STORES used to be a
+  // module-level Object.keys(STORE_NAMES) constant regardless of the `stores` prop, so the
+  // location picker (and the 'all'/summary rollups it defaults to) could reach any store in the
+  // company even while an admin was simulating a lower role's narrower scope. Derive from the
+  // `stores` prop instead -- identical to the full company list for a real, unscoped login.
+  // Same fix shape as district-lens.js. Note: this panel's detail-mode data still comes from a
+  // direct, un-RLS-narrowed-by-this-prop Supabase fetch (see loadQsrActSummary/etc. above) --
+  // that's a separate, already-tracked finding (memory/master-rbac-release-recommendation-
+  // 2026-12-05.md §3.3), not something this wiring fix changes.
+  const ALL_STORES = useMemo(
+    () => (stores === undefined ? _FULL_STORES_FALLBACK : (stores || [])).filter(s => /^\d+$/.test(s.loc)).map(s => ({ loc: s.loc })),
+    [stores]
+  );
   const [viewMode, setViewMode] = useState('detail'); // 'detail' | 'summary'
   const [metricKey, setMetricKey] = useState('laborPct');
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
@@ -256,7 +270,7 @@ export function TrendReportPanel({ ds, onClose }) {
 
   const metric = findTrendMetric(metricKey) || TREND_REPORT_METRICS[0];
 
-  const tree = useMemo(() => buildLocationHierarchy(ALL_STORES, INV_ORG_COORDS, STORE_NAMES), []);
+  const tree = useMemo(() => buildLocationHierarchy(ALL_STORES, INV_ORG_COORDS, STORE_NAMES), [ALL_STORES]);
   const scopedLocs = useMemo(() => locationSelectorLocs(scopeValue, tree), [scopeValue, tree]);
 
   const periods = useMemo(() => trendReportPeriods(), []);

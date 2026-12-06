@@ -5600,7 +5600,7 @@ function App() {
       routePanel==='signals'&&h(RoutePanelShell,{
         title:'📡 Signals',
         onBack:()=>goRoute(null),
-      }, h(SignalsPanel,{ds,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab})),
+      }, h(SignalsPanel,{ds,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab})),
       routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
@@ -5651,7 +5651,7 @@ function App() {
       })),
       routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds,initialScope:visitReadyInit,onClose:()=>{goRoute(null);setVisitReadyInit(null);}}),
       // CompositeIndicesPanel carries RoutePanelShell internally, same pattern as VisitReadinessPanel above.
-      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,onClose:()=>goRoute(null)}),
+      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       // ForecastExceptionsPanel carries RoutePanelShell internally, same pattern as above.
       // onOpenMonthly: same deep-link shape as ProjectionWorkflow's onOpenYearly above —
       // jumps into the Planning hub's Monthly tab, where the real override UI (task #80's
@@ -5673,9 +5673,9 @@ function App() {
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
       }, h(FormsCompletionPanel,{stores,userRole:effectiveRole,onClose:()=>goRoute(null)})),
       routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores,onClose:()=>goRoute(null)}),
-      routePanel==='trends'&&h(TrendExplorerPanel,{ds,onClose:()=>goRoute(null)}),
-      routePanel==='trend-report'&&h(TrendReportPanel,{ds,onClose:()=>goRoute(null)}),
-      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,onClose:()=>goRoute(null)}),
+      routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
+      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
+      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goRoute(null)}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goRoute(null)}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goRoute(null)}),
@@ -5688,7 +5688,7 @@ function App() {
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
       routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores,ds,onClose:()=>goRoute(null)}),
-      routePanel==='news'&&h(NewsPanel,{stores,onClose:()=>goRoute(null)}),
+      routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='inventory'&&h(InventoryIntelligence,{stores,ds,settings,onClose:()=>goRoute(null)}),
       routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goRoute(null)}),
       routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:stores,ds,settings,scope:'district',onClose:()=>goRoute(null)}),
@@ -5728,12 +5728,12 @@ function App() {
     // perfReviewsEntry above and the perf-calc modal handler.
     // MetricCorrelationExplorer render line — RETIRED (dispatch #195, 2026-08-28): see
     // signalsTab above and the corr-explorer modal handler.
-    showDistrictLens&&h(DistrictLensPanel,{stores,ds,settings,onClose:()=>setShowDistrictLens(false)}),
+    showDistrictLens&&h(DistrictLensPanel,{stores:scopedStores,ds,settings,onClose:()=>setShowDistrictLens(false)}),
     showModelAssign&&h(ModelAssignmentPanel,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowModelAssign(false)}),
     // showOnePager — Dispatch #205: moved to the routePanel gate in the main content area
     // (StoreOnePager carries RoutePanelShell internally; see routePanel==='one-pager').
     showGMBrief&&h(GMCoachingBrief,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowGMBrief(false)}),
-    showDARDaypart&&h(DARDaypartPanel,{stores,ds,settings,onClose:()=>setShowDARDaypart(false)}),
+    showDARDaypart&&h(DARDaypartPanel,{stores:scopedStores,ds,settings,onClose:()=>setShowDARDaypart(false)}),
     showDataManager&&h(DataManagerPanel,{ds,idbCoverage,onClose:()=>setShowDataManager(false),
       onStreamSynced,
       onOpenStoreConfig:()=>{setShowDataManager(false);setShowStoreVlhConfig(true);}}),
@@ -5867,7 +5867,7 @@ function App() {
       subtitle:h(InfoIcon,{articleKey:'anomaly_scan_guide'}),
       onClose:()=>setShowAIScan(false),maxWidth:940,zIndex:Z.modal,bodyStyle:{padding:'16px'}
     },
-      h(AIBacktestScanner,{stores,ds,settings,userEvents,onTagEvent:(loc,dk,note,evType,opts)=>{
+      h(AIBacktestScanner,{stores:scopedStores,ds,settings,userEvents,onTagEvent:(loc,dk,note,evType,opts)=>{
           // Handle _refresh_ signal from EventEntryModal — receives complete new state
           // already written to localStorage; just sync React state with it.
           if(loc==='_refresh_'&&opts&&opts._refreshState){
