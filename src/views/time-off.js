@@ -92,7 +92,7 @@ function Banner({ tone = 'info', children }) {
 // ============================================================================
 // My Time Off
 // ============================================================================
-function RequestTab({ me, balances, requests, blackouts, routing, profilesById, onSubmitted }) {
+function RequestTab({ me, balances, requests, blackouts, routing, profilesById, staffAssignments, roster, onSubmitted }) {
   const [bucket, setBucket] = useState('vacation');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -149,10 +149,19 @@ function RequestTab({ me, balances, requests, blackouts, routing, profilesById, 
     const { error, id } = await submitTimeOffRequest({ personId: me.id, loc, bucket, startDate, endDate, daysRequested: nDays, note });
     if (error) { setMsg('Could not submit: ' + error); setSaving(false); return; }
     // Snapshot the resolved chain onto this request NOW -- schema-time-off.sql's own documented
-    // design: a later routing edit must never rewrite a request already in flight.
-    const chain = resolveApprovalChain({ personId: me.id, loc, routingRows: routing }).map(step => ({
-      ...step, approverRole: profilesById[step.approverPersonId]?.role || 'manager',
-    }));
+    // design: a later routing edit must never rewrite a request already in flight. A district/
+    // patch-tier requester (loc null, e.g. an AS/OM/DO submitting their OWN time off) with no
+    // person override falls back to the reports-to graph (resolveApprovalChain's `personKey`
+    // branch) -- that step carries `approverPersonKey` (a geid/name), not a real profile id, so
+    // it's resolved through the roster here; the engine itself stays pure and makes no DB-shape
+    // assumption. A graph overseer with no Meridian login yet resolves to a null approverPersonId
+    // (still a real, named step -- just without a specific person wired up yet).
+    const rawChain = resolveApprovalChain({ personId: me.id, loc, routingRows: routing, personKey: me?.person, staffAssignments });
+    const chain = rawChain.map(step => {
+      const approverPersonId = step.approverPersonId
+        || (step.approverPersonKey ? (roster.find(r => r.personKey === step.approverPersonKey)?.personId || null) : null);
+      return { stepOrder: step.stepOrder, approverPersonId, escalateAfterHours: step.escalateAfterHours, approverRole: profilesById[approverPersonId]?.role || 'manager' };
+    });
     if (chain.length) await saveTimeOffApprovalSteps(id, chain);
     await clearTimeOffRequestDraft(me.id);
     setStartDate(''); setEndDate(''); setNote(''); setMsg('Request submitted.');
@@ -655,6 +664,7 @@ export function TimeOffPanel({ onClose }) {
   const [eligibleRoster, setEligibleRoster] = useState([]);
   const [accountStatus, setAccountStatus] = useState([]);
   const [dismissals, setDismissals] = useState([]);
+  const [staffAssignments, setStaffAssignments] = useState([]);
 
   const loadAll = useCallback(async () => {
     setError('');
@@ -684,6 +694,7 @@ export function TimeOffPanel({ onClose }) {
       setProfiles(profRows);
       setAccountStatus(status);
       setDismissals(dism);
+      setStaffAssignments(assignRows);
       setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
@@ -721,7 +732,7 @@ export function TimeOffPanel({ onClose }) {
       }, t.label)),
     ),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
-      tab === 'request' && h(RequestTab, { me, balances, requests, blackouts, routing, profilesById, onSubmitted: loadAll }),
+      tab === 'request' && h(RequestTab, { me, balances, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll }),
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, onDecided: loadAll }),
       tab === 'admin' && div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
         div({ style: { display: 'flex', gap: 6 } },

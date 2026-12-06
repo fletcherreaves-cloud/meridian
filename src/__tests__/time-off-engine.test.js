@@ -78,7 +78,7 @@ describe('resolveApprovalChain', () => {
 
   it('a person-level override wins over a loc override and the org default', () => {
     const chain = resolveApprovalChain({ personId: 'u1', loc: '3708', routingRows });
-    expect(chain).toEqual([{ stepOrder: 1, approverPersonId: 'personal-override-1', escalateAfterHours: 12 }]);
+    expect(chain).toEqual([{ stepOrder: 1, approverPersonId: 'personal-override-1', approverPersonKey: null, escalateAfterHours: 12 }]);
   });
 
   it('a loc override wins over the org default when no person override exists', () => {
@@ -102,6 +102,39 @@ describe('resolveApprovalChain', () => {
     ];
     const chain = resolveApprovalChain({ personId: 'u2', loc: '5183', routingRows: unsorted });
     expect(chain.map(s => s.approverPersonId)).toEqual(['first', 'second']);
+  });
+
+  it('a district/patch-tier requester (no single store) with no person override falls back to the reports-to graph, not the org default', () => {
+    const staffAssignments = [{ person: 'Hugh Bonner', role: 'vp', target_type: 'person', target: 'Ashley Podroza', start: '2026-01-01' }];
+    const chain = resolveApprovalChain({
+      personId: 'u-ashley', loc: null, routingRows, personKey: 'Ashley Podroza', staffAssignments, asOfDate: '2026-06-01',
+    });
+    expect(chain).toEqual([{ stepOrder: 1, approverPersonId: null, approverPersonKey: 'Hugh Bonner', escalateAfterHours: null }]);
+  });
+
+  it('a district/patch-tier requester still prefers an explicit person override over the graph', () => {
+    const chain = resolveApprovalChain({
+      personId: 'u1', loc: null, routingRows, personKey: 'u1-key', staffAssignments: [], asOfDate: '2026-06-01',
+    });
+    expect(chain).toEqual([{ stepOrder: 1, approverPersonId: 'personal-override-1', approverPersonKey: null, escalateAfterHours: 12 }]);
+  });
+
+  it('a district/patch-tier requester with no graph overseer and no org default returns [] rather than throwing', () => {
+    const chain = resolveApprovalChain({ personId: 'u-nobody', loc: null, routingRows: [], personKey: 'Ashley Podroza', staffAssignments: [] });
+    expect(chain).toEqual([]);
+  });
+
+  it('a district/patch-tier requester with no graph overseer DOES fall through to the org default when one exists', () => {
+    const chain = resolveApprovalChain({ personId: 'u-nobody', loc: null, routingRows, personKey: 'Ashley Podroza', staffAssignments: [] });
+    expect(chain.map(s => s.approverPersonId)).toEqual(['org-default-1']);
+  });
+
+  it('a store-level requester (loc set) never consults the graph even if personKey is given', () => {
+    // No person/loc override for u2 at store 9999 in `routingRows`, and no org default removed --
+    // this must land on the org default, not attempt a graph resolution it has no business doing.
+    const staffAssignments = [{ person: 'Hugh Bonner', role: 'vp', target_type: 'person', target: 'u2-key', start: '2026-01-01' }];
+    const chain = resolveApprovalChain({ personId: 'u2', loc: '9999', routingRows, personKey: 'u2-key', staffAssignments });
+    expect(chain.map(s => s.approverPersonId)).toEqual(['org-default-1']);
   });
 });
 
