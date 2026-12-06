@@ -177,6 +177,17 @@ onboarding, but the underlying RLS mechanism itself is no longer an open questio
 
 ## UI Conventions
 
+- **Visual design language — owner decision 2026-12-06: adopt the Time Off mockup's look as the
+  house style going forward.** "I really like the mockup look. ok to adopt everywhere... a
+  refreshing and professional look that meets pretty much all of my hopes and asks." Default for
+  every NEW panel; apply to an existing one opportunistically when it's already being touched —
+  **not** a mandate to redesign all ~94 existing panels in one sweep. Concretely: avatar circles
+  (role/status-colored, initials — generalizes the real pattern `admin.js`'s Users tab already
+  had), status pills, eyebrow+title headers, search+filter-pill bars, card-table rows with
+  alternating stripes, exception/status banners — all built from the app's existing design
+  tokens, never the mockup's own throwaway palette. Shared components:
+  `src/components/PersonBadge.js` (`Avatar`/`StatusPill`/`Eyebrow`/`PageTitle`) — check there
+  before writing new avatar/pill markup. Full writeup: `memory/plan-visual-design-language-2026-12-06.md`.
 - **Theme:** **LIGHT is the shipped default; dark is a selectable mode.** `DEF_SETTINGS` is
   `theme:'command'` + `colorMode:'light'` (`constants.js`), set in the 2026-06-20 Vite lift-and-shift
   and unchanged since; `App.js` writes both to `<html>` on every settings change, and the built
