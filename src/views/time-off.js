@@ -42,7 +42,6 @@ import { DEFAULT_ROLES } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { reportScopeLabel } from '../components/ReportShell.js';
 import { exportReportCSV } from '../utils/report-export.js';
 import { thisWeek, dKey } from '../utils/date.js';
 
