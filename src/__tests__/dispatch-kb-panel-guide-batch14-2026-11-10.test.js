@@ -65,7 +65,10 @@ function clickInfoIcon() {
 describe('InfoIcon rollout batch 14 (2026-11-10)', () => {
   it('Store KB / Restaurant Profiles editor (store_kb_guide)', async () => {
     const { StoreKBEditor } = await import('../views/labor-tools.js');
-    mountEl(h(StoreKBEditor, { onClose: () => {}, ds: { loaded: true } }));
+    // `stores` prop added (RBAC audit §4.5, task #88, 2026-12-06) -- StoreKBEditor's picker now
+    // derives from it instead of enumerating every company store; this test only checks the
+    // header/info-icon, but still needs at least one store for selLoc to resolve.
+    mountEl(h(StoreKBEditor, { onClose: () => {}, ds: { loaded: true }, stores: [{ loc: '3708' }] }));
     expect(container.textContent).toContain('Restaurant Profiles');
     clickInfoIcon();
     expect(container.textContent).toContain('Store KB — Per-Store Operational Context');
