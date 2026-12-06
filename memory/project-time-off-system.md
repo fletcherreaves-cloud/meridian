@@ -681,3 +681,155 @@ at phone width.
   `owner` or a Time Off Admin grant) -- flagged, not fixed; out of this dispatch's blast radius.
 - A project-wide promotion of `UnderlineTabs` to the ~15 other files that already hand-roll the
   identical pattern -- flagged as a real, measured opportunity, not this dispatch's scope.
+
+---
+
+## Follow-on dispatch (2026-12-06, same night): App-access wiring, CapsuleToggle, Reports tier
+## selector, Employee/Admin preview, admin landing, Home/Team-Calendar mockup rebuild, Profile
+## screen, forced-light palette, manager-only roster invites
+
+Scope grew live, in several coordinator messages, all addressed in one PR. Summary below; see
+`memory/plan-panel-access-overrides-2026-12-05.md` §7 for the App-access mechanism's own writeup
+(the single most important piece to get right, per the task's own instruction).
+
+**1. App-access toggle really wired.** See the plan file's §7. Short version: "Time Off only" now
+forces the Role field to `manager` and writes one real `savePanelAccessOverride` ALLOW row for the
+`time-off` panel once the invited profile resolves. Honest limitation stated in the UI, in code
+comments, and in that memory file: this is NOT a hard per-panel lockdown -- the mechanism is
+per-panel allow/deny, not a single "only this panel" switch, and a DENY row for every other panel
+(~94 of them) would be impractical and would miss panels added later. A true lockdown of a specific
+panel for a specific person still goes through Admin > Users' own 🧩 Panel Access editor.
+
+**2. `CapsuleToggle`, `src/components/PersonBadge.js`.** The mockup's exact Desktop/Mobile and
+Employee/Admin top-nav toggle shape, read directly off the Design artifact's own markup (not
+guessed from a screenshot): a flat `var(--surf2)` capsule, `border-radius:11`, `padding:4`, holding
+borderless buttons; the active one is a solid `var(--text)` pill with `var(--surf)` text. Checked
+against all 8 `meridian.css` theme/mode blocks for legible inversion in dark mode (this app's
+*other* panels, not Time Off itself -- see point 7). Genuinely a different visual idiom from
+`SegmentedPills` (bordered pills, amber-accent active) and `PanelControls.js`'s `_pillStyle`
+(bordered, amber-tint active), so it's a new component, not a third variant bolted onto either.
+
+**3. Reports tab -- capsule tier selector.** `AdminReportsTab`'s Organization/Operator/Patch/
+Location/Individual scope control is now one `CapsuleToggle` row instead of a `LocationSelector`
+dropdown + a second, bolted-on Individual `<select>` -- both removed entirely, per the task's own
+"replace, don't layer" instruction. Interaction model (owner-specified): clicking a tier defaults
+straight to the VIEWER'S OWN scope at that tier -- `viewerOwnLocationScope(me, tree)` (pure, derives
+state/patch/store from `me.accessible_locs`, the same field RLS itself scopes by; a multi-loc
+profile resolves patch by best-overlap against the tree, a null/org-wide profile resolves nothing)
+and `reportsTierScope(tier, {me, tree, roster})` (pure, falls back to the tier's own first entry
+when the viewer has no match, same as anyone else -- never a guess). A small "change →" link next
+to the "Viewing: …" line reveals a plain `<select>` for a different instance, only when needed (a
+plain select chosen over `LocationSelector`'s `progressive` mode -- less code for what is, per
+tier, a single flat list). The report-filtering logic (`timeOffUtilizationReport`) is completely
+unchanged -- this was a UI-layer swap only.
+
+**4. Employee/Admin preview toggle, `TimeOffPanel`.** Admin-only `CapsuleToggle` (`viewingAsEmployee`
+state) that composes `effectiveAdmin = isAdmin && !viewingAsEmployee`, which every tab-visibility
+and admin-content check in the shell now reads instead of the raw `isAdmin`. A `useEffect` redirects
+back to "My Time Off" if flipping to Employee leaves the current tab pointing at something that view
+no longer shows; flipping back to Admin needs no such correction (every employee-visible tab is
+still a valid admin tab) -- confirmed instant and lossless (no re-fetch) since it's a pure render
+filter over state that was already loaded. Purely client-side: never touches RLS, roles, or
+`panel_access_overrides`.
+
+**5. Admin landing section, `ApprovalsTab`.** New `adminLandingSignals()` (pure, `views/time-off.js`)
+aggregates: the 3 oldest pending requests (highlighting the single oldest), the open LifeLenz
+sync-exception count (`detectSyncExceptions`, unchanged), requests starting in the next 14 days
+(excluding the viewer's own), and the Reports engine's real at-risk-of-forfeiture count
+(`timeOffUtilizationReport`, org-wide scope). Gated on a new `isAdmin` prop (passed as
+`effectiveAdmin`, so it auto-hides under the Employee preview). **Deliberately NOT built:** a
+per-step escalation-breach countdown -- nothing in this panel's loaded state includes
+`current_step`/`escalated_at` (see this file's own "Known interaction" note on the Approvals queue
+not yet routing by `current_step`), and faking a countdown with no real clock behind it would be
+exactly the kind of invented signal the task explicitly said not to ship.
+
+**6. Home ("My Time Off") rebuilt to the mockup's layout.** Greeting header + "+ Request Time Off"
+button (opens the SAME request-submission logic as before -- draft resume, overlap count, blackout
+conflicts, approval-chain preview, submit -- now inside a `ModalShell` instead of always on screen);
+one balance card PER REAL BUCKET the person holds (`myBalances`, sorted vacation/PTO first then
+alphabetically -- never a hardcoded two-card pair) with a progress bar (days-left ÷ granted) and a
+footer line (real pending days for that bucket, else the real carryover-policy outcome -- same three
+formulas the Reports tab's at-risk banner already derives); "Your requests" (own history) and "Off
+this week" (real approved teammates at the viewer's own store, this calendar week, click-through to
+`PersonDrilldownModal`) cards side by side.
+
+**7. Team Calendar rebuilt to match a mockup screenshot exactly** (owner: "make the calendar look
+like this one. wire however it works best"). Large bold month/year title + a muted store/scope
+subtitle; a legend row built from the REAL bucket ids present in `requests` (falls back to
+vacation+PTO only when there's no real request anywhere yet to read a type from) plus a diagonal-
+hatch "Blackout" swatch; full 6-row (42-cell) grid with grayed, non-interactive prior/next-month
+overflow day numbers (computed in the component with plain `Date` math -- `teamCalendarMonth()`'s
+own contract is unchanged, still returns only the viewed month's real cells); each day with someone
+off shows a colored pill per person ("You" for the viewer's own time off, else first-name + last-
+initial -- `calendarPillName()`), stacked vertically; a hatched background for any blackout day,
+with a "STORE CLOSED" label specifically when that blackout row's own `reason` text matches
+`/closed|holiday/i` (`STORE_CLOSED_RE`) -- **this is a text heuristic on real admin-entered data,
+not a second parallel holiday calendar this app doesn't otherwise have; flagged as such, not
+disguised as a confirmed signal.** A bottom banner appears whenever the visible month overlaps a
+real blackout window (`monthBlackouts`, not just "active today"), naming the window's real date
+range + reason, with a "How conflicts get resolved →" link opening a small explainer modal that
+states the REAL resolution rule this app already implements (`blackoutOverrideInfo`'s own
+role-level-vs-`requiresLevel` comparison) -- not a dead link, not an invented destination.
+
+**8. `TimeOffBrandMark` + `TimeOffProfileScreen`, both exported.** The brand mark (rounded-square
+tile + calendar glyph + all-caps "TIME OFF", owner-confirmed exactly) sits in `TimeOffPanel`'s own
+header, next to the Employee/Admin toggle. `TimeOffProfileScreen` is a NEW, SELF-CONTAINED screen
+(mirrors `Profile.dc.html` exactly) meant to be reached from the GLOBAL top-nav avatar menu -- a
+separate dispatch (`App.js`/`shell.js`) -- so it does not depend on `TimeOffPanel`'s own loaded
+state tree; it loads just the routing/roster slice its own "Who approves your requests" card needs,
+the same way `TimeOffPanel.loadAll` does, and degrades to an honest message if that read fails.
+Contract: `h(TimeOffProfileScreen, { me, onBack })`, `me` needing at least the same shape
+`TimeOffPanel`'s own `me` state already has. **Two honest, stated limitations, not silently
+shipped as complete:** the three notification toggles are LOCAL-ONLY (`localStorage`, no real
+delivery system exists in this app yet to back them); "Change sign-in email →" is a stub (no real
+change-email flow exists today) that shows an honest message rather than pretending to start one.
+Sign Out is real -- the same `supabase.auth.signOut()` `AuthGate.js`'s own button already calls.
+
+**9. Forced-light standalone palette, `[data-timeoff-root]` in `meridian.css`.** Owner decision,
+mid-dispatch, simplified twice: first "always light regardless of theme," then explicitly "don't
+route it through the 4 theme families -- give the panel its OWN fixed palette, we may default to
+this look everywhere later." So this is a NEW, self-contained token set (not merged into the
+existing golden/command/dualbrand/refined blocks), applied via a `[data-timeoff-root]` attribute on
+`TimeOffPanel`'s own root (and `TimeOffProfileScreen`'s) -- every semantic token name this file's
+own `var(--x)` call sites already use is redefined there, so CSS inheritance does the rest; nothing
+in `time-off.js` or the shared components it reuses needed a single hardcoded color. Verified live:
+toggling `html[data-mode]` to `dark` leaves every Time Off surface still rendering white/light
+(screenshotted, not assumed).
+
+**10. "Invite from LifeLenz Roster" -- manager-level and above only.** Owner ask, with an explicit
+"measure the real data shape" instruction. New `engine/time-off.js` exports:
+`MANAGER_JOB_CODES` (`'00641'` GM, `'00647'` Cert. Swing Mgr., `'00739'` Shift Manager Trainee,
+`'10001'` Dept Mgr I -- the 4 confirmed-management codes out of `lifelenz-shift-jobs.js`'s own
+`JOB_TITLE_CODE_NAMES`, the SAME confirmed map `NON_MANAGER_JOB_CODES` already draws its 3
+crew/non-manager codes from) and `isManagerCandidate(row)`: qualifies if the row carries
+org-assignment provenance (`staff_assignment`/`both` -- a `staff_assignments` target is itself a
+management/supervisory position by construction, regardless of any LifeLenz job code on file) OR a
+CONFIRMED management job code. A LifeLenz-only row with no code, or an unconfirmed/unmapped one
+(two real, live codes -- `'00671'`/`'10002'` -- are confirmed to exist but have no confirmed title,
+per `lifelenz-shift-jobs.js`'s own comment), is EXCLUDED, not guessed in -- deliberately the
+opposite lean from `NON_MANAGER_JOB_CODES`'s lenient "unknown stays listed" Sync-Exceptions design,
+since this is a positive allow-list gating an actual invite-send action, not a discovery list.
+Scoped to which candidates show up in `RosterInviteModal` only -- never touches an already-invited
+person's real role, store scope, or panel access.
+
+**Verification:** 26 new unit/render tests
+(`src/__tests__/dispatch-timeoff-capsule-reports-employee-admin-2026-12-06.test.js`) plus updates to
+the two pre-existing Time Off test files whose fixtures/assertions the rebuild changed (the request
+form moving behind a modal; the Team Calendar's new header/banner copy; the roster-invite fixture
+needing real job codes). Full suite and `npm run build` both clean; eager payload 750.30 KB gzipped
+(was 749.11 KB -- the +1.19 KB is `CapsuleToggle` landing in the shared, eagerly-loaded
+`PersonBadge.js`), budget 850 KB, 99.70 KB of headroom left. The lazy `time-off` chunk grew from
+19.67 KB to 23.81 KB gzipped (still lazy -- invisible to the eager budget).
+
+Screenshots were taken via a throwaway, never-committed Vite-served harness (same technique the
+2026-12-06 mockup-parity pass used, for the same reason: this sandbox's Supabase session has no
+real admin login) mounting the real exported components with synthetic data -- not a mockup
+redraw. Verified live, desktop (1280px) and phone (390px) widths, `console`/`pageerror` listeners
+attached: the capsule toggle on Reports (clicking each tier jumps to the viewer's own scope; the
+"change →" link reveals a real picker), the Employee/Admin toggle (tabs visibly collapse to My Time
+Off + Team Calendar, then restore losslessly on flipping back), the Team Calendar (legend, hatched
+blackout/closed cells, overflow days, the resolution-explainer link), and the Profile screen, all
+with zero console/page errors (only the expected harmless `favicon.ico` 404). A forced-dark-mode
+screenshot (`html[data-mode]` set to `dark` at runtime) confirms the Time Off subtree stays
+white/light throughout, proving point 9's token override actually holds under the app's own dark
+mode, not just in isolation.
