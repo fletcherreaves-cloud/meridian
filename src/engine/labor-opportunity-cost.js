@@ -26,7 +26,7 @@
 // real app always populates it (App.js's rawStores()), but a test fixture that forgets it
 // silently resolves these four metrics to nothing. Caught writing this report's own panel
 // test; documented here so the next report built on this pattern doesn't lose the same hour.
-import { metricValueForRange, metricRowsForRange } from './signal-registry.js';
+import { metricValueForRange, metricRowsForRange, dailyRowsForMetrics } from './signal-registry.js';
 import { STORE_NAMES } from '../constants.js';
 
 function sumMetric(key, ds, loc, start, end) {
@@ -64,4 +64,16 @@ export function buildLaborOpportunityCostReport(ds, { locs, range } = {}) {
     actVsSchedAvgHrs: metricValueForRange('actVsSched', ds, { loc, start: range.s, end: range.e }),
     spphAvg: metricValueForRange('spph', ds, { loc, start: range.s, end: range.e }),
   }));
+}
+
+// Raw underlying metric keys a daily drill-down reads directly (not the Total/Avg column
+// keys above, which are this report's own per-row rollups) -- same keys sumMetric/
+// metricValueForRange already resolve from, so the daily table and the period total can never
+// disagree on where a number came from.
+export const LABOR_OPP_DAILY_KEYS = ['otDollar', 'oppCostDollar', 'actVsSchedOpp', 'actVsNeed', 'actVsSched', 'spph'];
+
+/** Drill-down: one row per day for a single store, each raw labor-opportunity metric's actual
+ * daily value -- the real days behind this report's Totals/Averages, one click away. */
+export function laborOpportunityCostDailyRows(ds, loc, range) {
+  return dailyRowsForMetrics(ds, loc, range, LABOR_OPP_DAILY_KEYS);
 }

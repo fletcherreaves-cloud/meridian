@@ -89,4 +89,25 @@ describe('PriceChangeImpactPanel', () => {
       HTMLAnchorElement.prototype.click = origClick;
     }
   });
+
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06) -- same Items/setDrillLoc
+  // expand-in-place pattern conversion-efficiency.js's Items button established.
+  it('a "Days" click expands the real daily sales/guests around the confirmed change date', async () => {
+    const ds = buildFixture();
+    ({ container, root } = await mount({ ds, stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    const daysBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Days');
+    expect(daysBtn, 'no Days drill-down button found on the event row').toBeTruthy();
+    await act(async () => { daysBtn.click(); });
+
+    expect(container.textContent).toContain('Before');
+    expect(container.textContent).toContain('After');
+    expect(container.textContent).toContain('$1,000'); // a real "Before" day's sales
+    expect(container.textContent).toContain('$1,200'); // a real "After" day's sales
+
+    const hideBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Hide days');
+    expect(hideBtn).toBeTruthy();
+  });
 });

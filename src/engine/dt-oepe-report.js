@@ -7,7 +7,7 @@
 // needed here, only the 6 fixed period windows this report asks for (none of which exist as a
 // named set anywhere else -- fob-reference.js has MTD/LM/L3M/L6W, trend-report.js has its own
 // 3-section MTD/last-month/two-back shape, neither covers Last 30/45/90 or YTD).
-import { metricRate } from './metric-source.js';
+import { metricRate, metricSeries } from './metric-source.js';
 
 const _mStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const _mEnd   = d => new Date(d.getFullYear(), d.getMonth() + 1, 0);
@@ -52,4 +52,20 @@ export function computeDtOepeReport(ds, locs, asOf) {
     for (const col of DT_OEPE_WINDOW_COLS) row[col.key] = metricRate(ds, loc, windows[col.key], 'oepe');
     return row;
   });
+}
+
+// Default drill-down window -- Last 30 Days is the finest-grain column this report has that
+// still stays a manageable day count to list one row per day, and it's the window a GM/DO is
+// most likely checking "what happened lately" against.
+export const DT_OEPE_DRILL_WINDOW_KEY = 'last30';
+
+/** Drill-down: one row per day for a single store's `windowKey` window (default Last 30 Days),
+ * the real daily OEPE (w/o parked) value metricSeries resolved it from -- the actual days behind
+ * that column's Σ/Σ rollup, one click away. */
+export function dtOepeDailyRows(ds, loc, asOf, windowKey = DT_OEPE_DRILL_WINDOW_KEY) {
+  const d = (asOf instanceof Date && !isNaN(asOf)) ? asOf : new Date();
+  const windows = dtOepeReportWindows(d);
+  const range = windows[windowKey] || windows[DT_OEPE_DRILL_WINDOW_KEY];
+  const series = metricSeries(ds, loc, range, 'oepe');
+  return Object.keys(series).sort().map(dk => ({ date: dk, oepe: series[dk] }));
 }

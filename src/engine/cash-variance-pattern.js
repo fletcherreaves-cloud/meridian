@@ -25,7 +25,7 @@
 // came from hundreds of measured store-weeks; this report has no equivalent backtest yet). Real
 // per-day-of-week averages are shown, sortable by any column, so the worst combinations surface
 // naturally — same posture Weather Impact and Channel Mix (Phase 5) already take.
-import { metricRowsForRange } from './signal-registry.js';
+import { metricRowsForRange, dailyRowsForMetrics } from './signal-registry.js';
 import { STORE_NAMES } from '../constants.js';
 import { dKey } from '../utils/date.js';
 
@@ -88,4 +88,12 @@ export function buildCashVariancePatternReport(ds, { locs, range } = {}) {
     }
   }
   return out;
+}
+
+/** Drill-down for one (store, day-of-week) row: the individual dates that fed that bucket's
+ * averages -- the same underlying metricRowsForRange values buildCashVariancePatternReport
+ * already pulled, just filtered back down to one day-of-week instead of averaged across it. */
+export function cashVarianceDailyRows(ds, loc, dow, range) {
+  const all = dailyRowsForMetrics(ds, loc, range, CASH_VARIANCE_METRICS.map(m => m.key));
+  return all.filter(r => toDate(r.date)?.getDay() === dow);
 }

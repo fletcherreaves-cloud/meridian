@@ -80,3 +80,32 @@ export function buildWeatherImpactReport(ds, { locs, range } = {}) {
     };
   });
 }
+
+/** Drill-down: the individual days behind one store's rainy/dry/hot/cool splits -- every day
+ * with both a sales figure and a weather figure, its real sales/guests/rain/high-temp, and which
+ * side of each split it fell on. Same day universe and same tmax-median cutoff
+ * buildWeatherImpactReport itself used, so a day shown here as "Rainy"/"Hot" is provably the
+ * same classification that produced the summary row's averages. */
+export function weatherImpactDailyRows(ds, loc, range) {
+  if (!range?.s || !range?.e) return [];
+  const salesByDay = toDateMap(metricRowsForRange('sales', ds, { loc, start: range.s, end: range.e }));
+  const gcByDay = toDateMap(metricRowsForRange('gc', ds, { loc, start: range.s, end: range.e }));
+  const rainByDay = toDateMap(metricRowsForRange('wxRain', ds, { loc, start: range.s, end: range.e }));
+  const tmaxByDay = toDateMap(metricRowsForRange('wxTmax', ds, { loc, start: range.s, end: range.e }));
+
+  const tmaxVals = [...tmaxByDay.values()].filter(v => v != null);
+  const tmaxMedian = tmaxVals.length ? [...tmaxVals].sort((a, b) => a - b)[Math.floor(tmaxVals.length / 2)] : null;
+
+  const out = [];
+  for (const [dk, sales] of salesByDay) {
+    const rain = rainByDay.get(dk);
+    const tmax = tmaxByDay.get(dk);
+    const gc = gcByDay.get(dk);
+    out.push({
+      date: dk, sales, gc: gc ?? null, rain: rain ?? null, tmax: tmax ?? null,
+      rainGroup: rain == null ? null : (rain > 0 ? 'Rainy' : 'Dry'),
+      heatGroup: (tmax == null || tmaxMedian == null) ? null : (tmax >= tmaxMedian ? 'Hot half' : 'Cool half'),
+    });
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}

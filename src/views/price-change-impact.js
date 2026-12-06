@@ -8,13 +8,14 @@ import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
-import { buildPriceChangeImpactReport } from '../engine/price-change-impact.js';
+import { buildPriceChangeImpactReport, priceChangeDailyRows, DEFAULT_WINDOW_DAYS } from '../engine/price-change-impact.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const td = (p, ...c) => h('td', p, ...c);
 const tr = (p, ...c) => h('tr', p, ...c);
+const btn = (p, ...c) => h('button', p, ...c);
 
 // Already-percentage numbers (e.g. +10, -3.2) — same convention weather-impact.js's fDelta
 // uses, not utils/fmt.js's fraction-expecting fP/fPct.
@@ -41,11 +42,16 @@ const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
 export function PriceChangeImpactPanel({ ds, stores, onClose }) {
   const { useState } = React;
   const [rows, setRows] = useState(null);
-  const { sorted, sortKey, sortDir, onSort } = useSortedRows(rows);
+  const [drillKey, setDrillKey] = useState(null); // `${loc}|${date}`, matches each row's own key
 
   const run = async ({ locs, range }) => {
     setRows(buildPriceChangeImpactReport(ds, { locs, range }));
+    setDrillKey(null);
   };
+  const { sorted, sortKey, sortDir, onSort } = useSortedRows(rows);
+
+  const drillRow = drillKey ? sorted.find(r => (r.loc + '|' + r.date) === drillKey) : null;
+  const drillRows = drillRow ? priceChangeDailyRows(ds, drillRow.loc, drillRow.date) : [];
 
   const getExportData = () => ({
     title: 'Price Change Impact',
@@ -74,12 +80,38 @@ export function PriceChangeImpactPanel({ ds, stores, onClose }) {
             h('thead', null, h('tr', null,
               h(SortTh, { label: 'Store', colKey: 'name', sortKey, sortDir, onSort, style: { position: 'sticky', left: 0, background: 'var(--surf)' } }),
               ...COLS.map(c => h(SortTh, { key: c.key, label: c.label, colKey: c.key, sortKey, sortDir, onSort, align: 'right' })),
+              h('th', { style: { padding: '5px 8px' } }, ''),
             )),
-            h('tbody', null, ...sorted.map((r, i) => tr({ key: r.loc + '|' + r.date, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-              td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
-              ...COLS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, c.fmt(r[c.key]))),
+            h('tbody', null, ...sorted.map((r, i) => {
+              const rowKey = r.loc + '|' + r.date;
+              return tr({ key: rowKey, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+                td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
+                ...COLS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, c.fmt(r[c.key]))),
+                td({ style: { padding: '5px 8px' } }, btn({ className: 'btn btn-sm', onClick: () => setDrillKey(drillKey === rowKey ? null : rowKey) }, drillKey === rowKey ? 'Hide days' : 'Days')),
+              );
+            })),
+          ),
+        ),
+    drillRow && div({ style: { marginTop: 14 } },
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillRow.loc) || drillRow.name} — daily sales/guests, ${DEFAULT_WINDOW_DAYS} days before/after the ${drillRow.date} change`),
+      !drillRows.length
+        ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily sales/guest data around this change date.')
+        : div({ style: { overflowX: 'auto' } },
+          h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', minWidth: 600 } },
+            h('thead', null, h('tr', null,
+              h('th', { style: { padding: '5px 8px', textAlign: 'left' } }, 'Date'),
+              h('th', { style: { padding: '5px 8px', textAlign: 'left' } }, 'Period'),
+              h('th', { style: { padding: '5px 8px', textAlign: 'right' } }, 'Sales'),
+              h('th', { style: { padding: '5px 8px', textAlign: 'right' } }, 'Guests'),
+            )),
+            h('tbody', null, ...drillRows.map((r, i) => tr({ key: r.date, style: { borderBottom: '.5px solid var(--bdr)', background: r.date === drillRow.date ? 'rgba(245,188,0,.12)' : (i % 2 ? 'var(--surf2)' : 'transparent') } },
+              td({ style: { padding: '5px 8px', fontWeight: 600 } }, r.date),
+              td({ style: { padding: '5px 8px', color: 'var(--text2)' } }, r.period),
+              td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)' } }, r.sales == null ? '—' : f$(r.sales)),
+              td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)' } }, r.gc == null ? '—' : fN(r.gc, 0)),
             ))),
           ),
         ),
+    ),
   );
 }

@@ -8,7 +8,7 @@ import { businessDate, lastClosedBusinessDay, acknowledge, pruneAcks, partitionA
 import { SEV_META, groupAttentionByStore } from '../engine/attention-feed.js';
 import { pushBlob as _pushBlob, readBlobLocal as _readBlobLocal, hydrateBlob as _hydrateBlob, normalizeDialedIn as _normalizeDialedIn } from '../lib/blob-sync.js';
 import { runWhyEngineScan, diagnoseMiss, runWhyEngineDistrict, CauseLinks } from '../engine/why.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
 import { applyFieldConfig } from '../engine/target-field-config.js';
@@ -16,7 +16,7 @@ import { weightedMean, ratioOfSums, ratioOfSumsDerived } from '../engine/weighte
 import { calibrateStore } from '../engine/backtest.js';
 import { computeEventFactors } from '../utils/events.js';
 import { EventEntryModal, EventRegistryModal, generateReviewPack } from '../features/calendar.js';
-import { TH, f$, escapeHtml as esc, withAlpha } from '../utils/fmt.js';
+import { TH, f$, fN, escapeHtml as esc, withAlpha } from '../utils/fmt.js';
 import { printHtml } from '../utils/print-html.js';
 import { storeDistance, regionalRadius } from '../features/morning-brief.js';
 import { idbClearAll, opfsClear } from '../db/index.js';
@@ -6630,7 +6630,7 @@ const FILE_TYPE_LABELS={labor:'Labor Analysis',ops:'Service/Ops',ctrl:'Controls'
 // APP ROOT (SECTION 19)
 
 // DATE-RANGE COMPREHENSIVE REPORT
-function DateRangeReport({stores, ds, settings, userEvents, onClose}) {
+function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore}) {
   const today = new Date();
   const fmt = d => d.toISOString().slice(0,10);
   const [startDate, setStartDate] = React.useState(fmt(addD(today,-13)));
@@ -6638,6 +6638,12 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose}) {
   const [selLocs,   setSelLocs]   = React.useState(['all']);
   const [running,   setRunning]   = React.useState(false);
   const [report,    setReport]    = React.useState(null);
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06): same expand-in-place "Days"
+  // pattern conversion-efficiency.js's Items button established -- this report's own `rows`
+  // (per-store daily sales/gc/tpph/laborPct/avgCheck, already computed in buildReport below) ARE
+  // the daily detail, so no second fetch/engine call is needed; each result row just carries its
+  // own `dailyRows` alongside the range aggregate it was built from.
+  const [drillLoc, setDrillLoc] = React.useState(null);
 
   const toggleLoc = loc => {
     if(loc==='all'){ setSelLocs(['all']); return; }
@@ -6718,11 +6724,16 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose}) {
         vsLY:lySales>0?(actualSales-lySales)/lySales:null,
         vsFc:fcSales>0?(actualSales-fcSales)/fcSales:null,
         mape,passRate,avgOepe,avgTpph,avgLabor,avgCheck,
-        opsScore:store.opsScore,ctrlScore:store.ctrlScore});
+        opsScore:store.opsScore,ctrlScore:store.ctrlScore,
+        // Drill-down detail -- the exact daily rows this row's totals/averages were built from,
+        // not a re-derived summary.
+        dailyRows:rows.map((r,i)=>({date:fmt(r.date),sales:r.sales,gc:r.gc,tpph:r.tpph,
+          laborPct:r.laborPct,avgCheck:r.avgCheck,forecast:fcRows[i]?.forecast||null}))});
       await new Promise(r=>setTimeout(r,0));
     }
     results.sort((a,b)=>b.actualSales-a.actualSales);
     setReport({results,startDate,endDate,generatedAt:new Date().toISOString()});
+    setDrillLoc(null);
     setRunning(false);
   };
 
@@ -6809,7 +6820,7 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose}) {
               tr(null,
                 th2('Store','left'),th2('Days'),th2('Sales'),th2('vs LY'),th2('vs Fcst'),
                 th2('MAPE'),th2('Pass%'),th2('Avg Chk'),th2('OEPE'),th2('TPPH'),
-                th2('Labor%'),th2('Ops'),th2('Ctrl')
+                th2('Labor%'),th2('Ops'),th2('Ctrl'),th2('','left')
               )
             ),
             h('tbody',null, report.results.map((r,i)=>tr({key:i,style:{
@@ -6834,10 +6845,43 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose}) {
               td2(r.opsScore!=null?r.opsScore+'/100':'—',
                 r.opsScore!=null?(r.opsScore>=80?'#10b981':r.opsScore>=65?'var(--warn)':'var(--crit)'):'var(--text3)'),
               td2(r.ctrlScore!=null?r.ctrlScore+'/100':'—',
-                r.ctrlScore!=null?(r.ctrlScore>=80?'#10b981':r.ctrlScore>=65?'var(--warn)':'var(--crit)'):'var(--text3)')
+                r.ctrlScore!=null?(r.ctrlScore>=80?'#10b981':r.ctrlScore>=65?'var(--warn)':'var(--crit)'):'var(--text3)'),
+              td({style:{padding:'5px 8px',whiteSpace:'nowrap'}},
+                btn({className:'btn btn-sm',style:{fontSize:'9px',marginRight:4},
+                  onClick:()=>setDrillLoc(drillLoc===r.loc?null:r.loc)},drillLoc===r.loc?'Hide days':'Days'),
+                onOpenStore&&btn({className:'btn btn-sm',style:{fontSize:'9px'},
+                  onClick:()=>onOpenStore(r.loc)},'Store Dashboard →')
+              )
             )))
           )
-        )
+        ),
+        drillLoc && (()=>{
+          const dr = report.results.find(r=>r.loc===drillLoc);
+          const dailyRows = dr?.dailyRows||[];
+          return div({style:{marginTop:14}},
+            div({style:{fontSize:'12px',fontWeight:700,color:'var(--text)',marginBottom:6}},
+              (dr?.name||drillLoc)+' — daily detail ('+report.startDate+' to '+report.endDate+')'),
+            !dailyRows.length
+              ? div({style:{color:'var(--text3)',fontSize:'11px',padding:'10px 0'}},'No daily rows for this store in the selected range.')
+              : div({style:{overflowX:'auto'}},
+                h('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:'9.5px',minWidth:700}},
+                  h('thead',null,tr(null,
+                    th2('Date','left'),th2('Sales'),th2('Forecast'),th2('Guests'),
+                    th2('TPPH'),th2('Labor%'),th2('Avg Chk'))),
+                  h('tbody',null,...dailyRows.map((r,i)=>tr({key:r.date,style:{
+                    borderBottom:'.5px solid var(--bdr)',background:i%2?'var(--surf2)':'transparent'}},
+                    td2(r.date,'var(--text)','left'),
+                    td2(f$(r.sales)),
+                    td2(r.forecast!=null?f$(r.forecast):'—','var(--text3)'),
+                    td2(fN(r.gc,0)),
+                    td2(fN(r.tpph,2)),
+                    td2((r.laborPct*100).toFixed(2)+'%'),
+                    td2('$'+r.avgCheck.toFixed(2)),
+                  ))),
+                ),
+              ),
+          );
+        })(),
       )
     )
   );
@@ -9045,10 +9089,21 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
     }
   };
   const knownLocs = useMemo(()=>new Set((stores||[]).map(s=>String(s.loc))),[stores]);
+  // Search/narrow-to-one-store pills (owner ask, drill-through audit 2026-12-06) — this panel
+  // was a flat district-wide table with no way to jump to one store/state/patch, unlike every
+  // ReportShell-based report. Same shared LocationSelector component (components/PanelControls.js)
+  // the rest of the app already filters with, 'progressive' mode (CLAUDE.md bl-2: progressive is
+  // the preferred variant where a panel's peers already use it). Narrows `locs` itself, upstream
+  // of both the flat table and the Operator/Supervisor grouped views below (grouped rows already
+  // filter their own membership against `locs` via `locsSet`), so one selection narrows every view.
+  const locTree = useMemo(()=>buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES),[stores]);
+  const [locFilter, setLocFilter] = useState({level:'all', id:null});
+  const locFilterLocs = useMemo(()=>new Set(locationSelectorLocs(locFilter, locTree).map(String)),[locFilter, locTree]);
   const locs = useMemo(()=>{
     const all = Object.keys(mt).filter(l=>l!=='__period').sort((a,b)=>+a-+b);
-    return myStoresOnly ? all.filter(l=>knownLocs.has(String(l))) : all;
-  },[mt, myStoresOnly, knownLocs]);
+    const scoped = myStoresOnly ? all.filter(l=>knownLocs.has(String(l))) : all;
+    return (locFilter.level==='all') ? scoped : scoped.filter(l=>locFilterLocs.has(String(l)));
+  },[mt, myStoresOnly, knownLocs, locFilter, locFilterLocs]);
 
   const storeName = loc => {
     const s = (stores||[]).find(st=>String(st.loc)===String(loc));
@@ -9479,6 +9534,12 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
           'Load')
       ),
       loading&&span({style:{fontSize:11,color:'var(--text3)'}},'Loading…'),
+      locs.length>0&&locFilter.level!=='all'&&btn({
+        onClick:()=>setLocFilter({level:'all',id:null}),
+        title:'Clear location filter',
+        style:{padding:'3px 8px',fontSize:11,borderRadius:4,cursor:'pointer',
+          background:'rgba(245,188,0,.14)',color:'var(--amber)',border:'1px solid rgba(245,188,0,.4)'}},
+        '✕ Clear filter ('+(locationSelectorLocs(locFilter,locTree).length)+' store'+(locationSelectorLocs(locFilter,locTree).length===1?'':'s')+')'),
       locs.length>0&&btn({
         onClick:()=>{
           const html = buildEmailReportHTML(mt, ds, settings||{}, selPeriod);
@@ -9530,6 +9591,14 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
       ),
       !embedded&&btn({onClick:onClose,style:{marginLeft:4,padding:'4px 12px',background:'var(--surf)',
         border:'1px solid var(--bdr)',borderRadius:4,color:'var(--text)',cursor:'pointer',fontSize:12}},'✕ Close')
+    ),
+
+    // Location filter pills — narrow the grid (flat, and the grouped views above it) to one
+    // state/patch/store instead of scanning the whole district for it. Same component + same
+    // 'progressive' mode every ReportShell-based report already uses.
+    div({style:{padding:'8px 20px',borderBottom:'1px solid var(--bdr)',flexShrink:0}},
+      h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES,
+        value:locFilter, onChange:setLocFilter, mode:'progressive'})
     ),
 
     // ── Signal influence strip ────────────────────────────────────────────────
