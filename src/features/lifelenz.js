@@ -40,11 +40,51 @@ const tr   = (props, ...c) => h('tr',     props, ...c);
 // to stay the same AE-vs-Lifelenz comparison the rest of the app (see LIFELENZ BRIDGE below)
 // already cites as "proved". Subtitle/footer now show the real loaded date range instead of
 // a stale hardcoded one.
+// Day-level Lifelenz-vs-actual-vs-Meridian detail for one store's expanded ranking row
+// (click-through, dispatch 2026-12-06 — "each exception/ranking row is a dead end"). `dayDetail`
+// is the per-day array already computed for the MAPE in the parent row (actual/lfzProj/mFc +
+// both error %s) — nothing recomputed here, just rendered. Most recent 30 days shown (this
+// report can span months post-cutover; a flat multi-hundred-row dump isn't a drill-down, it's a
+// second scroll), newest first, with a count note when more exist — same "cap + note" shape
+// StationBreakdown-adjacent tables in this codebase already use for long per-day lists.
+function DayDetailTable({dayDetail, mapeColor}){
+  const rows = (dayDetail||[]).filter(d=>d.date).slice().sort((a,b)=>b.date-a.date);
+  if(!rows.length) return div({style:{fontSize:9,color:'var(--text3)',marginTop:8,fontStyle:'italic'}},
+    'No matched day-level detail for this store in the selected period.');
+  const shown = rows.slice(0,30);
+  return React.createElement(React.Fragment,null,
+    h('table',{style:{width:'100%',borderCollapse:'collapse',marginTop:4}},
+      h('thead',null,h('tr',{style:{color:'var(--text3)',fontSize:9,textTransform:'uppercase'}},
+        ...['Date','Actual','Lifelenz Proj','Lifelenz Err','Meridian AE','Meridian Err','Edge'].map((t,i)=>
+          h('th',{key:i,style:{textAlign:i?'right':'left',padding:'3px 8px',fontWeight:700}},t)))),
+      h('tbody',null,...shown.map((d,i)=>{
+        const edge = (d.lfzErrPct!=null&&d.mErrPct!=null) ? d.lfzErrPct-d.mErrPct : null; // + = Meridian closer that day
+        return h('tr',{key:i,style:{fontSize:10.5,fontFamily:'var(--mono)'}},
+          h('td',{style:{padding:'3px 8px',color:'var(--text2)'}},d.date.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})),
+          h('td',{style:{textAlign:'right',padding:'3px 8px'}},'$'+Math.round(d.actual).toLocaleString()),
+          h('td',{style:{textAlign:'right',padding:'3px 8px',color:'var(--text3)'}},'$'+Math.round(d.lfzProj).toLocaleString()),
+          h('td',{style:{textAlign:'right',padding:'3px 8px',color:mapeColor(d.lfzErrPct)}},d.lfzErrPct!=null?d.lfzErrPct.toFixed(1)+'%':'—'),
+          h('td',{style:{textAlign:'right',padding:'3px 8px',color:'var(--text3)'}},d.mFc!=null?'$'+Math.round(d.mFc).toLocaleString():'—'),
+          h('td',{style:{textAlign:'right',padding:'3px 8px',color:mapeColor(d.mErrPct)}},d.mErrPct!=null?d.mErrPct.toFixed(1)+'%':'—'),
+          h('td',{style:{textAlign:'right',padding:'3px 8px',fontWeight:700,color:edge==null?'var(--text3)':edge>0?'#10b981':'#ef4444'}},
+            edge==null?'—':(edge>0?'Meridian':'Lifelenz')+' +'+Math.abs(edge).toFixed(1)+'pp'),
+        );
+      }))),
+    rows.length>shown.length&&div({style:{fontSize:'7.5px',color:'var(--text3)',marginTop:4}},
+      'Showing most recent '+shown.length+' of '+rows.length+' matched days.'),
+  );
+}
+
 function LifelenzGapPanel({ds, settings, onClose}) {
   const {useState:uSt, useMemo:uM} = React;
   const [period,  setPeriod]  = uSt('post');    // 'pre' | 'post' | 'all'
   const [sortBy,  setSortBy]  = uSt('gap');     // 'gap'|'store'|'impact'|'lfz_mape'
   const [sortDir, setSortDir] = uSt(-1);         // 1=asc -1=desc
+  // Row-level drill-down (dispatch 2026-12-06): which store's ranking row is expanded to show
+  // its own day-level Lifelenz-vs-actual detail. Same expand-in-place convention as
+  // schedule-summary.js's StoreRow (expanded loc, click row to toggle, chevron, extra <tr>
+  // with colSpan).
+  const [expanded, setExpanded] = uSt(null);
 
   const LFZ_CUTOVER = new Date('2025-09-01'); // User-confirmed: Altametrics→Lifelenz transition Sep 2025
 
@@ -82,18 +122,26 @@ function LifelenzGapPanel({ds, settings, onClose}) {
 
     // Live Meridian AE MAPE over the EXACT SAME matched dates as the Lifelenz arr for this
     // store+period — the genuine apples-to-apples fix (see header comment above).
+    // Also returns `days` (date/actual/Lifelenz-proj/Meridian-forecast, both error %s) — the
+    // same forecastDay calls already paid for here, just captured instead of discarded — so a
+    // ranking-row click-through (below) can drill into day-level detail with zero extra
+    // forecast computation.
     const calcMeridianStats=(loc,arr)=>{
       if(!ds||!arr.length) return null;
-      const apes=[];
+      const apes=[]; const days=[];
       for(const e of arr){
         if(!e.date) continue;
         let fc;
         try{ fc=forecastDay(loc,e.date,ds,btSettings,null,null,'weekly','ae'); }
         catch(err){ continue; }
-        if(fc&&fc.forecast>0&&e.actual>0) apes.push(Math.abs(e.actual-fc.forecast)/e.actual*100);
+        const mFc=fc&&fc.forecast>0?fc.forecast:null;
+        if(mFc&&e.actual>0) apes.push(Math.abs(e.actual-mFc)/e.actual*100);
+        days.push({date:e.date, actual:e.actual, lfzProj:e.proj, mFc,
+          lfzErrPct:e.actual>0?Math.abs(e.actual-e.proj)/e.actual*100:null,
+          mErrPct:(mFc&&e.actual>0)?Math.abs(e.actual-mFc)/e.actual*100:null});
       }
-      if(!apes.length) return null;
-      return{n:apes.length, mape:apes.reduce((a,b)=>a+b,0)/apes.length};
+      if(!apes.length) return {n:0, mape:null, days};
+      return{n:apes.length, mape:apes.reduce((a,b)=>a+b,0)/apes.length, days};
     };
 
     return Object.values(results).map(r=>{
@@ -108,7 +156,7 @@ function LifelenzGapPanel({ds, settings, onClose}) {
       const gap=(mMape!=null&&lfzMape!=null) ? lfzMape-mMape : null; // + = Meridian better
       const dollarImpact=stats&&gap!=null ? Math.abs(gap/100)*stats.avgAct*stats.n : null;
       return{...r, all, pre, post, mMape, lfzMape, gap, dollarImpact,
-        bias:stats?.bias, n:stats?.n||0, meridianN:mStats?.n||0};
+        bias:stats?.bias, n:stats?.n||0, meridianN:mStats?.n||0, dayDetail:mStats?.days||[]};
     }).filter(r=>r.n>0);
   },[ds, period, btSettings]);
 
@@ -243,28 +291,33 @@ function LifelenzGapPanel({ds, settings, onClose}) {
             )),
             h('tbody',null,...sorted.map((r,i)=>{
               const stats=period==='pre'?r.pre:period==='post'?r.post:r.all;
-              return h('tr',{key:r.loc,style:{
-                background:i%2?'var(--surf2)':'transparent',
-                borderBottom:'.5px solid var(--bdr)'}},
-                h('td',{style:{padding:'7px 8px 7px 14px',fontWeight:600,color:'var(--amber)',verticalAlign:'middle'}},
-                  div(null,STORE_NAMES[r.loc]||r.loc),
-                  div({style:{fontSize:'7.5px',color:'var(--text3)',marginTop:1}},
-                    'vs AE (forced, '+(r.meridianN||0)+'/'+(r.n||0)+' days forecast)')
+              const isOpen=expanded===r.loc;
+              return h(React.Fragment,{key:r.loc},
+                h('tr',{onClick:()=>setExpanded(isOpen?null:r.loc),style:{
+                  background:i%2?'var(--surf2)':'transparent',
+                  borderBottom:'.5px solid var(--bdr)',cursor:'pointer'}},
+                  h('td',{style:{padding:'7px 8px 7px 14px',fontWeight:600,color:'var(--amber)',verticalAlign:'middle'}},
+                    div(null,span({style:{color:'var(--text3)',marginRight:5,fontWeight:400}},isOpen?'▾':'▸'),STORE_NAMES[r.loc]||r.loc),
+                    div({style:{fontSize:'7.5px',color:'var(--text3)',marginTop:1}},
+                      'vs AE (forced, '+(r.meridianN||0)+'/'+(r.n||0)+' days forecast)')
+                  ),
+                  h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
+                    fontWeight:700,color:mapeColor(r.lfzMape)}},r.lfzMape?r.lfzMape.toFixed(2)+'%':'—'),
+                  h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
+                    fontWeight:700,color:mapeColor(r.mMape)}},r.mMape?r.mMape.toFixed(2)+'%':'—'),
+                  h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
+                    fontWeight:800,color:gapColor(r.gap)}},
+                    r.gap!=null?(r.gap>0?'+':'')+r.gap.toFixed(1)+'pp':'—'),
+                  h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
+                    color:(r.bias||0)>0?'#f97316':'#34d399',fontWeight:600}},
+                    r.bias!=null?((r.bias>0?'↓ Under ':'↑ Over ')+Math.abs(r.bias).toFixed(2)+'%'):'—'),
+                  h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
+                    color:'var(--amber)',fontWeight:700}},
+                    r.dollarImpact?'$'+Math.round(r.dollarImpact/1000)+'K':'—'),
+                  h('td',{style:{padding:'7px 8px',textAlign:'right',color:'var(--text3)'}},r.n||'—')
                 ),
-                h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
-                  fontWeight:700,color:mapeColor(r.lfzMape)}},r.lfzMape?r.lfzMape.toFixed(2)+'%':'—'),
-                h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
-                  fontWeight:700,color:mapeColor(r.mMape)}},r.mMape?r.mMape.toFixed(2)+'%':'—'),
-                h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
-                  fontWeight:800,color:gapColor(r.gap)}},
-                  r.gap!=null?(r.gap>0?'+':'')+r.gap.toFixed(1)+'pp':'—'),
-                h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
-                  color:(r.bias||0)>0?'#f97316':'#34d399',fontWeight:600}},
-                  r.bias!=null?((r.bias>0?'↓ Under ':'↑ Over ')+Math.abs(r.bias).toFixed(2)+'%'):'—'),
-                h('td',{style:{padding:'7px 8px',textAlign:'right',fontFamily:'var(--mono)',
-                  color:'var(--amber)',fontWeight:700}},
-                  r.dollarImpact?'$'+Math.round(r.dollarImpact/1000)+'K':'—'),
-                h('td',{style:{padding:'7px 8px',textAlign:'right',color:'var(--text3)'}},r.n||'—')
+                isOpen&&h('tr',null,h('td',{colSpan:7,style:{padding:'0 8px 12px 26px',background:'var(--surf2)'}},
+                  h(DayDetailTable,{dayDetail:r.dayDetail,mapeColor}))),
               );
             }))
           )

@@ -298,3 +298,122 @@ value (there's nothing for it to resolve).
 Once (1) is approved, the follow-up build in §5 is mechanical — every primitive it needs
 (`resolvePanelOverride`, `canSeePanel`, the admin-UI shape) already exists and is already tested
 in this PR.
+
+---
+
+## 7. Second consumer: the minimal single-purpose shell (v5.933, 2026-12-06)
+
+`seesPanel`/`canSeePanel` now have a second real consumer beyond the sidebar/search nav §5
+describes — a brand-new top-level render decision, not another panel-visibility checkbox.
+
+**The gap this closes:** before this, EVERY signed-in user — however restricted via
+`panel_access_overrides` — rendered inside the full `AppSidebar`+`AppTopbar` shell, just with
+most of it hidden/disabled by `seesPanel` itself. For someone restricted all the way down to one
+panel (the Time Off system's own "Time Off only" invite option, a parallel same-night dispatch —
+`memory/project-time-off-system.md`'s §B "Add User Manually" — ships the UI for picking this, but
+the restriction itself ships here, in this override mechanism, once real DENY rows exist for a
+user), that shell is confusing: location pills, date range, SAGE, search, Pre-Brief, an almost
+entirely empty sidebar — all surrounding a single reachable panel.
+
+**What was built:** `panel-registry.js`'s new `isRestrictedToTimeOffOnly(sees)` — a pure predicate
+over the SAME full-panel `sees` shape `panelsForSection`/`testKitchenPanels`/`canOpen` already
+take (§5's `canSeePanel`-composed `seesPanel`, not a bare perm-key check) — true only when every
+single panel in `PANELS` (every `kind`, not just the nav-rendered subset) is hidden except
+`time-off`. `App.js` computes `timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel)` right
+next to `seesPanel` itself, and a new early-return branch (checked after every hook, same
+hook-safety shape as the existing `?quickupload=1` branch) renders a new, small top-level
+component — `src/app/shell-minimal.js`'s `MinimalTimeOffShell` — wrapping `TimeOffPanel` directly,
+instead of the real `AppSidebar`/`AppTopbar`. No `RoutePanelShell` wrapper either: there is nothing
+to go "back" to for a single-purpose user, so Time Off's own internal tabs (My Time Off / Team
+Calendar / Approvals / Admin) are the whole navigation surface, same as the real shell's sidebar
+would otherwise be.
+
+**Why checking EVERY panel (not just `kind:'nav'`) is the actual design point, not over-caution:**
+several registry panels carry `perm:null` (`about`, `workflow`, `troubleshoot`, `sage`, `kb`,
+`task-queue`, `quick-capture`, `email-digests`, `report`, `forms-library`, `forms-print`,
+`role-explainer`) and are never gated by a role template alone — a plain role-level narrowing
+(no override rows at all) never isolates anyone down to exactly one panel, which is exactly why
+`isRestrictedToTimeOffOnly` is false for every one of `DEFAULT_ROLES`' real templates today
+(zero live override rows, confirmed by test against the real `canSeePanel`/`PANELS`, not a
+synthetic stand-in for either) and only flips true once a real, deliberately narrow override row
+set denies every one of those too.
+
+**Mockup fidelity, owner-confirmed mid-dispatch:** the icon tile is a small rounded-square
+(~11px radius) with a white calendar glyph (same SVG path as the mockup's own `project/
+Main.dc.html`) and the wordmark is bold ALL CAPS "TIME OFF" — both confirmed directly by the
+owner ("let's go with this icon too, i like it" / "even the all caps"). The tile's fill/glyph
+colors are real theme tokens (`var(--text)`/`var(--bg)`) rather than the mockup's literal
+`#0a0a0a`/`#fff` pair — deliberately so the tile inverts correctly in dark mode (near-white tile,
+dark glyph) instead of a hardcoded black square vanishing against a dark page.
+
+**Avatar → Profile screen hook, not yet a real destination:** a second, parallel, still-in-flight
+dispatch (same night) is building a dedicated Profile/Settings screen inside
+`src/views/time-off.js` (routing-chain card, notification toggles, account/email, sign-out),
+meant to open from this exact avatar circle. That screen isn't on `main` yet, so
+`MinimalAvatarMenu` takes an `onOpenProfile` callback instead of hardcoding a destination —
+`App.js` passes none today, and the component falls back to a small local Sign-Out-only dropdown
+(reusing the real `SignOutBtn`, `src/components/AuthGate.js`) in the meantime. **Wiring the real
+screen in, once both PRs are merged, is a one-prop change at the `App.js` call site** — pass a
+callback that opens that screen in place of the omitted prop; nothing else in `shell-minimal.js`
+needs to change.
+
+**Reused, not reinvented:** `NotificationBell` (`src/app/shell.js`) is passed straight through
+with the real `perm` function — its own existing `perm('analytics.store')` gate decides for
+itself whether it has anything to show this user (today, nothing — hides itself, same as it
+would for any role without that permission). `SignOutBtn` (`src/components/AuthGate.js`) backs
+the fallback menu's Sign Out action. Neither notification logic nor sign-out was reimplemented.
+
+**Explicitly untouched:** the Time Off panel's own `time_off_admins` authority tier (a
+Time-Off-internal concern, separate from Meridian's app-wide RBAC — see
+`memory/project-time-off-system.md`) is unaffected by which top-level chrome wraps the panel —
+`isRestrictedToTimeOffOnly` only decides the SHELL, never anything `TimeOffPanel` shows
+internally.
+
+**Verification:** `src/__tests__/dispatch-minimal-timeoff-shell-2026-12-06.test.js` (23 tests) —
+the predicate's pure behavior (synthetic `sees` fixtures covering every panel `kind`), and the
+one non-negotiable property: `isRestrictedToTimeOffOnly` is false for every real `DEFAULT_ROLES`
+template today, against the real `canSeePanel`/`PANELS`, with overrides empty/undefined (today's
+real state) — so this whole branch is provably dead code until a real restriction row exists, not
+just dead by inspection. Also a real `ReactDOMServer` render of `MinimalTimeOffShell` (header
+text present, no `AppTopbar`-only control leaks in, `NotificationBell`'s gate still applies, the
+`onOpenProfile` hook actually changes the avatar button's behavior/title). Live-verified two ways
+outside the test suite: a throwaway, never-committed Vite-served harness
+(`src/app/shell-minimal.js` mounted directly with synthetic Time-Off-shaped content) screenshotted
+at desktop/mobile widths in light+dark mode; and a stash-and-restore pass (`git stash push` on
+just the two tracked files this dispatch touched) screenshotted the REAL, unrestricted app shell
+on the real dev server before and after the change — pixel-identical, confirming the "every
+existing user's render is unchanged today" property live, not just in a unit test. Harness files
+deleted before push; `git status` confirmed clean.
+
+## 8. Third consumer: Time Off's "App access" toggle (2026-12-06, follow-on dispatch)
+
+`AddUserManuallyModal` (`src/views/time-off.js`, Time Off > Users & Balances > "+ Add User
+Manually") shipped earlier the same day with a real, interactive "Time Off only" toggle that was
+intentionally inert — its own inline note said so. This dispatch is what actually wires it to the
+mechanism above, and is the first real caller of `savePanelAccessOverride` outside `admin.js`'s own
+editor.
+
+**The exact mechanism:** selecting "Time Off only"
+1. Forces the form's Role field to `manager` (`DEFAULT_ROLES`' lowest non-system/non-owner level)
+   regardless of whatever was picked before the toggle flipped — narrows what the ROLE TEMPLATE
+   grants, same as it would for any `manager`-role account.
+2. Once the invite send resolves to a real `profiles.id` (the same best-effort lookup-by-email this
+   form already did), writes one `savePanelAccessOverride(supabase, {scope_type:'user', scope_id:
+   <id>, panel_id:'time-off', mode:'allow', note:'Added via Time Off > Users & Balances, Time Off
+   only'})` — a belt-and-suspenders guarantee they see Time Off even if `manager`'s template
+   somehow didn't already include it.
+
+**The honest limitation (this is the load-bearing part, not a footnote):** this is NOT a hard
+technical lockdown of every other panel. §1's own finding stands — the override table is per-PANEL
+allow/deny, not a "lock to exactly one panel" switch. Writing a DENY row for every one of the other
+~94 panels in `panel-registry.js`'s `PANELS` array would be impractical to maintain and wouldn't
+automatically cover a panel added later. So "Time Off only" here means "lowest-privilege role +
+guaranteed Time Off access," never "this person technically cannot reach anything else." The
+toggle's own inline note says this plainly, and `AddUserManuallyModal`'s header comment spells out
+the same limitation for the next engineer who touches it. A real per-panel lockdown for a specific
+person still goes through Admin > Users' own 🧩 Panel Access editor (§5 step 4), one DENY at a
+time, same as it always has.
+
+**Not done, and not this dispatch's scope:** the role-scoped editor inside `RolesTab` (§5 step 4's
+own "deliberately NOT done" item) is still open — nothing about this dispatch depends on it or
+changes its status.

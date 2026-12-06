@@ -1,50 +1,52 @@
 // @ts-nocheck
 export default {version:'5.933', date:'2026-12-06', changes:[
-  'Location-filter audit (panel-search-and-filter sweep): two panels -- Promo / Discount ROI ' +
-  '(promo-roi.js) and 3PO Delivery / Channel Mix (delivery-mix.js, also registered as the ' +
-  'retired "channel-intel" id) -- had ZERO location affordance: each rendered a single ' +
-  'scrollable all-~27-stores table with no state/patch/store narrowing, failing the owner\'s ' +
-  '"open a panel and easily find what I\'m looking for through search or selection from button ' +
-  'pills" bar.' +
-  '\n\n' +
-  'Both now get the shared All -> State -> Patch -> Store `LocationSelector` ' +
-  '(components/PanelControls.js, `mode:\'progressive\'` -- one tier revealed at a time, the ' +
-  'established convention over a flat dropdown, matching DistrictPriorityBrief/' +
-  'opportunity-dollars.js/top-bottom-performers.js). Promo/Discount ROI filters the raw per-day ' +
-  'rows `buildDailyRecords` reads (glimpseRows/salesLedgerRows/laborRows/qsrActSummaryRows/' +
-  'opsCashRows/ctrlRows) and the org_events promo-tag map BEFORE `computePromoDiscountRoi` runs, ' +
-  'rather than filtering its already-aggregated byStore/district output -- each store\'s ' +
-  'matched-day calculation is self-contained (confirmed by reading `matchedLift`, no cross-store ' +
-  'dependency), so this reuses the exact same, already-measured-correct aggregation for BOTH the ' +
-  'per-store table and the district verdict card, rather than re-deriving a second rollup that ' +
-  'could silently disagree with it. \'All\' stays a true no-op (identical ds/userEvents ' +
-  'references) so the default view can\'t regress. Also newly wired `stores` into the App.js ' +
-  'call site (it was never passed before this).' +
-  '\n\n' +
-  '3PO Delivery / Channel Mix gets one shared Scope selector driving BOTH tabs (so switching ' +
-  'tabs keeps the filter): Channel Overview filters the `stores` array before its per-store ' +
-  'metric-source.js resolution runs (same self-contained-per-store reasoning); Delivery ' +
-  'Platforms -- which received a `stores` prop but never read it at all -- now filters ' +
-  '`aggregate(cashRows, period)`\'s output by the scoped loc set (`aggregate()` buckets ' +
-  'independently per loc, so filtering its output is equivalent to pre-filtering the input ' +
-  'rows). Also added the second audited gap: row click-through on both tabs\' ranking tables ' +
-  'into the clicked store\'s own dashboard, via a new `onSelectStore` prop (established ' +
-  'convention -- opportunity-dollars.js\'s StoreRow / top-bottom-performers.js\'s PerformerRow: ' +
-  'cursor pointer on the row, onSelect(loc) on click), wired in App.js to the same ' +
-  '`goStore(s);goRoute(null)` pattern every other routed ranking panel already uses.' +
-  '\n\n' +
-  'Promo/Discount ROI deliberately did NOT get row click-through -- the dispatch scoped that to ' +
-  'delivery-mix.js only (promo-roi.js is a lever/verdict table, not a plain store ranking, and ' +
-  'the audit only flagged it for a location filter).' +
-  '\n\n' +
-  'Verified against real multi-store fixture data in a throwaway local harness (this sandbox\'s ' +
-  'Supabase returns zero rows for every tenant table, so the real dev server alone can\'t show ' +
-  'narrowing): the State/Patch/Store pills visibly shrink both panels\' tables and recompute ' +
-  'their district verdict/totals to match the narrowed scope, and both click-through paths fire ' +
-  '`onSelectStore(loc)` with the correct loc. Harness files were never committed.' +
-  '\n\n' +
-  'npm run build clean, eager-payload budget unaffected (both panels are already lazy-loaded via ' +
-  'lazyPanel()). Full existing suite re-run clean, no test changes needed -- both panels\' ' +
-  'existing tests mount them without a `stores` prop and still pass (the new scope logic treats ' +
-  'a missing/empty `stores` as "nothing to narrow," matching prior behavior exactly).',
-]}
+  'Minimal single-purpose shell for a Time-Off-only restricted user. The owner wants a user ' +
+  'restricted (via panel_access_overrides, 2026-12-06) down to exactly the Time Off panel to see ' +
+  'a dedicated, mockup-styled standalone app -- not the full power-user shell with everything ' +
+  'else hidden/grayed out. panel-registry.js gains a pure, exported ' +
+  'isRestrictedToTimeOffOnly(sees) -- true only when EVERY panel in PANELS (every kind: nav, ' +
+  'optional, test-kitchen, hub-tab, internal alike, not just the nav-rendered subset) is hidden ' +
+  'except time-off. Checking every panel matters: several registry panels carry perm:null ' +
+  '(about/workflow/sage/kb/task-queue/etc.) and are never gated by a role template alone, so a ' +
+  'caller that only scanned nav-section panels could wrongly call someone "restricted" while a ' +
+  'dozen other panels stay reachable by button or URL.',
+  'New src/app/shell-minimal.js: MinimalTimeOffShell -- a small rounded icon tile (calendar glyph, ' +
+  'mockup-matched) + "TIME OFF" wordmark on the left, the real NotificationBell (src/app/shell.js, ' +
+  'same perm(\'analytics.store\') gate it already has -- hides itself with nothing to show) and an ' +
+  'avatar circle on the right. No location pills, no date range, no SAGE shortcut, no search, no ' +
+  'sidebar -- Time Off\'s own internal tabs are this person\'s whole navigation by definition of ' +
+  'being restricted to one panel. Every color is a real theme token (var(--text)/var(--bg)/' +
+  'var(--surf)/var(--bdr)/var(--amber)/...), never the mockup\'s own literal hex -- including the ' +
+  'icon tile itself, whose fill/glyph (var(--text)/var(--bg)) deliberately inverts with the theme ' +
+  'instead of a hardcoded black-tile-white-icon pair that would vanish in dark mode.',
+  'Avatar hook for a parallel dispatch: MinimalAvatarMenu takes an onOpenProfile callback -- a ' +
+  'second, still-in-flight dispatch is building a dedicated Profile/Settings screen inside ' +
+  'src/views/time-off.js reached from this same avatar circle. That screen isn\'t on `main` yet, ' +
+  'so App.js passes no callback today; MinimalAvatarMenu falls back to a small local Sign-Out-only ' +
+  'dropdown (reusing the real SignOutBtn, src/components/AuthGate.js) in the meantime. Wiring the ' +
+  'real screen in once both PRs merge is a one-prop change, not a rewrite.',
+  'App.js wiring: seesPanel (the composed canSeePanel gate, dispatch 2026-12-06) now also feeds ' +
+  'timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel); a new early-return branch, checked ' +
+  'after every hook is declared (same hook-safety reasoning as the existing ?quickupload=1 early ' +
+  'return), renders MinimalTimeOffShell wrapping TimeOffPanel directly -- no RoutePanelShell chrome ' +
+  '(nothing to go "back" to) -- instead of the real AppSidebar+AppTopbar. Does not touch the ' +
+  'Time Off panel\'s own internal time_off_admins authority tier -- that stays entirely its own ' +
+  'concern, unaffected by which top-level chrome wraps it.',
+  'The non-negotiable property: with panel_access_overrides at zero live rows (true for every real ' +
+  'user today), this branch must never fire. New test file ' +
+  'dispatch-minimal-timeoff-shell-2026-12-06.test.js (23 tests) proves isRestrictedToTimeOffOnly is ' +
+  'false for every one of DEFAULT_ROLES\' real role templates against the real canSeePanel/PANELS ' +
+  'with overrides empty/undefined, plus the predicate\'s own pure-function behavior and a real ' +
+  'ReactDOMServer render of MinimalTimeOffShell (header text, no AppTopbar-only controls leaking ' +
+  'in, NotificationBell\'s own gate still applying, the onOpenProfile hook actually wired to the ' +
+  'avatar button). Separately confirmed live: a throwaway Vite-served harness screenshotted the ' +
+  'real MinimalTimeOffShell at desktop/mobile widths in light+dark mode (zero console errors ' +
+  'besides the expected favicon 404), and a stash-and-restore pass screenshotted the real, ' +
+  'unrestricted app shell before and after this change on the real dev server -- pixel-identical. ' +
+  'Harness deleted before push; git status confirmed clean.',
+  'Full suite 1002 files / 9223 tests passing. Build clean; eager payload 751.01 KB gzipped ' +
+  '(751.01 vs 750.29 KB before this change, +0.72 KB -- within the 850 KB budget, 98.99 KB ' +
+  'headroom remains). shell-minimal.js is intentionally small and statically imported (top-level ' +
+  'chrome, not a lazy panel) -- it reuses NotificationBell and SignOutBtn rather than adding new ' +
+  'eager weight for notifications or sign-out.',
+]};

@@ -391,7 +391,8 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // day.js was previously one of the few views/ modules statically imported here instead of behind
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
 import { DatePicker, AppSidebar, AppTopbar } from '../app/shell.js';
-import { PANEL_BY_ID, PANELS, SECTIONS } from './panel-registry.js';
+import { MinimalTimeOffShell } from '../app/shell-minimal.js';
+import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
 import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../components/ModalShell.js';
 import { parseRoute, pushRoute, onRouteChange, readDefaultLandingPanel } from './routing.js';
@@ -4849,6 +4850,14 @@ function App() {
     roleId: effectiveRole, userId, roles: orgRoles,
     overrides: panelAccessOverrides, globalList: globalDisabledPanels,
   });
+  // Minimal top-level shell (dispatch 2026-12-06) — true only once this user's ENTIRE visible
+  // panel surface (every panel in PANEL_BY_ID/PANELS, not just the nav-rendered subset) reduces
+  // to exactly the Time Off panel. Pure, derived from seesPanel alone — no admin toggle, no
+  // settings flag (panel-registry.js's isRestrictedToTimeOffOnly has the full reasoning + why
+  // this is always false today). Computed here, next to seesPanel itself, rather than inline at
+  // the render-branch site below, so it reads as one more fact about this signed-in user's
+  // access, the same place orgRoles/globalDisabledPanels/panelAccessOverrides already resolve.
+  const timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel);
 
   // Render
   // ── anyModalOpen  (v4.212 — performance) ────────────────────────────────
@@ -4992,6 +5001,32 @@ function App() {
         },
       }),
       uploadReport && h(UploadSummaryModal, { report: uploadReport, onClose: () => setUploadReport(null) }),
+    );
+  }
+
+  // Minimal top-level shell (dispatch 2026-12-06) — a user whose entire visible panel surface
+  // (panel_access_overrides-restricted) reduces to exactly Time Off gets MinimalTimeOffShell
+  // (src/app/shell-minimal.js) instead of the real AppSidebar+AppTopbar below: a dedicated,
+  // single-purpose header (icon+wordmark, notification bell, avatar/sign-out) wrapping the Time
+  // Off panel directly, with no RoutePanelShell chrome (there is nothing else to "go back" to —
+  // Time Off's own internal tabs are this person's whole navigation by definition) and no
+  // sidebar at all. Checked after every hook above is declared, same hook-safety reasoning as
+  // the quickUploadMode early return just above, so this never skips a hook either.
+  // timeOffOnlyRestricted is false for every real existing user today (see its own definition,
+  // above, and panel-registry.js's isRestrictedToTimeOffOnly) — this branch is inert until a
+  // real restriction row exists; src/__tests__/dispatch-minimal-timeoff-shell-2026-12-06.test.js
+  // proves that against every real DEFAULT_ROLES template, not just by inspection.
+  if (timeOffOnlyRestricted) {
+    // onOpenProfile: deliberately omitted. A parallel, still-in-flight dispatch is building a
+    // dedicated Profile/Settings screen inside src/views/time-off.js (routing-chain card,
+    // notification toggles, account/email, sign-out) meant to open from this exact avatar
+    // circle — see shell-minimal.js's MinimalAvatarMenu header comment. That screen isn't on
+    // `main` yet, so there's nothing real to wire in here today; MinimalAvatarMenu's own
+    // fallback (a small sign-out-only dropdown) covers this gap until it lands. Once that PR
+    // merges, wire a real callback here (e.g. a goRoute/openModal call into that screen) — that
+    // one prop is the entire remaining integration step on this side.
+    return h(MinimalTimeOffShell, { perm, onOpenModal: () => {} },
+      h(TimeOffPanel, { onClose: () => {} }),
     );
   }
 
@@ -5618,7 +5653,11 @@ function App() {
       // jumps into the Planning hub's Monthly tab, where the real override UI (task #80's
       // suggestion badge + click-to-edit cell) already lives. This panel never writes a target.
       routePanel==='forecast-exceptions'&&h(ForecastExceptionsPanel,{ds,onClose:()=>goRoute(null),
-        onOpenMonthly:perm('analytics.store')?(()=>{setPlanningTab('monthly');goRoute('planning');}):undefined}),
+        onOpenMonthly:perm('analytics.store')?(()=>{setPlanningTab('monthly');goRoute('planning');}):undefined,
+        // onOpenStore: click-through from an exception row into that store's own Forecast Table
+        // tab (StoreDash's 'forecast' tab) -- same goRoute(null)+goStore combo SwingAlarm/
+        // NeedsYouTodayTile already use to leave a route panel and land on view==='store'.
+        onOpenStore:perm('analytics.store')?((loc)=>{goRoute(null);const st=(stores||[]).find(x=>String(x.loc)===String(loc));if(st)goStore(st,'forecast');}):undefined}),
       routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{goRoute(null);setWeeklyCountStatusInit(null);}}),
       routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goRoute(null)}),

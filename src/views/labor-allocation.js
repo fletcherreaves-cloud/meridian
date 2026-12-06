@@ -16,8 +16,9 @@ import {
   DAYPARTS, allocationDistrict, allocationByStoreDaypart, overnightOpenness, overnightExcessByStore,
 } from '../engine/labor-standard.js';
 import { buildVlhGuideIndex, guideVsReportedByStoreDaypart } from '../engine/vlh-guide.js';
-import { STORE_NAMES } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { ModalShell } from '../components/ModalShell.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { mark as _mark } from '../utils/click-trace.js';
 
 const h = React.createElement;
@@ -147,8 +148,11 @@ function TargetTpphCell({ loc, daypart, value, onSave }) {
     }));
 }
 
-function PerStoreTable({ byStore, daypart, tpphTargets, onSaveTarget }) {
+// locs: optional array to restrict which stores show (the By-Store LocationSelector below) --
+// null/omitted means every store, same as before this was added.
+function PerStoreTable({ byStore, daypart, tpphTargets, onSaveTarget, locs }) {
   const rows = Object.entries(byStore)
+    .filter(([loc]) => !locs || locs.includes(loc))
     .map(([loc, dps]) => ({ loc, ...(dps[daypart] || {}) }))
     .filter(r => r.cars != null)
     .sort((a, b) => (a.gapHrs ?? 0) - (b.gapHrs ?? 0)); // biggest deficit first
@@ -228,6 +232,11 @@ export function LaborAllocationPanel({ ds, stores, settings, onClose, embedded }
   const [daypart, setDaypart] = useState('Breakfast');
   const [tab, setTab] = useState('district'); // district | store | overnight | guide
   const [tpphTargets, setTpphTargets] = useState({}); // { [loc]: { [daypart]: targetTpph } }
+  // By-Store location filter (owner ask, 2026-12-06 drill-down audit: "extend that same
+  // selector/pattern" as the sibling Labor Analytics tab's LocationSelector, same hub) --
+  // mode:'full'/variant:'dropdown', the identical shape labor-tools.js's LaborAnalyticsPanel
+  // already uses for its own header control.
+  const [storeLocSel, setStoreLocSel] = useState({ level: 'all', id: null });
 
   useEffect(() => {
     setLoading(true);
@@ -266,6 +275,9 @@ export function LaborAllocationPanel({ ds, stores, settings, onClose, embedded }
   const guideIndex = useMemo(() => _mark('compute:laborAllocationVlhGuideIndex', () => buildVlhGuideIndex(vlhGuideRows)), [vlhGuideRows]);
   const guideDetail = useMemo(() => _mark('compute:laborAllocationVlhGuideDetail', () => guideVsReportedByStoreDaypart(guideIndex, vlhStoreConfigs, rows)), [guideIndex, vlhStoreConfigs, rows]);
 
+  const storeLocTree = useMemo(() => buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES), [stores]);
+  const storeLocFilterLocs = storeLocSel.level === 'all' ? null : locationSelectorLocs(storeLocSel, storeLocTree);
+
   const tabBtn = (id, label) => h('button', { key: id, onClick: () => setTab(id),
     style: { padding: '4px 11px', borderRadius: 7, cursor: 'pointer', fontSize: 11, fontWeight: 700,
       border: '1px solid ' + (tab === id ? 'var(--amber)' : 'var(--bdr)'),
@@ -279,13 +291,18 @@ export function LaborAllocationPanel({ ds, stores, settings, onClose, embedded }
         'No hourly activity data loaded for this window.')
     : tab === 'district' ? h(DistrictTable, { district })
     : tab === 'store' ? h('div', null,
-        h('div', { style: { display: 'flex', gap: 4, marginBottom: 10, flexWrap: 'wrap' } },
-          ...DAYPARTS.map(dp => h('button', { key: dp, onClick: () => setDaypart(dp),
-            style: { padding: '3px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 10.5, fontWeight: 700,
-              border: '1px solid ' + (daypart === dp ? 'var(--amber)' : 'var(--bdr)'),
-              background: daypart === dp ? 'rgba(245,188,0,.14)' : 'var(--surf2)',
-              color: daypart === dp ? 'var(--amber)' : 'var(--text2)' } }, dp))),
-        h(PerStoreTable, { byStore, daypart, tpphTargets, onSaveTarget: handleSaveTarget }))
+        h('div', { style: { display: 'flex', gap: 10, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' } },
+          h('div', { style: { display: 'flex', gap: 4, flexWrap: 'wrap' } },
+            ...DAYPARTS.map(dp => h('button', { key: dp, onClick: () => setDaypart(dp),
+              style: { padding: '3px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 10.5, fontWeight: 700,
+                border: '1px solid ' + (daypart === dp ? 'var(--amber)' : 'var(--bdr)'),
+                background: daypart === dp ? 'rgba(245,188,0,.14)' : 'var(--surf2)',
+                color: daypart === dp ? 'var(--amber)' : 'var(--text2)' } }, dp))),
+          h(LocationSelector, {
+            stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+            mode: 'full', variant: 'dropdown', value: storeLocSel, onChange: setStoreLocSel,
+          })),
+        h(PerStoreTable, { byStore, daypart, tpphTargets, onSaveTarget: handleSaveTarget, locs: storeLocFilterLocs }))
     : tab === 'overnight' ? h(OvernightTable, { byStore, openness, excessByStore, storeLaborConfig })
     : h(GuideDetailTable, { detail: guideDetail });
 

@@ -118,24 +118,28 @@ describe('TeamCalendarTab render', () => {
   ];
   const profilesById = { p1: { name: 'Alex Rivera', role: 'gm' }, p2: { name: 'Jordan Casey', role: 'sm_am_dm' } };
 
-  it('renders a 7-column month grid for the current month and a legend for each bucket', async () => {
+  it('renders a 7-column month grid for the current month and a legend for each real bucket, plus a Blackout swatch', async () => {
     const { container } = await mount(h(TeamCalendarTab, {
       me: { id: 'me' }, requests: [], blackouts: [], profilesById: {}, onOpenPerson: () => {}, onDecided: async () => {},
     }));
-    expect(container.textContent).toContain('Team Calendar');
+    // Mockup rebuild (2026-12-06): a large bold month/year title, not an "Eyebrow + Team
+    // Calendar" header -- the tab's own label in UnderlineTabs is what still says "Team Calendar".
     expect(container.textContent).toContain('Vacation');
     expect(container.textContent).toContain('PTO');
+    expect(container.textContent).toContain('Blackout');
+    expect(container.querySelectorAll('[style]').length).toBeGreaterThan(0); // sanity: something rendered
   });
 
-  it('shows an active-blackout banner when today falls inside one', async () => {
+  it('shows a blackout banner, with its real reason, when the visible month overlaps one', async () => {
     const today = new Date();
     const dk = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const blackouts = [{ id: 'bo1', loc: null, startDate: dk(today), endDate: dk(today), reason: 'Owner test blackout' }];
     const { container } = await mount(h(TeamCalendarTab, {
       me: { id: 'me' }, requests: [], blackouts, profilesById: {}, onOpenPerson: () => {}, onDecided: async () => {},
     }));
-    expect(container.textContent).toContain('Active blackout');
+    expect(container.textContent).toContain('is a blackout period');
     expect(container.textContent).toContain('Owner test blackout');
+    expect(container.textContent).toContain('How conflicts get resolved');
   });
 
   it('clicking a day cell with requests opens a modal listing who is off, with Approve/Deny for a pending request not the viewer\'s own', async () => {

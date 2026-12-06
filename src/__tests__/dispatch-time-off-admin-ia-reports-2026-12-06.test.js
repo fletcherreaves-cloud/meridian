@@ -30,9 +30,11 @@ import { act } from 'react';
 const signInWithOtp = vi.fn().mockResolvedValue({ error: null });
 const fromMock = vi.fn();
 const dismissTimeOffException = vi.fn().mockResolvedValue({ error: null });
+const savePanelAccessOverride = vi.fn().mockResolvedValue({ error: null, row: { id: 'ov1' } });
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
+  savePanelAccessOverride: (...a) => savePanelAccessOverride(...a),
   loadTimeOffPolicies: vi.fn().mockResolvedValue(null),
   saveTimeOffPolicies: vi.fn().mockResolvedValue({ error: null }),
   loadTimeOffAdmins: vi.fn().mockResolvedValue([]),
@@ -97,6 +99,8 @@ async function mount(el) {
 beforeEach(() => {
   signInWithOtp.mockClear();
   dismissTimeOffException.mockClear();
+  savePanelAccessOverride.mockClear();
+  savePanelAccessOverride.mockResolvedValue({ error: null, row: { id: 'ov1' } });
   fromMock.mockReset();
 });
 
@@ -313,17 +317,39 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
 
 // ============================================================================
 describe('RosterInviteModal -- real invite mechanism', () => {
+  // Manager-level+ only (owner ask, 2026-12-06) -- every candidate fixture here carries a
+  // confirmed-management jobTitleCode (per engine/time-off.js's MANAGER_JOB_CODES) so these
+  // pre-existing invite-mechanism tests keep exercising the real send/dismiss flow; the dedicated
+  // crew-exclusion behavior gets its own test below.
   const roster = [
-    { key: 'geid-1', personId: null, name: 'Casey T.', role: null, loc: '3708', email: 'casey@example.com', personKey: 'geid-1' },
-    { key: 'geid-2', personId: null, name: 'No Email Person', role: null, loc: '3708', email: null, personKey: 'geid-2' },
-    { key: 'p1', personId: 'p1', name: 'Already Has Account', role: 'gm', loc: '3708' }, // filtered out
+    { key: 'geid-1', personId: null, name: 'Casey T.', role: null, loc: '3708', email: 'casey@example.com', personKey: 'geid-1', provenance: 'lifelenz', jobTitleCode: '00641' },
+    { key: 'geid-2', personId: null, name: 'No Email Person', role: null, loc: '3708', email: null, personKey: 'geid-2', provenance: 'lifelenz', jobTitleCode: '00647' },
+    { key: 'p1', personId: 'p1', name: 'Already Has Account', role: 'gm', loc: '3708' }, // filtered out (has a login already)
+    { key: 'geid-3', personId: null, name: 'Crew Person', role: null, loc: '3708', email: 'crew@example.com', personKey: 'geid-3', provenance: 'lifelenz', jobTitleCode: '00650' }, // filtered out (hourly crew)
   ];
 
-  it('lists only roster rows with no personId yet', async () => {
+  it('lists only roster rows with no personId yet, manager-level and above only', async () => {
     const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
     expect(container.textContent).toContain('Casey T.');
     expect(container.textContent).toContain('No Email Person');
-    expect(container.textContent).not.toContain('Already Has Account');
+    expect(container.textContent).not.toContain('Already Has Account'); // has a login already
+    expect(container.textContent).not.toContain('Crew Person'); // hourly crew -- excluded by job code
+  });
+
+  it('an org-assigned candidate with no confirmed LifeLenz job code still qualifies (staff_assignments targets are never hourly crew)', async () => {
+    const r2 = [
+      { key: 'p2', personId: null, name: 'Assigned Supervisor', role: 'area_supervisor', loc: null, email: 'sup@example.com', personKey: 'p2', provenance: 'staff_assignment', jobTitleCode: null },
+    ];
+    const { container } = await mount(h(RosterInviteModal, { roster: r2, onChanged: () => {}, onClose: () => {} }));
+    expect(container.textContent).toContain('Assigned Supervisor');
+  });
+
+  it('a LifeLenz-only candidate with no job code at all is excluded (unconfirmed, not guessed in)', async () => {
+    const r2 = [
+      { key: 'p3', personId: null, name: 'No Code Person', role: null, loc: '3708', email: 'nc@example.com', personKey: 'p3', provenance: 'lifelenz', jobTitleCode: null },
+    ];
+    const { container } = await mount(h(RosterInviteModal, { roster: r2, onChanged: () => {}, onClose: () => {} }));
+    expect(container.textContent).not.toContain('No Code Person');
   });
 
   it('sends a real signInWithOtp invite (same mechanism as admin.js) and marks the sync exception invited', async () => {
@@ -351,7 +377,7 @@ describe('RosterInviteModal -- real invite mechanism', () => {
 });
 
 // ============================================================================
-describe('AddUserManuallyModal -- real invite + honest deferred toggle', () => {
+describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring', () => {
   it('sends signInWithOtp with the name as user metadata, and reports when the new profile could not be found yet', async () => {
     vi.useFakeTimers();
     try {
@@ -391,12 +417,103 @@ describe('AddUserManuallyModal -- real invite + honest deferred toggle', () => {
     expect(container.textContent).toContain('required');
   });
 
-  it('picking "Time Off only" shows the honest deferred-scoping note, never a silent fake restriction', async () => {
+  it('picking "Time Off only" shows the honest real-mechanism note (lowest-privilege role + guaranteed Time Off access, NOT a full lockdown), and locks the Role picker to Manager', async () => {
     const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
-    expect(container.textContent).not.toContain('takes effect once the access-control rollout lands');
+    expect(container.textContent).not.toContain('lowest-privilege role');
     const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
     await act(async () => { toggleBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('takes effect once the access-control rollout lands');
-    expect(container.textContent).toContain('ships with normal role-based access for now');
+    // The honest limitation: this does NOT hide every other panel their role would show.
+    expect(container.textContent).toContain('lowest-privilege role (Manager)');
+    expect(container.textContent).toContain('does NOT hide every other panel');
+    expect(container.textContent).toContain('🧩 Panel Access');
+    const roleSelect = container.querySelector('select');
+    expect(roleSelect.value).toBe('manager');
+    expect(roleSelect.disabled).toBe(true);
+  });
+
+  it('"Time Off only" + a found profile calls savePanelAccessOverride with the belt-and-suspenders ALLOW row for time-off, and reports success', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          };
+        }
+        throw new Error('unexpected table ' + table);
+      });
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Scoped Person'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'scoped@example.com'); });
+      const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
+      await act(async () => { toggleBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(savePanelAccessOverride).toHaveBeenCalledTimes(1);
+      const [sb, row] = savePanelAccessOverride.mock.calls[0];
+      expect(sb).toBeTruthy();
+      expect(row).toEqual({
+        scope_type: 'user', scope_id: 'new-profile-id', panel_id: 'time-off', mode: 'allow',
+        note: 'Added via Time Off > Users & Balances, Time Off only',
+      });
+      expect(container.textContent).toContain('Guaranteed Time Off access saved.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('"Full Meridian access" never calls savePanelAccessOverride, even when a profile is found', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          };
+        }
+        throw new Error('unexpected table ' + table);
+      });
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Full Access Person'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'full@example.com'); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(savePanelAccessOverride).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('Guaranteed Time Off access');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a savePanelAccessOverride failure surfaces honestly, same pattern the role/store-apply failure already uses -- never silently swallowed', async () => {
+    vi.useFakeTimers();
+    try {
+      savePanelAccessOverride.mockResolvedValueOnce({ error: 'permission denied' });
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          };
+        }
+        throw new Error('unexpected table ' + table);
+      });
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Scoped Person'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'scoped2@example.com'); });
+      const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
+      await act(async () => { toggleBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(container.textContent).toContain('Guaranteed Time Off access could not be saved');
+      expect(container.textContent).toContain('permission denied');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
