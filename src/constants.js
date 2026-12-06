@@ -977,6 +977,26 @@ function operatorOf(loc, fallback = null) {
   return fallback;
 }
 
+// ── DO / OM: live flat maps (owner ask 2026-12-06, Time Off Reports org-tier fix) ──────────────
+// Mirrors operatorGroups()'s own live-or-seed pattern exactly (same flat { name: [locs] } shape,
+// same "no live setter called yet = use the DEF_SETTINGS seed" convention) -- these two maps
+// already existed in DEF_SETTINGS.doGroups/omGroups and already had a live-EDIT path
+// (management.js's GroupsEditor, Settings > Org Chart > "District Manager (DO) Groups"/
+// "Operations Manager (OM) Groups", writing settings.doGroups/settings.omGroups), but no live-
+// SYNC singleton like supervisorGroups()/operatorGroups() have -- every consumer before this read
+// `settings.doGroups`/`settings.omGroups` directly off the app-wide `settings` object as a prop
+// (admin.js, management.js, one-pager.js, App.js), which Time Off's components never receive at
+// all. Without this, Time Off's Reports scope selector had no path to live DO/OM data whatsoever.
+// `omGroups` is empty in the DEF_SETTINGS seed (scaffold only, per its own seed comment) --
+// `doGroups()`/`omGroups()` correctly return `{}` until the owner populates either via that same
+// existing Settings editor; nothing here invents data.
+let _liveDoGroups = null;
+let _liveOmGroups = null;
+function setLiveDoGroups(g) { if (g && typeof g === 'object' && Object.keys(g).length) _liveDoGroups = g; }
+function setLiveOmGroups(g) { if (g && typeof g === 'object' && Object.keys(g).length) _liveOmGroups = g; }
+function doGroups() { return _liveDoGroups || DEF_SETTINGS.doGroups; }
+function omGroups() { return _liveOmGroups || DEF_SETTINGS.omGroups; }
+
 // ── Store registry: Supabase-with-constants-fallback (Track-B onboarding plumbing) ──
 // STORE_NAMES/DEFAULT_TARGETS below are the seed (this owner's known-good values, and the
 // zero-Supabase-row fallback). A future tenant's registry lives in org_config key
@@ -1001,4 +1021,4 @@ function setLiveDefaultTargets(targets) {
 // reviews.reviewee_loc/orgAssignments() are unpadded, e.g. "3708") -- reusing this one
 // definition rather than a second copy, per the standing "check whether a helper exists
 // before writing one" rule (dispatch16, 2026-08-17).
-export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis };
+export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis };
