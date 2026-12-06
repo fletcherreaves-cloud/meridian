@@ -32,14 +32,18 @@ import {
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate,
 } from '../lib/supabase.js';
-import { buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts, daysRequested } from '../engine/time-off.js';
+import { buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts, daysRequested, roleLevel } from '../engine/time-off.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { sNameC, unpadLoc, STORE_NAMES } from '../constants.js';
 import { DEFAULT_ROLES } from '../engine/permissions.js';
-import { Avatar, StatusPill, Eyebrow, PageTitle } from '../components/PersonBadge.js';
+import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton } from '../components/PersonBadge.js';
+import { thisWeek, dKey } from '../utils/date.js';
 
 function roleColor(roleId) {
   return DEFAULT_ROLES.find(r => r.id === roleId)?.color || '#64748b';
+}
+function roleLabelOf(roleId) {
+  return DEFAULT_ROLES.find(r => r.id === roleId)?.label || roleId || '—';
 }
 
 // Dedup DEFAULT_ROLES by level for the blackout "who can override" picker -- several role ids
@@ -68,7 +72,6 @@ function fmtDate(iso) {
   const d = new Date(iso + 'T00:00:00Z');
   return isNaN(+d) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
-const STATUS_COLOR = { pending: 'var(--warn)', approved: 'var(--good)', denied: 'var(--crit)', cancelled: 'var(--text3)' };
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
 const PROVENANCE_TITLE = {
   both: 'Confirmed by LifeLenz (active roster) and the app’s own org assignments.',
@@ -90,16 +93,39 @@ function card(children, style) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 10, background: 'var(--surf)', ...style } }, ...[].concat(children));
 }
 
-function Banner({ tone = 'info', children }) {
+// REAL BUG, found and fixed in this pass (2026-12-06 visual-polish): every call site in this file
+// invokes this as a plain helper -- `Banner({ tone: 'warn' }, 'text')`, the SAME (props, ...children)
+// convention `card()`/`div()`/`span()` above use -- never as a real React component via
+// `h(Banner, {...}, 'text')`. The function used to be written as a genuine component
+// (`function Banner({ tone, children })`, destructuring children OFF THE PROPS OBJECT), so every
+// one of those plain-helper-style calls silently passed its message as a second, discarded JS
+// argument -- `children` was always undefined, and EVERY banner in this panel rendered as an
+// empty colored box with no text. Measured directly in the running app (not just inferred): the
+// banner divs rendered with zero text content in the actual DOM. This affected banners already
+// shipped before this pass (RequestTab's overlap/blackout banners, AdminSyncTab's two
+// instructional banners, AdminRoutingTab's resolution-order banner) as well as the new
+// blackout-conflict banner this pass adds to ApprovalsTab -- fixing the signature here fixes
+// all of them at once, with no call-site changes needed. Regression coverage:
+// src/__tests__/time-off-banner-render.test.js.
+export function Banner(props = {}, children) {
+  const { tone = 'info' } = props;
+  // Supports BOTH calling conventions: every real call site in this file uses the (props,
+  // ...children) helper style (`Banner({ tone: 'warn' }, 'text')`, same as `card()`/`div()`
+  // above) -- that's `children` as this function's own second parameter. A genuine
+  // `h(Banner, { tone, children: 'text' })` / JSX call instead puts it on `props.children`
+  // (React only ever calls a component with ONE argument). Reading whichever is actually
+  // present is what makes both work; reading `children` only off the destructured props (the
+  // pre-fix signature) silently dropped every (props, ...children)-style call's message.
+  const content = children !== undefined ? children : props.children;
   const colors = { info: ['var(--surf2)', 'var(--text2)'], warn: ['var(--surf2)', 'var(--warn)'], crit: ['var(--surf2)', 'var(--crit)'] };
   const [bg, fg] = colors[tone] || colors.info;
-  return div({ style: { background: bg, color: fg, borderRadius: 10, padding: '10px 14px', fontSize: 12, lineHeight: 1.5 } }, children);
+  return div({ style: { background: bg, color: fg, borderRadius: 10, padding: '10px 14px', fontSize: 12, lineHeight: 1.5 } }, content);
 }
 
 // ============================================================================
 // My Time Off
 // ============================================================================
-function RequestTab({ me, balances, requests, blackouts, routing, profilesById, staffAssignments, roster, onSubmitted }) {
+export function RequestTab({ me, balances, requests, blackouts, routing, profilesById, staffAssignments, roster, onSubmitted }) {
   const [bucket, setBucket] = useState('vacation');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -117,6 +143,22 @@ function RequestTab({ me, balances, requests, blackouts, routing, profilesById, 
   const myRequests = requests.filter(r => r.personId === me?.id);
   const nDays = daysRequested(startDate, endDate);
   const conflicts = blackoutConflicts({ startDate, endDate, loc, blackoutRows: blackouts.map(b => ({ loc: b.loc, startDate: b.startDate, endDate: b.endDate })) });
+
+  const currentBal = bucket === 'vacation' ? vacBal : ptoBal;
+  const currentAvail = currentBal ? availableDays(currentBal) : null;
+  const afterApproval = currentAvail != null ? currentAvail - nDays : null;
+
+  // Approval-chain PREVIEW -- same resolution submit() snapshots, just read-only ahead of time so
+  // the requester knows who will see this before they send it. Chain resolution never depends on
+  // the dates themselves (loc/person only), so this is stable while the user is still picking dates.
+  const previewChain = useMemo(() => {
+    const rawChain = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments });
+    return rawChain.map(step => {
+      const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
+        : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
+      return { name: row?.name || step.approverPersonKey || 'Unassigned', role: row?.role || null };
+    });
+  }, [me?.id, me?.person, loc, routing, staffAssignments, roster]);
 
   // Draft resume -- owner decision 2026-12-05: a session timing out mid-form must neither
   // silently discard what was typed nor silently submit it.
@@ -182,7 +224,10 @@ function RequestTab({ me, balances, requests, blackouts, routing, profilesById, 
     else onSubmitted();
   }
 
+  const STATUS_TONE = { pending: 'warn', approved: 'good', denied: 'crit', cancelled: 'muted' };
+
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, loc ? sNameC(loc) : 'My Time Off'), h(PageTitle, null, 'My Time Off')),
     div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
       card(div({ style: { padding: 14 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Vacation available'),
@@ -195,15 +240,15 @@ function RequestTab({ me, balances, requests, blackouts, routing, profilesById, 
         ptoBal && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, `${ptoBal.usedDays} used of ${(ptoBal.grantedDays + ptoBal.carriedInDays + ptoBal.adjustedDays).toFixed(1)} granted`),
       )),
     ),
-    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       div({ style: { fontSize: 14, fontWeight: 700 } }, 'Request time off'),
-      div({ style: { display: 'flex', gap: 8 } },
-        ['vacation', 'pto'].map(b => btn({
-          key: b, onClick: () => setBucket(b),
-          style: { flex: 1, padding: '10px', borderRadius: 8, border: bucket === b ? '1.5px solid var(--good)' : '.5px solid var(--bdr)',
-            background: bucket === b ? 'var(--surf2)' : 'transparent', fontWeight: 700, color: 'var(--text)', cursor: 'pointer' },
-        }, BUCKET_LABEL[b])),
-      ),
+      h(SegmentedPills, {
+        fill: true, value: bucket, onChange: setBucket,
+        options: [
+          { id: 'vacation', label: 'Vacation', sub: vacBal ? `${availableDays(vacBal).toFixed(1)} available` : '— available' },
+          { id: 'pto', label: 'PTO', sub: ptoBal ? `${availableDays(ptoBal).toFixed(1)} available` : '— available' },
+        ],
+      }),
       div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
         div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
           h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
@@ -212,26 +257,58 @@ function RequestTab({ me, balances, requests, blackouts, routing, profilesById, 
           h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
       ),
-      nDays > 0 && div({ style: { fontSize: 11, color: 'var(--text3)' } }, `${nDays} day${nDays === 1 ? '' : 's'} requested`),
+      nDays > 0 && div({ style: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
+        borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)',
+      } },
+        div(null,
+          div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Current balance'),
+          div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? `${currentAvail.toFixed(1)} days` : '—')),
+        span({ style: { fontSize: 18, color: 'var(--text3)' } }, '→'),
+        div(null,
+          div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'If approved'),
+          div({ style: { fontSize: 16, fontWeight: 800, color: afterApproval != null && afterApproval < 0 ? 'var(--crit)' : 'var(--text)' } },
+            afterApproval != null ? `${afterApproval.toFixed(1)} days` : '—')),
+        div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${nDays} day${nDays === 1 ? '' : 's'} requested`),
+      ),
       overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
       conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
       h('textarea', { value: note, onChange: e => setNote(e.target.value), placeholder: 'Note (optional)', rows: 2,
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } }),
+
+      div(null,
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 8 } }, 'Who will review this'),
+        div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', paddingBottom: 4 } },
+          [{ name: me?.name || me?.email || 'You', role: me?.role, you: true }, ...previewChain].map((s, i, arr) => ([
+            i > 0 && div({ key: 'line' + i, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
+            div({ key: 'step' + i, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 84, flexShrink: 0 } },
+              h(StepCircle, { n: i + 1, state: i === 0 ? 'done' : 'pending' }),
+              h(Avatar, { name: s.you ? 'You' : s.name, color: roleColor(s.role), size: 26 }),
+              div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 84 } }, s.you ? 'You' : s.name),
+              div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, s.you ? 'Requester' : roleLabelOf(s.role)),
+            ),
+          ])),
+        ),
+        !previewChain.length && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 6 } }, 'No approver is configured for your store yet -- an admin needs to set up Routing before this can be sent.'),
+      ),
+
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
       btn({ onClick: submit, disabled: saving || !startDate || !endDate,
-        style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+        style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Submitting…' : 'Submit request'),
     )),
     card(div({ style: { padding: 16 } },
       div({ style: { fontSize: 14, fontWeight: 700, marginBottom: 10 } }, 'My requests'),
       !myRequests.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No requests yet.')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, myRequests.map(r =>
-          div({ key: r.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
-            div(null,
-              span({ style: { fontWeight: 700, fontSize: 12.5 } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)}–${fmtDate(r.endDate)}`),
-              span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, `${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`)),
-            div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
-              span({ style: { fontSize: 11, fontWeight: 700, color: STATUS_COLOR[r.status] || 'var(--text2)', textTransform: 'uppercase' } }, r.status),
+          div({ key: r.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+              h(DateChip, { iso: r.startDate }),
+              div(null,
+                span({ style: { fontWeight: 700, fontSize: 12.5 } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)}–${fmtDate(r.endDate)}`),
+                span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, `${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`))),
+            div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 } },
+              h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
               r.status === 'pending' && btn({ onClick: () => cancel(r.id),
                 style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Cancel')),
           ))),
@@ -240,11 +317,49 @@ function RequestTab({ me, balances, requests, blackouts, routing, profilesById, 
 }
 
 // ============================================================================
-// Approvals
+// Approvals -- blackout-conflict handling (2026-12-06 visual-polish pass): a pending request
+// whose dates overlap an active blackout window gets a warn-tone treatment. Whether THIS viewer
+// is senior enough to override it is a plain comparison of roleLevel(me.role) against the
+// window's own requiresLevel (schema-time-off.sql's "N and above may override" rule, already
+// surfaced read-only in Admin > Policies' blackout list) -- no new engine function needed, the
+// data and roleLevel() both already exist. requiresLevel===null means "no override, ever," so
+// that case never gets a button regardless of seniority. The override path still calls the SAME
+// decideTimeOffRequest() a plain approve does (the DB enforces nothing about blackout windows
+// today, so there is no separate code path to bypass) and additionally writes an explicit
+// 'request.override_approve' audit entry so the override itself -- not just the approval -- is
+// on the record.
 // ============================================================================
-function ApprovalsTab({ me, requests, profilesById, onDecided }) {
+// Pure (no hooks, no Supabase) so it's unit-testable on its own -- see
+// src/__tests__/dispatch-time-off-visual-polish-2026-12-06.test.js. Returns null when the
+// request has no blackout conflict at all; otherwise { conflicts, canOverride, others }.
+// `others` is read straight off the SAME `requests` + `profilesById` the approver's own queue
+// already loaded (the approver already sees full names on every request row, by design -- see
+// this file's own header), never a new query or a name the requester themselves could see.
+export function blackoutOverrideInfo({ request: r, blackouts = [], requests = [], profilesById = {}, myLevel = null }) {
+  const conflicts = blackoutConflicts({ startDate: r.startDate, endDate: r.endDate, loc: r.loc, blackoutRows: blackouts });
+  if (!conflicts.length) return null;
+  const levels = conflicts.map(c => c.requiresLevel).filter(l => l != null);
+  const neverOverridable = conflicts.some(c => c.requiresLevel == null);
+  const minLevel = levels.length ? Math.min(...levels) : null;
+  const canOverride = !neverOverridable && myLevel != null && minLevel != null && myLevel <= minLevel;
+  const others = requests
+    .filter(x => x.id !== r.id && x.loc && r.loc && unpadLoc(x.loc) === unpadLoc(r.loc)
+      && (x.status === 'approved' || x.status === 'pending') && x.startDate <= r.endDate && x.endDate >= r.startDate)
+    .map(x => profilesById[x.personId]?.name || profilesById[x.personId]?.email).filter(Boolean);
+  return { conflicts, canOverride, others };
+}
+
+export function ApprovalsTab({ me, requests, profilesById, blackouts = [], onDecided }) {
   const [busyId, setBusyId] = useState(null);
   const pending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
+  const myLevel = roleLevel(me?.role);
+
+  // KPI row -- both numbers read straight off data already loaded for this tab (no new query).
+  const week = thisWeek();
+  const weekStartKey = dKey(week.s), weekEndKey = dKey(week.e);
+  const offThisWeekCount = requests.filter(r => r.status === 'approved' && r.startDate <= weekEndKey && r.endDate >= weekStartKey).length;
+
+  const blackoutInfo = r => blackoutOverrideInfo({ request: r, blackouts, requests, profilesById, myLevel });
 
   async function decide(id, status) {
     setBusyId(id);
@@ -253,26 +368,61 @@ function ApprovalsTab({ me, requests, profilesById, onDecided }) {
     onDecided();
   }
 
-  if (!pending.length) return div({ style: { fontSize: 12, color: 'var(--text3)', padding: 16 } }, 'Nothing waiting on your decision.');
-  return div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(r => {
-    const who = profilesById[r.personId];
-    return card(div({ style: { padding: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
-      div({ style: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 } },
-        h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
-        div(null,
-          div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
-          div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`),
-          r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
+  async function overrideApprove(r) {
+    setBusyId(r.id);
+    await decideTimeOffRequest({ id: r.id, status: 'approved' });
+    await writeTimeOffAuditLog({
+      action: 'request.override_approve', targetType: 'time_off_requests', targetId: r.id,
+      after: { loc: r.loc, startDate: r.startDate, endDate: r.endDate, overriddenBy: me?.id },
+    });
+    setBusyId(null);
+    onDecided();
+  }
+
+  const kpiRow = div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
+    card(div({ style: { padding: 14 } },
+      div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Pending approvals'),
+      div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, pending.length))),
+    card(div({ style: { padding: 14 } },
+      div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Off this week'),
+      div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, offThisWeekCount))),
+  );
+
+  if (!pending.length) return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } }, kpiRow,
+    div({ style: { fontSize: 12, color: 'var(--text3)', padding: 16 } }, 'Nothing waiting on your decision.'));
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    kpiRow,
+    div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(r => {
+      const who = profilesById[r.personId];
+      const bl = blackoutInfo(r);
+      return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10, background: bl ? 'var(--surf2)' : undefined, border: bl ? '.5px solid var(--warn)' : undefined } },
+        div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+          div({ style: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 } },
+            h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
+            div(null,
+              div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
+              div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`),
+              r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
+            ),
+          ),
+          div({ style: { display: 'flex', gap: 10, flex: 'none', alignItems: 'center' } },
+            h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+            h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+          ),
         ),
-      ),
-      div({ style: { display: 'flex', gap: 8, flex: 'none' } },
-        btn({ onClick: () => decide(r.id, 'denied'), disabled: busyId === r.id,
-          style: { padding: '8px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, cursor: 'pointer' } }, 'Deny'),
-        btn({ onClick: () => decide(r.id, 'approved'), disabled: busyId === r.id,
-          style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer' } }, 'Approve'),
-      ),
-    ), { key: r.id });
-  }));
+        bl && Banner({ tone: 'warn' },
+          `Falls inside a blackout window: ${bl.conflicts.map(c => c.reason || 'restricted period').join('; ')}.` +
+          (bl.others.length ? ` Also off those dates: ${bl.others.join(', ')}.` : '')),
+        bl && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
+          bl.canOverride
+            ? btn({ onClick: () => overrideApprove(r), disabled: busyId === r.id,
+                style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Override & Approve')
+            : div({ style: { fontSize: 11, color: 'var(--text3)' } },
+                bl.conflicts.some(c => c.requiresLevel == null) ? 'No override is allowed for this window.' : 'Your role isn’t senior enough to override this window.')),
+      ), { key: r.id });
+    })),
+  );
 }
 
 // ============================================================================
@@ -423,6 +573,14 @@ function _syncReasonText(row) {
   return title ? `${why} · ${title}` : why;
 }
 
+const SYNC_COLS = '2.2fr .9fr 2.6fr auto';
+
+function _syncTableHeader() {
+  return div({ style: { display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+    fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 560 } },
+    span(null, 'Name'), span(null, 'Store'), span(null, 'Why they’re listed'), span(null, ''));
+}
+
 function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChanged }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
@@ -431,6 +589,15 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
     ...accountStatus.filter(s => s.status === 'deactivated').map(s => ({ kind: 'deactivated', ...s })),
     ...dismissals.filter(d => !d.undoneAt).map(d => ({ kind: 'dismissed', ...d })),
   ];
+  // "Last compared" -- the real most-recent detectedAt out of the change log we actually have,
+  // never a fabricated precise time. Snapshot mode has no log at all, so it can only say "today"
+  // (this comparison IS running right now, against whatever the roster loaders just returned).
+  const lastComparedRaw = mode === 'change_log' && statusChanges.length
+    ? statusChanges.reduce((max, e) => (e.detectedAt && e.detectedAt > max) ? e.detectedAt : max, statusChanges[0].detectedAt || '')
+    : null;
+  const lastComparedDate = lastComparedRaw ? new Date(lastComparedRaw) : null;
+  const lastCompared = lastComparedDate && !isNaN(+lastComparedDate)
+    ? lastComparedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null;
 
   async function invite(row) { await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' }); onChanged(); }
   async function dismiss(row) { await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'not eligible' }); onChanged(); }
@@ -447,36 +614,49 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
   async function reactivate(personId) { await setTimeOffAccountStatus({ personId, status: 'active', reason: 'reactivated' }); onChanged(); }
   async function undoDismiss(id) { await undoTimeOffExceptionDismissal(id); onChanged(); }
 
+  function syncRow(row, idx, total, actions) {
+    return div({ key: row.key, style: {
+      display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 560,
+      borderBottom: idx < total - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+    } },
+      div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+        h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
+        span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
+      span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sNameC(row.loc) : 'District/patch'),
+      span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
+      div({ style: { display: 'flex', gap: 8, justifySelf: 'end' } }, actions(row)),
+    );
+  }
+
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null,
+      h(Eyebrow, null, 'Compared against the live LifeLenz roster pull'),
+      h(PageTitle, null, 'Sync Exceptions'),
+      div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, `Last compared: ${lastCompared || 'today'}`)),
     Banner({ tone: 'info' }, 'Runs against the live LifeLenz + org-assignment roster. Nothing here changes anyone’s access on its own -- every row is a suggestion that needs a click. Every action is logged with who did it and when, and nothing below is a dead end: anything actioned by mistake has a one-click way back.'),
     mode === 'snapshot'
       ? Banner({ tone: 'warn' }, 'LifeLenz change history isn’t available yet, so this is a point-in-time comparison only: it can’t tell who is new since the last sync from who has been on the roster all along.')
       : baselineCount > 0 && div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
         `Comparing against LifeLenz’s day-over-day change history. ${baselineCount} other LifeLenz ${baselineCount === 1 ? 'person was' : 'people were'} already on the roster before change tracking began and ${baselineCount === 1 ? 'is' : 'are'} not listed as new. Invite them from Users & Balances if needed.`),
-    card(div({ style: { padding: 14 } },
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `New or possibly eligible · ${newOrEligible.length}`),
-      !newOrEligible.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, newOrEligible.map(row =>
-          div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
-            div(null,
-              span({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name), span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, row.loc ? sNameC(row.loc) : ''),
-              div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, _syncReasonText(row))),
-            div({ style: { display: 'flex', gap: 8 } },
-              btn({ onClick: () => dismiss(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Dismiss'),
-              btn({ onClick: () => invite(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer' } }, 'Invite')),
-          ))),
+    card(div(null,
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderBottom: newOrEligible.length ? 'none' : undefined } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'New or possibly eligible'),
+        h(StatusPill, { label: String(newOrEligible.length), tone: newOrEligible.length ? 'warn' : 'muted' })),
+      !newOrEligible.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
+        : div({ style: { overflowX: 'auto' } }, _syncTableHeader(), newOrEligible.map((row, idx) => syncRow(row, idx, newOrEligible.length, row => [
+            btn({ key: 'd', onClick: () => dismiss(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Dismiss'),
+            btn({ key: 'i', onClick: () => invite(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer' } }, 'Invite'),
+          ]))),
     )),
-    card(div({ style: { padding: 14 } },
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Flagged inactive · ${flaggedInactive.length}`),
-      !flaggedInactive.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, flaggedInactive.map(row =>
-          div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
-            div(null, span({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name), span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, row.loc ? sNameC(row.loc) : ''),
-              div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, _syncReasonText(row))),
-            div({ style: { display: 'flex', gap: 8 } },
-              btn({ onClick: () => markTransfer(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Mark as transfer'),
-              btn({ onClick: () => deactivate(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer' } }, 'Deactivate')),
-          ))),
+    card(div(null,
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px' } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Flagged inactive'),
+        h(StatusPill, { label: String(flaggedInactive.length), tone: flaggedInactive.length ? 'crit' : 'muted' })),
+      !flaggedInactive.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
+        : div({ style: { overflowX: 'auto' } }, _syncTableHeader(), flaggedInactive.map((row, idx) => syncRow(row, idx, flaggedInactive.length, row => [
+            btn({ key: 't', onClick: () => markTransfer(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Mark as transfer'),
+            btn({ key: 'x', onClick: () => deactivate(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer' } }, 'Deactivate'),
+          ]))),
     )),
     card(div({ style: { padding: 14 } },
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 4 } }, 'Recently actioned'),
@@ -485,7 +665,7 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, recentlyActioned.map((a, i) =>
           div({ key: i, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
             div(null,
-              span({ style: { fontWeight: 700, fontSize: 12.5 } }, a.kind === 'deactivated' ? 'Deactivated' : 'Dismissed'),
+              h(StatusPill, { label: a.kind === 'deactivated' ? 'Deactivated' : 'Dismissed', tone: a.kind === 'deactivated' ? 'crit' : 'muted' }),
               span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, a.reason || '')),
             btn({ onClick: () => a.kind === 'deactivated' ? reactivate(a.personId) : undoDismiss(a.id),
               style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
@@ -521,6 +701,7 @@ function AdminRoutingTab({ routing, roster, onChanged }) {
   const approverOptions = roster.filter(r => r.personId); // only a real login can be an approver
   const requesterOptions = roster.filter(r => r.personId);
   const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
+  const roleOf = pid => roster.find(r => r.personId === pid)?.role || null;
 
   async function addRow() {
     if (!approverPersonId) { setMsg('Pick an approver first.'); return; }
@@ -549,24 +730,59 @@ function AdminRoutingTab({ routing, roster, onChanged }) {
   const storeRows = routing.filter(r => r.loc);
   const personRows = routing.filter(r => r.personId);
 
-  function rowLine(r) {
-    return `step ${r.stepOrder} → ${nameOf(r.approverPersonId)}` + (r.escalateAfterHours ? ` (escalates after ${r.escalateAfterHours}h)` : '');
+  // Group each scope's rows into its own ordered chain -- a store/person override can itself be
+  // multiple steps (step 1 approves first, step 2 escalates to, etc.), and each distinct
+  // store/person is its OWN chain, not one flat list. Purely a grouping of the same rows the
+  // list already read; resolveApprovalChain's own resolution order is untouched.
+  function groupChains(rows, keyFn) {
+    const m = new Map();
+    for (const r of rows) {
+      const k = keyFn(r);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(r);
+    }
+    return [...m.entries()].map(([key, rs]) => ({ key, steps: rs.slice().sort((a, b) => a.stepOrder - b.stepOrder) }));
+  }
+  const orgChains = groupChains(orgRows, () => 'org');
+  const storeChains = groupChains(storeRows, r => r.loc);
+  const personChains = groupChains(personRows, r => r.personId);
+
+  function renderChain(chain, heading) {
+    return card(div({ style: { padding: 16 }, key: heading + ':' + chain.key },
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 10 } }, heading),
+      div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', paddingBottom: 4 } },
+        chain.steps.map((r, i) => ([
+          i > 0 && div({ key: 'line' + r.id, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
+          div({ key: 'step' + r.id, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 108, flexShrink: 0 } },
+            h(StepCircle, { n: i + 1, state: i === 0 ? 'active' : 'pending' }),
+            h(Avatar, { name: nameOf(r.approverPersonId), color: roleColor(roleOf(r.approverPersonId)), size: 26 }),
+            div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 108 } }, nameOf(r.approverPersonId)),
+            div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, roleLabelOf(roleOf(r.approverPersonId))),
+            div({ style: { fontSize: 9.5, color: r.escalateAfterHours ? 'var(--warn)' : 'var(--text3)', textAlign: 'center' } },
+              r.escalateAfterHours ? `escalates after ${r.escalateAfterHours}h` : 'never escalates'),
+            btn({ onClick: () => removeRow(r.id), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
+          ),
+        ])),
+      ),
+    ));
   }
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Who approves what'), h(PageTitle, null, 'Approval Routing')),
     Banner({ tone: orgRows.length ? 'info' : 'warn' },
       orgRows.length
         ? 'Resolution order for a new request: an individual override, then a store override, then this org-wide default.'
         : 'No org-wide default is configured yet -- any store or person without their own override will submit with no resolvable approver. Add at least one org-wide row below.'),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a routing step'),
-      div({ style: { display: 'flex', gap: 8 } },
-        [['org', 'Org-wide default'], ['store', 'Store override'], ['person', 'Individual override']].map(([id, label]) => btn({
-          key: id, onClick: () => setScope(id),
-          style: { flex: 1, padding: '8px', borderRadius: 8, border: scope === id ? '1.5px solid var(--good)' : '.5px solid var(--bdr)',
-            background: scope === id ? 'var(--surf2)' : 'transparent', fontWeight: 700, fontSize: 11.5, color: 'var(--text)', cursor: 'pointer' },
-        }, label)),
-      ),
+      h(SegmentedPills, {
+        value: scope, onChange: setScope,
+        options: [
+          { id: 'org', label: 'Org-wide default' },
+          { id: 'store', label: 'Store override' },
+          { id: 'person', label: 'Individual override' },
+        ],
+      }),
       scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
         h('select', { value: loc, onChange: e => setLoc(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
@@ -593,20 +809,18 @@ function AdminRoutingTab({ routing, roster, onChanged }) {
       btn({ onClick: addRow, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Saving…' : 'Add step'),
     )),
-    [
-      ['Org-wide default', orgRows],
-      ['Store overrides', storeRows],
-      ['Individual overrides', personRows],
-    ].map(([title, rows]) => card(div({ style: { padding: 16 }, key: title },
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `${title} · ${rows.length}`),
-      !rows.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, rows.map(r =>
-          div({ key: r.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
-            div({ style: { fontSize: 12, color: 'var(--text2)' } },
-              (r.loc ? sNameC(unpadLoc(r.loc)) + ' · ' : r.personId ? nameOf(r.personId) + ' · ' : '') + rowLine(r)),
-            btn({ onClick: () => removeRow(r.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
-          ))),
-    ), { key: title })),
+    div(null,
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Org-wide default · ${orgChains.length}`),
+      !orgChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, orgChains.map(c => renderChain(c, 'Org-wide default')))),
+    div(null,
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Store overrides · ${storeChains.length}`),
+      !storeChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, storeChains.map(c => renderChain(c, sNameC(unpadLoc(c.key)))))),
+    div(null,
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Individual overrides · ${personChains.length}`),
+      !personChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, personChains.map(c => renderChain(c, nameOf(c.key))))),
   );
 }
 
@@ -647,15 +861,12 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
     onChanged();
   }
 
-  return card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
-    div({ style: { fontWeight: 700, fontSize: 13 } }, 'Blackout dates'),
-    div({ style: { display: 'flex', gap: 8 } },
-      [['org', 'Org-wide'], ['store', 'Specific store']].map(([id, label]) => btn({
-        key: id, onClick: () => setScope(id),
-        style: { flex: 1, padding: '8px', borderRadius: 8, border: scope === id ? '1.5px solid var(--good)' : '.5px solid var(--bdr)',
-          background: scope === id ? 'var(--surf2)' : 'transparent', fontWeight: 700, fontSize: 11.5, color: 'var(--text)', cursor: 'pointer' },
-      }, label)),
-    ),
+  const BLACKOUT_COLS = '1.8fr 1.1fr 1.6fr 1.6fr auto';
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+  card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+    div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a blackout window'),
+    h(SegmentedPills, { value: scope, onChange: setScope, options: [{ id: 'org', label: 'Org-wide' }, { id: 'store', label: 'Specific store' }] }),
     scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
       h('select', { value: loc, onChange: e => setLoc(e.target.value),
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
@@ -677,19 +888,31 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
         h('option', { value: '' }, 'No override allowed, period'),
         OVERRIDE_LEVELS.map(({ level, label }) => h('option', { key: level, value: level }, label + ' and above')))),
     msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-    btn({ onClick: addRow, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
-      saving ? 'Saving…' : 'Add blackout window'),
-    div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 10, marginTop: 4 } },
-      !blackouts.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No blackout windows on file.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, blackouts.map(b =>
-          div({ key: b.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
-            div({ style: { fontSize: 12, color: 'var(--text2)' } },
-              `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)} · ${b.loc ? sNameC(unpadLoc(b.loc)) : 'org-wide'}${b.reason ? ' · ' + b.reason : ''}` +
-              (b.requiresLevel != null ? ` · overridable by ${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} and above` : ' · no override allowed')),
-            btn({ onClick: () => removeRow(b.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
-          ))),
-    ),
-  ));
+    btn({ onClick: addRow, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+      saving ? 'Saving…' : '+ Add Blackout Date'),
+  )),
+  card(div(null,
+    div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Blackout dates · ${blackouts.length}`),
+    !blackouts.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No blackout windows on file.')
+      : div({ style: { overflowX: 'auto' } },
+        div({ style: { display: 'grid', gridTemplateColumns: BLACKOUT_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+          fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 620 } },
+          span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires'), span(null, '')),
+        blackouts.map((b, idx) => div({ key: b.id, style: {
+          display: 'grid', gridTemplateColumns: BLACKOUT_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 620,
+          borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+        } },
+          span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
+          span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sNameC(unpadLoc(b.loc)) : 'Org-wide'),
+          span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
+          b.requiresLevel != null
+            ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
+            : h(StatusPill, { label: 'No override', tone: 'crit' }),
+          btn({ onClick: () => removeRow(b.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer', justifySelf: 'end' } }, 'Remove'),
+        )),
+      ),
+  )),
+  );
 }
 
 function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChanged }) {
@@ -705,10 +928,12 @@ function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChan
   }
 
   const nameOf = personId => roster.find(r => r.personId === personId)?.name || personId;
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Org-wide defaults'),
+    div(null, h(Eyebrow, null, 'Org-wide'), h(PageTitle, null, 'Grant & Carryover')),
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Annual grant'),
       div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
         div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Vacation days / year'),
           h('input', { type: 'number', value: form.vacationDaysPerYear ?? '', onChange: e => setForm({ ...form, vacationDaysPerYear: Number(e.target.value) }),
@@ -717,13 +942,42 @@ function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChan
           h('input', { type: 'number', value: form.ptoDaysPerYear ?? '', onChange: e => setForm({ ...form, ptoDaysPerYear: Number(e.target.value) }),
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
       ),
-      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Carryover rule'),
-        h('select', { value: form.carryoverRule || 'use_it_or_lose_it', onChange: e => setForm({ ...form, carryoverRule: e.target.value }),
-          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-          h('option', { value: 'use_it_or_lose_it' }, 'Use it or lose it'),
-          h('option', { value: 'capped_carryover' }, 'Capped carryover'),
-          h('option', { value: 'unlimited_carryover' }, 'Unlimited carryover'))),
-      btn({ onClick: save, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Grant date -- when the annual grant runs each year'),
+        div({ style: { display: 'flex', gap: 8 } },
+          h('select', { value: form.grantMonth ?? 1, onChange: e => setForm({ ...form, grantMonth: Number(e.target.value) }),
+            style: { flex: 2, padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+            MONTH_NAMES.map((m, i) => h('option', { key: i, value: i + 1 }, m))),
+          h('select', { value: form.grantDay ?? 1, onChange: e => setForm({ ...form, grantDay: Number(e.target.value) }),
+            style: { flex: 1, padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+            Array.from({ length: 28 }, (_, i) => i + 1).map(d => h('option', { key: d, value: d }, d))))),
+
+      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+        div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, 'Carryover rule'),
+        h(SegmentedPills, {
+          value: form.carryoverRule || 'use_it_or_lose_it', onChange: v => setForm({ ...form, carryoverRule: v }),
+          options: [
+            { id: 'use_it_or_lose_it', label: 'Use it or lose it' },
+            { id: 'capped_carryover', label: 'Capped carryover' },
+            { id: 'unlimited_carryover', label: 'Unlimited carryover' },
+          ],
+        }),
+        form.carryoverRule === 'capped_carryover' && div({ style: { marginTop: 10, maxWidth: 220 } },
+          lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Carryover cap (days)'),
+          h('input', { type: 'number', min: 0, value: form.carryoverCapDays ?? '', onChange: e => setForm({ ...form, carryoverCapDays: e.target.value === '' ? null : Number(e.target.value) }),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))),
+
+      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+        div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, 'New-hire proration'),
+        h(SegmentedPills, {
+          value: form.prorationMethod || 'full_grant_day_one', onChange: v => setForm({ ...form, prorationMethod: v }),
+          options: [
+            { id: 'full_grant_day_one', label: 'Full grant on day one' },
+            { id: 'prorated_by_month', label: 'Prorated by month' },
+            { id: 'prorated_by_day', label: 'Prorated by day' },
+          ],
+        })),
+
+      btn({ onClick: save, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Saving…' : 'Save defaults'),
     )),
     h(AdminBlackoutsTab, { blackouts, onChanged }),
@@ -822,7 +1076,7 @@ export function TimeOffPanel({ onClose }) {
 
   return div({ style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
-    div({ style: { display: 'flex', gap: 6, padding: '10px 14px', borderBottom: '.5px solid var(--bdr)' } },
+    div({ style: { display: 'flex', gap: 6, padding: '10px 14px', borderBottom: '.5px solid var(--bdr)', flexWrap: 'wrap' } },
       TABS.map(t => btn({
         key: t.id, onClick: () => setTab(t.id),
         style: { padding: '8px 14px', borderRadius: 8, border: 'none', cursor: 'pointer', fontWeight: 700, fontSize: 12.5,
@@ -831,9 +1085,9 @@ export function TimeOffPanel({ onClose }) {
     ),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll }),
-      tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, onDecided: loadAll }),
+      tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll }),
       tab === 'admin' && div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-        div({ style: { display: 'flex', gap: 6 } },
+        div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
           ['users', 'sync', 'routing', 'policies'].map(id => btn({
             key: id, onClick: () => setAdminTab(id),
             style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
