@@ -46,4 +46,53 @@ test.describe('Time Off panel', () => {
     // panel's own null-ds-crash pattern elsewhere in this app has hit before.
     await expect(page.getByText(/request time off/i).first()).toBeVisible();
   });
+
+  // Added alongside the Team Calendar tab (2026-12-06). With no logged-in profile the Approvals/
+  // Admin tabs don't render (isAdmin=false, no oversight), but Team Calendar is unconditional --
+  // everyone can see the shared calendar -- so this is real coverage of the new tab's render path,
+  // not just the request form this file already covered.
+  test('Team Calendar tab renders a month grid and opens a day with no crash, at desktop width', async ({ page }) => {
+    const consoleErrors = [];
+    page.on('pageerror', err => consoleErrors.push('pageerror: ' + err.message));
+    page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push('console.error: ' + msg.text()); });
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/?panel=time-off');
+    await expect(page.getByText('Loading Meridian…')).toHaveCount(0, { timeout: 30_000 });
+    const skip = page.getByRole('button', { name: 'Skip' });
+    if (await skip.isVisible().catch(() => false)) await skip.click();
+
+    await page.getByRole('button', { name: 'Team Calendar' }).click();
+    await expect(page.getByText('Approved & pending requests, color-coded by type')).toBeVisible({ timeout: 15_000 });
+    // Day "1" always exists in the current month's grid regardless of what day it is today.
+    await page.getByRole('button', { name: '1', exact: true }).first().click();
+    await expect(page.getByText('No requests cover this date')).toBeVisible();
+    // Close the drill-down modal.
+    await page.getByRole('button', { name: 'Close' }).click();
+
+    const unexpected = consoleErrors.filter(e => !/favicon|Failed to load resource|net::ERR_/.test(e));
+    expect(unexpected, unexpected.join('\n')).toEqual([]);
+  });
+
+  test('Team Calendar tab renders at a phone-width viewport with no horizontal overflow', async ({ page }) => {
+    const consoleErrors = [];
+    page.on('pageerror', err => consoleErrors.push('pageerror: ' + err.message));
+    page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push('console.error: ' + msg.text()); });
+
+    await page.setViewportSize({ width: 390, height: 844 }); // iPhone-12-shaped
+    await page.goto('/?panel=time-off');
+    await expect(page.getByText('Loading Meridian…')).toHaveCount(0, { timeout: 30_000 });
+    const skip = page.getByRole('button', { name: 'Skip' });
+    if (await skip.isVisible().catch(() => false)) await skip.click();
+
+    await page.getByRole('button', { name: 'Team Calendar' }).click();
+    await expect(page.getByText('Approved & pending requests, color-coded by type')).toBeVisible({ timeout: 15_000 });
+
+    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1); // +1 for sub-pixel rounding
+
+    const unexpected = consoleErrors.filter(e => !/favicon|Failed to load resource|net::ERR_/.test(e));
+    expect(unexpected, unexpected.join('\n')).toEqual([]);
+  });
 });
