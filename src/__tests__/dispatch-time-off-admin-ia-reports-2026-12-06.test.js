@@ -30,11 +30,15 @@ import { act } from 'react';
 const signInWithOtp = vi.fn().mockResolvedValue({ error: null });
 const fromMock = vi.fn();
 const dismissTimeOffException = vi.fn().mockResolvedValue({ error: null });
-const savePanelAccessOverride = vi.fn().mockResolvedValue({ error: null, row: { id: 'ov1' } });
+// savePanelAccessOverridesBatch replaced the single-row savePanelAccessOverride call here
+// (follow-on dispatch, 2026-12-06 -- "Time Off only" now writes a real DENY-every-other-panel
+// lockdown, not just one ALLOW row for time-off; see engine/permissions.js's
+// buildTimeOffOnlyOverrideRows and this file's own updated header comment above).
+const savePanelAccessOverridesBatch = vi.fn().mockResolvedValue({ error: null, rows: [] });
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
-  savePanelAccessOverride: (...a) => savePanelAccessOverride(...a),
+  savePanelAccessOverridesBatch: (...a) => savePanelAccessOverridesBatch(...a),
   loadTimeOffPolicies: vi.fn().mockResolvedValue(null),
   saveTimeOffPolicies: vi.fn().mockResolvedValue({ error: null }),
   loadTimeOffAdmins: vi.fn().mockResolvedValue([]),
@@ -72,6 +76,8 @@ vi.mock('../lib/supabase.js', () => ({
 }));
 
 import { timeOffUtilizationReport, timeOffReportCsvRows } from '../engine/time-off.js';
+import { buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
+import { PANELS } from '../app/panel-registry.js';
 import {
   visibleTimeOffTabs, AdminUsersTab, AdminReportsTab, RosterInviteModal, AddUserManuallyModal,
 } from '../views/time-off.js';
@@ -99,8 +105,8 @@ async function mount(el) {
 beforeEach(() => {
   signInWithOtp.mockClear();
   dismissTimeOffException.mockClear();
-  savePanelAccessOverride.mockClear();
-  savePanelAccessOverride.mockResolvedValue({ error: null, row: { id: 'ov1' } });
+  savePanelAccessOverridesBatch.mockClear();
+  savePanelAccessOverridesBatch.mockResolvedValue({ error: null, rows: [] });
   fromMock.mockReset();
 });
 
@@ -417,21 +423,23 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     expect(container.textContent).toContain('required');
   });
 
-  it('picking "Time Off only" shows the honest real-mechanism note (lowest-privilege role + guaranteed Time Off access, NOT a full lockdown), and locks the Role picker to Manager', async () => {
+  it('picking "Time Off only" shows the real-lockdown note (explicit Deny for every other panel, independent of role) and locks the Role picker to Manager', async () => {
     const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
-    expect(container.textContent).not.toContain('lowest-privilege role');
+    expect(container.textContent).not.toContain('explicit Deny for every other panel');
     const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
     await act(async () => { toggleBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    // The honest limitation: this does NOT hide every other panel their role would show.
-    expect(container.textContent).toContain('lowest-privilege role (Manager)');
-    expect(container.textContent).toContain('does NOT hide every other panel');
+    // The real mechanism, stated honestly -- a genuine DENY-every-other-panel lockdown now,
+    // not the old role-template approximation (which this test used to assert the honest
+    // LIMITATION of). The one remaining, flagged gap is staleness against panels added later.
+    expect(container.textContent).toContain('explicit Deny for every other panel');
+    expect(container.textContent).toContain('independent of whatever role they end up with');
     expect(container.textContent).toContain('🧩 Panel Access');
     const roleSelect = container.querySelector('select');
     expect(roleSelect.value).toBe('manager');
     expect(roleSelect.disabled).toBe(true);
   });
 
-  it('"Time Off only" + a found profile calls savePanelAccessOverride with the belt-and-suspenders ALLOW row for time-off, and reports success', async () => {
+  it('"Time Off only" + a found profile calls savePanelAccessOverridesBatch with the real DENY-every-other-panel lockdown (not just an ALLOW for time-off), and reports success', async () => {
     vi.useFakeTimers();
     try {
       fromMock.mockImplementation((table) => {
@@ -451,20 +459,30 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
       await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(savePanelAccessOverride).toHaveBeenCalledTimes(1);
-      const [sb, row] = savePanelAccessOverride.mock.calls[0];
+      expect(savePanelAccessOverridesBatch).toHaveBeenCalledTimes(1);
+      const [sb, rows] = savePanelAccessOverridesBatch.mock.calls[0];
       expect(sb).toBeTruthy();
-      expect(row).toEqual({
-        scope_type: 'user', scope_id: 'new-profile-id', panel_id: 'time-off', mode: 'allow',
+      // Byte-for-byte the same rows the real builder produces for this profile -- not a
+      // hand-written approximation that could drift from what buildTimeOffOnlyOverrideRows
+      // actually computes.
+      expect(rows).toEqual(buildTimeOffOnlyOverrideRows('new-profile-id', {
         note: 'Added via Time Off > Users & Balances, Time Off only',
-      });
-      expect(container.textContent).toContain('Guaranteed Time Off access saved.');
+      }));
+      // The load-bearing shape check: one DENY per every OTHER real panel, plus exactly one
+      // ALLOW for time-off -- this is what distinguishes the real lockdown from the old
+      // single-ALLOW-row mechanism this test used to assert.
+      expect(rows.filter(r => r.mode === 'deny').length).toBe(PANELS.length - 1);
+      expect(rows.filter(r => r.mode === 'allow')).toEqual([
+        expect.objectContaining({ panel_id: 'time-off', scope_id: 'new-profile-id' }),
+      ]);
+      expect(container.textContent).toContain('Time Off only lockdown applied');
+      expect(container.textContent).toContain(`${rows.length} panel rules`);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('"Full Meridian access" never calls savePanelAccessOverride, even when a profile is found', async () => {
+  it('"Full Meridian access" never calls savePanelAccessOverridesBatch, even when a profile is found', async () => {
     vi.useFakeTimers();
     try {
       fromMock.mockImplementation((table) => {
@@ -482,17 +500,17 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
       await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(savePanelAccessOverride).not.toHaveBeenCalled();
-      expect(container.textContent).not.toContain('Guaranteed Time Off access');
+      expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('lockdown');
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('a savePanelAccessOverride failure surfaces honestly, same pattern the role/store-apply failure already uses -- never silently swallowed', async () => {
+  it('a savePanelAccessOverridesBatch failure surfaces honestly, same pattern the role/store-apply failure already uses -- never silently swallowed', async () => {
     vi.useFakeTimers();
     try {
-      savePanelAccessOverride.mockResolvedValueOnce({ error: 'permission denied' });
+      savePanelAccessOverridesBatch.mockResolvedValueOnce({ error: 'permission denied', rows: [] });
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
@@ -510,7 +528,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
       await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(container.textContent).toContain('Guaranteed Time Off access could not be saved');
+      expect(container.textContent).toContain('Time Off only lockdown could not be saved');
       expect(container.textContent).toContain('permission denied');
     } finally {
       vi.useRealTimers();
