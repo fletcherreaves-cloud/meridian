@@ -8,6 +8,10 @@ import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser } from '../engine/app-notifications.js';
 import { ownerNotificationTargets } from '../engine/panel-ownership.js';
 import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
+// Shared cross-loc roster-duplicate decision (dispatch, 2026-12-06, Bobbie Marshall finding) --
+// zero-import pure logic, also used by scripts/lifelenz-pull.mjs's own post-pull cleanup. See
+// that file's header comment for the full root cause.
+import { resolveCurrentLocForDuplicates, resolveManualRosterRows } from '../engine/lifelenz-roster-dedup.js';
 
 const URL  = import.meta.env.VITE_SUPABASE_URL;
 const KEY  = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -9559,6 +9563,101 @@ export async function loadLifelenzEmployeeContact() {
     .select('loc, person_key, email, cell_phone')
     .order('loc').order('person_key').range(from, to), 1000, 'lifelenz_employee_contact');
   return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, email: r.email, cellPhone: r.cell_phone }));
+}
+
+// ── LifeLenz Employee Roster — manual upload fallback (dispatch, 2026-12-06, Bobbie Marshall
+// finding) ────────────────────────────────────────────────────────────────────────────────────
+// Same report scripts/lifelenz-pull.mjs's pullEmployeeRoster() already pulls daily via the API --
+// this is ONLY the "automate everything, always keep manual upload as fallback" standing rule's
+// fallback half (CLAUDE.md Dev Rules), for when that pull is behind or wrong, not a new source.
+// Writes into the SAME lifelenz_employee_roster table, through the SAME onConflict key and row
+// shape upsertEmployeeRoster() (scripts/lifelenz-pull.mjs) uses.
+//
+// Auto/emailed-first, freshest-wins (CLAUDE.md standing rule): manual uploads "may fill a
+// loc/date the cloud doesn't cover yet but must never override auto/emailed data or be a tile's
+// primary source." For a roster SNAPSHOT (not a daily metric series) the equivalent is: a manual
+// row may fill a person_key the automated pull has genuinely never seen (a brand-new hire with
+// no shift history yet, so getRecentShiftIdentities() can't find them, or the pull itself being
+// down) -- it must NEVER overwrite a person_key the table already has a row for, at ANY loc.
+// Enforced by reading the FULL current roster FIRST (loadLifelenzEmployeeRoster(), already
+// paginated past PostgREST's 1000-row cap) and skipping any manual row whose resolved person_key
+// already has a row anywhere. This is deliberately gap-fill-only, not a "freshest wins" merge on
+// a per-field basis -- the automated pull is the one source of truth for anyone it already knows.
+//
+// person_key resolution: no LifeLenz export of this report has a reliable employment-id column
+// (confirmed for the API's own employee_roster_report CSV -- memory/finding-crew-pay-rate-
+// ground-truth-lifelenz-roster-2026-11-05.md), so this resolves by EXACT normalized full name
+// against the already-loaded current roster, joining a name that matches an existing person onto
+// their REAL employment id rather than forking a second identity. An unmatched (genuinely new)
+// name, or one that's ambiguous (2+ different real ids already share it), falls back to the SAME
+// synthetic 'name:<normalized>' key convention resolveRosterPersonKeys() (scripts/lifelenz-
+// pull.mjs) already uses -- still persists, still diffable, never silently merged into the wrong
+// person's history.
+//
+// `rows`: parseLifelenzEmployeeRosterManual()'s output (src/parsers/index.js) -- already
+// PII-filtered to the allowed field set at parse time; nothing here reads or forwards any other
+// column.
+const _rosterManualDateStr = d => {
+  if (!d) return null;
+  if (d instanceof Date) { const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0'); return `${y}-${m}-${day}`; }
+  return String(d);
+};
+export async function saveLifelenzEmployeeRosterManual(rows) {
+  if (!supabase) return { saved: 0, skipped: 0, errors: ['Supabase not configured'] };
+  if (!rows?.length) return { saved: 0, skipped: 0, errors: [] };
+
+  const current = await loadLifelenzEmployeeRoster(); // the FULL table -- gap-fill gate needs all of it, not a loc-scoped slice
+  // Pure name-resolution + gap-fill decision, shared/testable (src/engine/lifelenz-roster-
+  // dedup.js's resolveManualRosterRows) -- this function is now just the I/O around it.
+  const { toSave: resolvedRows, skipped } = resolveManualRosterRows(rows, current);
+  const byPersonKey = new Map(); // personKey -> this upload's rows for them (usually 1)
+  for (const r of resolvedRows) {
+    if (!byPersonKey.has(r.personKey)) byPersonKey.set(r.personKey, []);
+    byPersonKey.get(r.personKey).push(r);
+  }
+
+  // Reuses the SAME cross-loc decision the automated pull's own cleanup uses (resolveCurrent
+  // LocForDuplicates, src/engine/lifelenz-roster-dedup.js) -- not for the common case (the
+  // gap-fill gate above already guarantees no NEW row can collide with an EXISTING one), but for
+  // the one way a manual upload can still create its own fresh duplicate: the SAME new person
+  // listed twice in this one workbook, under two different store rows (e.g. a transfer the
+  // automated pull hasn't synced yet). There is rarely a shift-assignment signal for a person
+  // the automated pull has never seen at all, so this usually can't resolve one either -- and
+  // per that function's own "never guess" rule, it then correctly leaves both rows alone rather
+  // than picking one arbitrarily; this is what prevents a manual upload from ever recreating the
+  // exact bug Task 1 just fixed, not a guarantee every such case gets auto-resolved.
+  const toSave = [];
+  for (const [personKey, personRows] of byPersonKey) {
+    if (personRows.length < 2 || personKey.startsWith('name:')) { toSave.push(...personRows); continue; }
+    const { staleLocs } = resolveCurrentLocForDuplicates(personRows.map(r => ({ loc: r.loc })), {});
+    if (staleLocs.length) {
+      console.warn(`[lifelenz_employee_roster manual] ${personKey} listed at multiple locs in this upload (${personRows.map(r => r.loc).join(', ')}) with no shift-assignment signal to resolve which is current -- keeping all, flagging for manual review.`);
+    }
+    toSave.push(...personRows);
+  }
+  if (!toSave.length) return { saved: 0, skipped, errors: [] };
+
+  const now = new Date().toISOString();
+  const upsert = toSave.map(r => ({
+    loc: r.loc, person_key: r.personKey, full_name: r.fullName || null,
+    job_title_code: r.jobTitleCode || null, hire_date: _rosterManualDateStr(r.hireDate),
+    restaurant_start_date: _rosterManualDateStr(r.restaurantStartDate), status: r.status || null,
+    termination_date: _rosterManualDateStr(r.terminationDate), termination_reason: r.terminationReason || null,
+    pay_rate: r.payRate ?? null, updated_at: now,
+  }));
+  const { error } = await supabase.from('lifelenz_employee_roster').upsert(upsert, { onConflict: 'tenant_id,loc,person_key' });
+  if (error) { console.warn('[lifelenz_employee_roster manual] upsert error:', error.message); return { saved: 0, skipped, errors: [error.message] }; }
+
+  // Separate table, same split as upsertEmployeeContact() (scripts/lifelenz-pull.mjs) -- only
+  // email/cellPhone ever reach here, never into the wage-gated roster table's own columns.
+  const contactRows = toSave.filter(r => r.email || r.cellPhone)
+    .map(r => ({ loc: r.loc, person_key: r.personKey, email: r.email || null, cell_phone: r.cellPhone || null, updated_at: now }));
+  if (contactRows.length) {
+    const { error: cErr } = await supabase.from('lifelenz_employee_contact').upsert(contactRows, { onConflict: 'tenant_id,loc,person_key' });
+    if (cErr) console.warn('[lifelenz_employee_contact manual] upsert error:', cErr.message);
+  }
+
+  return { saved: upsert.length, skipped, errors: [] };
 }
 
 // lifelenz_roster_status_changes (schema-lifelenz-roster-status-changes.sql -- a DRAFT, not yet

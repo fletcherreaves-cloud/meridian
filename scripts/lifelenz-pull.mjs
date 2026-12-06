@@ -45,6 +45,12 @@ import { computePayRateChanges } from './qsrsoft-employee-roster-pull.mjs';
 // Status twin of computePayRateChanges (Time Off Sync Exceptions, 2026-12-06) -- see
 // supabase/schema-lifelenz-roster-status-changes.sql and detectAndRecordLifelenzRosterChanges() below.
 import { computeRosterStatusChanges } from '../src/engine/lifelenz-roster-status.js';
+// Cross-loc roster duplicate cleanup (dispatch, 2026-12-06 -- Bobbie Marshall finding). Pure
+// decision logic lives in src/engine/ (zero imports, Node+browser safe) rather than here, so the
+// browser-side manual Employee Roster upload path (src/lib/supabase.js) can reuse the EXACT same
+// decision without pulling this file's Playwright import into the client bundle -- see
+// reconcileRosterLocDuplicates() below and lifelenz-roster-dedup.js's own header comment.
+import { resolveCurrentLocForDuplicates } from '../src/engine/lifelenz-roster-dedup.js';
 // dispatch #123 originally routed the resolved name through identity-vault.js's tokenizeRows()
 // before this table existed a name column at all. Dispatch #125 (owner directive, 2026-08-25:
 // "there is no reason to hide names for scheduling and punch times > everyone can see this data
@@ -1489,6 +1495,96 @@ async function upsertEmployeeContact(rows) {
   return upsert.length;
 }
 
+// ── Cross-loc duplicate cleanup (dispatch, 2026-12-06 — Bobbie Marshall finding) ────────────────
+// Root cause + the decision logic itself now live in src/engine/lifelenz-roster-dedup.js
+// (resolveCurrentLocForDuplicates, imported at this file's top) -- zero imports there, so the
+// browser-side manual Employee Roster upload path can reuse the EXACT same decision without
+// pulling this file's Playwright dependency into the client bundle. Read that file's header
+// comment for the full root cause, the live 2026-12-06 measurement (54 person_keys affected, 38
+// of them the single 0018213→0044689 Lindsay relocation pair), and why 'name:<x>' synthetic keys
+// are deliberately never touched.
+//
+// IO wrapper around resolveCurrentLocForDuplicates() above. Scoped to `locs` (same scoping
+// detectAndRecordLifelenzRosterChanges() already uses for this same table, to stay well under
+// PostgREST's 1000-row page cap) -- since pullEmployeeRoster() calls this once per run with EVERY
+// schedule's loc, this reaches full-table coverage within a day or two of shipping; no separate
+// backfill migration needed for new duplicates. The existing 54 (as of 2026-12-06) get cleaned up
+// the same way, the next time this runs -- see scripts/lifelenz-roster-duplicate-report.mjs for a
+// read-only report of exactly who, run any time without risk.
+//
+// PostgREST pages at 1000 rows by default -- the SAME trap this file's own
+// detectAndRecordLifelenzRosterChanges() comment already measured live (1924 roster rows). That
+// function gets away with an unpaged read because it's scoped to one run's handful of schedules;
+// this one is called with `touchedLocs` from a FULL pullEmployeeRoster() run (effectively every
+// store, every day) and from the report script with every loc in the table, so an unpaged read
+// here would silently drop roughly half the table and miss real duplicates -- measured directly:
+// a first version of this function without paging found 9 of the 54 real duplicate person_keys
+// live on 2026-12-06, because the unpaged select truncated at row 1000 of 1924 before reaching
+// several of them (Bobbie Marshall's own row was past that cut). Never remove this paging.
+async function _selectAllPaged(table, selectCols, locs) {
+  const out = [];
+  const PAGE = 1000;
+  let from = 0;
+  while (true) {
+    const { data, error } = await supabase
+      .from(table).select(selectCols).in('loc', locs).range(from, from + PAGE - 1);
+    if (error) return { data: null, error };
+    if (!data || !data.length) break;
+    out.push(...data);
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+  return { data: out, error: null };
+}
+
+// dryRun:true skips the delete and just returns what WOULD be removed (used by the report script
+// above so it never mutates production on its own).
+async function reconcileRosterLocDuplicates(locs, { dryRun = false } = {}) {
+  if (!locs || !locs.length) return { cleaned: 0, affected: [] };
+  const { data: current, error } = await _selectAllPaged('lifelenz_employee_roster', 'person_key,loc,status', locs);
+  if (error) { console.warn('[employee-roster] reconcile read failed:', error.message); return { cleaned: 0, affected: [] }; }
+
+  const byKey = new Map();
+  for (const r of (current || [])) {
+    if (!byKey.has(r.person_key)) byKey.set(r.person_key, []);
+    byKey.get(r.person_key).push(r);
+  }
+  // Only real, resolved employment ids -- never a synthetic 'name:<x>' fallback key (see header
+  // comment above for why).
+  const dupeKeys = [...byKey.keys()].filter(k => byKey.get(k).length > 1 && !k.startsWith('name:'));
+  if (!dupeKeys.length) return { cleaned: 0, affected: [] };
+
+  // One small query per affected person (≤1 row back each: just their own most-recent shift
+  // among their own duplicate locs) rather than one big paged query across everyone -- dupeKeys
+  // is always small (every duplicate found live 2026-12-06 was <60), and this sidesteps the same
+  // 1000-row page cap without needing to paginate a second time.
+  let cleaned = 0;
+  const affected = [];
+  for (const personKey of dupeKeys) {
+    const rowsForPerson = byKey.get(personKey);
+    const locsForPerson = [...new Set(rowsForPerson.map(r => r.loc))];
+    const { data: shifts, error: shiftErr } = await supabase
+      .from('lifelenz_shift_assignments').select('loc,date')
+      .eq('assigned_employment_id', personKey).in('loc', locsForPerson)
+      .order('date', { ascending: false }).limit(1);
+    if (shiftErr) { console.warn(`[employee-roster] reconcile shift-date read failed for ${personKey}:`, shiftErr.message); continue; }
+    const latestShiftDateByLoc = shifts && shifts.length ? { [shifts[0].loc]: shifts[0].date } : {};
+    const { currentLoc, staleLocs } = resolveCurrentLocForDuplicates(rowsForPerson, latestShiftDateByLoc);
+    if (!staleLocs.length) continue;
+    affected.push({ personKey, currentLoc, staleLocs });
+    if (dryRun) continue;
+    const { error: delErr } = await supabase
+      .from('lifelenz_employee_roster').delete().eq('person_key', personKey).in('loc', staleLocs);
+    if (delErr) { console.warn(`[employee-roster] reconcile delete failed for ${personKey}:`, delErr.message); continue; }
+    cleaned += staleLocs.length;
+  }
+  if (affected.length) {
+    const verb = dryRun ? 'would remove' : 'removed';
+    console.log(`[employee-roster] reconcile: ${verb} ${dryRun ? affected.reduce((n, a) => n + a.staleLocs.length, 0) : cleaned} stale cross-loc duplicate row(s) across ${affected.length} person_key(s)`);
+  }
+  return { cleaned, affected };
+}
+
 // MUST run before upsertEmployeeRoster() above -- same reasoning as
 // qsrsoft-employee-roster-pull.mjs's own detectAndRecordPayRateChanges(): reads the value the
 // upsert is about to overwrite, so a real change is never lost even though
@@ -1546,10 +1642,12 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
   const since = addDay(today, -60);
   console.log(`[employee-roster] pulling crew pay-rate ground truth for ${schedules.length} store(s)…`);
   let totalRows = 0, totalSaved = 0, totalChanges = 0, totalStatusChanges = 0, totalAmbiguous = 0, totalUnresolved = 0, fetchFailed = false;
+  const touchedLocs = [];
   for (const schedule of schedules) {
     const scheduleId = schedule.id || schedule.scheduleId;
     const loc = locFromName(schedule.name || schedule.scheduleName || scheduleId);
     if (!loc) continue;
+    touchedLocs.push(loc);
 
     const { employeeIds, nameToId } = await getRecentShiftIdentities(loc, since);
     if (!employeeIds.length) continue;
@@ -1573,6 +1671,17 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${statusChanges} status change(s),${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id`);
   }
   console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded, ${totalStatusChanges} status change(s) recorded${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
+
+  // Cross-loc duplicate cleanup (see reconcileRosterLocDuplicates()'s own header comment) --
+  // runs ONCE per pullEmployeeRoster() call, after every schedule this run touched has already
+  // been upserted, so a person's brand-new row at their current store always exists before this
+  // decides which of their OTHER rows is now stale.
+  try {
+    await reconcileRosterLocDuplicates(touchedLocs);
+  } catch (e) {
+    console.warn('[employee-roster] reconcile threw (non-fatal):', e.message);
+  }
+
   return totalSaved;
 }
 
@@ -1793,5 +1902,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 export {
   buildLeadTimeCaptures, getLatestDate, parsePunchEditCSV, parsePunchDateTime,
   parseEmployeeRosterCSV, resolveRosterPersonKeys, normalizeRosterName,
-  parseCSV,
+  parseCSV, reconcileRosterLocDuplicates, upsertEmployeeRoster, ROSTER_ALLOWED_HEADERS,
 };
