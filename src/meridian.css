@@ -151,11 +151,18 @@ html[data-theme="refined"][data-mode="light"]{
    color -- it just inherits these values instead of whatever html[data-theme][data-mode] set.
    A self-contained set on purpose (not merged into the blocks above) so it stays easy to rename
    or promote to the app's real default later without untangling it from the existing ladder.
+   --text3 fixed 2026-12-06: the mockup's own #9A9A9A measured 2.8:1 on this block's white --bg,
+   below the 4.5:1 WCAG AA body-text floor theme-contrast.test.js already guards for every
+   html[data-theme][data-mode] block -- that test never caught this one because it only scans
+   `data-theme` blocks, not this selector, which is why this went unnoticed until checked directly.
+   Darkened to #707070 (4.95:1), same neutral-gray character with real margin above the floor.
+   theme-contrast.test.js now also scans this block directly, so a future regression here fails
+   the same way a regression in any other theme family would.
 ════════════════════════════════════════ */
 [data-timeoff-root]{
   --bg:#FFFFFF;--surf:#FFFFFF;--surf2:#F5F5F5;--surf3:#EFEFEF;
   --bdr:#E5E5E5;--bdr2:#D4D4D4;
-  --text:#0A0A0A;--text2:#6B6B6B;--text3:#9A9A9A;
+  --text:#0A0A0A;--text2:#6B6B6B;--text3:#707070;
   --accent:#FF5A1F;--acc1:#FF5A1F;--acc2:#0A0A0A;
   --good:#15803D;--warn:#B45309;--crit:#B91C1C;
   --amber:#B45309;--adim:rgba(255,90,31,.10);
