@@ -200,20 +200,27 @@ html[data-theme="daybreak"][data-mode="dark"]{
    (time-off.js's own markup, or PersonBadge.js/PanelControls.js/ModalShell.js components it
    reuses) needs a single hardcoded color -- it just inherits these values instead of whatever
    html[data-theme][data-mode] set.
+   --text3 fixed 2026-12-06: the mockup's own #9A9A9A measured 2.8:1 on this block's white --bg,
+   below the 4.5:1 WCAG AA body-text floor theme-contrast.test.js already guards for every
+   html[data-theme][data-mode] block -- that test never caught this one because it only scans
+   `data-theme` blocks, not this selector, which is why this went unnoticed until checked directly.
+   Darkened to #707070 (4.95:1), same neutral-gray character with real margin above the floor.
+   theme-contrast.test.js now also scans this block directly, so a future regression here fails
+   the same way a regression in any other theme family would.
    ✅ PROMOTED into the real 5th family above (THEME E: Daybreak) the same day, per the owner's
    explicit follow-up ("promote it"). This block is DELIBERATELY left in place, unchanged, rather
    than folded into Daybreak's tokens -- Time Off keeps its forced-light rendering independent of
    whatever theme/colorMode a signed-in user has picked (including Daybreak's own dark mode),
    exactly as this panel shipped in PR #2194. Collapsing the two would make Time Off go dark for
    any user who picks Daybreak + dark mode, which nobody asked for and which this file's own
-   first sentence above says was explicitly not wanted. The values are identical to Daybreak's
-   light mode on purpose (copied from here, not reinvented there) -- this stays the canonical
-   source for them.
+   first sentence above says was explicitly not wanted. The values (--text3 included) are
+   identical to Daybreak's light mode on purpose (copied from here, not reinvented there) -- this
+   stays the canonical source for them.
 ════════════════════════════════════════ */
 [data-timeoff-root]{
   --bg:#FFFFFF;--surf:#FFFFFF;--surf2:#F5F5F5;--surf3:#EFEFEF;
   --bdr:#E5E5E5;--bdr2:#D4D4D4;
-  --text:#0A0A0A;--text2:#6B6B6B;--text3:#9A9A9A;
+  --text:#0A0A0A;--text2:#6B6B6B;--text3:#707070;
   --accent:#FF5A1F;--acc1:#FF5A1F;--acc2:#0A0A0A;
   --good:#15803D;--warn:#B45309;--crit:#B91C1C;
   --amber:#B45309;--adim:rgba(255,90,31,.10);
