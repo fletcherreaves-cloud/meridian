@@ -1,0 +1,149 @@
+// @ts-nocheck
+// ── Time Off auto grant-calculation engine (owner ask, 2026-12-06) ───────────────────────────────
+// Pure logic only -- no Supabase I/O here, same engine/lib split as src/engine/time-off.js. Given a
+// person's LifeLenz job-title code and their hire/promotion date, computes the VACATION + PTO
+// ENTITLEMENT (not a balance row -- see applyAutoGrant in src/lib/supabase.js for how this becomes
+// one) that should exist as of Jan 1 of the current eligibility year, per the real 2027 Manager
+// Benefit Guide the owner read and relayed verbatim (page cites below are the owner's own
+// extraction, treated as ground truth).
+//
+// ── Policy (verbatim from the manual) ─────────────────────────────────────────────────────────────
+// Vacation + PTO entitlement by job-title code:
+//   Certified Shift Manager (JTC 647)                                   -- 1 week after 1yr, 2 PTO
+//   Hourly Assistant & Department Manager (JTC 10001, 10002)            -- 1 week after 1yr, 3 PTO
+//   Salaried Assistant Mgr, FT/Open Availability (JTC 845, 846, 847)    -- 1wk/1yr, 2wk/5yr, 3 PTO
+//   General Manager & Area Supervisor, Dept 30 (JTC 045, 541, 641)      -- 2 weeks annually, 5 PTO
+// All "not to be accumulated" (use-it-or-lose-it) -- that's the carryover answer, already modeled
+// by time_off_policies.carryover_rule; this engine only computes the GRANT amount, never carryover.
+//
+// Eligibility timing (page 5, exact quote): "Eligible employees are granted vacation days the
+// following year of hire or promotion date which they are granted vacation." Example: hired/
+// promoted 03/01/2024 -> eligible effective 01/01/2025 -> full bank on 1/1/2025. Same rule for PTO
+// (page 8). NO proration by month-of-hire anywhere -- hired January or December of year N, same
+// full allotment on Jan 1 of year N+1. A binary "completed a calendar year of service" gate, not a
+// fractional one. Do NOT add month-of-hire proration here -- it would contradict the real policy
+// (the only proration in the real document is a leave-of-absence taken DURING the accrual year,
+// which this engine deliberately does not model -- see the PR body for why that's a separate,
+// optional item).
+//
+// ── JTC confirmation (measured, not guessed) ──────────────────────────────────────────────────────
+// Service-role read against live `lifelenz_employee_roster.job_title_code`, 2026-12-06 (1924 rows
+// total): 00647 (289 rows), 10001 (11), 10002 (2), 00846 (1), 00045 (1), 00641 (27) are all REAL,
+// LIVE codes held by at least one real employee today. 00845, 00847, 00541 are NOT present in any
+// of the 1924 live rows (0 occurrences each) -- they are included below anyway, because they are
+// the manual's own stated codes for the exact same named tier a confirmed sibling code (00846 for
+// the Salaried Assistant Manager tier, 00045 for the GM/AS Dept-30 tier) already proves is real and
+// parsed correctly by this pull, not fabricated -- but this is NOT independent confirmation that
+// those three specific codes exist in production, and is flagged as such here and in the PR body
+// per this repo's "don't guess at a JTC you can't confirm, state what you measured" standing rule.
+// `unconfirmedLive: true` marks exactly those three.
+//
+// `vacationSchedule` is a list of {afterYears, weeks} tiers; the richest tier whose afterYears is
+// <= the person's completed years of service wins (so a 1wk/1yr + 2wk/5yr code correctly resolves
+// to 2 weeks once yearsOfService >= 5, not re-adds the 1-week tier on top).
+//
+// Assumption flagged, not measured: "1 week" of vacation is translated to days at 5 days/week
+// (VACATION_DAYS_PER_WEEK) -- the standard 5-day-workweek reading. The extracted policy text never
+// states a days-per-week conversion explicitly; this is the ordinary industry reading, not a
+// measured fact, and is called out in the PR body as an assumption to sanity-check.
+export const VACATION_DAYS_PER_WEEK = 5;
+
+export const GRANT_TABLE_BY_JOB_CODE = {
+  '00647': { label: 'Certified Shift Manager',
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 2 },
+  '10001': { label: 'Hourly Assistant/Dept Manager',
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 3 },
+  '10002': { label: 'Hourly Assistant/Dept Manager',
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 3 },
+  '00845': { label: 'Salaried Assistant Manager (FT/Open Availability)',
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3, unconfirmedLive: true },
+  '00846': { label: 'Salaried Assistant Manager (FT/Open Availability)',
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3 },
+  '00847': { label: 'Salaried Assistant Manager (FT/Open Availability)',
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3, unconfirmedLive: true },
+  '00045': { label: 'GM / Area Supervisor (Dept 30)',
+    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5 },
+  '00541': { label: 'GM / Area Supervisor (Dept 30)',
+    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5, unconfirmedLive: true },
+  '00641': { label: 'GM / Area Supervisor (Dept 30)',
+    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5 },
+};
+
+// Deliberately NOT implemented: the manual's separate "Hourly managers (unspecified JTC, PTO
+// policy page) -- 2 PTO" catch-all row. Which job codes that row is meant to cover (any hourly
+// management code not individually named above? every code tierForJobCode() calls a management
+// tier? something narrower?) isn't answerable from the extracted text alone, and guessing the
+// scope would be exactly the kind of guess this file's own header warns against. Flagged in the
+// PR body as a deliberately deferred judgment call for the owner, not silently dropped.
+
+function _yearOf(dateLike) {
+  if (dateLike == null || dateLike === '') return null;
+  const s = String(dateLike);
+  const m = s.match(/^(\d{4})-\d{2}-\d{2}/);
+  if (m) return Number(m[1]);
+  const d = new Date(dateLike);
+  return isNaN(+d) ? null : d.getUTCFullYear();
+}
+
+// Pure: given a job-title code and a hire/promotion date, what SHOULD this person's vacation +
+// PTO entitlement be as of Jan 1 of `asOfYear` (defaults to the current calendar year).
+//
+// Returns { matched, eligible, reason, yearsOfService, label, jobTitleCode, vacationWeeks,
+//           vacationDays, ptoDaysPerYear }.
+//   matched: false  -- the job code isn't in GRANT_TABLE_BY_JOB_CODE at all (nothing to suggest --
+//                       the caller should show "no auto suggestion for this job code", never a
+//                       guessed number). reason: 'unmapped_job_code'.
+//   matched: true, eligible: false, reason: 'no_hire_date' -- the code IS a recognized management
+//                       title, but no hire date could be resolved for this person (e.g. RLS
+//                       blocked the read, or the roster row has none) -- show "—", not 0, since
+//                       this is a missing-data case, not a real policy answer.
+//   matched: true, eligible: false, reason: 'not_yet_eligible' -- code + date both known, but the
+//                       person has not yet completed a calendar year of service. Show 0 -- that
+//                       IS the real policy answer (no proration -- see header), not a placeholder.
+//   matched: true, eligible: true, reason: null -- the real computed entitlement.
+export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear } = {}) {
+  const year = asOfYear == null ? new Date().getUTCFullYear() : asOfYear;
+  const code = jobTitleCode == null ? null : String(jobTitleCode).trim();
+  const table = code ? GRANT_TABLE_BY_JOB_CODE[code] : null;
+
+  if (!table) {
+    return { matched: false, eligible: false, reason: 'unmapped_job_code', yearsOfService: null, label: null, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+  }
+
+  const hireYear = _yearOf(hireDate);
+  if (hireYear == null) {
+    return { matched: true, eligible: false, reason: 'no_hire_date', yearsOfService: null, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+  }
+
+  // "Eligible the following year of hire/promotion" -- hired 2024, eligible 2025: yearsOfService
+  // (asOfYear - hireYear) = 1 is the FIRST eligible year. yearsOfService 0 (asOfYear === hireYear,
+  // or asOfYear before hireYear for a bad/future hireDate) means not yet eligible -- 0 entitlement,
+  // never a fraction of one (no proration -- see header).
+  const yearsOfService = year - hireYear;
+  if (yearsOfService < 1) {
+    return { matched: true, eligible: false, reason: 'not_yet_eligible', yearsOfService, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+  }
+
+  let weeks = 0;
+  for (const tier of table.vacationSchedule) if (yearsOfService >= tier.afterYears) weeks = Math.max(weeks, tier.weeks);
+
+  return {
+    matched: true, eligible: true, reason: null, yearsOfService, label: table.label, jobTitleCode: code,
+    vacationWeeks: weeks, vacationDays: weeks * VACATION_DAYS_PER_WEEK,
+    ptoDaysPerYear: table.ptoDaysPerYear,
+  };
+}
+
+// Convenience wrapper over a buildEligibleRoster() row + a hire-date lookup (keyed by the SAME
+// identity space that row's lifelenzPersonKey/personKey use -- the caller resolves the join, this
+// stays pure). `hireDateByKey` is a plain object/Map {personKey: hireDate}. Returns the same shape
+// as computeAutoGrantEntitlement, plus `hireDate` (null when no hire date could be resolved for
+// this row -- e.g. the viewer's role can't read lifelenz_employee_roster at all, per that table's
+// own Owner/Admin/DO RLS gate; see src/lib/supabase.js's loadLifelenzHireDates header).
+export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear } = {}) {
+  if (!row) return { matched: false, eligible: false, hireDate: null, vacationDays: 0, ptoDaysPerYear: 0 };
+  const get = k => (hireDateByKey instanceof Map ? hireDateByKey.get(k) : hireDateByKey[k]);
+  const hireDate = (row.lifelenzPersonKey && get(row.lifelenzPersonKey))
+    || (row.personKey && get(row.personKey)) || null;
+  return { ...computeAutoGrantEntitlement({ jobTitleCode: row.jobTitleCode, hireDate, asOfYear }), hireDate };
+}

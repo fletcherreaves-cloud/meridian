@@ -8,13 +8,16 @@
 -- role check constraint below is kept in sync with src/engine/permissions.js's DEFAULT_ROLES ids
 -- (dispatch #148: the 7-rung reviewer-hierarchy ladder -- owner/vp/do/om/area_supervisor/gm/
 -- sm_am_dm -- plus the pre-existing admin/manager utility roles, kept unchanged/unrenamed).
+-- 'office_staff' added 2026-12-06 (owner ask, live: "add roles for admin, owner and office
+-- staff" to the manual-add-user flow) -- NOT yet applied to the live table; see
+-- schema-add-office-staff-role-2026-12-06.sql for the real ALTER the coordinator runs.
 create table if not exists public.profiles (
   id               uuid references auth.users on delete cascade primary key,
   name             text,
   email            text,
   role             text not null default 'manager'
                      check (role in ('admin', 'owner', 'vp', 'do', 'om', 'area_supervisor',
-                                      'gm', 'sm_am_dm', 'manager')),
+                                      'gm', 'sm_am_dm', 'manager', 'office_staff')),
   -- accessible_locs: null = all stores; array = restrict to these store location codes
   accessible_locs  text[],
   org              text check (org in ('mcdok', 'emerald')),
@@ -62,7 +65,7 @@ alter table public.profiles add column if not exists person text;
 -- Idempotent: safe to re-run.
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
-  check (role in ('admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager'));
+  check (role in ('admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff'));
 
 -- Auto-create a profile row whenever a new user signs up
 create or replace function public.handle_new_user()
