@@ -7,13 +7,17 @@ import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
-import { buildLaborOpportunityCostReport, LABOR_OPP_COLUMNS } from '../engine/labor-opportunity-cost.js';
+import { buildLaborOpportunityCostReport, LABOR_OPP_COLUMNS, LABOR_OPP_DAILY_KEYS, laborOpportunityCostDailyRows } from '../engine/labor-opportunity-cost.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const td = (p, ...c) => h('td', p, ...c);
 const tr = (p, ...c) => h('tr', p, ...c);
+const btn = (p, ...c) => h('button', p, ...c);
+
+const _DAILY_LABELS = { otDollar: 'OT $', oppCostDollar: 'Opp. Cost $', actVsSchedOpp: 'Act-vs-Sched Opp $', actVsNeed: 'Act vs Needed Hrs', actVsSched: 'Act vs Sched Hrs', spph: 'Sales/Person-Hr' };
+const _DAILY_UNIT = { otDollar: '$', oppCostDollar: '$', actVsSchedOpp: '$', actVsNeed: 'hrs', actVsSched: 'hrs', spph: '$/hr' };
 
 function _fmt(v, unit) {
   if (v == null) return '—';
@@ -53,11 +57,17 @@ const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
 export function LaborOpportunityCostPanel({ ds, stores, onClose }) {
   const { useState } = React;
   const [rows, setRows] = useState(null);
+  const [range, setRange] = useState(null);
+  const [drillLoc, setDrillLoc] = useState(null);
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(rows);
 
   const run = async ({ locs, range }) => {
     setRows(buildLaborOpportunityCostReport(ds, { locs, range }));
+    setRange(range);
+    setDrillLoc(null);
   };
+
+  const drillRows = (drillLoc && range) ? laborOpportunityCostDailyRows(ds, drillLoc, range) : [];
 
   const getExportData = () => ({
     title: 'Labor Opportunity Cost',
@@ -87,13 +97,32 @@ export function LaborOpportunityCostPanel({ ds, stores, onClose }) {
             h('thead', null, h('tr', null,
               h(SortTh, { label: 'Store', colKey: 'name', sortKey, sortDir, onSort, style: { position: 'sticky', left: 0, background: 'var(--surf)' } }),
               ...LABOR_OPP_COLUMNS.map(c => h(SortTh, { key: c.key, label: c.label, colKey: c.key, sortKey, sortDir, onSort, align: 'right' })),
+              h('th', { style: { padding: '5px 8px' } }, ''),
             )),
             h('tbody', null, ...sorted.map((r, i) => tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
               td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
               ...LABOR_OPP_COLUMNS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } },
                 h(SignedCell, { v: r[c.key], unit: c.unit, signedBasis: c.signedBasis }))),
+              td({ style: { padding: '5px 8px' } }, btn({ className: 'btn btn-sm', onClick: () => setDrillLoc(drillLoc === r.loc ? null : r.loc) }, drillLoc === r.loc ? 'Hide days' : 'Days')),
             ))),
           ),
         ),
+    drillLoc && div({ style: { marginTop: 14 } },
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillLoc) || drillLoc} — daily detail (${range?.s || ''} to ${range?.e || ''})`),
+      !drillRows.length
+        ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily labor-opportunity data for this store in the selected range.')
+        : div({ style: { overflowX: 'auto' } },
+          h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', minWidth: 900 } },
+            h('thead', null, h('tr', null,
+              h('th', { style: { padding: '5px 8px', textAlign: 'left' } }, 'Date'),
+              ...LABOR_OPP_DAILY_KEYS.map(k => h('th', { key: k, style: { padding: '5px 8px', textAlign: 'right' } }, _DAILY_LABELS[k])),
+            )),
+            h('tbody', null, ...drillRows.map((r, i) => tr({ key: r.date, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+              td({ style: { padding: '5px 8px', fontWeight: 600 } }, r.date),
+              ...LABOR_OPP_DAILY_KEYS.map(k => td({ key: k, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)' } }, _fmt(r[k], _DAILY_UNIT[k]))),
+            ))),
+          ),
+        ),
+    ),
   );
 }

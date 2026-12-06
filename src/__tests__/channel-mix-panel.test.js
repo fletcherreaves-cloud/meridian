@@ -67,4 +67,31 @@ describe('ChannelMixPanel', () => {
       HTMLAnchorElement.prototype.click = origClick;
     }
   });
+
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06) -- same Items/setDrillLoc
+  // expand-in-place pattern conversion-efficiency.js's Items button established, reused here
+  // for a per-day breakdown of the store's channel mix.
+  it('a "Days" click expands the real daily channel-mix rows for that store', async () => {
+    const ds = {
+      salesLedgerRows: [
+        { loc: '3708', date: D(3), dtPctTotal: 0.60, delivPctTotal: 0.10, mopPctTotal: 0.05, kioskPctTotal: 0.02, fcPctTotal: 0.23 },
+        { loc: '3708', date: D(2), dtPctTotal: 0.55, delivPctTotal: 0.10, mopPctTotal: 0.05, kioskPctTotal: 0.02, fcPctTotal: 0.28 },
+      ],
+    };
+    ({ container, root } = await mount({ ds, stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    const daysBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Days');
+    expect(daysBtn, 'no Days drill-down button found on the summary row').toBeTruthy();
+    await act(async () => { daysBtn.click(); });
+
+    expect(container.textContent).toContain('60.0%'); // D(3)'s real daily slDtPct
+    expect(container.textContent).toContain('55.0%'); // D(2)'s real daily slDtPct
+
+    const hideBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Hide days');
+    expect(hideBtn).toBeTruthy();
+    await act(async () => { hideBtn.click(); });
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Days')).toBe(true);
+  });
 });
