@@ -67,6 +67,37 @@ describe('buildEligibleRoster', () => {
     ];
     expect(() => buildEligibleRoster({ staffAssignments, asOfDate: '2026-06-01' })).not.toThrow();
   });
+
+  // Crew-leak fix (owner report 2026-12-06): the LifeLenz-only branch (section 3) had no job-code
+  // filter at all, so every unmatched active LifeLenz row -- the roster is mostly crew -- landed
+  // in Users & Balances. Mirrors the NON_MANAGER_JOB_CODES exclusion detectSyncExceptions already
+  // applied to its own list, now applied to the base roster those admin tables actually read.
+  it('a LifeLenz-only row with a known NON_MANAGER_JOB_CODES code (crew) is excluded entirely', () => {
+    const lifelenzRoster = [
+      { loc: '0003708', personKey: 'geid-crew-1', fullName: 'Casey Crew', jobTitleCode: '00650', status: 'active' },
+      { loc: '0003708', personKey: 'geid-crew-2', fullName: 'Jordan Crew', jobTitleCode: '00648', status: 'active' },
+      { loc: '0003708', personKey: 'geid-crew-3', fullName: 'Morgan Crew', jobTitleCode: '00670', status: 'active' },
+    ];
+    expect(buildEligibleRoster({ lifelenzRoster })).toHaveLength(0);
+  });
+
+  it('a LifeLenz-only row with an unknown/unmapped job code is still listed -- "possibly eligible," never silently dropped', () => {
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'geid-99', fullName: 'Taylor Unknown', jobTitleCode: 'ZZ999', status: 'active' }];
+    const roster = buildEligibleRoster({ lifelenzRoster });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ personKey: 'geid-99', provenance: 'lifelenz' });
+  });
+
+  it('a crew job code does NOT suppress a person already matched via profile/staff_assignment (the filter only gates section 3)', () => {
+    const profiles = [{ id: 'u5', name: 'Riley M.', email: 'riley@x.com', role: 'gm', accessible_locs: ['0003708'], person: 'geid-55' }];
+    // Same person_key appears in the LifeLenz roster with a crew job code -- shouldn't happen in
+    // practice (a GM profile implies a manager-tier job), but the filter must never remove a row
+    // that already matched above, since section 3 only runs for KEYS NOT ALREADY IN byKey.
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'geid-55', fullName: 'Riley M.', jobTitleCode: '00650', status: 'active' }];
+    const roster = buildEligibleRoster({ profiles, lifelenzRoster });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ personId: 'u5', provenance: 'both' });
+  });
 });
 
 describe('resolveApprovalChain', () => {
