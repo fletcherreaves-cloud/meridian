@@ -325,3 +325,108 @@ fetched. Their roster row just goes stale (98 Active rows measured with `updated
 the latest run). A "dropped out of the pull for N days" signal would need a separate pass over
 the roster table, not this diff. Promotions (crew → swing manager, which is a job-code change)
 are also not logged yet. That would be the same diff moment and a cheap follow-up if wanted.
+
+---
+
+## Visual-design-language pass (v5.928, 2026-12-06) -- the WHOLE build, not just two tabs
+
+v5.926 adopted the mockup-derived visual language (see
+`memory/plan-visual-design-language-2026-12-06.md`) in `AdminUsersTab` and a touch of
+`ApprovalsTab`. This pass finishes the remaining five screens of `src/views/time-off.js`.
+Screen-by-screen, what changed (all translated to Meridian's real theme tokens, never the
+mockup's own standalone palette, same rule as the first pass):
+
+- **RequestTab ("My Time Off"):** `SegmentedPills` (new shared component) for the Vacation/PTO
+  toggle, each option showing its live `availableDays()` count; a "Current balance → If approved"
+  preview box that recomputes from `availableDays()`/`daysRequested()` as the user edits dates; a
+  numbered approval-chain **stepper** (`StepCircle` + `Avatar` per step) that calls
+  `resolveApprovalChain()` read-only, ahead of submit, so the requester sees who will review it
+  before sending -- same resolution the submit path snapshots, just previewed. "My requests" rows
+  now use `StatusPill` + the new `DateChip`.
+- **ApprovalsTab:** a Pending-approvals / Off-this-week KPI row -- both real numbers computed from
+  `requests` already loaded (the second via `thisWeek()`/`dKey()` from `utils/date.js`, no new
+  query); `IconButton` check/x in place of text Approve/Deny; a blackout-conflict treatment --
+  `blackoutOverrideInfo()` (new, pure, exported from this file) checks the request's dates against
+  `blackoutConflicts()` (engine, unchanged) and compares `roleLevel(me.role)` to the window's own
+  `requiresLevel` (no new engine function needed -- the data and `roleLevel()` both already
+  existed). A senior-enough viewer gets an "Override & Approve" button (still calls the same
+  `decideTimeOffRequest()`, plus an explicit `request.override_approve` audit log entry); a
+  not-senior-enough viewer gets a plain explanation instead. "Who else is off" is read straight off
+  the SAME `requests`/`profilesById` the approver's queue already has -- the requester never sees
+  this (unchanged privacy design), the approver always could.
+- **AdminSyncTab:** Eyebrow+PageTitle header with a real "Last compared" timestamp (the change
+  log's own most recent `detectedAt`, or "today" in snapshot mode when there's no log to read a
+  timestamp from -- never a fabricated precise time); each list as a bordered card with a count
+  `StatusPill` and a real Name/Store/Why-listed grid-table (`Avatar` per row); "Recently actioned"
+  unchanged (its Reactivate/Undo buttons already existed and already worked -- `setTimeOffAccountStatus`
+  for reactivate, `undoTimeOffExceptionDismissal` for undo -- this pass only restyled, per the task's
+  explicit instruction not to fabricate a gap that isn't there).
+- **AdminRoutingTab:** the scope selector is now `SegmentedPills` (it already had the 3-tier
+  concept -- org/store/person -- so this is a pure restyle, not a restructure, per the task's own
+  instruction). Each store/person/org routing group is now rendered as its OWN numbered-circle
+  chain (grouped by loc/personId, sorted by `stepOrder`) instead of one flat text list per scope --
+  `StepCircle` + `Avatar` + name/role + escalation window per step, connected by a line, same
+  visual idiom as the Request stepper. **Mass Edit (bulk reassignment) stayed out of scope**, per
+  the task's own instruction: `saveTimeOffApprovalRoutingRow` only writes one row at a time, and
+  batch-write UI would be new scope, not a restyle.
+- **AdminBlackoutsTab:** card wrapper + a real Dates/Scope/Reason/Requires grid-table (`StatusPill`
+  for the override-level column) in place of the old plain-text list. Scope selector restyled to
+  `SegmentedPills`. The "Add Blackout Date" button now uses the accent color per the mockup.
+- **AdminPoliciesTab ("Grant & Carryover"):** this pass found that `loadTimeOffPolicies`/
+  `saveTimeOffPolicies` (`src/lib/supabase.js`) already round-tripped `grantMonth`/`grantDay`/
+  `prorationMethod`/`carryoverCapDays` -- real schema columns (`supabase/schema-time-off.sql`'s
+  `time_off_policies` table) -- but the form never surfaced them. Added a grant-date (month + day)
+  picker, a new-hire-proration `SegmentedPills` toggle, and a carryover-cap input (shown only for
+  `capped_carryover`). This is exposing already-wired backend fields through the UI, not inventing
+  new ones -- the task's "never invent data you can't back" rule is satisfied because every field
+  added here already existed in the schema and the load/save functions before this pass.
+
+**New shared components, `src/components/PersonBadge.js`:** `SegmentedPills` (a row of pill
+options, exactly one active, wraps on narrow widths), `StepCircle` (a numbered circle for a chain
+step -- filled+checkmark when `state:'done'`, filled+number when `'active'`, outlined when
+`'pending'`; the caller draws the connecting line, since its orientation differs between the
+Request stepper (horizontal) and would differ for a future vertical use), `DateChip` (a small
+month/day block for a request row), `IconButton` (a circular check/x button).
+
+**A real, pre-existing bug found and fixed in this pass:** `Banner` (this file's own banner
+helper) was written as a genuine React component -- `function Banner({ tone = 'info', children })`,
+destructuring `children` straight off its props object -- but every call site in the file invokes
+it the SAME `(props, ...children)` way `card()`/`div()`/`span()` are called (`Banner({tone:'warn'},
+'message text')`), never via `h(Banner, {...}, 'text')`. Calling a real React component as a plain
+JS function means React never merges a second argument into `props.children` -- so `children` was
+always `undefined`, and **every banner in this entire panel rendered as an empty colored box with
+no message**, including ones already shipped before this pass (RequestTab's overlap/blackout
+banners, AdminSyncTab's two instructional banners, AdminRoutingTab's resolution-order banner).
+Measured directly: ran the app in a real headless browser against the dev server and read the
+actual rendered DOM text before touching anything -- the banner `<div>`s were there, with zero
+text content. Fixed by changing `Banner`'s signature to `(props = {}, children)` and reading
+whichever of `children` (the second argument) or `props.children` is actually present, so it works
+either way it's called. Regression test:
+`src/__tests__/dispatch-time-off-visual-polish-2026-12-06.test.js`.
+
+**Also found, NOT a bug, just a precedent trap avoided:** this app has no `--accent` CSS custom
+property actually defined in the loaded stylesheet (`src/meridian.css` only defines
+`--mcdok-accent`/`--ea-accent`/`--acc2`; `--accent` is only ever DEFINED in `src/index.css`, which
+is unused Vite-boilerplate dead code never imported by the real entry point, `src/meridian.js` →
+`src/main.tsx` → nothing). `var(--accent)` with no fallback (the literal string ~20 OTHER real
+shipped files in `src/views/` already use) resolves to nothing in the real app -- measured
+directly: a button styled `background: 'var(--accent)'` rendered with a transparent/invisible
+background in the live dev server. `src/app/App.js`'s own "Done" button already uses the safe
+form, `var(--accent,#f5bc00)`, and that's what this pass's own new buttons use. **Not fixed
+project-wide** (that's ~20 unrelated files, out of scope for this dispatch) -- flagged here as a
+real, measured, pre-existing visual bug worth a follow-up sweep.
+
+**Deliberately left out of scope, explained:**
+- Mass Edit / bulk reassignment in Approval Routing (see above -- would need new batch-write UI).
+- A precise "Last compared" time in Sync Exceptions' snapshot mode (no log means no timestamp to
+  read; it says "today" rather than fabricate one).
+- A project-wide fix of the `var(--accent)`-with-no-fallback bug in the ~20 other files that share
+  it (flagged above, not this dispatch's scope).
+
+**Mobile:** the top-level tab switcher and the Admin sub-tab switcher didn't actually have
+`flexWrap:'wrap'` set (despite this panel's own header comment implying they already wrapped at
+narrow widths) -- added it to both, matching the existing role-filter pill bar's pattern in
+`AdminUsersTab`. New grid-tables (Sync Exceptions, Blackout Dates) got `overflowX:'auto'` +
+a `minWidth` on their row grids so they scroll horizontally rather than squashing illegibly under
+the panel-contract's mobile rule. Verified live at 390px width (iPhone-ish) with no horizontal
+page scroll and no broken layout.

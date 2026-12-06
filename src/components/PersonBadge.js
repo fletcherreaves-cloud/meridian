@@ -47,3 +47,72 @@ export function Eyebrow({ children }) {
 export function PageTitle({ children }) {
   return div({ style: { fontSize: 22, fontWeight: 800, marginTop: 2 } }, children);
 }
+
+// A row of pill-style options where exactly one is active -- the SAME visual idiom this app
+// already used inline in several places (the admin-tab switcher, the bucket/scope toggles in
+// Time Off) before this extraction (2026-12-06, Time Off visual-polish pass). Generalizes that
+// existing pattern into one component instead of a 6th hand-rolled copy. `options` is
+// [{ id, label, sub }] -- `sub` (optional) renders a smaller second line under the label, e.g. a
+// live count ("12.5 available"). Wraps onto a second line at narrow widths rather than
+// overflowing or clipping (CLAUDE.md mobile rule).
+export function SegmentedPills({ options, value, onChange, fill = false }) {
+  return div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, (options || []).map(opt => {
+    const active = opt.id === value;
+    return h('button', {
+      key: opt.id, onClick: () => onChange(opt.id), type: 'button',
+      style: {
+        flex: fill ? 1 : 'none', minWidth: fill ? 0 : undefined, padding: '10px 16px', borderRadius: 10,
+        border: active ? '1.5px solid var(--accent)' : '.5px solid var(--bdr)',
+        background: active ? 'var(--surf2)' : 'transparent', color: 'var(--text)',
+        fontWeight: 700, fontSize: 12.5, cursor: 'pointer', textAlign: 'left',
+      },
+    },
+      div(null, opt.label),
+      opt.sub != null && div({ style: { fontSize: 10.5, fontWeight: 600, color: active ? 'var(--text2)' : 'var(--text3)', marginTop: 2 } }, opt.sub));
+  }));
+}
+
+// A numbered circle for a step in a chain (an approval route, a routing policy) -- connected by a
+// line the CALLER draws (a flex row with a border-top/border-left segment between circles), since
+// the line's orientation differs by caller (horizontal in the Request stepper, vertical in the
+// Routing editor). `state`: 'done' (filled, checkmark) | 'active' (filled, number) | 'pending'
+// (outlined, number).
+export function StepCircle({ n, state = 'pending', size = 28 }) {
+  const done = state === 'done';
+  const active = state === 'active';
+  return div({ style: {
+    width: size, height: size, borderRadius: '50%', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+    fontSize: Math.round(size * 0.42), fontWeight: 800, lineHeight: 1,
+    background: done || active ? 'var(--accent)' : 'transparent',
+    color: done || active ? '#000' : 'var(--text3)',
+    border: done || active ? 'none' : '1.5px solid var(--bdr2)',
+  } }, done ? '✓' : n);
+}
+
+// A small month/day block, the mockup's little date-chip -- for a request row where the date is
+// the thing the eye should land on first.
+export function DateChip({ iso }) {
+  const d = iso ? new Date(iso + 'T00:00:00Z') : null;
+  const valid = d && !isNaN(+d);
+  return div({ style: {
+    width: 40, textAlign: 'center', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)',
+    overflow: 'hidden', flexShrink: 0,
+  } },
+    div({ style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', padding: '2px 0', background: 'var(--surf3)' } },
+      valid ? d.toLocaleDateString('en-US', { month: 'short' }) : '—'),
+    div({ style: { fontSize: 14, fontWeight: 800, color: 'var(--text)', padding: '3px 0' } }, valid ? d.getUTCDate() : '?'));
+}
+
+// A circular icon-button (check / x), the mockup's approve/deny affordance. `kind` picks the
+// glyph; `tone` picks the color -- callers decide both, this just renders.
+const ICON_GLYPH = { check: '✓', x: '✕' };
+export function IconButton({ kind, tone = 'good', onClick, disabled, title, size = 32 }) {
+  return h('button', {
+    onClick, disabled, title, type: 'button',
+    style: {
+      width: size, height: size, borderRadius: '50%', border: `1.5px solid var(--${tone})`, background: 'transparent',
+      color: `var(--${tone})`, fontSize: Math.round(size * 0.44), fontWeight: 800, cursor: disabled ? 'default' : 'pointer',
+      opacity: disabled ? .5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, lineHeight: 1,
+    },
+  }, ICON_GLYPH[kind] || kind);
+}
