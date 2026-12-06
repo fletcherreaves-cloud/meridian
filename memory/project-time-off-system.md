@@ -70,6 +70,16 @@
   of the union legitimately contributes nothing beyond contact info -- `profiles`/
   `staff_assignments` are the reliable source of name/role for everyone else. This is documented
   behavior, not a bug to "fix" by loosening that table's RLS.
+- **✅ RESOLVED 2026-12-06 -- `lifelenz_employee_contact`'s migration itself had never been run,
+  despite merging weeks earlier with the rest of the Time Off schema (#2177).** Found this from
+  the owner's own screenshot of a persistent-across-reloads "DATA INCOMPLETE:
+  lifelenz_employee_contact" banner -- reproduced directly (PostgREST `42P01`/`PGRST205`, "relation
+  does not exist"), not assumed. The whole time, both reads (the Users & Balances contact-prefill
+  loader) and writes (the daily LifeLenz pull's `upsertEmployeeContact`) had been silently failing
+  against a table that was never actually created. Run live via the Management API, same
+  verification pattern as every other migration here: `rowsecurity: true`, exactly the 2 expected
+  policies, all 6 columns present, PostgREST confirmed able to see the table post-run. Row count
+  0 at that moment is expected -- the next daily pull populates it.
 - **Sync Exceptions guardrails** (owner decision, 2026-12-05): "I want to make sure if someone is
   marked inactive by mistake it is easily recoverable by admin and all other actions logged
   appropriately" -- applied to BOTH exception directions (new/possibly-eligible AND flagged-
