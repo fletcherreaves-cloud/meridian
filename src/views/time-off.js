@@ -42,6 +42,7 @@ import {
 } from '../engine/time-off.js';
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
+import { whoOversees } from '../engine/assignment-graph.js';
 import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
@@ -966,6 +967,15 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
           span({ style: { width: 10, height: 10, borderRadius: '50%', background: BUCKET_DOT_COLOR[id], display: 'inline-block' } }), BUCKET_LABEL[id])),
         div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
           span({ style: { width: 14, height: 10, borderRadius: 2, backgroundImage: HATCH_BG, backgroundSize: '12px 12px', border: '.5px solid var(--bdr2)', display: 'inline-block' } }), 'Blackout'),
+        // Pending/Approved legend (owner ask, 2026-12-06: "something clear to differentiate on
+        // the calendar whether a request is pending or approved") -- a solid pill always meant
+        // "approved" here, but a pending request rendered identically, with no way to tell them
+        // apart without clicking into the day. Two swatches here teach the idiom; the grid itself
+        // (below) carries it on every pill.
+        div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+          span({ style: { width: 14, height: 10, borderRadius: 3, background: 'var(--text3)', display: 'inline-block' } }), 'Approved'),
+        div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+          span({ style: { width: 14, height: 10, borderRadius: 3, border: '1.5px dashed var(--warn)', background: 'var(--surf)', display: 'inline-block' } }), 'Pending'),
       ),
     ),
     card(div({ style: { padding: 18 } },
@@ -997,12 +1007,23 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
             div({ style: { fontSize: 12, fontWeight: 800, color: isToday ? 'var(--accent,#f5bc00)' : 'var(--text)' } }, cell.day),
             storeClosed && div({ style: { fontSize: 9.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Store closed'),
             div({ style: { display: 'flex', flexDirection: 'column', gap: 2 } },
-              uniqPeople.slice(0, 3).map(r => span({
-                key: r.id, style: {
-                  fontSize: 10, fontWeight: 700, color: '#fff', background: BUCKET_DOT_COLOR[r.bucket] || 'var(--text3)',
-                  borderRadius: 4, padding: '2px 5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                },
-              }, calendarPillName(me, r.personId, profilesById[r.personId]))),
+              // Pending vs approved (owner ask, 2026-12-06) -- an approved request keeps the
+              // original solid, filled pill; a pending one swaps to a dashed outline in the same
+              // bucket color with the fill dropped, so status reads at a glance on the grid
+              // itself, not just after clicking into the day (where StatusPill already said so).
+              uniqPeople.slice(0, 3).map(r => {
+                const pending = r.status === 'pending';
+                const bucketColor = BUCKET_DOT_COLOR[r.bucket] || 'var(--text3)';
+                return span({
+                  key: r.id, style: {
+                    fontSize: 10, fontWeight: 700,
+                    color: pending ? bucketColor : '#fff',
+                    background: pending ? 'var(--surf)' : bucketColor,
+                    border: pending ? `1.5px dashed ${bucketColor}` : 'none',
+                    borderRadius: 4, padding: pending ? '1px 4px' : '2px 5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  },
+                }, calendarPillName(me, r.personId, profilesById[r.personId]));
+              }),
               uniqPeople.length > 3 && span({ style: { fontSize: 9.5, color: 'var(--text3)', fontWeight: 700 } }, `+${uniqPeople.length - 3} more`)),
           );
         }),
@@ -1079,7 +1100,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
 // per CLAUDE.md's "Employee NAME visibility..." rule drawing the line at sensitive status/sync
 // data rather than at names themselves.
 // ============================================================================
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, onClose, onDecide }) {
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], onClose, onDecide }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
   const year = YEAR();
@@ -1091,6 +1112,25 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
     ? statusChanges.filter(e => e.personKey === person.personKey).sort((a, b) => (b.detectedAt || '').localeCompare(a.detectedAt || ''))
     : [];
 
+  // Job title / location / reporting hierarchy (owner ask, 2026-12-06: "this needs to be more
+  // clear as well. add job title and location and hierarchy for reporting") -- the header used to
+  // show only `roleLabelOf(person.role)`, which renders as a bare "—" for anyone with no Time Off
+  // account yet (role is null there), even though their real LifeLenz job title is on hand the
+  // whole time (jobTitleCode, already resolved elsewhere in this file -- see line ~1963's same
+  // resolveJobTitleByCode call). Falls back to the job title instead of a dash; "No title on
+  // file" only when neither is known.
+  const jobTitle = resolveJobTitleByCode(person.jobTitleCode);
+  const titleText = person.role ? roleLabelOf(person.role) : (jobTitle || 'No title on file');
+  // Reporting chain -- walks UP from this person's store through staff_assignments (the live org
+  // graph every Approvals/oversight check already reads), same mechanism whoOversees() always
+  // was, just never surfaced in this modal before. A cyclic or malformed graph throws
+  // AssignmentCycleError (assignment-graph.js) -- caught here so a bad row elsewhere in the org
+  // chart degrades this one section quietly rather than crashing the whole modal.
+  let reportChain = [];
+  if (person.loc) {
+    try { reportChain = whoOversees(person.loc, new Date(), staffAssignments); } catch { reportChain = []; }
+  }
+
   async function decide(id, status) {
     setBusyId(id);
     await onDecide(id, status);
@@ -1098,12 +1138,17 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   }
 
   return h(ModalShell, {
-    title: person.name, subtitle: `${roleLabelOf(person.role)}${person.loc ? ' · ' + sNameC(person.loc) : ''}`,
+    title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sNameC(person.loc) : ''}`,
     icon: h(Avatar, { name: person.name, color: roleColor(person.role) }), onClose,
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       !person.personId && div({ style: { fontSize: 12, color: 'var(--text3)' } },
         'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
+      (jobTitle || person.loc || reportChain.length > 0) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
+        jobTitle && div(null, h('b', null, 'Job title: '), jobTitle),
+        person.loc && div(null, h('b', null, 'Location: '), sNameC(person.loc)),
+        reportChain.length > 0 && div(null, h('b', null, 'Reports to: '),
+          reportChain.map(c => `${c.person} (${roleLabelOf(c.role) || c.role})`).join(' → '))),
       person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
         card(div({ style: { padding: 12 } },
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Vacation available'),
@@ -1129,8 +1174,13 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
                 canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
               ));
           }))),
+      // Reworded from "Account & sync (admin only)" (owner ask, 2026-12-06: "what does that
+      // mean") -- the old label didn't say WHAT it held or WHY only admins see it. Now it does:
+      // a plain title naming the actual content (LifeLenz roster-sync status + history), with the
+      // visibility rule stated as its own line instead of a cryptic parenthetical.
       isAdmin && (myChanges.length > 0 || person.lifelenzStatus) && div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
-        div({ style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, 'Account & sync (admin only)'),
+        div({ style: { fontSize: 13, fontWeight: 700 } }, 'LifeLenz Roster Sync'),
+        div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 8 } }, 'Visible to admins only'),
         person.lifelenzStatus && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 6 } }, `LifeLenz status: ${person.lifelenzStatus}`),
         !myChanges.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'No sync-exception history on file.')
           : div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } }, myChanges.slice(0, 8).map((e, i) =>
@@ -1278,7 +1328,18 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
 // selectable here, including admin/owner/office_staff; DEFAULT_ROLES' own array order already
 // puts office_staff last, right after manager, which is exactly where a brand-new, non-operational
 // utility role belongs in this list (see permissions.js's own placement comment on office_staff).
-const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES;
+// 'owner' is relabeled "Owner / Operator" in THIS dropdown only (separate owner ask, same night:
+// two different meanings of "owner" need to stay distinct). DEFAULT_ROLES' own 'owner' label stays
+// "Owner / Developer" everywhere else in the app (admin.js's Users tab, the View-As sandbox,
+// permissions.js's own descriptions) because in every one of those contexts the real owner-tier
+// account is Fletcher, the app's literal owner and developer. This modal is different: roster-
+// based invite only works for people LifeLenz/QSRSoft actually employs, so this manual form is the
+// ONE path to add someone who never appears in either roster -- and the person most likely to
+// need owner-tier access through that path is a business owner/operator (a franchise partner, a
+// second trusted operator per the beta-deployment plan), not "the developer." The value sent to
+// profiles.role is still the same 'owner' id and carries the same OWNER_PERMS tier -- only the
+// label shown in this one dropdown changes.
+const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.map(r => r.id === 'owner' ? { ...r, label: 'Owner / Operator' } : r);
 
 export function AddUserManuallyModal({ onChanged, onClose }) {
   const [name, setName] = useState('');
@@ -1286,6 +1347,15 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
   const [role, setRole] = useState('manager');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [access, setAccess] = useState('full');
+  // Time Off Admin grant (owner's own question, 2026-12-06: "if i sent an invite through there
+  // and wanted someone to have access to only admin functions in the time off section would that
+  // be judged based on role selection?" -- no, it never was: time_off_admins is its own authority
+  // tier, completely independent of profiles.role AND of the "Account Access Type" toggle below
+  // (which confines overall app-wide PANEL access, a different axis entirely -- see that toggle's
+  // own comment). Until now the only way to grant it was a separate step on the person's Users &
+  // Balances row after their account already existed. This checkbox drives that SAME real grant
+  // at invite time instead -- real, immediate, not deferred.
+  const [grantAdmin, setGrantAdmin] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -1308,7 +1378,8 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
     const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', email.trim()).maybeSingle();
     let applyNote;
     if (findErr || !prof?.id) {
-      applyNote = 'Their account hasn’t shown up here yet -- set their role and store on their Users & Balances row once it appears (usually within a few seconds).';
+      applyNote = 'Their account hasn’t shown up here yet -- set their role and store on their Users & Balances row once it appears (usually within a few seconds)' +
+        (grantAdmin ? ', and grant Time Off Admin there too.' : '.');
     } else {
       const { error: updErr } = await supabase.from('profiles').update({ role, accessible_locs: accessLocs }).eq('id', prof.id);
       applyNote = updErr
@@ -1324,6 +1395,14 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
         applyNote += overrideErr
           ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they may see more than Time Off until an admin re-applies it (Admin > Users > 🧩 Panel Access > Apply Time Off only lockdown).`
           : ` Time Off only lockdown applied (${rows.length} panel rules).`;
+      }
+      // Time Off Admin grant -- a separate, real, independent write (see this component's own
+      // state comment on grantAdmin for why it's not the same axis as the lockdown above).
+      if (grantAdmin) {
+        const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id });
+        applyNote += grantErr
+          ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users & Balances row.`
+          : ' Time Off Admin granted.';
       }
     }
     setSaving(false);
@@ -1345,12 +1424,33 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
           MANUAL_ROLE_OPTIONS.map(r => h('option', { key: r.id, value: r.id }, r.label))),
         access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Set to Manager (lowest privilege) as a sane default while "Time Off only" is selected -- the real lockdown below is independent of this.')),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store / scope'),
-        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', value: locValue, onChange: setLocValue })),
+        // multi: true -- a business owner/operator or patch-spanning hire often needs an arbitrary
+        // combination of stores that doesn't line up with any existing State/Patch grouping (owner
+        // request, 2026-12-06). The same picker visit-readiness.js already ships for exactly this:
+        // pick individual stores freely, or use "+ Add group…" to bulk-add/remove a whole
+        // State/Patch at once as a shortcut, never a constraint -- any store can still be added or
+        // dropped on its own regardless of which groups it belongs to.
+        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue })),
       div(null,
-        div({ style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, 'App access'),
+        // Renamed from "App access" (owner ask, 2026-12-06) -- unchanged underneath, still the
+        // same real panel-access-lockdown toggle described in this component's own header comment.
+        div({ style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, 'Account Access Type'),
         h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
         access === 'timeoff_only' && div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6, lineHeight: 1.4 } },
           '"Time Off only" writes an explicit Deny for every other panel in the app (not just a role-based narrowing) plus a guaranteed Allow for Time Off -- independent of whatever role they end up with, including later changes. One known limit: a panel added to the app after this is applied isn\'t covered until the lockdown is re-applied (Admin > Users > 🧩 Panel Access).')),
+      div(null,
+        // Separate from Account Access Type above -- that toggle confines WHICH PANELS this
+        // person can see app-wide; this one grants Time Off Admin, a flat authority tier scoped
+        // only to the Time Off panel's own admin surfaces (Users & Balances, Reports, Settings,
+        // every request). The two are independent and can be combined any way (e.g. "Time Off
+        // only" + "Time Off Admin" for a business owner/operator who only needs to administer
+        // time off and nothing else in the app).
+        div({ style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, 'Time Off Admin'),
+        h(SegmentedPills, { value: grantAdmin ? 'admin' : 'user', onChange: v => setGrantAdmin(v === 'admin'), options: [{ id: 'user', label: 'Regular user' }, { id: 'admin', label: 'Time Off Admin' }] }),
+        div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } },
+          grantAdmin
+            ? 'Grants Time Off Admin on invite -- full access to Users & Balances, Reports, Settings, and every request.'
+            : 'No Time Off Admin access -- sees and requests their own time off (plus whoever they oversee via Role, if anyone).')),
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--text2)' } }, msg),
       div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
         btn({ onClick: onClose, style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontWeight: 700 } }, 'Cancel'),
@@ -2941,7 +3041,7 @@ export function TimeOffPanel({ onClose }) {
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
-      person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges,
+      person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments,
       onClose: () => setPersonModal(null),
       onDecide: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); },
     }),

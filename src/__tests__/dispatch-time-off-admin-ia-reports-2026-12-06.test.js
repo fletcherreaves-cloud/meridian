@@ -40,6 +40,7 @@ const savePanelAccessOverridesBatch = vi.fn().mockResolvedValue({ error: null, r
 const applyAutoGrant = vi.fn().mockResolvedValue({ error: null, applied: true });
 const proposeBalanceChange = vi.fn().mockResolvedValue({ error: null, id: 'bcr1' });
 const decideBalanceChangeRequest = vi.fn().mockResolvedValue({ error: null });
+const grantTimeOffAdmin = vi.fn().mockResolvedValue({ error: null });
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
@@ -47,7 +48,7 @@ vi.mock('../lib/supabase.js', () => ({
   loadTimeOffPolicies: vi.fn().mockResolvedValue(null),
   saveTimeOffPolicies: vi.fn().mockResolvedValue({ error: null }),
   loadTimeOffAdmins: vi.fn().mockResolvedValue([]),
-  grantTimeOffAdmin: vi.fn().mockResolvedValue({ error: null }),
+  grantTimeOffAdmin: (...a) => grantTimeOffAdmin(...a),
   revokeTimeOffAdmin: vi.fn().mockResolvedValue({ error: null }),
   loadTimeOffBalances: vi.fn().mockResolvedValue([]),
   saveTimeOffBalance: vi.fn().mockResolvedValue({ error: null }),
@@ -123,6 +124,8 @@ beforeEach(() => {
   applyAutoGrant.mockResolvedValue({ error: null, applied: true });
   proposeBalanceChange.mockClear();
   decideBalanceChangeRequest.mockClear();
+  grantTimeOffAdmin.mockClear();
+  grantTimeOffAdmin.mockResolvedValue({ error: null });
   fromMock.mockReset();
 });
 
@@ -636,6 +639,122 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(container.textContent).toContain('Time Off only lockdown could not be saved');
+      expect(container.textContent).toContain('permission denied');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Owner ask, 2026-12-06: "two different meanings of owner need to stay distinct" -- this modal
+  // is the one invite path for someone who never appears in a LifeLenz/QSRSoft roster (a real
+  // business owner/operator, not Fletcher), so its 'owner' option must not read as "the developer."
+  it('labels the owner role option "Owner / Operator", not "Owner / Developer", while keeping its value "owner"', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    const roleSelect = container.querySelector('select');
+    const ownerOpt = [...roleSelect.querySelectorAll('option')].find(o => o.value === 'owner');
+    expect(ownerOpt.textContent).toBe('Owner / Operator');
+    expect(container.textContent).not.toContain('Owner / Developer');
+  });
+
+  // Owner ask, 2026-12-06: "need a way to assign store/scope to multiple locations that may not
+  // fit into current patches and groupings" -- same multi:true arbitrary-combination picker
+  // visit-readiness.js already ships, not the single hierarchical pick.
+  it('Store / scope uses the multi-select picker, so an arbitrary combination of stores can be chosen', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    expect(container.textContent).toContain('+ Add group…');
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Clear')).toBe(true);
+  });
+
+  // "App access" renamed "Account Access Type" (owner ask, 2026-12-06) -- label only, the real
+  // panel-lockdown mechanism underneath (tested above) is unchanged.
+  it('labels the lockdown toggle "Account Access Type", not "App access"', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    expect(container.textContent).toContain('Account Access Type');
+    expect(container.textContent).not.toContain('App access');
+  });
+
+  // Time Off Admin grant (owner's own question, 2026-12-06: "would Time Off Admin be judged
+  // based on role selection? ... if i wanted someone to have access to only admin functions in
+  // the time off section"). Answer was no -- time_off_admins is a separate authority tier,
+  // completely independent of Role and of Account Access Type (the panel-lockdown toggle tested
+  // above). This closes the real gap: granting it used to require a separate step on the
+  // person's Users & Balances row after their account already existed.
+  it('picking "Time Off Admin" grants it for real once the new profile is found, independent of Account Access Type', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-admin-id' }, error: null }) }) }),
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          };
+        }
+        throw new Error('unexpected table ' + table);
+      });
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'New Owner-Operator'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'operator@example.com'); });
+      const adminBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Time Off Admin');
+      await act(async () => { adminBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'new-admin-id' });
+      expect(container.textContent).toContain('Time Off Admin granted.');
+      // Account Access Type was never touched -- Full Meridian access (the default), no lockdown.
+      expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaving it at "Regular user" (the default) never calls grantTimeOffAdmin', async () => {
+    vi.useFakeTimers();
+    try {
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-user-id' }, error: null }) }) }),
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          };
+        }
+        throw new Error('unexpected table ' + table);
+      });
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'New Manager'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'mgr3@example.com'); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(grantTimeOffAdmin).not.toHaveBeenCalled();
+      expect(container.textContent).not.toContain('Time Off Admin granted.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a grantTimeOffAdmin failure surfaces honestly, same pattern every other apply-step failure in this modal uses', async () => {
+    vi.useFakeTimers();
+    try {
+      grantTimeOffAdmin.mockResolvedValueOnce({ error: 'permission denied' });
+      fromMock.mockImplementation((table) => {
+        if (table === 'profiles') {
+          return {
+            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-admin-id2' }, error: null }) }) }),
+            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+          };
+        }
+        throw new Error('unexpected table ' + table);
+      });
+      const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+      await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Another Operator'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'operator2@example.com'); });
+      const adminBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Time Off Admin');
+      await act(async () => { adminBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(container.textContent).toContain('Time Off Admin could not be granted automatically');
       expect(container.textContent).toContain('permission denied');
     } finally {
       vi.useRealTimers();
