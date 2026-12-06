@@ -166,9 +166,40 @@ shape assumptions), so the resolution belongs in the view layer, not a one-line 
 
 - **The `nextOverseerOf()` district/patch-tier fallback is unwired** -- see the dedicated section
   above. Needs a roster-based personKey->personId lookup in the view layer.
-- **Escalation timers firing automatically.** `escalate_after_hours` is stored and snapshotted,
-  but nothing currently walks it forward -- needs a scheduled job (same shape as
-  `scripts/sage-run.mjs`'s hourly Action), not a UI concern.
+- ✅ **Escalation timers -- SHIPPED 2026-12-06 (v5.925), do not re-build.**
+  `scripts/time-off-escalate.mjs`, run hourly at :17 by `.github/workflows/time-off-escalate.yml`
+  ("Time Off Escalation Timers" -- watched by `sync-failure-watch.yml`, catalogued in
+  `src/engine/pull-catalog.js` as `selfGated`, pause-only). Same shape as `sage-run.mjs`:
+  service-role client (`VITE_SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`, via
+  `scripts/lib/safe-supabase-client.mjs`), no new secrets. All decision logic is the pure
+  `planEscalations()` / `stepActiveSince()` in `src/engine/time-off.js` (16 tests in
+  `time-off-engine.test.js`); the script only does I/O. How it works:
+  - **Only the ACTIVE step's clock runs** (`step_order = time_off_requests.current_step`). A
+    step's clock starts when it became active: the request's `created_at` for the first step, else
+    the previous step's `escalated_at` (or `decided_at`). So each new approver gets a full fresh
+    window, and a long job outage escalates at most ONE step per request per run, never a cascade.
+  - On escalate: step -> `decision='escalated'`, `escalated_at=now` (guarded `decision='pending'`);
+    audit row `action:'request.escalate'`, `target_type:'time_off_requests'`, `actor_id:null`
+    (system), `device_info:'github-actions:time-off-escalate'`; then `current_step` advances to
+    the next EXISTING step_order (gaps tolerated), guarded on the old `current_step`. **This job is
+    the first and only writer of `current_step` in the app.**
+  - Idempotent: an escalated step is never re-planned; both writes are compare-and-swap. If a run
+    dies between the step write and the `current_step` write, the next run sees an already-
+    escalated active step and does an advance-only repair (no second audit row).
+  - **Exhausted chain** (last step's window elapsed, nothing after it): deliberately NOT marked
+    `escalated` -- the schema defines that as "moved on to the next step" -- logged as
+    `exhausted` in the job output, no write.
+  - `workflow_dispatch` takes `dry_run=1` (plan + print, no writes) -- the sensible first run.
+  - **Real limitation: never run against production.** No live Supabase run happened in the
+    session that built it (by instruction), so the step-walking is unit-tested but has not yet
+    touched a real `time_off_approval_steps` row -- in particular the PostgREST embedded select
+    (`time_off_requests` -> `time_off_approval_steps(...)` via the `request_id` FK) is unexercised.
+    First real run should be a manual `dry_run=1` dispatch.
+  - **Known interaction, not a bug in this job:** the Approvals tab still decides at the REQUEST
+    level (`decideTimeOffRequest`) and never reads `current_step` or per-step decisions, so an
+    escalation is visible in the audit log and on the step rows, but the Approvals queue doesn't
+    yet route by `current_step` / `approver_person_id`. Wiring the queue to the active step is the
+    natural follow-up.
 - **A separate mobile layout.** The one panel is responsive instead of the mockup's separate
   `Request-Mobile.dc.html` page.
 - **Sync Exceptions' "new or possibly eligible" / "flagged inactive" detection** currently reads
