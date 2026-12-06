@@ -9003,29 +9003,171 @@ export async function revokeTimeOffAdmin(personId) {
   return { error: null };
 }
 
+// `grant_source` ('auto' | 'manual') added 2026-12-06 for the auto grant-calculation engine
+// (src/engine/time-off-grants.js) -- see schema-time-off-auto-grants-2026-12-06.sql's header for
+// the full why. `.select` lists it explicitly rather than `select('*')` so a pre-migration
+// database (the column doesn't exist yet) fails loudly via the same try/console.warn/return-[]
+// path every other loader here already uses, instead of a silent partial read.
 export async function loadTimeOffBalances({ year } = {}) {
   if (!supabase) return [];
   let q = supabase.from('time_off_balances')
-    .select('person_id, loc, bucket, year, granted_days, carried_in_days, used_days, adjusted_days, updated_at');
+    .select('person_id, loc, bucket, year, granted_days, carried_in_days, used_days, adjusted_days, grant_source, updated_at');
   if (year) q = q.eq('year', year);
   const { data, error } = await q;
   if (error) { console.warn('[time_off_balances] load error:', error.message); return []; }
   return (data || []).map(r => ({
     personId: r.person_id, loc: r.loc, bucket: r.bucket, year: r.year,
     grantedDays: Number(r.granted_days), carriedInDays: Number(r.carried_in_days),
-    usedDays: Number(r.used_days), adjustedDays: Number(r.adjusted_days), updatedAt: r.updated_at,
+    usedDays: Number(r.used_days), adjustedDays: Number(r.adjusted_days),
+    grantSource: r.grant_source || 'manual', updatedAt: r.updated_at,
   }));
 }
 
+// The existing ADMIN-TYPED edit path -- always writes grant_source:'manual', on every call,
+// including a re-save that happens to match what the auto engine would have suggested. The
+// PROVENANCE is "a human saved this," never "the number happens to agree" -- see
+// schema-time-off-auto-grants-2026-12-06.sql's header for why that distinction is load-bearing
+// (it's what makes applyAutoGrant below safe to call again later without clobbering this).
 export async function saveTimeOffBalance({ personId, loc, bucket, year, grantedDays, carriedInDays, adjustedDays }) {
   if (!supabase) return { error: 'Supabase not configured' };
-  const row = { person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket, year, updated_at: new Date().toISOString() };
+  const row = { person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket, year, grant_source: 'manual', updated_at: new Date().toISOString() };
   if (grantedDays != null) row.granted_days = grantedDays;
   if (carriedInDays != null) row.carried_in_days = carriedInDays;
   if (adjustedDays != null) row.adjusted_days = adjustedDays;
   const { error } = await supabase.from('time_off_balances').upsert(row, { onConflict: 'person_id,bucket,year' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'balance.adjust', targetType: 'time_off_balances', targetId: `${personId}:${bucket}:${year}`, after: { grantedDays, carriedInDays, adjustedDays } });
+  return { error: null };
+}
+
+// ============================================================================
+// Auto grant-calculation engine -- the DB side (owner ask, 2026-12-06). The pure math lives in
+// src/engine/time-off-grants.js (computeAutoGrantEntitlement/autoGrantForRosterRow); this is just
+// the hire-date read and the "never clobber a manual entry" guarded write.
+// ============================================================================
+
+// `lifelenz_employee_roster` (hire_date) is RLS-gated to Owner/Admin/DO ONLY
+// (schema-lifelenz-employee-roster.sql's role policy) -- a wage-adjacent table, same gate as the
+// pay-rate fields it shares a row with. A caller whose role can't pass that gate gets an empty
+// array here (RLS silently returns zero rows, not an error) -- NOT a crash, and the auto-grant
+// engine already degrades correctly for that case (computeAutoGrantEntitlement's
+// reason:'no_hire_date'). This means "Apply Auto Grants" only ever produces real suggestions when
+// run by an Owner/Admin/DO session (or a Time Off Admin who also happens to hold one of those
+// roles) -- flagged plainly in the PR body, not hidden.
+// Paginated via fetchAll, same reason loadLifelenzEmployeeRoster() just above is: this table
+// holds 1924 rows (measured live, service-role read) and an unpaged select is capped at 1000 by
+// PostgREST, so a plain select here would silently miss roughly the second half of the roster --
+// exactly the bug already found and fixed for that other loader.
+export async function loadLifelenzHireDates() {
+  if (!supabase) return [];
+  const data = await fetchAll((from, to) => supabase.from('lifelenz_employee_roster')
+    .select('person_key, hire_date')
+    .order('loc').order('person_key').range(from, to), 1000, 'lifelenz_employee_roster hire_date');
+  return (data || []).map(r => ({ personKey: r.person_key, hireDate: r.hire_date }));
+}
+
+// The guarded write: computes nothing itself (the caller passes the already-computed
+// `grantedDays`, from computeAutoGrantEntitlement) and only ever writes when there is no existing
+// row OR the existing row is still grant_source:'auto' -- a 'manual' row is read and left
+// untouched, every time, no exceptions. Returns {applied:true} on a real write,
+// {applied:false, skipped:'manual'} when a human's value was correctly left alone, or
+// {error} on a real failure.
+export async function applyAutoGrant({ personId, loc, bucket, year, grantedDays }) {
+  if (!supabase) return { error: 'Supabase not configured', applied: false };
+  const { data: existing, error: selErr } = await supabase.from('time_off_balances')
+    .select('grant_source').eq('person_id', personId).eq('bucket', bucket).eq('year', year).maybeSingle();
+  if (selErr) return { error: selErr.message, applied: false };
+  if (existing && existing.grant_source === 'manual') return { error: null, applied: false, skipped: 'manual' };
+  const row = {
+    person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket, year,
+    granted_days: grantedDays, grant_source: 'auto', updated_at: new Date().toISOString(),
+  };
+  const { error } = await supabase.from('time_off_balances').upsert(row, { onConflict: 'person_id,bucket,year' });
+  if (error) return { error: error.message, applied: false };
+  await writeTimeOffAuditLog({ action: 'balance.auto_grant', targetType: 'time_off_balances', targetId: `${personId}:${bucket}:${year}`, after: { grantedDays } });
+  return { error: null, applied: true };
+}
+
+// ============================================================================
+// Direct-report-level balance-change requests -- propose (any GM+ for their own direct report),
+// decide (OM/DO or higher) (owner ask, 2026-12-06). See
+// schema-time-off-balance-change-requests-2026-12-06.sql for the table + RLS + the self-approval
+// guard trigger.
+// ============================================================================
+
+export async function loadBalanceChangeRequests({ status } = {}) {
+  if (!supabase) return [];
+  let q = supabase.from('time_off_balance_change_requests')
+    .select('id, proposer_id, target_person_id, loc, bucket, year, proposed_granted_days, proposed_carried_in_days, proposed_adjusted_days, reason, status, decided_by, decided_at, decision_note, created_at');
+  if (status) q = q.eq('status', status);
+  const { data, error } = await q.order('created_at', { ascending: false });
+  if (error) { console.warn('[time_off_balance_change_requests] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, proposerId: r.proposer_id, targetPersonId: r.target_person_id, loc: r.loc, bucket: r.bucket, year: r.year,
+    proposedGrantedDays: r.proposed_granted_days == null ? null : Number(r.proposed_granted_days),
+    proposedCarriedInDays: r.proposed_carried_in_days == null ? null : Number(r.proposed_carried_in_days),
+    proposedAdjustedDays: r.proposed_adjusted_days == null ? null : Number(r.proposed_adjusted_days),
+    reason: r.reason, status: r.status, decidedBy: r.decided_by, decidedAt: r.decided_at,
+    decisionNote: r.decision_note, createdAt: r.created_at,
+  }));
+}
+
+// `targetPersonId` must be a real direct report of the signed-in proposer -- enforced at THIS
+// layer (the caller, src/views/time-off.js, only ever offers this action for a row
+// buildDirectReports() already returned under the proposer's own key), not independently
+// re-verified in SQL -- same honest limitation schema-time-off-balance-change-requests-
+// 2026-12-06.sql's own header flags for its insert policy.
+export async function proposeBalanceChange({ targetPersonId, loc, bucket, year, proposedGrantedDays, proposedCarriedInDays, proposedAdjustedDays, reason }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await _currentUid();
+  const row = {
+    proposer_id: uid, target_person_id: targetPersonId,
+    loc: loc ? (String(loc).replace(/^0+/, '') || String(loc)) : null,
+    bucket, year, reason: reason || null,
+  };
+  if (proposedGrantedDays != null) row.proposed_granted_days = proposedGrantedDays;
+  if (proposedCarriedInDays != null) row.proposed_carried_in_days = proposedCarriedInDays;
+  if (proposedAdjustedDays != null) row.proposed_adjusted_days = proposedAdjustedDays;
+  const { data, error } = await supabase.from('time_off_balance_change_requests').insert(row).select('id').maybeSingle();
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'balance_change.propose', targetType: 'time_off_balance_change_requests', targetId: data?.id || null, after: row });
+  return { error: null, id: data?.id || null };
+}
+
+// Approving applies the proposed values straight to time_off_balances with grant_source:'manual'
+// (an approved human decision is exactly as authoritative as a direct admin edit, and must be
+// just as immune to a later auto-grant overwrite). Denying touches nothing but the request row
+// itself. The DB's own decision guard trigger (schema-time-off-balance-change-requests-
+// 2026-12-06.sql) independently blocks self-approval and re-deciding an already-decided row --
+// this function doesn't re-check those client-side, the same "the trigger is the real
+// enforcement" posture schema-time-off.sql's balance-floor trigger already established.
+export async function decideBalanceChangeRequest({ id, status, decisionNote }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await _currentUid();
+  const { data: reqRow, error: fetchErr } = await supabase.from('time_off_balance_change_requests').select('*').eq('id', id).maybeSingle();
+  if (fetchErr || !reqRow) return { error: fetchErr?.message || 'Balance-change request not found' };
+
+  const { error } = await supabase.from('time_off_balance_change_requests')
+    .update({ status, decided_by: uid, decided_at: new Date().toISOString(), decision_note: decisionNote || null })
+    .eq('id', id);
+  if (error) return { error: error.message };
+
+  if (status === 'approved') {
+    const balRow = {
+      person_id: reqRow.target_person_id, loc: reqRow.loc || '', bucket: reqRow.bucket, year: reqRow.year,
+      grant_source: 'manual', updated_at: new Date().toISOString(),
+    };
+    if (reqRow.proposed_granted_days != null) balRow.granted_days = reqRow.proposed_granted_days;
+    if (reqRow.proposed_carried_in_days != null) balRow.carried_in_days = reqRow.proposed_carried_in_days;
+    if (reqRow.proposed_adjusted_days != null) balRow.adjusted_days = reqRow.proposed_adjusted_days;
+    const { error: balErr } = await supabase.from('time_off_balances').upsert(balRow, { onConflict: 'person_id,bucket,year' });
+    if (balErr) return { error: `Approved, but could not apply to the balance: ${balErr.message}` };
+  }
+
+  await writeTimeOffAuditLog({
+    action: status === 'approved' ? 'balance_change.approve' : 'balance_change.deny',
+    targetType: 'time_off_balance_change_requests', targetId: id, before: reqRow, after: { status, decisionNote },
+  });
   return { error: null };
 }
 
