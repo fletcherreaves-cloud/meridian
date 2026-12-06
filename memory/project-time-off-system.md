@@ -117,6 +117,15 @@ exactly one tenant in production), and multi-tenant deployment is an explicit FU
 (CLAUDE.md's P4), not a current requirement. **Close this before onboarding a second real
 tenant** -- not before then.
 
+## Blackout Dates admin editor shipped (2026-12-06, same session as the Routing editor)
+
+Same gap shape Approval Routing had: `saveTimeOffBlackoutDate`/`deleteTimeOffBlackoutDate`
+already existed in `src/lib/supabase.js`, but the Policies tab only ever displayed existing rows
+as plain text. Now a real add/remove editor (org-wide or a specific store, start/end dates, an
+optional reason, and a "who can override this window" picker built from
+`src/engine/permissions.js`'s `DEFAULT_ROLES` -- deduped by level, since several role ids share a
+level and `requires_level` gates by level, not by a specific role id).
+
 ## Approval Routing admin UI shipped (2026-12-06, same day as the real build)
 
 `Admin > Routing` is now a real editor, not a read-only list -- add/remove an org-wide default,
