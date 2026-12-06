@@ -1,65 +1,52 @@
 // @ts-nocheck
 export default {version:'5.933', date:'2026-12-06', changes:[
-  'Time Off: "Time Off only" App-access toggle (Add User Manually) is now REALLY wired to the ' +
-  'live panel_access_overrides mechanism -- selecting it locks the new user to the lowest-' +
-  'privilege role (Manager) and writes a belt-and-suspenders ALLOW override guaranteeing they see ' +
-  'Time Off (savePanelAccessOverride). Honest limitation, stated in the UI and in code: this is ' +
-  'NOT a hard lockdown of every other panel -- the override table is per-panel allow/deny, not a ' +
-  'single "only this one panel" switch, so a DENY row for all ~94 other panels would be ' +
-  'impractical and wouldn\'t auto-cover a future panel. For a real per-panel lockdown, an admin ' +
-  'still uses Admin > Users\' own 🧩 Panel Access editor afterward.',
-  'New shared component, CapsuleToggle (PersonBadge.js) -- the mockup\'s exact flat, borderless, ' +
-  'neutral-capsule toggle (read directly off the Design artifact\'s own markup), genuinely ' +
-  'different from SegmentedPills\' bordered-pill/amber-accent idiom, so it ships as its own ' +
-  'component rather than a variant. Colors route through this app\'s real tokens (container ' +
-  'var(--surf2), active pill var(--text) on var(--surf)), checked against all 8 theme/mode blocks ' +
-  'for legible inversion in dark mode.',
-  'Time Off > Reports: the Organization/Operator/Patch/Location/Individual scope selector is now ' +
-  'one CapsuleToggle tier row. Clicking a tier defaults straight to the VIEWER\'S OWN scope at ' +
-  'that tier (a GM clicking Location sees their own store immediately, zero extra clicks) -- a ' +
-  'small "change →" link reveals a plain picker for a different instance only when needed. ' +
-  'Replaces the old LocationSelector dropdown + bolted-on Individual <select> entirely; the ' +
-  'report-filtering engine itself is unchanged.',
-  'Time Off panel: new Employee/Admin preview toggle (CapsuleToggle, admin-only) lets an admin see ' +
-  'exactly what a non-admin viewer of their own role/scope would see, then flip back instantly ' +
-  'with no data re-fetch. Purely a client-side render filter -- never touches RLS, roles, or ' +
-  'panel_access_overrides.',
-  'Time Off > Approvals: new admin-only "Needs action now" / "Coming up" landing section -- ' +
-  'oldest-pending highlight, open LifeLenz sync-exception count, requests starting in the next 14 ' +
-  'days, and the Reports engine\'s real at-risk-of-forfeiture count. Built entirely from state this ' +
-  'panel already loads; a per-step escalation-breach signal was deliberately left out since ' +
-  'nothing in this panel\'s state loads current_step/escalated_at yet -- not faked.',
-  'Time Off "My Time Off" (Home) rebuilt to the mockup\'s layout: greeting header with a "+ Request ' +
-  'Time Off" button (opens the existing request form, now in a modal rather than always on ' +
-  'screen), one balance card per real bucket the person actually holds (never a hardcoded ' +
-  'vacation+PTO pair) with a progress bar and a real pending-days/carryover-policy footer note, ' +
-  'plus "Your requests" and "Off this week" (real approved teammates at the viewer\'s own store, ' +
-  'this calendar week) cards.',
-  'Time Off > Team Calendar rebuilt to match the mockup exactly: large month/year title + store ' +
-  'subtitle, a dynamic legend (real leave-type buckets in use, plus a diagonal-hatch "Blackout" ' +
-  'swatch), full 6-row grid with grayed prior/next-month overflow days, per-person colored pills ' +
-  '("You" for the viewer\'s own time off, else first-name + last-initial), hatched blackout/' +
-  '"Store closed" cells (closed-day detection is a text heuristic on the blackout\'s own `reason` ' +
-  'field, not a second holiday calendar), and a bottom blackout-period banner with a "How ' +
-  'conflicts get resolved →" explainer.',
-  'New TimeOffBrandMark (icon tile + all-caps "TIME OFF" wordmark, owner-confirmed exactly) in the ' +
-  'panel header, and a new TimeOffProfileScreen (exported for the shell/avatar-menu dispatch to ' +
-  'reuse) -- identity, a real "who approves your requests" card (resolveApprovalChain), a ' +
-  'Notifications card (three toggles, HONESTLY local-only/localStorage -- no real delivery system ' +
-  'exists yet), an Account card (real email, a stubbed "change sign-in email" since there is no ' +
-  'real flow for that today), and a real Sign Out (the same supabase.auth.signOut() AuthGate.js ' +
-  'already calls).',
-  'The whole Time Off panel (every tab, including the new Profile screen) now always renders a ' +
-  'fixed, standalone white/light palette via a new [data-timeoff-root] token block in ' +
-  'meridian.css, independent of the app\'s current theme family or dark/light mode -- owner ' +
-  'decision, matching the mockup\'s own fixed look ("I like this look so much, we may default to ' +
-  'it throughout the app"). Deliberately NOT routed through the existing 4-theme/2-mode ladder, so ' +
-  'it stays easy to rename/promote later.',
-  '"Invite from LifeLenz Roster" is now manager-level and above only -- hourly crew are excluded ' +
-  'from the candidate list (owner ask). New engine/time-off.js isManagerCandidate()/' +
-  'MANAGER_JOB_CODES, measured against lifelenz-shift-jobs.js\'s own confirmed job-code->title map ' +
-  '(\'00641\' GM, \'00647\' Cert. Swing Mgr., \'00739\' Shift Manager Trainee, \'10001\' Dept Mgr I); ' +
-  'an org-assigned (staff_assignments) candidate always qualifies regardless of LifeLenz job code, ' +
-  'an unconfirmed/unmapped code is excluded rather than guessed in. Scoped to which candidates ' +
-  'show up in this one picker -- never touches an already-invited person\'s real role or access.',
+  'Minimal single-purpose shell for a Time-Off-only restricted user. The owner wants a user ' +
+  'restricted (via panel_access_overrides, 2026-12-06) down to exactly the Time Off panel to see ' +
+  'a dedicated, mockup-styled standalone app -- not the full power-user shell with everything ' +
+  'else hidden/grayed out. panel-registry.js gains a pure, exported ' +
+  'isRestrictedToTimeOffOnly(sees) -- true only when EVERY panel in PANELS (every kind: nav, ' +
+  'optional, test-kitchen, hub-tab, internal alike, not just the nav-rendered subset) is hidden ' +
+  'except time-off. Checking every panel matters: several registry panels carry perm:null ' +
+  '(about/workflow/sage/kb/task-queue/etc.) and are never gated by a role template alone, so a ' +
+  'caller that only scanned nav-section panels could wrongly call someone "restricted" while a ' +
+  'dozen other panels stay reachable by button or URL.',
+  'New src/app/shell-minimal.js: MinimalTimeOffShell -- a small rounded icon tile (calendar glyph, ' +
+  'mockup-matched) + "TIME OFF" wordmark on the left, the real NotificationBell (src/app/shell.js, ' +
+  'same perm(\'analytics.store\') gate it already has -- hides itself with nothing to show) and an ' +
+  'avatar circle on the right. No location pills, no date range, no SAGE shortcut, no search, no ' +
+  'sidebar -- Time Off\'s own internal tabs are this person\'s whole navigation by definition of ' +
+  'being restricted to one panel. Every color is a real theme token (var(--text)/var(--bg)/' +
+  'var(--surf)/var(--bdr)/var(--amber)/...), never the mockup\'s own literal hex -- including the ' +
+  'icon tile itself, whose fill/glyph (var(--text)/var(--bg)) deliberately inverts with the theme ' +
+  'instead of a hardcoded black-tile-white-icon pair that would vanish in dark mode.',
+  'Avatar hook for a parallel dispatch: MinimalAvatarMenu takes an onOpenProfile callback -- a ' +
+  'second, still-in-flight dispatch is building a dedicated Profile/Settings screen inside ' +
+  'src/views/time-off.js reached from this same avatar circle. That screen isn\'t on `main` yet, ' +
+  'so App.js passes no callback today; MinimalAvatarMenu falls back to a small local Sign-Out-only ' +
+  'dropdown (reusing the real SignOutBtn, src/components/AuthGate.js) in the meantime. Wiring the ' +
+  'real screen in once both PRs merge is a one-prop change, not a rewrite.',
+  'App.js wiring: seesPanel (the composed canSeePanel gate, dispatch 2026-12-06) now also feeds ' +
+  'timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel); a new early-return branch, checked ' +
+  'after every hook is declared (same hook-safety reasoning as the existing ?quickupload=1 early ' +
+  'return), renders MinimalTimeOffShell wrapping TimeOffPanel directly -- no RoutePanelShell chrome ' +
+  '(nothing to go "back" to) -- instead of the real AppSidebar+AppTopbar. Does not touch the ' +
+  'Time Off panel\'s own internal time_off_admins authority tier -- that stays entirely its own ' +
+  'concern, unaffected by which top-level chrome wraps it.',
+  'The non-negotiable property: with panel_access_overrides at zero live rows (true for every real ' +
+  'user today), this branch must never fire. New test file ' +
+  'dispatch-minimal-timeoff-shell-2026-12-06.test.js (23 tests) proves isRestrictedToTimeOffOnly is ' +
+  'false for every one of DEFAULT_ROLES\' real role templates against the real canSeePanel/PANELS ' +
+  'with overrides empty/undefined, plus the predicate\'s own pure-function behavior and a real ' +
+  'ReactDOMServer render of MinimalTimeOffShell (header text, no AppTopbar-only controls leaking ' +
+  'in, NotificationBell\'s own gate still applying, the onOpenProfile hook actually wired to the ' +
+  'avatar button). Separately confirmed live: a throwaway Vite-served harness screenshotted the ' +
+  'real MinimalTimeOffShell at desktop/mobile widths in light+dark mode (zero console errors ' +
+  'besides the expected favicon 404), and a stash-and-restore pass screenshotted the real, ' +
+  'unrestricted app shell before and after this change on the real dev server -- pixel-identical. ' +
+  'Harness deleted before push; git status confirmed clean.',
+  'Full suite 1002 files / 9223 tests passing. Build clean; eager payload 751.01 KB gzipped ' +
+  '(751.01 vs 750.29 KB before this change, +0.72 KB -- within the 850 KB budget, 98.99 KB ' +
+  'headroom remains). shell-minimal.js is intentionally small and statically imported (top-level ' +
+  'chrome, not a lazy panel) -- it reuses NotificationBell and SignOutBtn rather than adding new ' +
+  'eager weight for notifications or sign-out.',
 ]};
