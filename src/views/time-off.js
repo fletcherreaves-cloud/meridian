@@ -2008,9 +2008,6 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
 }
 
 // ============================================================================
-// Admin > Policies
-// ============================================================================
-// ============================================================================
 // Admin > Routing -- who approves what. Resolution order (engine/time-off.js's
 // resolveApprovalChain, unchanged by this UI): an individual override > a store override >
 // the org-wide default. Without at least an org-wide default row, a submitted request's
@@ -2315,7 +2312,11 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
   );
 }
 
-function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChanged }) {
+// AdminGrantCarryoverTab -- just the annual-grant/carryover/proration form, extracted out of the
+// former AdminPoliciesTab so it can be its own clearly-bounded Settings sub-section rather than
+// the top card in one continuous scroll (owner, 2026-12-06 follow-up: "come up with a way to
+// better separate the various settings so they dont appear to run on with one another").
+function AdminGrantCarryoverTab({ policies, onChanged }) {
   const [form, setForm] = useState(policies || {});
   const [saving, setSaving] = useState(false);
   useEffect(() => { setForm(policies || {}); }, [policies]);
@@ -2327,7 +2328,6 @@ function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChan
     onChanged();
   }
 
-  const nameOf = personId => roster.find(r => r.personId === personId)?.name || personId;
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
@@ -2380,13 +2380,65 @@ function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChan
       btn({ onClick: save, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Saving…' : 'Save defaults'),
     )),
-    h(AdminBlackoutsTab, { blackouts, onChanged }),
-    card(div({ style: { padding: 16 } },
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, 'Time Off Admins'),
-      !admins.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No explicit grants yet -- admin/owner roles already bypass this.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } }, admins.map(a =>
-          div({ key: a.personId, style: { fontSize: 12, color: 'var(--text2)' } }, `${nameOf(a.personId)}${a.superAdmin ? ' (super admin)' : ''}`))),
-    )),
+  );
+}
+
+// AdminAdminsListTab -- "who has Time Off admin rights", also extracted out of the former
+// AdminPoliciesTab for the same reason as AdminGrantCarryoverTab above: its own bounded section
+// instead of a trailing card nobody expects on a "Policies" screen.
+function AdminAdminsListTab({ admins, roster }) {
+  const nameOf = personId => roster.find(r => r.personId === personId)?.name || personId;
+  const roleOf = personId => roster.find(r => r.personId === personId)?.role || null;
+  function adminRow(a) {
+    const rowChildren = [
+      h(Avatar, { key: 'av', name: nameOf(a.personId), color: roleColor(roleOf(a.personId)), size: 28 }),
+      span({ key: 'nm', style: { fontSize: 12.5, fontWeight: 700 } }, nameOf(a.personId)),
+    ];
+    if (a.superAdmin) rowChildren.push(h(StatusPill, { key: 'sa', label: 'Super admin', tone: 'warn' }));
+    return div({ key: a.personId, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 4px' } }, rowChildren);
+  }
+  const body = !admins.length
+    ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No explicit grants yet -- admin/owner roles already bypass this.')
+    : div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } }, admins.map(adminRow));
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Access'), h(PageTitle, null, 'Time Off Admins')),
+    card(div({ style: { padding: 16 } }, body)),
+  );
+}
+
+// ============================================================================
+// Admin > Settings -- Grant & Carryover / Blackout Dates / Time Off Admins / Routing, merged
+// from the former separate Routing + Policies peer tabs (owner follow-up, 2026-12-06, same
+// night: "reports and settings still not consolidated? also, in settings come up with a way to
+// better separate the various settings so they dont appear to run on with one another"). Each
+// domain is its own UnderlineTabs sub-section (PersonBadge.js -- the same flat-peer-tab idiom
+// this file already uses one level up) instead of one continuous stack of same-looking cards, so
+// switching domains reads as a deliberate context change rather than a scroll position. This is
+// the "sub-nav" choice over an accordion or a labeled-section scroll: Routing and Blackout Dates
+// in particular each already carry their own non-trivial form + list, and showing all four open
+// at once would just recreate the original "everything runs together" problem one level down.
+// `prefill` (a suggestApprovalRouting() result handed from Users & Balances) jumps straight to
+// the Routing sub-section -- same prefill object AdminRoutingTab itself already knows how to
+// consume; this component only decides WHICH sub-section to land on.
+// ============================================================================
+const SETTINGS_SECTIONS = [
+  { id: 'grant', label: 'Grant & Carryover' },
+  { id: 'blackouts', label: 'Blackout Dates' },
+  { id: 'admins', label: 'Time Off Admins' },
+  { id: 'routing', label: 'Routing' },
+];
+
+function AdminSettingsTab({ policies, routing, blackouts, admins, roster, onChanged, staffAssignments, prefill }) {
+  const [section, setSection] = useState('grant');
+  useEffect(() => { if (prefill) setSection('routing'); }, [prefill]);
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Settings')),
+    h(UnderlineTabs, { tabs: SETTINGS_SECTIONS, value: section, onChange: setSection }),
+    section === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged }),
+    section === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged }),
+    section === 'admins' && h(AdminAdminsListTab, { admins, roster }),
+    section === 'routing' && h(AdminRoutingTab, { routing, roster, onChanged, staffAssignments, prefill }),
   );
 }
 
@@ -2396,6 +2448,15 @@ function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChan
 // breakdown, at-risk-of-forfeiture banner, Export CSV). Everything here is a derivation over
 // `balances`/`policies` this panel already loaded for other tabs -- see timeOffUtilizationReport's
 // own header comment (engine/time-off.js) for why no new Supabase read was needed.
+//
+// Sub-nav (added 2026-12-06, same-night follow-up: "reports and settings still not
+// consolidated?"): Sync Exceptions moved from its own top-level peer tab to a sub-section HERE,
+// reached via an UnderlineTabs row below the Reports header -- same component, same visual
+// idiom, one level down, rather than a second top-level tab for something that's really a
+// roster-hygiene detail view, not a peer of Reports itself. AdminSyncTab's own detection/
+// dismiss/invite logic is completely unchanged, just re-parented; `jumpTo` lets a caller land
+// directly on the Sync Exceptions sub-section (Approvals' and Users & Balances' "→ Review
+// exceptions" links both set `{ section: 'sync' }` and switch the shell to this tab in one move).
 //
 // Scope selector -- the mockup's own hierarchy is Organization / Operator / Patch / Location /
 // Individual, rendered (2026-12-06, follow-on dispatch) as one CapsuleToggle tier row rather
@@ -2480,7 +2541,13 @@ export function reportsTierScope(tier, { me, tree, roster } = {}) {
   return { scopeValue: { level: 'all', id: null }, individualPersonId: '' }; // 'organization' (and any unknown tier)
 }
 
-export function AdminReportsTab({ balances, policies, roster, me }) {
+export function AdminReportsTab({ balances, policies, roster, me, accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
+  const [section, setSection] = useState('utilization');
+  // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
+  // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
+  // even one naming the same section twice in a row, so clicking "→ Review exceptions" always
+  // lands there regardless of what sub-section was showing before.
+  useEffect(() => { if (jumpTo && jumpTo.section) setSection(jumpTo.section); }, [jumpTo]);
   const [tier, setTier] = useState('organization');
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
   const [individualPersonId, setIndividualPersonId] = useState('');
@@ -2488,6 +2555,16 @@ export function AdminReportsTab({ balances, policies, roster, me }) {
   const year = YEAR();
   const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
   const storeLabelOf = loc => sNameC(unpadLoc(loc));
+  // Same detectSyncExceptions() detection AdminSyncTab itself runs -- read here only to show a
+  // live count on the sub-nav's "Sync Exceptions" label, never to duplicate its logic.
+  const exceptionCount = useMemo(() => {
+    const { newOrEligible, flaggedInactive } = detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals });
+    return newOrEligible.length + flaggedInactive.length;
+  }, [roster, statusChanges, accountStatus, dismissals]);
+  const REPORTS_SECTIONS = [
+    { id: 'utilization', label: 'Utilization' },
+    { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
+  ];
 
   function pickTier(nextTier) {
     setTier(nextTier);
@@ -2543,8 +2620,11 @@ export function AdminReportsTab({ balances, policies, roster, me }) {
       : 'Carryover is use-it-or-lose-it -- any unused balance is forfeited when the year resets Jan 1.';
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
+    h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
+    section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-      div(null, h(Eyebrow, null, 'Utilization & balance reporting'), h(PageTitle, null, 'Reports')),
+      div(null, h(Eyebrow, null, 'Utilization & balance reporting'), h(PageTitle, null, 'Utilization')),
       btn({ onClick: doExportCsv,
         style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
         '⬇ Export CSV')),
@@ -2600,6 +2680,8 @@ export function AdminReportsTab({ balances, policies, roster, me }) {
               g.utilizationPct == null ? '—' : `${(g.utilizationPct * 100).toFixed(0)}% · ${g.peopleCount} ${g.peopleCount === 1 ? 'person' : 'people'}`),
           ))),
     )),
+    ),
+    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }),
   );
 }
 
@@ -2608,9 +2690,17 @@ export function AdminReportsTab({ balances, policies, roster, me }) {
 // See TimeOffPanel's own call site for the full "why flat, why these tabs, why the Approvals
 // judgment call" writeup; this is just the resulting list, extracted so a test can assert the
 // rule directly rather than through a full render.
-// `iManageDirectReports` (added 2026-12-06, additive/optional -- every existing call site that
+// Consolidated 2026-12-06 (owner follow-up: "reports and settings still not consolidated?").
+// 'sync' (Sync Exceptions) moved from its own peer tab to a sub-section INSIDE 'reports' (see
+// AdminReportsTab's own sub-nav); 'routing' and 'policies' merged into one 'settings' tab (see
+// AdminSettingsTab). Six flat peer tabs for an admin now, not eight -- the tab BAR is what the
+// owner meant by "run on with one another" this round, same spirit as the earlier flat-vs-nested
+// pass, just one level further: fewer top-level tabs, with the former tabs' real functionality
+// still fully reachable as sub-sections, not removed or hidden.
+//
+// `iManageDirectReports` (added same night, additive/optional -- every existing call site that
 // passes only {isAdmin, iOversee} is unaffected) is true for a GM+ who has at least one direct
-// report per buildDirectReports() -- the new "propose a balance change for my own direct reports"
+// report per buildDirectReports() -- the "propose a balance change for my own direct reports"
 // surface this dispatch adds. Shown REGARDLESS of isAdmin (a Time Off Admin who also manages
 // people keeps seeing it too -- same "every employee-visible tab is still a valid admin tab"
 // invariant this function's own header comment already promises, which a `!isAdmin` guard here
@@ -2627,10 +2717,8 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     (isAdmin || iOversee) && { id: 'approvals', label: 'Approvals' },
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     isAdmin && { id: 'users', label: 'Users & Balances' },
-    isAdmin && { id: 'sync', label: 'Sync Exceptions' },
-    isAdmin && { id: 'routing', label: 'Routing' },
     isAdmin && { id: 'reports', label: 'Reports' },
-    isAdmin && { id: 'policies', label: 'Policies' },
+    isAdmin && { id: 'settings', label: 'Settings' },
   ].filter(Boolean);
 }
 
@@ -2677,9 +2765,17 @@ export function TimeOffPanel({ onClose }) {
   // the SAME modal instead of each rolling its own. See PersonDrilldownModal's own header for why
   // this never needs a new query or a new permission check.
   const [personModal, setPersonModal] = useState(null);
-  // A suggestApprovalRouting() result handed from a Users & Balances card to the Routing tab's
-  // add-step form (pre-fill only -- never saved without the admin's own "Add step" click).
+  // A suggestApprovalRouting() result handed from a Users & Balances card to the Routing
+  // sub-section's add-step form (pre-fill only -- never saved without the admin's own "Add step"
+  // click). AdminSettingsTab jumps straight to its Routing sub-section whenever this is non-null.
   const [routingPrefill, setRoutingPrefill] = useState(null);
+  // A jump-to-sub-section signal for the Reports tab's own sub-nav (Utilization / Sync
+  // Exceptions) -- Approvals' and Users & Balances' "→ Review exceptions" links both need to land
+  // on the Sync Exceptions sub-section specifically, not just the Reports tab's default. A fresh
+  // object each time (not a bare string) so clicking the same link twice in a row still re-fires
+  // the effect that reads it, even though the target section hasn't changed.
+  const [reportsJump, setReportsJump] = useState(null);
+  const goToSyncExceptions = useCallback(() => { setReportsJump({ section: 'sync' }); setTab('reports'); }, []);
 
   const loadAll = useCallback(async () => {
     setError('');
@@ -2791,9 +2887,12 @@ export function TimeOffPanel({ onClose }) {
   // one "Admin" wrapper tab with its own separate sub-tab row, which is how this file had it
   // before this pass. This app's admin surface is bigger than those four mockup screens (Sync
   // Exceptions, Approval Routing both pre-date this dispatch and have no mockup page of their
-  // own) -- they're kept as additional flat peer tabs rather than removed or re-nested, since
-  // folding working functionality back under a wrapper (or hiding it) was never asked for; only
-  // the VISUAL/structural flatness was. Order: the mockup's own four first, then the two extras.
+  // own) -- kept as real functionality, never removed, but NOT as two more flat peer tabs either:
+  // same-night follow-up from the owner ("reports and settings still not consolidated?") moved
+  // Sync Exceptions to a sub-section inside Reports, and merged Routing + Policies into one
+  // Settings tab (see AdminReportsTab's and AdminSettingsTab's own sub-nav + header comments).
+  // Order: the mockup's own four tab concepts first (request/calendar/approvals/users), then
+  // Reports and Settings.
   //
   // Judgment call (task explicitly asked for one, documented here): for an admin, Approvals is
   // now ALWAYS one of the flat peer tabs, shown even with nothing pending (ApprovalsTab already
@@ -2830,18 +2929,16 @@ export function TimeOffPanel({ onClose }) {
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
       tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); } }),
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
-        isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: () => setTab('sync'), onGoToReports: () => setTab('reports'),
+        isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
         balanceChangeRequests }),
       tab === 'team-balances' && h(TeamBalancesTab, {
         me, directReports: myDirectReports, balances,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
-      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setTab('sync'), statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('routing'); }, hireDates }),
-      tab === 'sync' && effectiveAdmin && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson }),
-      tab === 'routing' && effectiveAdmin && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me }),
-      tab === 'policies' && effectiveAdmin && h(AdminPoliciesTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll }),
+      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
+      tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges,
