@@ -41,6 +41,9 @@ const applyAutoGrant = vi.fn().mockResolvedValue({ error: null, applied: true })
 const proposeBalanceChange = vi.fn().mockResolvedValue({ error: null, id: 'bcr1' });
 const decideBalanceChangeRequest = vi.fn().mockResolvedValue({ error: null });
 const grantTimeOffAdmin = vi.fn().mockResolvedValue({ error: null });
+// "prompt new users for them when in the invite process" (2026-12-06) -- the manually-supplied
+// email, persisted so this candidate's email is remembered next time.
+const saveOrgEmailDirectoryEntry = vi.fn().mockResolvedValue({ error: null });
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
@@ -86,6 +89,12 @@ vi.mock('../lib/supabase.js', () => ({
   loadBalanceChangeRequests: vi.fn().mockResolvedValue([]),
   proposeBalanceChange: (...a) => proposeBalanceChange(...a),
   decideBalanceChangeRequest: (...a) => decideBalanceChangeRequest(...a),
+  // Work-domain email directory (2026-12-06, owner ask) -- loadOrgEmailDirectory stays empty by
+  // default here (these fixtures build `email`/`preferredEmail` directly, no roster-build pass
+  // through buildEligibleRoster needed for these component-level tests).
+  loadOrgEmailDirectory: vi.fn().mockResolvedValue([]),
+  saveOrgEmailDirectory: vi.fn().mockResolvedValue({ saved: true, count: 0 }),
+  saveOrgEmailDirectoryEntry: (...a) => saveOrgEmailDirectoryEntry(...a),
 }));
 
 import { timeOffUtilizationReport, timeOffReportCsvRows } from '../engine/time-off.js';
@@ -118,6 +127,7 @@ async function mount(el) {
 beforeEach(() => {
   signInWithOtp.mockClear();
   dismissTimeOffException.mockClear();
+  saveOrgEmailDirectoryEntry.mockClear();
   savePanelAccessOverridesBatch.mockClear();
   savePanelAccessOverridesBatch.mockResolvedValue({ error: null, rows: [] });
   applyAutoGrant.mockClear();
@@ -321,12 +331,15 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     expect(container.textContent).not.toContain('Jordan Casey');
   });
 
-  it('renders "Invite from LifeLenz Roster" and "+ Add User Manually" buttons that open their modals', async () => {
+  // Renamed 2026-12-06 (owner ask) from "Invite from LifeLenz Roster" -- the picker always drew
+  // from three sources (LifeLenz + staff_assignments + the org-structure email directory), not
+  // just LifeLenz, so the old name was never accurate.
+  it('renders "Invite from Employee Roster" and "+ Add User Manually" buttons that open their modals', async () => {
     const { container } = await mount(h(AdminUsersTab, {
       roster, balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {},
       statusChanges: null, accountStatus: [], dismissals: [], onOpenPerson: () => {},
     }));
-    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Invite from LifeLenz Roster'));
+    const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Invite from Employee Roster'));
     const addBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('+ Add User Manually'));
     expect(inviteBtn).toBeTruthy();
     expect(addBtn).toBeTruthy();
@@ -338,7 +351,7 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     const cancelBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Cancel');
     await act(async () => { cancelBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('Invite from LifeLenz Roster');
+    expect(container.textContent).toContain('Invite from Employee Roster');
   });
 
   // ── Auto grant-calculation (2026-12-06 follow-on dispatch) ──────────────────────────────────
@@ -437,8 +450,12 @@ describe('RosterInviteModal -- real invite mechanism', () => {
     const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
     const rows = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Already Has Account') && d.querySelector('button, [class]'));
     expect(container.textContent).toContain('Already has an account');
-    // No active "Invite" control for this specific person -- only 2 Invite buttons total (Casey T., No Email Person).
-    expect([...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite' || b.textContent === 'Sending…').length).toBe(2);
+    // No active "Invite" control for this specific person -- only 1 real Invite button (Casey
+    // T., who has an email on file). "No Email Person" gets an "Add email…" prompt instead of
+    // a doomed-to-fail Invite click (owner ask, 2026-12-06: "prompt new users for them") -- see
+    // the dedicated "no email on file" test below for that flow.
+    expect([...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite' || b.textContent === 'Sending…').length).toBe(1);
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Add email…')).toBe(true);
   });
 
   it('an org-assigned candidate with no confirmed LifeLenz job code still qualifies (staff_assignments targets are never hourly crew)', async () => {
@@ -472,12 +489,25 @@ describe('RosterInviteModal -- real invite mechanism', () => {
     expect(container.textContent).toContain('Sign-in link sent to casey@example.com');
   });
 
-  it('a candidate with no email on file gets an honest message and never calls signInWithOtp', async () => {
+  // Owner ask, 2026-12-06: "prompt new users for them when in the invite process and tie their
+  // login to them once supplied" -- a candidate with no email no longer gets a doomed-to-fail
+  // "Invite" button; it gets an inline "Add email…" prompt, and typing one in both sends the
+  // real invite AND persists it (saveOrgEmailDirectoryEntry) so it's remembered next time.
+  it('a candidate with no email on file gets an inline prompt; supplying one sends the invite and persists the email', async () => {
     const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
-    const inviteBtn = [...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite')[1]; // 'No Email Person', 2nd alphabetically
-    await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(signInWithOtp).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('No email on file');
+    const addEmailBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Add email…');
+    expect(addEmailBtn).toBeTruthy();
+    await act(async () => { addEmailBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const emailInput = container.querySelector('input[type="email"]');
+    expect(emailInput).toBeTruthy();
+    await act(async () => { setNativeValue(emailInput, 'noemail@mcdok.com'); });
+    const saveInviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Save & Invite');
+    expect(saveInviteBtn).toBeTruthy();
+    await act(async () => { saveInviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(saveOrgEmailDirectoryEntry).toHaveBeenCalledWith({ name: 'No Email Person', email: 'noemail@mcdok.com' });
+    expect(signInWithOtp).toHaveBeenCalledTimes(1);
+    expect(signInWithOtp.mock.calls[0][0].email).toBe('noemail@mcdok.com');
+    expect(container.textContent).toContain('Sign-in link sent to noemail@mcdok.com');
   });
 });
 

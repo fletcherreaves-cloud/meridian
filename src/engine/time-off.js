@@ -56,7 +56,7 @@ export function roleLevel(roleId) {
 // that person's events in lifelenz_roster_status_changes.) loc = their current store (for a
 // store-level role) or null (for AS/OM/DO, whose scope is a set of stores, not one store).
 export function buildEligibleRoster({
-  profiles = [], staffAssignments = [], lifelenzRoster = [], lifelenzContact = [], asOfDate = new Date(),
+  profiles = [], staffAssignments = [], lifelenzRoster = [], lifelenzContact = [], orgEmails = [], asOfDate = new Date(),
 } = {}) {
   const byKey = new Map(); // dedup key -> row
 
@@ -66,6 +66,12 @@ export function buildEligibleRoster({
   for (const r of lifelenzRoster) rosterByPersonKey.set(_key(r.personKey), r);
   const rosterByName = new Map(); // normalized full_name -> roster row, for profiles with no person_key match
   for (const r of lifelenzRoster) if (r.fullName) rosterByName.set(_normName(r.fullName), r);
+  // Work-domain email directory (owner ask, 2026-12-06), name-keyed -- same reasoning as
+  // rosterByName above, since the org-structure-file source (src/parsers/index.js's
+  // parseOrgStructureEmails) carries only a name, not a geid. Matched by normalized full name
+  // against whatever name this function ultimately resolves for each row (set below).
+  const domainEmailByName = new Map();
+  for (const e of orgEmails) if (e.name) domainEmailByName.set(_normName(e.name), e.email);
 
   function upsert(key, patch) {
     const existing = byKey.get(key) || { key, provenance: new Set() };
@@ -166,9 +172,16 @@ export function buildEligibleRoster({
     const provenance = [...row.provenance].sort(); // ['lifelenz'] | ['staff_assignment'] | ['lifelenz','profile'] | ...
     const hasLifelenz = provenance.includes('lifelenz');
     const hasAssignment = provenance.includes('staff_assignment') || provenance.includes('profile');
+    // Preferred-email resolution (owner ask, 2026-12-06): a work-domain email (mcdok.com/
+    // emeraldarches.com, from the org structure file or a manually-confirmed invite) wins over
+    // whatever LifeLenz-contact/profile email this row already carries -- but the OTHER email
+    // is kept too (`email` below, unchanged), not discarded, so a UI can show both ("list both
+    // in user profile"). `preferredEmail` is what an invite send should actually use.
+    const domainEmail = domainEmailByName.get(_normName(row.name)) || null;
     return {
       key: row.key, personId: row.personId || null, personKey: row.personKey || null,
-      name: row.name, email: row.email || null, phone: row.phone || null, role: row.role || null,
+      name: row.name, email: row.email || null, domainEmail, preferredEmail: domainEmail || row.email || null,
+      phone: row.phone || null, role: row.role || null,
       loc: row.loc ?? null, lifelenzStatus: row.lifelenzStatus || null,
       lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,
       provenance: (hasLifelenz && hasAssignment) ? 'both' : hasLifelenz ? 'lifelenz' : 'staff_assignment',

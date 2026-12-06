@@ -264,6 +264,50 @@ describe('AdminReportsTab -- capsule tier row', () => {
     expect(container.textContent).toContain('OM: (none assigned yet)');
   });
 
+  // Scope structure card (owner ask, 2026-12-06: "can we list out the structure once one is
+  // selected... if operator is chosen, show their locations and reports, if supervisor is
+  // selected, show their locations and direct reports and note they have approval authority on
+  // those below their reports as well"). Builds from the SAME roster the rest of this tab
+  // already has in memory -- grouped by tier, same convention as Users & Balances' own "Group
+  // by tier" view (groupRosterByTier), not a second org-chart implementation.
+  it('selecting Location shows a structure card listing that store and who\'s on the roster there, tier-grouped', async () => {
+    const structureRoster = [
+      { key: 'gm1', personId: 'gm1', name: 'Pat GM', role: 'gm', loc: '0003708' },
+      { key: 'sm1', personId: 'sm1', name: 'Sam Shift', role: 'sm_am_dm', loc: '0003708', jobTitleCode: '00647' },
+      { key: 'other', personId: 'other', name: 'Elsewhere Person', role: 'gm', loc: '0005183' },
+    ];
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster: structureRoster, me }));
+    const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
+    await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('Structure · 1 location');
+    expect(container.textContent).toContain('Ardmore-Broadway');
+    expect(container.textContent).toContain('Pat GM');
+    expect(container.textContent).toContain('Sam Shift');
+    expect(container.textContent).not.toContain('Elsewhere Person'); // a different store -- out of scope
+  });
+
+  it('DO/OM/patch tiers add a cascading-approval-authority note; Operator and Location do not', async () => {
+    const structureRoster = [{ key: 'gm1', personId: 'gm1', name: 'Pat GM', role: 'gm', loc: '0003708' }];
+    const note = 'Approval authority here reaches everyone at these locations';
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster: structureRoster, me }));
+
+    const doBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'DO');
+    await act(async () => { doBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain(note);
+
+    const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
+    await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).not.toContain(note);
+  });
+
+  it('switching to Individual hides the structure card (a single person has nothing to list)', async () => {
+    const structureRoster = [{ key: 'gm1', personId: 'gm1', name: 'Pat GM', role: 'gm', loc: '0003708' }];
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster: structureRoster, me }));
+    const individualBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Individual');
+    await act(async () => { individualBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).not.toContain('Structure ·');
+  });
+
   // Search box (owner ask, 2026-12-06: "consider a search option in those areas to narrow down
   // lists faster") -- only appears once a tier's instance list is actually long enough to need
   // it (Location: every real store, well past the 6-entry threshold).

@@ -32,7 +32,7 @@ import {
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
-  loadTimeOffAuditLog, undoTimeOffDenial,
+  loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -1195,9 +1195,16 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       !person.personId && div({ style: { fontSize: 12, color: 'var(--text3)' } },
         'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
-      (jobTitle || person.loc || reportChain.length > 0) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
+      (jobTitle || person.loc || reportChain.length > 0 || person.preferredEmail || person.email) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
         jobTitle && div(null, h('b', null, 'Job title: '), jobTitle),
         person.loc && div(null, h('b', null, 'Location: '), sNameC(person.loc)),
+        // Both emails (owner ask, 2026-12-06: "list both in user profile") -- a work-domain
+        // email (mcdok.com/emeraldarches.com) is the preferred one when present; the other
+        // (LifeLenz contact / personal) is shown too, never dropped, so an admin can see both at
+        // a glance rather than only whichever one happened to win.
+        person.preferredEmail && div(null, h('b', null, 'Email: '), person.preferredEmail, person.domainEmail && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'work · preferred')),
+        person.email && person.email !== person.preferredEmail && div(null, h('b', null, 'Other email on file: '), person.email),
+        !person.preferredEmail && !person.email && div({ style: { color: 'var(--text3)' } }, 'No email on file.'),
         reportChain.length > 0 && div(null, h('b', null, 'Reports to: '),
           reportChain.map(c => `${c.person} (${roleLabelOf(c.role) || c.role})`).join(' → '))),
       person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
@@ -1251,8 +1258,9 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // ============================================================================
 // Admin > Users & Balances
 // ============================================================================
-// "Invite from LifeLenz Roster" -- picks an eligibleRoster row that doesn't have a Time Off
-// account yet (!row.personId) and sends it a REAL magic-link sign-in (supabase.auth.signInWithOtp,
+// "Invite from Employee Roster" (renamed 2026-12-06, owner ask -- was "Invite from LifeLenz
+// Roster") -- picks an eligibleRoster row that doesn't have a Time Off account yet
+// (!row.personId) and sends it a REAL magic-link sign-in (supabase.auth.signInWithOtp,
 // byte-identical to src/admin.js's own sendInvite() mechanism -- see _inviteRedirectTo() above),
 // then marks the Sync Exception "invited" via the SAME dismissTimeOffException({reason:'invited'})
 // AdminSyncTab's own invite() button already calls (grepped for it per the task's own instruction
@@ -1260,6 +1268,11 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // the dismiss half -- it labeled a candidate "invited" without actually sending anything, which is
 // a real pre-existing gap this modal closes for both entry points at once (any caller reusing
 // `inviteFromRoster` below, including this one, now gets a real send).
+//
+// The RENAME is more than cosmetic: buildEligibleRoster() unions THREE sources (LifeLenz roster +
+// staff_assignments + the org-structure-file email directory), not just LifeLenz -- "LifeLenz
+// Roster" was never an accurate name for what this picker actually draws from. See RosterInviteModal's
+// own info-icon text for the sourcing explanation surfaced to the admin using it.
 //
 // Manager-and-above only (owner ask, 2026-12-06): hourly crew are deliberately excluded from this
 // candidate pool for now -- `isManagerCandidate()` (engine/time-off.js, see its own header for the
@@ -1270,12 +1283,26 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // (2026-12-06) so the Users & Balances table's per-row "Invite" button and this modal call the
 // SAME function, not two copies. Real magic-link send, then the same 'invited' dismissal so Sync
 // Exceptions stops listing them. Returns { ok, msg } -- msg is the exact per-row status line.
-export async function sendRosterInvite(row) {
-  if (!row || !row.email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
-  const { error } = await supabase.auth.signInWithOtp({ email: row.email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
+//
+// `manualEmail` (owner ask, 2026-12-06: "prompt new users for them when in the invite process and
+// tie their login to them once supplied") -- when a candidate has NO email on file at all
+// (row.preferredEmail is null), RosterInviteModal collects one from the admin inline and passes
+// it here. The magic-link goes to exactly that address (Supabase's own auth.users keys a login to
+// the email the sign-in link was sent to -- that IS "tying the login" to it, no extra plumbing
+// needed beyond sending to the right address), and it's persisted to org_email_directory
+// (saveOrgEmailDirectoryEntry, role_hint 'manual_invite') so it's remembered and shown as this
+// person's preferred email from then on, without asking again.
+export async function sendRosterInvite(row, manualEmail) {
+  const email = manualEmail || row?.preferredEmail || row?.email;
+  if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
+  if (manualEmail) {
+    const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
+    if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
+  }
+  const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-  return { ok: true, msg: `Sign-in link sent to ${row.email}.` };
+  return { ok: true, msg: `Sign-in link sent to ${email}.` };
 }
 
 // Owner-reported 2026-12-06: GMs were missing from this picker entirely. Root cause was the
@@ -1289,40 +1316,76 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
+  // Inline "no email on file" prompt (owner ask, 2026-12-06) -- keyed by row.key so only ONE
+  // candidate's input shows at a time, and typing for one person never leaks into another's.
+  const [emailPromptKey, setEmailPromptKey] = useState(null);
+  const [emailDraft, setEmailDraft] = useState('');
   const candidates = useMemo(() => roster
     .filter(isManagerCandidate)
     .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search]);
 
-  async function invite(row) {
+  async function invite(row, manualEmail) {
     setBusyKey(row.key);
-    const res = await sendRosterInvite(row);
+    const res = await sendRosterInvite(row, manualEmail);
     setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
-    if (res.ok) onChanged();
+    if (res.ok) { setEmailPromptKey(null); setEmailDraft(''); onChanged(); }
   }
 
-  return h(ModalShell, { title: 'Invite from LifeLenz Roster', subtitle: `${candidates.length} manager-level+`, onClose },
+  return h(ModalShell, {
+    title: 'Invite from Employee Roster', subtitle: `${candidates.length} manager-level+`, onClose,
+    headerExtra: h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' }),
+  },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
           const hasAccount = !!row.personId;
+          // Preferred (work-domain) email shown first/bold when present; the other email on
+          // file (LifeLenz contact / personal) shown as a second, muted line -- "list both in
+          // user profile" (owner ask, 2026-12-06). Collapsed to one line when only one exists.
+          // Falls back to `row.email` when `preferredEmail` isn't set (a roster row built
+          // outside buildEligibleRoster, e.g. a plain fixture/profile-shaped object, never has
+          // domain-email resolution run over it) -- never a dead "no email on file" message for
+          // a row that genuinely has one.
+          const pref = row.preferredEmail || row.email || null;
+          const other = row.email && row.email !== pref ? row.email : null;
           return div({ key: row.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
               div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
                 h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
                 div(null,
                   div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
-                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch') + (row.email ? ' · ' + row.email : ' · no email on file'))),
+                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch')
+                    + (pref ? ' · ' + pref + (row.domainEmail ? ' (work)' : '') : ' · no email on file')),
+                  other && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `Other on file: ${other}`)),
               ),
               hasAccount
                 ? h(StatusPill, { label: 'Already has an account', tone: 'good' })
-                : btn({ onClick: () => invite(row), disabled: busyKey === row.key,
-                    style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
-                    busyKey === row.key ? 'Sending…' : 'Invite'),
+                : pref
+                  ? btn({ onClick: () => invite(row), disabled: busyKey === row.key,
+                      style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
+                      busyKey === row.key ? 'Sending…' : 'Invite')
+                  : emailPromptKey === row.key
+                    ? null // input row renders below instead of a button, to keep this row's layout stable
+                    : btn({ onClick: () => { setEmailPromptKey(row.key); setEmailDraft(''); }, type: 'button',
+                        style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700 } },
+                        'Add email…'),
             ),
+            // No email on file (owner ask, 2026-12-06: "prompt new users for them... and tie
+            // their login to them once supplied") -- collecting an email here persists it
+            // (sendRosterInvite's own manualEmail handling) so this prompt never shows for this
+            // person again once answered.
+            !hasAccount && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
+              h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@mcdok.com', autoFocus: true,
+                style: { flex: 1, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 11.5 } }),
+              btn({ onClick: () => invite(row, emailDraft.trim()), disabled: busyKey === row.key || !emailDraft.trim(), type: 'button',
+                style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (busyKey === row.key || !emailDraft.trim()) ? .6 : 1 } },
+                busyKey === row.key ? 'Sending…' : 'Save & Invite'),
+              btn({ onClick: () => { setEmailPromptKey(null); setEmailDraft(''); }, type: 'button',
+                style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text3)', cursor: 'pointer' } }, 'Cancel')),
             msgByKey[row.key] && div({ style: { fontSize: 11, color: msgByKey[row.key].startsWith('Could not') || msgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--good)', padding: '0 10px' } }, msgByKey[row.key]),
           );
         })),
@@ -1908,9 +1971,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoBusyKey === 'bulk' ? .6 : 1 } },
           autoBusyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
-        btn({ onClick: () => setRosterInviteOpen(true),
-          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          'Invite from LifeLenz Roster'),
+        div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
+          btn({ onClick: () => setRosterInviteOpen(true),
+            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+            'Invite from Employee Roster'),
+          h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' })),
         btn({ onClick: () => setAddUserOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           '+ Add User Manually')),
@@ -1958,7 +2023,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           const reports = directReports.get(row.key);
           const isOpen = expanded.has(row.key);
           const suggestion = isOpen ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
-          const contact = [row.email, row.phone].filter(Boolean).join(' · ');
+          const contact = [row.preferredEmail || row.email, row.phone].filter(Boolean).join(' · ');
           return h(React.Fragment, { key: row.key }, div({ 'data-roster-row': row.key, style: {
             display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 600,
             borderBottom: (idx < g.rows.length - 1 || isOpen) ? '.5px solid var(--bdr)' : 'none',
@@ -2003,7 +2068,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   btn({ onClick: () => setEditing(null), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11.5, cursor: 'pointer' } }, 'Cancel'))
               : div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
                   !row.personId && btn({ onClick: () => inviteRow(row), disabled: inviteBusy === row.key,
-                    title: row.email ? `Send a sign-in link to ${row.email}` : 'No email on file -- use "+ Add User Manually"',
+                    title: (row.preferredEmail || row.email) ? `Send a sign-in link to ${row.preferredEmail || row.email}` : 'No email on file -- use "Invite from Employee Roster" to add one, or "+ Add User Manually"',
                     style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
                     inviteBusy === row.key ? 'Sending…' : 'Invite'),
                   row.personId && btn({ onClick: () => openEdit(row), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } }, 'Adjust'),
@@ -2759,6 +2824,45 @@ function _reportsScopeLocs(scopeValue) {
   return locationSelectorLocs(scopeValue, _locTree);
 }
 
+// Approval authority genuinely cascades past the first level shown below for these three tiers
+// -- a DO/OM/patch(-supervisor)'s decide-authority over a store's pending requests comes from
+// RLS's accessible_locs match (schema-time-off.sql), not from walking the reports-to graph one
+// hop at a time, so it already reaches everyone at that store, GM included, not just whoever's
+// listed as a "direct" report. Operator is informational only (owners/operators aren't in the
+// Time Off approval chain at all -- see RosterInviteModal's own header on why "Owner/Operator"
+// is a separate concept from the operational role ladder), so it's excluded from the note.
+const _CASCADE_TIERS = new Set(['do', 'om', 'patch']);
+
+// Reports > scope structure (owner ask, 2026-12-06: "can we list out the structure once one is
+// selected... if operator is chosen, show their locations and reports, if supervisor is
+// selected, show their locations and direct reports and note they have approval authority on
+// those below their reports as well"). Deliberately NOT a reports-to graph walk (whoOversees/
+// buildDirectReports) -- those are keyed to one specific roster person, but an Operator/DO/OM/
+// Patch "instance" here is a flat name->locs grouping (operatorGroups()/doGroups()/omGroups()/
+// supervisorGroups()), not itself always a roster row. Simplest answer that's correct for every
+// tier alike: who's actually assigned (roster-wise) to the stores in scope, tier-grouped the
+// SAME way Users & Balances' own "Group by tier" view already does (groupRosterByTier) -- one
+// list, reused, not a second org-chart implementation.
+function ScopeStructureCard({ scopeLocs, roster, tier }) {
+  if (!scopeLocs || !scopeLocs.length) return null;
+  const inScope = roster.filter(r => r.loc && scopeLocs.includes(unpadLoc(r.loc)));
+  const groups = groupRosterByTier(inScope);
+  return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
+    div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } },
+      `Structure · ${scopeLocs.length} location${scopeLocs.length === 1 ? '' : 's'}`),
+    div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 64, overflowY: 'auto' } },
+      scopeLocs.slice().sort((a, b) => sNameC(a).localeCompare(sNameC(b))).map(loc =>
+        span({ key: loc, style: { fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surf2)', color: 'var(--text2)' } }, sNameC(loc)))),
+    !groups.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Nobody on the roster is assigned to these locations yet.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' } },
+        groups.map(g => div({ key: g.tier, style: { fontSize: 11.5, color: 'var(--text2)' } },
+          span({ style: { fontWeight: 700, color: 'var(--text)' } }, `${g.tier} (${g.rows.length}): `),
+          g.rows.map(r => r.name).join(', ')))),
+    _CASCADE_TIERS.has(tier) && div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' } },
+      'Approval authority here reaches everyone at these locations, not just whoever’s listed above as their direct report.'),
+  ));
+}
+
 export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
@@ -2897,6 +3001,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         changeSearch.trim() && !filteredChangeOptions.length && span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'No matches.'),
         btn({ onClick: () => { setChanging(false); setChangeSearch(''); }, type: 'button', style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: 12, cursor: 'pointer' } }, 'Cancel')),
     )),
+    !individualPersonId && scopeLocs != null && h(ScopeStructureCard, { scopeLocs, roster, tier }),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Days granted'),
@@ -3132,11 +3237,11 @@ export function TimeOffPanel({ onClose }) {
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
-        loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}),
+        loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}), loadOrgEmailDirectory(),
       ]);
       setAdmins(adminRows);
       setPolicies(pol);
@@ -3149,7 +3254,7 @@ export function TimeOffPanel({ onClose }) {
       setDismissals(dism);
       setStaffAssignments(assignRows);
       setBalanceChangeRequests(balChanges);
-      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact }));
+      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
       // Only Sync Exceptions reads the roster change log, and only admins see that tab -- skip the
