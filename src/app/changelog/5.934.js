@@ -1,51 +1,65 @@
 // @ts-nocheck
 export default {version:'5.934', date:'2026-12-06', changes:[
-  'View-As-Role preview sandbox: closed the `scopedStores` wiring gap named in the master RBAC ' +
-  'audit (memory/master-rbac-release-recommendation-2026-12-05.md §3.2/§4.8) for its 9 named ' +
-  'panels -- district-lens, composite-indices, trend-report, yoy-trends, trends, signals, ' +
-  'dar-daypart, aiscan, news. An admin clicking "preview as GM" for a single-store account was ' +
-  'still being handed the real, unsimulated `stores` prop at these 9 panels\' App.js render ' +
-  'sites, so the sandbox showed the full company-wide store list instead of the one store a ' +
-  'real restricted login would see. Not a live data leak (Supabase RLS on `accessible_locs` ' +
-  'already narrows a REAL restricted login\'s actual rows regardless of this prop) -- this made ' +
-  'the sandbox untrustworthy for sanity-checking the separate, owner-level per-role preset work.',
-  'Fix shape, per panel: App.js now passes `stores:scopedStores` (the same shared, role-narrowed ' +
-  'list `district-lens`\'s own 2026-11-11 fix already established) at all 9 render sites. For 5 ' +
-  'of the 9 -- district-lens, dar-daypart, aiscan, news, signals -- that one-line render-site ' +
-  'swap was the entire fix: each already derived its own loc universe correctly from a `stores` ' +
-  'prop (confirmed by reading the code, not assumed from the audit\'s own claim). The other 4 -- ' +
-  'composite-indices, trend-report, trends, yoy-trends -- did not even ACCEPT a `stores` prop; ' +
-  'each built its picker off a module-level `Object.keys(STORE_NAMES)`/`ALL_STORES` constant. ' +
-  'These four gained the prop (falling back to the full company list only when the prop is ' +
-  'omitted entirely -- `stores === undefined` -- never when a real, deliberately narrow or ' +
-  'empty array is passed, so existing direct callers/tests that predate the prop keep working ' +
-  'unchanged) and re-derive ALL_LOCS/ALL_STORES from it via useMemo, same shape as ' +
-  'district-lens.js.',
-  'composite-indices.js additionally had its `locsForSelection` default (\'all\' selection) fall ' +
-  'through to the engine\'s own unscoped DEFAULT_TARGETS-wide default when no explicit loc list ' +
-  'was passed -- fixed by folding the prop-derived ALL_LOCS in as the \'all\' default too, so the ' +
-  'default view is scoped, not just the picker\'s other options.',
-  'signals.js: fixed the one SignalsPanel-wide `availLocs` (feeds the Built-in tab\'s store filter ' +
-  'and the Projection Accuracy tab) the same way. Flagged, not fixed, as a separate and deeper ' +
-  'gap: ScannerTab/CorrelationsTab/SignalBuilder/CsatDriversTab/StoreControlsTab each still ' +
-  'compute their OWN independent availLocs/LOCS straight off STORE_NAMES and are not wired to ' +
-  'any `stores` prop -- those tabs do not accept one today, so this is a bigger lift than the ' +
-  'render-site wiring fix this dispatch was scoped to.',
-  'news.js: NewsPanel\'s LocationSelector (mode:\'progressive\') now offers only the scoped ' +
-  'State/Patch/Store tiers. Deliberately NOT touched: its default \'All Locations\' scope ' +
-  'intentionally shows every story regardless of the `stores` prop (existing, tested behavior -- ' +
-  'see news-panel-location-selector.test.js\'s own "shows both stories with All Locations ' +
-  'selected" case) -- that is a separate product decision about local-news visibility, not part ' +
-  'of this gap.',
-  'One parameterized test, src/__tests__/dispatch-viewas-scope-9-panels-2026-12-06.test.js (25 ' +
-  'tests): a describe.each over 6 of the 9 panels (dar-daypart, composite-indices, trends, ' +
-  'trend-report, yoy-trends, signals) renders each real component with a single-store `stores` ' +
-  'array and asserts the other real company store never appears in its location picker, then ' +
-  'reruns unscoped and asserts it does -- same shape as the 2026-11-11 precedent\'s own tests. ' +
-  'news gets its own small render test (progressive-picker drill-down, since its default view is ' +
-  'deliberately unscoped). district-lens/aiscan are covered by a direct render-site grep (both ' +
-  'already had correct internal scoping pre-dispatch) plus a combined grep asserting all 9 ' +
-  'render sites use `scopedStores`.',
-  'Full suite passing, build clean (eager payload unchanged from the entry\'s own prior reading ' +
-  '-- this change touches lazy-loaded panel chunks only, not App.js\'s static import surface).',
+  'Time Off: "Time Off only" App-access toggle (Add User Manually) is now REALLY wired to the ' +
+  'live panel_access_overrides mechanism -- selecting it locks the new user to the lowest-' +
+  'privilege role (Manager) and writes a belt-and-suspenders ALLOW override guaranteeing they see ' +
+  'Time Off (savePanelAccessOverride). Honest limitation, stated in the UI and in code: this is ' +
+  'NOT a hard lockdown of every other panel -- the override table is per-panel allow/deny, not a ' +
+  'single "only this one panel" switch, so a DENY row for all ~94 other panels would be ' +
+  'impractical and wouldn\'t auto-cover a future panel. For a real per-panel lockdown, an admin ' +
+  'still uses Admin > Users\' own 🧩 Panel Access editor afterward.',
+  'New shared component, CapsuleToggle (PersonBadge.js) -- the mockup\'s exact flat, borderless, ' +
+  'neutral-capsule toggle (read directly off the Design artifact\'s own markup), genuinely ' +
+  'different from SegmentedPills\' bordered-pill/amber-accent idiom, so it ships as its own ' +
+  'component rather than a variant. Colors route through this app\'s real tokens (container ' +
+  'var(--surf2), active pill var(--text) on var(--surf)), checked against all 8 theme/mode blocks ' +
+  'for legible inversion in dark mode.',
+  'Time Off > Reports: the Organization/Operator/Patch/Location/Individual scope selector is now ' +
+  'one CapsuleToggle tier row. Clicking a tier defaults straight to the VIEWER\'S OWN scope at ' +
+  'that tier (a GM clicking Location sees their own store immediately, zero extra clicks) -- a ' +
+  'small "change →" link reveals a plain picker for a different instance only when needed. ' +
+  'Replaces the old LocationSelector dropdown + bolted-on Individual <select> entirely; the ' +
+  'report-filtering engine itself is unchanged.',
+  'Time Off panel: new Employee/Admin preview toggle (CapsuleToggle, admin-only) lets an admin see ' +
+  'exactly what a non-admin viewer of their own role/scope would see, then flip back instantly ' +
+  'with no data re-fetch. Purely a client-side render filter -- never touches RLS, roles, or ' +
+  'panel_access_overrides.',
+  'Time Off > Approvals: new admin-only "Needs action now" / "Coming up" landing section -- ' +
+  'oldest-pending highlight, open LifeLenz sync-exception count, requests starting in the next 14 ' +
+  'days, and the Reports engine\'s real at-risk-of-forfeiture count. Built entirely from state this ' +
+  'panel already loads; a per-step escalation-breach signal was deliberately left out since ' +
+  'nothing in this panel\'s state loads current_step/escalated_at yet -- not faked.',
+  'Time Off "My Time Off" (Home) rebuilt to the mockup\'s layout: greeting header with a "+ Request ' +
+  'Time Off" button (opens the existing request form, now in a modal rather than always on ' +
+  'screen), one balance card per real bucket the person actually holds (never a hardcoded ' +
+  'vacation+PTO pair) with a progress bar and a real pending-days/carryover-policy footer note, ' +
+  'plus "Your requests" and "Off this week" (real approved teammates at the viewer\'s own store, ' +
+  'this calendar week) cards.',
+  'Time Off > Team Calendar rebuilt to match the mockup exactly: large month/year title + store ' +
+  'subtitle, a dynamic legend (real leave-type buckets in use, plus a diagonal-hatch "Blackout" ' +
+  'swatch), full 6-row grid with grayed prior/next-month overflow days, per-person colored pills ' +
+  '("You" for the viewer\'s own time off, else first-name + last-initial), hatched blackout/' +
+  '"Store closed" cells (closed-day detection is a text heuristic on the blackout\'s own `reason` ' +
+  'field, not a second holiday calendar), and a bottom blackout-period banner with a "How ' +
+  'conflicts get resolved →" explainer.',
+  'New TimeOffBrandMark (icon tile + all-caps "TIME OFF" wordmark, owner-confirmed exactly) in the ' +
+  'panel header, and a new TimeOffProfileScreen (exported for the shell/avatar-menu dispatch to ' +
+  'reuse) -- identity, a real "who approves your requests" card (resolveApprovalChain), a ' +
+  'Notifications card (three toggles, HONESTLY local-only/localStorage -- no real delivery system ' +
+  'exists yet), an Account card (real email, a stubbed "change sign-in email" since there is no ' +
+  'real flow for that today), and a real Sign Out (the same supabase.auth.signOut() AuthGate.js ' +
+  'already calls).',
+  'The whole Time Off panel (every tab, including the new Profile screen) now always renders a ' +
+  'fixed, standalone white/light palette via a new [data-timeoff-root] token block in ' +
+  'meridian.css, independent of the app\'s current theme family or dark/light mode -- owner ' +
+  'decision, matching the mockup\'s own fixed look ("I like this look so much, we may default to ' +
+  'it throughout the app"). Deliberately NOT routed through the existing 4-theme/2-mode ladder, so ' +
+  'it stays easy to rename/promote later.',
+  '"Invite from LifeLenz Roster" is now manager-level and above only -- hourly crew are excluded ' +
+  'from the candidate list (owner ask). New engine/time-off.js isManagerCandidate()/' +
+  'MANAGER_JOB_CODES, measured against lifelenz-shift-jobs.js\'s own confirmed job-code->title map ' +
+  '(\'00641\' GM, \'00647\' Cert. Swing Mgr., \'00739\' Shift Manager Trainee, \'10001\' Dept Mgr I); ' +
+  'an org-assigned (staff_assignments) candidate always qualifies regardless of LifeLenz job code, ' +
+  'an unconfirmed/unmapped code is excluded rather than guessed in. Scoped to which candidates ' +
+  'show up in this one picker -- never touches an already-invited person\'s real role or access.',
 ]};

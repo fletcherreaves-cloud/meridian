@@ -5653,7 +5653,11 @@ function App() {
       // jumps into the Planning hub's Monthly tab, where the real override UI (task #80's
       // suggestion badge + click-to-edit cell) already lives. This panel never writes a target.
       routePanel==='forecast-exceptions'&&h(ForecastExceptionsPanel,{ds,onClose:()=>goRoute(null),
-        onOpenMonthly:perm('analytics.store')?(()=>{setPlanningTab('monthly');goRoute('planning');}):undefined}),
+        onOpenMonthly:perm('analytics.store')?(()=>{setPlanningTab('monthly');goRoute('planning');}):undefined,
+        // onOpenStore: click-through from an exception row into that store's own Forecast Table
+        // tab (StoreDash's 'forecast' tab) -- same goRoute(null)+goStore combo SwingAlarm/
+        // NeedsYouTodayTile already use to leave a route panel and land on view==='store'.
+        onOpenStore:perm('analytics.store')?((loc)=>{goRoute(null);const st=(stores||[]).find(x=>String(x.loc)===String(loc));if(st)goStore(st,'forecast');}):undefined}),
       routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{goRoute(null);setWeeklyCountStatusInit(null);}}),
       routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goRoute(null)}),

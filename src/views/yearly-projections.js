@@ -18,7 +18,8 @@
 //     — this panel previously never displayed it at all (owner-reported gap).
 import * as React from 'react';
 import { InfoIcon } from '../engine/forecast.js';
-import { STORE_NAMES, getStoreOrg } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, getStoreOrg } from '../constants.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadDailySales, saveYearlyTargets, loadCustomMetricTargets, saveCustomMetricTarget } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
 import { applyCategoryConfig } from '../engine/target-field-config.js';
@@ -311,7 +312,7 @@ function aggregate(rows) {
 // with ds.targets (flattened "most recent year", may include a same-session upload
 // not yet round-tripped through Supabase) preferred for the current calendar year.
 function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onUpdateSettings,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners, scopedLocs }) {
   const { useState, useMemo, useEffect } = React;
   // Target field customization (owner-requested 2026-11-04) -- "add or remove metrics and
   // categories on monthly and yearly." applyCategoryConfig flattens/reapplies/regroups
@@ -399,8 +400,12 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
     return merged;
   }, [byLoc, edits]);
 
-  const rows = useMemo(() => ALL_LOCS.map(locNum).filter(loc => effectiveByLoc[loc] && Object.keys(effectiveByLoc[loc]).length > 0)
-    .sort((a, b) => storeNm(a).localeCompare(storeNm(b))), [effectiveByLoc]);
+  // Location filter (dispatch 2026-12-06): narrows which stores render below -- same shared
+  // LocationSelector the owner's ask wants used consistently, not a bespoke search box. Defaults
+  // to every loc when no scope prop is passed, so this stays byte-identical for any other caller.
+  const scopedSet = useMemo(() => new Set((scopedLocs || ALL_LOCS).map(locNum)), [scopedLocs]);
+  const rows = useMemo(() => ALL_LOCS.map(locNum).filter(loc => scopedSet.has(loc) && effectiveByLoc[loc] && Object.keys(effectiveByLoc[loc]).length > 0)
+    .sort((a, b) => storeNm(a).localeCompare(storeNm(b))), [effectiveByLoc, scopedSet]);
   // ok/fl must be memoized off `rows` -- a plain filter() here produced a fresh array
   // reference every render, which the onExportReady effect below depends on, which set
   // parent state every render, which re-rendered this component: an infinite loop that
@@ -522,6 +527,14 @@ export function YearlyProjectionsPanel({ ds, stores, settings, onClose, embedded
   // Dispatch #147 -- the Target Categories view's active-category data, lifted up from
   // TargetCategoriesView (which owns the category-tab state) for print/export.
   const [targetsData, setTargetsData] = useState(null);
+  // Location filter (dispatch 2026-12-06) -- this panel was a flat district-wide table in both
+  // views with no way to narrow to one store/state/patch. Same shared LocationSelector every
+  // other panel uses (`mode:'progressive'`, this repo's standard for a hierarchy this size),
+  // shared across BOTH the Sales Pace and Target Categories views so switching tabs keeps the
+  // same scope instead of resetting it.
+  const [locSel, setLocSel] = useState({ level: 'all', id: null });
+  const locTree = useMemo(() => buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES), []);
+  const scopedLocs = useMemo(() => locationSelectorLocs(locSel, locTree), [locSel, locTree]);
 
   // Pull daily product sales spanning the selected year → sum by (loc, month).
   useEffect(() => {
@@ -548,7 +561,7 @@ export function YearlyProjectionsPanel({ ds, stores, settings, onClose, embedded
   const model = useMemo(() => {
     const all = (ds && ds.allMonthlyTargets) || {};
     const tgtForMonth = m => all[year + '-' + m] || {};
-    const rows = ALL_LOCS.map(loc => {
+    const rows = scopedLocs.map(loc => {
       const ln = locNum(loc);
       const tgtByMonth = {}; let hasTgt = false;
       for (let m = 1; m <= 12; m++) { const v = (tgtForMonth(m)[ln] || tgtForMonth(m)[loc] || {}).tProdSales; if (v != null) { tgtByMonth[m] = v; hasTgt = true; } }
@@ -560,7 +573,7 @@ export function YearlyProjectionsPanel({ ds, stores, settings, onClose, embedded
     const ok = rows.filter(r => !FL_LOCS.has(r.loc));
     const fl = rows.filter(r => FL_LOCS.has(r.loc));
     return { rows, sub: { ok: aggregate(ok), fl: aggregate(fl), grand: aggregate(rows) } };
-  }, [ds, actuals, year, curMonth, dayFrac]);
+  }, [ds, actuals, year, curMonth, dayFrac, scopedLocs]);
 
   const th = { padding: '6px 9px', fontSize: 8.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.4px', color: 'var(--text3)', borderBottom: '.5px solid var(--bdr)', whiteSpace: 'nowrap', textAlign: 'right', background: 'var(--surf2)', position: 'sticky', top: 0 };
   const td = { padding: '5px 9px', fontSize: 11, borderBottom: '.5px solid var(--bdr)', whiteSpace: 'nowrap', textAlign: 'right', fontFamily: 'var(--mono)' };
@@ -622,20 +635,28 @@ export function YearlyProjectionsPanel({ ds, stores, settings, onClose, embedded
               borderBottom: view === k ? '2px solid var(--amber)' : '2px solid transparent',
               background: 'transparent', color: view === k ? 'var(--amber)' : 'var(--text3)', cursor: 'pointer' } },
             label)),
-        // Dispatch #147 -- print/export toolbar for the active view. Hidden when there's
-        // nothing to export yet (exportSpec null).
-        exportSpec && div({ style: { display: 'flex', gap: 6, marginLeft: 'auto', padding: '0 10px' } },
-          h(React.Suspense, {
-            fallback: h('button', { className: 'btn btn-sm', style: { opacity: .5 }, disabled: true }, '⬇ Export') },
-            h(LazyExportDropdown, { rows: exportSpec.rows, columns: exportSpec.columns, title: exportSpec.title, filename: exportSpec.filename }),
-          ),
-          h('button', { className: 'btn btn-sm', onClick: handlePrintReport }, '🖨 Print Report'),
-        )),
+        // Location filter + print/export toolbar, pushed right. The selector is shared across
+        // both views (state lives on the panel, not either view) so switching tabs doesn't
+        // reset which stores you've narrowed to.
+        div({ style: { display: 'flex', gap: 10, alignItems: 'center', marginLeft: 'auto', padding: '4px 10px', flexWrap: 'wrap' } },
+          h(LocationSelector, {
+            stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+            mode: 'progressive', value: locSel, onChange: setLocSel,
+          }),
+          // Dispatch #147 -- print/export toolbar for the active view. Hidden when there's
+          // nothing to export yet (exportSpec null).
+          exportSpec && div({ style: { display: 'flex', gap: 6 } },
+            h(React.Suspense, {
+              fallback: h('button', { className: 'btn btn-sm', style: { opacity: .5 }, disabled: true }, '⬇ Export') },
+              h(LazyExportDropdown, { rows: exportSpec.rows, columns: exportSpec.columns, title: exportSpec.title, filename: exportSpec.filename }),
+            ),
+            h('button', { className: 'btn btn-sm', onClick: handlePrintReport }, '🖨 Print Report'),
+          ))),
       // Body
       div({ style: { flex: 1, overflowY: 'auto', padding: '12px 16px' } },
         view === 'targets'
           ? h(TargetCategoriesView, { ds, year, thisYear, onExportReady: setTargetsData, settings, onUpdateSettings,
-              canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners })
+              canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners, scopedLocs })
           : [
         loading
           ? div({ key: 'load', style: { textAlign: 'center', padding: '48px', color: 'var(--text3)', fontSize: 12 } }, 'Loading ' + year + ' actuals…')
