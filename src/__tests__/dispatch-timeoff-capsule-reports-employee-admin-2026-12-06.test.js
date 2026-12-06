@@ -20,10 +20,13 @@ import { act } from 'react';
 
 const signOut = vi.fn().mockResolvedValue({ error: null });
 const getUser = vi.fn().mockResolvedValue({ data: { user: { id: 'me' } } });
+const updateUser = vi.fn().mockResolvedValue({ data: {}, error: null });
 const fromMock = vi.fn(() => ({ select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) }));
+const loadUserSetting = vi.fn().mockResolvedValue(null);
+const saveUserSetting = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('../lib/supabase.js', () => ({
-  supabase: { auth: { signOut: (...a) => signOut(...a), getUser: (...a) => getUser(...a) }, from: (...a) => fromMock(...a) },
+  supabase: { auth: { signOut: (...a) => signOut(...a), getUser: (...a) => getUser(...a), updateUser: (...a) => updateUser(...a) }, from: (...a) => fromMock(...a) },
   loadTimeOffApprovalRouting: vi.fn().mockResolvedValue([]),
   loadTimeOffEligibleProfiles: vi.fn().mockResolvedValue([]),
   loadLifelenzEmployeeRoster: vi.fn().mockResolvedValue([]),
@@ -31,6 +34,11 @@ vi.mock('../lib/supabase.js', () => ({
   loadStaffAssignments: vi.fn().mockResolvedValue([]),
   decideTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
   writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
+  notifyTimeOffEvent: vi.fn().mockResolvedValue({ saved: 1 }),
+  // Backs src/lib/blob-sync.js's pushBlob/hydrateBlob -- NOT mocked itself here, so the real
+  // cross-device merge logic runs, exactly as it does in production.
+  loadUserSetting: (...a) => loadUserSetting(...a),
+  saveUserSetting: (...a) => saveUserSetting(...a),
 }));
 
 import { CapsuleToggle } from '../components/PersonBadge.js';
@@ -51,7 +59,13 @@ async function mount(el) {
   return { container, root };
 }
 
-beforeEach(() => { signOut.mockClear(); getUser.mockClear(); });
+beforeEach(() => {
+  signOut.mockClear(); getUser.mockClear(); updateUser.mockClear();
+  loadUserSetting.mockClear(); saveUserSetting.mockClear();
+  loadUserSetting.mockResolvedValue(null);
+  updateUser.mockResolvedValue({ data: {}, error: null });
+  try { localStorage.clear(); } catch {}
+});
 
 // ============================================================================
 describe('CapsuleToggle render + click', () => {
@@ -270,7 +284,7 @@ describe('TimeOffProfileScreen', () => {
     expect(onBack).toHaveBeenCalledTimes(1);
   });
 
-  it('the notification toggles are local-only -- flipping one persists to localStorage, not a real backend', async () => {
+  it('notification prefs are REAL now -- flipping one persists to localStorage AND pushes to user_settings (2026-12-06 follow-on)', async () => {
     const { container } = await mount(h(TimeOffProfileScreen, { me }));
     await act(async () => {});
     const digestToggle = [...container.querySelectorAll('button[aria-label*="digest" i]')][0];
@@ -278,14 +292,62 @@ describe('TimeOffProfileScreen', () => {
     await act(async () => { digestToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const saved = JSON.parse(localStorage.getItem('mf_timeoff_notif_prefs_v1'));
     expect(saved.digest).toBe(true);
+    expect(saved.savedAt).toBeTypeOf('number'); // pushBlob's merge-key stamp
+    expect(saveUserSetting).toHaveBeenCalledWith('timeoff_notif_prefs', expect.objectContaining({ digest: true, push: true, email: true }));
   });
 
-  it('"Change sign-in email" is an honest stub, never a silent no-op pretending to work', async () => {
+  it('a newer cloud pref value hydrates over the stale localStorage default', async () => {
+    loadUserSetting.mockResolvedValue({ push: false, email: false, digest: true, savedAt: Date.now() });
+    const { container } = await mount(h(TimeOffProfileScreen, { me }));
+    await act(async () => {}); await act(async () => {}); // flush the hydrateBlob().then()
+    const pushToggle = [...container.querySelectorAll('button[aria-label*="Push notifications" i]')][0];
+    // ToggleSwitch renders its filled dot at left:21 when on -- off (cloud value) means left:3.
+    expect(pushToggle.querySelector('span').style.left).toBe('3px');
+  });
+
+  it('"Change sign-in email" calls the real supabase.auth.updateUser() and shows the confirm-by-email state on success', async () => {
     const { container } = await mount(h(TimeOffProfileScreen, { me }));
     await act(async () => {});
     const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change sign-in email'));
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('no self-service email change yet');
+    const input = container.querySelector('input[type=email]');
+    expect(input).toBeTruthy();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(input, 'new.address@mcreaves.com'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send confirmation'));
+    await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(updateUser).toHaveBeenCalledWith({ email: 'new.address@mcreaves.com' });
+    expect(container.textContent).toContain('Check new.address@mcreaves.com');
+    expect(container.textContent).toContain('confirmation link');
+  });
+
+  it('rejects an invalid email client-side without ever calling supabase.auth.updateUser()', async () => {
+    const { container } = await mount(h(TimeOffProfileScreen, { me }));
+    await act(async () => {});
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change sign-in email'));
+    await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const input = container.querySelector('input[type=email]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(input, 'not-an-email'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send confirmation'));
+    await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('valid email address');
+  });
+
+  it('surfaces a real Supabase error (e.g. address already in use) via the shared friendlyAuthError mapping', async () => {
+    updateUser.mockResolvedValue({ data: null, error: { message: 'A user with this email address has already been registered' } });
+    const { container } = await mount(h(TimeOffProfileScreen, { me }));
+    await act(async () => {});
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change sign-in email'));
+    await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const input = container.querySelector('input[type=email]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(input, 'taken@mcreaves.com'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send confirmation'));
+    await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('already in use by another account');
+    expect(container.textContent).not.toContain('confirmation link'); // never claims success on a real error
   });
 
   it('omitting onBack renders with no back link, rather than crashing', async () => {

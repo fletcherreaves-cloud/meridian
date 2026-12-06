@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildAppNotification, isNotificationVisible, resolvedKeys, SEVERITY_COLOR, SEVERITIES }
+import { buildAppNotification, isNotificationVisible, isNotificationForUser, resolvedKeys, SEVERITY_COLOR, SEVERITIES }
   from '../engine/app-notifications.js';
 
 describe('buildAppNotification', () => {
@@ -116,5 +116,41 @@ describe('resolvedKeys — the auto-clear primitive, proven generic with a synth
   it('de-duplicates when the same resolve_key appears on more than one prior row', () => {
     const prior = [row('a'), row('a')];
     expect(resolvedKeys(prior, [])).toEqual(['a']);
+  });
+});
+
+// Added 2026-12-06 (Time Off notification dispatch) -- app_notifications.target_user_ids existed
+// on the schema (panel-ownership's own notifyPanelOwners) before this, but nothing actually
+// filtered BELL VISIBILITY by it -- only push delivery (app-notification-delivery.mjs) read it.
+// A Time Off request approve/deny is a genuinely personal event, so the bell has to stop
+// broadcasting it to every signed-in user; this is the pure predicate the loader/UI both use.
+describe('isNotificationForUser', () => {
+  it('is visible to everyone when target_user_ids is absent -- every pre-existing broadcast producer, unchanged', () => {
+    expect(isNotificationForUser({ type: 'movers_down' }, 'u1')).toBe(true);
+    expect(isNotificationForUser({ type: 'movers_down', target_user_ids: null }, 'u1')).toBe(true);
+    expect(isNotificationForUser({ type: 'movers_down', target_user_ids: [] }, 'u1')).toBe(true);
+  });
+
+  it('is visible to everyone when target_user_ids is absent even with no viewer id at all', () => {
+    expect(isNotificationForUser({ type: 'movers_down' }, null)).toBe(true);
+  });
+
+  it('is visible ONLY to a listed target when target_user_ids is set', () => {
+    const row = { type: 'time_off', target_user_ids: ['approver-1'] };
+    expect(isNotificationForUser(row, 'approver-1')).toBe(true);
+    expect(isNotificationForUser(row, 'someone-else')).toBe(false);
+    expect(isNotificationForUser(row, null)).toBe(false);
+  });
+
+  it('supports more than one target (panel-ownership\'s own OR-with-target_roles use case)', () => {
+    const row = { type: 'panel_ownership', target_user_ids: ['a', 'b'] };
+    expect(isNotificationForUser(row, 'a')).toBe(true);
+    expect(isNotificationForUser(row, 'b')).toBe(true);
+    expect(isNotificationForUser(row, 'c')).toBe(false);
+  });
+
+  it('is false for a falsy row rather than throwing', () => {
+    expect(isNotificationForUser(null, 'u1')).toBe(false);
+    expect(isNotificationForUser(undefined, 'u1')).toBe(false);
   });
 });

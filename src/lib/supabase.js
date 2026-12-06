@@ -5,7 +5,7 @@ import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
-import { buildAppNotification } from '../engine/app-notifications.js';
+import { buildAppNotification, isNotificationForUser } from '../engine/app-notifications.js';
 import { ownerNotificationTargets } from '../engine/panel-ownership.js';
 import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 
@@ -7016,22 +7016,41 @@ export async function dismissEomCountNotification(id) {
 // supabase/schema-app-notifications.sql's `app_notifications` table. Deliberately NOT EOM-count-
 // specific — `type` is any producer's own string. shell.js's NotificationBell merges this source
 // alongside the pre-existing eom_count_notifications rows above, which this does not replace.
-export async function loadAppNotifications({ limit = 20 } = {}) {
+// `forUserId` (2026-12-06, Time Off dispatch) -- when passed, applies isNotificationForUser()
+// client-side on top of the tenant-wide select, so a row some OTHER producer targeted at
+// specific people (Time Off's own request approve/deny, via target_user_ids) is filtered out of
+// a viewer's bell it was never meant to reach. Omitted (every pre-existing call before this
+// dispatch) keeps the old tenant-wide-broadcast behavior exactly as it was -- this can only
+// NARROW the result, never widen it. Filtering happens AFTER the `limit`, so a page that is
+// mostly other-people's-targeted rows can come back thinner than `limit` -- acceptable at this
+// app's scale (a handful of targeted rows/day), not attempted to compensate for here.
+export async function loadAppNotifications({ limit = 20, forUserId = null } = {}) {
   if (!supabase) return [];
   const { data, error } = await supabase.from('app_notifications')
     .select('*').is('dismissed_at', null).is('cleared_at', null)
     .order('created_at', { ascending: false }).limit(limit);
   if (error) { console.warn('[app_notifications] load error:', error.message); return []; }
-  return data || [];
+  const rows = data || [];
+  return forUserId ? rows.filter(r => isNotificationForUser(r, forUserId)) : rows;
 }
 
-export async function countUnreadAppNotifications() {
+export async function countUnreadAppNotifications(forUserId = null) {
   if (!supabase) return 0;
-  const { count, error } = await supabase.from('app_notifications')
-    .select('id', { count: 'exact', head: true })
+  if (!forUserId) {
+    const { count, error } = await supabase.from('app_notifications')
+      .select('id', { count: 'exact', head: true })
+      .is('read_at', null).is('dismissed_at', null).is('cleared_at', null);
+    if (error) { console.warn('[app_notifications] unread-count error:', error.message); return 0; }
+    return count || 0;
+  }
+  // target_user_ids isn't known until the rows are read, so a per-user count can't use the
+  // head:true exact-count fast path above -- reads the (small-scale) unread set and filters
+  // client-side, same isNotificationForUser() the bell's own load uses.
+  const { data, error } = await supabase.from('app_notifications')
+    .select('target_user_ids')
     .is('read_at', null).is('dismissed_at', null).is('cleared_at', null);
   if (error) { console.warn('[app_notifications] unread-count error:', error.message); return 0; }
-  return count || 0;
+  return (data || []).filter(r => isNotificationForUser(r, forUserId)).length;
 }
 
 // Plain insert, not upsert — each row is a distinct fired event, matching
@@ -9036,9 +9055,32 @@ export async function submitTimeOffRequest({ personId, loc, bucket, startDate, e
   return { error: null, id: data.id };
 }
 
+// General in-app notification, targeted at ONE specific person (app_notifications.target_user_ids
+// -- see src/engine/app-notifications.js's isNotificationForUser()), for a Time Off lifecycle
+// event (2026-12-06 dispatch). Deliberately in-app-bell ONLY for now: notifyPush/notifyEmail stay
+// false regardless of the recipient's own saved preference (TimeOffProfileScreen's "Push
+// notifications on this device" / "Email reminders" toggles), because real delivery on either
+// channel needs infrastructure that does not exist yet for a PERSONAL (not broadcast) event --
+// see that screen's own header comment for exactly what's missing on each channel and why this
+// isn't wired further tonight. Never throws -- a failed notification insert must never block the
+// real state change (the approve/deny/submit itself) it's attached to.
+export async function notifyTimeOffEvent({ userId, title, detail, loc } = {}) {
+  if (!supabase || !userId || !title) return { saved: 0 };
+  try {
+    const row = {
+      ...buildAppNotification({ type: 'time_off', title, detail, loc, severity: 'info', link: 'time-off', notifyPush: false, notifyEmail: false }),
+      target_user_ids: [userId],
+    };
+    return await insertAppNotifications([row]);
+  } catch (e) {
+    console.warn('[time_off] notification insert error:', e.message);
+    return { saved: 0, error: e.message };
+  }
+}
+
 export async function decideTimeOffRequest({ id, status, comment }) {
   if (!supabase) return { error: 'Supabase not configured' };
-  const { data: before } = await supabase.from('time_off_requests').select('status').eq('id', id).maybeSingle();
+  const { data: before } = await supabase.from('time_off_requests').select('status, person_id, loc, bucket, start_date, end_date').eq('id', id).maybeSingle();
   const { error } = await supabase.from('time_off_requests')
     .update({ status, decided_at: new Date().toISOString() }).eq('id', id);
   if (error) return { error: error.message };
@@ -9046,6 +9088,19 @@ export async function decideTimeOffRequest({ id, status, comment }) {
     action: status === 'approved' ? 'request.approve' : 'request.deny',
     targetType: 'time_off_requests', targetId: id, before: before || null, after: { status, comment: comment || null },
   });
+  // Tell the requester -- the one person this event is actually about. before.person_id is read
+  // from the row itself (never trusts a caller-supplied personId), so this fires correctly no
+  // matter which of the 3 UI call sites (My Approvals, Calendar quick-decide, admin override)
+  // triggered the decision.
+  if (before?.person_id && (status === 'approved' || status === 'denied')) {
+    const when = before.start_date && before.end_date
+      ? (before.start_date === before.end_date ? before.start_date : `${before.start_date} – ${before.end_date}`) : '';
+    await notifyTimeOffEvent({
+      userId: before.person_id, loc: before.loc,
+      title: `Time off request ${status}`,
+      detail: [when, comment].filter(Boolean).join(' · ') || null,
+    });
+  }
   return { error: null };
 }
 

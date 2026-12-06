@@ -72,6 +72,25 @@ export function isNotificationVisible(row) {
 }
 
 /**
+ * Whether a row should be shown to a GIVEN viewer, by `target_user_ids` (added
+ * schema-panel-ownership-2026-11-07.sql — "also deliver to these specific profile ids"). Until
+ * the Time Off dispatch (2026-12-06) this column only steered PUSH delivery
+ * (scripts/lib/app-notification-delivery.mjs); the in-app bell itself (loadAppNotifications)
+ * showed every tenant-wide row to every signed-in user regardless of targeting, which is fine for
+ * a broadcast producer (Movers alerts, panel-ownership "someone else touched this") but wrong for
+ * a genuinely personal event (a Time Off request's own approve/deny) -- every other employee's
+ * bell would show it too. NULL/empty `target_user_ids` (every pre-existing broadcast producer)
+ * is unaffected: this only ever NARROWS who sees a row, never widens it, so it is safe to apply
+ * uniformly to every row the bell loads rather than needing a per-producer opt-in.
+ */
+export function isNotificationForUser(row, userId) {
+  if (!row) return false;
+  const targets = row.target_user_ids;
+  if (!targets || !targets.length) return true; // broadcast row -- unchanged behavior
+  return !!userId && targets.includes(userId);
+}
+
+/**
  * Given a producer's full current set of still-open resolve_keys for one `type` (freshly
  * recomputed, e.g. "these are the streams still stale right now"), return the resolve_keys from
  * `priorRows` (this type's own currently-open, unresolved rows) that are NO LONGER in that set --

@@ -876,18 +876,31 @@ function NotificationBell({ onOpenModal, perm }) {
   const toggleRef = useRef(null);
   const [coords, setCoords] = useState(null);
 
+  // Current viewer's own auth id (2026-12-06, Time Off dispatch) -- needed so a row some producer
+  // targeted at one specific person (target_user_ids, e.g. Time Off's own request approve/deny)
+  // only counts/renders for THAT person, not every signed-in user. Fetched once, self-contained --
+  // no prop threading through AppTopbar/App.js needed, same reason several other components in
+  // this app call supabase.auth.getUser() directly rather than taking a `me` prop just for this.
+  const [myId, setMyId] = useState(null);
+  useEffect(() => {
+    if (!supabase) return; // e.g. test harnesses that stub supabase out entirely
+    let live = true;
+    supabase.auth.getUser().then(({ data }) => { if (live) setMyId(data?.user?.id || null); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+
   // Simple periodic poll for the unread count while the app is open (dispatch's own bar: "not a
   // real-time push system, just needs to feel current within a minute during an active count
   // day") — not wired to any live-subscription infra. Sums BOTH sources (2026-10-12, general
   // notification framework) so the badge is never silently missing one of them.
   useEffect(() => {
     let live = true;
-    const refresh = () => Promise.all([countUnreadEomCountNotifications(), countUnreadAppNotifications()])
+    const refresh = () => Promise.all([countUnreadEomCountNotifications(), countUnreadAppNotifications(myId)])
       .then(([a, b]) => { if (live) setUnread(a + b); }).catch(() => {});
     refresh();
     const id = setInterval(refresh, NOTIF_POLL_MS);
     return () => { live = false; clearInterval(id); };
-  }, []);
+  }, [myId]);
 
   useEffect(() => {
     if (!open) return;
@@ -899,14 +912,14 @@ function NotificationBell({ onOpenModal, perm }) {
     // `_source` tags each row so onRowClick/onDismiss below route to the right backing table.
     Promise.all([
       loadEomCountNotifications({ limit: 20 }).then(rows => rows.map(r => ({ ...r, _source: 'eom' }))),
-      loadAppNotifications({ limit: 20 }).then(rows => rows.map(r => ({ ...r, _source: 'generic' }))),
+      loadAppNotifications({ limit: 20, forUserId: myId }).then(rows => rows.map(r => ({ ...r, _source: 'generic' }))),
     ]).then(([eom, generic]) => {
       if (!live) return;
       const merged = [...eom, ...generic].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       setItems(merged); setLoading(false); setLoadedOnce(true);
     }).catch(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [open]);
+  }, [open, myId]);
 
   const onRowClick = (row) => {
     if (!row.read_at) {
