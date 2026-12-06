@@ -90,10 +90,19 @@ const btn = (p, ...c) => h('button', p, ...c);
 const lbl = (p, ...c) => h('label', p, ...c);
 
 const YEAR = () => new Date().getFullYear();
+// Owner-reported 2026-12-06 (screenshot: requested Dec 15, Team Calendar's day-click modal read
+// "Monday, December 14, 2026"): both this function and the modal title below built a UTC-midnight
+// Date from a date-only string (`iso + 'T00:00:00Z'`) but then called .toLocaleDateString() with
+// NO `timeZone` option -- which renders in the BROWSER's local zone, not UTC. For any viewer west
+// of UTC (every US timezone this app's stores are in), UTC midnight on the 15th is still the
+// evening of the 14th locally, so every date silently rendered one day early. The underlying date
+// value and the calendar grid's own day-of-month positioning were never wrong -- only this
+// display step was. Fixed by pinning the format itself to UTC, the one true fix (not guessing a
+// manual offset), since the Date object was already correctly built in UTC.
 function fmtDate(iso) {
   if (!iso) return '—';
   const d = new Date(iso + 'T00:00:00Z');
-  return isNaN(+d) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return isNaN(+d) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
 // Hoisted to module scope (2026-12-06, Team Calendar pass) -- was a local const inside RequestTab
@@ -312,6 +321,16 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
 
   async function submit() {
     if (!me?.id || !startDate || !endDate || nDays <= 0) { setMsg('Pick a valid start and end date.'); return; }
+    // Owner-reported 2026-12-06: a request was accepted with zero available balance for that
+    // bucket. `afterApproval` was already computed and shown in red when negative, but nothing
+    // actually stopped the submit -- the preview was decorative. `unpaid` is excluded (never
+    // balance-backed, see myBalances' own filter above), and a bucket with no balance row at all
+    // (currentAvail == null -- "an admin hasn't set this up yet") is left to the existing routing/
+    // admin visibility rather than blocked here, since that is a setup gap, not an overdraft.
+    if (bucket !== 'unpaid' && afterApproval != null && afterApproval < 0) {
+      setMsg(`Not enough ${BUCKET_LABEL[bucket] || bucket} balance -- you have ${currentAvail.toFixed(1)} day${currentAvail === 1 ? '' : 's'} available, this request needs ${nDays}.`);
+      return;
+    }
     setSaving(true); setMsg('');
     const { error, id } = await submitTimeOffRequest({ personId: me.id, loc, bucket, startDate, endDate, daysRequested: nDays, note });
     if (error) { setMsg('Could not submit: ' + error); setSaving(false); return; }
@@ -410,9 +429,11 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       ),
 
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-      btn({ onClick: submit, disabled: saving || !startDate || !endDate,
-        style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
-        saving ? 'Submitting…' : 'Submit request'),
+      (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; return btn({
+        onClick: submit, disabled: saving || !startDate || !endDate || overBalance,
+        title: overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
+        style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: overBalance ? 'not-allowed' : 'pointer', opacity: saving || overBalance ? .6 : 1 } },
+        saving ? 'Submitting…' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
   );
 
   // Home layout, mockup-exact structure (Main.dc.html): greeting header with the request button
@@ -840,7 +861,9 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
         div(null, 'If the approver is senior enough, they get an "Override & Approve" option; otherwise the window simply can\'t be overridden by them, and the request needs someone more senior.'),
       )),
     selectedCell && h(ModalShell, {
-      title: new Date(selectedCell.dk + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+      // Same UTC-vs-local-format bug as fmtDate() above, same fix -- timeZone:'UTC' pins the
+      // rendered weekday/date to the clicked cell's real date key, not the viewer's local zone.
+      title: new Date(selectedCell.dk + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }),
       subtitle: selectedCell.people.length ? `${selectedCell.people.length} request${selectedCell.people.length === 1 ? '' : 's'} cover this date` : 'No requests cover this date',
       onClose: () => setSelectedDk(null),
     },
