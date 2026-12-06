@@ -218,7 +218,7 @@ function renderNavTexts(permFn) {
 // Its calendar icon already has another owner (the perm:null 'Date-Range Report' entry, which
 // renders regardless of any permission denial) -- see HIDDEN_WHEN_DENIED's 'analytics.district'
 // entry below, which only gains the new label, not the icon.
-const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Daily','🔴','Needs Attention','☀️','Daily Brief','🧭','Curated Home','📅','Date-Range Report','Notifications','📧','Email Digests','Reports','📄','Above-Store One-Pager','🛡️','Loss Prevention Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','FOB Reference Table','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Spot-Check Ruler','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','🗂','Reports Hub','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','Inventory','💲','Pricing Engine','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📋','Performance Reviews','🔒','Security','Analytics','🔭','Forecast Brief','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence','💰','Opportunity $','‼','Log Something','🧠','SAGE','📡','Signals','⚡','Task Queue','📈','Trend Explorer','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','✅','Form Completions','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','📊','LifeLenz Gap','⚡','DI Compare','📐','Fcst Reference','🔬','Forecast Audit','🗒️','Store Assessments','📊','Performance Trends','⭐','Review Forms','🪪','Access Log','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','📅','Time Off','Admin','ℹ️','About','🗄','Data Manager','📖','Knowledge Base','🔍','Metric Lineage','🧩','Panel Manager','⚙','Settings','📡','Stream Health','No data','v—'];
+const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Daily','🔴','Needs Attention','☀️','Daily Brief','🧭','Curated Home','📅','Date-Range Report','Notifications','📧','Email Digests','Reports','📄','Above-Store One-Pager','🛡️','Loss Prevention Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','FOB Reference Table','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Spot-Check Ruler','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','🗂','Reports Hub','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','Inventory','💲','Pricing Engine','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📋','Performance Reviews','🔒','Security','Analytics','🔭','Forecast Brief','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence','💰','Opportunity $','‼','Log Something','🧠','SAGE','📡','Signals','⚡','Task Queue','📈','Trend Explorer','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','✅','Form Completions','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','⚡','DI Compare','📐','Fcst Reference','🔬','Forecast Audit','🗒️','Store Assessments','📊','Performance Trends','⭐','Review Forms','🪪','Access Log','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','📅','Time Off','Admin','ℹ️','About','🗄','Data Manager','📖','Knowledge Base','🔍','Metric Lineage','🧩','Panel Manager','⚙','Settings','📡','Stream Health','No data','v—'];
 
 // Part A's verification bar (tighter than Job B's): the nav must be IDENTICAL to the pre-Part-A
 // baseline except for exactly one lost label and one gained label. Frozen here so the diff is
@@ -318,7 +318,14 @@ const HIDDEN_WHEN_DENIED = {
   // 2026-11-10: 'YoY Trends' (task #90) joins this list -- same perm:'analytics.district' tier
   // as 'Performance Trends'. Its calendar icon does NOT join: 'Date-Range Report' (perm:null)
   // already owns it and renders regardless of any permission denial.
-  'analytics.district': ['Above-Store One-Pager', 'District View', 'Opportunity $', 'Org Summary', 'Performance Trends', 'YoY Trends', '⊞'],
+  // 2026-12-06: '📊' joins this list for the first time -- lfz-gap (perm analytics.forecasting)
+  // retired (owner decision, consolidated into lifelenz-bridge), and it was the only thing
+  // keeping 📊 rendering under an analytics.district-only denial (see that permission's own
+  // updated note above). Its two remaining owners, 'Org Summary' and 'Performance Trends', are
+  // BOTH already perm analytics.district, so denying it now removes every 📊 text node too --
+  // same "icon has another owner... until it doesn't" pattern this file already tracks for 🏆
+  // (dispatch #77/#203) and 📦 (dispatch #189/2026-09-28).
+  'analytics.district': ['Above-Store One-Pager', 'District View', 'Opportunity $', 'Org Summary', 'Performance Trends', 'YoY Trends', '⊞', '📊'],
   // dispatch #106 Phase B (2026-08-24): 'Forecast Accuracy' and 'MBI vs LifeLenz Accuracy' no
   // longer render as their own nav text at all (both are now kind:'hub-tab', which renders
   // nowhere in the sidebar) -- replaced by the merged 'Forecast Reports' entry. '🌉' had no
@@ -326,7 +333,12 @@ const HIDDEN_WHEN_DENIED = {
   // 2026-12-05: 'Forecast Exceptions' (Forecasting Command Center Phase 2 "exception rail")
   // joins this list, same perm:'analytics.forecasting' tier as its siblings. Its icon ('🚨')
   // joins too -- no other panel owns it yet.
-  'analytics.forecasting': ['DI Calibration', 'DI Compare', 'Fcst Reference', 'Forecast Audit', 'Forecast Exceptions', 'Forecast Models', 'Forecast Reports', 'Forecasting and Labor Projections', 'LifeLenz Gap', 'Proj vs Actuals', 'Projections', '▦', '◎', '◑', '📐', '🔬', '🚨'],
+  // 2026-12-06: 'LifeLenz Gap' dropped out of this list -- lfz-gap retired (owner decision,
+  // consolidated into lifelenz-bridge, see panel-registry.js's own comment on this id). Its
+  // icon ('📊') was never in this list to begin with (its two owners, Org Summary and
+  // Performance Trends, are both perm analytics.district, a different permission) -- see that
+  // entry's own updated note below for what DID change there.
+  'analytics.forecasting': ['DI Calibration', 'DI Compare', 'Fcst Reference', 'Forecast Audit', 'Forecast Exceptions', 'Forecast Models', 'Forecast Reports', 'Forecasting and Labor Projections', 'Proj vs Actuals', 'Projections', '▦', '◎', '◑', '📐', '🔬', '🚨'],
   'analytics.labor': [],
   // Dispatch #77 -- '🏆' dropped out of this list: it used to uniquely belong to 'Rankings' and
   // 'Record Days' (both perm analytics.store), so denying analytics.store removed every 🏆 text
@@ -600,7 +612,12 @@ describe('Part A membership diff (superseded) -- neither the old nor the renamed
     // 2026-12-06 added 'time-off' (Time Off, owner request 2026-12-05 -- the real Vacation/PTO
     // build, schema already live) as a new kind:'test-kitchen' panel, per the standing rule that
     // every new panel starts there -- 16 + 1 = 17, a deliberate growth, not drift.
-    expect(testKitchenIds.length, 'ratchet: ids may change (proj/pvsa/dialedin promoted 2026-11-07; yoy-trends added 2026-11-10; daily-review added 2026-11-12; squadle-checklist added 2026-11-14; equipment-layout promoted 2026-11-17; delivery-reconciliation added 2026-12-03; composite-indices added 2026-12-04; forecast-exceptions added + opportunity-dollars + forms-completion promoted 2026-12-05; time-off added 2026-12-06), the CENSUS must not drift silently').toBe(17);
+    // Same day, 'lfz-gap' (LifeLenz Gap) RETIRED -- owner decision, live, consolidated into
+    // lifelenz-bridge (see panel-registry.js's own comment on this id; master RBAC audit
+    // §4.7). Flipped kind:'test-kitchen' -> kind:'internal' (same pattern as every other
+    // merged-away panel in this file), so it drops out of this census -- 17 - 1 = 16, a
+    // deliberate shrink, not drift.
+    expect(testKitchenIds.length, 'ratchet: ids may change (proj/pvsa/dialedin promoted 2026-11-07; yoy-trends added 2026-11-10; daily-review added 2026-11-12; squadle-checklist added 2026-11-14; equipment-layout promoted 2026-11-17; delivery-reconciliation added 2026-12-03; composite-indices added 2026-12-04; forecast-exceptions added + opportunity-dollars + forms-completion promoted 2026-12-05; time-off added + lfz-gap retired 2026-12-06), the CENSUS must not drift silently').toBe(16);
     for (const p of testKitchenIds) expect(off).toContain(p.label);
 
     const html = ReactDOMServer.renderToStaticMarkup(h(AppSidebar, {
@@ -685,7 +702,11 @@ describe('the promotion test (dispatch #55 Part A / CLAUDE.md "kind is lifecycle
     // a 2026-11-07 real-estate review alongside three sibling panels that WERE promoted that
     // week; these two simply never got the flip. Net 17 + 1 - 2 = 16.
     // 16 -> 17: 2026-12-06 added 'time-off' (Time Off, owner request 2026-12-05 -- real build).
-    expect(testKitchenPanels.length).toBe(17);
+    // 17 -> 16: same day, 'lfz-gap' (LifeLenz Gap) RETIRED -- owner decision, consolidated into
+    // lifelenz-bridge (panel-registry.js's own comment on this id; master RBAC audit §4.7).
+    // Flipped kind:'test-kitchen' -> kind:'internal', same pattern as every other merged-away
+    // panel in this file.
+    expect(testKitchenPanels.length).toBe(16);
   });
 
   it.each(testKitchenPanels.map(p => [p.id, p]))('promoting %s renders it under its own section header, exactly once, and no longer under Test Kitchen', (id, panel) => {
