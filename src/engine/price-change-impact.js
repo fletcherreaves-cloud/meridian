@@ -61,3 +61,24 @@ export function buildPriceChangeImpactReport(ds, { locs, range, windowDays = DEF
     };
   }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
+
+/** Drill-down for one confirmed price-change event: the actual daily sales/GC across the same
+ * before/after window the row's averages were built from, with each day tagged Before/After so
+ * the change date itself is visible as the dividing line. */
+export function priceChangeDailyRows(ds, loc, eventDate, windowDays = DEFAULT_WINDOW_DAYS) {
+  const beforeStart = shiftDate(eventDate, -windowDays);
+  const afterEnd = shiftDate(eventDate, windowDays - 1);
+  const salesRows = metricRowsForRange('sales', ds, { loc, start: beforeStart, end: afterEnd });
+  const gcRows = metricRowsForRange('gc', ds, { loc, start: beforeStart, end: afterEnd });
+  const byDate = new Map();
+  for (const r of salesRows) byDate.set(String(r.date).slice(0, 10), { date: String(r.date).slice(0, 10), sales: r.value, gc: null });
+  for (const r of gcRows) {
+    const dk = String(r.date).slice(0, 10);
+    const row = byDate.get(dk) || { date: dk, sales: null, gc: null };
+    row.gc = r.value;
+    byDate.set(dk, row);
+  }
+  return [...byDate.values()]
+    .map(r => ({ ...r, period: r.date < eventDate ? 'Before' : 'After' }))
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}

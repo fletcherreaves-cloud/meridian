@@ -6,7 +6,7 @@
 // counts) -- the Controls category's loss-prevention metrics, per CLAUDE.md's own framing of
 // them. Every value is resolved through signal-registry.js's metricValueForRange(), the one
 // genuinely new primitive Phase 1 added -- not a new resolution path.
-import { metricValueForRange } from './signal-registry.js';
+import { metricValueForRange, dailyRowsForMetrics } from './signal-registry.js';
 import { STORE_NAMES } from '../constants.js';
 
 // {key, label, unit: 'pct'|'$'|'count'} -- unit drives both this report's own display
@@ -53,4 +53,10 @@ export function buildLossPreventionReport(ds, { locs, range } = {}) {
     }
     return row;
   });
+}
+
+/** Drill-down: one row per day for a single store, each of the 16 loss-prevention metrics' real
+ * daily value -- the actual days behind this report's period figures, one click away. */
+export function lossPreventionDailyRows(ds, loc, range) {
+  return dailyRowsForMetrics(ds, loc, range, LOSS_PREVENTION_METRICS.map(m => m.key));
 }
