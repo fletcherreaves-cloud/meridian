@@ -1,6 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700;800&display=swap');
 /* ═══════════════════════════════════════════════════════
-   THEME SYSTEM — 4 themes × 2 modes (light/dark)
+   THEME SYSTEM — 5 themes × 2 modes (light/dark)
    Applied via: html[data-theme="X"][data-mode="Y"]
 ═══════════════════════════════════════════════════════ */
 
@@ -139,18 +139,76 @@ html[data-theme="refined"][data-mode="light"]{
 }
 
 /* ════════════════════════════════════════
+   THEME E: Daybreak (Time Off mockup, promoted — owner decision 2026-12-06)
+   Clean white/near-black + warm orange accent
+════════════════════════════════════════ */
+/* Promotes the real [data-timeoff-root] palette below into a genuine 5th selectable theme
+   family, per the owner's follow-up decision the same day: "I really like the mockup look...
+   ok to adopt everywhere... while we do this, don't worry about the chosen theme family for
+   now... if you think best, add this as primary and default theme view, while still allowing
+   others. up to you." Light-mode values here are copied verbatim from [data-timeoff-root]
+   (never re-invented) — same --bg/--surf/--surf2/--surf3/--bdr/--bdr2/--text/--text2/--text3/
+   --amber/--adim/--acc1/--acc2/--good/--warn/--crit the mockup build already measured and
+   shipped in PR #2194. Dark mode is a NEW derivation (the mockup itself is light-only) following
+   the same light→dark inversion shape the other 4 families already use: near-black bg, a
+   lightened step-up surface ladder, light text, and the orange accent brightened a touch
+   (#FF5A1F → #FF7A45) for AA contrast on a dark surface — same reasoning the Status Trio comment
+   above gives for why a token tuned for one surface isn't assumed to also read correctly on the
+   other without being re-checked.
+   [data-timeoff-root] is left completely untouched by this addition — it hardcodes every token
+   on its own subtree regardless of whatever html[data-theme][data-mode] is active, so Time Off
+   keeps rendering forced-light exactly as PR #2194 shipped it, whether or not a user has Daybreak
+   selected elsewhere in the app. See that block's own comment, a few lines below, for why.
+   One token deliberately deviates from the literal [data-timeoff-root] copy: --text3 (and its
+   dark-mode counterpart). theme-contrast.test.js — the WCAG AA ratchet guarding every real
+   html[data-theme][data-mode] block in this file — measured the mockup's own #9A9A9A at 2.8:1 on
+   white and #737373 at 3.9:1 on #141414, both below the 4.5:1 body-text floor every other theme
+   family already clears (that guard only scans data-theme blocks, which is why this never caught
+   [data-timeoff-root] itself). Darkened to #707070 (4.95:1 light) / lightened to #868686 (5.06:1
+   dark) — same neutral-gray character, now with real margin above the floor rather than at it. */
+html[data-theme="daybreak"]{
+  --mono:'IBM Plex Mono','Fira Code',monospace;
+  --sans:'DM Sans',-apple-system,'Segoe UI',sans-serif;
+}
+html[data-theme="daybreak"][data-mode="light"]{
+  --bg:#FFFFFF;--surf:#FFFFFF;--surf2:#F5F5F5;--surf3:#EFEFEF;
+  --bdr:#E5E5E5;--bdr2:#D4D4D4;
+  --amber:#B45309;--adim:rgba(255,90,31,.10);
+  --text:#0A0A0A;--text2:#6B6B6B;--text3:#707070;
+  --acc1:#FF5A1F;--acc2:#0A0A0A;
+  --good:#15803D;--warn:#B45309;--crit:#B91C1C;
+  --mcdok-accent:#FF5A1F;--ea-accent:#0D9488;
+}
+html[data-theme="daybreak"][data-mode="dark"]{
+  --bg:#0A0A0A;--surf:#141414;--surf2:#1C1C1C;--surf3:#242424;
+  --bdr:#2E2E2E;--bdr2:#3D3D3D;
+  --amber:#FF7A45;--adim:rgba(255,122,69,.14);
+  --text:#F5F5F5;--text2:#A3A3A3;--text3:#868686;
+  --acc1:#FF7A45;--acc2:#F5F5F5;
+  --mcdok-accent:#FF7A45;--ea-accent:#14B8A6;
+}
+
+/* ════════════════════════════════════════
    TIME OFF — standalone fixed light palette (owner decision 2026-12-06)
-   "I like this look so much, we may default to it throughout the app" -- so this is
-   deliberately NOT routed through the 4-theme/2-mode ladder above. The whole Time Off panel
-   (src/views/time-off.js) renders white/light always, regardless of whatever theme family or
-   colorMode the signed-in user has picked elsewhere -- a scoped exception matching the mockup's
-   own fixed aesthetic, applied by giving the panel's own root element(s) this attribute. Every
-   semantic token name the rest of the app's var(--x) call sites already use is redefined here,
-   so CSS inheritance does the work: nothing inside this subtree (time-off.js's own markup, or
-   PersonBadge.js/PanelControls.js/ModalShell.js components it reuses) needs a single hardcoded
-   color -- it just inherits these values instead of whatever html[data-theme][data-mode] set.
-   A self-contained set on purpose (not merged into the blocks above) so it stays easy to rename
-   or promote to the app's real default later without untangling it from the existing ladder.
+   "I like this look so much, we may default to it throughout the app" -- so this was
+   deliberately NOT routed through the 4-theme/2-mode ladder that existed at the time. The whole
+   Time Off panel (src/views/time-off.js) renders white/light always, regardless of whatever
+   theme family or colorMode the signed-in user has picked elsewhere -- a scoped exception
+   matching the mockup's own fixed aesthetic, applied by giving the panel's own root element(s)
+   this attribute. Every semantic token name the rest of the app's var(--x) call sites already
+   use is redefined here, so CSS inheritance does the work: nothing inside this subtree
+   (time-off.js's own markup, or PersonBadge.js/PanelControls.js/ModalShell.js components it
+   reuses) needs a single hardcoded color -- it just inherits these values instead of whatever
+   html[data-theme][data-mode] set.
+   ✅ PROMOTED into the real 5th family above (THEME E: Daybreak) the same day, per the owner's
+   explicit follow-up ("promote it"). This block is DELIBERATELY left in place, unchanged, rather
+   than folded into Daybreak's tokens -- Time Off keeps its forced-light rendering independent of
+   whatever theme/colorMode a signed-in user has picked (including Daybreak's own dark mode),
+   exactly as this panel shipped in PR #2194. Collapsing the two would make Time Off go dark for
+   any user who picks Daybreak + dark mode, which nobody asked for and which this file's own
+   first sentence above says was explicitly not wanted. The values are identical to Daybreak's
+   light mode on purpose (copied from here, not reinvented there) -- this stays the canonical
+   source for them.
 ════════════════════════════════════════ */
 [data-timeoff-root]{
   --bg:#FFFFFF;--surf:#FFFFFF;--surf2:#F5F5F5;--surf3:#EFEFEF;

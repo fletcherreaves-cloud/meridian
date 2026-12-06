@@ -756,6 +756,7 @@ function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClea
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:6,fontWeight:600}},'Color Theme'),
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}},
               [
+                {id:'daybreak',label:'Daybreak',desc:'Clean white + warm orange — Time Off mockup style (default)'},
                 {id:'command',label:'Command Center',desc:'Navy + Gold (QSRSoft-inspired)'},
                 {id:'golden', label:'Golden Standard',desc:'Warm charcoal + McD Gold'},
                 {id:'dualbrand',label:'Dual Brand',desc:'MCDOK Red vs EA Teal - two orgs'},
@@ -769,7 +770,7 @@ function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClea
                   onClick:()=>set('theme',id)},
                   div({style:{display:'flex',alignItems:'center',gap:6}},
                     div({style:{width:10,height:10,borderRadius:'50%',
-                      background:id==='command'?'#FFBC0D':id==='golden'?'#FFC72C':id==='dualbrand'?'#DA291C':'#FFB700'}}),
+                      background:id==='daybreak'?'#FF5A1F':id==='command'?'#FFBC0D':id==='golden'?'#FFC72C':id==='dualbrand'?'#DA291C':'#FFB700'}}),
                     div({style:{fontWeight:600,fontSize:'10px'}},label),
                     S.theme===id&&span({style:{marginLeft:'auto',color:'var(--acc1)',fontSize:'9px'}},'✓ Active')
                   ),
