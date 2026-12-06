@@ -64,13 +64,22 @@ describe('DateRangeReport drill-through (dispatch, 2026-12-06)', () => {
     return { STORE, ds };
   }
 
+  // buildReport() (analytics.js) awaits a REAL `setTimeout(r,0)` mid-build, not just a microtask
+  // -- so waiting it out needs an actual macrotask tick (`setTimeout`), not `Promise.resolve()`,
+  // which only drains microtasks and never reaches the timer phase. The original two
+  // `Promise.resolve()` awaits here happened to be enough wall-clock-adjacent scheduling slack to
+  // pass in isolation, but went intermittently red under the full suite's heavier concurrency
+  // (confirmed: this test failed in a full-suite run, passed every time run alone or with this
+  // file in isolation -- a real race in the test, not in the component). Fixed to match this
+  // repo's own established pattern for the exact same situation (e.g.
+  // at-a-glance-count-fob-pulse-tile.test.js's `await new Promise(r => setTimeout(r, 0))`).
   it('a "Days" click expands the real daily rows behind the range-aggregate row', async () => {
     const { STORE, ds } = buildFixture();
     ({ container, root } = await mount(DateRangeReport, {
       stores: [STORE], ds, settings: {}, userEvents: {}, onClose: () => {},
     }));
     const genBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Generate Report'));
-    await act(async () => { genBtn.click(); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { genBtn.click(); await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)); });
 
     const row = container.querySelector('tbody tr');
     expect(row).toBeTruthy();
@@ -96,7 +105,7 @@ describe('DateRangeReport drill-through (dispatch, 2026-12-06)', () => {
       onOpenStore: (loc) => { opened = loc; },
     }));
     const genBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Generate Report'));
-    await act(async () => { genBtn.click(); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { genBtn.click(); await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)); });
 
     const openBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Store Dashboard'));
     expect(openBtn, 'no Store Dashboard deep-link button found').toBeTruthy();
@@ -111,7 +120,7 @@ describe('DateRangeReport drill-through (dispatch, 2026-12-06)', () => {
       stores: [STORE], ds, settings: {}, userEvents: {}, onClose: () => {},
     }));
     const genBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Generate Report'));
-    await act(async () => { genBtn.click(); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { genBtn.click(); await new Promise(r => setTimeout(r, 0)); await new Promise(r => setTimeout(r, 0)); });
 
     expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Store Dashboard'))).toBe(false);
   });
