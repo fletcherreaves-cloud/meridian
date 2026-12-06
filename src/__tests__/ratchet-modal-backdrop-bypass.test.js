@@ -154,7 +154,13 @@ const ROOTS = ['src/views', 'src/features'];
 // not a sweep — see this file's own "NOT converted this pass" note above for the same posture
 // applied to the bottom-sheet/drawer family. Verified via a real render test (LogIssueModal
 // exported + mounted directly), not just this count dropping.
-const CEILING = 38;
+// Lowered 38 → 37 (2026-12-06, lfz-gap panel retirement, owner decision -- consolidated into
+// lifelenz-bridge, see panel-registry.js's own comment on this id): LifelenzGapPanel's own
+// hand-rolled position:fixed/inset:0/rgba(0,0,0,.82) backdrop (src/features/lifelenz.js) was
+// deleted along with the rest of the component, not converted to ModalShell -- the count drops
+// because the site is gone, same "ratchet's own upkeep" case this file's header describes, not
+// a conversion to log here.
+const CEILING = 37;
 
 const PATTERN = /position:\s*['"]fixed['"]\s*,\s*inset:\s*0\s*,\s*background:\s*['"]rgba\(0,0,0/;
 

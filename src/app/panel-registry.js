@@ -336,7 +336,39 @@ export const PANELS = [
   // opportunity $, action plan, Weekly Review exports) is now LeadershipCascadeBody
   // (src/views/one-pager.js), embedded there; a stale ?panel=leader-one-pager link redirects to
   // 'above-store' via routing.js's LEGACY_PANEL_REDIRECTS.
-  { id:'lfz-gap', label:'LifeLenz Gap', icon:'📊', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', tkOrder:6 },
+  // 'lfz-gap' (LifeLenz Gap) RETIRED (owner decision, live, 2026-12-06 — "retire lfz-gap,
+  // consolidate to lifelenz-bridge as the survivor"), per the master RBAC/panel-readiness
+  // audit's §4.7 finding (memory/master-rbac-release-recommendation-2026-12-05.md): both panels
+  // answered the same question (Meridian vs LifeLenz forecast accuracy) via two independently-
+  // maintained code paths, lfz-gap had already drifted into a wrong number once in production
+  // (the 2026-10-16 live-recompute fix, src/features/lifelenz.js's LifelenzGapPanel header
+  // comment) before being fixed, and lifelenz-bridge's own Accuracy mode (dispatch #105 Part 2)
+  // is the more carefully leak-free design — it compares two independently-RECORDED numbers
+  // (forecast_snapshots for Meridian, ds.schedRows/auto-pulled lifelenz_schedule for LifeLenz)
+  // rather than live-recomputing one side via forecastDay against a manually-uploaded Labor
+  // Analysis file the way lfz-gap did, the exact mechanism that produced its 2026-10-16 drift.
+  // lfz-gap's one capability lifelenz-bridge's Accuracy mode doesn't reproduce — an all-stores-
+  // at-once ranking table (Meridian-wins/LifeLenz-wins tally, sortable by gap/$ impact) plus a
+  // pre/post-Sep-2025-cutover era split — was deliberately NOT ported: it's built on exactly the
+  // manual-upload + live-recompute pattern this retirement is removing, and already runs against
+  // CLAUDE.md's "auto/emailed-first" standing rule (ds.laborRows is last-resort-fill manual data,
+  // not the auto-pulled streams Accuracy mode already prefers). A cross-store rollup is a
+  // legitimate future ask, but it belongs as a new mode on Accuracy built on its own leak-free
+  // sources, not a port of the retired code. Kept as a kind:'internal' registry entry rather
+  // than deleted outright -- same "harvest, retire the id in place" pattern as every other
+  // merged-away panel in this file (feature-requests/time-punches/eom-summary/top-bottom/
+  // count-cycle/fob-eom/calendar-manager) -- so a stale `onOpenModal('lfz-gap')` call (an old
+  // Test Kitchen click handler cached in a browser, a SAGE ticket reference, etc.) still
+  // resolves to a real registry id instead of failing panel-registry.test.js's dispatch/
+  // registry sync checks, and App.js's modal dispatcher redirects it straight to
+  // lifelenz-bridge's tab, same shape as dispatch #194 did for 'feature-requests'. kind:'internal'
+  // means it renders nowhere -- neither the sidebar nor ⚗ TEST KITCHEN -- same as its siblings
+  // above. section stays 'forecasting', its real (if now-inert) home, per CLAUDE.md's "section
+  // must be truthful even when nothing renders it" rule. The component itself (LifelenzGapPanel,
+  // src/features/lifelenz.js) and its dedicated test
+  // (dispatch-lifelenz-gap-live-recompute-2026-10-16.test.js) were deleted in the same change.
+  { id:'lfz-gap', label:'LifeLenz Gap', icon:'📊', perm:'analytics.forecasting', kind:'internal', section:'forecasting' },
+  //
   // lifelenz-bridge CONVERTED 2026-08-24 (dispatch #106 Phase B) from a standalone route:true
   // entry to kind:'hub-tab', same pattern as fcst-accuracy above — opens ForecastReportsPanel's
   // "MBI vs LifeLenz Accuracy" tab (the name dispatch #105 confirmed with the owner, unchanged

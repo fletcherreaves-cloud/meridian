@@ -32,7 +32,6 @@ import { GMCoachingBrief } from '../engine/coaching.js';
 // used, but only inside ForecastReportsPanel (src/features/forecast-reports.js), which is now
 // lazy-loaded below (lazyPanel) rather than eagerly bundled into App.js's entry chunk — a real
 // entry-chunk win (CLAUDE.md's performance-budget rule), not just a refactor.
-import { LifelenzGapPanel } from '../features/lifelenz.js';
 // CalendarManagerPanel/EventImpactPanel used to be static imports here (eager bundle) so
 // EventsAndTagsPanel could render them directly. Events Phase 3 (a) moved that composition into
 // events-panel.js (EventsPanel, lazyPanel()'d below like every other route:true panel), so both
@@ -1593,7 +1592,6 @@ function App() {
   const [idbCoverage,     setIdbCoverage]     = useState(null);
   const [showDataManager,    setShowDataManager]    = useState(false);
   const [showStoreVlhConfig, setShowStoreVlhConfig] = useState(false);
-  const [showLFZGap,      setShowLFZGap]      = useState(false);
   const [showDARDaypart,  setShowDARDaypart]  = useState(false);
   const [showPMix,        setShowPMix]        = useState(false);
   // showEvents/showEventImpact — replaced by routePanel==='events' (see routePanel above).
@@ -4899,7 +4897,7 @@ function App() {
     showStoreVlhConfig||showTutorial||
     showCompare||showDARDaypart||
     showDataManager||showDialedIn||
-    showGMBrief||showWorkflow||showTroubleshoot||showKB||showEmailDigests||showLFZGap||showLaborAnalytics||
+    showGMBrief||showWorkflow||showTroubleshoot||showKB||showEmailDigests||showLaborAnalytics||
     showModelAssign||
     showPMix||showPVSA||showPace||showYearly||showSchedSum||
     showPriorityBrief||showProjBriefSA||
@@ -4930,7 +4928,7 @@ function App() {
       setShowDataManager(false);setShowDialedIn(false);
       setShowQuickCapture(false);
       setShowFormsReviews(false);setShowGMBrief(false);setShowWorkflow(false);setShowTroubleshoot(false);
-      setShowKB(false);setShowEmailDigests(false);setShowLFZGap(false);
+      setShowKB(false);setShowEmailDigests(false);
       setShowLaborAnalytics(false);
       setShowModelAssign(false);
       setShowPMix(false);setShowPVSA(false);
@@ -5145,6 +5143,9 @@ function App() {
         if(modal==='forecast-reports')perm('analytics.forecasting')&&goRoute('forecast-reports');
         if(modal==='fcst-accuracy')   perm('analytics.forecasting')&&(setForecastReportsTab('fcst-accuracy'),goRoute('forecast-reports'));
         if(modal==='lifelenz-bridge') perm('analytics.forecasting')&&(setForecastReportsTab('lifelenz-bridge'),goRoute('forecast-reports'));
+        // lfz-gap RETIRED 2026-12-06 (owner decision, panel-registry.js's own comment) -- stale
+        // onOpenModal('lfz-gap') redirects here, same pattern as 'feature-requests' below.
+        if(modal==='lfz-gap')         perm('analytics.forecasting')&&(setForecastReportsTab('lifelenz-bridge'),goRoute('forecast-reports'));
         if(modal==='dt-sos')         perm('analytics.store')&&goRoute('dt-sos');
         if(modal==='graded-visits')  perm('analytics.store')&&goRoute('graded-visits');
         if(modal==='squadle-checklist') perm('analytics.store')&&goRoute('squadle-checklist');
@@ -5192,7 +5193,6 @@ function App() {
         if(modal==='oil-efficiency') perm('analytics.store')&&goRoute('oil-efficiency');
         if(modal==='equipment-layout') perm('analytics.store')&&goRoute('equipment-layout');
         if(modal==='equipment-results') perm('analytics.store')&&goRoute('equipment-results');
-        if(modal==='lfz-gap')        perm('analytics.forecasting')&&setShowLFZGap(true);
         if(modal==='fcst-ref')       perm('analytics.forecasting')&&goRoute('fcst-ref');
         if(modal==='forms-completion') perm('analytics.store')&&goRoute('forms-completion');
         if(modal==='forms-reviews') perm('analytics.store')&&setShowFormsReviews(true);
@@ -5739,7 +5739,6 @@ function App() {
     // showVisitReady — Dispatch #205: moved to the routePanel gate in the main content area
     // (VisitReadinessPanel carries RoutePanelShell internally; see routePanel==='visit-readiness').
     // visitReadyInit stays local App state, same shape as every other routed panel's initialX prop.
-    showLFZGap&&h(LifelenzGapPanel,{ds,settings,onClose:()=>setShowLFZGap(false)}),
     showPMix&&h(ProductMixPanel,{stores,ds,settings,onClose:()=>setShowPMix(false)}),
     // showEvents/showEventImpact — Events Phase 3 (a): moved to the routePanel gate in the main
     // content area (RoutePanelShell now lives inside EventsPanel itself; see routePanel==='events').
