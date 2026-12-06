@@ -17,6 +17,12 @@
 // `profiles.role` check constraint), so renaming or renumbering them is a live-user-affecting
 // change this dispatch does not have standing to make silently. See this dispatch's PR body for
 // the explicit open question this leaves for the PM.
+//
+// PANELS is imported here (not the other way around — panel-registry.js itself imports nothing)
+// strictly for timeOffLockdownPanelIds()/buildTimeOffOnlyOverrideRows() below, so the "deny every
+// OTHER registered panel" list is derived from the real registry rather than hand-maintained.
+import { PANELS } from '../app/panel-registry.js';
+
 const ORG_ROLES_KEY = 'mf_org_roles_v1';
 
 // ── Permission registry ────────────────────────────────────────────────────────
@@ -617,6 +623,55 @@ export function canSeePanel(panel, { roleId, userId, roles, overrides, globalLis
   if (override === 'allow') return true;
   const permOk = !panel.perm || hasPermission(roleId, panel.perm, roles);
   return permOk && isPanelEnabledForRole(panel.id, roleId, roles);
+}
+
+// ── "Time Off only" — the GENUINE hard lockdown, not a role-template approximation (dispatch
+// 2026-12-06, follow-on to the 2026-12-05 wiring above) ─────────────────────────────────────────
+// PR #2194 shipped "Time Off only" as (a) pin the new user to `manager` (the lowest-privilege
+// role template) + (b) one belt-and-suspenders ALLOW override for 'time-off'. That is an honest
+// approximation, not an independent restriction: "every other panel is hidden" was never actually
+// enforced — it fell out of `manager`'s own permission template, which still says yes to every
+// perm:null panel (about/workflow/troubleshoot/sage/kb/forms-library/forms-print/role-explainer/
+// quick-capture/email-digests/report/task-queue — none of these are gated by ANY perm key) and to
+// whatever `manager`'s template grants under its real perm keys. If this person's role is EVER
+// changed (promoted back, reassigned, a future bulk role-migration script), or if `manager`'s own
+// template is ever widened for an unrelated reason, there is nothing independently denying them
+// the rest of the app — the "restriction" was never its own fact, just a side effect of a role
+// choice. canSeePanel's own DENY-wins-even-over-a-level-1-bypass precedence (above) exists
+// specifically to make a REAL per-person restriction possible; this is that mechanism applied to
+// every panel but one, so the restriction survives exactly the failure modes above.
+//
+// `timeOffLockdownPanelIds` is built from PANELS itself, not a hand-maintained list — matches
+// this file's own "derived, not hardcoded" convention (see ALL_PERMISSION_KEYS above) so a panel
+// added to the registry later is automatically included the next time this is computed. The one
+// honest residual gap (recorded, not hidden): a row set written TODAY denies every panel that
+// exists TODAY. A brand-new panel added to the registry AFTER these rows are written has no DENY
+// row of its own and falls through to this person's role template (manager's own perms, or
+// perm:null) until the lockdown is re-applied. That is a real staleness risk, same shape as any
+// allow-list that isn't re-derived — flagged here rather than asserted away; closing it for good
+// would mean a schema-level default-deny flag on the profile (a genuine product-judgment call —
+// Tier C, not something to add unattended) rather than more rows, and is left as that explicit
+// follow-on decision, not built here.
+export function timeOffLockdownPanelIds(panels) {
+  return (panels || PANELS).map(p => p.id).filter(id => id !== 'time-off');
+}
+
+// The exact panel_access_overrides rows a "Time Off only" flag should write for one profile: an
+// explicit DENY for every other registered panel (closing the gap above — DENY wins even over a
+// level-1 role's unconditional bypass, so this holds even if the person's role is later changed to
+// admin/owner) plus a belt-and-suspenders ALLOW for 'time-off' itself (so they keep seeing it even
+// if some future role template narrows it, or panel_access_overrides' own table is ever cleared).
+// Pure — callers (src/views/time-off.js's AddUserManuallyModal, src/views/admin.js's per-user
+// Panel Access editor) pass the result straight to a batch write
+// (src/lib/supabase.js's savePanelAccessOverridesBatch) rather than one round trip per panel.
+export function buildTimeOffOnlyOverrideRows(userId, { panels, note } = {}) {
+  if (!userId) return [];
+  const theNote = note || 'Time Off only lockdown';
+  const rows = timeOffLockdownPanelIds(panels).map(panelId => ({
+    scope_type: 'user', scope_id: userId, panel_id: panelId, mode: 'deny', note: theNote,
+  }));
+  rows.push({ scope_type: 'user', scope_id: userId, panel_id: 'time-off', mode: 'allow', note: theNote });
+  return rows;
 }
 
 // Default permissions for a brand-new role at a given level. Picks the closest built-in template
