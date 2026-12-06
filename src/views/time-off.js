@@ -32,6 +32,7 @@ import {
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
+  loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -223,6 +224,40 @@ export function Banner(props = {}, children) {
   const colors = { info: ['var(--surf2)', 'var(--text2)'], warn: ['var(--surf2)', 'var(--warn)'], crit: ['var(--surf2)', 'var(--crit)'] };
   const [bg, fg] = colors[tone] || colors.info;
   return div({ style: { background: bg, color: fg, borderRadius: 10, padding: '10px 14px', fontSize: 12, lineHeight: 1.5 } }, content);
+}
+
+// Shared "Deny" reason prompt (owner ask, 2026-12-06: "add a text block to input a reason when
+// denying a request please. needs to be logged and communicated to employee"). ONE modal reused
+// by all three places a request can be denied (ApprovalsTab's list, TeamCalendarTab's day
+// drill-down, PersonDrilldownModal's history list) rather than three ad-hoc popups -- same
+// "don't invent a parallel UI language" posture this file already applies elsewhere. The
+// logging + employee notification were ALREADY built (decideTimeOffRequest's own `comment`
+// param already writes it into time_off_audit_log's after_data and into the requester's
+// notifyTimeOffEvent detail) -- no UI call site ever passed one. This is the missing text box,
+// not new plumbing. Reason is optional (an approver denying for an obvious/already-discussed
+// reason shouldn't be blocked from doing so), matching this file's existing optional-note
+// conventions (RequestTab's own note field).
+function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
+  const [reason, setReason] = useState('');
+  return h(ModalShell, {
+    title: 'Deny this request?',
+    subtitle: `${who?.name || who?.email || request.personId} · ${BUCKET_LABEL[request.bucket] || request.bucket} · ${fmtDate(request.startDate)}${request.startDate !== request.endDate ? ` – ${fmtDate(request.endDate)}` : ''}`,
+    onClose: onCancel,
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { fontSize: 12, fontWeight: 700 } }, 'Reason (optional, but recommended)'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Shown to the employee and recorded in the audit log.'),
+      h('textarea', {
+        value: reason, onChange: e => setReason(e.target.value), rows: 3, autoFocus: true,
+        placeholder: 'e.g. Blackout window, already short-staffed those dates…',
+        style: { width: '100%', resize: 'vertical', padding: 10, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box' },
+      }),
+      div({ style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 } },
+        btn({ onClick: onCancel, type: 'button', disabled: busy,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, 'Cancel'),
+        btn({ onClick: () => onConfirm(reason.trim() || null), type: 'button', disabled: busy,
+          style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, busy ? 'Denying…' : 'Deny request')),
+  ));
 }
 
 // ============================================================================
@@ -675,12 +710,16 @@ export function ApprovalsTab({
 
   const blackoutInfo = r => blackoutOverrideInfo({ request: r, blackouts, requests, profilesById, myLevel });
 
-  async function decide(id, status) {
+  async function decide(id, status, comment) {
     setBusyId(id);
-    await decideTimeOffRequest({ id, status });
+    await decideTimeOffRequest({ id, status, comment });
     setBusyId(null);
     onDecided();
   }
+
+  // Deny-reason prompt state -- holds the request waiting on a reason, not just a boolean, so
+  // the modal can show which request is about to be denied (see DenyReasonModal above).
+  const [denyTarget, setDenyTarget] = useState(null);
 
   async function overrideApprove(r) {
     setBusyId(r.id);
@@ -756,7 +795,7 @@ export function ApprovalsTab({
             ),
           ),
           div({ style: { display: 'flex', gap: 10, flex: 'none', alignItems: 'center' } },
-            h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+            h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
             h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
           ),
         ),
@@ -771,6 +810,11 @@ export function ApprovalsTab({
                 bl.conflicts.some(c => c.requiresLevel == null) ? 'No override is allowed for this window.' : 'Your role isn’t senior enough to override this window.')),
       ), { key: r.id });
     })),
+    denyTarget && h(DenyReasonModal, {
+      request: denyTarget, who: profilesById[denyTarget.personId], busy: busyId === denyTarget.id,
+      onCancel: () => setDenyTarget(null),
+      onConfirm: async (reason) => { await decide(denyTarget.id, 'denied', reason); setDenyTarget(null); },
+    }),
   );
 }
 
@@ -948,11 +992,12 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
     setViewM(m); setViewY(y);
   }
 
-  async function decide(id, status) {
+  async function decide(id, status, comment) {
     setBusyId(id);
-    await onDecided(id, status);
+    await onDecided(id, status, comment);
     setBusyId(null);
   }
+  const [denyTarget, setDenyTarget] = useState(null);
 
   const navBtnStyle = { width: 32, height: 32, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 14, fontWeight: 700 };
   const selectedCell = selectedDk != null ? month.cells.find(c => c.dk === selectedDk) : null;
@@ -1073,13 +1118,18 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
             ),
             div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
               h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
-              canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+              canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
               canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
             ),
           )));
         }),
       ),
     ),
+    denyTarget && h(DenyReasonModal, {
+      request: denyTarget, who: profilesById[denyTarget.personId], busy: busyId === denyTarget.id,
+      onCancel: () => setDenyTarget(null),
+      onConfirm: async (reason) => { await decide(denyTarget.id, 'denied', reason); setDenyTarget(null); },
+    }),
   );
 }
 
@@ -1131,22 +1181,30 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
     try { reportChain = whoOversees(person.loc, new Date(), staffAssignments); } catch { reportChain = []; }
   }
 
-  async function decide(id, status) {
+  async function decide(id, status, comment) {
     setBusyId(id);
-    await onDecide(id, status);
+    await onDecide(id, status, comment);
     setBusyId(null);
   }
+  const [denyTarget, setDenyTarget] = useState(null);
 
-  return h(ModalShell, {
+  return h(React.Fragment, null, h(ModalShell, {
     title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sNameC(person.loc) : ''}`,
     icon: h(Avatar, { name: person.name, color: roleColor(person.role) }), onClose,
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       !person.personId && div({ style: { fontSize: 12, color: 'var(--text3)' } },
         'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
-      (jobTitle || person.loc || reportChain.length > 0) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
+      (jobTitle || person.loc || reportChain.length > 0 || person.preferredEmail || person.email) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
         jobTitle && div(null, h('b', null, 'Job title: '), jobTitle),
         person.loc && div(null, h('b', null, 'Location: '), sNameC(person.loc)),
+        // Both emails (owner ask, 2026-12-06: "list both in user profile") -- a work-domain
+        // email (mcdok.com/emeraldarches.com) is the preferred one when present; the other
+        // (LifeLenz contact / personal) is shown too, never dropped, so an admin can see both at
+        // a glance rather than only whichever one happened to win.
+        person.preferredEmail && div(null, h('b', null, 'Email: '), person.preferredEmail, person.domainEmail && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'work · preferred')),
+        person.email && person.email !== person.preferredEmail && div(null, h('b', null, 'Other email on file: '), person.email),
+        !person.preferredEmail && !person.email && div({ style: { color: 'var(--text3)' } }, 'No email on file.'),
         reportChain.length > 0 && div(null, h('b', null, 'Reports to: '),
           reportChain.map(c => `${c.person} (${roleLabelOf(c.role) || c.role})`).join(' → '))),
       person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
@@ -1170,7 +1228,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
                   span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, `${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`))),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
-                canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+                canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
                 canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
               ));
           }))),
@@ -1188,14 +1246,21 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
               `${e.changedAt || '?'} -- ${e.priorStatus || '?'} → ${e.newStatus || '?'}`))),
       ),
     ),
+  ),
+    denyTarget && h(DenyReasonModal, {
+      request: denyTarget, who: person, busy: busyId === denyTarget.id,
+      onCancel: () => setDenyTarget(null),
+      onConfirm: async (reason) => { await decide(denyTarget.id, 'denied', reason); setDenyTarget(null); },
+    }),
   );
 }
 
 // ============================================================================
 // Admin > Users & Balances
 // ============================================================================
-// "Invite from LifeLenz Roster" -- picks an eligibleRoster row that doesn't have a Time Off
-// account yet (!row.personId) and sends it a REAL magic-link sign-in (supabase.auth.signInWithOtp,
+// "Invite from Employee Roster" (renamed 2026-12-06, owner ask -- was "Invite from LifeLenz
+// Roster") -- picks an eligibleRoster row that doesn't have a Time Off account yet
+// (!row.personId) and sends it a REAL magic-link sign-in (supabase.auth.signInWithOtp,
 // byte-identical to src/admin.js's own sendInvite() mechanism -- see _inviteRedirectTo() above),
 // then marks the Sync Exception "invited" via the SAME dismissTimeOffException({reason:'invited'})
 // AdminSyncTab's own invite() button already calls (grepped for it per the task's own instruction
@@ -1203,6 +1268,11 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // the dismiss half -- it labeled a candidate "invited" without actually sending anything, which is
 // a real pre-existing gap this modal closes for both entry points at once (any caller reusing
 // `inviteFromRoster` below, including this one, now gets a real send).
+//
+// The RENAME is more than cosmetic: buildEligibleRoster() unions THREE sources (LifeLenz roster +
+// staff_assignments + the org-structure-file email directory), not just LifeLenz -- "LifeLenz
+// Roster" was never an accurate name for what this picker actually draws from. See RosterInviteModal's
+// own info-icon text for the sourcing explanation surfaced to the admin using it.
 //
 // Manager-and-above only (owner ask, 2026-12-06): hourly crew are deliberately excluded from this
 // candidate pool for now -- `isManagerCandidate()` (engine/time-off.js, see its own header for the
@@ -1213,12 +1283,26 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // (2026-12-06) so the Users & Balances table's per-row "Invite" button and this modal call the
 // SAME function, not two copies. Real magic-link send, then the same 'invited' dismissal so Sync
 // Exceptions stops listing them. Returns { ok, msg } -- msg is the exact per-row status line.
-export async function sendRosterInvite(row) {
-  if (!row || !row.email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
-  const { error } = await supabase.auth.signInWithOtp({ email: row.email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
+//
+// `manualEmail` (owner ask, 2026-12-06: "prompt new users for them when in the invite process and
+// tie their login to them once supplied") -- when a candidate has NO email on file at all
+// (row.preferredEmail is null), RosterInviteModal collects one from the admin inline and passes
+// it here. The magic-link goes to exactly that address (Supabase's own auth.users keys a login to
+// the email the sign-in link was sent to -- that IS "tying the login" to it, no extra plumbing
+// needed beyond sending to the right address), and it's persisted to org_email_directory
+// (saveOrgEmailDirectoryEntry, role_hint 'manual_invite') so it's remembered and shown as this
+// person's preferred email from then on, without asking again.
+export async function sendRosterInvite(row, manualEmail) {
+  const email = manualEmail || row?.preferredEmail || row?.email;
+  if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
+  if (manualEmail) {
+    const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
+    if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
+  }
+  const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-  return { ok: true, msg: `Sign-in link sent to ${row.email}.` };
+  return { ok: true, msg: `Sign-in link sent to ${email}.` };
 }
 
 // Owner-reported 2026-12-06: GMs were missing from this picker entirely. Root cause was the
@@ -1232,40 +1316,76 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
+  // Inline "no email on file" prompt (owner ask, 2026-12-06) -- keyed by row.key so only ONE
+  // candidate's input shows at a time, and typing for one person never leaks into another's.
+  const [emailPromptKey, setEmailPromptKey] = useState(null);
+  const [emailDraft, setEmailDraft] = useState('');
   const candidates = useMemo(() => roster
     .filter(isManagerCandidate)
     .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search]);
 
-  async function invite(row) {
+  async function invite(row, manualEmail) {
     setBusyKey(row.key);
-    const res = await sendRosterInvite(row);
+    const res = await sendRosterInvite(row, manualEmail);
     setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
-    if (res.ok) onChanged();
+    if (res.ok) { setEmailPromptKey(null); setEmailDraft(''); onChanged(); }
   }
 
-  return h(ModalShell, { title: 'Invite from LifeLenz Roster', subtitle: `${candidates.length} manager-level+`, onClose },
+  return h(ModalShell, {
+    title: 'Invite from Employee Roster', subtitle: `${candidates.length} manager-level+`, onClose,
+    headerExtra: h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' }),
+  },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
           const hasAccount = !!row.personId;
+          // Preferred (work-domain) email shown first/bold when present; the other email on
+          // file (LifeLenz contact / personal) shown as a second, muted line -- "list both in
+          // user profile" (owner ask, 2026-12-06). Collapsed to one line when only one exists.
+          // Falls back to `row.email` when `preferredEmail` isn't set (a roster row built
+          // outside buildEligibleRoster, e.g. a plain fixture/profile-shaped object, never has
+          // domain-email resolution run over it) -- never a dead "no email on file" message for
+          // a row that genuinely has one.
+          const pref = row.preferredEmail || row.email || null;
+          const other = row.email && row.email !== pref ? row.email : null;
           return div({ key: row.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
               div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
                 h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
                 div(null,
                   div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
-                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch') + (row.email ? ' · ' + row.email : ' · no email on file'))),
+                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch')
+                    + (pref ? ' · ' + pref + (row.domainEmail ? ' (work)' : '') : ' · no email on file')),
+                  other && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `Other on file: ${other}`)),
               ),
               hasAccount
                 ? h(StatusPill, { label: 'Already has an account', tone: 'good' })
-                : btn({ onClick: () => invite(row), disabled: busyKey === row.key,
-                    style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
-                    busyKey === row.key ? 'Sending…' : 'Invite'),
+                : pref
+                  ? btn({ onClick: () => invite(row), disabled: busyKey === row.key,
+                      style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
+                      busyKey === row.key ? 'Sending…' : 'Invite')
+                  : emailPromptKey === row.key
+                    ? null // input row renders below instead of a button, to keep this row's layout stable
+                    : btn({ onClick: () => { setEmailPromptKey(row.key); setEmailDraft(''); }, type: 'button',
+                        style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700 } },
+                        'Add email…'),
             ),
+            // No email on file (owner ask, 2026-12-06: "prompt new users for them... and tie
+            // their login to them once supplied") -- collecting an email here persists it
+            // (sendRosterInvite's own manualEmail handling) so this prompt never shows for this
+            // person again once answered.
+            !hasAccount && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
+              h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@mcdok.com', autoFocus: true,
+                style: { flex: 1, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 11.5 } }),
+              btn({ onClick: () => invite(row, emailDraft.trim()), disabled: busyKey === row.key || !emailDraft.trim(), type: 'button',
+                style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (busyKey === row.key || !emailDraft.trim()) ? .6 : 1 } },
+                busyKey === row.key ? 'Sending…' : 'Save & Invite'),
+              btn({ onClick: () => { setEmailPromptKey(null); setEmailDraft(''); }, type: 'button',
+                style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: 'var(--text3)', cursor: 'pointer' } }, 'Cancel')),
             msgByKey[row.key] && div({ style: { fontSize: 11, color: msgByKey[row.key].startsWith('Could not') || msgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--good)', padding: '0 10px' } }, msgByKey[row.key]),
           );
         })),
@@ -1851,9 +1971,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoBusyKey === 'bulk' ? .6 : 1 } },
           autoBusyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
-        btn({ onClick: () => setRosterInviteOpen(true),
-          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          'Invite from LifeLenz Roster'),
+        div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
+          btn({ onClick: () => setRosterInviteOpen(true),
+            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+            'Invite from Employee Roster'),
+          h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' })),
         btn({ onClick: () => setAddUserOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           '+ Add User Manually')),
@@ -1901,7 +2023,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           const reports = directReports.get(row.key);
           const isOpen = expanded.has(row.key);
           const suggestion = isOpen ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
-          const contact = [row.email, row.phone].filter(Boolean).join(' · ');
+          const contact = [row.preferredEmail || row.email, row.phone].filter(Boolean).join(' · ');
           return h(React.Fragment, { key: row.key }, div({ 'data-roster-row': row.key, style: {
             display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 600,
             borderBottom: (idx < g.rows.length - 1 || isOpen) ? '.5px solid var(--bdr)' : 'none',
@@ -1946,7 +2068,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   btn({ onClick: () => setEditing(null), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11.5, cursor: 'pointer' } }, 'Cancel'))
               : div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
                   !row.personId && btn({ onClick: () => inviteRow(row), disabled: inviteBusy === row.key,
-                    title: row.email ? `Send a sign-in link to ${row.email}` : 'No email on file -- use "+ Add User Manually"',
+                    title: (row.preferredEmail || row.email) ? `Send a sign-in link to ${row.preferredEmail || row.email}` : 'No email on file -- use "Invite from Employee Roster" to add one, or "+ Add User Manually"',
                     style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
                     inviteBusy === row.key ? 'Sending…' : 'Invite'),
                   row.personId && btn({ onClick: () => openEdit(row), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } }, 'Adjust'),
@@ -2702,7 +2824,46 @@ function _reportsScopeLocs(scopeValue) {
   return locationSelectorLocs(scopeValue, _locTree);
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
+// Approval authority genuinely cascades past the first level shown below for these three tiers
+// -- a DO/OM/patch(-supervisor)'s decide-authority over a store's pending requests comes from
+// RLS's accessible_locs match (schema-time-off.sql), not from walking the reports-to graph one
+// hop at a time, so it already reaches everyone at that store, GM included, not just whoever's
+// listed as a "direct" report. Operator is informational only (owners/operators aren't in the
+// Time Off approval chain at all -- see RosterInviteModal's own header on why "Owner/Operator"
+// is a separate concept from the operational role ladder), so it's excluded from the note.
+const _CASCADE_TIERS = new Set(['do', 'om', 'patch']);
+
+// Reports > scope structure (owner ask, 2026-12-06: "can we list out the structure once one is
+// selected... if operator is chosen, show their locations and reports, if supervisor is
+// selected, show their locations and direct reports and note they have approval authority on
+// those below their reports as well"). Deliberately NOT a reports-to graph walk (whoOversees/
+// buildDirectReports) -- those are keyed to one specific roster person, but an Operator/DO/OM/
+// Patch "instance" here is a flat name->locs grouping (operatorGroups()/doGroups()/omGroups()/
+// supervisorGroups()), not itself always a roster row. Simplest answer that's correct for every
+// tier alike: who's actually assigned (roster-wise) to the stores in scope, tier-grouped the
+// SAME way Users & Balances' own "Group by tier" view already does (groupRosterByTier) -- one
+// list, reused, not a second org-chart implementation.
+function ScopeStructureCard({ scopeLocs, roster, tier }) {
+  if (!scopeLocs || !scopeLocs.length) return null;
+  const inScope = roster.filter(r => r.loc && scopeLocs.includes(unpadLoc(r.loc)));
+  const groups = groupRosterByTier(inScope);
+  return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
+    div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } },
+      `Structure · ${scopeLocs.length} location${scopeLocs.length === 1 ? '' : 's'}`),
+    div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 64, overflowY: 'auto' } },
+      scopeLocs.slice().sort((a, b) => sNameC(a).localeCompare(sNameC(b))).map(loc =>
+        span({ key: loc, style: { fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surf2)', color: 'var(--text2)' } }, sNameC(loc)))),
+    !groups.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Nobody on the roster is assigned to these locations yet.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' } },
+        groups.map(g => div({ key: g.tier, style: { fontSize: 11.5, color: 'var(--text2)' } },
+          span({ style: { fontWeight: 700, color: 'var(--text)' } }, `${g.tier} (${g.rows.length}): `),
+          g.rows.map(r => r.name).join(', ')))),
+    _CASCADE_TIERS.has(tier) && div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' } },
+      'Approval authority here reaches everyone at these locations, not just whoever’s listed above as their direct report.'),
+  ));
+}
+
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -2727,8 +2888,13 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
     const { newOrEligible, flaggedInactive } = detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals });
     return newOrEligible.length + flaggedInactive.length;
   }, [roster, statusChanges, accountStatus, dismissals]);
+  // Live count for the sub-nav label, same convention as Sync Exceptions' own count above --
+  // owner ask, 2026-12-06: "need to be able to see where i denied it in a report so it can be
+  // managed, undone or just reviewed."
+  const deniedCount = requests.filter(r => r.status === 'denied').length;
   const REPORTS_SECTIONS = [
     { id: 'utilization', label: 'Utilization' },
+    { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
   ];
 
@@ -2835,6 +3001,7 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
         changeSearch.trim() && !filteredChangeOptions.length && span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'No matches.'),
         btn({ onClick: () => { setChanging(false); setChangeSearch(''); }, type: 'button', style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: 12, cursor: 'pointer' } }, 'Cancel')),
     )),
+    !individualPersonId && scopeLocs != null && h(ScopeStructureCard, { scopeLocs, roster, tier }),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Days granted'),
@@ -2869,7 +3036,99 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
           ))),
     )),
     ),
+    section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }),
+  );
+}
+
+// Denied Requests report (owner ask, 2026-12-06: "need to be able to see where i denied it in a
+// report so it can be managed, undone or just reviewed") -- every denied time_off_requests row,
+// with WHO denied it and WHY, and an Undo action to reopen it for a second look. The request row
+// itself never stores a reason (see schema-time-off.sql -- no reason/comment column), only
+// `decided_at`; the actual reason is wherever DenyReasonModal's comment lands, which is
+// decideTimeOffRequest's own writeTimeOffAuditLog call, as after_data.comment on a
+// 'request.deny' row in time_off_audit_log. So this loads the audit log once and joins it to
+// `requests` client-side rather than duplicating the reason onto the request row -- one source
+// of truth for "why", same as every other decision this panel logs.
+function AdminDenialsTab({ requests, roster, nameOf, onChanged, onOpenPerson }) {
+  const [auditLog, setAuditLog] = useState([]);
+  const [loadingLog, setLoadingLog] = useState(true);
+  const [busyId, setBusyId] = useState(null);
+  const [undoTarget, setUndoTarget] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLoadingLog(true);
+    loadTimeOffAuditLog({ limit: 500 }).then(rows => { if (alive) { setAuditLog(rows); setLoadingLog(false); } });
+    return () => { alive = false; };
+  }, []);
+
+  const denied = requests.filter(r => r.status === 'denied').sort((a, b) => (b.decidedAt || '').localeCompare(a.decidedAt || ''));
+
+  // Most recent 'request.deny' audit entry per request id -- auditLog is already newest-first
+  // (loadTimeOffAuditLog's own order), so the first match per targetId is the one that produced
+  // the CURRENT denial, even for a request that was denied, reopened, and denied again.
+  const denyLogById = useMemo(() => {
+    const m = new Map();
+    for (const e of auditLog) {
+      if (e.action === 'request.deny' && !m.has(e.targetId)) m.set(e.targetId, e);
+    }
+    return m;
+  }, [auditLog]);
+
+  async function doUndo(id, note) {
+    setBusyId(id);
+    await undoTimeOffDenial({ id, note });
+    setBusyId(null);
+    setUndoTarget(null);
+    onChanged();
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Reviewed decisions'), h(PageTitle, null, 'Denied Requests')),
+    !denied.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No denied requests on file.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, denied.map(r => {
+        const logEntry = denyLogById.get(r.id);
+        const reason = logEntry?.after?.comment || null;
+        const deniedByName = logEntry?.actorId ? nameOf(logEntry.actorId) : null;
+        return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
+          div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+            btn({
+              onClick: () => onOpenPerson && onOpenPerson(r.personId),
+              style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+            },
+              h(Avatar, { name: nameOf(r.personId), color: roleColor(roster.find(x => x.personId === r.personId)?.role) }),
+              div(null,
+                div({ style: { fontWeight: 700, fontSize: 13 } }, `${nameOf(r.personId)} · ${BUCKET_LABEL[r.bucket] || r.bucket}`),
+                div({ style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 2 } },
+                  `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`)),
+            ),
+            btn({ onClick: () => setUndoTarget(r), type: 'button', disabled: busyId === r.id,
+              style: { padding: '7px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 11.5, whiteSpace: 'nowrap' } },
+              busyId === r.id ? 'Reopening…' : 'Undo (reopen)'),
+          ),
+          div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+            `Denied ${r.decidedAt ? fmtDate(String(r.decidedAt).slice(0, 10)) : '(date unknown)'}` + (deniedByName ? ` by ${deniedByName}` : loadingLog ? ' · loading who denied this…' : '')),
+          reason ? div({ style: { fontSize: 12, color: 'var(--text2)', background: 'var(--surf2)', borderRadius: 8, padding: '8px 10px' } },
+              h('b', null, 'Reason: '), reason)
+            : !loadingLog && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } }, 'No reason was given.'),
+        ), { key: r.id });
+      })),
+    undoTarget && h(ModalShell, {
+      title: 'Reopen this request?',
+      subtitle: `${nameOf(undoTarget.personId)} · ${BUCKET_LABEL[undoTarget.bucket] || undoTarget.bucket} · ${fmtDate(undoTarget.startDate)}`,
+      onClose: () => setUndoTarget(null),
+    },
+      div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+        div({ style: { fontSize: 12.5, color: 'var(--text2)' } },
+          'This sends the request back to Pending -- it goes through the normal approve/deny flow again. The employee is told it was reopened for review.'),
+        div({ style: { display: 'flex', justifyContent: 'flex-end', gap: 8 } },
+          btn({ onClick: () => setUndoTarget(null), type: 'button', disabled: busyId === undoTarget.id,
+            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, 'Cancel'),
+          btn({ onClick: () => doUndo(undoTarget.id), type: 'button', disabled: busyId === undoTarget.id,
+            style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } },
+            busyId === undoTarget.id ? 'Reopening…' : 'Reopen request'))),
+    ),
   );
 }
 
@@ -2978,11 +3237,11 @@ export function TimeOffPanel({ onClose }) {
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
-        loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}),
+        loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}), loadOrgEmailDirectory(),
       ]);
       setAdmins(adminRows);
       setPolicies(pol);
@@ -2995,7 +3254,7 @@ export function TimeOffPanel({ onClose }) {
       setDismissals(dism);
       setStaffAssignments(assignRows);
       setBalanceChangeRequests(balChanges);
-      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact }));
+      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
       // Only Sync Exceptions reads the roster change log, and only admins see that tab -- skip the
@@ -3115,7 +3374,7 @@ export function TimeOffPanel({ onClose }) {
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); } }),
+      tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
         balanceChangeRequests }),
@@ -3125,13 +3384,13 @@ export function TimeOffPanel({ onClose }) {
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments,
       onClose: () => setPersonModal(null),
-      onDecide: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); },
+      onDecide: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); },
     }),
   );
 }

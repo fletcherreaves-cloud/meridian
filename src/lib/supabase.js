@@ -5265,6 +5265,66 @@ export async function loadStoreTaxRates() {
   }));
 }
 
+// ── Work-domain email directory (owner ask, 2026-12-06: "for all employees who have a mcdok or
+// emerald arches domain email, use that as preferred email... these emails come from org
+// structure file. others have them as well and we can add them as we get them... prompt new
+// users for them when in the invite process and tie their login to them once supplied") ────────
+// Name-keyed, not person_id-keyed (schema-org-email-directory-2026-12-06.sql's own header
+// explains why: the source workbook carries only names, no geid/profile id to join on).
+// `_normOrgName` mirrors src/engine/time-off.js's own `_normName` exactly (lowercase, trimmed,
+// single-spaced) -- duplicated rather than imported because lib/ and engine/ don't cross-import
+// in this codebase, and the normalization itself is a one-line rule, not worth a shared module
+// for.
+const _normOrgName = s => String(s == null ? '' : s).trim().toLowerCase().replace(/\s+/g, ' ');
+
+// Bulk upsert from the Organization Structure workbook import (App.js's 'org-structure' upload
+// handler, alongside saveWeeklyCountDayOverrides/saveStoreTaxRates). One row per (loc,role) pair
+// from parseOrgStructureEmails -- deduped here by normalized name before the upsert (the same
+// supervisor/GM repeats once per store they cover) so re-uploading doesn't send redundant rows,
+// though the DB's own `person_name_norm` unique constraint would make a duplicate harmless
+// either way.
+export async function saveOrgEmailDirectory(rows) {
+  if (!supabase || !rows?.length) return { saved: false, count: 0 };
+  const byNorm = new Map();
+  for (const r of rows) {
+    if (!r?.name || !r?.email) continue;
+    const norm = _normOrgName(r.name);
+    if (!norm) continue;
+    byNorm.set(norm, { person_name_norm: norm, person_name: String(r.name).trim(), email: String(r.email).trim(), role_hint: r.roleHint || null, source: 'org_structure_file', updated_at: new Date().toISOString() });
+  }
+  const upsert = [...byNorm.values()];
+  if (!upsert.length) return { saved: true, count: 0 };
+  const { error } = await supabase.from('org_email_directory').upsert(upsert, { onConflict: 'person_name_norm' });
+  if (error) { console.warn('[org_email_directory] save error:', error.message); return { saved: false, count: 0, error: error.message }; }
+  return { saved: true, count: upsert.length };
+}
+
+// Single manual entry -- the "prompt new users for their domain email" path: an admin supplies
+// one during the invite flow (RosterInviteModal/AddUserManuallyModal, no match found in the
+// bulk-imported directory), and this persists it so it's remembered next time without asking
+// again. `roleHint: 'manual_invite'` distinguishes it from a bulk-imported row in the directory
+// listing, purely informational (both are read identically by loadOrgEmailDirectory).
+export async function saveOrgEmailDirectoryEntry({ name, email, roleHint = 'manual_invite' }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const norm = _normOrgName(name);
+  if (!norm || !email) return { error: 'Name and email are both required.' };
+  const { error } = await supabase.from('org_email_directory').upsert(
+    { person_name_norm: norm, person_name: String(name).trim(), email: String(email).trim(), role_hint: roleHint, source: 'manual', updated_at: new Date().toISOString() },
+    { onConflict: 'person_name_norm' },
+  );
+  if (error) return { error: error.message };
+  return { error: null };
+}
+
+export async function loadOrgEmailDirectory() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('org_email_directory').select('person_name_norm, person_name, email, role_hint, source, updated_at');
+  if (error) { console.warn('[org_email_directory] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    nameNorm: r.person_name_norm, name: r.person_name, email: r.email, roleHint: r.role_hint, source: r.source, updatedAt: r.updated_at,
+  }));
+}
+
 // ── Pull schedule config (owner request 2026-12-02) ───────────────────────────────────────────
 // Browser-side mirror of scripts/lib/pull-schedule-config.mjs's loadPullScheduleConfig() (same
 // table, same row shape) -- the Settings → 🔄 Data Pulls panel reads this to show current
@@ -9226,24 +9286,41 @@ export async function decideTimeOffRequest({ id, status, comment }) {
   const { error } = await supabase.from('time_off_requests')
     .update({ status, decided_at: new Date().toISOString() }).eq('id', id);
   if (error) return { error: error.message };
+  // A reopen (status 'pending' coming FROM 'denied' -- see undoTimeOffDenial() below, the
+  // Denied Requests report's "Undo" action, 2026-12-06) is a real, distinct event, not an
+  // approve/deny -- label and notify it as its own thing rather than letting the ternary below
+  // silently mislabel it as a deny (status !== 'approved' would otherwise catch it).
+  const reopening = status === 'pending' && before?.status === 'denied';
+  const action = status === 'approved' ? 'request.approve' : reopening ? 'request.reopen' : status === 'denied' ? 'request.deny' : `request.${status}`;
   await writeTimeOffAuditLog({
-    action: status === 'approved' ? 'request.approve' : 'request.deny',
-    targetType: 'time_off_requests', targetId: id, before: before || null, after: { status, comment: comment || null },
+    action, targetType: 'time_off_requests', targetId: id, before: before || null, after: { status, comment: comment || null },
   });
   // Tell the requester -- the one person this event is actually about. before.person_id is read
   // from the row itself (never trusts a caller-supplied personId), so this fires correctly no
   // matter which of the 3 UI call sites (My Approvals, Calendar quick-decide, admin override)
-  // triggered the decision.
-  if (before?.person_id && (status === 'approved' || status === 'denied')) {
+  // triggered the decision, plus the Denied Requests report's Undo action.
+  if (before?.person_id && (status === 'approved' || status === 'denied' || reopening)) {
     const when = before.start_date && before.end_date
       ? (before.start_date === before.end_date ? before.start_date : `${before.start_date} – ${before.end_date}`) : '';
+    const title = status === 'approved' ? 'Time off request approved'
+      : status === 'denied' ? 'Time off request denied'
+      : 'Time off request reopened for review';
     await notifyTimeOffEvent({
-      userId: before.person_id, loc: before.loc,
-      title: `Time off request ${status}`,
+      userId: before.person_id, loc: before.loc, title,
       detail: [when, comment].filter(Boolean).join(' · ') || null,
     });
   }
   return { error: null };
+}
+
+// Denied Requests report's "Undo" action (owner ask, 2026-12-06: "need to be able to see where
+// i denied it in a report so it can be managed, undone or just reviewed") -- reopens a denied
+// request back to 'pending' so the normal approve/deny flow can run again, rather than directly
+// flipping it to 'approved' (which would skip a second look and silently bypass the blackout/
+// balance checks a fresh approval goes through). Thin wrapper over decideTimeOffRequest so the
+// reopen gets the exact same audit-log + notification treatment as every other decision.
+export async function undoTimeOffDenial({ id, note }) {
+  return decideTimeOffRequest({ id, status: 'pending', comment: note });
 }
 
 export async function cancelTimeOffRequest(id) {
