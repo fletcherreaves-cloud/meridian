@@ -268,6 +268,12 @@ function detectType(filename, wb){
   if(fn.includes('mbi')&&(fn.includes('labor analysis')||fn.includes('labor_analysis')))return{type:'mbi-labor',label:'MBI Labor Analysis (FLH)',dr,confidence:'high'};
   // LifeLenz People List (Simple CSV) → Crew Skills Matrix
   if(fn.includes('people_list')||fn.includes('people list'))return{type:'people-skills',label:'Crew Skills (People List)',dr,confidence:'high'};
+  // LifeLenz Employee Roster — manual upload fallback for the SAME report pullEmployeeRoster()
+  // (scripts/lifelenz-pull.mjs) already pulls daily via the API (dispatch 2026-12-06, Bobbie
+  // Marshall finding). Owner's real filename: "Employee_Roster_2026-11-01_to_2026-11-30.xlsx".
+  // Sheet-name fallback below covers a differently-named export of the same shape.
+  if(ext==='xlsx'&&(fn.includes('employee_roster')||fn.includes('employee roster')))return{type:'lifelenz-roster-manual',label:'LifeLenz Employee Roster (Manual)',dr,confidence:'high'};
+  if(ext==='xlsx'&&wb&&detectLifelenzEmployeeRosterManual(wb))return{type:'lifelenz-roster-manual',label:'LifeLenz Employee Roster (Manual)',dr,confidence:'medium'};
   // LifeLenz Labor Analysis Summary Report (must come before generic 'labor analysis' match)
   // Matches both space-separated and underscore-separated filenames from the sync script
   if(fn.includes('labor analysis summary report')||fn.includes('labor_analysis_summary_report'))return{type:'ll-labor',label:'LifeLenz Labor Analysis',dr,confidence:'high'};
@@ -2460,6 +2466,93 @@ function parseOrgStructureTaxRates(wb) {
   return out;
 }
 
+// ── LifeLenz Employee Roster — manual upload fallback (dispatch, 2026-12-06, Bobbie Marshall
+// finding) ────────────────────────────────────────────────────────────────────────────────────
+// scripts/lifelenz-pull.mjs's pullEmployeeRoster() already pulls this exact report type daily,
+// automatically, via LifeLenz's API. This is the "automate everything, always keep manual upload
+// as fallback" standing rule's fallback half, for when that pull is behind or wrong: NOT a new
+// data source, the same one, correction/fill-in path only.
+//
+// PII: the owner's real export (Employee_Roster_<range>.xlsx) carries 56 columns, most of them
+// exactly the dangerous ones CLAUDE.md's PII section names outright (SSN, Date Of Birth, full
+// address, National Origin, Gender, Federal Marital Status, three Emergency Contact fields, …).
+// This parser reads ONLY the columns ROSTER_ALLOWED_HEADERS below names, matching
+// scripts/lifelenz-pull.mjs's OWN parseEmployeeRosterCSV()/ROSTER_ALLOWED_HEADERS field set
+// EXACTLY (loc/name/hire date/restaurant start date/job title code/pay rate/status/termination
+// date+reason/email/cell phone) -- the literal allow-list the automated pull already extracts
+// for this same report type, not a narrower or wider one invented for this upload path. A header
+// this map doesn't name is never looked up, so it can't land in a row even by accident -- same
+// discipline as the automated pull's own header comment. Real header TEXT in the owner's bulk
+// admin export may differ slightly from the API CSV's (different LifeLenz report, same business
+// data), so each field tries a short list of plausible synonyms via fc()'s existing fuzzy match
+// -- never a new field, only alternate spellings of these same twelve.
+const ROSTER_MANUAL_ALLOWED_HEADERS = {
+  loc: ['Home Store NSN', 'Home Store', 'Loc', 'Store', 'NSN', 'Store Number'],
+  firstName: ['First Name'],
+  lastName: ['Last Name'],
+  hireDate: ['Hire Date'],
+  restaurantStartDate: ['Restaurant Start Date', 'Store Start Date'],
+  jobTitleCode: ['Primary JTC', 'Job Title Code', 'Job Title'],
+  payRate: ['Pay Rate', 'Hourly Pay Rate'],
+  status: ['Status', 'Employment Status'],
+  terminationDate: ['Termination Date'],
+  terminationReason: ['Termination Reason'],
+  // email/cellPhone: same owner-approved 2026-12-05 widening the automated pull already carries
+  // (CLAUDE.md PII section) -- allowed here for the SAME reason, written to the SAME separate
+  // lifelenz_employee_contact table, never into the wage-gated roster table's own columns.
+  email: ['Email', 'Email Address'],
+  cellPhone: ['Cell Phone', 'Cell Phone Number', 'Cellphone'],
+};
+
+function detectLifelenzEmployeeRosterManual(wb) {
+  if (!wb || !wb.SheetNames || !wb.SheetNames.length) return false;
+  const h = parseRaw(wb, wb.SheetNames[0])[0] || [];
+  // Require BOTH a name column and a loc column before claiming this shape -- a generic "First
+  // Name"/"Last Name" pair alone could appear on an unrelated workbook.
+  return fc(h, ...ROSTER_MANUAL_ALLOWED_HEADERS.firstName) >= 0
+      && fc(h, ...ROSTER_MANUAL_ALLOWED_HEADERS.lastName) >= 0
+      && fc(h, ...ROSTER_MANUAL_ALLOWED_HEADERS.loc) >= 0;
+}
+
+// Returns rows shaped IDENTICALLY to scripts/lifelenz-pull.mjs's parseEmployeeRosterCSV() output
+// (loc already padded to 7 chars, fullName combined) so the save path (saveLifelenzEmployeeRoster
+// Manual in src/lib/supabase.js) and the automated pull's own row shape never drift apart. person_
+// key resolution happens in the save path (it needs to read the EXISTING roster to resolve/dedup
+// against, which this pure parser deliberately does not do).
+function parseLifelenzEmployeeRosterManual(wb) {
+  const raw = parseRaw(wb, wb.SheetNames[0]);
+  const h = raw[0] || [];
+  const C = {}; for (const k of Object.keys(ROSTER_MANUAL_ALLOWED_HEADERS)) C[k] = fc(h, ...ROSTER_MANUAL_ALLOWED_HEADERS[k]);
+  if (C.firstName < 0 && C.lastName < 0) { console.warn('[parseLifelenzEmployeeRosterManual] no name column found.'); return []; }
+
+  const rows = [];
+  for (let i = 1; i < raw.length; i++) {
+    const r = raw[i]; if (!r) continue;
+    const firstName = C.firstName >= 0 ? (r[C.firstName] || '') : '';
+    const lastName  = C.lastName  >= 0 ? (r[C.lastName]  || '') : '';
+    if (!firstName && !lastName) continue;
+    const locRaw = C.loc >= 0 ? r[C.loc] : null;
+    if (locRaw == null || locRaw === '') continue; // no store to attribute this row to -- skip, don't guess
+    const loc = String(parseInt(locRaw, 10) || locRaw).padStart(7, '0');
+    const payRateRaw = C.payRate >= 0 ? r[C.payRate] : null;
+    rows.push({
+      loc,
+      firstName: String(firstName).trim(), lastName: String(lastName).trim(),
+      fullName: `${firstName} ${lastName}`.trim(),
+      hireDate: C.hireDate >= 0 ? parseXLDate(r[C.hireDate]) : null,
+      restaurantStartDate: C.restaurantStartDate >= 0 ? parseXLDate(r[C.restaurantStartDate]) : null,
+      jobTitleCode: C.jobTitleCode >= 0 ? (r[C.jobTitleCode] || null) : null,
+      payRate: (payRateRaw != null && payRateRaw !== '') ? parseFloat(payRateRaw) : null,
+      status: C.status >= 0 ? (r[C.status] || null) : null,
+      terminationDate: C.terminationDate >= 0 ? parseXLDate(r[C.terminationDate]) : null,
+      terminationReason: C.terminationReason >= 0 ? (r[C.terminationReason] || null) : null,
+      email: C.email >= 0 ? (r[C.email] || null) : null,
+      cellPhone: C.cellPhone >= 0 ? (r[C.cellPhone] || null) : null,
+    });
+  }
+  return rows;
+}
+
 // ── QSRSoft delivery reconciliation sources (owner request, 2026-12-03) ──────────────────────
 // Two real QSRSoft exports, both one sheet, one header row (unlike the Organization Structure
 // workbook above -- these are standalone downloads, not a sheet within that workbook).
@@ -3128,6 +3221,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary };
+export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';
