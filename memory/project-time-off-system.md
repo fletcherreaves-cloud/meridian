@@ -117,6 +117,37 @@ exactly one tenant in production), and multi-tenant deployment is an explicit FU
 (CLAUDE.md's P4), not a current requirement. **Close this before onboarding a second real
 tenant** -- not before then.
 
+## Blackout Dates admin editor shipped (2026-12-06, same session as the Routing editor)
+
+Same gap shape Approval Routing had: `saveTimeOffBlackoutDate`/`deleteTimeOffBlackoutDate`
+already existed in `src/lib/supabase.js`, but the Policies tab only ever displayed existing rows
+as plain text. Now a real add/remove editor (org-wide or a specific store, start/end dates, an
+optional reason, and a "who can override this window" picker built from
+`src/engine/permissions.js`'s `DEFAULT_ROLES` -- deduped by level, since several role ids share a
+level and `requires_level` gates by level, not by a specific role id).
+
+## Approval Routing admin UI shipped (2026-12-06, same day as the real build)
+
+`Admin > Routing` is now a real editor, not a read-only list -- add/remove an org-wide default,
+a store override, or an individual-person override, each with a step order and an optional
+escalation hour count. A banner flags plainly when NO org-wide default exists yet (the one
+configuration gap that leaves every store/person without their own override submitting with no
+resolvable approver at all) rather than letting an admin discover that by submitting a test
+request. This was the single most load-bearing gap in the 2026-12-06 build -- the whole
+approval-chain feature (`resolveApprovalChain`, `time_off_approval_steps`) was unusable without
+a way to actually populate `time_off_approval_routing`.
+
+**Still NOT wired, flagged rather than silently left**: `src/engine/time-off.js`'s
+`nextOverseerOf()` (the reports-to-graph fallback for a district/patch-tier requester with no
+explicit `person_id` override) is tested but has no caller anywhere in `src/views/time-off.js` --
+`RequestTab`'s submit flow only ever calls `resolveApprovalChain()`, which for a `loc:null`
+requester (an AS/OM/DO submitting their OWN time off) falls straight to the org-wide default,
+never to the graph. Low current impact (`omGroups` is seeded empty today, per this file's own
+"Design decisions" section above, so the graph fallback would resolve to nothing anyway in
+production right now) but worth closing properly -- it needs a `personKey -> personId` lookup
+through the roster that the engine function deliberately doesn't do itself (kept pure, no DB-
+shape assumptions), so the resolution belongs in the view layer, not a one-line fix.
+
 ## What the real build covers (2026-12-06)
 
 - `src/engine/time-off.js`: `buildEligibleRoster`, `resolveApprovalChain`, `nextOverseerOf`,
@@ -133,9 +164,8 @@ tenant** -- not before then.
 
 ## Deferred to a documented follow-up (not silently dropped)
 
-- **Approval-routing mass-edit UI.** `saveTimeOffApprovalRoutingRow`/
-  `deleteTimeOffApprovalRoutingRow` exist in `src/lib/supabase.js`; the Policies tab shows the
-  resolved chain read-only today. A real per-row/mass editor is the next slice.
+- **The `nextOverseerOf()` district/patch-tier fallback is unwired** -- see the dedicated section
+  above. Needs a roster-based personKey->personId lookup in the view layer.
 - **Escalation timers firing automatically.** `escalate_after_hours` is stored and snapshotted,
   but nothing currently walks it forward -- needs a scheduled job (same shape as
   `scripts/sage-run.mjs`'s hourly Action), not a UI concern.
