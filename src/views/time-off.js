@@ -32,11 +32,12 @@ import {
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate,
 } from '../lib/supabase.js';
-import { buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts, daysRequested, roleLevel } from '../engine/time-off.js';
+import { buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts, daysRequested, roleLevel, teamCalendarMonth } from '../engine/time-off.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { sNameC, unpadLoc, STORE_NAMES } from '../constants.js';
 import { DEFAULT_ROLES } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton } from '../components/PersonBadge.js';
+import { ModalShell } from '../components/ModalShell.js';
 import { thisWeek, dKey } from '../utils/date.js';
 
 function roleColor(roleId) {
@@ -73,6 +74,16 @@ function fmtDate(iso) {
   return isNaN(+d) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
+// Hoisted to module scope (2026-12-06, Team Calendar pass) -- was a local const inside RequestTab
+// only; ApprovalsTab/TeamCalendarTab/PersonDrilldownModal all render the same status pill and must
+// agree on its color, same "don't let two call sites drift" reasoning as everywhere else in this file.
+const STATUS_TONE = { pending: 'warn', approved: 'good', denied: 'crit', cancelled: 'muted' };
+// Request-type dot color for the Team Calendar's day cells -- theme tokens only (CLAUDE.md: never
+// hardcode a mockup's literal hex). Vacation gets the accent gold (the mockup's primary color for
+// its vacation legend swatch); PTO gets --good (a second, clearly distinct hue); unpaid --text3
+// (deliberately muted -- it's the exception bucket, not a normal benefit day).
+const BUCKET_DOT_COLOR = { vacation: 'var(--accent,#f5bc00)', pto: 'var(--good)', unpaid: 'var(--text3)' };
+const DOW_LETTERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const PROVENANCE_TITLE = {
   both: 'Confirmed by LifeLenz (active roster) and the app’s own org assignments.',
   lifelenz: 'Sourced from the LifeLenz roster only -- no org-assignment row on file yet.',
@@ -224,8 +235,6 @@ export function RequestTab({ me, balances, requests, blackouts, routing, profile
     else onSubmitted();
   }
 
-  const STATUS_TONE = { pending: 'warn', approved: 'good', denied: 'crit', cancelled: 'muted' };
-
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, loc ? sNameC(loc) : 'My Time Off'), h(PageTitle, null, 'My Time Off')),
     div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
@@ -349,7 +358,7 @@ export function blackoutOverrideInfo({ request: r, blackouts = [], requests = []
   return { conflicts, canOverride, others };
 }
 
-export function ApprovalsTab({ me, requests, profilesById, blackouts = [], onDecided }) {
+export function ApprovalsTab({ me, requests, profilesById, blackouts = [], onDecided, onOpenPerson }) {
   const [busyId, setBusyId] = useState(null);
   const pending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
   const myLevel = roleLevel(me?.role);
@@ -398,7 +407,10 @@ export function ApprovalsTab({ me, requests, profilesById, blackouts = [], onDec
       const bl = blackoutInfo(r);
       return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10, background: bl ? 'var(--surf2)' : undefined, border: bl ? '.5px solid var(--warn)' : undefined } },
         div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
-          div({ style: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 } },
+          btn({
+            onClick: () => onOpenPerson && onOpenPerson(r.personId),
+            style: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+          },
             h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
             div(null,
               div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
@@ -426,9 +438,198 @@ export function ApprovalsTab({ me, requests, profilesById, blackouts = [], onDec
 }
 
 // ============================================================================
+// Team Calendar (2026-12-06) -- month grid over the SAME `requests`/`blackouts` state every other
+// tab already loads (teamCalendarMonth, src/engine/time-off.js -- see its header for why this
+// never widens who sees what). Mirrors the mockup's Calendar.dc.html: a month grid color-coded by
+// bucket, a banner for any blackout window active right now, click a day to see who's covered by
+// it -- and from there, click a name to open that person's own drill-down (onOpenPerson, shared
+// with Admin Users & Balances and Approvals -- see PersonDrilldownModal below), or decide a
+// pending request without leaving the calendar (reuses the SAME decideTimeOffRequest the
+// Approvals tab calls -- onDecided is wired to it one level up, in TimeOffPanel).
+// ============================================================================
+export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenPerson, onDecided }) {
+  const today = new Date();
+  const [viewY, setViewY] = useState(today.getFullYear());
+  const [viewM, setViewM] = useState(today.getMonth() + 1); // 1-12
+  const [selectedDk, setSelectedDk] = useState(null);
+  const [busyId, setBusyId] = useState(null);
+
+  const month = useMemo(() => teamCalendarMonth({ year: viewY, month: viewM, requests, blackouts }), [viewY, viewM, requests, blackouts]);
+  const todayDk = dKey(today);
+  const activeBlackouts = useMemo(() => blackouts.filter(b => b.startDate <= todayDk && b.endDate >= todayDk), [blackouts, todayDk]);
+  const monthLabel = new Date(viewY, viewM - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+  function navMonth(delta) {
+    let m = viewM + delta, y = viewY;
+    if (m < 1) { m = 12; y--; } else if (m > 12) { m = 1; y++; }
+    setViewM(m); setViewY(y);
+  }
+
+  async function decide(id, status) {
+    setBusyId(id);
+    await onDecided(id, status);
+    setBusyId(null);
+  }
+
+  const navBtnStyle = { width: 30, height: 30, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 14, fontWeight: 700 };
+  const selectedCell = selectedDk != null ? month.cells.find(c => c.dk === selectedDk) : null;
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Approved & pending requests, color-coded by type'), h(PageTitle, null, 'Team Calendar')),
+    activeBlackouts.length > 0 && Banner({ tone: 'crit' },
+      `Active blackout${activeBlackouts.length === 1 ? '' : 's'} right now: ${activeBlackouts.map(b => `${b.reason || 'restricted period'}${b.loc ? ' (' + sNameC(unpadLoc(b.loc)) + ')' : ' (org-wide)'}`).join('; ')}.`),
+    card(div({ style: { padding: 16 } },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } },
+        btn({ onClick: () => navMonth(-1), style: navBtnStyle, 'aria-label': 'Previous month' }, '←'),
+        div({ style: { fontWeight: 800, fontSize: 15 } }, monthLabel),
+        btn({ onClick: () => navMonth(1), style: navBtnStyle, 'aria-label': 'Next month' }, '→'),
+      ),
+      div({ style: { display: 'flex', gap: 14, flexWrap: 'wrap', marginBottom: 10, fontSize: 10.5, color: 'var(--text3)' } },
+        Object.entries(BUCKET_LABEL).map(([id, label]) => div({ key: id, style: { display: 'flex', alignItems: 'center', gap: 5 } },
+          span({ style: { width: 9, height: 9, borderRadius: '50%', background: BUCKET_DOT_COLOR[id], display: 'inline-block' } }), label))),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4, marginBottom: 4 } },
+        DOW_LETTERS.map((l, i) => div({ key: i, style: { textAlign: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text3)', padding: '2px 0' } }, l))),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 } },
+        ...Array.from({ length: month.firstDOW }).map((_, i) => div({ key: 'blank' + i })),
+        ...month.cells.map(cell => {
+          const isToday = cell.dk === todayDk;
+          const hasBlackout = cell.blackouts.length > 0;
+          const seen = new Set(), uniqPeople = [];
+          for (const r of cell.people) { if (!seen.has(r.personId)) { seen.add(r.personId); uniqPeople.push(r); } }
+          return btn({
+            key: cell.dk, onClick: () => setSelectedDk(cell.dk),
+            style: {
+              minHeight: 58, borderRadius: 8, padding: 4, cursor: 'pointer', textAlign: 'left',
+              border: isToday ? '1.5px solid var(--accent,#f5bc00)' : hasBlackout ? '.5px solid var(--crit)' : '.5px solid var(--bdr)',
+              background: hasBlackout ? 'var(--surf2)' : 'var(--surf)',
+              display: 'flex', flexDirection: 'column', gap: 3,
+            },
+          },
+            div({ style: { fontSize: 11, fontWeight: 700, color: isToday ? 'var(--accent,#f5bc00)' : 'var(--text2)' } }, cell.day),
+            div({ style: { display: 'flex', flexWrap: 'wrap', gap: 2 } },
+              uniqPeople.slice(0, 4).map(r => h(Avatar, { key: r.id, name: profilesById[r.personId]?.name || profilesById[r.personId]?.email || '?', color: BUCKET_DOT_COLOR[r.bucket] || 'var(--text3)', size: 16 })),
+              uniqPeople.length > 4 && span({ style: { fontSize: 9, color: 'var(--text3)', alignSelf: 'center' } }, `+${uniqPeople.length - 4}`)),
+          );
+        }),
+      ),
+    )),
+    selectedCell && h(ModalShell, {
+      title: new Date(selectedCell.dk + 'T00:00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+      subtitle: selectedCell.people.length ? `${selectedCell.people.length} request${selectedCell.people.length === 1 ? '' : 's'} cover this date` : 'No requests cover this date',
+      onClose: () => setSelectedDk(null),
+    },
+      div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+        selectedCell.blackouts.map(b => div({ key: b.id }, Banner({ tone: 'crit' },
+          `Blackout: ${b.reason || 'restricted period'} · ${b.loc ? sNameC(unpadLoc(b.loc)) : 'org-wide'}`))),
+        !selectedCell.people.length && div({ style: { fontSize: 12, color: 'var(--text3)', padding: '8px 0' } }, 'Nobody is off this date.'),
+        selectedCell.people.map(r => {
+          const who = profilesById[r.personId];
+          const canDecide = r.status === 'pending' && r.personId !== me?.id;
+          return div({ key: r.id }, card(div({ style: { padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 } },
+            btn({
+              onClick: () => onOpenPerson && onOpenPerson(r.personId),
+              style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+            },
+              h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
+              div(null,
+                div({ style: { fontWeight: 700, fontSize: 12.5 } }, who?.name || who?.email || r.personId),
+                div({ style: { fontSize: 11, color: 'var(--text3)' } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`)),
+            ),
+            div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
+              h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
+              canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+              canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+            ),
+          )));
+        }),
+      ),
+    ),
+  );
+}
+
+// ============================================================================
+// Person drill-down (2026-12-06) -- the ONE shared modal every "click a name" affordance in this
+// panel opens (Admin > Users & Balances roster rows, Admin > Sync Exceptions rows, Approvals
+// request rows, Team Calendar day cells) -- not three ad-hoc popups. Balance and request-history
+// are read straight off `balances`/`requests`, the SAME state the rest of this panel already
+// loaded under RLS (schema-time-off.sql: "self or overseer read" on both tables) -- if this
+// viewer's RLS didn't return a row for this person, it simply isn't in those arrays and nothing
+// renders for it here either. This modal adds NO new query and loosens NO existing check; it only
+// reformats what the viewer's own RLS-scoped state already contains.
+//
+// Account status / sync history (owner ask: "for an admin viewer only") is gated explicitly by
+// `isAdmin` here, on top of that -- `accountStatus`/`statusChanges` happen to already be loaded
+// for every viewer (statusChanges is null unless the viewer IS an admin -- see TimeOffPanel's
+// loadAll), but this modal deliberately never surfaces that section to a non-admin regardless,
+// per CLAUDE.md's "Employee NAME visibility..." rule drawing the line at sensitive status/sync
+// data rather than at names themselves.
+// ============================================================================
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, onClose, onDecide }) {
+  const [busyId, setBusyId] = useState(null);
+  if (!person) return null;
+  const year = YEAR();
+  const vacBal = person.personId ? balances.find(b => b.personId === person.personId && b.bucket === 'vacation' && b.year === year) : null;
+  const ptoBal = person.personId ? balances.find(b => b.personId === person.personId && b.bucket === 'pto' && b.year === year) : null;
+  const history = person.personId ? requests.filter(r => r.personId === person.personId).sort((a, b) => (b.startDate || '').localeCompare(a.startDate || '')) : [];
+  const myStatus = person.personId ? accountStatus.find(s => s.personId === person.personId) : null;
+  const myChanges = isAdmin && Array.isArray(statusChanges) && person.personKey
+    ? statusChanges.filter(e => e.personKey === person.personKey).sort((a, b) => (b.detectedAt || '').localeCompare(a.detectedAt || ''))
+    : [];
+
+  async function decide(id, status) {
+    setBusyId(id);
+    await onDecide(id, status);
+    setBusyId(null);
+  }
+
+  return h(ModalShell, {
+    title: person.name, subtitle: `${roleLabelOf(person.role)}${person.loc ? ' · ' + sNameC(person.loc) : ''}`,
+    icon: h(Avatar, { name: person.name, color: roleColor(person.role) }), onClose,
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
+      !person.personId && div({ style: { fontSize: 12, color: 'var(--text3)' } },
+        'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
+      person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
+        card(div({ style: { padding: 12 } },
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Vacation available'),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, vacBal ? availableDays(vacBal).toFixed(1) : '—'))),
+        card(div({ style: { padding: 12 } },
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'PTO available'),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, ptoBal ? availableDays(ptoBal).toFixed(1) : '—')))),
+      person.personId && myStatus && myStatus.status === 'deactivated' && Banner({ tone: 'crit' }, `Account deactivated${myStatus.reason ? ': ' + myStatus.reason : ''}.`),
+      person.personId && div(null,
+        div({ style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, `Request history · ${history.length}`),
+        !history.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No requests on file.')
+          : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, history.map(r => {
+            const canDecide = r.status === 'pending' && r.personId !== me?.id;
+            return div({ key: r.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+              div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+                h(DateChip, { iso: r.startDate }),
+                div(null,
+                  span({ style: { fontWeight: 700, fontSize: 12 } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)}–${fmtDate(r.endDate)}`),
+                  span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, `${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`))),
+              div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
+                h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
+                canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => decide(r.id, 'denied') }),
+                canDecide && h(IconButton, { kind: 'check', tone: 'good', title: 'Approve', disabled: busyId === r.id, onClick: () => decide(r.id, 'approved') }),
+              ));
+          }))),
+      isAdmin && (myChanges.length > 0 || person.lifelenzStatus) && div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+        div({ style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, 'Account & sync (admin only)'),
+        person.lifelenzStatus && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 6 } }, `LifeLenz status: ${person.lifelenzStatus}`),
+        !myChanges.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'No sync-exception history on file.')
+          : div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } }, myChanges.slice(0, 8).map((e, i) =>
+            div({ key: i, style: { fontSize: 11, color: 'var(--text3)' } },
+              `${e.changedAt || '?'} -- ${e.priorStatus || '?'} → ${e.newStatus || '?'}`))),
+      ),
+    ),
+  );
+}
+
+// ============================================================================
 // Admin > Users & Balances
 // ============================================================================
-function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals }) {
+function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, onOpenPerson }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [form, setForm] = useState({ vacation: '', pto: '' });
   const [search, setSearch] = useState('');
@@ -519,7 +720,10 @@ function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, status
             borderBottom: idx < filtered.length - 1 ? '.5px solid var(--bdr)' : 'none',
             background: idx % 2 ? 'var(--surf2)' : 'transparent',
           } },
-            div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+            btn({
+              onClick: () => onOpenPerson && onOpenPerson(row),
+              style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+            },
               h(Avatar, { name: row.name, color: roleColor(row.role) }),
               div({ style: { minWidth: 0 } },
                 div({ style: { fontWeight: 700, fontSize: 12.5, display: 'flex', alignItems: 'center' } },
@@ -581,7 +785,7 @@ function _syncTableHeader() {
     span(null, 'Name'), span(null, 'Store'), span(null, 'Why they’re listed'), span(null, ''));
 }
 
-function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChanged }) {
+function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
@@ -619,7 +823,10 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
       display: 'grid', gridTemplateColumns: SYNC_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 560,
       borderBottom: idx < total - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
     } },
-      div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+      btn({
+        onClick: () => onOpenPerson && onOpenPerson(row),
+        style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+      },
         h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
         span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
       span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sNameC(row.loc) : 'District/patch'),
@@ -1013,6 +1220,11 @@ export function TimeOffPanel({ onClose }) {
   const [dismissals, setDismissals] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [statusChanges, setStatusChanges] = useState(null);
+  // Shared "click a name" drill-down (2026-12-06) -- one piece of state at the shell level so
+  // Admin Users & Balances, Sync Exceptions, Approvals, and the new Team Calendar tab can all open
+  // the SAME modal instead of each rolling its own. See PersonDrilldownModal's own header for why
+  // this never needs a new query or a new permission check.
+  const [personModal, setPersonModal] = useState(null);
 
   const loadAll = useCallback(async () => {
     setError('');
@@ -1064,12 +1276,35 @@ export function TimeOffPanel({ onClose }) {
     return m;
   }, [profiles]);
 
+  // Normalizes whatever a call site has in hand -- a full eligibleRoster row (Admin tables, which
+  // already have one), or a bare personId (Approvals/Team Calendar, which only have requests'
+  // person_id) -- into the shape PersonDrilldownModal expects. Never fetches anything new: a
+  // personId with no roster match and no profile falls back to a name-only stub rather than
+  // failing, so a stale/edge-case id still opens SOMETHING instead of silently doing nothing.
+  const openPerson = useCallback((rowOrId) => {
+    if (!rowOrId) return;
+    if (typeof rowOrId === 'object') { setPersonModal(rowOrId); return; }
+    const row = eligibleRoster.find(r => r.personId === rowOrId);
+    if (row) { setPersonModal(row); return; }
+    const prof = profilesById[rowOrId];
+    if (prof) {
+      setPersonModal({
+        key: prof.id, personId: prof.id, personKey: prof.person || null, name: prof.name || prof.email || rowOrId,
+        role: prof.role || null, loc: prof.accessible_locs?.length === 1 ? unpadLoc(prof.accessible_locs[0]) : null,
+        email: prof.email || null, lifelenzStatus: null,
+      });
+      return;
+    }
+    setPersonModal({ key: String(rowOrId), personId: null, name: String(rowOrId), role: null, loc: null });
+  }, [eligibleRoster, profilesById]);
+
   if (loading) return div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…');
   if (!supabase) return div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Time Off needs a live connection -- not available in local-only mode.');
 
   const iOversee = requests.some(r => r.personId !== me?.id && r.status === 'pending');
   const TABS = [
     { id: 'request', label: 'My Time Off' },
+    { id: 'calendar', label: 'Team Calendar' },
     iOversee && { id: 'approvals', label: 'Approvals' },
     isAdmin && { id: 'admin', label: 'Admin' },
   ].filter(Boolean);
@@ -1085,7 +1320,8 @@ export function TimeOffPanel({ onClose }) {
     ),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll }),
-      tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll }),
+      tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, profilesById, onOpenPerson: openPerson, onDecided: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); } }),
+      tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson }),
       tab === 'admin' && div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
         div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
           ['users', 'sync', 'routing', 'policies'].map(id => btn({
@@ -1094,11 +1330,16 @@ export function TimeOffPanel({ onClose }) {
               background: adminTab === id ? 'var(--surf2)' : 'transparent', color: adminTab === id ? 'var(--text)' : 'var(--text2)' },
           }, id === 'users' ? 'Users & Balances' : id === 'sync' ? 'Sync Exceptions' : id === 'routing' ? 'Routing' : 'Policies')),
         ),
-        adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setAdminTab('sync'), statusChanges, accountStatus, dismissals }),
-        adminTab === 'sync' && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, statusChanges, onChanged: loadAll }),
+        adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setAdminTab('sync'), statusChanges, accountStatus, dismissals, onOpenPerson: openPerson }),
+        adminTab === 'sync' && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson }),
         adminTab === 'routing' && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll }),
         adminTab === 'policies' && h(AdminPoliciesTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll }),
       ),
     ),
+    personModal && h(PersonDrilldownModal, {
+      person: personModal, me, isAdmin, balances, requests, accountStatus, statusChanges,
+      onClose: () => setPersonModal(null),
+      onDecide: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); },
+    }),
   );
 }

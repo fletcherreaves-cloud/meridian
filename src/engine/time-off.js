@@ -355,6 +355,37 @@ export function daysRequested(startDate, endDate) {
 }
 
 // ============================================================================
+// Team Calendar (2026-12-06, dispatch "add a Team Calendar tab") -- a pure month-grid derivation
+// over the SAME `requests`/`blackouts` state TimeOffPanel already loads for every tab (no new
+// query, no new table). `requests` is already RLS-scoped per viewer (schema-time-off.sql's own
+// "self or overseer read" policy on time_off_requests -- see that file's header comment on
+// time_off_overlap_count for why a raw select already returns full rows, names included, to
+// anyone RLS treats as an overseer), so this never widens who sees what; it only reshapes rows
+// the panel already has into a per-day grid.
+//
+// Returns { year, month, firstDOW, daysInMonth, cells }, cells = one entry per day-of-month:
+//   { day, dk, people: [request rows covering this date, status pending|approved],
+//     blackouts: [blackout rows covering this date] }.
+// `people` includes 'pending' alongside 'approved' (a requester's pending days still read as
+// "will likely be off" on a planning calendar) but never 'denied'/'cancelled'. Multiple rows for
+// the same person on the same day (shouldn't normally happen, but a stale draft/manual award
+// could overlap) are left as separate entries -- dedup-by-person is a presentation choice for the
+// caller (e.g. "show one avatar per person, not one per request"), not this function's job.
+// ============================================================================
+export function teamCalendarMonth({ year, month, requests = [], blackouts = [] } = {}) {
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const firstDOW = new Date(year, month - 1, 1).getDay();
+  const cells = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dk = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const people = requests.filter(r => (r.status === 'approved' || r.status === 'pending') && r.startDate <= dk && r.endDate >= dk);
+    const dayBlackouts = blackouts.filter(b => b.startDate <= dk && b.endDate >= dk);
+    cells.push({ day: d, dk, people, blackouts: dayBlackouts });
+  }
+  return { year, month, firstDOW, daysInMonth, cells };
+}
+
+// ============================================================================
 // Escalation timers (2026-12-06) -- the decision logic behind scripts/time-off-escalate.mjs's
 // hourly run. Pure: takes already-loaded requests + their snapshotted time_off_approval_steps and
 // a `now`, returns what SHOULD happen; the script does every read/write. Same engine/lib split

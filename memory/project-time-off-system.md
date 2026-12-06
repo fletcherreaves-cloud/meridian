@@ -430,3 +430,116 @@ narrow widths) -- added it to both, matching the existing role-filter pill bar's
 a `minWidth` on their row grids so they scroll horizontally rather than squashing illegibly under
 the panel-contract's mobile rule. Verified live at 390px width (iPhone-ish) with no horizontal
 page scroll and no broken layout.
+
+---
+
+## Team Calendar tab + shared person drill-down (v5.930, 2026-12-06)
+
+Owner ask (via the task board, translated into this app's real architecture rather than the
+mockup's separate multi-page shape): "add a Team Calendar... click on dates to open requests...
+click on names to open individuals."
+
+**Verified first, not assumed: the "add topbar links/alerts/profile" half of the ask was already
+satisfied -- no change made there.** Read `src/app/App.js`'s render tree directly: `AppTopbar`
+(nav sidebar, `NotificationBell`, `ProfileMenu`) renders unconditionally as a sibling of the
+routed content area (~line 5219), and `routePanel==='time-off'` renders `TimeOffPanel` inside
+`RoutePanelShell` (~line 5510), which is an inline div (`src/components/ModalShell.js`), not a
+full-screen overlay -- so the global chrome was never hidden or unreachable while Time Off is
+open. Confirmed live too, not just by reading code: a real screenshot of `?panel=time-off` with
+the dev server running shows the full sidebar (Home/District View/Daily/.../Admin) and topbar
+(Search/SAGE/Log something/Pre-Brief/location pills/date range/bell/settings/profile) all
+rendered and visually reachable. Duplicating that chrome inside the panel would have been the
+actual bug here, not a gap to close -- same "measure before fixing" standing rule CLAUDE.md's Dev
+Rules section states.
+
+**What was built, the real gaps from reading `src/views/time-off.js` directly:**
+
+1. **Team Calendar tab** -- new, unconditional entry in `TimeOffPanel`'s `TABS` (everyone sees
+   it, same as the mockup's own nav). `teamCalendarMonth({year, month, requests, blackouts})`
+   (`src/engine/time-off.js`, pure, no Supabase) derives one cell per day of the viewed month
+   (`people`: requests with status `approved`/`pending` covering that date; `blackouts`:
+   blackout rows covering it) over the SAME `requests`/`blackouts` state every other tab already
+   loads -- **no new query, no new table.** `requests` is already RLS-scoped per viewer
+   (`schema-time-off.sql`'s "self or overseer read" policy, whose own header comment already
+   says a raw select "returns full rows, names included, to anyone RLS treats as an overseer for
+   that loc... that path is correct as-is"), so this reshapes data the viewer could already see,
+   it doesn't widen it.
+   - Grid rendering reuses the SAME convention `src/features/calendar.js`'s own month grid
+     already established (`repeat(7,1fr)` CSS grid, `firstDOW` leading blank cells, `DOW_LETTERS`
+     header row) rather than inventing a new one -- found by grepping for an existing
+     calendar-grid component first, per CLAUDE.md's Dev Rules.
+   - Color-coded by bucket via `BUCKET_DOT_COLOR` -- theme tokens only (`var(--accent,#f5bc00)`/
+     `var(--good)`/`var(--text3)`), never the mockup's own literal hex palette.
+   - A `Banner({tone:'crit'})` surfaces any blackout window active TODAY (not just ones the
+     viewer happens to click into), same `Banner` helper the rest of the file already uses.
+   - Reuses `Avatar`/`StatusPill`/`DateChip`/`IconButton`/`Eyebrow`/`PageTitle`/`ModalShell` --
+     zero new avatar/pill/chip markup invented.
+2. **Click a date -> see the requests covering it.** Each day cell is a real `<button>`; clicking
+   opens a `ModalShell` (per `memory/panel-contract.md`'s rule: *modal* → `ModalShell`, *route* →
+   `RoutePanelShell` -- a day drill-down overlays the calendar, so `ModalShell` is correct) listing
+   every request covering that date (person, bucket, dates, status) plus any blackout banner for
+   that day. A pending request NOT the viewer's own gets inline Approve/Deny `IconButton`s that
+   call the SAME `decideTimeOffRequest()` the Approvals tab calls (via a callback threaded down
+   from `TimeOffPanel`) -- no second decision implementation.
+3. **Click a name -> open an individual.** One new shared component, `PersonDrilldownModal`,
+   opened via one new piece of state at the `TimeOffPanel` shell level (`personModal` +
+   `openPerson()`, which normalizes either a full `eligibleRoster` row or a bare `personId` into
+   the same shape) -- not three ad-hoc popups. Wired into every existing "name as plain text"
+   call site: `AdminUsersTab`'s roster rows, `AdminSyncTab`'s exception rows, `ApprovalsTab`'s
+   request rows, and the new Team Calendar's day-drilldown rows.
+   - Shows balance (vacation/PTO `availableDays()`) and full request history, read straight off
+     THIS VIEWER'S OWN already-loaded `balances`/`requests` arrays -- both are already RLS-scoped
+     (`time_off_balances`'/`time_off_requests`'s "self or overseer read" policies, same shape).
+     **No new query added, no RBAC check loosened**: if this viewer's RLS never returned a given
+     person's balance/request row, it simply is not in those arrays and nothing renders for it
+     here either -- the modal only reformats state the panel already held.
+   - Account status / LifeLenz sync history is gated **explicitly behind `isAdmin`** inside the
+     modal itself, on top of that -- `statusChanges` is already `null` for a non-admin (per
+     `TimeOffPanel.loadAll`'s existing `amIAdmin ? await loadLifelenzRosterStatusChanges() :
+     null`), but the modal never surfaces that section to a non-admin regardless, matching the
+     task's explicit "for an admin viewer only" instruction and CLAUDE.md's "Employee NAME
+     visibility..." rule (names follow existing gates; sensitive status/sync history does not get
+     a looser gate just because it's now reachable from more places).
+   - A roster-only person with no Time Off account yet (`personId` null) gets an honest "No Time
+     Off account yet" message, never fabricated balance numbers or an empty history list framed
+     as real.
+4. **Tidy-up, same pass:** hoisted `STATUS_TONE` (the pending/approved/denied/cancelled pill-color
+   map) from a local `const` inside `RequestTab` to module scope -- it was about to be copy-pasted
+   a third/fourth time for the new Team Calendar and drill-down modal, which is exactly the "two
+   files that can disagree" shape CLAUDE.md's Dev Rules warn about. Fixed a missing-React-key
+   pattern in the two new list renders (`card()`'s `(children, style)` helper does not actually
+   forward a `key` prop the way the existing `ApprovalsTab`/`pending.map` code appears to assume --
+   that pre-existing usage was left alone as out of this dispatch's blast radius, but the NEW code
+   written here wraps each `card()` call in a properly-keyed outer `div` instead of reproducing the
+   same pattern).
+
+**Deliberately left out of scope, explained:**
+- `AdminRoutingTab`'s approval-chain avatars (in `renderChain`) were NOT made clickable -- those
+  are approver-configuration chips in an admin editing context, not a personal record being
+  looked up, and the task's own examples (roster/approvals/calendar) didn't name this surface.
+  A reasonable follow-on, not a gap in what was asked.
+- No new Supabase query, table, or column was added anywhere in this pass -- everything is a
+  derivation over state the panel already loaded, confirmed against the hard requirement to
+  never fabricate a data source.
+
+**Verification:** 12 new unit/render tests
+(`src/__tests__/dispatch-time-off-team-calendar-2026-12-06.test.js`) -- `teamCalendarMonth`'s pure
+day-bucketing (including denied/cancelled exclusion, multi-day coverage, Feb 28/29), the Team
+Calendar's blackout banner + day-click-opens-modal flow, `PersonDrilldownModal`'s balance/history
+rendering, the "no account yet" branch, the admin-gated account/sync section (both shown-to-admin
+and hidden-from-non-admin cases, including a non-admin viewer whose underlying arrays are
+NON-empty, to prove the gate is real and not just "the data happens to be absent"), and
+`ApprovalsTab`'s click-to-open wiring. Plus 2 new Playwright E2E specs added to the existing
+`e2e/time-off.spec.js` (desktop click-through a day with no console errors; phone-width with an
+explicit no-horizontal-overflow assertion). Full suite (999 files / 9164+ tests) and
+`npm run build` both clean; this panel is lazy-loaded (`lazyPanel`) so the change is invisible to
+the eager-payload budget (749.09 KB gzipped, unchanged before/after this dispatch) -- only the
+lazy `time-off` chunk itself grew, from 13.35 KB to 15.92 KB gzipped.
+
+**What could not be exercised live:** this sandbox's Supabase credentials return zero rows for
+every tenant table and `AuthGate.js` bypasses login on `localhost` (no profile at all), so the
+live dev-server screenshots show an empty calendar and no reachable Admin/Approvals tabs --
+exactly the same environment limitation `e2e/time-off.spec.js`'s own header already documents.
+The render-level behavior with real people/requests/blackouts in them is covered by the 12 new
+unit/render tests instead, using synthetic data, same pattern as this file's own earlier
+`ApprovalsTab`/`blackoutOverrideInfo` test coverage.
