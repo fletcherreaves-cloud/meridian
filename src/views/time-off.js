@@ -43,7 +43,7 @@ import {
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
+import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -2558,26 +2558,50 @@ function AdminSettingsTab({ policies, routing, blackouts, admins, roster, onChan
 // directly on the Sync Exceptions sub-section (Approvals' and Users & Balances' "→ Review
 // exceptions" links both set `{ section: 'sync' }` and switch the shell to this tab in one move).
 //
-// Scope selector -- the mockup's own hierarchy is Organization / Operator / Patch / Location /
+// Scope selector -- the mockup's own hierarchy was Organization / Operator / Patch / Location /
 // Individual, rendered (2026-12-06, follow-on dispatch) as one CapsuleToggle tier row rather
-// than a LocationSelector dropdown + a bolted-on Individual <select>. "Operator" = the State
-// tier -- OK/FL ARE the two real operators, MCDOK/Emerald Arches, per CLAUDE.md's Organization
-// Context.
+// than a LocationSelector dropdown + a bolted-on Individual <select>.
+//
+// ⚠️ CORRECTED 2026-12-06 (owner follow-up, same night): "Operator" originally mapped to the
+// State tier (OK/FL) on the reasoning that OK/FL were MCDOK/Emerald Arches 1:1 -- but the app
+// already has a REAL, separate "Operator" concept (constants.js's `operatorGroups()`/
+// `operatorOf()`, dispatch #224): actual franchise owner/operators (Ryan Thorley, Gary
+// Mornhinweg, Rick/Kathy Thorley, Jacob Thorley), who are NOT nested one-per-state (Ryan Thorley
+// operates stores in BOTH Oklahoma and Florida -- see operatorGroups()'s own header comment).
+// Reworked so each real concept gets its own tier instead of two concepts sharing one:
+//   - "Organization" is now the McDOK/Emerald Arches choice (what "Operator" used to mean here),
+//     PLUS an explicit "All (combined)" option -- "Still need to see both combined" was the
+//     owner's own phrasing; this names that choice rather than leaving it an implicit default.
+//   - "Operator" now means the real thing: operatorGroups().
+//   - New "DO"/"OM" tiers (doGroups()/omGroups(), constants.js -- live-synced the same way
+//     operatorGroups() is, added this same pass; see constants.js's own header comment on why
+//     Time Off needed its own live singleton for these) surface Hugh Bonner/Brad Denley (DO) and
+//     whoever is seeded as OM, while "Patch" (supervisorGroups, unchanged) still separately shows
+//     Brad Denley's own AS-level patch -- he (and anyone else dual-hatted) appears under BOTH
+//     tiers because these are independent flat maps, not a nested tree; nothing special-cased.
+// `omGroups()` is empty until the owner populates it via Settings > Org Chart > "Operations
+// Manager (OM) Groups" (management.js's GroupsEditor, already live) -- the OM tier then simply
+// has no instances to pick yet, same as any other empty group list, not a bug in this tier.
 //
 // Interaction model (owner-specified, 2026-12-06): clicking a tier defaults to the VIEWER'S OWN
 // scope at that tier -- zero extra clicks for the common case (a GM clicking Location sees their
-// own store immediately; an AS/OM/DO clicking Patch sees their own patch). A role with no single
-// natural default (org-level owner/admin, or a multi-patch holder with no clean match) falls back
-// to the first entry in that tier's own list, same as anyone else. A small "change →" link next
-// to the "Viewing: …" line reveals a plain <select> (less code than wiring LocationSelector's
-// progressive mode for what is, per tier, a single flat list) for picking a DIFFERENT instance at
-// that tier, only when needed. See viewerOwnLocationScope/reportsTierScope below for the pure,
+// own store immediately; an AS/OM/DO clicking Patch sees their own patch; this now extends the
+// same "best overlap of my own accessible_locs" rule to Operator/DO/OM too). A role with no
+// single natural default (org-level owner/admin, or a multi-group holder with no clean match)
+// falls back to the first entry in that tier's own list, same as anyone else. A small "change →"
+// link next to the "Viewing: …" line reveals a plain <select> (less code than wiring
+// LocationSelector's progressive mode for what is, per tier, a single flat list) for picking a
+// DIFFERENT instance at that tier -- with its own text filter once a tier's list grows past a
+// handful of entries (owner ask: "as the users grow, consider a search option… to narrow down
+// lists faster"). See viewerOwnLocationScope/reportsTierScope below for the pure,
 // independently-tested logic.
 // ============================================================================
-const _OPERATOR_LABEL = { OK: 'Oklahoma (MCDOK)', FL: 'Florida (Emerald Arches)' };
+const _ORG_LABEL = { OK: 'Oklahoma (MCDOK)', FL: 'Florida (Emerald Arches)' };
 const REPORT_TIERS = [
   { id: 'organization', label: 'Organization' },
   { id: 'operator', label: 'Operator' },
+  { id: 'do', label: 'DO' },
+  { id: 'om', label: 'OM' },
   { id: 'patch', label: 'Patch' },
   { id: 'location', label: 'Location' },
   { id: 'individual', label: 'Individual' },
@@ -2586,10 +2610,27 @@ const REPORT_TIERS = [
 function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
   if (individualPersonId) return `Individual: ${nameOf(individualPersonId)}`;
   if (!scopeValue || scopeValue.level === 'all') return 'Organization (all stores)';
-  if (scopeValue.level === 'state') return `Operator: ${_OPERATOR_LABEL[scopeValue.id] || scopeValue.id}`;
+  if (scopeValue.level === 'state') return `Organization: ${_ORG_LABEL[scopeValue.id] || scopeValue.id}`;
+  if (scopeValue.level === 'operator') return `Operator: ${scopeValue.id || '(none assigned yet)'}`;
+  if (scopeValue.level === 'do') return `DO: ${scopeValue.id || '(none assigned yet)'}`;
+  if (scopeValue.level === 'om') return `OM: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'patch') return `Patch: ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id}`;
   if (scopeValue.level === 'store') return `Location: ${sNameC(scopeValue.id)}`;
   return 'Organization (all stores)';
+}
+
+// Which named group (from a flat { name: [locs] } map, e.g. operatorGroups()/doGroups()/
+// omGroups()) the viewer's own `locs` overlap most -- the same "best overlap, no single clean
+// match falls through" rule viewerOwnLocationScope already used for Patch, generalized so
+// Operator/DO/OM tiers get the identical "zero extra clicks for the common case" default. A
+// single-store viewer naturally has overlap=1 against whichever group lists that store.
+function _bestOverlapGroup(locs, groupsMap) {
+  let best = null, bestScore = 0;
+  for (const [name, glocs] of Object.entries(groupsMap || {})) {
+    const overlap = (glocs || []).filter(l => locs.includes(l)).length;
+    if (overlap > bestScore) { bestScore = overlap; best = name; }
+  }
+  return best;
 }
 
 // The viewer's own location scope at every tier, derived from `me.accessible_locs` -- the SAME
@@ -2599,13 +2640,13 @@ function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
 //   - A single-loc profile (GM/SM/AM/DM/Manager tied to one store) resolves store+patch+state
 //     directly from that one loc.
 //   - A multi-loc profile (AS/OM/DO, a patch's worth of stores) resolves state from the first loc
-//     and patch by best-overlap against `tree.patches` (no `accessible_locs`-encodes-a-single-
-//     patch-id field exists -- this is the real data on hand, not a second org map).
+//     and patch/operator/do/om by best-overlap (no `accessible_locs`-encodes-a-single-group-id
+//     field exists -- this is the real data on hand, not a second org map).
 //   - A null/empty-loc profile (VP/owner/admin -- org-wide) resolves nothing; callers fall back to
 //     the tier's own first entry, same as the "no single natural default" case this was built for.
 export function viewerOwnLocationScope(me, tree) {
   const locs = (me?.accessible_locs || []).map(unpadLoc).filter(Boolean);
-  if (!locs.length || !tree) return { state: null, patch: null, store: null };
+  if (!locs.length || !tree) return { state: null, patch: null, store: null, operator: null, do: null, om: null };
   const store = locs.length === 1 ? locs[0] : null;
   const state = INV_ORG_COORDS[locs[0]]?.state || null;
   let patch = null;
@@ -2620,7 +2661,12 @@ export function viewerOwnLocationScope(me, tree) {
     }
     patch = best ? best.id : null;
   }
-  return { state, patch, store };
+  return {
+    state, patch, store,
+    operator: _bestOverlapGroup(locs, operatorGroups()),
+    do: _bestOverlapGroup(locs, doGroups()),
+    om: _bestOverlapGroup(locs, omGroups()),
+  };
 }
 
 // tier -> {scopeValue, individualPersonId} for the Reports capsule toggle's "click a tier, see
@@ -2630,7 +2676,9 @@ export function viewerOwnLocationScope(me, tree) {
 export function reportsTierScope(tier, { me, tree, roster } = {}) {
   const own = viewerOwnLocationScope(me, tree);
   const t = tree || { states: [], patches: [], locs: [] };
-  if (tier === 'operator') return { scopeValue: { level: 'state', id: own.state || t.states[0]?.id || null }, individualPersonId: '' };
+  if (tier === 'operator') return { scopeValue: { level: 'operator', id: own.operator || Object.keys(operatorGroups())[0] || null }, individualPersonId: '' };
+  if (tier === 'do') return { scopeValue: { level: 'do', id: own.do || Object.keys(doGroups())[0] || null }, individualPersonId: '' };
+  if (tier === 'om') return { scopeValue: { level: 'om', id: own.om || Object.keys(omGroups())[0] || null }, individualPersonId: '' };
   if (tier === 'patch') return { scopeValue: { level: 'patch', id: own.patch || t.patches[0]?.id || null }, individualPersonId: '' };
   if (tier === 'location') return { scopeValue: { level: 'store', id: own.store || t.locs[0] || null }, individualPersonId: '' };
   if (tier === 'individual') {
@@ -2639,6 +2687,19 @@ export function reportsTierScope(tier, { me, tree, roster } = {}) {
     return { scopeValue: { level: 'all', id: null }, individualPersonId: ownPerson };
   }
   return { scopeValue: { level: 'all', id: null }, individualPersonId: '' }; // 'organization' (and any unknown tier)
+}
+
+// scopeValue -> loc[] for levels locationSelectorLocs() (PanelControls.js) doesn't know about --
+// operator/do/om aren't part of the State→Patch→Store LocationSelector hierarchy at all, they're
+// independent flat maps (operatorGroups()/doGroups()/omGroups()). Falls through to
+// locationSelectorLocs() for every level it DOES understand (all/state/patch/store/multi), so
+// this is the one place AdminReportsTab needs to call, not two.
+function _reportsScopeLocs(scopeValue) {
+  if (!scopeValue || scopeValue.level === 'all') return null;
+  if (scopeValue.level === 'operator') return (operatorGroups()[scopeValue.id] || []).map(unpadLoc);
+  if (scopeValue.level === 'do') return (doGroups()[scopeValue.id] || []).map(unpadLoc);
+  if (scopeValue.level === 'om') return (omGroups()[scopeValue.id] || []).map(unpadLoc);
+  return locationSelectorLocs(scopeValue, _locTree);
 }
 
 export function AdminReportsTab({ balances, policies, roster, me, accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
@@ -2652,6 +2713,11 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
   const [individualPersonId, setIndividualPersonId] = useState('');
   const [changing, setChanging] = useState(false);
+  // Search filter for the "change →" instance picker (owner ask, 2026-12-06: "as the users grow,
+  // consider a search option in those areas to narrow down lists faster"). Reset whenever the
+  // tier changes so a search typed for one tier's list never silently filters a different one.
+  const [changeSearch, setChangeSearch] = useState('');
+  useEffect(() => { setChangeSearch(''); }, [tier]);
   const year = YEAR();
   const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
   const storeLabelOf = loc => sNameC(unpadLoc(loc));
@@ -2677,22 +2743,34 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
   // The secondary "change →" picker's own option list for the CURRENT tier -- a plain <select>,
   // per this component's own header comment on why that beats wiring LocationSelector's
   // progressive mode for a single flat list.
-  const changeOptions = tier === 'operator' ? _locTree.states.map(s => ({ id: s.id, label: _OPERATOR_LABEL[s.id] || s.id }))
+  const changeOptions = tier === 'organization' ? [{ id: '__all__', label: 'All (combined)' }, ..._locTree.states.map(s => ({ id: s.id, label: _ORG_LABEL[s.id] || s.id }))]
+    : tier === 'operator' ? Object.keys(operatorGroups()).sort().map(name => ({ id: name, label: name }))
+    : tier === 'do' ? Object.keys(doGroups()).sort().map(name => ({ id: name, label: name }))
+    : tier === 'om' ? Object.keys(omGroups()).sort().map(name => ({ id: name, label: name }))
     : tier === 'patch' ? _locTree.patches.map(p => ({ id: p.id, label: p.label }))
     : tier === 'location' ? _locTree.locs.map(l => ({ id: l, label: storeLabelOf(l) }))
     : tier === 'individual' ? roster.filter(r => r.personId).slice().sort((a, b) => a.name.localeCompare(b.name)).map(r => ({ id: r.personId, label: r.name }))
     : [];
+  // Only filter once a list is actually long enough to need it -- a 2-3 entry Organization/DO
+  // picker doesn't need a search box cluttering it, same "don't build the affordance before the
+  // list is long enough to need it" judgment this file already applies elsewhere.
+  const filteredChangeOptions = changeSearch.trim()
+    ? changeOptions.filter(o => o.label.toLowerCase().includes(changeSearch.trim().toLowerCase()))
+    : changeOptions;
 
   function applyChange(id) {
     setChanging(false);
     if (!id) return;
-    if (tier === 'operator') setScopeValue({ level: 'state', id });
+    if (tier === 'organization') setScopeValue(id === '__all__' ? { level: 'all', id: null } : { level: 'state', id });
+    else if (tier === 'operator') setScopeValue({ level: 'operator', id });
+    else if (tier === 'do') setScopeValue({ level: 'do', id });
+    else if (tier === 'om') setScopeValue({ level: 'om', id });
     else if (tier === 'patch') setScopeValue({ level: 'patch', id });
     else if (tier === 'location') setScopeValue({ level: 'store', id });
     else if (tier === 'individual') setIndividualPersonId(id);
   }
 
-  const scopeLocs = useMemo(() => scopeValue.level === 'all' ? null : locationSelectorLocs(scopeValue, _locTree), [scopeValue]);
+  const scopeLocs = useMemo(() => _reportsScopeLocs(scopeValue), [scopeValue]);
   const report = useMemo(() => timeOffUtilizationReport({
     balances, policies, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
   }), [balances, policies, year, scopeLocs, individualPersonId]);
@@ -2704,7 +2782,10 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
   // changes.
   const scopeNoun = individualPersonId ? 'this person'
     : scopeValue.level === 'all' ? 'the organization'
-    : scopeValue.level === 'state' ? (_OPERATOR_LABEL[scopeValue.id] || scopeValue.id)
+    : scopeValue.level === 'state' ? (_ORG_LABEL[scopeValue.id] || scopeValue.id)
+    : scopeValue.level === 'operator' ? (scopeValue.id ? `the ${scopeValue.id} operator group` : 'this scope')
+    : scopeValue.level === 'do' ? (scopeValue.id ? `${scopeValue.id}'s DO district` : 'this scope')
+    : scopeValue.level === 'om' ? (scopeValue.id ? `${scopeValue.id}'s OM district` : 'this scope')
     : scopeValue.level === 'patch' ? `the ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id} patch`
     : scopeValue.level === 'store' ? sNameC(scopeValue.id)
     : 'this scope';
@@ -2733,19 +2814,26 @@ export function AdminReportsTab({ balances, policies, roster, me, accountStatus 
       h(CapsuleToggle, { options: REPORT_TIERS, value: tier, onChange: pickTier }),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: 'var(--text3)' } },
         span(null, `Viewing: ${scopeLabel} · ${report.peopleCount} ${report.peopleCount === 1 ? 'person' : 'people'} · FY${year}`),
-        tier !== 'organization' && !changing && btn({
+        !changing && btn({
           onClick: () => setChanging(true), type: 'button',
           style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 12, cursor: 'pointer', padding: 0 },
         }, 'change →'),
       ),
-      changing && tier !== 'organization' && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+      changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+        // Search box (owner ask, 2026-12-06) -- only once a tier's own instance list is long
+        // enough to actually need narrowing down; a tiny Organization/DO list doesn't.
+        changeOptions.length > 6 && h('input', {
+          type: 'text', placeholder: `Search ${tier}…`, value: changeSearch, onChange: e => setChangeSearch(e.target.value),
+          style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5, width: 160 },
+        }),
         h('select', {
           value: '', onChange: e => applyChange(e.target.value),
           style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' },
         },
           h('option', { value: '' }, `— choose a different ${tier}…`),
-          changeOptions.map(o => h('option', { key: o.id, value: o.id }, o.label))),
-        btn({ onClick: () => setChanging(false), type: 'button', style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: 12, cursor: 'pointer' } }, 'Cancel')),
+          filteredChangeOptions.map(o => h('option', { key: o.id, value: o.id }, o.label))),
+        changeSearch.trim() && !filteredChangeOptions.length && span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'No matches.'),
+        btn({ onClick: () => { setChanging(false); setChangeSearch(''); }, type: 'button', style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: 12, cursor: 'pointer' } }, 'Cancel')),
     )),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },

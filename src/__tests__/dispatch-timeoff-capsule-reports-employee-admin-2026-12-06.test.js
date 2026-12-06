@@ -137,8 +137,24 @@ describe('viewerOwnLocationScope (pure)', () => {
   });
 
   it('a null/empty accessible_locs (org-wide owner/admin/vp) resolves nothing', () => {
-    expect(viewerOwnLocationScope({ accessible_locs: null }, tree)).toEqual({ state: null, patch: null, store: null });
-    expect(viewerOwnLocationScope(null, tree)).toEqual({ state: null, patch: null, store: null });
+    // operator/do/om added 2026-12-06 (Reports org-tier fix) -- same "resolves nothing, callers
+    // fall back to the tier's first entry" contract extended to the three new tiers.
+    const empty = { state: null, patch: null, store: null, operator: null, do: null, om: null };
+    expect(viewerOwnLocationScope({ accessible_locs: null }, tree)).toEqual(empty);
+    expect(viewerOwnLocationScope(null, tree)).toEqual(empty);
+  });
+
+  // 2026-12-06 (Reports org-tier fix): "Operator" now resolves to the REAL operatorGroups()
+  // franchise owner/operator (Ryan Thorley et al.), not the state/org tier -- see constants.js's
+  // own header comment on operatorGroups() for why. DO/OM resolve from doGroups()/omGroups() the
+  // same way, via best-overlap against the viewer's own accessible_locs.
+  it('resolves operator/do/om by best overlap against the real live-or-seed group maps', () => {
+    // 3708 (Ardmore-Broadway, OK) is Ryan Thorley's operator territory and Hugh Bonner's DO
+    // territory in the real DEF_SETTINGS seed (constants.js) -- no live override set in this test.
+    const scope = viewerOwnLocationScope({ accessible_locs: ['0003708'] }, tree);
+    expect(scope.operator).toBe('Ryan Thorley');
+    expect(scope.do).toBe('Hugh Bonner');
+    expect(scope.om).toBeNull(); // DEF_SETTINGS.omGroups is an empty scaffold -- no OM data seeded
   });
 });
 
@@ -185,13 +201,28 @@ describe('AdminReportsTab -- capsule tier row', () => {
   const policies = { carryoverRule: 'use_it_or_lose_it' };
   const me = { id: 'me', accessible_locs: ['0003708'] };
 
-  it('defaults to Organization scope (no "change" link -- nothing to change, there\'s one organization), and clicking Location jumps straight to the viewer\'s own store (zero extra clicks)', async () => {
+  it('defaults to Organization (combined) scope, and clicking Location jumps straight to the viewer\'s own store (zero extra clicks)', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
     expect(container.textContent).toContain('Organization (all stores)');
-    expect(container.textContent).not.toContain('change →');
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
     await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Location: Ardmore-Broadway'); // the viewer's OWN store, zero extra clicks
+  });
+
+  // 2026-12-06 (Reports org-tier fix, owner ask: "Organization should be McDok or emerald
+  // Arches... still need to see both combined") -- Organization now ALSO offers a real "change →"
+  // picker: an explicit "All (combined)" choice plus the two real organizations, not just an
+  // implicit always-everything default.
+  it('Organization now has its own "change →" picker offering All (combined) / MCDOK / Emerald Arches', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    expect(changeLink).toBeTruthy();
+    await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const select = container.querySelector('select');
+    const optionLabels = [...select.querySelectorAll('option')].map(o => o.textContent);
+    expect(optionLabels).toContain('All (combined)');
+    expect(optionLabels.some(l => l.includes('MCDOK'))).toBe(true);
+    expect(optionLabels.some(l => l.includes('Emerald Arches'))).toBe(true);
   });
 
   it('a "change →" link appears on a non-Organization tier and reveals a picker for a DIFFERENT instance', async () => {
@@ -202,6 +233,64 @@ describe('AdminReportsTab -- capsule tier row', () => {
     expect(changeLink).toBeTruthy();
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.querySelector('select')).toBeTruthy();
+  });
+
+  // 2026-12-06 (Reports org-tier fix, owner ask: "operator should map to the operators, not
+  // states") -- clicking Operator now defaults to the viewer's REAL operator (constants.js's
+  // operatorGroups(), via best-overlap against their own store), not an OK/FL state pill.
+  it('clicking Operator defaults to the viewer\'s own real operator (operatorGroups), not a state', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const operatorBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Operator');
+    await act(async () => { operatorBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    // Ardmore-Broadway (3708, the fixture's `me` store) is Ryan Thorley's real operator territory.
+    expect(container.textContent).toContain('Operator: Ryan Thorley');
+  });
+
+  // New tiers (owner ask, 2026-12-06: "need to resolve for OM and DO as well... this will
+  // account for Ashley, Brad and Hugh overseeing supervisors"). Hugh Bonner is 3708's real DO.
+  it('clicking DO defaults to the viewer\'s own real DO (doGroups)', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const doBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'DO');
+    await act(async () => { doBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('DO: Hugh Bonner');
+  });
+
+  // omGroups() is an empty scaffold in the real seed (no OM territory assigned anywhere yet) --
+  // the OM tier must degrade honestly (no instance, no crash), not fabricate a name.
+  it('clicking OM with an empty omGroups() shows no OM instance, honestly, and never crashes', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const omBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'OM');
+    await act(async () => { omBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('OM: (none assigned yet)');
+  });
+
+  // Search box (owner ask, 2026-12-06: "consider a search option in those areas to narrow down
+  // lists faster") -- only appears once a tier's instance list is actually long enough to need
+  // it (Location: every real store, well past the 6-entry threshold).
+  it('the "change →" picker gets a search box once its list is long (Location), and filters the <select>', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
+    await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const searchInput = container.querySelector('input[type="text"]');
+    expect(searchInput).toBeTruthy();
+    const before = container.querySelector('select').querySelectorAll('option').length;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(searchInput, 'zzzznomatch');
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const after = container.querySelector('select').querySelectorAll('option').length;
+    expect(after).toBeLessThan(before);
+    expect(container.textContent).toContain('No matches.');
+  });
+
+  it('the "change →" picker does NOT show a search box for a short list (Organization: All/MCDOK/Emerald)', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.querySelector('input[type="text"]')).toBeFalsy();
   });
 
   it('the Individual tier defaults to the viewer\'s own report', async () => {
