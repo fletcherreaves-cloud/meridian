@@ -42,6 +42,9 @@ import { rollupShiftsByRole, shiftsForEmployeeSchedule, enrichRowsWithJobTitleBy
 // source:'lifelenz_roster' instead of the default 'qsr_tenure'. See pullEmployeeRoster() below
 // and supabase/schema-lifelenz-employee-roster.sql for the full design.
 import { computePayRateChanges } from './qsrsoft-employee-roster-pull.mjs';
+// Status twin of computePayRateChanges (Time Off Sync Exceptions, 2026-12-06) -- see
+// supabase/schema-lifelenz-roster-status-changes.sql and detectAndRecordLifelenzRosterChanges() below.
+import { computeRosterStatusChanges } from '../src/engine/lifelenz-roster-status.js';
 // dispatch #123 originally routed the resolved name through identity-vault.js's tokenizeRows()
 // before this table existed a name column at all. Dispatch #125 (owner directive, 2026-08-25:
 // "there is no reason to hide names for scheduling and punch times > everyone can see this data
@@ -1490,11 +1493,35 @@ async function upsertEmployeeContact(rows) {
 // qsrsoft-employee-roster-pull.mjs's own detectAndRecordPayRateChanges(): reads the value the
 // upsert is about to overwrite, so a real change is never lost even though
 // lifelenz_employee_roster itself only ever holds the CURRENT state.
+//
+// ONE prior read feeds TWO diffs (2026-12-06): pay_rate -> employee_pay_rate_changes (unchanged
+// logic) and status -> lifelenz_roster_status_changes (computeRosterStatusChanges, for Time Off
+// Sync Exceptions -- schema-lifelenz-roster-status-changes.sql, a DRAFT not yet run live; until it
+// is, that insert fails, is warned about once per run, and nothing else here is affected).
+//
+// The prior read is scoped to this batch's own loc(s). It used to read the WHOLE table unpaged,
+// which PostgREST caps at 1000 rows -- measured live 2026-12-06: the table holds 1924 rows, so
+// roughly half the people's prior rates were silently missing from every comparison (a real rate
+// change there read as "no prior on file" and was never logged). One parse = one store's CSV
+// (parseEmployeeRosterCSV stamps a single loc), a few hundred rows at most -- under the cap.
+let _statusLogWarned = false;
 async function detectAndRecordLifelenzRosterChanges(rows) {
-  if (!rows.length) return 0;
+  if (!rows.length) return { payRate: 0, status: 0 };
+  const locs = [...new Set(rows.map(r => r.loc))];
   const { data: current, error: readErr } = await supabase
-    .from('lifelenz_employee_roster').select('loc,person_key,pay_rate');
-  if (readErr) { console.warn('[employee-roster] read current rates failed (skipping change detection this run):', readErr.message); return 0; }
+    .from('lifelenz_employee_roster').select('loc,person_key,pay_rate,status,full_name').in('loc', locs);
+  if (readErr) { console.warn('[employee-roster] read current rates failed (skipping change detection this run):', readErr.message); return { payRate: 0, status: 0 }; }
+  const today = toDateStr(new Date());
+
+  let status = 0;
+  const statusChanges = computeRosterStatusChanges(rows, current || [], today);
+  if (statusChanges.length) {
+    const { error: stErr } = await supabase.from('lifelenz_roster_status_changes').insert(statusChanges);
+    if (stErr) {
+      if (!_statusLogWarned) { console.warn('[employee-roster] status change-log insert failed (has schema-lifelenz-roster-status-changes.sql been run?):', stErr.message); _statusLogWarned = true; }
+    } else status = statusChanges.length;
+  }
+
   const priorByKey = new Map((current || []).map(r => [`${r.loc}|${r.person_key}`, r.pay_rate]));
   // Shaped to computePayRateChanges()'s generic {loc, geid, hourly_pay_rate, full_employee_name,
   // job_title_code_description} contract -- geid here IS personKey, reusing that function's
@@ -1503,11 +1530,11 @@ async function detectAndRecordLifelenzRosterChanges(rows) {
     loc: r.loc, geid: r.personKey, hourly_pay_rate: r.payRate,
     full_employee_name: r.fullName, job_title_code_description: r.jobTitleCode,
   }));
-  const changes = computePayRateChanges(shaped, priorByKey, toDateStr(new Date()), 'lifelenz_roster');
-  if (!changes.length) return 0;
+  const changes = computePayRateChanges(shaped, priorByKey, today, 'lifelenz_roster');
+  if (!changes.length) return { payRate: 0, status };
   const { error: insErr } = await supabase.from('employee_pay_rate_changes').insert(changes);
-  if (insErr) { console.warn('[employee-roster] change-log insert failed:', insErr.message); return 0; }
-  return changes.length;
+  if (insErr) { console.warn('[employee-roster] change-log insert failed:', insErr.message); return { payRate: 0, status }; }
+  return { payRate: changes.length, status };
 }
 
 // Pulls crew pay-rate ground truth for every store schedule. Best-effort, additive, never
@@ -1518,7 +1545,7 @@ async function detectAndRecordLifelenzRosterChanges(rows) {
 async function pullEmployeeRoster(token, schedules, today = new Date()) {
   const since = addDay(today, -60);
   console.log(`[employee-roster] pulling crew pay-rate ground truth for ${schedules.length} store(s)…`);
-  let totalRows = 0, totalSaved = 0, totalChanges = 0, totalAmbiguous = 0, totalUnresolved = 0, fetchFailed = false;
+  let totalRows = 0, totalSaved = 0, totalChanges = 0, totalStatusChanges = 0, totalAmbiguous = 0, totalUnresolved = 0, fetchFailed = false;
   for (const schedule of schedules) {
     const scheduleId = schedule.id || schedule.scheduleId;
     const loc = locFromName(schedule.name || schedule.scheduleName || scheduleId);
@@ -1539,13 +1566,13 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     const { rows, ambiguous, unresolved } = resolveRosterPersonKeys(rawRows, nameToId);
     totalAmbiguous += ambiguous; totalUnresolved += unresolved;
 
-    const changes = await detectAndRecordLifelenzRosterChanges(rows);
+    const { payRate: changes, status: statusChanges } = await detectAndRecordLifelenzRosterChanges(rows);
     const saved = await upsertEmployeeRoster(rows);
     const contactSaved = await upsertEmployeeContact(rows);
-    totalRows += rows.length; totalSaved += saved; totalChanges += changes;
-    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id`);
+    totalRows += rows.length; totalSaved += saved; totalChanges += changes; totalStatusChanges += statusChanges;
+    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${statusChanges} status change(s),${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id`);
   }
-  console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
+  console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded, ${totalStatusChanges} status change(s) recorded${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
   return totalSaved;
 }
 

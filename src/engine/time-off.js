@@ -14,6 +14,7 @@
 import { unpadLoc } from '../constants.js';
 import { DEFAULT_ROLES } from './permissions.js';
 import { currentHolderOfTarget, AssignmentCycleError } from './assignment-graph.js';
+import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 
 const _key = s => String(s == null ? '' : s).trim();
 const _normName = s => _key(s).toLowerCase().replace(/\s+/g, ' ');
@@ -34,7 +35,9 @@ export function roleLevel(roleId) {
 //   - `staffAssignments` -- the app's own org-assignment system of record. A row's CURRENT
 //     holder (assignment-graph.js's currentHolderOfTarget, latest start wins) for every target
 //     names someone who may or may not have logged in yet.
-//   - `lifelenzRoster` -- LifeLenz's own manager-tier roster snapshot (name/job title/status).
+//   - `lifelenzRoster` -- LifeLenz's own roster snapshot (name/job title/status). NOT manager-tier
+//     only, despite what this line used to say: measured live 2026-12-06, 978 of its 1415 Active
+//     rows are job code 00650 (Crew Person) -- the pull fetches everyone who worked a shift.
 //     RLS-gated to Owner/Admin/DO (schema-lifelenz-employee-roster.sql) -- for any OTHER caller
 //     this array will legitimately be empty; that is not a bug in this function, it is the
 //     wage-data gate working as designed. Enrichment only, never required for a person to appear.
@@ -46,7 +49,10 @@ export function roleLevel(roleId) {
 // same `person` collapses into ONE row with provenance 'both' -- exactly the mockup's badge.
 //
 // Returns [{ key, personId, personKey, name, email, phone, role, loc, provenance, source,
-//            lifelenzStatus }], one row per distinct person, loc = their current store (for a
+//            lifelenzStatus, lifelenzPersonKey, jobTitleCode }], one row per distinct person,
+// (lifelenzPersonKey = the matched LifeLenz roster row's own person_key -- which can differ from
+// personKey for a profile matched to LifeLenz by NAME -- so detectSyncExceptions() below can find
+// that person's events in lifelenz_roster_status_changes.) loc = their current store (for a
 // store-level role) or null (for AS/OM/DO, whose scope is a set of stores, not one store).
 export function buildEligibleRoster({
   profiles = [], staffAssignments = [], lifelenzRoster = [], lifelenzContact = [], asOfDate = new Date(),
@@ -81,7 +87,8 @@ export function buildEligibleRoster({
       personId: p.id, personKey: p.person || null, name: p.name || p.email || '(unnamed)',
       email: matchedContact?.email || p.email || null, phone: matchedContact?.cellPhone || null,
       role: p.role, loc: p.accessible_locs && p.accessible_locs.length === 1 ? unpadLoc(p.accessible_locs[0]) : null,
-      lifelenzStatus: matchedRoster?.status || null, __source: 'profile',
+      lifelenzStatus: matchedRoster?.status || null, lifelenzPersonKey: matchedRoster?.personKey || null,
+      jobTitleCode: matchedRoster?.jobTitleCode || null, __source: 'profile',
     });
     if (matchedRoster) upsert(key, { __source: 'lifelenz' });
   }
@@ -119,6 +126,8 @@ export function buildEligibleRoster({
       role: existing?.role || holder.role,
       loc: t.target_type === 'store' ? unpadLoc(t.target) : (existing?.loc ?? null),
       lifelenzStatus: existing?.lifelenzStatus || matchedRoster?.status || null,
+      lifelenzPersonKey: existing?.lifelenzPersonKey || matchedRoster?.personKey || null,
+      jobTitleCode: existing?.jobTitleCode || matchedRoster?.jobTitleCode || null,
       __source: 'staff_assignment',
     });
     if (matchedRoster) upsert(key, { __source: 'lifelenz' });
@@ -135,7 +144,8 @@ export function buildEligibleRoster({
     upsert(key, {
       personId: null, personKey: r.personKey, name: r.fullName || r.personKey,
       email: matchedContact?.email || null, phone: matchedContact?.cellPhone || null,
-      role: null, loc: unpadLoc(r.loc), lifelenzStatus: r.status, __source: 'lifelenz',
+      role: null, loc: unpadLoc(r.loc), lifelenzStatus: r.status, lifelenzPersonKey: r.personKey,
+      jobTitleCode: r.jobTitleCode || null, __source: 'lifelenz',
     });
   }
 
@@ -147,10 +157,112 @@ export function buildEligibleRoster({
       key: row.key, personId: row.personId || null, personKey: row.personKey || null,
       name: row.name, email: row.email || null, phone: row.phone || null, role: row.role || null,
       loc: row.loc ?? null, lifelenzStatus: row.lifelenzStatus || null,
+      lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,
       provenance: (hasLifelenz && hasAssignment) ? 'both' : hasLifelenz ? 'lifelenz' : 'staff_assignment',
       sources: provenance,
     };
   }).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+}
+
+// ============================================================================
+// Sync Exceptions detection (2026-12-06) -- Admin > Sync Exceptions' two lists, from the REAL
+// LifeLenz roster change log (lifelenz_roster_status_changes, written by scripts/lifelenz-pull.mjs
+// at its read-before-overwrite moment -- see src/engine/lifelenz-roster-status.js's header for why
+// lifelenz_employee_roster.updated_at could not do this job), with the current roster snapshot as
+// the fallback where the log has nothing to say.
+//
+// Inputs:
+//   roster        -- buildEligibleRoster()'s output.
+//   statusChanges -- loadLifelenzRosterStatusChanges()'s output. `null` means the change log is
+//                    UNAVAILABLE (draft migration not run yet, or the read failed) -> 'snapshot'
+//                    mode, which reproduces the old snapshot-only detection (with the status
+//                    normalization fixed). An array -- even an empty one -- means the log is real
+//                    -> 'change_log' mode.
+//   accountStatus -- time_off_account_status rows ({ personId, status }).
+//   dismissals    -- time_off_exception_dismissals rows ({ loc, candidateKey, undoneAt }).
+//
+// Rules:
+//   Flagged inactive -- has a Time Off account (personId) AND LifeLenz's effective status is
+//     inactive (normalizeLifelenzStatus) AND not already deactivated. Effective status = the
+//     roster snapshot when the caller can read it, else the person's latest change-log event
+//     (the log is readable by GM-tier Time Off Admins; the wage-gated roster is not -- so for
+//     them this is the ONLY LifeLenz signal that exists). A person inactive since before
+//     tracking began is still flagged (signal 'snapshot'); one whose flip was observed carries
+//     signal 'change_log' + changedAt/priorStatus. LOA ('leave') is never flagged.
+//   New or possibly eligible -- no Time Off account, not inactive, not dismissed, and one of:
+//     * the org already assigned them a seat (staff_assignments/profile provenance) -- always
+//       listed, the assignment itself is the eligibility evidence;
+//     * LifeLenz-only, change_log mode: a real 'first_seen' event, or a rehire ('status_change'
+//       back to active). People who were simply already on the roster before tracking began are
+//       baseline, NOT "new" -- counted in `baselineCount`, not listed. This is the fix for the
+//       old list showing every active LifeLenz employee (~1400, mostly crew) as "new";
+//     * LifeLenz-only, snapshot mode: listed (nothing better to go on), as before.
+//     LifeLenz-only rows whose job code is a known NON-manager title (Crew Person / Crew Trainer /
+//     Backup Maintenance, per lifelenz-shift-jobs.js's confirmed JOB_TITLE_CODE_NAMES) are never
+//     listed in either mode -- Time Off is for the manager tiers (ELIGIBLE_ROLES above). Unknown/
+//     unmapped codes stay listed ("possibly"), never silently dropped.
+//
+// Returns { mode, newOrEligible, flaggedInactive, baselineCount }; each listed row is the roster
+// row plus { reason, signal, effectiveStatus, changedAt, priorStatus, newStatus }.
+export const NON_MANAGER_JOB_CODES = new Set(['00650', '00648', '00670']);
+
+export function detectSyncExceptions({ roster = [], statusChanges = null, accountStatus = [], dismissals = [] } = {}) {
+  const mode = Array.isArray(statusChanges) ? 'change_log' : 'snapshot';
+  const evTime = e => `${e.detectedAt || ''}|${e.effectiveDate || ''}`;
+  const latestByKey = new Map();
+  const latestByLocName = new Map();
+  for (const e of (statusChanges || [])) {
+    if (!e || !e.personKey) continue;
+    const k = _key(e.personKey);
+    const prevK = latestByKey.get(k);
+    if (!prevK || evTime(e) >= evTime(prevK)) latestByKey.set(k, e);
+    if (e.employeeName && e.loc) {
+      const nk = `${unpadLoc(e.loc)}|${_normName(e.employeeName)}`;
+      const prevN = latestByLocName.get(nk);
+      if (!prevN || evTime(e) >= evTime(prevN)) latestByLocName.set(nk, e);
+    }
+  }
+  const deactivated = new Set(accountStatus.filter(s => s.status === 'deactivated').map(s => s.personId));
+  const dismissed = new Set(dismissals.filter(d => !d.undoneAt).map(d => `${d.loc}:${d.candidateKey}`));
+
+  const newOrEligible = [], flaggedInactive = [];
+  let baselineCount = 0;
+  for (const row of roster) {
+    const ev = (row.lifelenzPersonKey && latestByKey.get(_key(row.lifelenzPersonKey)))
+      || (row.personKey && latestByKey.get(_key(row.personKey)))
+      || (row.loc && row.name && latestByLocName.get(`${unpadLoc(row.loc)}|${_normName(row.name)}`))
+      || null;
+    const snapshot = normalizeLifelenzStatus(row.lifelenzStatus);
+    const fromLog = ev ? normalizeLifelenzStatus(ev.newStatus) : 'unknown';
+    const effectiveStatus = snapshot !== 'unknown' ? snapshot : fromLog;
+    const signal = ev && fromLog === effectiveStatus ? 'change_log' : snapshot !== 'unknown' ? 'snapshot' : 'none';
+    const out = {
+      ...row, effectiveStatus, signal,
+      changedAt: signal === 'change_log' ? (ev.effectiveDate || null) : null,
+      priorStatus: signal === 'change_log' ? (ev.priorStatus ?? null) : null,
+      newStatus: signal === 'change_log' ? ev.newStatus : (row.lifelenzStatus || null),
+    };
+
+    if (row.personId) {
+      if (effectiveStatus === 'inactive' && !deactivated.has(row.personId)) flaggedInactive.push({ ...out, reason: 'inactive' });
+      continue;
+    }
+    if (effectiveStatus === 'inactive') continue;
+    if (dismissed.has(`${row.loc}:${row.personKey}`)) continue;
+
+    if (row.provenance !== 'lifelenz') { newOrEligible.push({ ...out, reason: 'assignment' }); continue; }
+    if (row.jobTitleCode && NON_MANAGER_JOB_CODES.has(String(row.jobTitleCode).trim())) continue;
+    if (mode === 'snapshot') { newOrEligible.push({ ...out, reason: 'snapshot' }); continue; }
+    if (signal === 'change_log' && ev.changeType === 'first_seen') { newOrEligible.push({ ...out, reason: 'first_seen' }); continue; }
+    if (signal === 'change_log' && ev.changeType === 'status_change' && normalizeLifelenzStatus(ev.priorStatus) === 'inactive') {
+      newOrEligible.push({ ...out, reason: 'returned' }); continue;
+    }
+    baselineCount++;
+  }
+
+  // Most recent real events first (what changed lately is what needs a look), then by name.
+  const byRecency = (a, b) => (b.changedAt || '').localeCompare(a.changedAt || '') || (a.name || '').localeCompare(b.name || '');
+  return { mode, newOrEligible: newOrEligible.sort(byRecency), flaggedInactive: flaggedInactive.sort(byRecency), baselineCount };
 }
 
 // ============================================================================

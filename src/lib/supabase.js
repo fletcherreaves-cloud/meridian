@@ -9185,17 +9185,43 @@ export async function loadTimeOffEligibleProfiles() {
   return data || [];
 }
 
+// Both LifeLenz loaders below are paginated via fetchAll (2026-12-06): lifelenz_employee_roster
+// holds 1924 rows (measured live, service-role read), and an unpaged select is capped at 1000 by
+// PostgREST -- so roughly half the roster (every store past the first ~1000 rows) silently never
+// reached buildEligibleRoster/Sync Exceptions. Ordered by the table's own (loc, person_key) key so
+// page boundaries are deterministic (same reasoning as loadCustomerComplaints' secondary sort).
 export async function loadLifelenzEmployeeRoster() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('lifelenz_employee_roster')
-    .select('loc, person_key, full_name, job_title_code, status');
-  if (error) { console.warn('[lifelenz_employee_roster] load error:', error.message); return []; }
+  const data = await fetchAll((from, to) => supabase.from('lifelenz_employee_roster')
+    .select('loc, person_key, full_name, job_title_code, status')
+    .order('loc').order('person_key').range(from, to), 1000, 'lifelenz_employee_roster');
   return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, fullName: r.full_name, jobTitleCode: r.job_title_code, status: r.status }));
 }
 
 export async function loadLifelenzEmployeeContact() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('lifelenz_employee_contact').select('loc, person_key, email, cell_phone');
-  if (error) { console.warn('[lifelenz_employee_contact] load error:', error.message); return []; }
+  const data = await fetchAll((from, to) => supabase.from('lifelenz_employee_contact')
+    .select('loc, person_key, email, cell_phone')
+    .order('loc').order('person_key').range(from, to), 1000, 'lifelenz_employee_contact');
   return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, email: r.email, cellPhone: r.cell_phone }));
+}
+
+// lifelenz_roster_status_changes (schema-lifelenz-roster-status-changes.sql -- a DRAFT, not yet
+// run live as of 2026-12-06). Returns null -- NOT [] -- when the table is unreachable (not created
+// yet, or the read errored), so detectSyncExceptions() can tell "no change history exists" (fall
+// back to snapshot-only detection) apart from "history exists and nobody changed" (trust it).
+// An empty-but-real table returns [].
+export async function loadLifelenzRosterStatusChanges() {
+  if (!supabase) return null;
+  const probe = await supabase.from('lifelenz_roster_status_changes').select('id', { head: true, count: 'exact' });
+  if (probe.error) { console.warn('[lifelenz_roster_status_changes] unavailable (has the draft migration been run?):', probe.error.message); return null; }
+  const data = await fetchAll((from, to) => supabase.from('lifelenz_roster_status_changes')
+    .select('id, loc, person_key, employee_name, job_title, change_type, prior_status, new_status, effective_date, detected_at')
+    .order('detected_at').order('id').range(from, to), 1000, 'lifelenz_roster_status_changes');
+  if (data && data._partial) return null; // a truncated history can't be trusted to say "nothing changed"
+  return (data || []).map(r => ({
+    id: r.id, loc: r.loc, personKey: r.person_key, employeeName: r.employee_name, jobTitle: r.job_title,
+    changeType: r.change_type, priorStatus: r.prior_status, newStatus: r.new_status,
+    effectiveDate: r.effective_date, detectedAt: r.detected_at,
+  }));
 }

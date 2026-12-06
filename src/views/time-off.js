@@ -28,10 +28,12 @@ import {
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
+  loadLifelenzRosterStatusChanges,
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate,
 } from '../lib/supabase.js';
-import { buildEligibleRoster, resolveApprovalChain, availableDays, blackoutConflicts, daysRequested } from '../engine/time-off.js';
+import { buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts, daysRequested } from '../engine/time-off.js';
+import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { sNameC, unpadLoc, STORE_NAMES } from '../constants.js';
 import { DEFAULT_ROLES } from '../engine/permissions.js';
 
@@ -331,16 +333,28 @@ function AdminUsersTab({ roster, balances, admins, onChanged }) {
 // ============================================================================
 // Admin > Sync Exceptions -- reversible + always logged (owner decision, 2026-12-05)
 // ============================================================================
-function AdminSyncTab({ roster, accountStatus, dismissals, onChanged }) {
-  const statusByPersonKey = useMemo(() => {
-    const m = new Map();
-    for (const s of accountStatus) m.set(s.personId, s);
-    return m;
-  }, [accountStatus]);
-  const activeDismissals = useMemo(() => new Set(dismissals.filter(d => !d.undoneAt).map(d => `${d.loc}:${d.candidateKey}`)), [dismissals]);
+// Detection lives in src/engine/time-off.js's detectSyncExceptions() (2026-12-06): driven by the
+// real LifeLenz roster change log (lifelenz_roster_status_changes) when it exists, snapshot-only
+// fallback when it doesn't. This used to filter inline on the status equalling lowercase
+// "inactive" -- a value real LifeLenz data never carries ('Active'/'Terminated'/'LOA', measured live), so
+// "Flagged inactive" could never fire and "New" listed terminated people.
+function _syncReasonText(row) {
+  const title = resolveJobTitleByCode(row.jobTitleCode) || (row.jobTitleCode ? `job ${row.jobTitleCode}` : '');
+  const when = row.changedAt ? ` ${row.changedAt}` : '';
+  const why = row.reason === 'first_seen' ? `New in LifeLenz${when}`
+    : row.reason === 'returned' ? `Back to ${row.newStatus || 'Active'} in LifeLenz${when} (was ${row.priorStatus || 'inactive'})`
+    : row.reason === 'assignment' ? 'Assigned in org roster, no Time Off account yet'
+    : row.reason === 'inactive' ? (row.signal === 'change_log'
+      ? `LifeLenz: ${row.priorStatus || '?'} → ${row.newStatus || 'inactive'}${when}`
+      : `LifeLenz shows ${row.newStatus || 'inactive'} (since before change tracking began)`)
+    : 'Active in LifeLenz, no Time Off account yet';
+  return title ? `${why} · ${title}` : why;
+}
 
-  const newOrEligible = roster.filter(r => !r.personId && r.lifelenzStatus !== 'inactive' && !activeDismissals.has(`${r.loc}:${r.personKey}`));
-  const flaggedInactive = roster.filter(r => r.personId && r.lifelenzStatus === 'inactive' && (statusByPersonKey.get(r.personId)?.status !== 'deactivated'));
+function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChanged }) {
+  const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
+    () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
+    [roster, statusChanges, accountStatus, dismissals]);
   const recentlyActioned = [
     ...accountStatus.filter(s => s.status === 'deactivated').map(s => ({ kind: 'deactivated', ...s })),
     ...dismissals.filter(d => !d.undoneAt).map(d => ({ kind: 'dismissed', ...d })),
@@ -348,7 +362,7 @@ function AdminSyncTab({ roster, accountStatus, dismissals, onChanged }) {
 
   async function invite(row) { await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' }); onChanged(); }
   async function dismiss(row) { await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'not eligible' }); onChanged(); }
-  async function deactivate(row) { await setTimeOffAccountStatus({ personId: row.personId, status: 'deactivated', reason: 'LifeLenz shows inactive, no transfer confirmed' }); onChanged(); }
+  async function deactivate(row) { await setTimeOffAccountStatus({ personId: row.personId, status: 'deactivated', reason: `LifeLenz shows ${row.newStatus || 'inactive'}${row.changedAt ? ` as of ${row.changedAt}` : ''}, no transfer confirmed` }); onChanged(); }
   // No account_status/exception_dismissals row makes sense for "transfer" (the person isn't
   // deactivated and isn't a dismissed candidate) -- the DB triggers that auto-log those two
   // tables don't cover this action, so it needs an explicit audit write of its own, same as the
@@ -363,12 +377,18 @@ function AdminSyncTab({ roster, accountStatus, dismissals, onChanged }) {
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     Banner({ tone: 'info' }, 'Runs against the live LifeLenz + org-assignment roster. Nothing here changes anyone’s access on its own -- every row is a suggestion that needs a click. Every action is logged with who did it and when, and nothing below is a dead end: anything actioned by mistake has a one-click way back.'),
+    mode === 'snapshot'
+      ? Banner({ tone: 'warn' }, 'LifeLenz change history isn’t available yet, so this is a point-in-time comparison only: it can’t tell who is new since the last sync from who has been on the roster all along.')
+      : baselineCount > 0 && div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        `Comparing against LifeLenz’s day-over-day change history. ${baselineCount} other LifeLenz ${baselineCount === 1 ? 'person was' : 'people were'} already on the roster before change tracking began and ${baselineCount === 1 ? 'is' : 'are'} not listed as new. Invite them from Users & Balances if needed.`),
     card(div({ style: { padding: 14 } },
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `New or possibly eligible · ${newOrEligible.length}`),
       !newOrEligible.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, newOrEligible.map(row =>
           div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
-            div(null, span({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name), span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, row.loc ? sNameC(row.loc) : '')),
+            div(null,
+              span({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name), span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, row.loc ? sNameC(row.loc) : ''),
+              div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, _syncReasonText(row))),
             div({ style: { display: 'flex', gap: 8 } },
               btn({ onClick: () => dismiss(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Dismiss'),
               btn({ onClick: () => invite(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer' } }, 'Invite')),
@@ -379,7 +399,8 @@ function AdminSyncTab({ roster, accountStatus, dismissals, onChanged }) {
       !flaggedInactive.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, flaggedInactive.map(row =>
           div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
-            div(null, span({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name), span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, 'LifeLenz shows inactive')),
+            div(null, span({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name), span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, row.loc ? sNameC(row.loc) : ''),
+              div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, _syncReasonText(row))),
             div({ style: { display: 'flex', gap: 8 } },
               btn({ onClick: () => markTransfer(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Mark as transfer'),
               btn({ onClick: () => deactivate(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer' } }, 'Deactivate')),
@@ -665,6 +686,7 @@ export function TimeOffPanel({ onClose }) {
   const [accountStatus, setAccountStatus] = useState([]);
   const [dismissals, setDismissals] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
+  const [statusChanges, setStatusChanges] = useState(null);
 
   const loadAll = useCallback(async () => {
     setError('');
@@ -698,6 +720,10 @@ export function TimeOffPanel({ onClose }) {
       setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
+      // Only Sync Exceptions reads the roster change log, and only admins see that tab -- skip the
+      // request for everyone else. null = log unavailable (draft migration not run yet) -> the
+      // tab falls back to snapshot-only detection; see detectSyncExceptions().
+      setStatusChanges(amIAdmin ? await loadLifelenzRosterStatusChanges() : null);
     } catch (e) {
       setError('Failed to load Time Off data: ' + (e?.message || String(e)));
     }
@@ -743,7 +769,7 @@ export function TimeOffPanel({ onClose }) {
           }, id === 'users' ? 'Users & Balances' : id === 'sync' ? 'Sync Exceptions' : id === 'routing' ? 'Routing' : 'Policies')),
         ),
         adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll }),
-        adminTab === 'sync' && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, onChanged: loadAll }),
+        adminTab === 'sync' && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, statusChanges, onChanged: loadAll }),
         adminTab === 'routing' && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll }),
         adminTab === 'policies' && h(AdminPoliciesTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll }),
       ),

@@ -165,7 +165,8 @@ code change needed.
   warnings, draft autosave/resume, my request list with cancel), Approvals (pending decisions
   scoped to who the caller oversees, full names, approve/deny), Admin (Users & Balances with
   provenance badges and inline balance editing, Sync Exceptions with the reversibility
-  guardrails above, Policies with org defaults + read-only routing/blackout/admin lists).
+  guardrails above -- detection itself moved to `detectSyncExceptions()` on 2026-12-06, see the
+  dedicated section below, Policies with org defaults + read-only routing/blackout/admin lists).
 
 ## Deferred to a documented follow-up (not silently dropped)
 
@@ -205,8 +206,81 @@ code change needed.
     natural follow-up.
 - **A separate mobile layout.** The one panel is responsive instead of the mockup's separate
   `Request-Mobile.dc.html` page.
-- **Sync Exceptions' "new or possibly eligible" / "flagged inactive" detection** currently reads
-  straight off `buildEligibleRoster`'s own `lifelenzStatus` field -- it has not yet been
-  reconciled against a real day-over-day LifeLenz roster diff the way the mockup's framing
-  ("compared against the live LifeLenz roster pull") implies. Good enough to ship on, worth
-  revisiting once there's real roster churn to test against.
+- ~~Sync Exceptions detection reads a single snapshot field~~ -- **CLOSED 2026-12-06 (v5.925)**,
+  see "Sync Exceptions: real day-over-day detection" below. The one piece still pending is the
+  owner running the draft migration; until then the tab runs in its snapshot fallback.
+
+## Sync Exceptions: real day-over-day detection (2026-12-06, v5.925)
+
+**⚠️ `supabase/schema-lifelenz-roster-status-changes.sql` is a DRAFT -- NOT YET RUN against
+production.** It needs the owner's explicit go-ahead, like every other DDL. Everything degrades
+safely until it runs (details below), so nothing is broken by merging the code first.
+
+**What was measured live before designing anything** (service-role read, 2026-12-06,
+`lifelenz_employee_roster`, `content-range: 0-0/1924`):
+- **Real `status` values are `Active` (1415) / `Terminated` (507) / `LOA` (2).** The old view
+  compared against a lowercase `'inactive'`, which never appears. So "Flagged inactive" could
+  **never** fire, and "New or possibly eligible" let terminated people through (`'Terminated' !==
+  'inactive'`). This was a real live bug, not just a missing feature.
+- **`updated_at` cannot distinguish "just flipped" from "always been that way".** The roster pull
+  only requests people with a shift in the last 60 days (`getRecentShiftIdentities`), so a
+  terminated person keeps getting re-reported, and their `updated_at` keeps refreshing, for up to
+  ~60 days. 170 of the 12-05 run's 866 refreshed rows were already non-Active. That ruled out the
+  "just use `updated_at` recency" option and made a change log necessary.
+- **The table is not manager-tier only.** 978 of the 1415 Active rows are job code `00650` (Crew
+  Person). The old "New or possibly eligible" list therefore offered roughly every active
+  employee, mostly crew, as a Time Off invite candidate.
+- **1924 rows vs PostgREST's 1000-row cap.** Both the pull's prior-state read
+  (`detectAndRecordLifelenzRosterChanges`, unscoped `select`) and the app's
+  `loadLifelenzEmployeeRoster`/`loadLifelenzEmployeeContact` were silently truncated to 1000
+  rows. For the pull, that means pay-rate changes for roughly half the people were never compared
+  against a prior rate. Fixed in the same pass: the pull's read is now `.in('loc', locs)` (one
+  store per batch, max 123 rows per store measured), and the loaders use `fetchAll`.
+
+**What was built:**
+- `src/engine/lifelenz-roster-status.js` (zero imports, shared by the Node pull and the browser):
+  `normalizeLifelenzStatus` (active / inactive / leave / unknown -- unknown is never treated as
+  inactive) and `computeRosterStatusChanges(rows, priorRows, today)`. That function is the status
+  twin of `computePayRateChanges`: `status_change` when a real prior status differs;
+  `first_seen` for a person_key the store never held. Two exceptions: a person_key that merely
+  churned (synthetic `name:` key ↔ real id, matched by normalized name at the same loc) is not
+  "new", and a store's very first pull is a baseline, not a flood of events.
+- `scripts/lifelenz-pull.mjs`'s `detectAndRecordLifelenzRosterChanges`: ONE loc-scoped prior read
+  now feeds both diffs (pay rate → `employee_pay_rate_changes`, unchanged logic; status →
+  `lifelenz_roster_status_changes`), still strictly before `upsertEmployeeRoster`. If the status
+  insert fails (the table doesn't exist yet), it warns once per run and nothing else is affected.
+- `src/lib/supabase.js`'s `loadLifelenzRosterStatusChanges()` returns **`null`** (not `[]`) when
+  the table is unreachable or a page failed. That is what lets the engine tell "no history
+  exists" apart from "history exists and nobody changed".
+- `src/engine/time-off.js`'s `detectSyncExceptions({ roster, statusChanges, accountStatus,
+  dismissals })` returns `{ mode, newOrEligible, flaggedInactive, baselineCount }`.
+  `buildEligibleRoster` rows now also carry `lifelenzPersonKey` (the matched roster row's own key,
+  which differs from `personKey` for a profile matched by name) and `jobTitleCode`. Rules:
+  - **Flagged inactive:** has an account, effective status is inactive, and the person is not
+    already deactivated. Effective status = the roster snapshot when readable, else the latest
+    change-log event. This matters: the change log's RLS audience is **Time Off Admins +
+    admin/owner/do, loc-scoped** (it carries no wage data). The wage-gated roster returns zero
+    rows to a GM-tier Time Off Admin, so for them the log is the only LifeLenz signal at all.
+    Someone inactive since before tracking began is still flagged (signal `snapshot`). LOA is
+    never flagged.
+  - **New or possibly eligible:** no account, not inactive, not dismissed, plus one of:
+    - an org-assigned seat (always listed);
+    - in `change_log` mode, LifeLenz-only people need a real `first_seen` event or a rehire;
+      pre-tracking people are baseline, shown only as a count;
+    - in `snapshot` mode (log unavailable), LifeLenz-only people are listed as before.
+
+    Known non-manager codes `00650`/`00648`/`00670` are never suggested. Unknown codes stay
+    listed. **This crew exclusion is a product-judgment call**, consistent with
+    `ELIGIBLE_ROLES` (manager tiers only) but worth the owner confirming.
+- The view (`AdminSyncTab`) just renders `detectSyncExceptions`' output. Each row shows why it
+  is listed and when ("LifeLenz: Active → Terminated 2026-12-04", "New in LifeLenz 2026-12-05").
+  A warn banner appears in snapshot mode. The change log is only fetched for admins.
+- Tests: `src/__tests__/time-off-sync-exceptions.test.js` (28). They include source-level wiring
+  checks, so reverting the pull's insert or the panel's use of the engine fails the suite.
+
+**Not covered, flagged:** a person who simply stops appearing in the pull (no shift in 60 days,
+so never re-reported) produces no event, because the diff only sees rows the run actually
+fetched. Their roster row just goes stale (98 Active rows measured with `updated_at` older than
+the latest run). A "dropped out of the pull for N days" signal would need a separate pass over
+the roster table, not this diff. Promotions (crew → swing manager, which is a job-code change)
+are also not logged yet. That would be the same diff moment and a cheap follow-up if wanted.
