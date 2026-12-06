@@ -158,20 +158,46 @@ export function buildEligibleRoster({
 // the reports-to graph (for district/patch-tier requesters, per schema-time-off.sql's header) >
 // the org-wide default (loc=null, person_id=null rows in routingRows).
 //
-// Returns an ordered array of { stepOrder, approverRoleGuess, approverPersonId,
+// The reports-to-graph step only fires for a requester with NO single store (loc falsy) AND a
+// resolvable identity (personKey set) -- a store-level requester (GM/SM/AM/DM) always has a
+// loc, so this branch never applies to them, matching schema-time-off.sql's own documented
+// design: "A district/patch-tier person therefore resolves through that existing hierarchy
+// unless an explicit person_id override row exists for them." `staffAssignments`/`asOfDate` are
+// optional and default to producing no graph fallback (an empty array resolves to no overseer,
+// same as passing nothing) -- existing callers that don't know about this branch keep their old
+// person > loc > org-default behavior unchanged.
+//
+// A graph-resolved step carries `approverPersonKey` (a geid/name, not a profile id) instead of
+// `approverPersonId` -- this function stays pure and makes no Supabase/profile-shape assumption;
+// the caller (which already has the eligible-roster union with its personKey->personId mapping)
+// resolves that to a real profile id before snapshotting time_off_approval_steps.
+//
+// Returns an ordered array of { stepOrder, approverPersonId, approverPersonKey,
 // escalateAfterHours }, ready to snapshot into time_off_approval_steps at submit time. Never
 // throws on a missing routing row -- a store/person with no explicit routing at all falls back
 // to the single org-wide default chain, or [] if even that doesn't exist yet (the app must show
 // "no approver configured yet" rather than crash).
-export function resolveApprovalChain({ personId, loc, routingRows = [] }) {
+export function resolveApprovalChain({ personId, loc, routingRows = [], personKey = null, staffAssignments = [], asOfDate = new Date() }) {
   const personRows = routingRows.filter(r => r.personId && r.personId === personId);
-  const locRows = loc ? routingRows.filter(r => !r.personId && r.loc && unpadLoc(r.loc) === unpadLoc(loc)) : [];
+  if (personRows.length) return sortChainRows(personRows);
+
+  if (loc) {
+    const locRows = routingRows.filter(r => !r.personId && r.loc && unpadLoc(r.loc) === unpadLoc(loc));
+    if (locRows.length) return sortChainRows(locRows);
+  } else if (personKey) {
+    const overseerKey = nextOverseerOf({ personKey, asOfDate, staffAssignments });
+    if (overseerKey) return [{ stepOrder: 1, approverPersonId: null, approverPersonKey: overseerKey, escalateAfterHours: null }];
+  }
+
   const orgRows = routingRows.filter(r => !r.personId && !r.loc);
-  const chosen = personRows.length ? personRows : locRows.length ? locRows : orgRows;
-  return chosen
+  return sortChainRows(orgRows);
+}
+
+function sortChainRows(rows) {
+  return rows
     .slice()
     .sort((a, b) => a.stepOrder - b.stepOrder)
-    .map(r => ({ stepOrder: r.stepOrder, approverPersonId: r.approverPersonId, escalateAfterHours: r.escalateAfterHours }));
+    .map(r => ({ stepOrder: r.stepOrder, approverPersonId: r.approverPersonId, approverPersonKey: null, escalateAfterHours: r.escalateAfterHours }));
 }
 
 // For a district/patch-tier requester (AS/OM/DO) with no explicit routing row at all: their

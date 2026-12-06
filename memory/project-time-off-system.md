@@ -137,16 +137,21 @@ request. This was the single most load-bearing gap in the 2026-12-06 build -- th
 approval-chain feature (`resolveApprovalChain`, `time_off_approval_steps`) was unusable without
 a way to actually populate `time_off_approval_routing`.
 
-**Still NOT wired, flagged rather than silently left**: `src/engine/time-off.js`'s
-`nextOverseerOf()` (the reports-to-graph fallback for a district/patch-tier requester with no
-explicit `person_id` override) is tested but has no caller anywhere in `src/views/time-off.js` --
-`RequestTab`'s submit flow only ever calls `resolveApprovalChain()`, which for a `loc:null`
-requester (an AS/OM/DO submitting their OWN time off) falls straight to the org-wide default,
-never to the graph. Low current impact (`omGroups` is seeded empty today, per this file's own
-"Design decisions" section above, so the graph fallback would resolve to nothing anyway in
-production right now) but worth closing properly -- it needs a `personKey -> personId` lookup
-through the roster that the engine function deliberately doesn't do itself (kept pure, no DB-
-shape assumptions), so the resolution belongs in the view layer, not a one-line fix.
+**`nextOverseerOf()` is now wired in (2026-12-06, same day).** `resolveApprovalChain()` gained
+an optional `personKey`/`staffAssignments`/`asOfDate` branch: for a requester with no single
+store (`loc` falsy -- an AS/OM/DO submitting their OWN time off) and no explicit `person_id`
+override, it now resolves through the reports-to graph (`nextOverseerOf`) before falling back to
+the org-wide default, exactly matching schema-time-off.sql's documented design. A graph-resolved
+step carries `approverPersonKey` (a geid/name) instead of `approverPersonId` -- the engine stays
+pure and makes no DB-shape assumption -- so `RequestTab`'s submit flow resolves that key to a
+real profile id through the already-loaded eligible roster before snapshotting
+`time_off_approval_steps`; an overseer with no Meridian login yet resolves to a null
+`approverPersonId` (still a real, named step, just without a specific person wired up). Existing
+person/loc/org-default behavior is unchanged for any caller that doesn't pass the new params.
+Still low real-world impact today since `omGroups` is seeded empty (the graph has nothing to
+resolve against yet) -- but the plumbing is correct and tested (5 new cases in
+`time-off-engine.test.js`), so it activates automatically the day that data exists, no further
+code change needed.
 
 ## What the real build covers (2026-12-06)
 
@@ -164,8 +169,6 @@ shape assumptions), so the resolution belongs in the view layer, not a one-line 
 
 ## Deferred to a documented follow-up (not silently dropped)
 
-- **The `nextOverseerOf()` district/patch-tier fallback is unwired** -- see the dedicated section
-  above. Needs a roster-based personKey->personId lookup in the view layer.
 - ✅ **Escalation timers -- SHIPPED 2026-12-06 (v5.925), do not re-build.**
   `scripts/time-off-escalate.mjs`, run hourly at :17 by `.github/workflows/time-off-escalate.yml`
   ("Time Off Escalation Timers" -- watched by `sync-failure-watch.yml`, catalogued in
