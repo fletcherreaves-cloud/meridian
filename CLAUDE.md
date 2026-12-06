@@ -518,6 +518,22 @@ actual code — this note nearly caused a duplicate reimplementation.
   before being called done. An unattended sweep never edits this file directly — a CLAUDE.md
   change is proposed in the sweep's report for an interactive pass, never auto-applied, since
   this is the single highest-blast-radius file in the repo.
+- **Schema/DDL in a live, attended session — standing authorization (owner-stated 2026-12-06).**
+  Tier C above is about an *unattended* sweep running with nobody watching; it was never a rule
+  that this session must stop and ask before running schema/DDL while working directly with the
+  owner in real time. That extra pause had become its own friction (asking before the
+  `lifelenz_employee_contact` migration, the `time_off_admins` RLS recursion fix, and the
+  `panel_access_overrides` table, all in one night). **Standing authorization: in a live session
+  with the owner, run schema/DDL via the Supabase Management API without asking first** — then
+  report what ran and what verified it, same "measure it, don't reason about it" standing rule as
+  every other change. This does not touch the unattended-sweep half of Tier C above, which is
+  unchanged, and it does not cover PII/credentials or reversing a documented decision — those
+  still get a flagged note to the owner before acting.
+  **This is a project-instruction change, not a harness one — it cannot waive the Claude Code
+  runtime's own auto-mode permission classifier.** That classifier is environment-level tooling
+  outside this file's reach; if it blocks a Management API call as a destructive/unwanted action,
+  a real-time nod is still needed to get past it, same as before. What this rule removes is this
+  session second-guessing itself and asking "should I?" before even trying.
 - **Every dispatched Brigade station gets its own worktree — no exceptions for "it's small"
   (measured 2026-12-05, `memory/finding-worktree-isolation-gap-2026-12-05.md`).** Dispatching an
   agent without `isolation: "worktree"` hands it the coordinator's own working directory and
