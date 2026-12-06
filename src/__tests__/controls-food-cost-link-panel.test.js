@@ -66,4 +66,29 @@ describe('ControlsFoodCostLinkPanel', () => {
       HTMLAnchorElement.prototype.click = origClick;
     }
   });
+
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06) -- same Items/setDrillLoc
+  // expand-in-place pattern conversion-efficiency.js's Items button established. Only the
+  // Controls side drills to daily detail -- FOB reports once a month by construction, so this
+  // row's FOB figures have no daily equivalent, which the panel says explicitly.
+  it('a "Days" click expands the real daily Controls facts behind this (store, month) row', async () => {
+    const ds = {
+      fobRows: [{ loc: '3708', date: new Date(Date.now() - 20 * 86400000), compWaste: 0.004 }],
+      ctrlRows: [{ loc: '3708', date: new Date(Date.now() - 20 * 86400000), depositAmt: 100 }],
+    };
+    ({ container, root } = await mount({ ds, stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    const daysBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Days');
+    expect(daysBtn, 'no Days drill-down button found on the summary row').toBeTruthy();
+    await act(async () => { daysBtn.click(); });
+
+    expect(container.textContent).toContain('FOB');
+    expect(container.textContent).toContain('monthly-only');
+    expect(container.textContent).toContain('$100'); // the real daily depositAmt
+
+    const hideBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Hide days');
+    expect(hideBtn).toBeTruthy();
+  });
 });

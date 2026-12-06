@@ -23,8 +23,8 @@ import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { loadOepeHourlyActivity } from '../lib/supabase.js';
-import { computeDaypartOepeReport, DAYPART_PRESETS, ALL_HOUR_SLOTS, customDaypartSegment } from '../engine/daypart-oepe-report.js';
-import { DT_OEPE_WINDOW_COLS } from '../engine/dt-oepe-report.js';
+import { computeDaypartOepeReport, DAYPART_PRESETS, ALL_HOUR_SLOTS, customDaypartSegment, dailyOepeRowsForSegment } from '../engine/daypart-oepe-report.js';
+import { DT_OEPE_WINDOW_COLS, DT_OEPE_DRILL_WINDOW_KEY } from '../engine/dt-oepe-report.js';
 import { hourSlotLabel } from '../utils/oepe.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 
@@ -38,6 +38,7 @@ const tr = (p, ...c) => h('tr', p, ...c);
 
 const _fmtSec = v => (v == null || isNaN(v)) ? '—' : Math.round(v) + 's';
 const _dstr = d => d.toISOString().slice(0, 10);
+const _drillWindowLabel = DT_OEPE_WINDOW_COLS.find(c => c.key === DT_OEPE_DRILL_WINDOW_KEY)?.label || 'Last 30 Days';
 
 const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
 
@@ -49,14 +50,18 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
   const [customEnd, setCustomEnd] = useState('');
   const [rows, setRows] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [drillLoc, setDrillLoc] = useState(null);
   const reqIdRef = useRef(0);
-  const cacheRef = useRef(new Map()); // segment cache key -> computed rows, reset on each new Run
+  const cacheRef = useRef(new Map()); // segment cache key -> {result, activityRows}, reset on each new Run
+  const activityRowsRef = useRef([]); // raw hourly rows for the CURRENTLY active segment -- drill-down reads these
 
   const run = async ({ locs, range }) => {
     const asOf = range?.e ? new Date(range.e) : new Date();
     const d = isNaN(asOf) ? new Date() : asOf;
     cacheRef.current = new Map();
+    activityRowsRef.current = [];
     setRows(null);
+    setDrillLoc(null);
     setRunParams({ locs, asOf: d });
   };
 
@@ -66,9 +71,10 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
   const cacheKey = activeSegmentDef ? (seg === 'custom' ? `custom:${customStart}-${customEnd}` : activeSegmentDef.key) : null;
 
   useEffect(() => {
+    setDrillLoc(null); // a different daypart/range has its own days -- don't carry a stale drill open
     if (!runParams || !activeSegmentDef) { setRows(null); return; }
     const cached = cacheRef.current.get(cacheKey);
-    if (cached) { setRows(cached); return; }
+    if (cached) { setRows(cached.result); activityRowsRef.current = cached.activityRows; return; }
     const neededSlots = ALL_HOUR_SLOTS.filter(s => activeSegmentDef.test(s));
     const yearStart = new Date(runParams.asOf.getFullYear(), 0, 1); // covers YTD, the widest of the 6 windows
     const myReqId = ++reqIdRef.current;
@@ -77,7 +83,8 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
       const activityRows = await loadOepeHourlyActivity(_dstr(yearStart), _dstr(runParams.asOf), neededSlots);
       if (reqIdRef.current !== myReqId) return; // superseded by a newer tab/range switch
       const result = computeDaypartOepeReport(activityRows, runParams.locs, runParams.asOf, [activeSegmentDef]);
-      cacheRef.current.set(cacheKey, result);
+      cacheRef.current.set(cacheKey, { result, activityRows });
+      activityRowsRef.current = activityRows;
       setRows(result);
       setLoading(false);
     })();
@@ -87,6 +94,10 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
   const activeSegLabel = activeSegmentDef?.label || seg;
   const displayRows = (rows || []).map(r => ({ loc: r.loc, name: sNameC(r.loc) || r.loc, ...r.segments[activeSegmentDef?.key] }));
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(displayRows);
+
+  const drillRows = (drillLoc && runParams && activeSegmentDef)
+    ? dailyOepeRowsForSegment(activityRowsRef.current, drillLoc, activeSegmentDef, runParams.asOf, DT_OEPE_DRILL_WINDOW_KEY)
+    : [];
 
   const getExportData = () => ({
     title: `OEPE w/o Parked — ${activeSegLabel}`,
@@ -139,14 +150,33 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
                 h('thead', null, h('tr', null,
                   h(SortTh, { label: 'Store', colKey: 'name', sortKey, sortDir, onSort, style: { position: 'sticky', left: 0, background: 'var(--surf)' } }),
                   ...DT_OEPE_WINDOW_COLS.map(c => h(SortTh, { key: c.key, label: c.label, colKey: c.key, sortKey, sortDir, onSort, align: 'right' })),
+                  h('th', { style: { padding: '5px 8px' } }, ''),
                 )),
                 h('tbody', null, ...sorted.map((r, i) =>
                   tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
                     td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, r.name),
                     ...DT_OEPE_WINDOW_COLS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, _fmtSec(r[c.key]))),
+                    td({ style: { padding: '5px 8px' } }, btn({ className: 'btn btn-sm', onClick: () => setDrillLoc(drillLoc === r.loc ? null : r.loc) }, drillLoc === r.loc ? 'Hide days' : 'Days')),
                   ),
                 )),
               ),
             ),
+    drillLoc && div({ style: { marginTop: 14 } },
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillLoc) || drillLoc} — daily DT OEPE w/o Parked, ${activeSegLabel}, ${_drillWindowLabel}`),
+      !drillRows.length
+        ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily OEPE data for this store/daypart in this window.')
+        : div({ style: { overflowX: 'auto' } },
+          h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', minWidth: 300 } },
+            h('thead', null, h('tr', null,
+              h('th', { style: { padding: '5px 8px', textAlign: 'left' } }, 'Date'),
+              h('th', { style: { padding: '5px 8px', textAlign: 'right' } }, 'DT OEPE (w/o Parked)'),
+            )),
+            h('tbody', null, ...drillRows.map((r, i) => tr({ key: r.date, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+              td({ style: { padding: '5px 8px', fontWeight: 600 } }, r.date),
+              td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)' } }, _fmtSec(r.oepe)),
+            ))),
+          ),
+        ),
+    ),
   );
 }

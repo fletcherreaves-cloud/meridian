@@ -14,7 +14,7 @@
 // Count Status already established) so both families line up on the real period FOB actually
 // reports for, rather than an arbitrary partial-month slice. Every value still goes through
 // signal-registry.js's metricValueForRange() — no second resolution path.
-import { metricValueForRange } from './signal-registry.js';
+import { metricValueForRange, dailyRowsForMetrics } from './signal-registry.js';
 import { STORE_NAMES } from '../constants.js';
 
 export const FOOD_COST_METRICS = [
@@ -83,4 +83,14 @@ export function buildControlsFoodCostReport(ds, { locs, range } = {}) {
     }
   }
   return rows;
+}
+
+/** Drill-down for one (store, month) row: the daily Controls-side facts (empMealAmt/mgrMealAmt/
+ * depositAmt/discPct/discAmt) that FOB's own monthly ratios have no daily equivalent for -- FOB
+ * reports once a month by construction (this file's own header), so only the Controls half of
+ * the row can usefully drill to daily detail. `monthKey` is the row's own `month` field
+ * ('YYYY-MM'). */
+export function controlsFoodCostDailyRows(ds, loc, monthKey) {
+  const { s, e } = monthBounds(monthKey);
+  return dailyRowsForMetrics(ds, loc, { s, e }, CONTROLS_LINK_METRICS.map(m => m.key));
 }

@@ -151,4 +151,32 @@ describe('DaypartOepeReportPanel', () => {
     expect(container.querySelector('table')).toBeTruthy();
     expect(container.textContent).toContain('200s');
   });
+
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06) -- same Items/setDrillLoc
+  // expand-in-place pattern conversion-efficiency.js's Items button established. Re-aggregates
+  // the SAME raw hourly rows the summary was fetched with (activityRowsRef), not a second fetch.
+  it('a "Days" click expands the real daily OEPE row for the active daypart from the already-fetched rows', async () => {
+    const mtdDay = lastClosedBusinessDay();
+    loadOepeHourlyActivityMock.mockResolvedValue([
+      { loc: '3708', dt: mtdDay, hour_slot: '18:00', dt_untilserve: 200000 * 10, dt_untilstore: 1, dt_heldtime: 0, dt_trans_cnt: 10 },
+    ]);
+    ({ container, root } = await mount({ ds: {}, stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+    const dinnerBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Dinner (5–7pm)');
+    await act(async () => { dinnerBtn.click(); await Promise.resolve(); });
+
+    const daysBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Days');
+    expect(daysBtn, 'no Days drill-down button found on the summary row').toBeTruthy();
+    await act(async () => { daysBtn.click(); });
+
+    // No extra fetch for the drill -- it reuses the rows already fetched for this daypart/run.
+    expect(loadOepeHourlyActivityMock).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('Dinner (5–7pm)');
+    expect(container.querySelectorAll('table').length).toBe(2);
+    expect(container.textContent).toContain('200s');
+
+    const hideBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Hide days');
+    expect(hideBtn).toBeTruthy();
+  });
 });

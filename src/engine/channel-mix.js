@@ -8,7 +8,7 @@
 // is this report's own (first-half-vs-second-half-of-range, in PERCENTAGE POINTS since each
 // channel metric is itself already a % of sales — a point delta reads far more plainly than a
 // relative-% change of a percentage).
-import { metricValueForRange, metricRowsForRange } from './signal-registry.js';
+import { metricValueForRange, metricRowsForRange, dailyRowsForMetrics } from './signal-registry.js';
 import { STORE_NAMES } from '../constants.js';
 
 export const CHANNEL_MIX_METRICS = [
@@ -50,4 +50,11 @@ export function buildChannelMixReport(ds, { locs, range } = {}) {
     }
     return row;
   });
+}
+
+/** Drill-down: one row per day for a single store, each channel's raw daily %, over the same
+ * range the summary row's period average was built from -- so "DT % trended up" has the actual
+ * days behind it one click away. */
+export function channelMixDailyRows(ds, loc, range) {
+  return dailyRowsForMetrics(ds, loc, range, CHANNEL_MIX_METRICS.map(m => m.key));
 }

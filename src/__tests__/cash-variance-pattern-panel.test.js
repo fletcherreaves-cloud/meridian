@@ -97,4 +97,44 @@ describe('CashVariancePatternPanel', () => {
       HTMLAnchorElement.prototype.click = origClick;
     }
   });
+
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06) -- same Items/setDrillLoc
+  // expand-in-place pattern conversion-efficiency.js's Items button established, here keyed by
+  // the row's own (loc, day-of-week) compound key rather than loc alone.
+  it('a "Days" click on the Monday row expands the real individual Monday dates behind its average', async () => {
+    const ds = { ctrlRows: buildCtrlRows() };
+    ({ container, root } = await mount({ ds, stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    // Find the Monday row (4 Mondays in the 28-day fixture) and click ITS own Days button --
+    // not Sunday's or any other day-of-week's.
+    const mondayRow = [...container.querySelectorAll('tbody tr')].find(tr => tr.textContent.includes('Monday'));
+    expect(mondayRow, 'no Monday row found').toBeTruthy();
+    const daysBtn = [...mondayRow.querySelectorAll('button')].find(b => b.textContent === 'Days');
+    expect(daysBtn).toBeTruthy();
+    await act(async () => { daysBtn.click(); });
+
+    expect(container.textContent).toContain('behind this average');
+    // Every Monday in this fixture has the SAME cashOSAmt (80), same as the summary row's own
+    // average -- "$80" alone can't distinguish "the drill rendered real rows" from "the drill
+    // silently rendered nothing" (both show $80 somewhere on the page). Assert on the drill
+    // TABLE's own row count instead: a second <table> with exactly 4 body rows (one per real
+    // Monday date in the 28-day fixture), not the "No individual days found" empty state.
+    expect(container.textContent).not.toContain('No individual days found');
+    const tables = [...container.querySelectorAll('table')];
+    expect(tables.length).toBe(2); // summary table + drill table
+    const drillBodyRows = tables[1].querySelectorAll('tbody tr');
+    expect(drillBodyRows.length).toBe(4);
+    for (const row of drillBodyRows) expect(row.textContent).toContain('$80');
+    // Privacy-safe by construction still holds in the drill table(s), not just the summary
+    // table -- scoped to <table> elements since the panel's own explanatory prose legitimately
+    // contains "register or employee" (see the test above).
+    for (const table of tables) {
+      expect(table.textContent).not.toMatch(/register|employee|cashier/i);
+    }
+
+    const hideBtn = [...mondayRow.querySelectorAll('button')].find(b => b.textContent === 'Hide days');
+    expect(hideBtn).toBeTruthy();
+  });
 });

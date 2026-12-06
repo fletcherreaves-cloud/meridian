@@ -1,40 +1,43 @@
 // @ts-nocheck
 export default {version:'5.942', date:'2026-12-06', changes:[
-  'Panel retirement: lfz-gap ("LifeLenz Gap") RETIRED, consolidated into lifelenz-bridge ("MBI vs ' +
-  'LifeLenz Accuracy") -- owner decision, live, 2026-12-06, per the master RBAC/panel-readiness ' +
-  'audit\'s §4.7 finding (memory/master-rbac-release-recommendation-2026-12-05.md). Both panels ' +
-  'answered the same question (Meridian vs LifeLenz forecast accuracy) through two independently-' +
-  'maintained code paths; lfz-gap had already drifted into a wrong number once in production (the ' +
-  '2026-10-16 live-recompute fix) before being caught and fixed, and lifelenz-bridge\'s own Accuracy ' +
-  'mode (dispatch #105 Part 2) is the more carefully leak-free design -- it compares two ' +
-  'independently-RECORDED numbers (forecast_snapshots for Meridian, the auto-pulled ' +
-  'lifelenz_schedule for LifeLenz) rather than live-recomputing one side via forecastDay against a ' +
-  'manually-uploaded Labor Analysis file, the exact mechanism that produced lfz-gap\'s drift.',
-  'What was removed: the LifelenzGapPanel component and its header comment (src/features/' +
-  'lifelenz.js), its App.js state/dispatch/render wiring (showLFZGap and the LifelenzGapPanel ' +
-  'import), and its dedicated test file (dispatch-lifelenz-gap-live-recompute-2026-10-16.test.js). ' +
-  'panel-registry.js\'s lfz-gap entry stays (kind:\'test-kitchen\' -> kind:\'internal\') rather than ' +
-  'being deleted outright -- the same "harvest, retire the id in place" pattern every other merged-' +
-  'away panel in this registry already uses (feature-requests/time-punches/eom-summary/top-bottom/' +
-  'count-cycle/fob-eom/calendar-manager) -- so a stale onOpenModal(\'lfz-gap\') call (an old Test ' +
-  'Kitchen click, a cached SAGE ticket reference, etc.) redirects straight to lifelenz-bridge\'s tab ' +
-  'instead of silently no-opping.',
-  'What was NOT ported: lfz-gap\'s one real capability lifelenz-bridge\'s Accuracy mode doesn\'t ' +
-  'reproduce -- an all-stores-at-once ranking table (Meridian-wins/LifeLenz-wins tally, sortable by ' +
-  'gap/$ impact) plus a pre/post-Sep-2025-LifeLenz-cutover era split. Deliberately not carried over: ' +
-  'it\'s built on exactly the manual-upload + live-recompute pattern this retirement removes, and ' +
-  'already ran against CLAUDE.md\'s "auto/emailed-first" standing rule (ds.laborRows is last-resort-' +
-  'fill manual data, not an auto-pulled stream). A cross-store rollup is a legitimate future ask, but ' +
-  'belongs as a new mode on Accuracy\'s own leak-free sources, not a port of the retired code.',
-  'Test fallout fixed in the same pass: panel-registry.test.js\'s dispatch/registry sync checks (kept ' +
-  'the registry entry rather than deleting it, per above); ratchet-modal-backdrop-bypass.test.js\'s ' +
-  'hand-rolled-backdrop CEILING (38 -> 37, LifelenzGapPanel\'s own position:fixed/inset:0/rgba(0,0,0,' +
-  '.82) backdrop is gone, not converted); shell-nav-snapshot.test.js\'s Test Kitchen census ratchets ' +
-  '(17 -> 16) and its EXPECTED/HIDDEN_WHEN_DENIED icon-ownership sets (📊\'s only remaining owners, ' +
-  'Org Summary and Performance Trends, are both perm analytics.district, so 📊 now correctly joins ' +
-  'that denial\'s hidden-icon set too).',
-  'Full suite 1001 files / 9218 tests passing (5 unrelated timeouts on the first run were confirmed ' +
-  'environmental -- heavy concurrent CPU contention from other sessions on this shared box -- by ' +
-  're-running each in isolation clean). Build clean; eager payload 741.37 KB gzipped, within the ' +
-  '850 KB budget.',
+  'Drill-through audit: 9 ReportShell-based reports (Channel Mix, Labor Opportunity Cost, Cash ' +
+  'Variance Pattern, Controls ↔ Food Cost Linkage, Weather Impact, Price Change Impact, Loss ' +
+  'Prevention Summary, DT OEPE w/o Parked, OEPE w/o Parked by Daypart) rendered flat one-row-' +
+  'per-store/period tables with no click-through to the underlying detail, even though 3 sibling ' +
+  'reports in this same codebase had already solved exactly this problem. Verified first: of the ' +
+  '3 cited reference implementations (fob-reference-table.js, oil-efficiency.js, conversion-' +
+  'efficiency.js) only conversion-efficiency.js actually has the Items/setDrillLoc expand-in-' +
+  'place pattern -- the other two have no drill-down at all. Extended conversion-efficiency.js\'s ' +
+  'real pattern (not a new invention) to all 9: a "Days" button toggles an expand-in-place daily/ ' +
+  'underlying-rows table below the summary, keyed by drillLoc (or a compound drillKey for the two ' +
+  'reports keyed by more than loc alone -- Cash Variance Pattern\'s loc+day-of-week, Controls ↔ ' +
+  'Food Cost Linkage\'s loc+month).',
+  'New shared primitive: signal-registry.js\'s dailyRowsForMetrics(ds, loc, range, metricKeys) -- ' +
+  'merges several metricRowsForRange() series by date into one row per day, reused (not re-' +
+  'derived) by Channel Mix, Labor Opportunity Cost, and Loss Prevention\'s own new engine drill ' +
+  'functions. Controls ↔ Food Cost Linkage, Cash Variance Pattern, Weather Impact and Price ' +
+  'Change Impact each needed their own shaped drill (a filtered-to-one-month window, a filtered- ' +
+  'to-one-day-of-week filter, a rainy/dry/hot/cool classification per day, a before/after-window ' +
+  'split) and got a purpose-built engine function instead of forcing the shared one to fit. DT ' +
+  'OEPE w/o Parked and OEPE w/o Parked by Daypart drill into a daily OEPE trend for the Last 30 ' +
+  'Days window (metric-source.js\'s metricSeries for the whole-day report; a re-aggregation of the ' +
+  'already-fetched raw hourly rows, cached per daypart, for the by-daypart report -- no second ' +
+  'fetch).',
+  'Date-Range Comprehensive Report ("report" panel): added the same Days drill (the real per-day ' +
+  'sales/forecast/guests/TPPH/labor%/avg-check rows already computed inside buildReport, not a ' +
+  'second computation) plus a "Store Dashboard →" deep link using the existing goRoute(null)+' +
+  'goStore convention LeaderboardPanel/AttentionPanel already use (wired via a new onOpenStore ' +
+  'prop from App.js) -- both options the audit asked for, since each is cheap once the per-store ' +
+  'daily rows already exist.',
+  'Monthly Projections ("monthly-proj"): added the shared LocationSelector (components/' +
+  'PanelControls.js, progressive mode -- the preferred variant per the backlog) as a second ' +
+  'header row, narrowing the flat grid AND the Operator/Supervisor grouped views below it (both ' +
+  'already filter their own group membership against the same `locs` list, so one filter ' +
+  'upstream narrows every view) to one state/patch/store.',
+  '10 new tests across the 9 existing panel test files plus a new dispatch-reports-drillthrough-' +
+  '2026-12-06.test.js (Date-Range Report\'s Days + Store Dashboard deep link, Monthly ' +
+  'Projections\' location pills) -- each renders the REAL panel end-to-end (Run Report -> click ' +
+  'Days -> read the real underlying rows), not an isolated call to an extracted drill function.',
+  'Build clean; full suite passing. No DDL, no new Supabase tables -- every drill reads data the ' +
+  'report\'s own existing engine call already had in scope.',
 ]};

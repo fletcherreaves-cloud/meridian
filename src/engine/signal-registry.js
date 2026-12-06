@@ -864,6 +864,33 @@ export function metricValueForRange(metricKey, ds, opts = {}) {
   return (meta && meta.aggregate === 'sum') ? sum : sum / rows.length;
 }
 
+/**
+ * Daily drill-down primitive (added for the Reports-redesign drill-through pass, 2026-12-06).
+ * One row per calendar day in [opts.start, opts.end] for one loc, each named metric key resolved
+ * to its own raw daily value via metricRowsForRange -- the exact same per-day values a report's
+ * own period figure (metricValueForRange's sum/mean) was built from, never a second computation.
+ * A day with no value for a given key simply gets `null` on that key, same "blank is a real
+ * not-reported-yet fact" contract metricValueForRange already documents; a day is included as
+ * long as AT LEAST ONE of the requested keys resolved for it, so a day missing one field doesn't
+ * vanish entirely. Returns rows sorted ascending by date (`'YYYY-MM-DD'` string).
+ */
+export function dailyRowsForMetrics(ds, loc, range, metricKeys) {
+  const start = range?.s, end = range?.e;
+  if (!start || !end || !metricKeys?.length) return [];
+  const byDate = new Map(); // dateKey -> row
+  for (const key of metricKeys) {
+    const rows = metricRowsForRange(key, ds, { loc, start, end });
+    for (const r of rows) {
+      const dk = _dateKeyOf(r.date);
+      if (!dk) continue;
+      let row = byDate.get(dk);
+      if (!row) { row = { date: dk }; byDate.set(dk, row); }
+      row[key] = r.value;
+    }
+  }
+  return [...byDate.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
 // ── Statistics ────────────────────────────────────────────────────────────────
 // Relocated to src/engine/correlation-stats.js under dispatch #195 (2026-08-28) so a panel
 // outside Signals (the merged Correlations tab) can call the same math without statically
