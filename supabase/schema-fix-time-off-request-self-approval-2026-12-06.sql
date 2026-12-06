@@ -1,6 +1,9 @@
 -- ============================================================================================
--- DRAFT -- NOT RUN ANYWHERE. Owner decision needed (Tier C: RLS/security posture on a live table).
--- Time Off stress-test dispatch, 2026-12-06.
+-- APPLIED LIVE 2026-12-06 via the Supabase Management API, owner-approved (Tier C: RLS/security
+-- posture on a live table). Time Off stress-test dispatch found this; the owner reviewed the
+-- finding and approved applying it the same session. Verified live afterward: the tightened
+-- "time_off_requests: self insert" policy and the time_off_requests_update_guard trigger both
+-- exist with the exact definitions below (pg_policy/pg_trigger check, not just "the query ran").
 -- ============================================================================================
 -- Closes four holes in time_off_requests, each REPRODUCED against the real schema-time-off.sql
 -- (plus the 2026-12-06 recursion fix) in an embedded Postgres with RLS enforced, acting as an
