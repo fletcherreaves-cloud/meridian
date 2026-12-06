@@ -33,6 +33,11 @@ const tabStyle = (active) => ({
 export function ReportsHub({ can, onOpenPanel, onLaunchSubscription, onClose }) {
   const { useState, useMemo } = React;
   const [tab, setTab] = useState('all'); // 'all' | one of REPORT_CATEGORIES | 'my-reports'
+  // Free-text search (owner ask, 2026-12-06 drill-down audit: "30+ cross-listed reports, only
+  // category tab pills, no free-text search box"). Narrows whatever the current tab/category
+  // would otherwise show -- it's an additional filter on top of the tab selection, not a
+  // replacement for it, so the two controls stay independent and composable.
+  const [query, setQuery] = useState('');
 
   const catalog = useMemo(() => reportsCatalog(can), [can]);
   const grouped = useMemo(() => {
@@ -40,8 +45,16 @@ export function ReportsHub({ can, onOpenPanel, onLaunchSubscription, onClose }) 
     for (const cat of REPORT_CATEGORIES) m[cat] = catalog.filter(e => e.category === cat);
     return m;
   }, [catalog]);
+  const q = query.trim().toLowerCase();
+  const matchesQuery = (e) => !q || (e.label || '').toLowerCase().includes(q) || (e.desc || '').toLowerCase().includes(q);
+  const filteredGrouped = useMemo(() => {
+    const m = {};
+    for (const cat of REPORT_CATEGORIES) m[cat] = grouped[cat].filter(matchesQuery);
+    return m;
+  }, [grouped, q]);
   const visibleCats = tab === 'all' ? REPORT_CATEGORIES : tab === 'my-reports' ? [] : [tab];
   const totalCount = catalog.length;
+  const visibleMatchCount = visibleCats.reduce((s, c) => s + filteredGrouped[c].length, 0);
 
   const tile = (e) => btn({
     key: e.kind + ':' + (e.id || e.key),
@@ -61,6 +74,21 @@ export function ReportsHub({ can, onOpenPanel, onLaunchSubscription, onClose }) 
     subtitle: h('span', null, 'Every report in one place — categorized, pre-scoped, printable/shareable', h(InfoIcon, { articleKey: 'reports_hub_guide' })),
     bodyStyle: { display: 'flex', flexDirection: 'column', gap: 16 },
   },
+    // Search box — filters whatever the tab strip below has selected, by name/keyword, as the
+    // user types. Hidden on the My Reports tab (that's a different list — saved subscriptions —
+    // not this catalog).
+    tab !== 'my-reports' && div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
+      h('input', {
+        type: 'text', value: query, onChange: e => setQuery(e.target.value),
+        placeholder: '🔎 Search reports by name or keyword…',
+        style: {
+          flex: '1 1 260px', maxWidth: 360, background: 'var(--surf)', border: '.5px solid var(--bdr)',
+          borderRadius: 'var(--r)', color: 'var(--text)', fontSize: '11px', padding: '6px 10px',
+        },
+      }),
+      query && btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => setQuery('') }, 'Clear'),
+      query && span({ style: { fontSize: '10px', color: 'var(--text3)' } }, visibleMatchCount + ' match' + (visibleMatchCount === 1 ? '' : 'es'))),
+
     // category tab strip — wraps on narrow screens rather than scrolling horizontally
     // (panel-contract.md's mobile-scroll convention, applied here since this is a tab strip,
     // not a wide table).
@@ -72,10 +100,14 @@ export function ReportsHub({ can, onOpenPanel, onLaunchSubscription, onClose }) 
 
     tab === 'my-reports'
       ? h(ReportSubscriptionsBody, { onLaunch: onLaunchSubscription })
-      : div({ style: { display: 'flex', flexDirection: 'column', gap: 18 } },
-        ...visibleCats.filter(c => grouped[c].length).map(c =>
-          div({ key: c },
-            div({ style: { fontSize: '10px', fontWeight: 800, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 8 } }, c),
-            div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 } },
-              ...grouped[c].map(tile))))));
+      : (visibleMatchCount === 0
+        ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } },
+          q ? `No reports match "${query.trim()}".` : 'No reports in this category.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 18 } },
+          ...visibleCats.filter(c => filteredGrouped[c].length).map(c =>
+            div({ key: c },
+              div({ style: { fontSize: '10px', fontWeight: 800, color: 'var(--text)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 8 } }, c),
+              div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 8 } },
+                ...filteredGrouped[c].map(tile))))))
+  );
 }

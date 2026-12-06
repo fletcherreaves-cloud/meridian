@@ -15,6 +15,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { STORE_NAMES, sNameC, INV_ORG_COORDS, unpadLoc } from '../constants.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadLifeLenzShiftPay, loadLifeLenzShiftAssignments, logAppAccess } from '../lib/supabase.js';
 import {
   weeklyCrewRates, detectRateSteps, managementRateChanges, lifelenzRosterRateChanges, payImpact,
@@ -48,6 +49,12 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
   const [shiftPay, setShiftPay] = useState([]);
   const [shiftAssignments, setShiftAssignments] = useState([]);
   const [rollupOpen, setRollupOpen] = useState(true);
+  // Location scope (owner ask, 2026-12-06 drill-down audit: this report had no
+  // LocationSelector/search at all, and the store/district rollup's row click only toggled
+  // collapse rather than actually filtering). One shared selection drives both: the
+  // LocationSelector control below AND clicking a store/district row in the rollup (which just
+  // sets this same value -- a second way to reach the identical filter, not a separate mechanism).
+  const [locSel, setLocSel] = useState({ level: 'all', id: null });
 
   // Owner request 2026-10-17 (app_access_log) -- wage data is sensitive; log the view.
   // Best-effort, fires once on mount, never blocks the panel.
@@ -149,7 +156,19 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
     [...managementChanges, ...rosterChanges, ...crewChanges].sort((a, b) => b.effectiveDate.localeCompare(a.effectiveDate)),
     [managementChanges, rosterChanges, crewChanges]);
 
-  const totalAnnualizedImpact = allChanges.reduce((s, c) => s + (c.annualizedImpact || 0), 0);
+  // Location scope — filters the detail table (and its totals) down to whatever locSel picks,
+  // via the one shared hierarchy helper every other LocationSelector consumer uses.
+  const locTree = useMemo(() => buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES), [stores]);
+  const scopedLocSet = useMemo(() => new Set(locationSelectorLocs(locSel, locTree).map(String)), [locSel, locTree]);
+  const filteredChanges = useMemo(() =>
+    locSel.level === 'all' ? allChanges : allChanges.filter(c => c.loc && scopedLocSet.has(unpadLoc(c.loc))),
+    [allChanges, scopedLocSet, locSel]);
+
+  const totalAnnualizedImpact = filteredChanges.reduce((s, c) => s + (c.annualizedImpact || 0), 0);
+  const locSelLabel = locSel.level === 'all' ? null
+    : locSel.level === 'store' ? (sNameC(locSel.id) || locSel.id)
+    : locSel.level === 'state' ? locSel.id
+    : locSel.id;
 
   // ── Store + district rollup (owner request 2026-11-05 — "will be interesting to see if we
   // start picking these up" while he and his wife enter a round of OK-only raises store by
@@ -192,9 +211,20 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
       dataState === 'loading' && div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '12px' } }, 'Loading…'),
       dataState === 'error' && div({ style: { textAlign: 'center', color: 'var(--crit)', padding: 30, fontSize: '12px' } }, 'Could not load pay-rate data.'),
       dataState === 'loaded' && div(null,
-        div({ style: { display: 'flex', gap: 16, marginBottom: 14, fontSize: '10px', color: 'var(--text3)' } },
-          span(null, allChanges.length + ' change' + (allChanges.length === 1 ? '' : 's') + ' detected'),
-          span(null, managementChanges.length + ' management · ' + rosterChanges.length + ' crew (roster) · ' + crewChanges.length + ' crew (derived)'),
+        div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' } },
+          span({ style: { fontSize: '9px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Location'),
+          h(LocationSelector, {
+            stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+            mode: 'full', variant: 'dropdown', value: locSel, onChange: setLocSel,
+          }),
+          locSel.level !== 'all' && btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => setLocSel({ level: 'all', id: null }) }, '✕ Clear (' + locSelLabel + ')'),
+        ),
+        div({ style: { display: 'flex', gap: 16, marginBottom: 14, fontSize: '10px', color: 'var(--text3)', flexWrap: 'wrap' } },
+          span(null, filteredChanges.length + ' change' + (filteredChanges.length === 1 ? '' : 's') + ' detected' + (locSel.level !== 'all' ? ' · ' + locSelLabel : '')),
+          span(null,
+            filteredChanges.filter(c => c.source === 'management').length + ' management · ' +
+            filteredChanges.filter(c => c.source === 'crew-roster').length + ' crew (roster) · ' +
+            filteredChanges.filter(c => c.source === 'crew').length + ' crew (derived)'),
           span({ style: { marginLeft: 'auto', fontWeight: 700, color: totalAnnualizedImpact > 0 ? '#f59e0b' : totalAnnualizedImpact < 0 ? '#10b981' : 'var(--text3)' } },
             'Net annualized impact: ' + moneyRound(totalAnnualizedImpact)),
         ),
@@ -215,24 +245,40 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
                   ...['Store', 'State', 'Employees', 'Weekly $', 'Annualized $', 'Latest effective'].map((l, i) =>
                     th({ key: i, style: { textAlign: i > 1 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
                 h('tbody', null,
-                  ...storeRollup.map((r, i) => tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf)' : 'transparent' } },
-                    td({ style: { padding: '4px 8px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, sNameC(r.loc) || r.loc),
-                    td({ style: { padding: '4px 8px', color: 'var(--text3)' } }, r.state),
-                    td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, r.employees.size),
-                    td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, moneyRound(r.weeklyImpact)),
-                    td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--amber)' } }, moneyRound(r.annualizedImpact)),
-                    td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, r.latestEffective),
-                  )),
-                  tr({ style: { borderTop: '1px solid var(--bdr)' } },
-                    td({ style: { padding: '4px 8px', fontWeight: 700, color: 'var(--text)' } }, 'OK district'),
+                  ...storeRollup.map((r, i) => {
+                    const rId = unpadLoc(r.loc);
+                    const isSel = locSel.level === 'store' && locSel.id === rId;
+                    return tr({
+                      key: r.loc, title: 'Click to filter the detail table below to this store',
+                      onClick: () => setLocSel(isSel ? { level: 'all', id: null } : { level: 'store', id: rId }),
+                      style: { borderBottom: '.5px solid var(--bdr)', cursor: 'pointer', background: isSel ? 'var(--adim)' : (i % 2 ? 'var(--surf)' : 'transparent') },
+                    },
+                      td({ style: { padding: '4px 8px', color: isSel ? 'var(--amber)' : 'var(--text2)', fontWeight: isSel ? 700 : 400, whiteSpace: 'nowrap' } }, sNameC(r.loc) || r.loc),
+                      td({ style: { padding: '4px 8px', color: 'var(--text3)' } }, r.state),
+                      td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, r.employees.size),
+                      td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, moneyRound(r.weeklyImpact)),
+                      td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--amber)' } }, moneyRound(r.annualizedImpact)),
+                      td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, r.latestEffective),
+                    );
+                  }),
+                  tr({
+                    style: { borderTop: '1px solid var(--bdr)', cursor: 'pointer', background: locSel.level === 'state' && locSel.id === 'OK' ? 'var(--adim)' : 'transparent' },
+                    title: 'Click to filter the detail table below to OK',
+                    onClick: () => setLocSel(locSel.level === 'state' && locSel.id === 'OK' ? { level: 'all', id: null } : { level: 'state', id: 'OK' }),
+                  },
+                    td({ style: { padding: '4px 8px', fontWeight: 700, color: locSel.level === 'state' && locSel.id === 'OK' ? 'var(--amber)' : 'var(--text)' } }, 'OK district'),
                     td({ style: { padding: '4px 8px' } }, ''),
                     td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700 } }, districtTotals.OK.employees),
                     td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700 } }, moneyRound(districtTotals.OK.weeklyImpact)),
                     td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--amber)' } }, moneyRound(districtTotals.OK.annualizedImpact)),
                     td(null, ''),
                   ),
-                  districtTotals.FL.employees > 0 && tr(null,
-                    td({ style: { padding: '4px 8px', fontWeight: 700, color: 'var(--text)' } }, 'FL district'),
+                  districtTotals.FL.employees > 0 && tr({
+                    style: { cursor: 'pointer', background: locSel.level === 'state' && locSel.id === 'FL' ? 'var(--adim)' : 'transparent' },
+                    title: 'Click to filter the detail table below to FL',
+                    onClick: () => setLocSel(locSel.level === 'state' && locSel.id === 'FL' ? { level: 'all', id: null } : { level: 'state', id: 'FL' }),
+                  },
+                    td({ style: { padding: '4px 8px', fontWeight: 700, color: locSel.level === 'state' && locSel.id === 'FL' ? 'var(--amber)' : 'var(--text)' } }, 'FL district'),
                     td({ style: { padding: '4px 8px' } }, ''),
                     td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700 } }, districtTotals.FL.employees),
                     td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700 } }, moneyRound(districtTotals.FL.weeklyImpact)),
@@ -245,14 +291,15 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
             : div({ style: { marginTop: 8, fontSize: '9.5px', color: 'var(--text3)' } }, 'No stores have a detected change yet in this window.')
           ),
         ),
-        !allChanges.length
-          ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'No pay-rate changes detected in this window.')
+        !filteredChanges.length
+          ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } },
+            allChanges.length ? `No pay-rate changes detected for ${locSelLabel} in this window.` : 'No pay-rate changes detected in this window.')
           : div({ style: { overflowX: 'auto' } },
             h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', minWidth: 820 } },
               h('thead', null, h('tr', null,
                 ...['Store', 'Employee', 'Role', 'Effective', 'Rate', 'Δ', 'Weekly $', 'Annualized $', 'Hours basis', 'Rate basis'].map((l, i) =>
                   th({ key: i, style: { textAlign: i > 2 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
-              h('tbody', null, ...allChanges.map((c, i) => tr({ key: c.source + c.personKey + c.effectiveDate, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+              h('tbody', null, ...filteredChanges.map((c, i) => tr({ key: c.source + c.personKey + c.effectiveDate, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
                 td({ style: { padding: '5px 8px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, sNameC(c.loc) || c.loc || '—'),
                 td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, c.name),
                 td({ style: { padding: '5px 8px', color: 'var(--text3)', fontSize: '8.5px' } }, c.jobTitle || (c.source === 'crew' || c.source === 'crew-roster' ? 'Crew' : '—')),
