@@ -174,8 +174,12 @@ describe('RequestTab render -- balance preview', () => {
       me: { id: 'me', name: 'Test User', accessible_locs: ['0003708'] },
       balances, requests: [], blackouts: [], routing: [], profilesById: {}, staffAssignments: [], roster: [], onSubmitted: () => {},
     }));
-    // availableDays = 10 - 2 = 8, shown on the top summary card before any dates are picked.
+    // availableDays = 10 - 2 = 8, shown on the Home balance card before any dates are picked.
     expect(container.textContent).toContain('8.0');
+    // The request form now lives behind the "+ Request Time Off" button (mockup-parity Home
+    // rebuild, 2026-12-06) rather than always being on screen.
+    const openBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Request Time Off'));
+    await act(async () => { openBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const startInput = container.querySelector('input[type=date]');
     const endInput = container.querySelectorAll('input[type=date]')[1];
     await act(async () => {

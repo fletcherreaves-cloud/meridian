@@ -44,23 +44,36 @@ function locsForSelection(sel) {
   return null;
 }
 
-function ExceptionRow({ e }) {
+// onOpenStore (click-through, dispatch 2026-12-06): each exception row is otherwise a dead end
+// -- no way to get from "this store's sales comp% swung" to that store's own detail. Clicking
+// the row deep-links into that store's Forecast Table (StoreDash's 'forecast' tab), the same
+// click-through shape SwingAlarm/NeedsYouTodayTile already use elsewhere in the app (App.js's
+// onOpenStore(loc,tab) -> goStore). Optional prop so a caller that hasn't wired it yet still
+// renders (no silent crash), it just isn't clickable.
+function ExceptionRow({ e, onOpenStore }) {
   const color = DIR_COLOR(e.direction);
+  const clickable = !!onOpenStore;
   return div({
+    role: clickable ? 'button' : undefined,
+    tabIndex: clickable ? 0 : undefined,
+    onClick: clickable ? () => onOpenStore(e.loc) : undefined,
+    onKeyDown: clickable ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onOpenStore(e.loc); } } : undefined,
+    title: clickable ? 'Open ' + sNameC(e.loc) + ' — Forecast Table' : undefined,
     style: {
       display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 14px',
-      borderBottom: '.5px solid var(--bdr)',
+      borderBottom: '.5px solid var(--bdr)', cursor: clickable ? 'pointer' : 'default',
     },
   },
     span({ style: { fontSize: 16, lineHeight: 1 }, title: e.metricLabel }, METRIC_ICON[e.metric] || '•'),
     div({ style: { width: 140, flexShrink: 0 } },
-      div({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sNameC(e.loc)),
+      div({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: clickable ? 'var(--amber)' : undefined } }, sNameC(e.loc)),
       div({ style: { fontSize: 9, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px' } }, e.metricLabel)),
     div({ style: { width: 150, flexShrink: 0, textAlign: 'right' } },
       div({ style: { fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700 } }, fmtValue(e.value, e.valueKind)),
       div({ style: { fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 700, color } },
         (e.direction === 'down' ? '↓ ' : '↑ ') + fmtSwing(e.swing, e.swingKind))),
     div({ style: { flex: 1, fontSize: 11, color: 'var(--text2)', lineHeight: 1.4, minWidth: 0 } }, e.reason),
+    clickable && span({ style: { fontSize: 11, color: 'var(--text3)', flexShrink: 0, alignSelf: 'center' } }, '→'),
   );
 }
 
@@ -68,7 +81,7 @@ function ExceptionRow({ e }) {
 // where the real override UI — the suggestion badge + click-to-edit cell task #80 already
 // wired up — lives. This panel never writes a target itself; it only surfaces WHERE to look,
 // exactly the owner's own "model flags, I override" workflow, automated.
-export function ForecastExceptionsPanel({ ds, onClose, onOpenMonthly }) {
+export function ForecastExceptionsPanel({ ds, onClose, onOpenMonthly, onOpenStore }) {
   const { useState, useMemo } = React;
   const [sel, setSel] = useState({ level: 'all', id: null });
 
@@ -113,7 +126,7 @@ export function ForecastExceptionsPanel({ ds, onClose, onOpenMonthly }) {
         ? div({ style: { padding: '28px 14px', fontSize: 12, color: 'var(--text3)', textAlign: 'center' } },
             'No stores crossed the review threshold this period — nothing needs a second look right now.')
         : div({ style: { border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', overflow: 'hidden' } },
-            ...exceptions.map((e, i) => h(ExceptionRow, { key: e.loc + ':' + e.metric + ':' + i, e }))),
+            ...exceptions.map((e, i) => h(ExceptionRow, { key: e.loc + ':' + e.metric + ':' + i, e, onOpenStore }))),
     ),
   );
 }

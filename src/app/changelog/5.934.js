@@ -1,56 +1,65 @@
 // @ts-nocheck
 export default {version:'5.934', date:'2026-12-06', changes:[
-  'RBAC lockdown Stage 1 (task #88, memory/master-rbac-release-recommendation-2026-12-05.md -- ' +
-  'cheap/mechanical fixes only, Stage 2\'s per-role minimum-set preset work is untouched). Four ' +
-  'named access-control findings fixed, plus registry drift cleanup.',
-  '`reviews` table RLS: added SELECT policies for vp/do/om/gm/sm_am_dm (accessible_locs-scoped, ' +
-  'null-is-unrestricted -- the codebase-wide idiom, not "manager read own locs"\'s stricter no-null ' +
-  'form) and a full "reviews: owner all" policy (owner\'s "admin all" hardcoded role=\'admin\' only, ' +
-  'with no bypass function covering owner -- confirmed by reading its actual qual, not assumed). ' +
-  'Live-measured before writing the fix: `reviews` also carries a later, table-wide `tenant_select` ' +
-  'PERMISSIVE policy (schema-multitenant-phase2-rls.sql) that already grants every authenticated ' +
-  'role read access to every row sharing its tenant_id -- today there is exactly one tenant_id ' +
-  'across all 3 live profiles, so this fix is a no-op on today\'s observable behavior (zero profiles ' +
-  'exist at the 6 affected role ids) but closes a real forward-looking gap before a second tenant or ' +
-  'a tighter tenant_select policy would otherwise silently zero out these roles\' access. Migration ' +
-  'run live via the Supabase Management API (schema-reviews-role-select-fix-2026-12-06.sql) and ' +
-  'verified three ways: pg_policies before/after (7 new policies present, named correctly), a ' +
-  'deliberately-wrong column in a policy body errors loudly (42703, not silently ignored), and an ' +
-  'anon-key PostgREST read confirms RLS stays enforced (content-range */0 with no JWT).',
-  '`data.upload` split: Data Manager / Stream Health (org-wide GitHub Actions sync triggers) now ' +
-  'gate on a new `data.opsVisibility` permission key instead of `data.upload` (which stays, ' +
-  'unchanged, as the "upload your own store\'s file" gate shell.js\'s Load Files item already used ' +
-  'it for). True for om/do/vp/admin/owner, false for area_supervisor/gm/manager/sm_am_dm -- District ' +
-  'altitude and up, matching the audit\'s own recommendation for where these two panels\' content ' +
-  'actually belongs. Both panel-registry.js entries and both App.js dispatch-site checks updated ' +
-  'together.',
-  'StoreKBEditor (Restaurant Profiles) now derives its store picker from the `stores` prop instead ' +
-  'of enumerating every company store via Object.keys(STORE_NAMES) -- same View-As-Role scoping fix ' +
-  'already proven on DARDaypartPanel and a dozen siblings, closing both the real-restricted-login ' +
-  'leak (any role could browse every other store\'s candid per-GM notes) and the admin preview-' +
-  'sandbox gap in one change. App.js now passes stores:scopedStores at the call site. UI-layer ' +
-  'mitigation only -- STORE_KB itself still ships client-side; moving it server-side with real RLS ' +
-  'is a separate, larger, explicitly-deferred lift.',
-  '`priority-brief` dispatch-site perm corrected from the universal `analytics.brief` to ' +
-  '`analytics.district`, matching DistrictPriorityBrief\'s own header comment, which already ' +
-  'documented its intended role set (area_supervisor/om/do/vp/owner/admin) as analytics.district. ' +
-  'Kept the registry-side (panel-registry.js) and OPTIONAL_PANELS-side (constants.js) perm fields ' +
-  'in sync with the dispatch-site change too, so the nav/toggle entry doesn\'t show to a role for ' +
-  'whom clicking it would now silently no-op.',
-  'Registry drift cleanup: count-cycle\'s registry perm corrected to match its real (stricter) ' +
-  'redirect-handler check, analytics.district -- doc-only, no live behavior change. `scheduling`\'s ' +
-  'apparent duplicate-of-sched-hub entry was investigated and deliberately KEPT, not deleted: ' +
-  'measured (not assumed) that deleting it breaks panel-registry.test.js\'s dispatch-handler ' +
-  'ratchet, because App.js\'s own comment confirms `modal===\'scheduling\'` is a real, permanent ' +
-  'legacy-redirect branch (same pattern as count-cycle\'s own preserved redirect), not dead code. ' +
-  '`targets`/`unified-targets` were investigated and left alone: the master doc\'s "literal ' +
-  'duplicate, same component" claim doesn\'t hold up under direct measurement -- `targets` opens ' +
-  'MonthlyTargetManager (a legacy standalone panel) while `unified-targets` opens UnifiedTargetsPanel ' +
-  '(the current Planning Hub tab), two genuinely different components. `lfz-gap`/`lifelenz-bridge` ' +
-  'untouched per explicit instruction (owner deciding that consolidation separately).',
-  'panel-registry.test.js\'s dispatchIds() fixed-width scan window bumped 20000 -> 22000 chars -- ' +
-  'the same recurring trap its own history already documents (16000->20000): new explanatory ' +
-  'comments on existing dispatch lines pushed \'forms-library\' past the old window, a false ' +
-  '"unopenable" failure. Re-measured properly this time, bounded by the next (unrelated) ' +
-  'onOpenModal occurrence rather than scanning to EOF.',
+  'Time Off: "Time Off only" App-access toggle (Add User Manually) is now REALLY wired to the ' +
+  'live panel_access_overrides mechanism -- selecting it locks the new user to the lowest-' +
+  'privilege role (Manager) and writes a belt-and-suspenders ALLOW override guaranteeing they see ' +
+  'Time Off (savePanelAccessOverride). Honest limitation, stated in the UI and in code: this is ' +
+  'NOT a hard lockdown of every other panel -- the override table is per-panel allow/deny, not a ' +
+  'single "only this one panel" switch, so a DENY row for all ~94 other panels would be ' +
+  'impractical and wouldn\'t auto-cover a future panel. For a real per-panel lockdown, an admin ' +
+  'still uses Admin > Users\' own 🧩 Panel Access editor afterward.',
+  'New shared component, CapsuleToggle (PersonBadge.js) -- the mockup\'s exact flat, borderless, ' +
+  'neutral-capsule toggle (read directly off the Design artifact\'s own markup), genuinely ' +
+  'different from SegmentedPills\' bordered-pill/amber-accent idiom, so it ships as its own ' +
+  'component rather than a variant. Colors route through this app\'s real tokens (container ' +
+  'var(--surf2), active pill var(--text) on var(--surf)), checked against all 8 theme/mode blocks ' +
+  'for legible inversion in dark mode.',
+  'Time Off > Reports: the Organization/Operator/Patch/Location/Individual scope selector is now ' +
+  'one CapsuleToggle tier row. Clicking a tier defaults straight to the VIEWER\'S OWN scope at ' +
+  'that tier (a GM clicking Location sees their own store immediately, zero extra clicks) -- a ' +
+  'small "change →" link reveals a plain picker for a different instance only when needed. ' +
+  'Replaces the old LocationSelector dropdown + bolted-on Individual <select> entirely; the ' +
+  'report-filtering engine itself is unchanged.',
+  'Time Off panel: new Employee/Admin preview toggle (CapsuleToggle, admin-only) lets an admin see ' +
+  'exactly what a non-admin viewer of their own role/scope would see, then flip back instantly ' +
+  'with no data re-fetch. Purely a client-side render filter -- never touches RLS, roles, or ' +
+  'panel_access_overrides.',
+  'Time Off > Approvals: new admin-only "Needs action now" / "Coming up" landing section -- ' +
+  'oldest-pending highlight, open LifeLenz sync-exception count, requests starting in the next 14 ' +
+  'days, and the Reports engine\'s real at-risk-of-forfeiture count. Built entirely from state this ' +
+  'panel already loads; a per-step escalation-breach signal was deliberately left out since ' +
+  'nothing in this panel\'s state loads current_step/escalated_at yet -- not faked.',
+  'Time Off "My Time Off" (Home) rebuilt to the mockup\'s layout: greeting header with a "+ Request ' +
+  'Time Off" button (opens the existing request form, now in a modal rather than always on ' +
+  'screen), one balance card per real bucket the person actually holds (never a hardcoded ' +
+  'vacation+PTO pair) with a progress bar and a real pending-days/carryover-policy footer note, ' +
+  'plus "Your requests" and "Off this week" (real approved teammates at the viewer\'s own store, ' +
+  'this calendar week) cards.',
+  'Time Off > Team Calendar rebuilt to match the mockup exactly: large month/year title + store ' +
+  'subtitle, a dynamic legend (real leave-type buckets in use, plus a diagonal-hatch "Blackout" ' +
+  'swatch), full 6-row grid with grayed prior/next-month overflow days, per-person colored pills ' +
+  '("You" for the viewer\'s own time off, else first-name + last-initial), hatched blackout/' +
+  '"Store closed" cells (closed-day detection is a text heuristic on the blackout\'s own `reason` ' +
+  'field, not a second holiday calendar), and a bottom blackout-period banner with a "How ' +
+  'conflicts get resolved →" explainer.',
+  'New TimeOffBrandMark (icon tile + all-caps "TIME OFF" wordmark, owner-confirmed exactly) in the ' +
+  'panel header, and a new TimeOffProfileScreen (exported for the shell/avatar-menu dispatch to ' +
+  'reuse) -- identity, a real "who approves your requests" card (resolveApprovalChain), a ' +
+  'Notifications card (three toggles, HONESTLY local-only/localStorage -- no real delivery system ' +
+  'exists yet), an Account card (real email, a stubbed "change sign-in email" since there is no ' +
+  'real flow for that today), and a real Sign Out (the same supabase.auth.signOut() AuthGate.js ' +
+  'already calls).',
+  'The whole Time Off panel (every tab, including the new Profile screen) now always renders a ' +
+  'fixed, standalone white/light palette via a new [data-timeoff-root] token block in ' +
+  'meridian.css, independent of the app\'s current theme family or dark/light mode -- owner ' +
+  'decision, matching the mockup\'s own fixed look ("I like this look so much, we may default to ' +
+  'it throughout the app"). Deliberately NOT routed through the existing 4-theme/2-mode ladder, so ' +
+  'it stays easy to rename/promote later.',
+  '"Invite from LifeLenz Roster" is now manager-level and above only -- hourly crew are excluded ' +
+  'from the candidate list (owner ask). New engine/time-off.js isManagerCandidate()/' +
+  'MANAGER_JOB_CODES, measured against lifelenz-shift-jobs.js\'s own confirmed job-code->title map ' +
+  '(\'00641\' GM, \'00647\' Cert. Swing Mgr., \'00739\' Shift Manager Trainee, \'10001\' Dept Mgr I); ' +
+  'an org-assigned (staff_assignments) candidate always qualifies regardless of LifeLenz job code, ' +
+  'an unconfirmed/unmapped code is excluded rather than guessed in. Scoped to which candidates ' +
+  'show up in this one picker -- never touches an already-invited person\'s real role or access.',
 ]};

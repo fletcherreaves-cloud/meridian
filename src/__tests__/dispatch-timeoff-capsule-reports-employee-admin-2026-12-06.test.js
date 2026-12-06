@@ -1,0 +1,314 @@
+// @vitest-environment happy-dom
+// @ts-nocheck
+// Time Off: follow-on dispatch (2026-12-06) covering --
+//   1. CapsuleToggle -- new shared component (PersonBadge.js), the mockup's exact Desktop/Mobile
+//      and Employee/Admin top-nav toggle shape.
+//   2. App-access toggle wiring -- see dispatch-time-off-admin-ia-reports-2026-12-06.test.js for
+//      the AddUserManuallyModal/savePanelAccessOverride coverage; this file does not duplicate it.
+//   3. Reports scope selector -- viewerOwnLocationScope()/reportsTierScope() (pure) and
+//      AdminReportsTab's capsule-toggle tier row (default-to-own-scope, the "change" picker).
+//   4. Employee/Admin preview toggle -- visibleTimeOffTabs' viewingAsEmployee semantics via
+//      effectiveAdmin, and the admin landing section (adminLandingSignals) appearing/disappearing
+//      with it.
+//   5. TimeOffBrandMark + TimeOffProfileScreen (new, exported for the shell dispatch to reuse).
+//   6. Manager-and-above-only roster invite filter (isManagerCandidate) at the pure-engine level
+//      (view-level RosterInviteModal coverage lives in dispatch-time-off-admin-ia-reports...).
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import * as React from 'react';
+import { createRoot } from 'react-dom/client';
+import { act } from 'react';
+
+const signOut = vi.fn().mockResolvedValue({ error: null });
+const getUser = vi.fn().mockResolvedValue({ data: { user: { id: 'me' } } });
+const fromMock = vi.fn(() => ({ select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) }));
+
+vi.mock('../lib/supabase.js', () => ({
+  supabase: { auth: { signOut: (...a) => signOut(...a), getUser: (...a) => getUser(...a) }, from: (...a) => fromMock(...a) },
+  loadTimeOffApprovalRouting: vi.fn().mockResolvedValue([]),
+  loadTimeOffEligibleProfiles: vi.fn().mockResolvedValue([]),
+  loadLifelenzEmployeeRoster: vi.fn().mockResolvedValue([]),
+  loadLifelenzEmployeeContact: vi.fn().mockResolvedValue([]),
+  loadStaffAssignments: vi.fn().mockResolvedValue([]),
+  decideTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
+  writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { CapsuleToggle } from '../components/PersonBadge.js';
+import { buildLocationHierarchy } from '../components/PanelControls.js';
+import {
+  viewerOwnLocationScope, reportsTierScope, AdminReportsTab, visibleTimeOffTabs,
+  adminLandingSignals, ApprovalsTab, TimeOffProfileScreen, TimeOffBrandMark,
+} from '../views/time-off.js';
+import { isManagerCandidate, MANAGER_JOB_CODES } from '../engine/time-off.js';
+
+const h = React.createElement;
+
+async function mount(el) {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(el); });
+  return { container, root };
+}
+
+beforeEach(() => { signOut.mockClear(); getUser.mockClear(); });
+
+// ============================================================================
+describe('CapsuleToggle render + click', () => {
+  it('renders every option and marks exactly the active one filled', async () => {
+    const onChange = vi.fn();
+    const { container } = await mount(h(CapsuleToggle, { options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], value: 'a', onChange }));
+    const buttons = [...container.querySelectorAll('button')];
+    expect(buttons.map(b => b.textContent)).toEqual(['A', 'B']);
+    expect(buttons[0].style.background).not.toBe('');
+    expect(buttons[1].style.background === '' || buttons[1].style.background === 'transparent').toBe(true);
+  });
+
+  it('clicking an inactive option calls onChange with its id', async () => {
+    const onChange = vi.fn();
+    const { container } = await mount(h(CapsuleToggle, { options: [{ id: 'employee', label: 'Employee' }, { id: 'admin', label: 'Admin' }], value: 'admin', onChange }));
+    const employeeBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Employee');
+    await act(async () => { employeeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(onChange).toHaveBeenCalledWith('employee');
+  });
+});
+
+describe('TimeOffBrandMark', () => {
+  it('renders the all-caps TIME OFF wordmark', async () => {
+    const { container } = await mount(h(TimeOffBrandMark));
+    expect(container.textContent.toUpperCase()).toContain('TIME OFF');
+    expect(container.querySelector('svg')).toBeTruthy();
+  });
+});
+
+// ============================================================================
+describe('viewerOwnLocationScope (pure)', () => {
+  // Store/patch keys are UNPADDED here, matching real usage -- STORE_NAMES/INV_ORG_COORDS (and
+  // every real LocationSelector/buildLocationHierarchy caller in this app) key by the short loc
+  // id ('3708'), never the zero-padded DB form. `accessible_locs` (below, in each test) stays
+  // zero-padded, matching the real `profiles.accessible_locs` shape -- viewerOwnLocationScope's
+  // own job is bridging that mismatch via unpadLoc(), which is exactly what's under test.
+  const stores = [
+    { loc: '3708' }, { loc: '5183' }, { loc: '37566' },
+  ];
+  const invOrgCoords = {
+    '3708': { state: 'OK', sup: 'DaveM' },
+    '5183': { state: 'OK', sup: 'DaveM' },
+    '37566': { state: 'FL', sup: 'JoeF' },
+  };
+  const tree = buildLocationHierarchy(stores, invOrgCoords, {});
+
+  // Patch assignment is resolved live (supervisorOf -> whoRan -> this app's real, globally-seeded
+  // org-assignment timeline, same as every other patch-scoped feature in this app) rather than
+  // from the `sup` fallback this fixture passes -- so these assertions check the result is
+  // CONSISTENT with what the tree itself says for that store, not a hardcoded supervisor name
+  // the live timeline may or may not agree with.
+  it('a single-store profile resolves store+state from that one loc, and a real patch from the tree', () => {
+    const scope = viewerOwnLocationScope({ accessible_locs: ['0003708'] }, tree);
+    expect(scope.store).toBe('3708');
+    expect(scope.state).toBe('OK');
+    expect(scope.patch).toBe(tree.patches.find(p => p.locs.includes('3708'))?.id || null);
+  });
+
+  it('a multi-loc (patch-tier) profile resolves patch by best overlap, no single store', () => {
+    const scope = viewerOwnLocationScope({ accessible_locs: ['0003708', '0005183'] }, tree);
+    expect(scope.store).toBeNull();
+    expect(scope.state).toBe('OK');
+    // Best-overlap patch -- either 3708's own patch or 5183's (whichever the real, live
+    // supervisor timeline assigns each to); a tie between two single-store overlaps is
+    // legitimately ambiguous, so this checks membership in that real candidate set rather than
+    // a specific hardcoded name.
+    const candidates = [tree.patches.find(p => p.locs.includes('3708'))?.id, tree.patches.find(p => p.locs.includes('5183'))?.id].filter(Boolean);
+    expect(candidates).toContain(scope.patch);
+  });
+
+  it('a null/empty accessible_locs (org-wide owner/admin/vp) resolves nothing', () => {
+    expect(viewerOwnLocationScope({ accessible_locs: null }, tree)).toEqual({ state: null, patch: null, store: null });
+    expect(viewerOwnLocationScope(null, tree)).toEqual({ state: null, patch: null, store: null });
+  });
+});
+
+describe('reportsTierScope (pure)', () => {
+  const stores = [{ loc: '3708' }, { loc: '37566' }];
+  const invOrgCoords = { '3708': { state: 'OK', sup: 'DaveM' }, '37566': { state: 'FL', sup: 'JoeF' } };
+  const tree = buildLocationHierarchy(stores, invOrgCoords, {});
+  const roster = [{ personId: 'me', name: 'Me' }, { personId: 'other', name: 'Other' }];
+
+  it('"organization" always resolves to {level:all}, no individual', () => {
+    expect(reportsTierScope('organization', { me: { id: 'me', accessible_locs: ['0003708'] }, tree, roster }))
+      .toEqual({ scopeValue: { level: 'all', id: null }, individualPersonId: '' });
+  });
+
+  it('"location" defaults to the viewer\'s own store when they have exactly one', () => {
+    const r = reportsTierScope('location', { me: { id: 'me', accessible_locs: ['0003708'] }, tree, roster });
+    expect(r.scopeValue).toEqual({ level: 'store', id: '3708' });
+  });
+
+  it('"location" falls back to the tier\'s first entry when the viewer has no single store', () => {
+    const r = reportsTierScope('location', { me: { id: 'me', accessible_locs: null }, tree, roster });
+    expect(r.scopeValue).toEqual({ level: 'store', id: tree.locs[0] });
+  });
+
+  it('"individual" defaults to the viewer\'s OWN person id when they have a real roster row', () => {
+    const r = reportsTierScope('individual', { me: { id: 'me', accessible_locs: ['0003708'] }, tree, roster });
+    expect(r.individualPersonId).toBe('me');
+  });
+
+  it('"individual" falls back to the first roster entry when the viewer has no row of their own', () => {
+    const r = reportsTierScope('individual', { me: { id: 'nobody', accessible_locs: null }, tree, roster });
+    expect(r.individualPersonId).toBe('me'); // first entry in the fixture roster
+  });
+});
+
+describe('AdminReportsTab -- capsule tier row', () => {
+  const roster = [
+    { personId: 'me', name: 'Me GM', loc: '0003708' },
+    { personId: 'other', name: 'Other Person', loc: '0003708' },
+  ];
+  const balances = [
+    { personId: 'me', loc: '0003708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+  ];
+  const policies = { carryoverRule: 'use_it_or_lose_it' };
+  const me = { id: 'me', accessible_locs: ['0003708'] };
+
+  it('defaults to Organization scope (no "change" link -- nothing to change, there\'s one organization), and clicking Location jumps straight to the viewer\'s own store (zero extra clicks)', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    expect(container.textContent).toContain('Organization (all stores)');
+    expect(container.textContent).not.toContain('change →');
+    const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
+    await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('Location: Ardmore-Broadway'); // the viewer's OWN store, zero extra clicks
+  });
+
+  it('a "change →" link appears on a non-Organization tier and reveals a picker for a DIFFERENT instance', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const operatorBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Operator');
+    await act(async () => { operatorBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent === 'change →');
+    expect(changeLink).toBeTruthy();
+    await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.querySelector('select')).toBeTruthy();
+  });
+
+  it('the Individual tier defaults to the viewer\'s own report', async () => {
+    const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
+    const individualBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Individual');
+    await act(async () => { individualBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('Individual: Me GM');
+  });
+});
+
+// ============================================================================
+describe('Employee/Admin preview toggle -- visibleTimeOffTabs effective-admin semantics', () => {
+  it('viewingAsEmployee is modeled by passing isAdmin:false -- admin-only tabs disappear, Team Calendar/My Time Off stay', () => {
+    const asAdmin = visibleTimeOffTabs({ isAdmin: true, iOversee: false });
+    const asEmployeePreview = visibleTimeOffTabs({ isAdmin: false, iOversee: false });
+    expect(asAdmin.map(t => t.id)).toContain('users');
+    expect(asAdmin.map(t => t.id)).toContain('reports');
+    expect(asEmployeePreview.map(t => t.id)).not.toContain('users');
+    expect(asEmployeePreview.map(t => t.id)).not.toContain('reports');
+    expect(asEmployeePreview.map(t => t.id)).toEqual(['request', 'calendar']);
+  });
+});
+
+describe('adminLandingSignals (pure) + ApprovalsTab admin-landing section gating', () => {
+  const requests = [
+    { id: 'r1', personId: 'p1', status: 'pending', loc: '3708', bucket: 'vacation', startDate: '2026-12-01', endDate: '2026-12-02', daysRequested: 2, createdAt: '2026-11-20T00:00:00Z' },
+    { id: 'r2', personId: 'p2', status: 'pending', loc: '3708', bucket: 'pto', startDate: '2026-12-03', endDate: '2026-12-03', daysRequested: 1, createdAt: '2026-11-25T00:00:00Z' },
+  ];
+  const profilesById = { p1: { name: 'Alex Rivera', role: 'gm' }, p2: { name: 'Jordan Casey', role: 'sm_am_dm' } };
+  const balances = [{ personId: 'p1', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 5, carriedInDays: 0, adjustedDays: 0, usedDays: 5 }];
+  const policies = { carryoverRule: 'use_it_or_lose_it' };
+
+  it('oldest pending request sorts first, by createdAt', () => {
+    const pending = requests.filter(r => r.status === 'pending');
+    const signals = adminLandingSignals({ pending, requests, me: { id: 'me' }, roster: [], balances, policies, now: new Date('2026-11-26') });
+    expect(signals.oldestPending[0].id).toBe('r1'); // created 2026-11-20, before r2's 2026-11-25
+  });
+
+  it('upcoming includes only requests within the next 14 days, excluding the viewer\'s own', () => {
+    const pending = requests.filter(r => r.status === 'pending');
+    const signals = adminLandingSignals({ pending, requests, me: { id: 'p1' }, roster: [], balances, policies, now: new Date('2026-11-26') });
+    expect(signals.upcoming.some(r => r.id === 'r1')).toBe(false); // p1 is "me" here
+    expect(signals.upcoming.some(r => r.id === 'r2')).toBe(true);
+  });
+
+  it('ApprovalsTab renders the admin landing section only when isAdmin is true', async () => {
+    const pendingAdmin = await mount(h(ApprovalsTab, {
+      me: { id: 'me' }, requests, profilesById, onDecided: () => {}, isAdmin: true, roster: [], balances, policies,
+    }));
+    expect(pendingAdmin.container.textContent).toContain('Needs action now');
+    expect(pendingAdmin.container.textContent).toContain('Coming up');
+
+    const pendingEmployee = await mount(h(ApprovalsTab, {
+      me: { id: 'me' }, requests, profilesById, onDecided: () => {}, isAdmin: false,
+    }));
+    expect(pendingEmployee.container.textContent).not.toContain('Needs action now');
+    expect(pendingEmployee.container.textContent).not.toContain('Coming up');
+  });
+});
+
+// ============================================================================
+describe('TimeOffProfileScreen', () => {
+  const me = { id: 'me-1', person: 'geid-me', name: 'Alex Rivera', email: 'alex.r@mcreaves.com', role: 'gm', accessible_locs: ['0003708'] };
+
+  it('renders identity, an honest no-approver message when routing is empty, notifications, account, and Sign Out', async () => {
+    const onBack = vi.fn();
+    const { container } = await mount(h(TimeOffProfileScreen, { me, onBack }));
+    await act(async () => {}); // flush the data-load effect
+    expect(container.textContent).toContain('Alex Rivera');
+    expect(container.textContent).toContain('alex.r@mcreaves.com');
+    expect(container.textContent).toContain('No approver is configured');
+    expect(container.textContent).toContain('Push notifications on this device');
+    expect(container.textContent).toContain('Weekly');
+    const signOutBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Sign Out');
+    expect(signOutBtn).toBeTruthy();
+    await act(async () => { signOutBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(signOut).toHaveBeenCalledTimes(1);
+    const backBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Back'));
+    await act(async () => { backBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('the notification toggles are local-only -- flipping one persists to localStorage, not a real backend', async () => {
+    const { container } = await mount(h(TimeOffProfileScreen, { me }));
+    await act(async () => {});
+    const digestToggle = [...container.querySelectorAll('button[aria-label*="digest" i]')][0];
+    expect(digestToggle).toBeTruthy();
+    await act(async () => { digestToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const saved = JSON.parse(localStorage.getItem('mf_timeoff_notif_prefs_v1'));
+    expect(saved.digest).toBe(true);
+  });
+
+  it('"Change sign-in email" is an honest stub, never a silent no-op pretending to work', async () => {
+    const { container } = await mount(h(TimeOffProfileScreen, { me }));
+    await act(async () => {});
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change sign-in email'));
+    await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('no self-service email change yet');
+  });
+
+  it('omitting onBack renders with no back link, rather than crashing', async () => {
+    const { container } = await mount(h(TimeOffProfileScreen, { me }));
+    await act(async () => {});
+    expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Back'))).toBe(false);
+  });
+});
+
+// ============================================================================
+describe('isManagerCandidate (pure, engine/time-off.js)', () => {
+  it('a confirmed management job code qualifies', () => {
+    for (const code of MANAGER_JOB_CODES) expect(isManagerCandidate({ provenance: 'lifelenz', jobTitleCode: code })).toBe(true);
+  });
+  it('a confirmed non-manager job code (Crew Person) does not qualify', () => {
+    expect(isManagerCandidate({ provenance: 'lifelenz', jobTitleCode: '00650' })).toBe(false);
+  });
+  it('an unconfirmed/unmapped job code is excluded, not guessed in', () => {
+    expect(isManagerCandidate({ provenance: 'lifelenz', jobTitleCode: '00671' })).toBe(false);
+    expect(isManagerCandidate({ provenance: 'lifelenz', jobTitleCode: null })).toBe(false);
+  });
+  it('an org-assigned (staff_assignments) row qualifies even with no LifeLenz job code', () => {
+    expect(isManagerCandidate({ provenance: 'staff_assignment', jobTitleCode: null })).toBe(true);
+    expect(isManagerCandidate({ provenance: 'both', jobTitleCode: null })).toBe(true);
+  });
+});

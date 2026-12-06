@@ -20,18 +20,22 @@ function fTrend(n) { return n == null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(
 const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
 
 export function ItemVelocityPanel({ ds, stores, onClose }) {
-  const { useState } = React;
+  const { useState, useMemo } = React;
   const [rows, setRows] = useState(null);
-  const { sorted, sortKey, sortDir, onSort } = useSortedRows(rows);
+  const [search, setSearch] = useState(''); // minor: name search over the already-run top-N list
+  const q = search.trim().toLowerCase();
+  const filteredRows = useMemo(() => !rows ? rows : (!q ? rows : rows.filter(r => r.label.toLowerCase().includes(q))), [rows, q]);
+  const { sorted, sortKey, sortDir, onSort } = useSortedRows(filteredRows);
 
   const run = async ({ locs, range }) => {
+    setSearch('');
     setRows(buildItemVelocityReport(ds, { locs, range }));
   };
 
   const getExportData = () => ({
     title: 'Item Velocity',
     headers: ['Item', 'Units Sold', 'Revenue ($)', 'Trend (1st half → 2nd half)'],
-    rows: (rows || []).map(r => [r.label, fN(r.totalSoldQty, 0), f$(r.totalRevenue), fTrend(r.trendPct)]),
+    rows: (filteredRows || []).map(r => [r.label, fN(r.totalSoldQty, 0), f$(r.totalRevenue), fTrend(r.trendPct)]),
   });
 
   return h(ReportShell, {
@@ -45,10 +49,21 @@ export function ItemVelocityPanel({ ds, stores, onClose }) {
       'sorted by units sold. ', h('b', null, 'Trend'), ' compares the first half of your date range to the second ',
       'half (each normalized to a per-day rate) — a big move either way is worth a look: a fast riser may be worth ',
       'featuring, a fast faller may be worth checking for a quality or availability issue.'),
+    rows != null && rows.length ? div({ style: { marginBottom: 10 } },
+      h('input', {
+        type: 'text', value: search, onChange: e => setSearch(e.target.value),
+        placeholder: '🔎 Search item name…',
+        style: {
+          width: '100%', maxWidth: 240, background: 'var(--surf)', border: '.5px solid var(--bdr)',
+          borderRadius: 'var(--r)', color: 'var(--text)', fontSize: '11px', padding: '5px 10px',
+        },
+      })) : null,
     rows == null
       ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Choose a date range and location, then Run Report.')
       : !rows.length
         ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'No product-mix data for this selection.')
+        : !filteredRows.length
+          ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, `No items match "${search.trim()}".`)
         : div({ style: { overflowX: 'auto' } },
           h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', minWidth: 700 } },
             h('thead', null, h('tr', null,

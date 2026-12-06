@@ -20,7 +20,7 @@ import { lastPriceChangeByStore } from '../engine/price-events.js';
 import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
 import { aggregateAutoPeaks } from '../engine/daypart-peaks.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { DateRangeControl, DATE_RANGE_PRESETS, isValidCustomRange } from '../components/PanelControls.js';
+import { DateRangeControl, DATE_RANGE_PRESETS, isValidCustomRange, LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
 // Dispatch #203 -- LeaderboardPanel (below) merges Rankings/Record Days/Top-Bottom Performers
 // into one panel with three modes, so this file pulls in the other two's content components.
@@ -3266,6 +3266,14 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
   },[v2]);
 
   const locs = ds ? ds.storeIds.filter(l=>/^\d+$/.test(l)) : Object.keys(DEFAULT_TARGETS);
+  // Narrow-to-one-store/state/patch (dispatch 2026-12-06): this was a flat district-wide grid
+  // with no search/filter at all -- same shared LocationSelector every other panel uses. Only
+  // the rendered rows below are scoped; bulk actions (Export, Apply to Forecasts, coverage
+  // count) intentionally still operate over the FULL `locs` list regardless of this filter --
+  // narrowing what you're LOOKING at shouldn't silently narrow what a bulk action affects.
+  const [targetLocSel, setTargetLocSel] = React.useState({level:'all', id:null});
+  const targetLocTree = React.useMemo(()=>buildLocationHierarchy(locs.map(l=>({loc:l})), INV_ORG_COORDS, STORE_NAMES), [locs]);
+  const filteredLocs = React.useMemo(()=>locationSelectorLocs(targetLocSel, targetLocTree), [targetLocSel, targetLocTree]);
   const activeMonthData = v2[activeMonth] || {};
   const isLocked = !!activeMonthData._locked;
 
@@ -3522,7 +3530,8 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
                 isLocked&&span({style:{fontSize:'10px'}},'🔒 LOCKED')
               ),
               div({style:{fontSize:'9px',color:'var(--text3)',marginTop:1}},
-                coverageCount+'/'+locs.length+' stores configured · '+
+                coverageCount+'/'+locs.length+' stores configured'+
+                (filteredLocs.length!==locs.length?' · showing '+filteredLocs.length:'')+' · '+
                 (isLocked?'Locked — targets cannot be edited':'Click any target to edit inline'))
             ),
             div({style:{marginLeft:'auto',display:'flex',gap:6}},
@@ -3559,6 +3568,16 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
             )
           ),
 
+          // Location filter row (dispatch 2026-12-06) — narrows which stores' rows render
+          // below; bulk actions above (Export/Apply/coverage count) stay district-wide.
+          div({style:{padding:'8px 16px',borderBottom:'.5px solid var(--bdr)',flexShrink:0,
+            background:'var(--surf2)'}},
+            h(LocationSelector, {
+              stores: locs.map(l=>({loc:l})), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+              mode: 'progressive', value: targetLocSel, onChange: setTargetLocSel,
+            })
+          ),
+
           // Category selector
           div({style:{display:'flex',gap:0,borderBottom:'.5px solid var(--bdr)',
             flexShrink:0,overflowX:'auto',flexWrap:'nowrap'}},
@@ -3592,7 +3611,7 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
                   )
                 ),
                 h('tbody',null,
-                  locs.map((loc,ri)=>{
+                  filteredLocs.map((loc,ri)=>{
                     const isEditing = editLoc===loc;
                     const hasOverride = !!(activeMonthData[loc]&&
                       Object.keys(activeMonthData[loc]).some(k=>k!=='_locked'));

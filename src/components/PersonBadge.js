@@ -143,3 +143,43 @@ export function UnderlineTabs({ tabs, value, onChange }) {
       },
     }, t.label)));
 }
+
+// A flat, neutral capsule holding borderless pill buttons, exactly one of them solid-filled --
+// the mockup's own top-nav "Desktop/Mobile" and "Employee/Admin" toggle groups (read directly off
+// the real markup, claude.ai Design artifact 9y6YPJf7buXooGipc2uZ6J, project/Main.dc.html, not
+// guessed from a screenshot): a container `background:#f5f5f5;border-radius:11px;padding:4px`
+// holding buttons with NO individual border; the active one is
+// `padding:7px 13px;border-radius:7px;font-weight:800;font-size:12.5px;background:#0a0a0a;color:#fff`,
+// an inactive one is the same padding/radius/font with no background and muted text color.
+//
+// This is a genuinely different visual idiom from the two toggle styles already in this codebase
+// -- `SegmentedPills` just above (each option individually bordered, `var(--accent)` ring on the
+// active one) and `PanelControls.js`'s `_pillStyle` (bordered pill, amber-tint background on
+// active) -- not a variant of either, so this ships as its own component rather than a third prop
+// bolted onto `SegmentedPills`. Colors are this app's real theme tokens, never the mockup's literal
+// hex: the container uses `var(--surf2)` (the same "neutral secondary surface" role `#f5f5f5` plays
+// against the mockup's white canvas), and the active pill is `var(--text)` background on
+// `var(--surf)` text. Checked directly against all 8 `html[data-theme][data-mode]` blocks in
+// `meridian.css` before picking this pair: `--text`/`--surf` are always a high-contrast, legible
+// opposite pair in every one of the 4 theme families -- near-black text on a near-white surface in
+// light mode (so the active pill reads exactly like the mockup's solid-black-on-white), and that
+// inverts to near-white on a near-dark surface in dark mode, never a low-contrast or coincidental
+// match. `options`: [{id,label}]; same value/onChange contract as `SegmentedPills` above.
+export function CapsuleToggle({ options, value, onChange }) {
+  return div({ style: {
+    display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--surf2)',
+    borderRadius: 11, padding: 4, flexWrap: 'wrap',
+  }, role: 'group' },
+    (options || []).map(opt => {
+      const active = opt.id === value;
+      return h('button', {
+        key: opt.id, type: 'button', onClick: () => onChange(opt.id),
+        style: {
+          padding: '7px 13px', borderRadius: 7, border: 'none', cursor: 'pointer',
+          fontSize: 12.5, fontWeight: 800, lineHeight: 1.2, whiteSpace: 'nowrap',
+          background: active ? 'var(--text)' : 'transparent',
+          color: active ? 'var(--surf)' : 'var(--text3)',
+        },
+      }, opt.label);
+    }));
+}
