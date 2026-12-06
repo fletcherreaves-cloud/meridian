@@ -60,4 +60,23 @@ describe('DtOepeReportPanel', () => {
     expect(container.textContent).toContain('Ardmore-Broadway');
     expect(container.textContent).toContain('200s'); // 20,000,000us / 100 cars / 1000 = 200s
   });
+
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06) -- same Items/setDrillLoc
+  // expand-in-place pattern conversion-efficiency.js's Items button established.
+  it('a "Days" click expands the real daily OEPE row for the Last 30 Days window', async () => {
+    ({ container, root } = await mount({ ds: buildDs(), stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    const daysBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Days');
+    expect(daysBtn, 'no Days drill-down button found on the summary row').toBeTruthy();
+    await act(async () => { daysBtn.click(); });
+
+    expect(container.textContent).toContain('Last 30 Days');
+    expect(container.querySelectorAll('table').length).toBe(2); // summary table + drill table
+    expect(container.textContent).toContain('200s'); // the real per-day value, same leaf fixture row
+
+    const hideBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Hide days');
+    expect(hideBtn).toBeTruthy();
+  });
 });

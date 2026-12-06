@@ -135,3 +135,39 @@ export function computeDaypartOepeReport(rows, locs, asOf, segments = DAYPART_PR
     return { loc: locStr, segments: segmentsOut };
   });
 }
+
+/** Drill-down: one row per day for a single store + active daypart segment, within one of the
+ * 6 period windows (default Last 30 Days, same rationale as dt-oepe-report.js's own default --
+ * finest grain that's still a manageable day count). Re-aggregates the SAME raw hourly rows the
+ * summary table was built from (not a second fetch/computation): sums each day's matching
+ * hour_slot rows, then takes one ratio -- never averages an already-divided hourly OEPE value. */
+export function dailyOepeRowsForSegment(rows, loc, segment, asOf, windowKey = 'last30') {
+  if (!segment) return [];
+  const d = (asOf instanceof Date && !isNaN(asOf)) ? asOf : new Date();
+  const windows = dtOepeReportWindows(d);
+  const range = windows[windowKey] || windows.last30;
+  const rangeS = new Date(range.s); rangeS.setHours(0, 0, 0, 0);
+  const rangeE = new Date(range.e); rangeE.setHours(23, 59, 59, 999);
+  const locStr = unpadLoc(loc);
+
+  const byDay = new Map(); // dateKey -> {untilServe,untilStore,heldTime,cnt}
+  for (const r of (rows || [])) {
+    if (!r || !r.loc || !r.dt || !r.hour_slot) continue;
+    if (unpadLoc(r.loc) !== locStr) continue;
+    if (!segment.test(r.hour_slot)) continue;
+    const dt = r.dt instanceof Date ? r.dt : new Date(String(r.dt) + 'T00:00:00');
+    if (isNaN(dt) || dt < rangeS || dt > rangeE) continue;
+    const dk = dt.toISOString().slice(0, 10);
+    let b = byDay.get(dk);
+    if (!b) { b = { untilServe: 0, untilStore: 0, heldTime: 0, cnt: 0 }; byDay.set(dk, b); }
+    b.untilServe += r.dt_untilserve || 0;
+    b.untilStore += r.dt_untilstore || 0;
+    b.heldTime += r.dt_heldtime || 0;
+    b.cnt += r.dt_trans_cnt || 0;
+  }
+
+  return [...byDay.keys()].sort().map(dk => {
+    const b = byDay.get(dk);
+    return { date: dk, oepe: oepeSeconds({ dt_untilserve: b.untilServe, dt_untilstore: b.untilStore, dt_heldtime: b.heldTime, dt_trans_cnt: b.cnt }) };
+  });
+}

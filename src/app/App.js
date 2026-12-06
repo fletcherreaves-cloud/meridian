@@ -5454,7 +5454,11 @@ function App() {
         title:'📊 Date-Range Comprehensive Report',
         subtitle:h('span',null,'Compares all metrics for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
         onBack:()=>goRoute(null),
-      }, h(DateRangeReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goRoute(null)})),
+      }, h(DateRangeReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goRoute(null),
+        // Deep-link into the store's own Store Dashboard -- same goRoute(null)+goStore
+        // convention LeaderboardPanel/AttentionPanel already use (close this route panel first,
+        // then navigate, so the Store Dashboard doesn't render on top of it).
+        onOpenStore:(loc)=>{goRoute(null);goStore(loc);}})),
       // checklist-fill — RoutePanelShell lives inside ChecklistFillPanel itself (same
       // "shell inside the component" pattern as sched-hub/perf-reviews/planning above).
       routePanel==='checklist-fill'&&h(ChecklistFillPanel,{stores,onClose:()=>goRoute(null)}),
