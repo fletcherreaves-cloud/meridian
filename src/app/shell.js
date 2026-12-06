@@ -858,7 +858,7 @@ function GenericNotificationRow({ row, onClick, onDismiss }) {
   );
 }
 
-function NotificationBell({ onOpenModal, perm }) {
+function NotificationBell({ onOpenModal, seesPanel }) {
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState([]);
@@ -893,14 +893,41 @@ function NotificationBell({ onOpenModal, perm }) {
   // real-time push system, just needs to feel current within a minute during an active count
   // day") — not wired to any live-subscription infra. Sums BOTH sources (2026-10-12, general
   // notification framework) so the badge is never silently missing one of them.
+  // Override-aware visibility (owner-reported 2026-12-06, "notification bell leak" — a
+  // Time-Off-only panel_access_overrides-locked account was seeing company-wide broadcasts in
+  // the bell). canSeeEom / canSeeGeneric below are the real fix: the bell used to gate itself
+  // ENTIRELY on a single perm('analytics.store') check (blind to panel_access_overrides — a
+  // role whose template still grants that permission sailed straight through, overrides or not)
+  // and otherwise showed both sources unfiltered. That gate is gone; visibility is now decided
+  // per-source/per-row against the actual panel each notification deep-links into, via seesPanel
+  // (src/engine/permissions.js's canSeePanel, already override-aware — see App.js's own seesPanel
+  // comment). This also fixes the opposite bug the blanket gate had: a role genuinely lacking
+  // 'analytics.store' got NO bell at all, not even for its own time_off notifications.
+  const canSeeEom = !seesPanel || seesPanel(PANEL_BY_ID['eom-dashboard']);
+  // type->panel fallback for the one generic producer with no `link` at all (panel_ownership —
+  // see src/lib/supabase.js's buildAppNotification call site). Anything else with neither a link
+  // nor a mapped type fails CLOSED (not shown) rather than open — same default canSeePanel itself
+  // uses for an unrecognized panel id, and the one that actually closes the leak: the leaked
+  // content in the owner's report was exactly a linkless panel_ownership broadcast.
+  const GENERIC_TYPE_PANEL = { panel_ownership: 'proj' };
+  const canSeeGeneric = (row) => {
+    if (!seesPanel) return true;
+    const panelId = row.link ? String(row.link).split(':')[0] : GENERIC_TYPE_PANEL[row.type];
+    if (!panelId) return false;
+    const panel = PANEL_BY_ID[panelId];
+    return panel ? seesPanel(panel) : true;
+  };
+
   useEffect(() => {
     let live = true;
-    const refresh = () => Promise.all([countUnreadEomCountNotifications(), countUnreadAppNotifications(myId)])
-      .then(([a, b]) => { if (live) setUnread(a + b); }).catch(() => {});
+    const refresh = () => Promise.all([
+      canSeeEom ? countUnreadEomCountNotifications() : Promise.resolve(0),
+      countUnreadAppNotifications(myId),
+    ]).then(([a, b]) => { if (live) setUnread(a + b); }).catch(() => {});
     refresh();
     const id = setInterval(refresh, NOTIF_POLL_MS);
     return () => { live = false; clearInterval(id); };
-  }, [myId]);
+  }, [myId, canSeeEom]);
 
   useEffect(() => {
     if (!open) return;
@@ -911,15 +938,18 @@ function NotificationBell({ onOpenModal, perm }) {
     // app_notifications table (src/engine/app-notifications.js) any future feature can post into.
     // `_source` tags each row so onRowClick/onDismiss below route to the right backing table.
     Promise.all([
-      loadEomCountNotifications({ limit: 20 }).then(rows => rows.map(r => ({ ...r, _source: 'eom' }))),
-      loadAppNotifications({ limit: 20, forUserId: myId }).then(rows => rows.map(r => ({ ...r, _source: 'generic' }))),
+      canSeeEom
+        ? loadEomCountNotifications({ limit: 20 }).then(rows => rows.map(r => ({ ...r, _source: 'eom' })))
+        : Promise.resolve([]),
+      loadAppNotifications({ limit: 20, forUserId: myId })
+        .then(rows => rows.filter(canSeeGeneric).map(r => ({ ...r, _source: 'generic' }))),
     ]).then(([eom, generic]) => {
       if (!live) return;
       const merged = [...eom, ...generic].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       setItems(merged); setLoading(false); setLoadedOnce(true);
     }).catch(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [open, myId]);
+  }, [open, myId, canSeeEom]);
 
   const onRowClick = (row) => {
     if (!row.read_at) {
@@ -951,12 +981,6 @@ function NotificationBell({ onOpenModal, perm }) {
     setItems(prev => prev.filter(r => r.id !== row.id));
     if (!row.read_at) setUnread(u => Math.max(0, u - 1));
   };
-
-  // Same perm as the panel it deep-links into (eom-dashboard widened to 'analytics.store'
-  // 2026-09-28, owner: "Narrower fix, store specific at that level unless overridden in
-  // settings") — a user who can't open that panel gets no bell rather than a dead-end click.
-  // This is exactly the manager/gm/sm_am_dm use case: a GM's own store's EOM count notification.
-  if (perm && !perm('analytics.store')) return null;
 
   const toggle = () => {
     if (!open && toggleRef.current) {
@@ -1180,7 +1204,7 @@ function ViewAsBanner({ viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeO
 
 function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
                     onOpenModal, onLoadFiles, onSaveSession, onRestoreSession, loadMsg, setView,
-                    sessionBanner, onClearSession, userRole, onOpenAdmin, perm,
+                    sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
                     betaMode, onToggleBeta,
                     realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
                     viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel}) {
@@ -1320,7 +1344,7 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
       ),
       // Count-completion notification bell (dispatch #209) — glanceable from anywhere, same
       // "persistent, always one tap away" placement as SAGE/Pre-Brief above.
-      h(NotificationBell, {onOpenModal, perm}),
+      h(NotificationBell, {onOpenModal, seesPanel}),
       // Settings stays in the bar (frequent, one tap); everything else moved into the profile menu
       (!perm||perm('settings.view'))&&btn({className:'btn btn-sm',style:{fontSize:'10px'},
         title:'Settings',
