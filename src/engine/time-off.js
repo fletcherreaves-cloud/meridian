@@ -353,3 +353,87 @@ export function daysRequested(startDate, endDate) {
   if (isNaN(+s) || isNaN(+e) || e < s) return 0;
   return Math.round((e - s) / 86400000) + 1;
 }
+
+// ============================================================================
+// Escalation timers (2026-12-06) -- the decision logic behind scripts/time-off-escalate.mjs's
+// hourly run. Pure: takes already-loaded requests + their snapshotted time_off_approval_steps and
+// a `now`, returns what SHOULD happen; the script does every read/write. Same engine/lib split
+// as the rest of this file, so the step-walking is unit-testable without a database.
+//
+// "Active step" = the step whose step_order equals the request's current_step. Only that step's
+// clock runs -- every later step in the chain is also 'pending' (that's its default), but it
+// isn't live yet and must never be escalated in parallel. A step's clock starts when it BECAME
+// the active step: for the first step in the chain that's the request's created_at; for any later
+// step it's when the step before it was resolved (its escalated_at, or decided_at if a future
+// per-step approval UI advances the chain on an approve). Nothing else in the app writes
+// current_step today -- the escalation job is its first writer.
+//
+// Exhausted chains: a step whose window has elapsed but which has NO later step is deliberately
+// NOT marked 'escalated' -- the schema defines 'escalated' as "this step's clock ran out with no
+// decision and it moved on to the next step", and there is nothing to move on to. Escalating it
+// would leave the request with no live step at all. It's reported as kind:'exhausted' (no write)
+// so the run log surfaces it rather than hiding it.
+// ============================================================================
+
+const _ms = t => { if (t == null || t === '') return NaN; return +(t instanceof Date ? t : new Date(t)); };
+
+// When step `stepOrder` of this request became its active step, as epoch ms (NaN if unknown).
+export function stepActiveSince(request, steps, stepOrder) {
+  const prior = (steps || [])
+    .filter(s => s.stepOrder < stepOrder)
+    .sort((a, b) => b.stepOrder - a.stepOrder)[0];
+  if (prior) {
+    const t = _ms(prior.escalatedAt ?? prior.decidedAt);
+    if (!isNaN(t)) return t;
+  }
+  return _ms(request?.createdAt);
+}
+
+// Input shapes (camelCase, same as src/lib/supabase.js's loaders):
+//   requests: [{ id, status, currentStep, createdAt }]
+//   steps:    [{ id, requestId, stepOrder, escalateAfterHours, decision, decidedAt, escalatedAt }]
+// Returns [{ kind, requestId, stepId, fromStep, toStep, activeSince, dueAt }], kind one of:
+//   'escalate'  -- mark stepId 'escalated' and advance current_step fromStep -> toStep
+//   'advance'   -- repair only: the active step is ALREADY 'escalated' (a previous run's step
+//                  write landed but its current_step write didn't), so only advance current_step;
+//                  never re-escalate or re-log the step
+//   'exhausted' -- window elapsed but no later step exists; no write (see note above)
+// At most one action per request per call: a newly-active step's clock starts at the escalation
+// that activated it, so a chain never cascades through several steps in a single run.
+export function planEscalations({ requests = [], steps = [], now = new Date() } = {}) {
+  const nowMs = _ms(now);
+  const byReq = new Map();
+  for (const s of steps) {
+    if (!byReq.has(s.requestId)) byReq.set(s.requestId, []);
+    byReq.get(s.requestId).push(s);
+  }
+  const out = [];
+  for (const r of requests) {
+    if (r.status !== 'pending') continue;
+    const chain = (byReq.get(r.id) || []).slice().sort((a, b) => a.stepOrder - b.stepOrder);
+    const cur = Number(r.currentStep ?? 1);
+    const active = chain.find(s => s.stepOrder === cur);
+    if (!active) continue;
+    const next = chain.find(s => s.stepOrder > cur) || null;
+
+    if (active.decision === 'escalated') {
+      if (next) out.push({ kind: 'advance', requestId: r.id, stepId: active.id, fromStep: cur, toStep: next.stepOrder, activeSince: null, dueAt: null });
+      continue;
+    }
+    if (active.decision !== 'pending') continue; // approved/denied -- a human acted; not ours
+
+    const hours = active.escalateAfterHours == null ? NaN : Number(active.escalateAfterHours);
+    if (!(hours > 0)) continue; // null = never escalates; 0/negative/garbage treated the same
+    const since = stepActiveSince(r, chain, cur);
+    if (isNaN(since) || isNaN(nowMs)) continue;
+    const dueAt = since + hours * 3600000;
+    if (nowMs < dueAt) continue;
+
+    out.push({
+      kind: next ? 'escalate' : 'exhausted', requestId: r.id, stepId: active.id,
+      fromStep: cur, toStep: next ? next.stepOrder : null,
+      activeSince: new Date(since).toISOString(), dueAt: new Date(dueAt).toISOString(),
+    });
+  }
+  return out;
+}

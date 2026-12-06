@@ -5,6 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildEligibleRoster, resolveApprovalChain, nextOverseerOf, availableDays, blackoutConflicts, daysRequested,
+  planEscalations, stepActiveSince,
 } from '../engine/time-off.js';
 
 describe('buildEligibleRoster', () => {
@@ -203,5 +204,148 @@ describe('daysRequested', () => {
   it('missing dates return 0', () => {
     expect(daysRequested(null, '2026-12-22')).toBe(0);
     expect(daysRequested('2026-12-22', null)).toBe(0);
+  });
+});
+
+// Escalation timers -- planEscalations() is the decision half of scripts/time-off-escalate.mjs.
+// `applyPlan` below mirrors exactly the writes that script makes for each action kind (step ->
+// 'escalated' + escalated_at, request.current_step -> toStep), so a re-plan after applying tests
+// the real idempotency contract: a second run on the resulting state must do nothing.
+describe('planEscalations / stepActiveSince', () => {
+  const T0 = '2026-12-01T12:00:00.000Z';
+  const hoursAfter = (iso, h) => new Date(Date.parse(iso) + h * 3600000).toISOString();
+  const req = (over = {}) => ({ id: 'r1', status: 'pending', currentStep: 1, createdAt: T0, ...over });
+  const step = (stepOrder, over = {}) => ({
+    id: 's' + stepOrder, requestId: 'r1', stepOrder, escalateAfterHours: 24,
+    decision: 'pending', decidedAt: null, escalatedAt: null, ...over,
+  });
+  function applyPlan(state, plan, nowIso) {
+    const requests = state.requests.map(r => ({ ...r }));
+    const steps = state.steps.map(s => ({ ...s }));
+    for (const a of plan) {
+      if (a.kind === 'exhausted') continue;
+      if (a.kind === 'escalate') {
+        const s = steps.find(x => x.id === a.stepId && x.decision === 'pending');
+        if (!s) continue;
+        s.decision = 'escalated'; s.escalatedAt = nowIso;
+      }
+      const r = requests.find(x => x.id === a.requestId && x.currentStep === a.fromStep);
+      if (r) r.currentStep = a.toStep;
+    }
+    return { requests, steps };
+  }
+
+  it('does nothing before the active step\'s window elapses', () => {
+    const plan = planEscalations({ requests: [req()], steps: [step(1), step(2)], now: hoursAfter(T0, 23.9) });
+    expect(plan).toEqual([]);
+  });
+
+  it('escalates the active step once its window elapses, advancing current_step 1 -> 2', () => {
+    const plan = planEscalations({ requests: [req()], steps: [step(1), step(2)], now: hoursAfter(T0, 24) });
+    expect(plan).toHaveLength(1);
+    expect(plan[0]).toMatchObject({ kind: 'escalate', requestId: 'r1', stepId: 's1', fromStep: 1, toStep: 2, activeSince: T0, dueAt: hoursAfter(T0, 24) });
+  });
+
+  it('only the ACTIVE step\'s clock runs -- a later pending step with a shorter window is never escalated in parallel', () => {
+    const steps = [step(1, { escalateAfterHours: 48 }), step(2, { escalateAfterHours: 1 }), step(3)];
+    expect(planEscalations({ requests: [req()], steps, now: hoursAfter(T0, 10) })).toEqual([]);
+  });
+
+  it('running twice is idempotent: the applied state re-plans to nothing (no double escalate, no double log)', () => {
+    const now = hoursAfter(T0, 30);
+    const state = { requests: [req()], steps: [step(1), step(2)] };
+    const first = planEscalations({ ...state, now });
+    expect(first).toHaveLength(1);
+    const after = applyPlan(state, first, now);
+    expect(after.steps.find(s => s.id === 's1')).toMatchObject({ decision: 'escalated', escalatedAt: now });
+    expect(after.requests[0].currentStep).toBe(2);
+    expect(planEscalations({ ...after, now })).toEqual([]);
+  });
+
+  it('the next step\'s clock starts at the escalation that activated it, not at request creation (no cascade)', () => {
+    // Step 1 escalated 30h after submit; step 2 (24h window) must not fire until 24h after THAT.
+    const escalatedAt = hoursAfter(T0, 30);
+    const steps = [step(1, { decision: 'escalated', escalatedAt }), step(2), step(3)];
+    const r = req({ currentStep: 2 });
+    expect(stepActiveSince(r, steps, 2)).toBe(Date.parse(escalatedAt));
+    expect(planEscalations({ requests: [r], steps, now: hoursAfter(T0, 53) })).toEqual([]);
+    expect(planEscalations({ requests: [r], steps, now: hoursAfter(T0, 54) })).toMatchObject([{ kind: 'escalate', stepId: 's2', fromStep: 2, toStep: 3 }]);
+  });
+
+  it('a long outage still escalates only ONE step per run, then the next run waits a fresh window', () => {
+    const steps = [step(1), step(2), step(3)];
+    const now = hoursAfter(T0, 24 * 10); // ten days late
+    const plan = planEscalations({ requests: [req()], steps, now });
+    expect(plan).toHaveLength(1);
+    const after = applyPlan({ requests: [req()], steps }, plan, now);
+    expect(planEscalations({ ...after, now })).toEqual([]);
+  });
+
+  it('advances to the next EXISTING step_order, tolerating gaps in the snapshotted chain (1 -> 3)', () => {
+    const plan = planEscalations({ requests: [req()], steps: [step(1), step(3)], now: hoursAfter(T0, 25) });
+    expect(plan[0]).toMatchObject({ kind: 'escalate', fromStep: 1, toStep: 3 });
+  });
+
+  it('the last step with an elapsed window is reported "exhausted", never marked escalated (nothing to move on to)', () => {
+    const plan = planEscalations({ requests: [req()], steps: [step(1)], now: hoursAfter(T0, 48) });
+    expect(plan).toEqual([expect.objectContaining({ kind: 'exhausted', stepId: 's1', toStep: null })]);
+    const after = applyPlan({ requests: [req()], steps: [step(1)] }, plan, hoursAfter(T0, 48));
+    expect(after.steps[0].decision).toBe('pending');
+    expect(after.requests[0].currentStep).toBe(1);
+  });
+
+  it('a step with escalate_after_hours null (or 0) never escalates', () => {
+    const now = hoursAfter(T0, 24 * 365);
+    expect(planEscalations({ requests: [req()], steps: [step(1, { escalateAfterHours: null }), step(2)], now })).toEqual([]);
+    expect(planEscalations({ requests: [req()], steps: [step(1, { escalateAfterHours: 0 }), step(2)], now })).toEqual([]);
+  });
+
+  it('numeric-as-string escalate_after_hours (PostgREST numeric) is honored', () => {
+    const plan = planEscalations({ requests: [req()], steps: [step(1, { escalateAfterHours: '2.5' }), step(2)], now: hoursAfter(T0, 2.5) });
+    expect(plan).toHaveLength(1);
+  });
+
+  it('non-pending requests (approved/denied/cancelled) are never touched', () => {
+    const now = hoursAfter(T0, 100);
+    for (const status of ['approved', 'denied', 'cancelled']) {
+      expect(planEscalations({ requests: [req({ status })], steps: [step(1), step(2)], now })).toEqual([]);
+    }
+  });
+
+  it('an active step a human already approved/denied is left alone', () => {
+    const now = hoursAfter(T0, 100);
+    expect(planEscalations({ requests: [req()], steps: [step(1, { decision: 'approved', decidedAt: T0 }), step(2)], now })).toEqual([]);
+    expect(planEscalations({ requests: [req()], steps: [step(1, { decision: 'denied', decidedAt: T0 }), step(2)], now })).toEqual([]);
+  });
+
+  it('repair: an active step already "escalated" with current_step not yet advanced plans an advance-only action', () => {
+    const steps = [step(1, { decision: 'escalated', escalatedAt: hoursAfter(T0, 24) }), step(2)];
+    const plan = planEscalations({ requests: [req()], steps, now: hoursAfter(T0, 25) });
+    expect(plan).toEqual([expect.objectContaining({ kind: 'advance', stepId: 's1', fromStep: 1, toStep: 2 })]);
+    const after = applyPlan({ requests: [req()], steps }, plan, hoursAfter(T0, 25));
+    expect(after.steps[0].escalatedAt).toBe(hoursAfter(T0, 24)); // not re-stamped
+    expect(after.requests[0].currentStep).toBe(2);
+  });
+
+  it('a request with no snapshotted steps (no routing configured at submit) is skipped, not crashed on', () => {
+    expect(planEscalations({ requests: [req()], steps: [], now: hoursAfter(T0, 100) })).toEqual([]);
+  });
+
+  it('a step advanced by a human approve starts the next clock at that decided_at', () => {
+    const decidedAt = hoursAfter(T0, 5);
+    const steps = [step(1, { decision: 'approved', decidedAt }), step(2, { escalateAfterHours: 4 }), step(3)];
+    expect(stepActiveSince(req({ currentStep: 2 }), steps, 2)).toBe(Date.parse(decidedAt));
+    expect(planEscalations({ requests: [req({ currentStep: 2 })], steps, now: hoursAfter(T0, 9) })).toMatchObject([{ kind: 'escalate', stepId: 's2' }]);
+  });
+
+  it('several requests are planned independently', () => {
+    const now = hoursAfter(T0, 30);
+    const requests = [req({ id: 'a' }), req({ id: 'b', createdAt: hoursAfter(T0, 20) })];
+    const steps = [
+      step(1, { id: 'a1', requestId: 'a' }), step(2, { id: 'a2', requestId: 'a' }),
+      step(1, { id: 'b1', requestId: 'b' }), step(2, { id: 'b2', requestId: 'b' }),
+    ];
+    const plan = planEscalations({ requests, steps, now });
+    expect(plan.map(p => p.stepId)).toEqual(['a1']);
   });
 });

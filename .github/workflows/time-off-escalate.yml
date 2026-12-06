@@ -1,0 +1,41 @@
+name: Time Off Escalation Timers
+
+on:
+  schedule:
+    # Hourly — escalate any Time Off approval step whose escalate_after_hours window has elapsed.
+    # Minute 17, not :00, to stay off the top-of-hour GitHub Actions scheduling crush.
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Plan and print only, write nothing (1 = on)'
+        required: false
+        default: '0'
+      debug:
+        description: 'Verbose logging (1 = on)'
+        required: false
+        default: '0'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Time Off escalation timers
+        run: node scripts/time-off-escalate.mjs
+        env:
+          VITE_SUPABASE_URL:          ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:  ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TIME_OFF_ESCALATE_DRY_RUN:  ${{ github.event.inputs.dry_run || '0' }}
+          TIME_OFF_ESCALATE_DEBUG:    ${{ github.event.inputs.debug || '0' }}
