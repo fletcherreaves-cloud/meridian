@@ -5594,7 +5594,7 @@ function App() {
         bodyStyle:{display:'flex',flexDirection:'column'},
       }, h(AccessLogPanel,{onClose:()=>goRoute(null)})),
       routePanel==='time-off'&&h(RoutePanelShell,{
-        title:'🌴 Time Off',
+        title:'📅 Time Off',
         subtitle:'Vacation & PTO',
         onBack:()=>goRoute(null),
         bodyStyle:{display:'flex',flexDirection:'column'},
