@@ -238,6 +238,7 @@ const PerformanceReviewsPanel = lazyPanel(() => import('../views/performance-rev
 const NewsPanel = lazyPanel(() => import('../views/news-panel.js').then(m => ({ default: m.NewsPanel })), 'news');
 const SecurityPanel = lazyPanel(() => import('../views/security-panel.js').then(m => ({ default: m.SecurityPanel })), 'security');
 const AccessLogPanel = lazyPanel(() => import('../views/access-log.js').then(m => ({ default: m.AccessLogPanel })), 'access-log');
+const TimeOffPanel = lazyPanel(() => import('../views/time-off.js').then(m => ({ default: m.TimeOffPanel })), 'time-off');
 const StreamHealthPanel = lazyPanel(() => import('../views/stream-health.js').then(m => ({ default: m.StreamHealthPanel })), 'stream-health');
 const CompositeIndicesPanel = lazyPanel(() => import('../views/composite-indices.js').then(m => ({ default: m.CompositeIndicesPanel })), 'composite-indices');
 // ForecastExceptionsPanel — Forecasting Command Center Phase 2 (memory/plan-forecasting-command-
@@ -5082,6 +5083,10 @@ function App() {
         if(modal==='daily-review')   perm('analytics.store')&&goRoute('daily-review');
         if(modal==='security')       perm('security.view')&&goRoute('security');
         if(modal==='access-log')     perm('security.auditLog')&&goRoute('access-log');
+        // No perm gate -- Time Off is for every logged-in role; the panel itself shows only
+        // "My Time Off" to a plain employee and adds Approvals/Admin tabs based on who oversees
+        // what and who holds an explicit time_off_admins grant (RLS-enforced server-side too).
+        if(modal==='time-off')       goRoute('time-off');
         if(modal==='stream-health')  perm('data.upload')&&goRoute('stream-health');
         if(modal==='composite-indices') perm('analytics.store')&&goRoute('composite-indices');
         if(modal==='forecast-exceptions') perm('analytics.forecasting')&&goRoute('forecast-exceptions');
@@ -5502,6 +5507,12 @@ function App() {
         onBack:()=>goRoute(null),
         bodyStyle:{display:'flex',flexDirection:'column'},
       }, h(AccessLogPanel,{onClose:()=>goRoute(null)})),
+      routePanel==='time-off'&&h(RoutePanelShell,{
+        title:'🌴 Time Off',
+        subtitle:'Vacation & PTO',
+        onBack:()=>goRoute(null),
+        bodyStyle:{display:'flex',flexDirection:'column'},
+      }, h(TimeOffPanel,{onClose:()=>goRoute(null)})),
       routePanel==='stream-health'&&h(RoutePanelShell,{
         title:'📡 Stream Health',
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',

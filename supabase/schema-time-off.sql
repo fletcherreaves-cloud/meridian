@@ -189,6 +189,16 @@ drop policy if exists "time_off_requests: self insert" on public.time_off_reques
 create policy "time_off_requests: self insert" on public.time_off_requests for insert
   with check ( person_id = auth.uid() );
 
+-- Admin-awarded supplemental time off (owner decision, 2026-12-05 -- "leave the ability to award
+-- provisional or additional time off to admin") needs a SEPARATE insert policy: the self-insert
+-- policy above requires person_id = auth.uid(), which an admin awarding time off to someone ELSE
+-- can never satisfy. Found while writing the real award-time-off loader (src/lib/supabase.js),
+-- not caught when this table was first drafted -- additive (both policies are PERMISSIVE, so
+-- either satisfies the INSERT check), nothing above changes.
+drop policy if exists "time_off_requests: admin insert" on public.time_off_requests;
+create policy "time_off_requests: admin insert" on public.time_off_requests for insert
+  with check ( public.is_time_off_admin() );
+
 -- Update covers two real cases this schema deliberately does NOT separate at the DB layer
 -- (the app enforces which fields each case may touch): the requester cancelling their own
 -- still-pending request, and an overseeing approver recording a decision (status/current_step/

@@ -1,0 +1,148 @@
+# Time Off (Vacation + PTO) system
+
+> Referenced by `supabase/schema-time-off.sql`'s own header comment since the schema was first
+> drafted (2026-12-05) -- this file did not actually exist until 2026-12-06, when the real build
+> landed. If a future session finds this reference dangling again, that is exactly the "commit
+> every memory file in the same commit as the work that cites it" trap CLAUDE.md's Dev Rules
+> section warns about -- this file is being created specifically to close that gap, not just to
+> document the feature.
+
+## Status (2026-12-06)
+
+- **Schema: LIVE in production Supabase** (owner go-ahead given 2026-12-05/06). 11 tables, RLS on
+  all of them, 5 functions, 3 triggers, `profiles.phone`/`phone_source`/`phone_verified_at`.
+- **Real application code: LIVE** -- `src/engine/time-off.js` (pure logic), ~40 new loader/
+  mutation functions in `src/lib/supabase.js`, `src/views/time-off.js` (the panel), registered in
+  `panel-registry.js` as `kind:'test-kitchen'`, `section:'people'`, `route:true`.
+- Mockup (Artifact, built earlier in the same overall effort) is now superseded by the real build
+  -- kept only as the original visual reference, not the thing to extend going forward.
+
+## Design decisions (owner, 2026-12-05 -- all still the source of truth)
+
+- **Front-loaded annual grants**, not accrual-per-period. Two separate buckets: vacation and PTO.
+  A third bucket, `unpaid`, exists only for the admin-award exception path (never self-service,
+  never balance-backed).
+- **Carryover is configurable**: `use_it_or_lose_it` / `capped_carryover` (with a cap) /
+  `unlimited_carryover`. New-hire proration is also configurable (`full_grant_day_one` /
+  `prorated_by_month` / `prorated_by_day`), with `adjusted_days` on `time_off_balances` as a
+  deliberate manual-override escape hatch on top of whichever formula runs -- "allow a simple
+  override or input to establish awarded time off values."
+- **The balance is the balance.** No approval can push a balance below zero -- enforced by a DB
+  trigger (`enforce_time_off_balance()`), not left to the app to remember on every approval path.
+  The ONE exception is an admin-awarded request (`awarded_by is not null`), which bypasses the
+  floor entirely and can be marked paid or unpaid.
+- **N-level approval chain**, snapshotted from `time_off_approval_routing` onto
+  `time_off_approval_steps` AT SUBMIT TIME, so a later routing edit never rewrites a request
+  already in flight. Resolution order: an individual (`person_id`) override > a store (`loc`)
+  override > the org-wide default (both null). A district/patch-tier person (AS/OM/DO) with no
+  explicit override resolves through the real reports-to graph (`staff_assignments` /
+  `assignment-graph.js`), not a second org map -- flagged in the schema's own header as depending
+  on `omGroups` actually being populated, which it isn't yet (a pre-existing gap, not something
+  this build introduced or can close alone).
+- **Blackout dates** are store-scoped or org-wide (`loc` null), each carrying a `requires_level`
+  -- the minimum role seniority allowed to override that window. Transparent by design (public
+  read), same as approval routing.
+- **Time Off Admin is its own authority tier**, separate from the main RBAC ladder: "Only Time
+  Off Admin should be allowed to make those decisions [policy/routing/blackout edits]... I want my
+  primary role to simply remain able to access everything." `is_time_off_admin()` mirrors the
+  existing level-1 (admin/owner) bypass server-side rather than re-deriving a second "who's the
+  boss" rule; everyone else needs an explicit `time_off_admins` grant from an existing admin or a
+  `super_admin`.
+- **Privacy, not just UI cosmetics**: the requester never sees who else is off on their dates,
+  only a count ("2 teammates already off these dates"). This is enforced by
+  `time_off_overlap_count()`, a `SECURITY DEFINER` SQL function that returns an `int`, never rows
+  -- a UI label alone would not have been sufficient, since the requester's own `accessible_locs`
+  almost certainly already covers their own store (that's what the team calendar feature needs),
+  so a raw `select` against `time_off_requests` would already return other people's names to
+  them. The approver's path is unchanged -- full rows, names included, by design.
+- **Eligible-candidate sourcing is a two-source union, done in the app layer, not SQL**: LifeLenz
+  (`lifelenz_employee_roster`/`lifelenz_employee_contact`) union `staff_assignments` (the app's
+  own org-assignment system of record), each person tagged with a provenance ("lifelenz" /
+  "staff_assignment" / "both") shown as an info-hover in Users & Balances. Deliberately NOT a SQL
+  view -- `staff_assignments`' "current holder" resolution (latest `start_date` wins, a recursive
+  reports-to graph for AS/OM/DO) already exists in `src/engine/assignment-graph.js`; re-deriving
+  it in SQL would be exactly the "two files that can disagree" trap CLAUDE.md's Dev Rules warn
+  about. **Real constraint found while building this (2026-12-06), not anticipated when the
+  schema was drafted**: `lifelenz_employee_roster`'s RLS is wage-data-gated to Owner/Admin/DO only
+  (same tier as the pay-rate table it sits next to) -- a GM-tier Time Off Admin querying it gets
+  ZERO rows back, not a subset. `lifelenz_employee_contact` (email/phone) has no such gate and is
+  loc-scoped like everything else. So for any caller who isn't admin/owner/DO, the LifeLenz half
+  of the union legitimately contributes nothing beyond contact info -- `profiles`/
+  `staff_assignments` are the reliable source of name/role for everyone else. This is documented
+  behavior, not a bug to "fix" by loosening that table's RLS.
+- **Sync Exceptions guardrails** (owner decision, 2026-12-05): "I want to make sure if someone is
+  marked inactive by mistake it is easily recoverable by admin and all other actions logged
+  appropriately" -- applied to BOTH exception directions (new/possibly-eligible AND flagged-
+  inactive), not just one. Nothing is a one-way door: deactivating someone flips a status field
+  that flips back exactly as easily (`time_off_account_status`, never deleted, only
+  reactivated-in-place); dismissing a new-candidate suggestion just hides it until undone
+  (`time_off_exception_dismissals`, same never-deleted convention). Logging is structural, not a
+  convention the app has to remember: a DB trigger on each table writes to `time_off_audit_log`
+  automatically. The one action neither trigger covers -- "Mark as transfer" (no status change at
+  all, by design) -- gets an explicit app-side `writeTimeOffAuditLog()` call instead; found and
+  fixed while building the real UI (2026-12-06), not caught when the schema was drafted.
+
+## Two real bugs found while wiring the schema to real code (2026-12-06), both fixed live
+
+1. **RLS policies used the wrong array-membership syntax.** `ltrim(loc,'0') = any((select
+   public.my_locs()))` fails with `ERROR 42883: operator does not exist: text = text[]` --
+   Postgres treats `= ANY (subquery)` as subquery-ROW semantics, not array semantics, even when
+   the subquery returns a single `text[]` value. `schema-rls-phase2-loc.sql` (the file that built
+   `my_locs()` in the first place) already documents this exact trap and its fix: `in (select
+   unnest((select public.my_locs())))`. The draft schema's own header comment claimed to follow
+   "this repo's own proven pattern" but didn't actually use it -- fixed across all 7 occurrences.
+   First run failed and rolled back cleanly (confirmed zero `time_off_*` tables existed before
+   the fix), so there was no partial-apply cleanup needed.
+2. **`time_off_requests` had no INSERT policy an admin could use to award time off to someone
+   else.** The only INSERT policy was `with check (person_id = auth.uid())` -- self-insert only.
+   The owner's own "leave the ability to award provisional or additional time off to admin"
+   requirement needs an admin inserting a row with `person_id` = the AWARDEE, not themselves.
+   Added an additive `"time_off_requests: admin insert"` policy (`with check
+   (public.is_time_off_admin())`) -- both policies are PERMISSIVE, so either satisfies the INSERT
+   check; nothing about the existing self-insert path changed.
+
+## Known gap, deliberately not fixed in this pass (flagged, not silent)
+
+**None of the 11 `time_off_*` tables carry `tenant_id`**, unlike every other tenant-scoped table
+in this schema (CLAUDE.md standing rule: "tenant_id + tenant-scoped RLS from day one"; see
+`schema-multitenant-phase1.sql`'s retrofit of every pre-existing table). Found while writing the
+loaders, not before. Deliberately NOT retrofitted in this pass: the real combined tenant+loc RLS
+pattern on a mature table (`qsr_fob`) turned out to stack THREE separate policy sets per command
+(a permissive `public read`/`write` pair, a loc-scope `ALL` policy, and RESTRICTIVE
+`tenant_select`/`tenant_insert`/`tenant_update`/`tenant_delete` policies keyed off
+`current_tenant_id()`) -- materially more involved than "add a column," and getting the
+RESTRICTIVE-vs-PERMISSIVE semantics wrong in a security-sensitive area is a worse outcome than
+leaving a single-tenant-only gap for now. Functionally identical either way today (there is
+exactly one tenant in production), and multi-tenant deployment is an explicit FUTURE roadmap item
+(CLAUDE.md's P4), not a current requirement. **Close this before onboarding a second real
+tenant** -- not before then.
+
+## What the real build covers (2026-12-06)
+
+- `src/engine/time-off.js`: `buildEligibleRoster`, `resolveApprovalChain`, `nextOverseerOf`,
+  `availableDays`, `blackoutConflicts`, `daysRequested`. Pure logic, no Supabase calls -- tested
+  in `src/__tests__/time-off-engine.test.js` (28 tests).
+- `src/lib/supabase.js`: full I/O layer -- every table has a loader, every write path logs to
+  `time_off_audit_log` (either via its own DB trigger, for the two tables that have one, or an
+  explicit `writeTimeOffAuditLog()` call otherwise).
+- `src/views/time-off.js`: My Time Off (balances, request form with overlap-count + blackout
+  warnings, draft autosave/resume, my request list with cancel), Approvals (pending decisions
+  scoped to who the caller oversees, full names, approve/deny), Admin (Users & Balances with
+  provenance badges and inline balance editing, Sync Exceptions with the reversibility
+  guardrails above, Policies with org defaults + read-only routing/blackout/admin lists).
+
+## Deferred to a documented follow-up (not silently dropped)
+
+- **Approval-routing mass-edit UI.** `saveTimeOffApprovalRoutingRow`/
+  `deleteTimeOffApprovalRoutingRow` exist in `src/lib/supabase.js`; the Policies tab shows the
+  resolved chain read-only today. A real per-row/mass editor is the next slice.
+- **Escalation timers firing automatically.** `escalate_after_hours` is stored and snapshotted,
+  but nothing currently walks it forward -- needs a scheduled job (same shape as
+  `scripts/sage-run.mjs`'s hourly Action), not a UI concern.
+- **A separate mobile layout.** The one panel is responsive instead of the mockup's separate
+  `Request-Mobile.dc.html` page.
+- **Sync Exceptions' "new or possibly eligible" / "flagged inactive" detection** currently reads
+  straight off `buildEligibleRoster`'s own `lifelenzStatus` field -- it has not yet been
+  reconciled against a real day-over-day LifeLenz roster diff the way the mockup's framing
+  ("compared against the live LifeLenz roster pull") implies. Good enough to ship on, worth
+  revisiting once there's real roster churn to test against.
