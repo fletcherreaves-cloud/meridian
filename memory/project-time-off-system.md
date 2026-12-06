@@ -543,3 +543,141 @@ exactly the same environment limitation `e2e/time-off.spec.js`'s own header alre
 The render-level behavior with real people/requests/blackouts in them is covered by the 12 new
 unit/render tests instead, using synthetic data, same pattern as this file's own earlier
 `ApprovalsTab`/`blackoutOverrideInfo` test coverage.
+
+---
+
+## Mockup-parity pass: flat admin tabs, Users & Balances toolbar, Reports tab (v5.931, 2026-12-06)
+
+Owner tested the live app side-by-side with the mockup the same night and gave three pieces of
+direct feedback: (1) Users & Balances needs an "All Stores" location dropdown, an "Invite from
+LifeLenz Roster" button, and a "+ Add User Manually" form; (2) the top-level tabs should be the
+mockup's flat, peer-level underline tabs, not a nested "Admin" wrapper with its own sub-tab row;
+(3) a real Reports tab, which did not exist before this pass.
+
+### A. Flat tab restructure
+
+`TimeOffPanel`'s single `tab` state now drives EVERY screen directly -- `adminTab` (the old nested
+sub-tab state) is gone entirely. `visibleTimeOffTabs({isAdmin, iOversee})` (exported, pure, in
+`src/views/time-off.js`) is the one rule: My Time Off + Team Calendar always; Approvals shown to
+an admin (always, even with nothing pending) OR a non-admin overseer (only when they actually have
+something to decide -- unchanged from before this pass); Users & Balances / Sync Exceptions /
+Routing / Reports / Policies shown to an admin only, all as FLAT peers, not nested.
+
+**Judgment call, as the task asked for one:** the mockup's own real admin nav (read directly from
+`AdminReports.dc.html`/`AdminUsers.dc.html`) only names four flat tabs -- Approvals / Users &
+Balances / Reports / Policies. This app's admin surface is bigger (Sync Exceptions, Approval
+Routing both pre-date this dispatch and have no mockup page of their own). They're kept as
+additional flat peer tabs, ordered after the mockup's own four, rather than removed or folded back
+under a wrapper -- hiding working functionality was never asked for, only the visual/structural
+flatness was.
+
+New shared component, `UnderlineTabs` (`src/components/PersonBadge.js`): bold text + an accent
+bottom border on the active tab, muted/borderless on the rest. This is NOT a new visual invention
+-- the identical shape was already hand-rolled inline in ~15 files across this codebase
+(`record-day.js`'s `S.tab`, `admin.js`, `store-dash.js`, `labor-tools.js`, `fob-eom.js`,
+`performance-reviews.js`, `task-queue.js`, `yearly-projections.js`, `store-analytics.js`,
+`analytics.js`, among others) -- grepped for before writing it, per CLAUDE.md's "check whether a
+helper exists" rule; none of those had been promoted to a shared component, so this is the first
+extraction, not a 16th hand-copy.
+
+### B. Users & Balances toolbar
+
+- **"All Stores" location filter** -- the SAME shared `LocationSelector` (`components/
+  PanelControls.js`, `mode:'full', variant:'dropdown'`) every other admin panel in this app already
+  uses for location scoping (composite-indices.js, above-store-onepager.js), not a second
+  hand-rolled dropdown. A district/patch-tier roster row (`loc===null`) is excluded once a
+  specific State/Patch/Store scope is picked (same documented tradeoff the Reports tab makes below)
+  -- visible again under "All Stores".
+- **"Invite from LifeLenz Roster"** -- opens `RosterInviteModal` (exported), listing
+  `eligibleRoster` rows with `!row.personId`. **Found and fixed a real pre-existing gap while
+  building this**: `AdminSyncTab`'s own "Invite" button (shipped earlier, 2026-12-06) only ever
+  called `dismissTimeOffException({reason:'invited'})` -- it labeled a candidate "invited" without
+  actually sending anything. The new modal's `invite()` does BOTH: a REAL magic-link sign-in
+  (`supabase.auth.signInWithOtp`, byte-identical to `admin.js`'s own `UsersTab.sendInvite()` --
+  same `emailRedirectTo` computation, same call shape, just additionally passing
+  `options.data:{name}` so `handle_new_user()`'s trigger-created profile gets a real name instead
+  of the email-local-part fallback) AND the existing dismiss-as-invited call, so the sync exception
+  also clears. A candidate with no email on file gets an honest "cannot send a sign-in link"
+  message instead of silently failing or guessing an address.
+- **"+ Add User Manually"** -- opens `AddUserManuallyModal` (exported): Full name / Email / Role
+  (`DEFAULT_ROLES` minus `admin`/`owner` -- a manual-add form is not the place to mint a new
+  top-tier account by accident, a judgment call made here, not asked for explicitly) / Store scope
+  (same `LocationSelector`) / an App-access `SegmentedPills` toggle. Sends the same real
+  `signInWithOtp` invite, then makes a **best-effort** attempt to apply the chosen role + store
+  immediately via the same `profiles.update({role})`/`({accessible_locs})` calls `admin.js`'s own
+  `UsersTab` makes (looked up by email after a short delay, mirroring observed OTP-creates-the-row
+  timing). **This can genuinely fail** -- `schema.sql`'s `"profiles: admin all"` RLS policy only
+  grants a `profiles` UPDATE to `get_my_role() = 'admin'` LITERALLY, not even `'owner'`, and
+  definitely not a `time_off_admins` grant (that's its own authority tier, scoped to the
+  `time_off_*` tables only). A Time Off Admin who isn't role `admin` will see the invite send
+  successfully and the role/store apply fail with a real RLS error message, surfaced honestly --
+  never silently swallowed or reported as success. This is a pre-existing `profiles` RLS gap, not
+  something this dispatch introduced or is in scope to fix.
+  - **The App-access toggle is real and interactive, but its "Time Off only" position restricts
+    NOTHING yet, by explicit task instruction.** A separate, parallel dispatch is wiring the real
+    `panel_access_overrides` table + `loadPanelAccessOverrides`/`savePanelAccessOverride`/
+    `deletePanelAccessOverride` functions this would need, and may not be merged yet -- this
+    dispatch does not depend on code that might not exist. Every invite from this form ships with
+    normal role-based access (what "Full Meridian access" means) regardless of which position is
+    selected, with an honest inline note next to the toggle when "Time Off only" is picked:
+    *"Scoped access takes effect once the access-control rollout lands -- this invite ships with
+    normal role-based access for now."* **Do not silently make this real without also wiring it
+    through the actual override table** -- the note exists specifically so nobody mistakes this
+    for a shipped restriction.
+
+### C. Reports tab (new)
+
+`AdminReportsTab` (exported) + `timeOffUtilizationReport()`/`timeOffReportCsvRows()`
+(`src/engine/time-off.js`, pure, no Supabase) -- built entirely from `balances`/`policies` this
+panel already loads for other tabs, no new Supabase read.
+
+- **Scope selector**: Organization / Operator / Patch / Location, via the SAME shared
+  `LocationSelector` ("Operator" = the State tier -- OK/FL ARE the two real operators, MCDOK/
+  Emerald Arches, per CLAUDE.md's Organization Context) -- plus an **Individual** leaf that
+  selector doesn't have, added as a second `<select>` that appears once a single Location is
+  picked, per the task's own "adapt if it needs a leaf this app's existing selector doesn't have"
+  instruction. Not a second parallel location picker.
+- **KPI row**: Days granted / Days used / Utilization % / At risk of forfeiture -- all direct sums
+  over `time_off_balances` rows (`grantedDays+carriedInDays+adjustedDays` vs `usedDays`), excluding
+  the `unpaid` bucket (schema's own documented design: never balance-backed, so it has no
+  utilization to report).
+- **At-risk-of-forfeiture is driven by the REAL, already-editable carryover policy**
+  (`time_off_policies.carryoverRule`/`carryoverCapDays`, the same fields `AdminPoliciesTab` edits),
+  not a guessed threshold: `use_it_or_lose_it` flags every unused day; `capped_carryover` flags only
+  the amount OVER the cap; `unlimited_carryover` never flags anyone.
+- **Utilization by store**: grouped by `loc`, with a district/patch person (`loc===null`) bucketed
+  under its own "District/patch" row rather than silently dropped -- documented in the engine
+  function's own header as the same loc-scoping tradeoff the Users & Balances filter makes.
+- **Export CSV** reuses the shared `exportReportCSV` contract (`src/utils/report-export.js`)
+  instead of a 21st hand-rolled CSV-via-Blob.
+
+### Verification
+
+25 new unit/render tests
+(`src/__tests__/dispatch-time-off-admin-ia-reports-2026-12-06.test.js`): the flat-tab rule and its
+Approvals judgment call, `UnderlineTabs` rendering, `timeOffUtilizationReport`'s bucket
+aggregation/scope filtering/all three carryover formulas/district-patch handling, the CSV shape,
+the Reports tab's KPIs and at-risk banner, the Users & Balances location filter actually narrowing
+the roster list, and both invite modals' real `signInWithOtp` calls (including the honest no-email
+and deferred-toggle messages). Full suite (1000 files / 9189 tests) and `npm run build` both clean;
+this panel is lazy-loaded (`lazyPanel`) so the eager payload is unchanged (749.11 KB gzipped, same
+before/after) -- the lazy `time-off` chunk grew from 15.92 KB to 19.67 KB gzipped.
+
+**Screenshots taken**, not assumed: since this sandbox's Supabase session has no real admin login
+(same documented limitation as the Team Calendar pass above), the Admin screens were screenshotted
+via a throwaway, never-committed Vite-served HTML harness that mounts the REAL exported
+`AdminUsersTab`/`AdminReportsTab`/`UnderlineTabs`/`visibleTimeOffTabs` with synthetic roster/
+balance data -- not a mockup redraw. Verified live, at both 1280px and 390px width, with
+`page.on('console'/'pageerror')` wired: the flat tab row, the location filter actually narrowing
+the roster, the Add User Manually form, the Invite from LifeLenz Roster picker, and the Reports
+tab's KPI row + at-risk banner + utilization bars all render correctly with zero console errors
+(only the expected harmless `favicon.ico` 404 every page load produces) and no horizontal overflow
+at phone width.
+
+**Deliberately left out of scope, explained:**
+- The "Time Off only" App-access restriction itself (see section B above) -- depends on the
+  parallel `panel_access_overrides` dispatch.
+- The pre-existing `profiles` RLS gap (`"profiles: admin all"` only matching role `admin`, not
+  `owner` or a Time Off Admin grant) -- flagged, not fixed; out of this dispatch's blast radius.
+- A project-wide promotion of `UnderlineTabs` to the ~15 other files that already hand-roll the
+  identical pattern -- flagged as a real, measured opportunity, not this dispatch's scope.

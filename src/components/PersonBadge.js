@@ -116,3 +116,30 @@ export function IconButton({ kind, tone = 'good', onClick, disabled, title, size
     },
   }, ICON_GLYPH[kind] || kind);
 }
+
+// A flat row of PEER tabs -- bold text + a bottom border on the active one, muted/borderless on
+// the rest. This is the mockup's own top-nav idiom (owner, 2026-12-06: "the tabs at top...
+// really want the look and feel of the mockup here" -- AdminReports.dc.html/AdminUsers.dc.html's
+// real nav is flat underline tabs, not nested pill groups). NOT a new visual invention: the
+// identical shape (border-bottom: 2px solid <accent> on active, transparent on inactive, bold
+// active / muted inactive text) is already hand-rolled inline in ~15 files across this codebase
+// (record-day.js's `S.tab`, src/views/admin.js, store-dash.js, labor-tools.js, fob-eom.js,
+// performance-reviews.js, task-queue.js, yearly-projections.js, store-analytics.js, analytics.js,
+// among others) -- found by grepping `borderBottom.*2px solid` before writing this, per CLAUDE.md's
+// "check whether a helper exists before writing one" rule. None of those had been promoted to a
+// shared component yet, so this is the first extraction, not a 16th hand-copy -- new/touched
+// peer-tab bars (starting with Time Off's own restructure) should use this instead of adding a
+// 17th. `tabs`: [{id,label}]; `value`/`onChange` same contract as SegmentedPills above.
+export function UnderlineTabs({ tabs, value, onChange }) {
+  return div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap', borderBottom: '.5px solid var(--bdr)' } },
+    (tabs || []).map(t => h('button', {
+      key: t.id, type: 'button', onClick: () => onChange(t.id),
+      style: {
+        padding: '10px 14px', border: 'none', background: 'none', cursor: 'pointer',
+        fontSize: 13, fontWeight: value === t.id ? 800 : 600,
+        color: value === t.id ? 'var(--text)' : 'var(--text3)',
+        borderBottom: value === t.id ? '2px solid var(--accent,#f5bc00)' : '2px solid transparent',
+        marginBottom: -1, whiteSpace: 'nowrap',
+      },
+    }, t.label)));
+}
