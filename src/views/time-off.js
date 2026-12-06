@@ -28,10 +28,10 @@ import {
   loadTimeOffRequestDraft, saveTimeOffRequestDraft, clearTimeOffRequestDraft, loadTimeOffAccountStatus,
   setTimeOffAccountStatus, loadTimeOffExceptionDismissals, dismissTimeOffException, undoTimeOffExceptionDismissal,
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
-  saveTimeOffApprovalSteps, writeTimeOffAuditLog,
+  saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
 } from '../lib/supabase.js';
 import { buildEligibleRoster, resolveApprovalChain, availableDays, blackoutConflicts, daysRequested } from '../engine/time-off.js';
-import { sNameC, unpadLoc } from '../constants.js';
+import { sNameC, unpadLoc, STORE_NAMES } from '../constants.js';
 
 const { useState, useEffect, useCallback, useMemo, useRef } = React;
 const h = React.createElement;
@@ -381,6 +381,118 @@ function AdminSyncTab({ roster, accountStatus, dismissals, onChanged }) {
 // ============================================================================
 // Admin > Policies
 // ============================================================================
+// ============================================================================
+// Admin > Routing -- who approves what. Resolution order (engine/time-off.js's
+// resolveApprovalChain, unchanged by this UI): an individual override > a store override >
+// the org-wide default. Without at least an org-wide default row, a submitted request's
+// approval chain snapshots to [] -- not a crash, just no formally resolvable approver, so the
+// banner below says that plainly rather than letting an admin discover it by submitting a test
+// request.
+// ============================================================================
+const STORE_OPTIONS = Object.keys(STORE_NAMES).sort((a, b) => sNameC(a).localeCompare(sNameC(b)));
+
+function AdminRoutingTab({ routing, roster, onChanged }) {
+  const [scope, setScope] = useState('org');
+  const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
+  const [personId, setPersonId] = useState('');
+  const [stepOrder, setStepOrder] = useState('1');
+  const [approverPersonId, setApproverPersonId] = useState('');
+  const [escalateAfterHours, setEscalateAfterHours] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const approverOptions = roster.filter(r => r.personId); // only a real login can be an approver
+  const requesterOptions = roster.filter(r => r.personId);
+  const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
+
+  async function addRow() {
+    if (!approverPersonId) { setMsg('Pick an approver first.'); return; }
+    if (scope === 'store' && !loc) { setMsg('Pick a store first.'); return; }
+    if (scope === 'person' && !personId) { setMsg('Pick a person first.'); return; }
+    setSaving(true); setMsg('');
+    const { error } = await saveTimeOffApprovalRoutingRow({
+      loc: scope === 'store' ? loc : null,
+      personId: scope === 'person' ? personId : null,
+      stepOrder: Number(stepOrder) || 1,
+      approverPersonId,
+      escalateAfterHours: escalateAfterHours ? Number(escalateAfterHours) : null,
+    });
+    setSaving(false);
+    if (error) { setMsg('Could not save: ' + error); return; }
+    setApproverPersonId(''); setEscalateAfterHours(''); setStepOrder('1'); setMsg('Added.');
+    onChanged();
+  }
+
+  async function removeRow(id) {
+    await deleteTimeOffApprovalRoutingRow(id);
+    onChanged();
+  }
+
+  const orgRows = routing.filter(r => !r.loc && !r.personId);
+  const storeRows = routing.filter(r => r.loc);
+  const personRows = routing.filter(r => r.personId);
+
+  function rowLine(r) {
+    return `step ${r.stepOrder} → ${nameOf(r.approverPersonId)}` + (r.escalateAfterHours ? ` (escalates after ${r.escalateAfterHours}h)` : '');
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    Banner({ tone: orgRows.length ? 'info' : 'warn' },
+      orgRows.length
+        ? 'Resolution order for a new request: an individual override, then a store override, then this org-wide default.'
+        : 'No org-wide default is configured yet -- any store or person without their own override will submit with no resolvable approver. Add at least one org-wide row below.'),
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a routing step'),
+      div({ style: { display: 'flex', gap: 8 } },
+        [['org', 'Org-wide default'], ['store', 'Store override'], ['person', 'Individual override']].map(([id, label]) => btn({
+          key: id, onClick: () => setScope(id),
+          style: { flex: 1, padding: '8px', borderRadius: 8, border: scope === id ? '1.5px solid var(--good)' : '.5px solid var(--bdr)',
+            background: scope === id ? 'var(--surf2)' : 'transparent', fontWeight: 700, fontSize: 11.5, color: 'var(--text)', cursor: 'pointer' },
+        }, label)),
+      ),
+      scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
+        h('select', { value: loc, onChange: e => setLoc(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sNameC(l))))),
+      scope === 'person' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'For this specific person'),
+        h('select', { value: personId, onChange: e => setPersonId(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          h('option', { value: '' }, '— choose —'),
+          requesterOptions.map(r => h('option', { key: r.personId, value: r.personId }, r.name)))),
+      div({ style: { display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 10 } },
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Approver'),
+          h('select', { value: approverPersonId, onChange: e => setApproverPersonId(e.target.value),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+            h('option', { value: '' }, '— choose —'),
+            approverOptions.map(r => h('option', { key: r.personId, value: r.personId }, r.name)))),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Step'),
+          h('input', { type: 'number', min: 1, value: stepOrder, onChange: e => setStepOrder(e.target.value),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Escalate after (hrs)'),
+          h('input', { type: 'number', min: 1, value: escalateAfterHours, placeholder: 'never', onChange: e => setEscalateAfterHours(e.target.value),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      ),
+      msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
+      btn({ onClick: addRow, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+        saving ? 'Saving…' : 'Add step'),
+    )),
+    [
+      ['Org-wide default', orgRows],
+      ['Store overrides', storeRows],
+      ['Individual overrides', personRows],
+    ].map(([title, rows]) => card(div({ style: { padding: 16 }, key: title },
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `${title} · ${rows.length}`),
+      !rows.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'None configured.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, rows.map(r =>
+          div({ key: r.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+            div({ style: { fontSize: 12, color: 'var(--text2)' } },
+              (r.loc ? sNameC(unpadLoc(r.loc)) + ' · ' : r.personId ? nameOf(r.personId) + ' · ' : '') + rowLine(r)),
+            btn({ onClick: () => removeRow(r.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
+          ))),
+    ), { key: title })),
+  );
+}
+
 function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChanged }) {
   const [form, setForm] = useState(policies || {});
   const [saving, setSaving] = useState(false);
@@ -414,14 +526,6 @@ function AdminPoliciesTab({ policies, routing, blackouts, admins, roster, onChan
           h('option', { value: 'unlimited_carryover' }, 'Unlimited carryover'))),
       btn({ onClick: save, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Saving…' : 'Save defaults'),
-    )),
-    card(div({ style: { padding: 16 } },
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, 'Approval routing (read-only -- per-row edits via admin tooling)'),
-      !routing.length ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'No routing configured -- requests have no resolvable approver yet.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } }, routing.map(r =>
-          div({ key: r.id, style: { fontSize: 12, color: 'var(--text2)' } },
-            `${r.personId ? 'Individual override for ' + nameOf(r.personId) : r.loc ? sNameC(unpadLoc(r.loc)) : 'Org-wide default'} · step ${r.stepOrder} → ${nameOf(r.approverPersonId)}` +
-            (r.escalateAfterHours ? ` (escalates after ${r.escalateAfterHours}h)` : '')))),
     )),
     card(div({ style: { padding: 16 } },
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, 'Blackout dates'),
@@ -530,14 +634,15 @@ export function TimeOffPanel({ onClose }) {
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, onDecided: loadAll }),
       tab === 'admin' && div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
         div({ style: { display: 'flex', gap: 6 } },
-          ['users', 'sync', 'policies'].map(id => btn({
+          ['users', 'sync', 'routing', 'policies'].map(id => btn({
             key: id, onClick: () => setAdminTab(id),
             style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
               background: adminTab === id ? 'var(--surf2)' : 'transparent', color: adminTab === id ? 'var(--text)' : 'var(--text2)' },
-          }, id === 'users' ? 'Users & Balances' : id === 'sync' ? 'Sync Exceptions' : 'Policies')),
+          }, id === 'users' ? 'Users & Balances' : id === 'sync' ? 'Sync Exceptions' : id === 'routing' ? 'Routing' : 'Policies')),
         ),
         adminTab === 'users' && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll }),
         adminTab === 'sync' && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, onChanged: loadAll }),
+        adminTab === 'routing' && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll }),
         adminTab === 'policies' && h(AdminPoliciesTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll }),
       ),
     ),
