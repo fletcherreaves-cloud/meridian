@@ -28,6 +28,7 @@
 
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { planEscalations } from '../src/engine/time-off.js';
+import { buildAppNotification } from '../src/engine/app-notifications.js';
 
 const URL     = process.env.VITE_SUPABASE_URL;
 const SERVICE = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -44,7 +45,7 @@ async function loadPending(db) {
   const requests = [], steps = [];
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await db.from('time_off_requests')
-      .select('id, status, current_step, created_at, time_off_approval_steps(id, request_id, step_order, escalate_after_hours, decision, decided_at, escalated_at)')
+      .select('id, status, current_step, created_at, time_off_approval_steps(id, request_id, step_order, approver_person_id, escalate_after_hours, decision, decided_at, escalated_at)')
       .eq('status', 'pending')
       .order('created_at', { ascending: true })
       .range(from, from + PAGE - 1);
@@ -53,8 +54,8 @@ async function loadPending(db) {
       requests.push({ id: r.id, status: r.status, currentStep: r.current_step, createdAt: r.created_at });
       for (const s of r.time_off_approval_steps || []) {
         steps.push({
-          id: s.id, requestId: s.request_id, stepOrder: s.step_order, escalateAfterHours: s.escalate_after_hours,
-          decision: s.decision, decidedAt: s.decided_at, escalatedAt: s.escalated_at,
+          id: s.id, requestId: s.request_id, stepOrder: s.step_order, approverPersonId: s.approver_person_id,
+          escalateAfterHours: s.escalate_after_hours, decision: s.decision, decidedAt: s.decided_at, escalatedAt: s.escalated_at,
         });
       }
     }
@@ -95,6 +96,35 @@ async function escalate(db, a, nowIso) {
   return (await advance(db, a)) ? 'escalated' : 'escalated-no-advance';
 }
 
+// In-app bell notification for the escalation's new approver (2026-12-06, Time Off notification
+// dispatch) -- the SAME app_notifications/target_user_ids mechanism src/lib/supabase.js's
+// notifyTimeOffEvent() uses for submit/approve/deny, just inserted directly here since this
+// script already has its own service-role client and no browser-side supabase.js to import.
+// Never throws (console.warn + continue) -- matching this repo's own resend-notify.mjs/webpush-
+// notify.mjs convention that a non-critical notification side effect must never fail the real
+// escalation write it's attached to. No push/email here, same deliberate scope limit
+// notifyTimeOffEvent() documents (TimeOffProfileScreen's own header comment, src/views/
+// time-off.js) -- in-app bell only, until a client-callable delivery path for a single named
+// person exists on either channel.
+async function notifyEscalation(db, a, steps) {
+  try {
+    const nextStep = steps.find(s => s.requestId === a.requestId && s.stepOrder === a.toStep);
+    if (!nextStep?.approverPersonId) return; // graph-only step (no Meridian login) -- nobody to notify
+    const row = {
+      ...buildAppNotification({
+        type: 'time_off', title: 'Time off request escalated to you',
+        detail: `A pending request moved to you after no action at step ${a.fromStep}.`,
+        link: 'time-off', severity: 'warn', notifyPush: false, notifyEmail: false,
+      }),
+      target_user_ids: [nextStep.approverPersonId],
+    };
+    const { error } = await db.from('app_notifications').insert(row);
+    if (error) console.warn(`  ⚠ escalation notification insert failed for request ${a.requestId}: ${error.message}`);
+  } catch (e) {
+    console.warn(`  ⚠ escalation notification threw for request ${a.requestId}: ${e.message}`);
+  }
+}
+
 async function main() {
   if (!URL || !SERVICE) die('VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.');
   const db = safeCreateClient(URL, SERVICE);
@@ -125,9 +155,9 @@ async function main() {
         if (await advance(db, a)) { ok++; console.log(`  ✓ repaired: ${label}`); } else raced++;
       } else {
         const res = await escalate(db, a, nowIso);
-        if (res === 'escalated') { ok++; console.log(`  ✓ escalated: ${label}`); }
+        if (res === 'escalated') { ok++; console.log(`  ✓ escalated: ${label}`); await notifyEscalation(db, a, steps); }
         else if (res === 'raced') { raced++; if (DEBUG) console.log(`  · skipped (decided since load): ${label}`); }
-        else { ok++; console.log(`  ⚠ escalated but current_step changed under us: ${label} — next run will repair if needed`); }
+        else { ok++; console.log(`  ⚠ escalated but current_step changed under us: ${label} — next run will repair if needed`); await notifyEscalation(db, a, steps); }
       }
     } catch (e) {
       failed++;

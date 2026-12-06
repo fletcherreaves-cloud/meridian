@@ -35,6 +35,7 @@ vi.mock('../lib/supabase.js', () => ({
   loadTimeOffRequests: vi.fn().mockResolvedValue([]),
   submitTimeOffRequest: vi.fn().mockResolvedValue({ error: null, id: 'r1' }),
   decideTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
+  notifyTimeOffEvent: vi.fn().mockResolvedValue({ saved: 1 }),
   cancelTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
   awardTimeOff: vi.fn().mockResolvedValue({ error: null }),
   getTimeOffOverlapCount: vi.fn().mockResolvedValue(0),
