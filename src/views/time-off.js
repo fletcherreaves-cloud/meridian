@@ -30,8 +30,10 @@ import {
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
   loadLifelenzRosterStatusChanges,
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
-  saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch,
+  saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
 } from '../lib/supabase.js';
+import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
+import { friendlyAuthError } from '../lib/auth-errors.js';
 import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
@@ -328,6 +330,16 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       return { stepOrder: step.stepOrder, approverPersonId, escalateAfterHours: step.escalateAfterHours, approverRole: profilesById[approverPersonId]?.role || 'manager' };
     });
     if (chain.length) await saveTimeOffApprovalSteps(id, chain);
+    // In-app bell notification for the FIRST approver (2026-12-06 dispatch) -- a graph-only step
+    // (approverPersonId null, e.g. an overseer with no Meridian login yet) has nobody to notify,
+    // so this is a no-op then, same as notifyTimeOffEvent()'s own guard.
+    if (chain[0]?.approverPersonId) {
+      await notifyTimeOffEvent({
+        userId: chain[0].approverPersonId, loc,
+        title: 'New time off request to review',
+        detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
+      });
+    }
     await clearTimeOffRequestDraft(me.id);
     setStartDate(''); setEndDate(''); setNote(''); setMsg('Request submitted.');
     setSaving(false);
@@ -1153,17 +1165,47 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
 // screen renders white/light regardless of the app's current theme, same as every other Time Off
 // surface.
 //
-// Honest limitations (documented here, not silently shipped as "done"):
-//   - The three notification toggles are LOCAL-ONLY preferences (localStorage), not backed by any
-//     real Supabase column -- there is no notification-delivery system in this app yet to wire
-//     them to. They persist on THIS device/browser only.
-//   - "Change sign-in email →" is a stub: there is no real change-email flow in this app today
-//     (Supabase magic-link auth ties login identity directly to the email on the `auth.users` row,
-//     which this app's own UI doesn't expose an edit path for) -- clicking it shows an honest
-//     message rather than pretending to start a flow that doesn't exist.
+// Built out to completion (2026-12-06 follow-up dispatch) -- both controls below were stubs as of
+// the comment this replaces; current state:
+//   - Change sign-in email -- REAL now: calls supabase.auth.updateUser({ email }), the same real
+//     Supabase auth call AuthGate.js's own password screens already use (see friendlyAuthError's
+//     shared error mapping, src/lib/auth-errors.js). Supabase sends its own confirmation email on
+//     a successful call and the sign-in email does NOT change until that link is clicked -- this
+//     screen never builds a second confirmation mechanism, just reports the real call's outcome.
+//   - Notification preferences -- REAL persistence now: a `user_settings` row (key
+//     'timeoff_notif_prefs'), via the same pushBlob/hydrateBlob cloud-mirror pattern SAGE's
+//     thread/session state and Model Assignment already use (src/lib/blob-sync.js) -- cross-
+//     device, not localStorage-only, per CLAUDE.md's "every new persistent data type goes into
+//     Supabase" rule. localStorage stays the instant-read path; cloud wins when newer.
+//   - Delivery is only PARTIALLY real, and deliberately so -- read before assuming either toggle
+//     does what its label suggests:
+//       · In-app (the 🔔 bell): REAL and wired, for request submit (notifies the first approver)
+//         and approve/deny (notifies the requester) -- src/lib/supabase.js's notifyTimeOffEvent(),
+//         a personal, ONE-recipient app_notifications row (target_user_ids), not a tenant-wide
+//         broadcast. This required fixing a real gap: the bell used to show every row to every
+//         signed-in user regardless of targeting (fine for a broadcast alert, wrong for a
+//         personal one) -- see src/engine/app-notifications.js's isNotificationForUser().
+//       · Device push / email ("Push notifications on this device" / "Email reminders" above):
+//         NOT wired to real delivery yet, on purpose -- flagged as a follow-on, not claimed done.
+//         This app already has real push (scripts/lib/webpush-notify.mjs, VAPID) and real email
+//         (scripts/lib/resend-notify.mjs, Resend) integrations, but both are server-side-only
+//         (secrets no browser action can reach) and built for BROADCAST alerts: push delivery's
+//         own target-resolution (app-notification-delivery.mjs's subscriptionsFor) only reads
+//         target_roles, not target_user_ids, so it can't yet aim at one specific person either;
+//         and email always sends to ONE hardcoded owner address (resend-notify.mjs's EMAIL_TO) --
+//         Resend's shared, unverified sender domain (`onboarding@resend.dev`) cannot deliver to
+//         an arbitrary employee's own address at all until a real sending domain is verified.
+//         Reaching a specific employee's own device/inbox needs: (a) a client-callable entry
+//         point (an Edge Function -- today's push/email senders only run from scheduled Node
+//         scripts), (b) per-user push targeting, and (c) a verified sending domain for email.
+//         Each is a real provider/architecture decision, not an execution detail -- exactly what
+//         the owner asked not to be improvised unilaterally. "Weekly digest" has no digest job at
+//         all yet (none existed to reuse) -- same follow-on bucket.
 //   - Sign Out calls the SAME `supabase.auth.signOut()` AuthGate.js's own real sign-out button
-//     already calls -- a real action, not a stub.
+//     already calls -- a real action, not a stub, unchanged by this pass.
 const _NOTIF_PREFS_KEY = 'mf_timeoff_notif_prefs_v1';
+const _NOTIF_PREFS_SETTING = 'timeoff_notif_prefs';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function ToggleSwitch({ on, onChange, label }) {
   return h('button', {
@@ -1178,8 +1220,14 @@ export function TimeOffProfileScreen({ me, onBack }) {
   const [roster, setRoster] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [loadError, setLoadError] = useState(false);
-  const [emailMsg, setEmailMsg] = useState('');
   const [prefs, setPrefs] = useState({ push: true, email: true, digest: false });
+  // Change-email flow (2026-12-06) -- 'idle' | 'editing' | 'sent'. 'sent' is sticky until the
+  // screen remounts: Supabase's own confirmation email is now the source of truth for whether
+  // the change actually takes effect, so this screen has nothing further to poll or confirm.
+  const [emailStep, setEmailStep] = useState('idle');
+  const [newEmail, setNewEmail] = useState('');
+  const [emailErr, setEmailErr] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -1192,18 +1240,33 @@ export function TimeOffProfileScreen({ me, onBack }) {
         setRoster(buildEligibleRoster({ profiles: profRows || [], staffAssignments: assignRows || [], lifelenzRoster: lzRoster || [], lifelenzContact: lzContact || [] }));
       } catch (e) { setLoadError(true); }
     })();
-    try {
-      const saved = JSON.parse(localStorage.getItem(_NOTIF_PREFS_KEY) || 'null');
-      if (saved) setPrefs(p => ({ ...p, ...saved }));
-    } catch (e) { /* private window / blocked storage -- fall back to the defaults above */ }
+    // Cross-device now (was localStorage-only) -- local first (instant), cloud applied after if
+    // newer. See src/lib/blob-sync.js's own header for the savedAt merge rule.
+    hydrateBlob(_NOTIF_PREFS_KEY, _NOTIF_PREFS_SETTING, (blob) => setPrefs(p => ({ ...p, push: blob.push, email: blob.email, digest: blob.digest })));
   }, []);
 
   function setPref(key, val) {
     setPrefs(p => {
       const next = { ...p, [key]: val };
-      try { localStorage.setItem(_NOTIF_PREFS_KEY, JSON.stringify(next)); } catch (e) { /* best-effort only, see header comment */ }
+      pushBlob(_NOTIF_PREFS_KEY, _NOTIF_PREFS_SETTING, next);
       return next;
     });
+  }
+
+  async function submitEmailChange() {
+    const trimmed = newEmail.trim();
+    if (!trimmed) return;
+    if (!EMAIL_RE.test(trimmed)) { setEmailErr('That doesn\'t look like a valid email address.'); return; }
+    if (trimmed.toLowerCase() === (me?.email || '').toLowerCase()) { setEmailErr('That\'s already your current email.'); return; }
+    setEmailBusy(true); setEmailErr('');
+    const { error } = await supabase.auth.updateUser({ email: trimmed });
+    setEmailBusy(false);
+    if (error) { setEmailErr(friendlyAuthError(error)); return; }
+    // Supabase sends its OWN confirmation email from here -- nothing else to build. The sign-in
+    // email on auth.users does not change until that link is clicked (and, depending on project
+    // settings, the OLD address may also get a "was this you" email) -- `me.email` on screen
+    // stays the pre-change value until a future reload picks up the confirmed change.
+    setEmailStep('sent');
   }
 
   const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
@@ -1254,7 +1317,11 @@ export function TimeOffProfileScreen({ me, onBack }) {
 
       card(div({ style: { padding: 20, display: 'flex', flexDirection: 'column', gap: 16 } },
         div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Notifications'),
-        div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: -8 } }, 'Saved on this device only -- not yet backed by a real delivery system.'),
+        div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: -8, lineHeight: 1.5 } },
+          'Saved to your account -- synced across every device you sign in on. Live today: in-app ',
+          'alerts in the 🔔 bell for new requests and decisions. Device push and email delivery ',
+          'aren\'t wired up yet (a provider/architecture decision, flagged for the owner) -- these ',
+          'toggles are saved and ready for when they are.'),
         [
           { key: 'push', label: 'Push notifications on this device', sub: 'Request approved/denied, reminders to act, balance changes' },
           { key: 'email', label: 'Email reminders', sub: 'A backup channel if push is off or unreachable' },
@@ -1271,10 +1338,28 @@ export function TimeOffProfileScreen({ me, onBack }) {
         div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
           span({ style: { fontSize: 14, color: 'var(--text2)' } }, 'Email'),
           span({ style: { fontSize: 14, fontWeight: 700 } }, me?.email || '—')),
-        btn({ onClick: () => setEmailMsg('There\'s no self-service email change yet -- ask an Owner/Admin to update it on your Users & Balances row.'),
+        emailStep === 'idle' && btn({ onClick: () => { setEmailStep('editing'); setNewEmail(''); setEmailErr(''); },
           type: 'button', style: { fontSize: 13.5, fontWeight: 700, color: 'var(--text)', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' } },
           'Change sign-in email →'),
-        emailMsg && div({ style: { fontSize: 12, color: 'var(--text2)' } }, emailMsg),
+        emailStep === 'editing' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          h('input', {
+            type: 'email', value: newEmail, autoFocus: true, placeholder: 'new@email.com',
+            onChange: e => setNewEmail(e.target.value),
+            onKeyDown: e => { if (e.key === 'Enter') submitEmailChange(); },
+            style: { padding: '8px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13.5 },
+          }),
+          emailErr && div({ style: { fontSize: 12, color: 'var(--crit)' } }, emailErr),
+          div({ style: { display: 'flex', gap: 8 } },
+            btn({ onClick: submitEmailChange, disabled: emailBusy || !newEmail.trim(), type: 'button', style: {
+              padding: '7px 14px', borderRadius: 7, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000',
+              fontWeight: 700, fontSize: 12.5, cursor: emailBusy ? 'not-allowed' : 'pointer', opacity: emailBusy ? .7 : 1 } },
+              emailBusy ? 'Sending…' : 'Send confirmation'),
+            btn({ onClick: () => { setEmailStep('idle'); setEmailErr(''); }, disabled: emailBusy, type: 'button', style: {
+              padding: '7px 14px', borderRadius: 7, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 12.5, cursor: 'pointer' } },
+              'Cancel')),
+        ),
+        emailStep === 'sent' && div({ style: { fontSize: 12.5, color: 'var(--good)', lineHeight: 1.5 } },
+          `✓ Check ${newEmail.trim()} for a confirmation link from Supabase. Your sign-in email won't change until you click it.`),
       )),
 
       btn({ onClick: doSignOut, type: 'button', style: {

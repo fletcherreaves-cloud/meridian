@@ -3,6 +3,7 @@ import * as React from 'react';
 import { supabase, logAppAccess, setNotificationConsent } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
+import { friendlyAuthError } from '../lib/auth-errors.js';
 
 const { useState, useEffect } = React;
 const h = React.createElement;
@@ -90,24 +91,12 @@ function LinkBtn({ children, onClick }) {
   }, children);
 }
 
-// Map Supabase auth error messages to user-friendly strings
-export function friendlyAuthError(err) {
-  if (!err) return '';
-  const m = (err.message || '').toLowerCase();
-  if (m.includes('invalid login credentials') || m.includes('invalid_credentials'))
-    return 'Incorrect email or password. Try again or use "Forgot password?"';
-  if (m.includes('email not confirmed'))
-    return 'Email address not confirmed. Check your inbox for a confirmation email, then try again.';
-  if (m.includes('too many requests') || m.includes('rate limit'))
-    return 'Too many attempts — please wait a minute and try again.';
-  if (m.includes('user not found') || m.includes('no user'))
-    return 'No account found for that email address.';
-  if (m.includes('token') && (m.includes('invalid') || m.includes('expired')))
-    return 'Code is invalid or expired — request a new one.';
-  if (m.includes('same password'))
-    return 'New password must be different from the current one.';
-  return err.message || 'Something went wrong. Try again.';
-}
+// Map Supabase auth error messages to user-friendly strings. Moved to src/lib/auth-errors.js
+// (2026-12-06) so src/views/time-off.js's real change-email flow shares this exact mapping
+// without statically importing this whole file — re-exported here so every existing import of
+// `friendlyAuthError` from AuthGate.js (this file's own screens below, any test) keeps working
+// unchanged.
+export { friendlyAuthError };
 
 // ── Screen A: Email + password login ───────────────────────────────────────────
 function LoginScreen({ onForgot }) {
