@@ -1,45 +1,50 @@
 // @ts-nocheck
 export default {version:'5.945', date:'2026-12-06', changes:[
-  'Promoted the Time Off panel\'s mockup visual language (PR #2194, owner decision 2026-12-06) ' +
-  'into a genuine 5th app-wide theme family, "Daybreak" -- clean white/near-black + warm orange ' +
-  'accent, selectable in Settings -> Theme alongside Command Center/Golden Standard/Dual Brand/ ' +
-  'Refined Dark. Light mode\'s tokens are copied verbatim from the real [data-timeoff-root] block ' +
-  'in meridian.css (never re-invented); dark mode is a new derivation following the same ' +
-  'light-to-dark inversion shape the other 4 families already use (near-black bg, a lightened ' +
-  'surface ladder, light text, accent brightened #FF5A1F -> #FF7A45 for AA contrast on a dark ' +
-  'surface).',
-  'Set as the DEFAULT theme (DEF_SETTINGS.theme in constants.js), per the owner\'s explicit ' +
-  '"if you think best, add this as primary and default theme view... up to you." Deliberately ' +
-  'low-blast-radius: App.js merges `{...DEF_SETTINGS,...saved}`, so this only changes what a ' +
-  'brand-new account or a device that has never opened Settings -> Appearance sees -- every ' +
-  'existing user\'s own already-saved `theme`/`colorMode` is untouched and keeps rendering ' +
-  'exactly as before. index.html\'s static pre-hydration data-theme attribute updated to match, ' +
-  'for the same new-session-only first-paint case.',
-  '[data-timeoff-root] itself (src/meridian.css, src/views/time-off.js) is UNCHANGED -- Time Off ' +
-  'keeps forcing its own light palette on its own subtree regardless of whatever theme/colorMode ' +
-  'a signed-in user has picked (Daybreak included), exactly as PR #2194 shipped it. The two token ' +
-  'sets are intentionally identical in light mode (one copied from the other, not merged into one ' +
-  'rule) so Time Off never goes dark just because a user picks Daybreak + dark mode elsewhere in ' +
-  'the app.',
-  'Visual gut-check: ran the dev server, dismissed the onboarding tour, and screenshotted the At ' +
-  'A Glance home panel and the Settings -> Theme picker itself under Daybreak in both light and ' +
-  'dark mode (plus Command Center light for comparison) -- all four legible, consistent pill/ ' +
-  'badge/card styling, no contrast regressions spotted.',
-  'theme-contrast.test.js (the WCAG AA ratchet scanning every real html[data-theme][data-mode] ' +
-  'block) caught a real problem on first run: --text3 copied verbatim from [data-timeoff-root] ' +
-  'measures only 2.8:1 on white / 3.9:1 on the new dark bg, both below the 4.5:1 floor every other ' +
-  'family already clears -- that guard never caught it in Time Off itself because it only scans ' +
-  'data-theme blocks, not [data-timeoff-root]. Daybreak\'s own --text3 darkened to #707070 (light, ' +
-  '4.95:1) / lightened to #868686 (dark, 5.06:1); every other token is the real mockup value, ' +
-  'unchanged. [data-timeoff-root] itself is NOT touched by this fix -- Time Off keeps rendering ' +
-  'the original, still-under-floor value exactly as PR #2194 shipped it; this is flagged, not ' +
-  'silently fixed there too, since that is a separate call (narrower scope than this dispatch).',
-  'npm run build clean, eager payload 752.0 KB gzip (budget 850 KB). Pre-existing suites touching ' +
-  'theme ids (theme-contrast, light-mode-white-alpha, intelligence-brief-light-mode-contrast, ' +
-  'time-off visual-polish/minimal-shell dispatch tests) re-run and pass -- none of them enumerate ' +
-  'the theme-id list by name, so none needed structural updating, only the one token value above.',
-  'Flagged, not resolved: CLAUDE.md\'s "UI Conventions" section still describes "4 theme families ' +
-  '(golden/command/dualbrand/refined) x 2 modes" -- an interactive pass should update that count ' +
-  'and add Daybreak\'s own paragraph, per this file\'s own rule that an unattended change never ' +
-  'edits CLAUDE.md directly.',
-]};
+  'Location-filter audit (panel-search-and-filter sweep): two panels -- Promo / Discount ROI ' +
+  '(promo-roi.js) and 3PO Delivery / Channel Mix (delivery-mix.js, also registered as the ' +
+  'retired "channel-intel" id) -- had ZERO location affordance: each rendered a single ' +
+  'scrollable all-~27-stores table with no state/patch/store narrowing, failing the owner\'s ' +
+  '"open a panel and easily find what I\'m looking for through search or selection from button ' +
+  'pills" bar.' +
+  '\n\n' +
+  'Both now get the shared All -> State -> Patch -> Store `LocationSelector` ' +
+  '(components/PanelControls.js, `mode:\'progressive\'` -- one tier revealed at a time, the ' +
+  'established convention over a flat dropdown, matching DistrictPriorityBrief/' +
+  'opportunity-dollars.js/top-bottom-performers.js). Promo/Discount ROI filters the raw per-day ' +
+  'rows `buildDailyRecords` reads (glimpseRows/salesLedgerRows/laborRows/qsrActSummaryRows/' +
+  'opsCashRows/ctrlRows) and the org_events promo-tag map BEFORE `computePromoDiscountRoi` runs, ' +
+  'rather than filtering its already-aggregated byStore/district output -- each store\'s ' +
+  'matched-day calculation is self-contained (confirmed by reading `matchedLift`, no cross-store ' +
+  'dependency), so this reuses the exact same, already-measured-correct aggregation for BOTH the ' +
+  'per-store table and the district verdict card, rather than re-deriving a second rollup that ' +
+  'could silently disagree with it. \'All\' stays a true no-op (identical ds/userEvents ' +
+  'references) so the default view can\'t regress. Also newly wired `stores` into the App.js ' +
+  'call site (it was never passed before this).' +
+  '\n\n' +
+  '3PO Delivery / Channel Mix gets one shared Scope selector driving BOTH tabs (so switching ' +
+  'tabs keeps the filter): Channel Overview filters the `stores` array before its per-store ' +
+  'metric-source.js resolution runs (same self-contained-per-store reasoning); Delivery ' +
+  'Platforms -- which received a `stores` prop but never read it at all -- now filters ' +
+  '`aggregate(cashRows, period)`\'s output by the scoped loc set (`aggregate()` buckets ' +
+  'independently per loc, so filtering its output is equivalent to pre-filtering the input ' +
+  'rows). Also added the second audited gap: row click-through on both tabs\' ranking tables ' +
+  'into the clicked store\'s own dashboard, via a new `onSelectStore` prop (established ' +
+  'convention -- opportunity-dollars.js\'s StoreRow / top-bottom-performers.js\'s PerformerRow: ' +
+  'cursor pointer on the row, onSelect(loc) on click), wired in App.js to the same ' +
+  '`goStore(s);goRoute(null)` pattern every other routed ranking panel already uses.' +
+  '\n\n' +
+  'Promo/Discount ROI deliberately did NOT get row click-through -- the dispatch scoped that to ' +
+  'delivery-mix.js only (promo-roi.js is a lever/verdict table, not a plain store ranking, and ' +
+  'the audit only flagged it for a location filter).' +
+  '\n\n' +
+  'Verified against real multi-store fixture data in a throwaway local harness (this sandbox\'s ' +
+  'Supabase returns zero rows for every tenant table, so the real dev server alone can\'t show ' +
+  'narrowing): the State/Patch/Store pills visibly shrink both panels\' tables and recompute ' +
+  'their district verdict/totals to match the narrowed scope, and both click-through paths fire ' +
+  '`onSelectStore(loc)` with the correct loc. Harness files were never committed.' +
+  '\n\n' +
+  'npm run build clean, eager-payload budget unaffected (both panels are already lazy-loaded via ' +
+  'lazyPanel()). Full existing suite re-run clean, no test changes needed -- both panels\' ' +
+  'existing tests mount them without a `stores` prop and still pass (the new scope logic treats ' +
+  'a missing/empty `stores` as "nothing to narrow," matching prior behavior exactly).',
+]}

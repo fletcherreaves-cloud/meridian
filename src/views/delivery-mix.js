@@ -41,10 +41,11 @@
 // are what's actually missing from every current stream. See memory/finding-delivery-mix-manual-only-sourcing-2026-11-13.md.
 import * as React from 'react';
 import { f$, fPct } from '../utils/fmt.js';
-import { STORE_NAMES } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, unpadLoc } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { metricSeries, metricAvg, metricRate } from '../engine/metric-source.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 
 const h = React.createElement;
 const { useState, useMemo } = React;
@@ -171,7 +172,7 @@ const CHANNELS = [
   {key:'kiosk', metricKey:'kioskMixPct', label:'Kiosk',       color:'var(--crit)', emoji:'🖥'},
 ];
 
-function ChannelOverviewTab({ stores, ds }) {
+function ChannelOverviewTab({ stores, ds, onSelectStore }) {
   const [focus, setFocus] = useState('dt');
   const [sortBy, setSortBy] = useState('pct');
   const [range, setRange] = useState(28);
@@ -304,7 +305,11 @@ function ChannelOverviewTab({ stores, ds }) {
             const deviation = v.pct - distAvgPct;
             const barPct = Math.max(0, Math.min(1, v.pct));
             const devCol = Math.abs(deviation) < 0.01 ? 'var(--text3)' : deviation > 0 ? '#10b981' : 'var(--crit)';
-            return h('div', { key: s.loc, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', borderBottom: i < sortedStores.length - 1 ? '1px solid var(--bdr)' : 'none', minWidth: 460 } },
+            // Row click-through into the store's own dashboard/trend (established convention --
+            // opportunity-dollars.js's StoreRow, top-bottom-performers.js's PerformerRow: cursor
+            // pointer on the whole row, onSelect(loc) fired on click, no-op gracefully when the
+            // caller doesn't wire a handler).
+            return h('div', { key: s.loc, onClick: () => onSelectStore && onSelectStore(s.loc), style: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 0', borderBottom: i < sortedStores.length - 1 ? '1px solid var(--bdr)' : 'none', minWidth: 460, cursor: onSelectStore ? 'pointer' : 'default' } },
               h('div', { style: { width: 20, textAlign: 'right', color: 'var(--text3)', fontSize: 9, fontFamily: 'var(--mono)', flexShrink: 0 } }, i + 1),
               h('div', { style: { width: 140, flexShrink: 0, fontSize: 10, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, s.name),
               h('div', { style: { flex: 1, height: 8, background: 'var(--surf2)', borderRadius: 4, overflow: 'hidden', position: 'relative' } },
@@ -345,12 +350,20 @@ function ChannelOverviewTab({ stores, ds }) {
 }
 
 // ── Tab 2: Delivery Platforms (the original DeliveryMixPanel body, unchanged computation) ──
-function DeliveryPlatformsTab({ ds }) {
+function DeliveryPlatformsTab({ ds, scopeLocSet, onSelectStore }) {
   const [period, setPeriod] = useState(28);
   const [sort, setSort]     = useState('pct');  // 'pct' | 'sales' | 'dd' | 'ue' | 'gh'
 
   const cashRows = ds?.cashRows || [];
-  const stores   = useMemo(() => aggregate(cashRows, period), [cashRows, period]);
+  // Narrow the per-store aggregate to the panel's shared Scope selection (owner audit: this tab
+  // received a `stores` prop but never filtered by it -- flat district-wide table, no way to
+  // narrow). `aggregate()` buckets by loc independently of every other loc, so filtering its
+  // output to the scoped loc set is equivalent to filtering cashRows first, without recomputing
+  // the per-store math -- same reasoning as promo-roi.js's scopeDsToLocs.
+  const stores = useMemo(() => {
+    const all = aggregate(cashRows, period);
+    return scopeLocSet ? all.filter(s => scopeLocSet.has(unpadLoc(s.loc))) : all;
+  }, [cashRows, period, scopeLocSet]);
 
   const sorted = useMemo(() => {
     const rows = [...stores];
@@ -487,9 +500,11 @@ function DeliveryPlatformsTab({ ds }) {
                                     : s.leader === 'UberEats' ? UE_COLOR : GH_COLOR;
                   return h('tr', {
                     key: s.loc,
+                    onClick: () => onSelectStore && onSelectStore(s.loc),
                     style: {
                       borderBottom: '1px solid var(--bdr)',
                       background: i % 2 === 0 ? 'transparent' : 'var(--surf2)',
+                      cursor: onSelectStore ? 'pointer' : 'default',
                     }
                   },
                     h('td', { style: { padding: '10px 10px', fontWeight: 600 } },
@@ -534,8 +549,25 @@ function DeliveryPlatformsTab({ ds }) {
 // Confirmed lower-risk than this batch's other five: this panel never hand-rolled its own
 // backdrop (it was already ModalShell-based), so there's no ratchet-modal-backdrop-bypass.js
 // interaction here, just the shell swap + onClose->onBack rename.
-export function DeliveryMixPanel({ ds, stores, onClose }) {
+export function DeliveryMixPanel({ ds, stores, onClose, onSelectStore }) {
   const [tab, setTab] = useState('overview');  // 'overview' | 'delivery' — Overview first (see file header)
+
+  // Location scope (owner audit: zero location affordance -- flat district-wide table in both
+  // tabs, no way to narrow). One shared All -> State -> Patch -> Store selector drives both tabs
+  // so switching tabs doesn't lose the scope the user just picked.
+  const [scope, setScope] = useState({ level: 'all', id: null });
+  const locTree = useMemo(() => buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES), [stores]);
+  // 'all' stays a true no-op (locSet null, every filter below short-circuits to the unfiltered
+  // list) so the default view can't regress even if `stores` ever disagrees with what `ds`
+  // actually covers for either tab.
+  const scopeLocSet = useMemo(() => {
+    if (!scope || scope.level === 'all') return null;
+    return new Set(locationSelectorLocs(scope, locTree).map(unpadLoc));
+  }, [scope, locTree]);
+  const scopedStores = useMemo(
+    () => (scopeLocSet ? (stores || []).filter(s => scopeLocSet.has(unpadLoc(s.loc))) : (stores || [])),
+    [stores, scopeLocSet],
+  );
 
   return h(RoutePanelShell, {
     title: 'Delivery & Channel Mix',
@@ -547,6 +579,12 @@ export function DeliveryMixPanel({ ds, stores, onClose }) {
       h(Pill, { active: tab === 'delivery', onClick: () => setTab('delivery') }, '🛵 Delivery Platforms'),
     ),
   },
-    tab === 'overview' ? h(ChannelOverviewTab, { stores, ds }) : h(DeliveryPlatformsTab, { ds }),
+    h('div', { style: { padding: '10px 20px 0', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+      h('span', { style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Scope'),
+      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'progressive', value: scope, onChange: setScope }),
+    ),
+    tab === 'overview'
+      ? h(ChannelOverviewTab, { stores: scopedStores, ds, onSelectStore })
+      : h(DeliveryPlatformsTab, { ds, scopeLocSet, onSelectStore }),
   );
 }
