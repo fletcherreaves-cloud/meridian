@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership } from '../lib/supabase.js';
+import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, deletePanelAccessOverride } from '../lib/supabase.js';
 import {
   PERMISSION_GROUPS, DEFAULT_ROLES,
   getOrgRoles, saveOrgRoles, pushOrgRolesToSupabase,
@@ -47,54 +47,130 @@ const TOGGLABLE_PANELS = PANELS.filter(p => p.kind==='nav'||p.kind==='optional'|
 const panelGroupIdOf = (p) => p.kind==='test-kitchen' ? '__tk' : (p.section||'__other');
 const panelGroupLabelOf = (gid) => gid==='__tk' ? '⚗ Test Kitchen' : (SECTIONS.find(s=>s.id===gid)||{}).label || 'Other';
 
-// ── Per-user panel access overrides — PREVIEW ONLY, not wired to Supabase (owner dispatch,
-// 2026-12-05) ────────────────────────────────────────────────────────────────────────────────
+// ── Per-user panel access overrides — LIVE (owner approved + ran the schema 2026-12-06, wiring
+// dispatch 2026-12-06) ───────────────────────────────────────────────────────────────────────
 // Reconciles two overlapping backlog asks ("let an admin restrict individual users from specific
 // panels" + "let a role grant panel access beyond its own template") into ONE mechanism: a
-// scoped allow/deny override, resolved by permissions.js's new canSeePanel/resolvePanelOverride
-// (same file, see that section's header comment for the full design). That mechanism needs a new
-// Supabase table (`panel_access_overrides`) this dispatch deliberately does NOT create — schema/
-// DDL is Tier C per CLAUDE.md's sweep policy, never applied unattended. Full design, exact
-// columns and RLS: memory/plan-panel-access-overrides-2026-12-05.md.
+// scoped allow/deny override, resolved by permissions.js's canSeePanel/resolvePanelOverride (see
+// that file's own header comment for the full design) and now wired into the REAL render path
+// (App.js's seesPanel, threaded through panel-registry.js's panelsForSection/testKitchenPanels —
+// see shell.js's call-site-mapping comment). Table + RLS:
+// supabase/schema-panel-access-overrides-2026-12-06.sql. Full design:
+// memory/plan-panel-access-overrides-2026-12-05.md.
 //
-// This flag stays `false` until that table exists and a follow-up dispatch wires real load/save
-// calls in. Flipping it on today would be shipping a UI that can never actually save anything --
-// exactly what this dispatch was told not to do -- so the modal below is explicitly a PREVIEW:
-// local component state only, no Supabase read/write, Save disabled with a note explaining why.
-// It exists so the owner can review the planned shape before approving the schema, not as a
-// shipped feature.
-const PANEL_OVERRIDES_UI_ENABLED = false;
+// This flag started `false` (2026-12-05, a Supabase-free local-state PREVIEW of the planned UI
+// shape, Save button permanently disabled) and is now `true` -- the modal below loads/saves real
+// panel_access_overrides rows via src/lib/supabase.js's loadPanelAccessOverrides/
+// savePanelAccessOverride/deletePanelAccessOverride. Kept as a named flag (not inlined/removed)
+// in case a rollback is ever needed, same as it would be for any other Tier-B behavior flip.
+const PANEL_OVERRIDES_UI_ENABLED = true;
 
-function UserPanelAccessPreviewModal({ user, onClose }) {
-  const [modeByPanel, setModeByPanel] = useState({}); // panelId -> 'allow'|'deny' (local only)
+function UserPanelAccessModal({ user, onClose }) {
+  // `baseline` holds the user's EXISTING override rows, keyed by panel id -> {id, mode} -- null
+  // while the initial load is in flight. `pending` holds only the panels whose DESIRED mode
+  // differs from baseline (undefined = "no pending change" for that panel, not "inherit" — an
+  // explicit "back to Inherit" pending change is stored as `null`, distinguishable from "never
+  // touched"). This two-layer shape (vs. the 2026-12-05 preview's single modeByPanel, which had
+  // no real baseline to diff against) is what lets Save apply only what actually changed, and
+  // lets re-opening this modal for a user who already has rows show their real current state
+  // instead of starting blank every time.
+  const [baseline, setBaseline] = useState(null);
+  const [pending, setPending] = useState({});
+  const [loadError, setLoadError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const groupIds = [...new Set(TOGGLABLE_PANELS.map(panelGroupIdOf))];
-  const cycle = (panelId) => setModeByPanel(prev => {
-    const cur = prev[panelId];
+
+  const reload = React.useCallback(() => {
+    setLoadError('');
+    loadPanelAccessOverrides(supabase, { userId: user.id }).then(rows => {
+      const next = {};
+      for (const r of (rows || [])) {
+        if (r.scope_type === 'user' && r.scope_id === user.id) next[r.panel_id] = { id: r.id, mode: r.mode };
+      }
+      setBaseline(next);
+    }).catch(() => {
+      setLoadError('Could not load this person\'s current overrides — starting from a blank slate; saving may create duplicates of rows that already exist.');
+      setBaseline({});
+    });
+  }, [user.id]);
+
+  useEffect(() => { setBaseline(null); setPending({}); setSaveError(''); reload(); }, [reload]);
+
+  // The mode actually shown for a panel: a pending edit if one exists for it (including an
+  // explicit `null` for "set back to Inherit"), else whatever baseline already has.
+  const effectiveMode = (panelId) => Object.prototype.hasOwnProperty.call(pending, panelId)
+    ? pending[panelId] : baseline?.[panelId]?.mode;
+
+  const cycle = (panelId) => {
+    const cur = effectiveMode(panelId);
     const next = cur === undefined ? 'deny' : cur === 'deny' ? 'allow' : undefined;
-    const copy = { ...prev };
-    if (next === undefined) delete copy[panelId]; else copy[panelId] = next;
-    return copy;
-  });
-  const changedCount = Object.keys(modeByPanel).length;
+    setPending(prev => {
+      const copy = { ...prev };
+      const baselineMode = baseline?.[panelId]?.mode;
+      // Cycling back to exactly what baseline already has is "no pending change" for this
+      // panel, not a no-op write — drop it from `pending` rather than storing a same-as-baseline
+      // entry, so changedCount (and Save) only ever reflect real deltas.
+      if (next === baselineMode) delete copy[panelId];
+      else copy[panelId] = next === undefined ? null : next;
+      return copy;
+    });
+  };
+  const changedCount = Object.keys(pending).length;
+
+  const handleSave = async () => {
+    setSaving(true); setSaveError('');
+    try {
+      for (const panelId of Object.keys(pending)) {
+        const mode = pending[panelId]; // null = Inherit (delete), 'allow'|'deny' = upsert
+        if (mode === null) {
+          const existingId = baseline?.[panelId]?.id;
+          if (existingId) {
+            const { error } = await deletePanelAccessOverride(supabase, existingId);
+            if (error) throw new Error(error);
+          }
+        } else {
+          const { error } = await savePanelAccessOverride(supabase, {
+            scope_type: 'user', scope_id: user.id, panel_id: panelId, mode, note: null,
+          });
+          if (error) throw new Error(error);
+        }
+      }
+      setPending({});
+      reload(); // re-pull the real post-save state rather than reconstructing it locally
+    } catch (e) {
+      setSaveError(e.message || 'Save failed — some changes may not have been applied.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const loading = baseline === null;
 
   return h(ModalShell, {
-    title: 'Panel Access (preview)', subtitle: user.name || user.email,
+    title: 'Panel Access', subtitle: user.name || user.email,
     onClose, maxWidth: 640, scroll: true,
     footer: div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 12 } },
-      span({ style: { fontSize: 10.5, color: TEXT3, lineHeight: 1.5 } },
-        'Preview only — nothing here is saved yet. This control activates once the owner approves ',
-        'the per-user override table (memory/plan-panel-access-overrides-2026-12-05.md).'),
-      btn({ disabled: true, title: 'Needs schema approval — see memory/plan-panel-access-overrides-2026-12-05.md',
-        style: { padding: '7px 14px', background: S2, color: TEXT3, border: `1px solid ${BDR}`,
-          borderRadius: R, fontSize: 12, fontWeight: 700, cursor: 'not-allowed', flexShrink: 0 } },
-        changedCount ? `Save (${changedCount}) — disabled` : 'Save — disabled')),
+      span({ style: { fontSize: 10.5, color: saveError ? '#ef4444' : TEXT3, lineHeight: 1.5 } },
+        saveError || (loading ? 'Loading current access…' :
+          'Changes here apply to this person specifically, regardless of role — RLS has the final say.')),
+      btn({ disabled: saving || loading || changedCount === 0, onClick: handleSave,
+        title: changedCount === 0 ? 'No pending changes' : undefined,
+        style: { padding: '7px 14px', background: (saving || loading || changedCount === 0) ? S2 : AMBER,
+          color: (saving || loading || changedCount === 0) ? TEXT3 : '#000', border: `1px solid ${BDR}`,
+          borderRadius: R, fontSize: 12, fontWeight: 700,
+          cursor: (saving || loading || changedCount === 0) ? 'not-allowed' : 'pointer', flexShrink: 0 } },
+        saving ? 'Saving…' : (changedCount ? `Save (${changedCount})` : 'Save'))),
   },
+    loadError && div({ style: { fontSize: 11, color: '#ef4444', lineHeight: 1.6, marginBottom: 10, padding: 10,
+      background: 'rgba(239,68,68,.08)', borderRadius: R, border: '1px solid rgba(239,68,68,.3)' } }, loadError),
     div({ style: { fontSize: 11, color: TEXT3, lineHeight: 1.6, marginBottom: 14, padding: 10,
       background: S2, borderRadius: R, border: `1px solid ${BDR}` } },
       'Click a panel to cycle Inherit → Deny → Allow → Inherit. "Inherit" means this person sees ',
-      'exactly what their role (', user.role || 'manager', ') normally shows; "Deny"/"Allow" would ',
-      'override that for this person specifically, regardless of role.'),
-    ...groupIds.map(gid => {
+      'exactly what their role (', user.role || 'manager', ') normally shows; "Deny"/"Allow" ',
+      'overrides that for this person specifically, regardless of role.'),
+    loading ? div({ style: { padding: 28, textAlign: 'center', color: TEXT3, fontSize: 12 } }, 'Loading current access…') :
+    groupIds.map(gid => {
       const panels = TOGGLABLE_PANELS.filter(p => panelGroupIdOf(p) === gid);
       if (!panels.length) return null;
       return div({ key: gid, style: { marginBottom: 14 } },
@@ -102,7 +178,7 @@ function UserPanelAccessPreviewModal({ user, onClose }) {
           letterSpacing: '.5px', marginBottom: 6 } }, panelGroupLabelOf(gid)),
         div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))', gap: 6 } },
           ...panels.map(p => {
-            const mode = modeByPanel[p.id];
+            const mode = effectiveMode(p.id);
             const color = mode === 'deny' ? '#ef4444' : mode === 'allow' ? '#22c55e' : BDR;
             const bg = mode === 'deny' ? 'rgba(239,68,68,.08)' : mode === 'allow' ? 'rgba(34,197,94,.08)' : 'transparent';
             return div({ key: p.id, onClick: () => cycle(p.id),
@@ -151,9 +227,9 @@ function UsersTab({ orgRoles }) {
   // just a usable editor for it. locsModalUser holds the full user row being edited, or null.
   const [locsModalUser, setLocsModalUser] = useState(null);
   const [savingLocsFor, setSavingLocsFor] = useState(null);
-  // Preview-only per-user Panel Access modal (see PANEL_OVERRIDES_UI_ENABLED's header comment
-  // above) -- stays null-only (feature off) until the owner approves the override table.
-  const [panelAccessPreviewUser, setPanelAccessPreviewUser] = useState(null);
+  // Per-user Panel Access modal (see PANEL_OVERRIDES_UI_ENABLED's header comment above) -- holds
+  // the user row being edited, or null when the modal is closed.
+  const [panelAccessUser, setPanelAccessUser] = useState(null);
   // Dispatch #151: profiles.person — admin-set mapping onto the staff_assignments reports-to
   // graph identity space (a geid for a roster-sourced role, or a plain supervisor name string
   // for AS/OM/DO — see src/engine/assignment-graph.js's header comment). Not auto-derived (no
@@ -353,7 +429,7 @@ function UsersTab({ orgRoles }) {
                   user.person||'Not mapped — click to set'),
                 span({style:{fontSize:10,color:TEXT3,flexShrink:0}},'✎')
               ),
-          PANEL_OVERRIDES_UI_ENABLED && btn({onClick:()=>setPanelAccessPreviewUser(user),
+          PANEL_OVERRIDES_UI_ENABLED && btn({onClick:()=>setPanelAccessUser(user),
             style:{padding:'4px 9px',background:'none',color:TEXT2,
               border:`1px solid ${BDR}`,borderRadius:R,fontSize:10.5,cursor:'pointer',flexShrink:0}},
             '🧩 Panel Access')
@@ -365,9 +441,9 @@ function UsersTab({ orgRoles }) {
       onClose: () => setLocsModalUser(null),
       onSave: (locs) => saveLocs(locsModalUser.id, locs),
     }),
-    panelAccessPreviewUser && h(UserPanelAccessPreviewModal, {
-      user: panelAccessPreviewUser,
-      onClose: () => setPanelAccessPreviewUser(null),
+    panelAccessUser && h(UserPanelAccessModal, {
+      user: panelAccessUser,
+      onClose: () => setPanelAccessUser(null),
     })
   );
 }

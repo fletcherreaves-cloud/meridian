@@ -1,12 +1,18 @@
 # Plan: reconciled panel-access overrides (per-user + per-role-beyond-ladder)
 
-**Status: DESIGN COMPLETE, PARTIALLY BUILT.** The real schema (§2) is **NOT created** — that is
-schema/DDL, Tier C per CLAUDE.md's sweep policy, never applied unattended. What's actually live
-in this dispatch's PR: a composed, non-schema check-order seam in `permissions.js` (§4, fully
-tested) and a flag-gated, Supabase-free admin-UI preview in `admin.js` (§5). See §6 for the exact
-decision this is asking the owner to make.
+**Status: ✅ LIVE — designed, schema run, and wired into the real render path (2026-12-06).** The
+owner approved §2's schema and §3's precedence (including the DENY-wins-over-level-1 call) and
+ran it live 2026-12-06 (`supabase/schema-panel-access-overrides-2026-12-06.sql`, committed via
+PR #2189 after the migration had already been run — see that PR for the "ran it live, forgot to
+commit the file" correction). The wiring dispatch (2026-12-06, same day) is what this status line
+now describes: §5 below is done, not just planned — `src/lib/supabase.js`'s three new functions,
+`App.js`'s `seesPanel`, `panel-registry.js`'s `panelsForSection`/`testKitchenPanels` threading, and
+`admin.js`'s live per-user editor are all merged. See the bottom of §5 for exactly what shipped,
+what was deliberately left for later, and the one thing worth a second look (a GM who can open
+AdminPanel via `users.manage.lower` but isn't on the RLS write-policy's role list).
 
-**Written by:** Priya (Entremétier), first dispatch on this project, 2026-12-05.
+**Written by:** Priya (Entremétier), first dispatch on this project, 2026-12-05. Wiring landed by
+a follow-up dispatch, 2026-12-06.
 
 ---
 
@@ -190,22 +196,87 @@ value (there's nothing for it to resolve).
 
 ---
 
-## 5. What a future follow-up PR does, once the owner approves §2's schema
+## 5. The wiring — DONE (2026-12-06), what shipped vs. what's deliberately deferred
 
-1. Run the SQL in §2 (owner/Tier-C action, not an agent's to run unattended).
-2. Add `loadPanelAccessOverrides(sb, {userId, roleIds})` / `savePanelAccessOverride(sb, row)` /
-   `deletePanelAccessOverride(sb, id)` to `src/lib/supabase.js`, mirroring
-   `loadPanelOwnerGrants`/`grantPanelOwnership`/`revokePanelOwnership`'s existing shape exactly.
-3. `App.js` loads the active override set once (same place `orgRoles`/`globalDisabledPanels` are
-   already loaded) and passes it down; `panelEnabled`/`perm`'s five call sites in `shell.js`/
-   `App.js` are replaced with calls to `canSeePanel` (already written and tested in this PR) —
-   this is the Tier B, behavior-visible half, and should ship as its own PR with its own changelog
-   entry, not folded into the schema migration PR.
-4. Flip `PANEL_OVERRIDES_UI_ENABLED = true` and replace `UserPanelAccessPreviewModal`'s local
-   `useState` with real load-on-open / save-via-the-new-supabase.js-functions, and enable the
-   disabled Save button. Add the equivalent role-scoped editor inside `RolesTab` (an "allow beyond
-   template" list, sitting next to the existing `disabledPanels` list) using the same
-   `resolvePanelOverride`/`canSeePanel` primitives — no new JS logic needed, only new UI wiring.
+1. ✅ **SQL run.** `supabase/schema-panel-access-overrides-2026-12-06.sql`, owner-approved and run
+   live 2026-12-06; the file itself landed in the repo via PR #2189 (run-then-commit, see the
+   status line above).
+2. ✅ **`src/lib/supabase.js`** gained `loadPanelAccessOverrides(sb, {userId, roleIds})` /
+   `savePanelAccessOverride(sb, row)` / `deletePanelAccessOverride(sb, id)`. Same error-handling/
+   return shape as `loadPanelOwnerGrants`/`grantPanelOwnership`/`revokePanelOwnership` (never
+   throws; a load failure returns `[]` with a `console.warn`, a write failure returns
+   `{error: message}`) — one deliberate addition beyond that shape: `savePanelAccessOverride`
+   upserts (on the table's own `(scope_type,scope_id,panel_id)` unique index) and returns the
+   saved row (`{error, row}`), because the real per-user editor (step 4) needs a just-saved row's
+   id on hand for a later delete, without a second round trip. These take `sb` as an explicit
+   first parameter (unlike their three siblings, which close over this module's own `supabase`
+   singleton) — a style choice matching `engine/permissions.js`'s own sb-first sibling functions
+   (`syncOrgRolesFromSupabase`/`syncGloballyDisabledPanelsFromSupabase`), not a different
+   dependency; both call sites already import `supabase` from this module and pass it straight
+   through.
+3. ✅ **The real wiring.** `App.js` loads the active override set once (same `supabase.auth.getUser()`
+   callback that already resolves `userId` and the signed-in user's role, right after that role is
+   known — not the mount-time Supabase-sync effect, which doesn't have `userId` yet) into new state
+   `panelAccessOverrides`, and composes `seesPanel(panel) = canSeePanel(panel, {roleId:
+   effectiveRole, userId, roles: orgRoles, overrides: panelAccessOverrides, globalList:
+   globalDisabledPanels})` — the one function every panel-visibility call site now routes through.
+   `roleIds` is fetched as *every* role id (`getOrgRoles().map(r=>r.id)`), not just the signed-in
+   user's own role, so "View as role" preview also previews that role's overrides without a second
+   fetch on every switch.
+
+   **The part that needed real care, done:** `panel-registry.js`'s `panelsForSection`/
+   `testKitchenPanels` (and `canOpen`, unused by any real call site but updated for consistency)
+   used to take a bare perm-KEY predicate (`can(p.perm)`) and pre-filter on it BEFORE a panel ever
+   reached `shell.js`'s render loop — `disabledPanels` and the global kill switch were deliberately
+   left to a SEPARATE trailing `panelOk()` check at every call site. That shape is exactly what
+   would have silently defeated an ALLOW override for anything reached through the sidebar/search
+   index: the panel would already be missing from `panelsForSection`'s own returned array before
+   any later check got a chance to resurrect it. All three functions now take the FULL
+   override-aware predicate (`sees(panel)`, not `can(permKey)`) and there is no longer a separate
+   trailing `panelOk`/`can(p.perm)` check anywhere downstream of them — every one of shell.js's 7
+   real call sites (`navP`, `navPBeta`, `renderSection`→`panelsForSection`,
+   `renderTestKitchen`→`testKitchenPanels`, the nav-search index's 3 internal loops, and both
+   `OPTIONAL_PANELS` filters) was found by reading every usage of `panelOk`/`panelEnabled`/
+   `panelsForSection`/`testKitchenPanels` in `App.js`+`shell.js` before writing anything, mapped as
+   **3 composed-inline sites** (the two `OPTIONAL_PANELS.filter(...)` occurrences at shell.js's
+   Deep-Dive block, plus the nav-search index's own `OPTIONAL_PANELS` loop, which recomputed the
+   same composition by hand) and **4 pre-filtered-plus-trailing-check sites** (`navP`, `navPBeta`,
+   and the nav-search index's two `panelsForSection`/`testKitchenPanels` loops) — all 7 converted.
+   `sees` falls back to exactly the pre-existing `(!p.perm||can(p.perm))&&panelOk(p.id)` formula
+   when `seesPanel` is omitted, so `AppSidebar` stays safe to render/test without the new prop
+   (confirmed: `shell-nav-snapshot.test.js`, which never passes it, is unchanged and still green).
+4. ✅ **`admin.js`**: `PANEL_OVERRIDES_UI_ENABLED` flipped to `true`. The per-user modal (renamed
+   `UserPanelAccessModal`, dropping "Preview") now loads a user's real override rows on open
+   (`loadPanelAccessOverrides`) against a real `baseline`, tracks only the deltas in `pending`, and
+   Save applies just those deltas via `savePanelAccessOverride`/`deletePanelAccessOverride`, then
+   re-loads the real post-save state rather than reconstructing it locally. Same Inherit → Deny →
+   Allow → Inherit cycling UI and panel grouping (`TOGGLABLE_PANELS`/`panelGroupIdOf`/
+   `panelGroupLabelOf`) as the 2026-12-05 preview — only the load/save plumbing changed.
+   **Deliberately NOT done, left for a later pass (trivial to add on top of what's here, not
+   attempted this dispatch to keep blast radius bounded):** the role-scoped editor inside
+   `RolesTab` (an "allow beyond template" list next to the existing `disabledPanels` list) that
+   §5 step 4 originally also called for. Nothing new is needed to build it — `resolvePanelOverride`/
+   `canSeePanel`/`loadPanelAccessOverrides`/`savePanelAccessOverride` already handle
+   `scope_type:'role'` rows identically to `'user'` ones; it's UI wiring only, the same shape as
+   `UserPanelAccessModal` but keyed by role id instead of user id.
+   **Worth a second look, not a bug:** the RLS write policy (§2) allows
+   `admin,owner,vp,do,om,area_supervisor` to write a `panel_access_overrides` row, but `gm` also
+   holds `users.manage.lower` (the permission that unlocks opening `AdminPanel`/`UsersTab` at all)
+   — so a GM who opens Admin sees the 🧩 Panel Access button and can click through the cycling UI,
+   but any Save attempt fails via RLS (surfaced as the modal's `saveError` text, not a crash). This
+   matches the existing "UI-layer gate, RLS is the real boundary" relationship every other
+   permission key in this file already has (see `payroll.view`'s own comment in `permissions.js`)
+   — not a new gap this dispatch introduced — but it was not additionally gated client-side, so a
+   GM gets a failed-save message instead of never seeing the button. Flagged rather than silently
+   left unmentioned.
+5. ✅ **Proof, not just reproduction of the 2026-12-05 parity tests** — those only exercise
+   `canSeePanel` in isolation and would stay green even if this wiring were reverted. New file
+   `src/__tests__/dispatch-panel-access-overrides-wiring-2026-12-06.test.js` (11 tests) calls
+   `panelsForSection`/`testKitchenPanels` directly and renders the real `AppSidebar` (react-dom/
+   server, same technique `shell-nav-snapshot.test.js` uses) with a real `seesPanel` prop, and
+   checks the rendered text — confirmed these tests actually catch a reverted wiring (temporarily
+   reverting `renderSection`'s call site back to the old bare `can` predicate failed 2 of the 11
+   before the revert was undone).
 
 ---
 

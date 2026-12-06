@@ -377,11 +377,11 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits } from '../lib/supabase.js';
+import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
-import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled } from '../engine/permissions.js';
+import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, canSeePanel } from '../engine/permissions.js';
 import { canOwnPanel } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
@@ -1567,6 +1567,14 @@ function App() {
   // systemwide" -- a TRUE global kill switch (org_config-persisted, no per-role bypass), separate
   // from panelVis above (per-device, opt-in) -- see permissions.js's isPanelGloballyEnabled.
   const [globalDisabledPanels, setGlobalDisabledPanels] = useState(getGloballyDisabledPanels);
+  // Panel access overrides (dispatch 2026-12-06) -- the active panel_access_overrides rows
+  // relevant to the signed-in user (their own userId plus their current role), loaded once below
+  // alongside orgRoles/globalDisabledPanels. No localStorage mirror (unlike those two) -- this is
+  // a small, admin-written table with no synchronous-read requirement the way role templates/the
+  // kill switch have, and RLS is a tenant-wide read anyway, so there's nothing stale to fall back
+  // to between logins. Fed into seesPanel() below (effectiveRole's own permission composition),
+  // not plain userRole -- so "view as role" previewing also previews that role's overrides.
+  const [panelAccessOverrides, setPanelAccessOverrides] = useState([]);
   const toggleGlobalDisabled = (id) => setGlobalDisabledPanels(prev => {
     const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
     saveGloballyDisabledPanels(next);
@@ -2296,6 +2304,18 @@ function App() {
         .then(({ data }) => {
           setUserName(data?.name || data?.email || user.email || '');
           setAccessibleLocs(Array.isArray(data?.accessible_locs) && data.accessible_locs.length ? data.accessible_locs : null);
+          // Panel access overrides (dispatch 2026-12-06) -- loaded here, not in the mount-time
+          // Supabase sync effect above, because it needs user.id to be known (the user-scoped
+          // half). roleIds asks for EVERY role's role-scoped rows (getOrgRoles() directly, not
+          // the `orgRoles` state closure, which may still hold mount-time DEFAULT_ROLES if
+          // syncOrgRolesFromSupabase hasn't resolved yet) rather than just this login's own role,
+          // so "View as role" (canViewAsRole/viewAsRole, below) previews that role's overrides
+          // too without a second fetch on every preview switch -- seesPanel() always resolves
+          // against effectiveRole, not userRole. A custom role added via RolesTab moments before
+          // this fetch resolves, before its own org_roles sync lands, is the one edge this
+          // doesn't cover -- vanishingly unlikely for a feature this new with ~0 rows yet.
+          loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
+            .then(setPanelAccessOverrides).catch(()=>{});
           if (data?.role) {
             setUserRole(data.role);
             // Altitude-aware default landing (fresh-eyes role audit, 2026-11-11 --
@@ -4811,6 +4831,24 @@ function App() {
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
   // off even for admin/owner, unlike isPanelEnabledForRole's own per-role level-1 bypass.
   const panelEnabled = (id) => isPanelGloballyEnabled(id, globalDisabledPanels) && isPanelEnabledForRole(id, effectiveRole, orgRoles);
+  // Panel access overrides (dispatch 2026-12-06) — the ONE function every panel-visibility call
+  // site (shell.js's nav/search index, any future modal-open gate) should route through now,
+  // instead of composing perm(p.perm) && panelEnabled(p.id) inline the way panelEnabled's own
+  // five original call sites did. canSeePanel (src/engine/permissions.js) reproduces that exact
+  // formula when panelAccessOverrides is empty — proven byte-for-byte by the parity tests in
+  // src/__tests__/dispatch-panel-access-overrides-2026-12-05.test.js — and adds the one splice
+  // point both backlog asks (per-user restriction; per-role grant beyond the template) need: an
+  // explicit ALLOW/DENY row from panel_access_overrides, loaded above alongside orgRoles/
+  // globalDisabledPanels. Takes a FULL panel object, not a bare id or perm key, because an ALLOW
+  // override has to bypass panel.perm entirely, which a perm-key-only predicate can't express —
+  // see shell.js's own call-site-mapping comment (and panel-registry.js's panelsForSection/
+  // testKitchenPanels, which now take this same shape of predicate) for why threading this
+  // through the PRE-FILTER, not just a trailing panelOk-style check, is what actually closes the
+  // gap for a panel reached via the sidebar/search index.
+  const seesPanel = (panel) => canSeePanel(panel, {
+    roleId: effectiveRole, userId, roles: orgRoles,
+    overrides: panelAccessOverrides, globalList: globalDisabledPanels,
+  });
 
   // Render
   // ── anyModalOpen  (v4.212 — performance) ────────────────────────────────
@@ -4993,6 +5031,7 @@ function App() {
       betaMode,
       panelVis,
       panelEnabled,
+      seesPanel,
       onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
       onOpenModal: (modal) => {
         if(modal==='ranking'||modal.startsWith('ranking:')) perm('analytics.store')&&(setRankingDefault(modal.includes(':')?modal.split(':')[1]:'score'),setLeaderboardMode('ranking'),goRoute('ranking'));

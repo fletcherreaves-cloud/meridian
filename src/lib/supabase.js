@@ -4910,6 +4910,63 @@ export async function revokePanelOwnership(grantId) {
   return { error: null };
 }
 
+// ── Panel access overrides (dispatch 2026-12-05/06) ──────────────────────────────────────────
+// Per-user and per-role scoped allow/deny panel overrides, resolved client-side by
+// src/engine/permissions.js's resolvePanelOverride/canSeePanel. Table + RLS:
+// supabase/schema-panel-access-overrides-2026-12-06.sql (one row per (scope_type, scope_id,
+// panel_id); RLS select is tenant-wide -- any signed-in user in the tenant may read every
+// override row, same "UI-layer gate, RLS is the real boundary" relationship panel_owner_grants
+// already has, so App.js's own render-time filtering by roleId/userId is for relevance/payload
+// size, not security -- write is restricted server-side to admin/owner/vp/do/om/area_supervisor).
+// These take `sb` as an explicit first parameter (unlike loadPanelOwnerGrants/grantPanelOwnership/
+// revokePanelOwnership just above, which close over this module's own `supabase` singleton) --
+// App.js and admin.js both already import `supabase` from this same module and pass it straight
+// through, so this is a style choice (matches the sb-first shape engine/permissions.js's own
+// syncOrgRolesFromSupabase/syncGloballyDisabledPanelsFromSupabase already use for the two sibling
+// mechanisms this one slots in next to), not a different dependency. Same error handling /
+// return shape as loadPanelOwnerGrants/grantPanelOwnership/revokePanelOwnership: never throws,
+// a load failure (including "table doesn't exist yet") returns [] with a console.warn, a
+// write failure returns {error: message}.
+export async function loadPanelAccessOverrides(sb, { userId, roleIds } = {}) {
+  if (!sb) return [];
+  const ids = (Array.isArray(roleIds) ? roleIds : (roleIds ? [roleIds] : [])).filter(Boolean);
+  const orParts = [];
+  if (userId) orParts.push(`and(scope_type.eq.user,scope_id.eq.${userId})`);
+  if (ids.length) orParts.push(`and(scope_type.eq.role,scope_id.in.(${ids.join(',')}))`);
+  if (!orParts.length) return []; // nothing asked for -- don't fetch the whole tenant table unscoped
+  const { data, error } = await sb.from('panel_access_overrides').select('*').or(orParts.join(','));
+  if (error) { console.warn('[panel_access_overrides] load error (table may not exist yet — run supabase/schema-panel-access-overrides-2026-12-06.sql):', error.message); return []; }
+  return data || [];
+}
+
+// `row`: {scope_type, scope_id, panel_id, mode, note} -- id/created_by/created_at/tenant_id are
+// server-assigned/defaulted (created_by via the signed-in user below, tenant_id via the table's
+// set_tenant_id_trg trigger). Upserts on the table's own unique (scope_type, scope_id, panel_id)
+// index, since the real editor (admin.js) needs to flip an EXISTING row's mode (deny<->allow)
+// without a separate fetch-the-id-first round trip -- and returns the saved row (`row` in the
+// result) for exactly that reason: admin.js's cycle state needs the row's real id on hand for a
+// later deletePanelAccessOverride (the "back to Inherit" transition), without re-querying.
+export async function savePanelAccessOverride(sb, row) {
+  if (!sb || !row || !row.scope_type || !row.scope_id || !row.panel_id || !row.mode) return { error: 'missing required field' };
+  const { data: { user } = {} } = await sb.auth.getUser();
+  const payload = {
+    scope_type: row.scope_type, scope_id: row.scope_id, panel_id: row.panel_id,
+    mode: row.mode, note: row.note || null, created_by: user?.id || null,
+  };
+  const { data, error } = await sb.from('panel_access_overrides')
+    .upsert(payload, { onConflict: 'scope_type,scope_id,panel_id' })
+    .select().maybeSingle();
+  if (error) { console.warn('[panel_access_overrides] save error:', error.message); return { error: error.message }; }
+  return { error: null, row: data || null };
+}
+
+export async function deletePanelAccessOverride(sb, id) {
+  if (!sb || !id) return { error: 'missing id' };
+  const { error } = await sb.from('panel_access_overrides').delete().eq('id', id);
+  if (error) { console.warn('[panel_access_overrides] delete error:', error.message); return { error: error.message }; }
+  return { error: null };
+}
+
 // ── Org assignment audit (owner, 2026-10-06) ──────────────────────────────────
 // "I want to ensure the effective dates for changes are retained so if I remove a supervisor
 // from a location assignment, I need to know that we have a stored record somewhere of the
