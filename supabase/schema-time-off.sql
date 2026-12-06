@@ -133,7 +133,7 @@ drop policy if exists "time_off_balances: self or overseer read" on public.time_
 create policy "time_off_balances: self or overseer read" on public.time_off_balances for select
   using ( person_id = auth.uid()
           or (select public.my_locs()) is null
-          or ltrim(loc, '0') = any((select public.my_locs())) );
+          or ltrim(loc, '0') in (select unnest((select public.my_locs()))) );
 
 -- Grants/adjustments are an overseeing-manager action, never self-service -- an employee must
 -- never be able to write their own balance row, so this write policy deliberately has NO
@@ -141,9 +141,9 @@ create policy "time_off_balances: self or overseer read" on public.time_off_bala
 drop policy if exists "time_off_balances: overseer write" on public.time_off_balances;
 create policy "time_off_balances: overseer write" on public.time_off_balances for all
   using ( (select public.my_locs()) is null
-          or ltrim(loc, '0') = any((select public.my_locs())) )
+          or ltrim(loc, '0') in (select unnest((select public.my_locs()))) )
   with check ( (select public.my_locs()) is null
-          or ltrim(loc, '0') = any((select public.my_locs())) );
+          or ltrim(loc, '0') in (select unnest((select public.my_locs()))) );
 
 -- ============================================================================
 -- time_off_requests
@@ -181,7 +181,7 @@ drop policy if exists "time_off_requests: self or overseer read" on public.time_
 create policy "time_off_requests: self or overseer read" on public.time_off_requests for select
   using ( person_id = auth.uid()
           or (select public.my_locs()) is null
-          or ltrim(loc, '0') = any((select public.my_locs())) );
+          or ltrim(loc, '0') in (select unnest((select public.my_locs()))) );
 
 -- An employee creates only their own request. The app sets loc from their own profile --
 -- never user-suppliable independent of person_id -- enforced here by name, not just convention.
@@ -197,7 +197,7 @@ drop policy if exists "time_off_requests: self or overseer update" on public.tim
 create policy "time_off_requests: self or overseer update" on public.time_off_requests for update
   using ( person_id = auth.uid()
           or (select public.my_locs()) is null
-          or ltrim(loc, '0') = any((select public.my_locs())) );
+          or ltrim(loc, '0') in (select unnest((select public.my_locs()))) );
 
 -- ============================================================================
 -- Balance floor enforcement (owner decision, 2026-12-05): "No, they can not [approve past zero].
@@ -381,7 +381,7 @@ create policy "time_off_approval_steps: via parent request" on public.time_off_a
     where r.id = time_off_approval_steps.request_id
       and ( r.person_id = auth.uid()
             or (select public.my_locs()) is null
-            or ltrim(r.loc, '0') = any((select public.my_locs())) )
+            or ltrim(r.loc, '0') in (select unnest((select public.my_locs()))) )
   ) );
 
 -- Only an overseeing approver records a decision -- never the requester, so (unlike the parent
@@ -392,7 +392,7 @@ create policy "time_off_approval_steps: overseer decide" on public.time_off_appr
     select 1 from public.time_off_requests r
     where r.id = time_off_approval_steps.request_id
       and ( (select public.my_locs()) is null
-            or ltrim(r.loc, '0') = any((select public.my_locs())) )
+            or ltrim(r.loc, '0') in (select unnest((select public.my_locs()))) )
   ) );
 
 -- ============================================================================
