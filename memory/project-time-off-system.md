@@ -80,6 +80,31 @@
   verification pattern as every other migration here: `rowsecurity: true`, exactly the 2 expected
   policies, all 6 columns present, PostgREST confirmed able to see the table post-run. Row count
   0 at that moment is expected -- the next daily pull populates it.
+- **✅ FIXED 2026-12-06 -- real, currently-live RLS infinite recursion on `time_off_admins`,
+  found by actually running the app end-to-end, not by code review.** Owner directive that
+  night: "test it end to end... poke holes in it... find opportunities or issues and correct
+  and retest as you go." Added `e2e/time-off.spec.js` (Playwright, drives the real dev server)
+  as part of that push, and its console output showed every plain, unauthenticated SELECT
+  against `time_off_admins` throwing `infinite recursion detected in policy for relation
+  "time_off_admins"` (Postgres `42P17`) -- meaning every Time Off Admin permission check in
+  the whole app had been silently broken since the schema shipped. Root cause:
+  `schema-time-off.sql`'s `"time_off_admins: super admin writes"` policy is `for all` (so it
+  gates SELECT too) and its USING/WITH CHECK clause queries `time_off_admins` itself. The
+  inner SELECT must itself pass `time_off_admins`' own RLS -- including this same policy --
+  forcing it to re-evaluate forever; the sibling "public read" policy (`using(true)`) being
+  trivially permissive does NOT save it, since Postgres evaluates every applicable policy's
+  qual to OR together, and it's that per-policy evaluation that recurses, not the final
+  boolean. Fix (`schema-fix-time-off-admins-rls-recursion-2026-12-06.sql`): two
+  `SECURITY DEFINER` functions (`is_time_off_admin`, `is_time_off_super_admin`) whose internal
+  queries against `time_off_admins` bypass RLS, breaking the loop -- the standard, documented
+  fix for a policy that references its own table. `is_time_off_admin()` had the identical
+  latent bug (a plain, non-definer self-select) and was fixed in the same migration even
+  though no caller had yet been observed hitting recursion through it. Reproduced BOTH ways,
+  not assumed: direct `curl` against the real anon-key REST path, before (`42P17`, HTTP 500)
+  and after (clean, HTTP 200) running the fix live via the Management API; then re-ran the new
+  e2e test and confirmed the console error is gone. This is exactly the class of bug unit
+  tests can't catch (they never go through a real RLS-enforced connection) -- the "test it
+  end to end" directive is what found it.
 - **Sync Exceptions guardrails** (owner decision, 2026-12-05): "I want to make sure if someone is
   marked inactive by mistake it is easily recoverable by admin and all other actions logged
   appropriately" -- applied to BOTH exception directions (new/possibly-eligible AND flagged-
