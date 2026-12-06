@@ -1148,12 +1148,18 @@ export async function sendRosterInvite(row) {
   return { ok: true, msg: `Sign-in link sent to ${row.email}.` };
 }
 
+// Owner-reported 2026-12-06: GMs were missing from this picker entirely. Root cause was the
+// `!r.personId` filter -- it was written as "show who still needs an invite", but most GMs
+// already have a Time Off account by now, so they were silently dropped from the list rather
+// than shown as already-set-up. The filter is gone; EVERY manager-candidate now shows regardless
+// of account status, with the control itself telling the two cases apart (an already-invited
+// person gets a disabled, differently-worded pill instead of an active "Invite" button) -- a
+// person is never simply missing from this list once they qualify as manager-level+.
 export function RosterInviteModal({ roster, onChanged, onClose }) {
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
   const candidates = useMemo(() => roster
-    .filter(r => !r.personId)
     .filter(isManagerCandidate)
     .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search]);
@@ -1166,13 +1172,14 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
     if (res.ok) onChanged();
   }
 
-  return h(ModalShell, { title: 'Invite from LifeLenz Roster', subtitle: `${candidates.length} manager-level+ with no Time Off account yet`, onClose },
+  return h(ModalShell, { title: 'Invite from LifeLenz Roster', subtitle: `${candidates.length} manager-level+`, onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
-      !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now); everyone eligible already has an account, or is already dismissed.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row =>
-          div({ key: row.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+      !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
+          const hasAccount = !!row.personId;
+          return div({ key: row.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
               div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
                 h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
@@ -1180,12 +1187,15 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
                   div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
                   div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch') + (row.email ? ' · ' + row.email : ' · no email on file'))),
               ),
-              btn({ onClick: () => invite(row), disabled: busyKey === row.key,
-                style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
-                busyKey === row.key ? 'Sending…' : 'Invite'),
+              hasAccount
+                ? h(StatusPill, { label: 'Already has an account', tone: 'good' })
+                : btn({ onClick: () => invite(row), disabled: busyKey === row.key,
+                    style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey === row.key ? .6 : 1 } },
+                    busyKey === row.key ? 'Sending…' : 'Invite'),
             ),
             msgByKey[row.key] && div({ style: { fontSize: 11, color: msgByKey[row.key].startsWith('Could not') || msgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--good)', padding: '0 10px' } }, msgByKey[row.key]),
-          ))),
+          );
+        })),
     ),
   );
 }
@@ -2163,7 +2173,7 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
 // approval -- the picker shows role LABELS but stores the LEVEL int, since several roles share a
 // level and the gate is level-based, not role-id-based (src/engine/permissions.js's own ladder).
 // ============================================================================
-function AdminBlackoutsTab({ blackouts, onChanged }) {
+export function AdminBlackoutsTab({ blackouts, onChanged }) {
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
   const [startDate, setStartDate] = useState('');
@@ -2172,31 +2182,64 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
   const [requiresLevel, setRequiresLevel] = useState('');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
+  // Editing (owner ask, 2026-12-06) -- saveTimeOffBlackoutDate already upserts by `id` (it was
+  // always edit-capable at the data layer, src/lib/supabase.js), this form just never offered a
+  // way to load an existing row back into it; the only prior path to fix a typo or wrong date was
+  // delete-and-re-add, which also throws away the row's `id` and its audit-log history under a
+  // fresh one. `editingId` is that existing row's id while editing, null while adding a new one.
+  const [editingId, setEditingId] = useState(null);
 
-  async function addRow() {
+  function resetForm() {
+    setEditingId(null); setScope('org'); setLoc(STORE_OPTIONS[0] || '');
+    setStartDate(''); setEndDate(''); setReason(''); setRequiresLevel('');
+  }
+
+  function startEdit(b) {
+    setEditingId(b.id);
+    setScope(b.loc ? 'store' : 'org');
+    setLoc(b.loc ? unpadLoc(b.loc) : (STORE_OPTIONS[0] || ''));
+    setStartDate(b.startDate); setEndDate(b.endDate);
+    setReason(b.reason || ''); setRequiresLevel(b.requiresLevel == null ? '' : String(b.requiresLevel));
+    setMsg('');
+  }
+
+  async function saveRow() {
     if (!startDate || !endDate) { setMsg('Pick a start and end date first.'); return; }
     setSaving(true); setMsg('');
     const { error } = await saveTimeOffBlackoutDate({
+      id: editingId || undefined,
       loc: scope === 'store' ? loc : null,
       startDate, endDate, reason: reason || null,
       requiresLevel: requiresLevel === '' ? null : Number(requiresLevel),
     });
     setSaving(false);
     if (error) { setMsg('Could not save: ' + error); return; }
-    setStartDate(''); setEndDate(''); setReason(''); setRequiresLevel(''); setMsg('Added.');
+    const wasEditing = !!editingId;
+    resetForm();
+    setMsg(wasEditing ? 'Changes saved.' : 'Added.');
     onChanged();
   }
 
   async function removeRow(id) {
+    if (editingId === id) resetForm();
     await deleteTimeOffBlackoutDate(id);
     onChanged();
   }
 
   const BLACKOUT_COLS = '1.8fr 1.1fr 1.6fr 1.6fr auto';
 
+  function BlackoutRowActions({ b }) {
+    return div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+      btn({ onClick: () => startEdit(b), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
+      btn({ onClick: () => removeRow(b.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
+    );
+  }
+
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
   card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
-    div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a blackout window'),
+    div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+      div({ style: { fontWeight: 700, fontSize: 13 } }, editingId ? 'Edit blackout window' : 'Add a blackout window'),
+      editingId && btn({ onClick: resetForm, style: { fontSize: 11.5, fontWeight: 700, color: 'var(--text3)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Cancel edit')),
     h(SegmentedPills, { value: scope, onChange: setScope, options: [{ id: 'org', label: 'Org-wide' }, { id: 'store', label: 'Specific store' }] }),
     scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
       h('select', { value: loc, onChange: e => setLoc(e.target.value),
@@ -2219,8 +2262,10 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
         h('option', { value: '' }, 'No override allowed, period'),
         OVERRIDE_LEVELS.map(({ level, label }) => h('option', { key: level, value: level }, label + ' and above')))),
     msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-    btn({ onClick: addRow, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
-      saving ? 'Saving…' : '+ Add Blackout Date'),
+    div({ style: { display: 'flex', gap: 8 } },
+      btn({ onClick: saveRow, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+        saving ? 'Saving…' : editingId ? 'Save Changes' : '+ Add Blackout Date'),
+      editingId && btn({ onClick: resetForm, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer' } }, 'Cancel')),
   )),
   card(div(null,
     div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Blackout dates · ${blackouts.length}`),
@@ -2231,7 +2276,8 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
           span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires'), span(null, '')),
         blackouts.map((b, idx) => div({ key: b.id, style: {
           display: 'grid', gridTemplateColumns: BLACKOUT_COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 620,
-          borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+          borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none',
+          background: editingId === b.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
         } },
           span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sNameC(unpadLoc(b.loc)) : 'Org-wide'),
@@ -2239,7 +2285,7 @@ function AdminBlackoutsTab({ blackouts, onChanged }) {
           b.requiresLevel != null
             ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
             : h(StatusPill, { label: 'No override', tone: 'crit' }),
-          btn({ onClick: () => removeRow(b.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer', justifySelf: 'end' } }, 'Remove'),
+          h(BlackoutRowActions, { b }),
         )),
       ),
   )),

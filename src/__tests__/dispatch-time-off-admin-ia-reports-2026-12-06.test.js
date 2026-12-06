@@ -412,16 +412,28 @@ describe('RosterInviteModal -- real invite mechanism', () => {
   const roster = [
     { key: 'geid-1', personId: null, name: 'Casey T.', role: null, loc: '3708', email: 'casey@example.com', personKey: 'geid-1', provenance: 'lifelenz', jobTitleCode: '00641' },
     { key: 'geid-2', personId: null, name: 'No Email Person', role: null, loc: '3708', email: null, personKey: 'geid-2', provenance: 'lifelenz', jobTitleCode: '00647' },
-    { key: 'p1', personId: 'p1', name: 'Already Has Account', role: 'gm', loc: '3708' }, // filtered out (has a login already)
+    { key: 'p1', personId: 'p1', name: 'Already Has Account', role: 'gm', loc: '3708', provenance: 'lifelenz', jobTitleCode: '00641' },
     { key: 'geid-3', personId: null, name: 'Crew Person', role: null, loc: '3708', email: 'crew@example.com', personKey: 'geid-3', provenance: 'lifelenz', jobTitleCode: '00650' }, // filtered out (hourly crew)
   ];
 
-  it('lists only roster rows with no personId yet, manager-level and above only', async () => {
+  // Owner-reported 2026-12-06 ("not seeing GMs listed... should show them regardless, with the
+  // Invite button greyed out or changed") -- a `!r.personId` filter used to drop anyone who
+  // already had an account, which silently hid most real GMs (they're typically early sign-ups).
+  // Manager-level+ now ALWAYS shows, with account status driving the control, not list membership.
+  it('lists every manager-level+ roster row regardless of account status; hourly crew still excluded by job code', async () => {
     const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
     expect(container.textContent).toContain('Casey T.');
     expect(container.textContent).toContain('No Email Person');
-    expect(container.textContent).not.toContain('Already Has Account'); // has a login already
+    expect(container.textContent).toContain('Already Has Account'); // shown now, not hidden
     expect(container.textContent).not.toContain('Crew Person'); // hourly crew -- excluded by job code
+  });
+
+  it('a candidate who already has an account gets a disabled status pill instead of an active Invite button', async () => {
+    const { container } = await mount(h(RosterInviteModal, { roster, onChanged: () => {}, onClose: () => {} }));
+    const rows = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Already Has Account') && d.querySelector('button, [class]'));
+    expect(container.textContent).toContain('Already has an account');
+    // No active "Invite" control for this specific person -- only 2 Invite buttons total (Casey T., No Email Person).
+    expect([...container.querySelectorAll('button')].filter(b => b.textContent === 'Invite' || b.textContent === 'Sending…').length).toBe(2);
   });
 
   it('an org-assigned candidate with no confirmed LifeLenz job code still qualifies (staff_assignments targets are never hourly crew)', async () => {
