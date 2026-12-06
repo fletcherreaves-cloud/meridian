@@ -207,14 +207,20 @@ code change needed.
 - **A separate mobile layout.** The one panel is responsive instead of the mockup's separate
   `Request-Mobile.dc.html` page.
 - ~~Sync Exceptions detection reads a single snapshot field~~ -- **CLOSED 2026-12-06 (v5.925)**,
-  see "Sync Exceptions: real day-over-day detection" below. The one piece still pending is the
-  owner running the draft migration; until then the tab runs in its snapshot fallback.
+  see "Sync Exceptions: real day-over-day detection" below. ✅ **The migration itself is now also
+  LIVE (same day, owner go-ahead)** -- do not re-raise this as pending.
 
 ## Sync Exceptions: real day-over-day detection (2026-12-06, v5.925)
 
-**⚠️ `supabase/schema-lifelenz-roster-status-changes.sql` is a DRAFT -- NOT YET RUN against
-production.** It needs the owner's explicit go-ahead, like every other DDL. Everything degrades
-safely until it runs (details below), so nothing is broken by merging the code first.
+✅ **`supabase/schema-lifelenz-roster-status-changes.sql` is LIVE -- run against production
+2026-12-06, owner go-ahead, confirmed via the Management API** (`pg_tables.rowsecurity: true`,
+exactly the 3 expected policies in `pg_policy`, all 11 columns in `information_schema.columns`,
+a deliberately wrong column name returning a real `42703` rather than a silent empty result --
+the same three-way calibration this file's own standing rule requires). Row count was 0 at the
+moment it was measured -- that is expected, not a failure: the daily LifeLenz pull populates it
+going forward, so re-measure before citing a row count later. Do not re-raise this as a pending
+owner decision. Before it ran, everything below describes how the code degraded safely with the
+table absent -- that fallback path is unchanged and still real, it just isn't the live path now.
 
 **What was measured live before designing anything** (service-role read, 2026-12-06,
 `lifelenz_employee_roster`, `content-range: 0-0/1924`):

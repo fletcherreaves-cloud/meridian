@@ -243,9 +243,13 @@ describe('wiring -- the call sites actually use the new detection', () => {
     expect(src).toMatch(/loadLifelenzRosterStatusChanges\(\)/);
   });
 
-  it('the new schema file is committed as a clearly-marked draft', () => {
+  it('the new schema file is committed and clearly marked with its live/draft status', () => {
+    // Was 'DRAFT -- NOT YET RUN' until the owner's 2026-12-06 go-ahead; updated to '✅ LIVE'
+    // once run and measured (table + RLS + policies + columns confirmed via the Management API).
+    // This test only guards that the header states a status at all, not which one -- a future
+    // migration or rollback is expected to change this line, not break this assertion.
     const sql = read('../../supabase/schema-lifelenz-roster-status-changes.sql');
-    expect(sql.split('\n')[0]).toMatch(/DRAFT -- NOT YET RUN/);
+    expect(sql.split('\n')[0]).toMatch(/DRAFT -- NOT YET RUN|✅ LIVE/);
     expect(sql).toMatch(/create table if not exists public\.lifelenz_roster_status_changes/);
     expect(sql).toMatch(/enable row level security/);
     expect(sql).toMatch(/tenant_id/);
