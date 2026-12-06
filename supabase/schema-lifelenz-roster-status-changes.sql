@@ -1,9 +1,16 @@
--- ⚠️ DRAFT -- NOT YET RUN against production Supabase. Awaiting the owner's explicit go-ahead
--- (CLAUDE.md: schema/DDL is never applied unattended). Until it is run, everything that depends on
--- it degrades safely: scripts/lifelenz-pull.mjs logs one warning per run and keeps going (pay-rate
--- change detection and the roster upsert are unaffected), and src/lib/supabase.js's
--- loadLifelenzRosterStatusChanges() returns null, which puts Admin > Sync Exceptions in its
--- snapshot-only fallback mode (src/engine/time-off.js's detectSyncExceptions()).
+-- ✅ LIVE -- run against production Supabase 2026-12-06, owner go-ahead. Confirmed directly via
+-- the Supabase Management API (not just a clean exit code): `pg_tables` shows the table with
+-- `rowsecurity: true`, `pg_policy` shows exactly the 3 policies below ("tenant" permissive, "role"
+-- and "loc" restrictive), `information_schema.columns` matches all 11 columns, and a deliberately
+-- wrong column name in the same session returned a real `42703`, not a silent empty result (the
+-- standing "measure it, don't reason about it" calibration). Row count was 0 at that moment, which
+-- is expected -- the daily LifeLenz pull populates it going forward; re-measure before claiming
+-- row content. Before this ran, everything that depends on it degraded safely: scripts/lifelenz-
+-- pull.mjs logged one warning per run and kept going (pay-rate change detection and the roster
+-- upsert were unaffected), and src/lib/supabase.js's loadLifelenzRosterStatusChanges() returned
+-- null, which put Admin > Sync Exceptions in its snapshot-only fallback mode
+-- (src/engine/time-off.js's detectSyncExceptions()). That fallback path is unchanged and still
+-- real -- it now simply isn't the live path anymore.
 -- Depends on schema-time-off.sql (already LIVE) for public.is_time_off_admin().
 --
 -- ── LifeLenz roster status change log (Time Off Sync Exceptions, 2026-12-06) ─────────────────
