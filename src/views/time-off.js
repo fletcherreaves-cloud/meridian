@@ -37,7 +37,7 @@ import { friendlyAuthError } from '../lib/auth-errors.js';
 import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
-  isManagerCandidate,
+  isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
 } from '../engine/time-off.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
@@ -970,6 +970,18 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // exact confirmed job codes this filters on and why an unconfirmed code is excluded rather than
 // guessed in). This is scoped to WHICH CANDIDATES SHOW UP HERE only -- it never touches an
 // already-invited person's actual role or panel access.
+// The ONE real invite send for an eligibleRoster row with no Time Off account yet -- extracted
+// (2026-12-06) so the Users & Balances table's per-row "Invite" button and this modal call the
+// SAME function, not two copies. Real magic-link send, then the same 'invited' dismissal so Sync
+// Exceptions stops listing them. Returns { ok, msg } -- msg is the exact per-row status line.
+export async function sendRosterInvite(row) {
+  if (!row || !row.email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
+  const { error } = await supabase.auth.signInWithOtp({ email: row.email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
+  if (error) return { ok: false, msg: 'Could not send: ' + error.message };
+  await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
+  return { ok: true, msg: `Sign-in link sent to ${row.email}.` };
+}
+
 export function RosterInviteModal({ roster, onChanged, onClose }) {
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
@@ -981,14 +993,11 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
     .sort((a, b) => a.name.localeCompare(b.name)), [roster, search]);
 
   async function invite(row) {
-    if (!row.email) { setMsgByKey(m => ({ ...m, [row.key]: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' })); return; }
     setBusyKey(row.key);
-    const { error } = await supabase.auth.signInWithOtp({ email: row.email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
-    if (error) { setMsgByKey(m => ({ ...m, [row.key]: 'Could not send: ' + error.message })); setBusyKey(null); return; }
-    await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-    setMsgByKey(m => ({ ...m, [row.key]: `Sign-in link sent to ${row.email}.` }));
+    const res = await sendRosterInvite(row);
+    setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
-    onChanged();
+    if (res.ok) onChanged();
   }
 
   return h(ModalShell, { title: 'Invite from LifeLenz Roster', subtitle: `${candidates.length} manager-level+ with no Time Off account yet`, onClose },
@@ -1370,8 +1379,23 @@ export function TimeOffProfileScreen({ me, onBack }) {
   );
 }
 
-export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, onOpenPerson }) {
+const _TIER_COLOR = {
+  'General Manager': 'var(--accent,#f5bc00)', 'Shift Manager': 'var(--good)', 'Department Manager': 'var(--text2)',
+  Supervisor: 'var(--warn)', OM: 'var(--warn)', DO: 'var(--crit)', VP: 'var(--crit)', Unclassified: 'var(--text3)',
+};
+const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', reports_to_graph: 'the org reports-to structure' };
+const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
+
+export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, onOpenPerson,
+  staffAssignments = [], routing = [], onSuggestRouting }) {
   const [editing, setEditing] = useState(null); // key of row being edited
+  // Sort/group control (owner ask, 2026-12-06): flat A-Z (the long-standing default) or grouped by
+  // management tier (engine/time-off.js's rosterTierOf/groupRosterByTier -- the classification
+  // and its order live there, not here).
+  const [viewMode, setViewMode] = useState('name');
+  const [expanded, setExpanded] = useState(() => new Set());
+  const [inviteMsg, setInviteMsg] = useState({});
+  const [inviteBusy, setInviteBusy] = useState(null);
   const [form, setForm] = useState({ vacation: '', pto: '' });
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -1411,6 +1435,25 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     const { newOrEligible, flaggedInactive } = detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals });
     return newOrEligible.length + flaggedInactive.length;
   }, [roster, statusChanges, accountStatus, dismissals]);
+
+  // Direct reports + routing suggestions are derived over the WHOLE roster (a GM's reports are
+  // still their reports when a filter hides them), then only rendered for visible rows.
+  const directReports = useMemo(() => buildDirectReports(roster, { staffAssignments }), [roster, staffAssignments]);
+  const groups = useMemo(() => viewMode === 'tier'
+    ? groupRosterByTier(filtered)
+    : [{ tier: null, rows: filtered }], [filtered, viewMode]);
+
+  function toggleExpanded(key) {
+    setExpanded(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+  }
+
+  async function inviteRow(row) {
+    setInviteBusy(row.key);
+    const res = await sendRosterInvite(row);
+    setInviteMsg(m => ({ ...m, [row.key]: res.msg }));
+    setInviteBusy(null);
+    if (res.ok) onChanged();
+  }
 
   function openEdit(row) {
     const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
@@ -1466,26 +1509,41 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
             background: roleFilter === id ? 'var(--surf2)' : 'transparent', color: roleFilter === id ? 'var(--text)' : 'var(--text2)' },
         }, id === 'all' ? 'All Roles' : roleLabel(id)))),
+      h(SegmentedPills, {
+        value: viewMode, onChange: setViewMode,
+        options: [{ id: 'name', label: 'Name A–Z' }, { id: 'tier', label: 'Group by tier' }],
+      }),
     ),
-    card(div(null,
-      div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+    card(div({ style: { overflowX: 'auto' } },
+      div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
         span(null, 'Name'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, '')),
       !filtered.length
         ? div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No one matches.')
-        : filtered.map((row, idx) => {
+        : groups.map(g => h(React.Fragment, { key: g.tier || 'all' },
+          g.tier && div({ 'data-tier-group': g.tier, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px 6px', borderBottom: '.5px solid var(--bdr)', minWidth: 600 } },
+            span({ style: { width: 8, height: 8, borderRadius: 999, background: _TIER_COLOR[g.tier] || 'var(--text3)' } }),
+            span({ style: { fontSize: 10.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--text2)' } }, g.tier),
+            h(StatusPill, { label: String(g.rows.length), tone: 'muted' })),
+          g.rows.map((row, idx) => {
           const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
           const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year);
           const isAdmin = row.personId && admins.some(a => a.personId === row.personId);
           const isEditing = editing === row.key;
-          return div({ key: row.key, style: {
-            display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px',
-            borderBottom: idx < filtered.length - 1 ? '.5px solid var(--bdr)' : 'none',
+          const tier = rosterTierOf(row);
+          const reports = directReports.get(row.key);
+          const isOpen = expanded.has(row.key);
+          const suggestion = isOpen ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
+          const contact = [row.email, row.phone].filter(Boolean).join(' · ');
+          return h(React.Fragment, { key: row.key }, div({ 'data-roster-row': row.key, style: {
+            display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 600,
+            borderBottom: (idx < g.rows.length - 1 || isOpen) ? '.5px solid var(--bdr)' : 'none',
             background: idx % 2 ? 'var(--surf2)' : 'transparent',
           } },
+            div({ style: { minWidth: 0 } },
             btn({
               onClick: () => onOpenPerson && onOpenPerson(row),
-              style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+              style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, maxWidth: '100%', background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
             },
               h(Avatar, { name: row.name, color: roleColor(row.role) }),
               div({ style: { minWidth: 0 } },
@@ -1493,8 +1551,15 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   span({ style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name),
                   h(InfoDot, { title: PROVENANCE_TITLE[row.provenance] })),
                 div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                  (row.loc ? sNameC(row.loc) : 'District/patch') + (row.email ? ' · ' + row.email : '')),
+                  (row.loc ? sNameC(row.loc) : 'District/patch') + ' · ' + tier),
+                div({ 'data-contact': '', style: { fontSize: 11, color: contact ? 'var(--text2)' : 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                  contact || 'No email or phone on file'),
               )),
+              reports && btn({ onClick: () => toggleExpanded(row.key), 'aria-expanded': isOpen,
+                style: { marginTop: 4, marginLeft: 42, fontSize: 11, fontWeight: 700, color: 'var(--text2)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' } },
+                `${isOpen ? '▾' : '▸'} Direct reports (${reports.length})`),
+              inviteMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: inviteMsg[row.key].startsWith('Sign-in') ? 'var(--good)' : 'var(--crit)' } }, inviteMsg[row.key]),
+            ),
             h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
             isEditing
               ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
@@ -1509,12 +1574,36 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   btn({ onClick: () => save(row), style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' } }, 'Save'),
                   btn({ onClick: () => setEditing(null), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11.5, cursor: 'pointer' } }, 'Cancel'))
               : div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+                  !row.personId && btn({ onClick: () => inviteRow(row), disabled: inviteBusy === row.key,
+                    title: row.email ? `Send a sign-in link to ${row.email}` : 'No email on file -- use "+ Add User Manually"',
+                    style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
+                    inviteBusy === row.key ? 'Sending…' : 'Invite'),
                   row.personId && btn({ onClick: () => openEdit(row), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } }, 'Adjust'),
                   row.personId && btn({ onClick: () => toggleAdmin(row),
                     style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
                     isAdmin ? '✓ Admin' : 'Make admin')),
-          );
-        }),
+          ),
+          isOpen && reports && div({ 'data-direct-reports': row.key, style: {
+            padding: '8px 14px 12px 56px', minWidth: 600, background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            borderBottom: idx < g.rows.length - 1 ? '.5px solid var(--bdr)' : 'none', display: 'flex', flexDirection: 'column', gap: 6,
+          } },
+            !reports.length
+              ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+                  row.loc ? 'Nobody else at this store is on the roster yet.' : 'Nobody resolves as reporting to them in the org assignments yet.')
+              : reports.map(rp => div({ key: rp.key, style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                  h(Avatar, { name: rp.name, color: roleColor(rp.role), size: 22 }),
+                  span({ style: { fontSize: 12, fontWeight: 700 } }, rp.name),
+                  span({ style: { fontSize: 11, color: 'var(--text3)' } }, rosterTierOf(rp) + (rp.loc && !row.loc ? ' · ' + sNameC(rp.loc) : '')))),
+            suggestion && div({ 'data-routing-suggestion': row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
+              marginTop: 4, padding: '8px 10px', borderRadius: 8, border: '.5px dashed var(--bdr2)' } },
+              span({ style: { fontSize: 11.5, color: 'var(--text2)' } },
+                span({ style: { fontWeight: 700 } }, 'Suggested approver: '), suggestion.approverName,
+                ` (from ${_SUGGEST_BASIS[suggestion.basis]}; today: ${_CURRENT_SOURCE[suggestion.currentSource]})`),
+              onSuggestRouting && btn({ onClick: () => onSuggestRouting(suggestion),
+                style: { fontSize: 11, fontWeight: 700, padding: '5px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
+                'Review in Routing →')),
+          ));
+        }))),
     )),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false) }),
@@ -1660,7 +1749,13 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
 // ============================================================================
 const STORE_OPTIONS = Object.keys(STORE_NAMES).sort((a, b) => sNameC(a).localeCompare(sNameC(b)));
 
-function AdminRoutingTab({ routing, roster, onChanged }) {
+// `prefill` / the "Suggested from org structure" card (2026-12-06): suggestApprovalRouting()
+// (engine/time-off.js) proposes an individual override for people with NO person-level routing
+// row yet. Choosing one only FILLS this tab's own add-step form -- nothing is written until the
+// admin clicks the same "Add step" button as always (applyPreset's propose-then-confirm pattern).
+// People who already have an explicit override never get a suggestion, and the manual editor is
+// otherwise unchanged.
+export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments = [], prefill = null }) {
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
   const [personId, setPersonId] = useState('');
@@ -1669,6 +1764,19 @@ function AdminRoutingTab({ routing, roster, onChanged }) {
   const [escalateAfterHours, setEscalateAfterHours] = useState('');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
+
+  const suggestions = useMemo(() => roster
+    .filter(r => r.personId)
+    .map(r => ({ row: r, s: suggestApprovalRouting(r, { roster, routingRows: routing, staffAssignments }) }))
+    .filter(x => x.s)
+    .sort((a, b) => (a.row.name || '').localeCompare(b.row.name || '')), [roster, routing, staffAssignments]);
+
+  function applySuggestion(s) {
+    setScope('person'); setPersonId(s.personId); setApproverPersonId(s.approverPersonId);
+    setStepOrder('1'); setEscalateAfterHours('');
+    setMsg('Pre-filled from org structure -- nothing is saved until you click "Add step".');
+  }
+  useEffect(() => { if (prefill) applySuggestion(prefill); }, [prefill]);
 
   const approverOptions = roster.filter(r => r.personId); // only a real login can be an approver
   const requesterOptions = roster.filter(r => r.personId);
@@ -1780,6 +1888,19 @@ function AdminRoutingTab({ routing, roster, onChanged }) {
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
       btn({ onClick: addRow, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Saving…' : 'Add step'),
+    )),
+    suggestions.length > 0 && card(div({ 'data-routing-suggestions': '', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Suggested from org structure'),
+        h(StatusPill, { label: String(suggestions.length), tone: 'muted' })),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        'People with no individual override whose store GM or reports-to manager differs from who they route to today. "Pre-fill" only fills the form above -- review it, then click Add step.'),
+      suggestions.map(({ row, s }) => div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+        span({ style: { fontSize: 12, color: 'var(--text)' } },
+          span({ style: { fontWeight: 700 } }, row.name), ' → ', s.approverName,
+          span({ style: { color: 'var(--text3)' } }, ` · today: ${s.currentApproverPersonId ? nameOf(s.currentApproverPersonId) + ' (' + _CURRENT_SOURCE[s.currentSource] + ')' : _CURRENT_SOURCE[s.currentSource]}`)),
+        btn({ onClick: () => applySuggestion(s), style: { fontSize: 11, fontWeight: 700, padding: '5px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } }, 'Pre-fill'),
+      )),
     )),
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Org-wide default · ${orgChains.length}`),
@@ -2226,6 +2347,9 @@ export function TimeOffPanel({ onClose }) {
   // the SAME modal instead of each rolling its own. See PersonDrilldownModal's own header for why
   // this never needs a new query or a new permission check.
   const [personModal, setPersonModal] = useState(null);
+  // A suggestApprovalRouting() result handed from a Users & Balances card to the Routing tab's
+  // add-step form (pre-fill only -- never saved without the admin's own "Add step" click).
+  const [routingPrefill, setRoutingPrefill] = useState(null);
 
   const loadAll = useCallback(async () => {
     setError('');
@@ -2361,9 +2485,10 @@ export function TimeOffPanel({ onClose }) {
       tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status) => { await decideTimeOffRequest({ id, status }); await loadAll(); } }),
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: () => setTab('sync'), onGoToReports: () => setTab('reports') }),
-      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setTab('sync'), statusChanges, accountStatus, dismissals, onOpenPerson: openPerson }),
+      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: () => setTab('sync'), statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('routing'); } }),
       tab === 'sync' && effectiveAdmin && h(AdminSyncTab, { roster: eligibleRoster, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson }),
-      tab === 'routing' && effectiveAdmin && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll }),
+      tab === 'routing' && effectiveAdmin && h(AdminRoutingTab, { routing, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me }),
       tab === 'policies' && effectiveAdmin && h(AdminPoliciesTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll }),
     ),

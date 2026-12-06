@@ -13,8 +13,9 @@
 //      disagree" caution).
 import { unpadLoc } from '../constants.js';
 import { DEFAULT_ROLES } from './permissions.js';
-import { currentHolderOfTarget, AssignmentCycleError } from './assignment-graph.js';
+import { currentHolderOfTarget, directTargetsOf, whoOversees, AssignmentCycleError } from './assignment-graph.js';
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
+import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
 
 const _key = s => String(s == null ? '' : s).trim();
 const _normName = s => _key(s).toLowerCase().replace(/\s+/g, ' ');
@@ -248,6 +249,155 @@ export function isManagerCandidate(row) {
   if (row.provenance === 'staff_assignment' || row.provenance === 'both') return true;
   if (!row.jobTitleCode) return false;
   return MANAGER_JOB_CODES.has(String(row.jobTitleCode).trim());
+}
+
+// ============================================================================
+// Roster tier classification (owner ask, 2026-12-06 -- Users & Balances sort/group control).
+// One tier per eligibleRoster row, from the two identity sources that row can carry:
+//   1. Meridian `role` for the district/patch tiers -- area_supervisor -> 'Supervisor', om -> 'OM',
+//      do -> 'DO', vp -> 'VP'. These are never LifeLenz job titles at all (assignment-graph.js's
+//      own header: "no roster job-title code exists for those roles"), so role is authoritative and
+//      is checked FIRST -- a stray LifeLenz code on an OM's matched roster row never demotes them.
+//      'VP' is not in the owner's 7-group list but is in buildEligibleRoster's ELIGIBLE_ROLES; it
+//      gets its own group after DO rather than being filed as "Unclassified" when its tier is known.
+//   2. The LifeLenz job code (lifelenz-shift-jobs.js's tierForJobCode) for store-level people --
+//      the more specific signal when it maps to a named tier (a profile saying role 'gm' while
+//      LifeLenz says Cert. Swing Mgr. is shown as a Shift Manager: LifeLenz is the HR system of
+//      record for the actual title).
+//   3. Fallback to Meridian role when the code is missing OR unmapped (00671/10002/unknown):
+//      'gm' -> 'General Manager'. A real role value is information, not a guess, so a profile-only
+//      or staff_assignment-only GM (never synced from LifeLenz) still lands in the right group.
+//      'sm_am_dm' and 'manager' deliberately fall to 'Unclassified': sm_am_dm collapses Shift/
+//      Assistant/Department Manager onto ONE ladder rung (backfill-staff-assignments-2026.mjs's own
+//      header), so picking Shift or Department would be a guess; 'manager' is the signup default.
+//   4. Everything else -> 'Unclassified' (never hidden, never guessed).
+export const ROSTER_TIER_ORDER = ['General Manager', 'Shift Manager', 'Department Manager', 'Supervisor', 'OM', 'DO', 'VP', 'Unclassified'];
+const _ROLE_TIER_AUTHORITATIVE = { area_supervisor: 'Supervisor', om: 'OM', do: 'DO', vp: 'VP' };
+const _ROLE_TIER_FALLBACK = { gm: JOB_TIER.GM };
+
+export function rosterTierOf(row) {
+  if (!row) return JOB_TIER.UNCLASSIFIED;
+  if (row.role && _ROLE_TIER_AUTHORITATIVE[row.role]) return _ROLE_TIER_AUTHORITATIVE[row.role];
+  const byCode = tierForJobCode(row.jobTitleCode);
+  if (byCode !== JOB_TIER.UNCLASSIFIED) return byCode;
+  return (row.role && _ROLE_TIER_FALLBACK[row.role]) || JOB_TIER.UNCLASSIFIED;
+}
+
+// Groups (already-filtered) roster rows by tier in ROSTER_TIER_ORDER, name-sorted within each
+// group. Empty groups are omitted. Returns [{ tier, rows }].
+export function groupRosterByTier(rows = []) {
+  const m = new Map(ROSTER_TIER_ORDER.map(t => [t, []]));
+  for (const r of rows) m.get(rosterTierOf(r)).push(r);
+  return [...m.entries()]
+    .filter(([, rs]) => rs.length)
+    .map(([tier, rs]) => ({ tier, rows: rs.slice().sort((a, b) => (a.name || '').localeCompare(b.name || '')) }));
+}
+
+// ============================================================================
+// Direct reports (owner ask, 2026-12-06 -- "above and beyond": show who reports to each GM+).
+// Two DIFFERENT mechanisms on purpose -- see memory/finding-timeoff-tiers-direct-reports-2026-12-06.md:
+//   - Store level (General-Manager tier): SAME-STORE GROUPING, not a graph walk. assignment-graph.js
+//     resolves exactly ONE winning holder per store target (currentHolderOfTarget, latest start wins)
+//     and treats GM/AM/DM/SM as leaf assignees -- so it cannot express "a GM and four shift managers
+//     all at 3708 right now". A GM's direct reports are the other non-GM-tier roster rows sharing
+//     their `loc`.
+//   - District/patch level (area_supervisor/om/do): the EXISTING reports-to graph, unchanged --
+//     assignment-graph.js's directTargetsOf(). A 'person' target is a direct report by identity; a
+//     'store' target contributes that store's General-Manager-tier lead(s) from the roster.
+// Returns Map<row.key, rows[]> covering every GM-tier row with a loc and every AS/OM/DO row with a
+// personKey (empty array when nobody resolves -- the UI says so rather than hiding the section).
+const _DISTRICT_ROLES = new Set(['area_supervisor', 'om', 'do']);
+
+export function buildDirectReports(roster = [], { staffAssignments = [], asOfDate = new Date() } = {}) {
+  const out = new Map();
+  const byLoc = new Map();
+  for (const r of roster) {
+    if (!r.loc) continue;
+    const l = unpadLoc(r.loc);
+    if (!byLoc.has(l)) byLoc.set(l, []);
+    byLoc.get(l).push(r);
+  }
+  const gmLeadsAt = loc => (byLoc.get(unpadLoc(loc)) || []).filter(r => rosterTierOf(r) === JOB_TIER.GM);
+  const byPersonKey = new Map();
+  for (const r of roster) {
+    if (r.personKey) byPersonKey.set(_key(r.personKey), r);
+    if (r.name) byPersonKey.set(`name:${_normName(r.name)}`, byPersonKey.get(`name:${_normName(r.name)}`) || r);
+  }
+  const byName = s => byPersonKey.get(_key(s)) || byPersonKey.get(`name:${_normName(s)}`) || null;
+  const sortByName = rs => rs.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+  for (const r of roster) {
+    if (_DISTRICT_ROLES.has(r.role) && r.personKey) {
+      const seen = new Set([r.key]);
+      const reps = [];
+      for (const t of directTargetsOf(r.personKey, asOfDate, staffAssignments)) {
+        const cands = t.target_type === 'store' ? gmLeadsAt(t.target) : [byName(t.target)].filter(Boolean);
+        for (const c of cands) if (!seen.has(c.key)) { seen.add(c.key); reps.push(c); }
+      }
+      out.set(r.key, sortByName(reps));
+    } else if (r.loc && rosterTierOf(r) === JOB_TIER.GM) {
+      out.set(r.key, sortByName((byLoc.get(unpadLoc(r.loc)) || [])
+        .filter(o => o.key !== r.key && rosterTierOf(o) !== JOB_TIER.GM && !_DISTRICT_ROLES.has(o.role))));
+    }
+  }
+  return out;
+}
+
+// ============================================================================
+// Approval-routing SUGGESTION (owner ask, 2026-12-06). Proposes -- never writes -- an individual
+// routing override derived from the same org structure as buildDirectReports() above, for a person
+// who has NO explicit person-level time_off_approval_routing row yet. Same "propose the diff, never
+// silently write it" pattern as admin.js's applyPreset: the caller shows current -> suggested and
+// only the admin's own "Add step" click saves anything, through the unchanged
+// saveTimeOffApprovalRoutingRow path.
+//
+// Who is suggested:
+//   - store-level non-GM (Shift/Department/Unclassified with a loc): their store's GM-tier lead.
+//   - GM-tier: the first AS/OM/DO/VP rung in whoOversees(loc) (existing graph, unchanged).
+//   - AS/OM/DO: nextOverseerOf() (the same graph fallback resolveApprovalChain already uses).
+// The approver must be a real login (personId) to be saveable -- otherwise null (nothing to
+// prefill). Also null when the suggestion equals the person themselves or equals what their
+// current resolved chain's first step already is (no diff to propose).
+//
+// Returns null | { personId, approverPersonId, approverName, basis, currentApproverPersonId,
+//                  currentSource } -- basis 'same_store_gm' | 'reports_to_graph'; currentSource
+// 'store_override' | 'org_default' | 'reports_to_graph' | 'none'.
+export function suggestApprovalRouting(row, { roster = [], routingRows = [], staffAssignments = [], asOfDate = new Date() } = {}) {
+  if (!row || !row.personId) return null;
+  if (routingRows.some(r => r.personId && r.personId === row.personId)) return null; // explicit override wins, always
+
+  const byPersonKey = new Map();
+  for (const r of roster) if (r.personKey) byPersonKey.set(_key(r.personKey), r);
+  const byKeyOrName = s => byPersonKey.get(_key(s)) || roster.find(r => r.name && _normName(r.name) === _normName(s)) || null;
+
+  let approver = null, basis = null;
+  const tier = rosterTierOf(row);
+  try {
+    if (_DISTRICT_ROLES.has(row.role)) {
+      const k = nextOverseerOf({ personKey: row.personKey, asOfDate, staffAssignments });
+      approver = k ? byKeyOrName(k) : null; basis = 'reports_to_graph';
+    } else if (row.loc && tier === JOB_TIER.GM) {
+      const up = whoOversees(row.loc, asOfDate, staffAssignments)
+        .find(h => (_DISTRICT_ROLES.has(h.role) || h.role === 'vp') && _key(h.person) !== _key(row.personKey));
+      approver = up ? byKeyOrName(up.person) : null; basis = 'reports_to_graph';
+    } else if (row.loc) {
+      const leads = roster.filter(o => o.key !== row.key && o.loc && unpadLoc(o.loc) === unpadLoc(row.loc) && rosterTierOf(o) === JOB_TIER.GM && o.personId);
+      approver = leads.sort((a, b) => (a.name || '').localeCompare(b.name || ''))[0] || null; basis = 'same_store_gm';
+    }
+  } catch (e) {
+    if (e instanceof AssignmentCycleError) return null;
+    throw e;
+  }
+  if (!approver || !approver.personId || approver.personId === row.personId) return null;
+
+  const current = resolveApprovalChain({ personId: row.personId, loc: row.loc, routingRows, personKey: row.personKey, staffAssignments, asOfDate });
+  const hasLocRows = row.loc && routingRows.some(r => !r.personId && r.loc && unpadLoc(r.loc) === unpadLoc(row.loc));
+  const currentSource = !current.length ? 'none' : hasLocRows ? 'store_override' : current[0].approverPersonKey ? 'reports_to_graph' : 'org_default';
+  const currentFirst = current[0] || null;
+  const currentApproverPersonId = currentFirst ? (currentFirst.approverPersonId || byKeyOrName(currentFirst.approverPersonKey || '')?.personId || null) : null;
+  if (currentApproverPersonId && currentApproverPersonId === approver.personId) return null; // already routes there -- no diff
+
+  return { personId: row.personId, approverPersonId: approver.personId, approverName: approver.name, basis, currentApproverPersonId, currentSource };
 }
 
 export function detectSyncExceptions({ roster = [], statusChanges = null, accountStatus = [], dismissals = [] } = {}) {
