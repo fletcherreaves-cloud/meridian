@@ -15,11 +15,15 @@
 //     delete, eq/in/is/order/limit/range, single/maybeSingle, auth.getUser, rpc).
 //   - Column defaults the schema declares (id, status 'pending', current_step 1, paid true,
 //     created_at), and the NOT NULL / CHECK constraints the Time Off flows can trip.
-//   - enforce_time_off_balance() (schema-time-off.sql) AS IT IS WRITTEN TODAY -- including its
-//     two verified holes (no rebook when an approved row's days/dates change; the whole request
-//     books to extract(year from start_date)). The model is pinned to the SQL by a drift guard in
-//     time-off-e2e-harness.test.js: if someone fixes the SQL, that guard fails and says to update
-//     this model too, instead of the two silently disagreeing.
+//   - enforce_time_off_balance() (schema-time-off.sql) AS IT IS WRITTEN TODAY -- one remaining
+//     verified hole (a request spanning Dec 31 books entirely to extract(year from start_date));
+//     the no-rebook-on-edit hole is now closed by guardTimeOffRequestUpdateModel below, which
+//     rejects the edit outright before this function would ever see it. The model is pinned to
+//     the SQL by drift guards in time-off-e2e-harness.test.js: if someone edits either function,
+//     those guards fail and say to update this model too, instead of the two silently disagreeing.
+//   - guard_time_off_request_update() (supabase/schema-fix-time-off-request-self-approval-
+//     2026-12-06.sql, applied live 2026-12-06, owner-approved same session) -- closes the self-
+//     approval/balance-minting hole this dispatch found. See guardTimeOffRequestUpdateModel below.
 //   - time_off_overlap_count() exactly as the SQL function computes it.
 //   - NOT RLS. This backend answers as an unrestricted (service-role-like) caller. RLS behavior was
 //     verified separately against the REAL policies in an embedded Postgres
@@ -49,6 +53,37 @@ export function enforceTimeOffBalanceModel(tables, op, NEW, OLD, undo = null) {
   } else if (op === 'UPDATE' && OLD.status === 'approved' && NEW.status !== 'approved') {
     const bal = find(OLD.person_id, OLD.bucket, Number(String(OLD.start_date).slice(0, 4)));
     if (bal) book(bal, -Number(OLD.days_requested));
+  }
+}
+
+// is_time_off_admin(uid), modeled against the live function (admin/owner role, OR a time_off_admins row).
+function isTimeOffAdminModel(tables, uid) {
+  if (uid == null) return false;
+  const profile = (tables.profiles || []).find(p => p.id === uid);
+  if (profile && (profile.role === 'admin' || profile.role === 'owner')) return true;
+  return (tables.time_off_admins || []).some(ta => ta.person_id === uid);
+}
+
+// guard_time_off_request_update(), modeled line-for-line against the live BEFORE UPDATE trigger
+// (applied 2026-12-06, supabase/schema-fix-time-off-request-self-approval-2026-12-06.sql) --
+// closes the self-approval/balance-minting hole this dispatch found. Called before
+// enforceTimeOffBalanceModel so a rejected update never reaches it, matching Postgres rolling
+// back the whole statement (including any earlier BEFORE-trigger effects) when a later trigger
+// raises -- order between the two real triggers doesn't matter, only atomicity does.
+export function guardTimeOffRequestUpdateModel(tables, uid, NEW, OLD) {
+  if (OLD.status === 'approved' && NEW.status === 'approved' && (
+    NEW.days_requested !== OLD.days_requested || NEW.start_date !== OLD.start_date ||
+    NEW.end_date !== OLD.end_date || NEW.bucket !== OLD.bucket ||
+    NEW.person_id !== OLD.person_id || NEW.paid !== OLD.paid ||
+    NEW.awarded_by !== OLD.awarded_by
+  )) {
+    throw new Error('An approved time off request cannot be edited; cancel it and submit a new one');
+  }
+  if (NEW.awarded_by !== OLD.awarded_by && !isTimeOffAdminModel(tables, uid)) {
+    throw new Error('Only a Time Off Admin can award time off');
+  }
+  if (NEW.person_id === uid && NEW.status !== OLD.status && NEW.status !== 'cancelled' && !isTimeOffAdminModel(tables, uid)) {
+    throw new Error('You cannot approve or deny your own time off request');
   }
 }
 
@@ -146,6 +181,7 @@ export function createFakeTimeOffBackend(initialTables = {}, { now = () => new D
             for (const OLD of hit) { // (a compare-and-swap on the column being changed would match nothing)
               const NEW = { ...OLD, ...clone(q.payload) };
               checkConstraints(table, NEW);
+              if (table === 'time_off_requests') guardTimeOffRequestUpdateModel(state.tables, state.uid, NEW, OLD);
               if (table === 'time_off_requests') enforceTimeOffBalanceModel(state.tables, 'UPDATE', NEW, OLD, undo);
               const i = live.indexOf(OLD);
               live[i] = NEW; replaced.push([i, OLD]);

@@ -310,19 +310,41 @@ describe('adversarial edge cases', () => {
     expect((await balanceOf(me.id, 'vacation', 2027)).usedDays).toBe(0);
   });
 
-  it('FINDING: an APPROVED request whose dates/days are edited is never re-booked; cancelling it then refunds the inflated amount', async () => {
-    // Reproduced against the REAL trigger + RLS (scripts/time-off-sql-probe.mjs): a GM extended
-    // their own approved 5-day request to 30 days, then cancelled it -> used_days went to -25.
-    // The "self or overseer update" RLS policy lets the requester do this directly over REST; the
-    // app never offers the edit, but RLS is the boundary, not the UI.
+  it('FIXED 2026-12-06: an APPROVED request\'s booking fields can no longer be edited by the requester -- the self-approval/balance-minting hole is closed', async () => {
+    // Previously reproduced against the REAL trigger + RLS (scripts/time-off-sql-probe.mjs): a GM
+    // extended their own approved 5-day request to 30 days, then cancelled it -> used_days went to
+    // -25. supabase/schema-fix-time-off-request-self-approval-2026-12-06.sql (applied live,
+    // owner-approved, same session) adds guard_time_off_request_update(): editing ANY booking
+    // field (days_requested/start_date/end_date/bucket/person_id/paid/awarded_by) on an already-
+    // approved row is now rejected outright -- cancel and resubmit instead. Modeled here by
+    // guardTimeOffRequestUpdateModel (fake-time-off-supabase.js), mirrored line-for-line against
+    // the live trigger.
     const me = fx.roles.storeStaff[fx.org.stores[5].loc][2];
+    H.backend.setUid(me.id);
     const used0 = (await balanceOf(me.id, 'vacation')).usedDays;
     const { id } = await submitAs(me, { startDate: '2026-12-01', endDate: '2026-12-01' });
     await decideAs(fx.roles.vp, id, 'approved');
-    await H.backend.client.from('time_off_requests').update({ end_date: '2026-12-30', days_requested: 30 }).eq('id', id);
-    expect((await balanceOf(me.id, 'vacation')).usedDays).toBe(used0 + 1); // still 1 booked for 30 days off
+    H.backend.setUid(me.id);
+    const { error } = await H.backend.client.from('time_off_requests').update({ end_date: '2026-12-30', days_requested: 30 }).eq('id', id);
+    expect(error).not.toBeNull();
+    expect(error.message).toMatch(/cannot be edited/);
+    expect((await balanceOf(me.id, 'vacation')).usedDays).toBe(used0 + 1); // unchanged -- the edit never applied
     await H.backend.client.from('time_off_requests').update({ status: 'cancelled' }).eq('id', id);
-    expect((await balanceOf(me.id, 'vacation')).usedDays).toBe(used0 + 1 - 30); // balance minted
+    expect((await balanceOf(me.id, 'vacation')).usedDays).toBe(used0); // exact refund, no minted balance
+  });
+
+  it('FIXED 2026-12-06: a requester can no longer self-approve a pending request, or insert one pre-approved/pre-awarded', async () => {
+    // The real fix also tightens the INSERT policy (self insert now requires status='pending',
+    // awarded_by is null, current_step=1) and blocks a self-UPDATE that changes status away from
+    // pending except to 'cancelled'. The INSERT-policy half is RLS-only (this mock backend
+    // deliberately does not model RLS, see scripts/time-off-sql-probe.mjs for that half) -- this
+    // test covers the UPDATE-guard half, which the mock DOES model.
+    const me = fx.roles.storeStaff[fx.org.stores[6].loc][2];
+    H.backend.setUid(me.id);
+    const { id } = await submitAs(me, { startDate: '2026-12-05', endDate: '2026-12-05' });
+    const { error } = await H.backend.client.from('time_off_requests').update({ status: 'approved' }).eq('id', id);
+    expect(error).not.toBeNull();
+    expect(error.message).toMatch(/cannot approve or deny your own/);
   });
 
   it('FINDING: days_requested is never checked against the date range (1 day booked for a 31-day absence)', async () => {
@@ -617,13 +639,23 @@ describe('harness drift guards', () => {
     expect(fn).toContain("if NEW.status = 'approved' and (TG_OP = 'INSERT' or OLD.status is distinct from 'approved') then");
     expect(fn).toContain("elsif TG_OP = 'UPDATE' and OLD.status = 'approved' and NEW.status <> 'approved' then");
     expect(fn).toContain('used_days = used_days - OLD.days_requested');
-    // No later migration has replaced the function or added the proposed update guard. DRAFT-*
-    // files are proposals nobody has run (this dispatch's own self-approval fix is one); the moment
-    // that fix is adopted under a real migration name, this fails -> update the fake backend's
-    // model (and flip the FINDING tests above) in the same PR.
-    const others = fs.readdirSync(path.join(REPO, 'supabase')).filter(f => f.endsWith('.sql') && f !== 'schema-time-off.sql' && !f.startsWith('DRAFT-'))
-      .filter(f => /function public\.enforce_time_off_balance|time_off_requests_update_guard/.test(fs.readFileSync(path.join(REPO, 'supabase', f), 'utf8')));
-    expect(others).toEqual([]);
+    // enforce_time_off_balance() itself is unchanged by the 2026-12-06 self-approval fix (it adds
+    // a SEPARATE guard trigger instead, modeled by guardTimeOffRequestUpdateModel) -- if a later
+    // migration ever edits this function's own body, this still fails and points here.
+  });
+
+  it('the fake backend\'s update guard still matches guard_time_off_request_update() as applied live (2026-12-06)', () => {
+    // The self-approval fix landed the same session this harness was built in -- this guard makes
+    // sure the fake model (guardTimeOffRequestUpdateModel) doesn't silently drift from the real,
+    // now-live trigger if someone edits the SQL later without updating the JS model to match.
+    const sql = fs.readFileSync(path.join(REPO, 'supabase/schema-fix-time-off-request-self-approval-2026-12-06.sql'), 'utf8');
+    expect(sql).toContain('create or replace function public.guard_time_off_request_update()');
+    expect(sql).toContain("if OLD.status = 'approved' and NEW.status = 'approved' and (");
+    expect(sql).toContain("raise exception 'An approved time off request cannot be edited; cancel it and submit a new one';");
+    expect(sql).toContain('if NEW.awarded_by is distinct from OLD.awarded_by and not public.is_time_off_admin() then');
+    expect(sql).toContain("raise exception 'Only a Time Off Admin can award time off';");
+    expect(sql).toContain('if NEW.person_id = auth.uid() and NEW.status is distinct from OLD.status');
+    expect(sql).toContain("raise exception 'You cannot approve or deny your own time off request';");
   });
 
   it('RequestTab.submit() still runs the same submit -> resolve -> snapshot sequence submitAs() mirrors', () => {

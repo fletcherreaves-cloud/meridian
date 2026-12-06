@@ -244,7 +244,12 @@ describe('full replay through src/lib/supabase.js at volume', () => {
       const { error, id } = await lib.submitTimeOffRequest({ personId: r.personId, loc: r.loc, bucket: r.bucket, startDate: r.startDate, endDate: r.endDate, daysRequested: r.daysRequested });
       expect(error).toBeNull();
       if (r.status === 'approved' || r.status === 'denied') {
-        H.backend.setUid(fx.roles.vp.id);
+        // The VP decides everyone's request EXCEPT their own -- a few of the fixture's 400+
+        // requests belong to the VP themselves (finding #4, self-routing: the VP falls through to
+        // the org default chain whose own step 1 is the VP). Use admin (an is_time_off_admin()
+        // account, exempt from the new self-approval guard) for those so this volume replay
+        // doesn't trip the exact hole 2026-12-06's fix was built to close.
+        H.backend.setUid(r.personId === fx.roles.vp.id ? fx.roles.admin.id : fx.roles.vp.id);
         const res = await lib.decideTimeOffRequest({ id, status: r.status });
         if (res.error) refused++;
       } else if (r.status === 'cancelled') {
