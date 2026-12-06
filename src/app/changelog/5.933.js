@@ -1,35 +1,52 @@
 // @ts-nocheck
 export default {version:'5.933', date:'2026-12-06', changes:[
-  'Drill-down audit follow-up ("I should be able to open a panel and easily find what I am ' +
-  'looking for through search or selection from button pills") -- 6 panels that had button ' +
-  'pills or a flat list but no text search, or a selector gap next to one that already had it. ' +
-  'Reports Hub (my-reports): added a free-text search box above the category tab strip -- ' +
-  'narrows whichever tab/category is currently open by report name/description as you type, ' +
-  'with a match count and Clear, rather than replacing the tab pills.',
-  'Custom Report Builder (custom-reports): the dozens-of-toggle-buttons metric picker gets a ' +
-  'free-text filter -- narrows which metric buttons render per category as you type; an already-' +
-  'selected metric stays selected even once it scrolls out of the filtered view.',
-  'Item Velocity (item-velocity): minor, as scoped -- a small name-search box appears once a ' +
-  'report has been run, filtering the top-N item list (and its CSV export) by item name.',
-  'Pay Rate History (src/views/pay-rate-history.js): this report had neither a LocationSelector ' +
-  'nor the store/district rollup actually filtering anything -- its row click only toggled the ' +
-  'section open/closed. Added the shared LocationSelector (PanelControls.js, mode:full/' +
-  'variant:dropdown) driving a real store/state scope over the detail table and its totals, AND ' +
-  'wired that SAME selection to the rollup: clicking a store row or the OK/FL district total row ' +
-  'now filters the detail table to it (click again, or the selector\'s own Clear, to reset). ' +
-  'Judgment call: one shared selection state drives both controls rather than two independent ' +
-  'filters, since a report can only sensibly be scoped to one location at a time.',
-  'Labor Allocation (labor-allocation.js), By Store tab: extended the sibling Labor Analytics ' +
-  'tab\'s existing LocationSelector pattern (same hub, same mode:full/variant:dropdown shape) to ' +
-  'this tab\'s per-store table instead of building a new control -- picking a store/state/patch ' +
-  'narrows PerStoreTable to it; District/Overnight/VLH Guide tabs are unchanged.',
-  'Access Log (access-log.js): added a free-text filter across the visible columns (who, event, ' +
-  'panel, when) over the loaded 500 events, with a "N of 500" count while filtering.',
-  'All six reuse real theme tokens (var(--surf)/var(--bdr)/var(--text)/var(--r)/var(--adim)), no ' +
-  'new hand-rolled input styling, and none hand-rolls a 6th LocationSelector variant -- Pay Rate ' +
-  'History and Labor Allocation both reuse the existing PanelControls.js component verbatim. ' +
-  'Build clean, full suite green, no schema/DDL. Three parallel dispatches covered analytics.js + ' +
-  '9 ReportShell reports, delivery-mix.js/promo-roi.js, and forecast-exceptions.js/lifelenz.js/' +
-  'pace-to-target.js/store-dash.js/yearly-projections.js in the same audit -- this dispatch only ' +
-  'touched the 6 panels listed above, no overlap.',
+  'Minimal single-purpose shell for a Time-Off-only restricted user. The owner wants a user ' +
+  'restricted (via panel_access_overrides, 2026-12-06) down to exactly the Time Off panel to see ' +
+  'a dedicated, mockup-styled standalone app -- not the full power-user shell with everything ' +
+  'else hidden/grayed out. panel-registry.js gains a pure, exported ' +
+  'isRestrictedToTimeOffOnly(sees) -- true only when EVERY panel in PANELS (every kind: nav, ' +
+  'optional, test-kitchen, hub-tab, internal alike, not just the nav-rendered subset) is hidden ' +
+  'except time-off. Checking every panel matters: several registry panels carry perm:null ' +
+  '(about/workflow/sage/kb/task-queue/etc.) and are never gated by a role template alone, so a ' +
+  'caller that only scanned nav-section panels could wrongly call someone "restricted" while a ' +
+  'dozen other panels stay reachable by button or URL.',
+  'New src/app/shell-minimal.js: MinimalTimeOffShell -- a small rounded icon tile (calendar glyph, ' +
+  'mockup-matched) + "TIME OFF" wordmark on the left, the real NotificationBell (src/app/shell.js, ' +
+  'same perm(\'analytics.store\') gate it already has -- hides itself with nothing to show) and an ' +
+  'avatar circle on the right. No location pills, no date range, no SAGE shortcut, no search, no ' +
+  'sidebar -- Time Off\'s own internal tabs are this person\'s whole navigation by definition of ' +
+  'being restricted to one panel. Every color is a real theme token (var(--text)/var(--bg)/' +
+  'var(--surf)/var(--bdr)/var(--amber)/...), never the mockup\'s own literal hex -- including the ' +
+  'icon tile itself, whose fill/glyph (var(--text)/var(--bg)) deliberately inverts with the theme ' +
+  'instead of a hardcoded black-tile-white-icon pair that would vanish in dark mode.',
+  'Avatar hook for a parallel dispatch: MinimalAvatarMenu takes an onOpenProfile callback -- a ' +
+  'second, still-in-flight dispatch is building a dedicated Profile/Settings screen inside ' +
+  'src/views/time-off.js reached from this same avatar circle. That screen isn\'t on `main` yet, ' +
+  'so App.js passes no callback today; MinimalAvatarMenu falls back to a small local Sign-Out-only ' +
+  'dropdown (reusing the real SignOutBtn, src/components/AuthGate.js) in the meantime. Wiring the ' +
+  'real screen in once both PRs merge is a one-prop change, not a rewrite.',
+  'App.js wiring: seesPanel (the composed canSeePanel gate, dispatch 2026-12-06) now also feeds ' +
+  'timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel); a new early-return branch, checked ' +
+  'after every hook is declared (same hook-safety reasoning as the existing ?quickupload=1 early ' +
+  'return), renders MinimalTimeOffShell wrapping TimeOffPanel directly -- no RoutePanelShell chrome ' +
+  '(nothing to go "back" to) -- instead of the real AppSidebar+AppTopbar. Does not touch the ' +
+  'Time Off panel\'s own internal time_off_admins authority tier -- that stays entirely its own ' +
+  'concern, unaffected by which top-level chrome wraps it.',
+  'The non-negotiable property: with panel_access_overrides at zero live rows (true for every real ' +
+  'user today), this branch must never fire. New test file ' +
+  'dispatch-minimal-timeoff-shell-2026-12-06.test.js (23 tests) proves isRestrictedToTimeOffOnly is ' +
+  'false for every one of DEFAULT_ROLES\' real role templates against the real canSeePanel/PANELS ' +
+  'with overrides empty/undefined, plus the predicate\'s own pure-function behavior and a real ' +
+  'ReactDOMServer render of MinimalTimeOffShell (header text, no AppTopbar-only controls leaking ' +
+  'in, NotificationBell\'s own gate still applying, the onOpenProfile hook actually wired to the ' +
+  'avatar button). Separately confirmed live: a throwaway Vite-served harness screenshotted the ' +
+  'real MinimalTimeOffShell at desktop/mobile widths in light+dark mode (zero console errors ' +
+  'besides the expected favicon 404), and a stash-and-restore pass screenshotted the real, ' +
+  'unrestricted app shell before and after this change on the real dev server -- pixel-identical. ' +
+  'Harness deleted before push; git status confirmed clean.',
+  'Full suite 1002 files / 9223 tests passing. Build clean; eager payload 751.01 KB gzipped ' +
+  '(751.01 vs 750.29 KB before this change, +0.72 KB -- within the 850 KB budget, 98.99 KB ' +
+  'headroom remains). shell-minimal.js is intentionally small and statically imported (top-level ' +
+  'chrome, not a lazy panel) -- it reuses NotificationBell and SignOutBtn rather than adding new ' +
+  'eager weight for notifications or sign-out.',
 ]};
