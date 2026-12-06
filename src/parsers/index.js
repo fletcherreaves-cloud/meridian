@@ -2553,6 +2553,56 @@ function parseLifelenzEmployeeRosterManual(wb) {
   return rows;
 }
 
+// ── Organization Structure — Operator/Supervisor/GM work-domain emails (owner ask, 2026-12-06:
+// "these emails come from org structure file") ─────────────────────────────────────────────────
+// Same "Locations" sheet, header row 2 (index 1), loc at col 0, same STORE_NAMES gate as
+// parseOrgStructureCountDays()/parseOrgStructureTaxRates() above -- this is the SAME established
+// convention, not a new one. Three role columns, each a {name, email} pair tied to that store's
+// row: Owner/Operator+OperatorEmail (OperatorEmail2 covers a co-owner sharing the same name
+// field, e.g. "Rick/Kathy Thorley" -- emitted as its own row under the SAME name so the
+// directory records both addresses rather than dropping one), Supervisor+SupEmail,
+// GM+GMEmail. One row per (store, role) pair -- the same person repeats across every store they
+// cover (e.g. one supervisor over 4 stores emits 4 identical {name,email,roleHint} rows); the
+// caller (saveOrgEmailDirectory in supabase.js) dedupes by normalized name on upsert, so this
+// stays a plain extraction with no dedup logic of its own, same split as every other parser here.
+function parseOrgStructureEmails(wb) {
+  const ws = wb.Sheets['Locations'];
+  if (!ws) { console.warn('[parseOrgStructureEmails] No "Locations" sheet found. SheetNames:', wb.SheetNames); return []; }
+  const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
+  const h = raw[1] || [];
+  const C = {
+    opName: fc(h, 'Owner/Operator'), opEmail: fc(h, 'OperatorEmail'), opEmail2: fc(h, 'OperatorEmail2'),
+    supName: fc(h, 'Supervisor'), supEmail: fc(h, 'SupEmail'),
+    gmName: fc(h, 'GM'), gmEmail: fc(h, 'GMEmail'),
+  };
+  if (C.opEmail < 0 && C.supEmail < 0 && C.gmEmail < 0) {
+    console.warn('[parseOrgStructureEmails] None of OperatorEmail/SupEmail/GMEmail found on Locations.');
+    return [];
+  }
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const isEmail = v => typeof v === 'string' && EMAIL_RE.test(v.trim());
+  const out = [];
+  for (let i = 2; i < raw.length; i++) {
+    const row = raw[i];
+    if (!row) continue;
+    const locRaw = row[0];
+    if (locRaw == null || locRaw === '') continue;
+    const loc = String(parseInt(locRaw, 10) || '');
+    if (!loc || !STORE_NAMES[loc]) continue; // skip "Above Store"/legend rows
+    if (C.opName >= 0 && row[C.opName] && isEmail(row[C.opEmail])) {
+      out.push({ loc, name: String(row[C.opName]).trim(), email: row[C.opEmail].trim(), roleHint: 'operator' });
+      if (isEmail(row[C.opEmail2])) out.push({ loc, name: String(row[C.opName]).trim(), email: row[C.opEmail2].trim(), roleHint: 'operator' });
+    }
+    if (C.supName >= 0 && row[C.supName] && isEmail(row[C.supEmail])) {
+      out.push({ loc, name: String(row[C.supName]).trim(), email: row[C.supEmail].trim(), roleHint: 'supervisor' });
+    }
+    if (C.gmName >= 0 && row[C.gmName] && isEmail(row[C.gmEmail])) {
+      out.push({ loc, name: String(row[C.gmName]).trim(), email: row[C.gmEmail].trim(), roleHint: 'gm' });
+    }
+  }
+  return out;
+}
+
 // ── QSRSoft delivery reconciliation sources (owner request, 2026-12-03) ──────────────────────
 // Two real QSRSoft exports, both one sheet, one header row (unlike the Organization Structure
 // workbook above -- these are standalone downloads, not a sheet within that workbook).
@@ -3221,6 +3271,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
+export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';
