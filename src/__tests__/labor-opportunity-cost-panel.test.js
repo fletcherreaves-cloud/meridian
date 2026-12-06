@@ -116,4 +116,25 @@ describe('LaborOpportunityCostPanel', () => {
       HTMLAnchorElement.prototype.click = origClick;
     }
   });
+
+  // Drill-down (Reports-redesign drill-through pass, 2026-12-06) -- same Items/setDrillLoc
+  // expand-in-place pattern conversion-efficiency.js's Items button established.
+  it('a "Days" click expands the real daily OT $ rows behind this store\'s Total', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+    ({ container, root } = await mount({ ds: buildFixture(), stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    const daysBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Days');
+    expect(daysBtn, 'no Days drill-down button found on the summary row').toBeTruthy();
+    await act(async () => { daysBtn.click(); });
+
+    // buildFixture gives every one of the 4 days the same otDollar:80 -- the daily drill table
+    // must show the real per-day $80 value, not just the $320 total already visible pre-drill.
+    expect(container.textContent).toContain('$80');
+
+    const hideBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Hide days');
+    expect(hideBtn).toBeTruthy();
+  });
 });
