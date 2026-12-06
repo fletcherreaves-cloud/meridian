@@ -786,3 +786,39 @@ export function canOpen(id, sees) {
   if (!p) return false;          // unknown id — caller should treat as a bug, not a no-op
   return sees(p);
 }
+
+/** True when this signed-in user's ENTIRE visible panel surface — across EVERY panel in PANELS,
+ * every `kind` (nav/optional/test-kitchen/hub-tab/internal/orphan alike, not just the ones a
+ * nav section renders) — reduces to exactly the Time Off panel. `sees` is the same full-panel
+ * predicate panelsForSection/testKitchenPanels/canOpen already take above (normally App.js's
+ * seesPanel(panel) = canSeePanel(panel, {roleId, userId, roles, overrides, globalList}),
+ * src/engine/permissions.js, dispatch 2026-12-06's panel_access_overrides wiring).
+ *
+ * Checking EVERY panel, not just the subset a nav section would render, is the whole point:
+ * an optional/hub-tab/internal panel the role can still see — most commonly one of the several
+ * `perm:null` panels this registry already has ('about', 'workflow', 'troubleshoot', 'sage',
+ * 'kb', 'forms-library', 'forms-print', 'role-explainer', 'quick-capture', 'email-digests',
+ * 'report', 'task-queue' — none of these are gated by a role's perm key at all, so a plain
+ * role-template narrowing never hides them) — would still be reachable from elsewhere in
+ * App.js's render path (onOpenModal, a route panel) even though it would never show up as a
+ * sidebar NAV entry. A caller who only scanned `kind:'nav'` entries would wrongly call this
+ * person "restricted" while they could still open a dozen other panels by URL or button.
+ *
+ * Always false for a user with no matching Time Off panel access at all — restriction to
+ * nothing is not the same thing as restriction to Time Off only.
+ *
+ * Today this is false for every one of this app's real role templates (DEFAULT_ROLES,
+ * src/engine/permissions.js), because panel_access_overrides has zero live rows as of this
+ * writing AND several panels above carry `perm:null`, so every role can already see at least
+ * one panel besides Time Off with no override involved at all. It only starts returning true
+ * once a real, deliberately narrow override row set (or an equivalently narrow custom role) denies
+ * every one of those too. See
+ * src/__tests__/dispatch-minimal-timeoff-shell-2026-12-06.test.js for the proof that this stays
+ * false for every real role template today, so the minimal shell this function gates
+ * (src/app/shell-minimal.js) never activates for an existing user. */
+export function isRestrictedToTimeOffOnly(sees) {
+  if (typeof sees !== 'function') return false;
+  const timeOff = PANEL_BY_ID['time-off'];
+  if (!timeOff || !sees(timeOff)) return false;
+  return PANELS.every(p => p.id === 'time-off' || !sees(p));
+}
