@@ -65,9 +65,19 @@ export function CustomReportBuilderPanel({ ds, stores, can, onClose }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [groupBy, setGroupBy] = useState('range'); // 'range' | 'daily' | 'weekly' | 'monthly' -- owner ask 2026-10-17
+  // Free-text metric filter (owner ask, 2026-12-06 drill-down audit: "metric picker is dozens of
+  // toggle buttons across categories with no text filter"). Narrows which buttons render below --
+  // it never touches selectedKeys, so a metric already picked stays picked even if it scrolls out
+  // of view while filtering for a different one.
+  const [metricQuery, setMetricQuery] = useState('');
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(rows);
 
   const catalog = useMemo(() => customReportCatalog(can), [can]);
+  const mq = metricQuery.trim().toLowerCase();
+  const filteredCatalog = useMemo(() =>
+    catalog.map(cat => ({ ...cat, metrics: cat.metrics.filter(m => !mq || m.label.toLowerCase().includes(mq)) }))
+      .filter(cat => cat.metrics.length),
+    [catalog, mq]);
 
   useEffect(() => {
     let live = true;
@@ -151,17 +161,28 @@ export function CustomReportBuilderPanel({ ds, stores, can, onClose }) {
       ...selectedKeys.map(k => btn({ key: k, onClick: () => toggleKey(k), className: 'btn btn-sm btn-a',
         style: { fontSize: '10px', fontWeight: 700 }, title: 'Remove' }, customReportMetricMeta(k).label + ' ✕')))
       : div({ style: { fontSize: '10px', color: 'var(--text3)', marginBottom: 10 } }, 'No metrics selected yet — pick from the categories below.'),
-    div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-      ...catalog.map(cat => div({ key: cat.key },
-        div({ style: { fontSize: '9px', fontWeight: 700, color: cat.color, marginBottom: 4 } }, cat.label),
-        div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-          ...cat.metrics.map(m => btn({ key: m.key, onClick: () => toggleKey(m.key),
-            style: { padding: '3px 10px', fontSize: '10px', borderRadius: 999, cursor: 'pointer',
-              border: '.5px solid ' + (selectedKeys.includes(m.key) ? 'var(--amber)' : 'var(--bdr)'),
-              background: selectedKeys.includes(m.key) ? 'var(--adim)' : 'transparent',
-              color: selectedKeys.includes(m.key) ? 'var(--amber)' : 'var(--text3)',
-              fontWeight: selectedKeys.includes(m.key) ? 700 : 400 } },
-            (selectedKeys.includes(m.key) ? '✓ ' : '') + m.label)))))));
+    h('input', {
+      type: 'text', value: metricQuery, onChange: e => setMetricQuery(e.target.value),
+      placeholder: '🔎 Filter metrics…',
+      style: {
+        display: 'block', width: '100%', maxWidth: 280, marginBottom: 10,
+        background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)',
+        color: 'var(--text)', fontSize: '11px', padding: '5px 10px',
+      },
+    }),
+    !filteredCatalog.length
+      ? div({ style: { fontSize: '10px', color: 'var(--text3)', padding: '6px 0' } }, `No metrics match "${metricQuery.trim()}".`)
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+        ...filteredCatalog.map(cat => div({ key: cat.key },
+          div({ style: { fontSize: '9px', fontWeight: 700, color: cat.color, marginBottom: 4 } }, cat.label),
+          div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+            ...cat.metrics.map(m => btn({ key: m.key, onClick: () => toggleKey(m.key),
+              style: { padding: '3px 10px', fontSize: '10px', borderRadius: 999, cursor: 'pointer',
+                border: '.5px solid ' + (selectedKeys.includes(m.key) ? 'var(--amber)' : 'var(--bdr)'),
+                background: selectedKeys.includes(m.key) ? 'var(--adim)' : 'transparent',
+                color: selectedKeys.includes(m.key) ? 'var(--amber)' : 'var(--text3)',
+                fontWeight: selectedKeys.includes(m.key) ? 700 : 400 } },
+              (selectedKeys.includes(m.key) ? '✓ ' : '') + m.label)))))));
 
   const saveForm = () => div({ style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', borderTop: '1px solid var(--bdr)', paddingTop: 10, marginTop: 4 } },
     h('input', { type: 'text', placeholder: 'Report name', value: reportName, onChange: e => setReportName(e.target.value),
