@@ -54,17 +54,30 @@ export function filterByPersonalEmailPrefs(userIds, prefsByUserId) {
   return new Set([...userIds].filter(id => prefsByUserId.get(id)?.email !== false));
 }
 
+// row.detail can carry real free-text user input (e.g. decideTimeOffRequest()'s own denial-reason
+// `comment`, src/lib/supabase.js) — never splice it into HTML unescaped, same discipline
+// supabase/functions/equipment-survey/index.ts's own escapeHtml() already established for this
+// repo's other hand-built Resend HTML (that file's precedent this module's own header comment
+// already cites for the request-shape mirroring).
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 // Plain {subject, html} email body for a Time Off lifecycle notification. Deliberately NOT
 // resend-notify.mjs's richly-templated EOM-digest HTML — a Time Off event has no class-status
 // table or FOB breakdown to render, just a title/detail and a link back into the app. Reuses
 // buildPushUrl() rather than re-deriving the same link-building logic a third time.
 export function buildEmailContent(row, appUrl) {
   const url = buildPushUrl(row, appUrl);
+  const title = escapeHtml(row?.title || 'Meridian');
+  const detail = escapeHtml(row?.detail || '');
   const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;font-size:14px;color:#222;max-width:480px">
-<p style="margin:0 0 10px;font-weight:700;font-size:16px">${row?.title || 'Meridian'}</p>
-${row?.detail ? `<p style="margin:0 0 14px;color:#555">${row.detail}</p>` : ''}
+<p style="margin:0 0 10px;font-weight:700;font-size:16px">${title}</p>
+${detail ? `<p style="margin:0 0 14px;color:#555">${detail}</p>` : ''}
 <p style="margin:0"><a href="${url}" style="color:#0a66c2">Open in Meridian</a></p>
 </div>`;
+  // subject stays the raw (unescaped) title -- a mail header/JSON string field, not HTML, so
+  // HTML-escaping it would literally show "&amp;" etc. in the subject line.
   return { subject: row?.title || 'Meridian', html };
 }
 

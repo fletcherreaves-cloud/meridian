@@ -28,7 +28,7 @@
 //           (override "today"), WKDIGEST_DEBUG=1
 
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
-import { postResend, EMAIL_TO } from './lib/resend-notify.mjs';
+import { postResend, EMAIL_TO, gateRecipients } from './lib/resend-notify.mjs';
 import { detectWeeklyCountDay, mergeWeeklyCountDay, cycleCompliance, formatWeeklyComplianceReport } from '../src/engine/count-cycle.js';
 import { loadWeeklyCountDayFallback } from './lib/weekly-count-day.mjs';
 import { loadDigestSubscriberEmails } from './lib/email-digest-subscriptions.mjs';
@@ -150,9 +150,12 @@ async function main() {
   const { subject, html } = buildWeeklyDigestEmail(storesToday, dateStr);
   const subs = await loadDigestSubscriberEmails(supabase, 'weekly_cycle_digest');
   const recipients = subs.length ? subs : [EMAIL_TO];
-  const results = await Promise.all(recipients.map(to => postResend({ to, subject, html })));
+  // Owner-only safety gate (resend-notify.mjs's EMAIL_DIGESTS_OWNER_ONLY_GATE) -- caps the
+  // actual Resend send to the owner's own address only, until other subscribers are ready.
+  const sendTo = gateRecipients(recipients);
+  const results = await Promise.all(sendTo.map(to => postResend({ to, subject, html })));
   const ok = results.every(Boolean);
-  console.log(`[weekly-cycle-digest-send] ${ok ? '✓ sent' : '✗ FAILED'} — ${storesToday.length} stores, ${recipients.length} recipient${recipients.length === 1 ? '' : 's'}`);
+  console.log(`[weekly-cycle-digest-send] ${ok ? '✓ sent' : '✗ FAILED'} — ${storesToday.length} stores, ${sendTo.length} recipient${sendTo.length === 1 ? '' : 's'}`);
   if (!ok) process.exitCode = 1;
 }
 
