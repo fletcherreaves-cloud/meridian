@@ -44,6 +44,7 @@ import {
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
 } from '../engine/time-off.js';
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
+import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
@@ -322,6 +323,28 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     return rows;
   }, [requests, me?.id, loc, weekStartKey, weekEndKey, profilesById]);
 
+  // Mini calendar strip for "Off this week" (owner ask, 2026-12-07, bl-21: "could show a simple
+  // visual calendar ... highlighting the specific days teammates are already granted off -- so
+  // someone deciding when to request their own time off can see at a glance which days would
+  // stack coverage risk, before they even open the request form"). Deliberately a lightweight
+  // day-strip for the current week, not a full month grid -- that's TeamCalendarTab's own job
+  // (its own tab); this reuses offThisWeek's already-computed, already-store-scoped rows rather
+  // than a new query or getTimeOffOverlapCount() call (that helper answers "would MY new request
+  // overlap anyone," a different question from "which days already have someone off").
+  const weekDays = useMemo(() => {
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(week.s.getTime() + i * 86400000);
+      out.push({ dk: dKey(d), dow: d.toLocaleDateString('en-US', { weekday: 'short' }), num: d.getDate() });
+    }
+    return out;
+  }, [week.s]);
+  const offCountByDay = useMemo(() => {
+    const m = {};
+    for (const day of weekDays) m[day.dk] = offThisWeek.filter(r => r.startDate <= day.dk && r.endDate >= day.dk).length;
+    return m;
+  }, [weekDays, offThisWeek]);
+
   // A balance card's footer line (mockup: "2.5 days pending approval" / "Resets Jan 1") -- real
   // pending days for that bucket when there are any, else the real carryover-policy outcome
   // (same three formulas AdminReportsTab's at-risk banner already derives from the same
@@ -557,6 +580,21 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       )),
       card(div({ style: { padding: 24, display: 'flex', flexDirection: 'column', gap: 2 } },
         div({ style: { fontSize: 16.5, fontWeight: 800, marginBottom: 8 } }, 'Off this week'),
+        loc && div({ style: { display: 'flex', gap: 6, marginBottom: 14 } },
+          weekDays.map(day => {
+            const count = offCountByDay[day.dk] || 0;
+            return div({
+              key: day.dk, title: count ? `${count} teammate${count === 1 ? '' : 's'} off` : 'Nobody off',
+              style: {
+                flex: 1, textAlign: 'center', padding: '7px 4px', borderRadius: 8,
+                background: count ? 'var(--accent,#f5bc00)' : 'var(--surf2)',
+                color: count ? '#fff' : 'var(--text3)',
+              },
+            },
+              div({ style: { fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, day.dow),
+              div({ style: { fontSize: 14, fontWeight: 800, marginTop: 1 } }, day.num),
+              count > 0 && div({ style: { fontSize: 9.5, fontWeight: 700, marginTop: 1 } }, String(count)));
+          })),
         !offThisWeek.length
           ? div({ style: { fontSize: 12.5, color: 'var(--text3)', padding: '10px 0' } },
               loc ? 'Nobody from your store is off this week.' : 'No single store on file for you -- "off this week" needs one store.')
@@ -3472,6 +3510,39 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // real `isAdmin` state above stays true underneath the whole time, so flipping back to "Admin"
   // is instant and lossless (no re-fetch, no state loss) -- see `effectiveAdmin` just below.
   const [viewingAsEmployee, setViewingAsEmployee] = useState(false);
+  // Demo Mode (owner ask, 2026-12-07: "give it a test/demo mode of dummy data to see what
+  // reporting and admin and normal usage would look like") -- admin-only, CLIENT-SIDE, never
+  // persisted (resets on reload, same posture as View As Role). Turning it on swaps every piece
+  // of state loadAll() normally fetches for the invented cast in engine/time-off-demo.js, via the
+  // SAME setters loadAll() itself uses -- so every tab (Reports, Users & Balances, Approvals, My
+  // Time Off, Team Calendar) renders the demo data with zero other changes anywhere in this file.
+  // Turning it off just re-runs loadAll() and the real data returns untouched. No Supabase write
+  // ever happens here. A write action (Approve/Deny/etc.) left wired to the real decide/propose
+  // functions still fires a real API call against a demo row's id -- every demo id is a validly-
+  // formatted UUID specifically so that call fails SOFT (zero rows matched, no format error), not
+  // with a crash in front of an audience; the banner below says so explicitly.
+  const [demoMode, setDemoMode] = useState(false);
+  async function toggleDemoMode(on) {
+    setDemoMode(on);
+    if (on) {
+      const demo = buildDemoTimeOffData();
+      setEligibleRoster(demo.roster);
+      setBalances(demo.balances);
+      setRequests(demo.requests);
+      setStaffAssignments(demo.staffAssignments);
+      setBalanceChangeRequests(demo.balanceChangeRequests);
+      setProfiles(demo.profiles);
+      setAdmins(demo.admins);
+      setAccountStatus(demo.accountStatus);
+      setDismissals(demo.dismissals);
+      setIdentityLinks(demo.identityLinks);
+      setHireDates(demo.hireDates);
+      setStatusChanges(demo.statusChanges);
+    } else {
+      setLoading(true);
+      await loadAll();
+    }
+  }
   const [tab, setTab] = useState('request');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -3716,7 +3787,22 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         value: viewingAsEmployee ? 'employee' : 'admin',
         onChange: v => setViewingAsEmployee(v === 'employee'),
       }),
+      // Demo Mode toggle (owner ask, 2026-12-07) -- admin-only, same as every other control in
+      // this header row. Deliberately NOT hidden while simulating a role: the two compose (demo
+      // data + "View as GM" together is exactly how you'd show the employee-facing experience
+      // over an invented, screenshot-safe cast instead of real balances).
+      isAdmin && btn({
+        onClick: () => toggleDemoMode(!demoMode), type: 'button',
+        style: {
+          padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer',
+          border: demoMode ? 'none' : '.5px solid var(--bdr)',
+          background: demoMode ? 'var(--crit,#dc2626)' : 'transparent', color: demoMode ? '#fff' : 'var(--text)',
+        },
+      }, demoMode ? '◉ Demo Data — tap to exit' : '◎ Demo Data'),
     ),
+    demoMode && Banner({ tone: 'warn' }, div(null,
+      '🧪 Showing invented demo data -- not real employees or balances. ',
+      'Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.')),
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
