@@ -794,7 +794,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
       await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'new-admin-id' });
+      expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'new-admin-id', superAdmin: false });
       expect(container.textContent).toContain('Time Off Admin granted.');
       // Account Access Type was never touched -- Full Meridian access (the default), no lockdown.
       expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();

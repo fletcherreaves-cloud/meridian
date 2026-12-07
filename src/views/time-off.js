@@ -1365,7 +1365,19 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // needed beyond sending to the right address), and it's persisted to org_email_directory
 // (saveOrgEmailDirectoryEntry, role_hint 'manual_invite') so it's remembered and shown as this
 // person's preferred email from then on, without asking again.
-export async function sendRosterInvite(row, manualEmail) {
+// `timeOffOnly`/`grantAdmin`/`superAdmin` (owner ask, 2026-12-07: "send Molly, Ashley and Hugh an
+// invite gated only to this portion (Time Off) now... figure out how to make sure that is the
+// case") -- this function previously sent ONLY the magic link, with no role/store/access-type
+// step at all: a roster-matched invite landed as a completely vanilla profile (DB default
+// role:'manager', accessible_locs:null i.e. every store), with zero lockdown, ever, through this
+// path -- a real, standing gap, since RosterInviteModal (the only caller a normal admin uses for
+// an actual employee) had no toggle for any of this at all. AddUserManuallyModal already had the
+// real lockdown mechanism (buildTimeOffOnlyOverrideRows/savePanelAccessOverridesBatch) for its own
+// manual-entry path; this ports the identical mechanism here rather than inventing a second one.
+// Same 1.5s-then-look-up-the-new-profile timing as that modal's own send(), for the same reason
+// (schema.sql's handle_new_user() trigger creates the profiles row asynchronously off the OTP
+// request, not synchronously).
+export async function sendRosterInvite(row, manualEmail, { timeOffOnly = false, grantAdmin = false, superAdmin = false } = {}) {
   const email = manualEmail || row?.preferredEmail || row?.email;
   if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
   if (manualEmail) {
@@ -1375,7 +1387,30 @@ export async function sendRosterInvite(row, manualEmail) {
   const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-  return { ok: true, msg: `Sign-in link sent to ${email}.` };
+  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: `Sign-in link sent to ${email}.` };
+
+  await new Promise(r => setTimeout(r, 1500));
+  const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
+  if (findErr || !prof?.id) {
+    return { ok: true, msg: `Sign-in link sent to ${email}. Their account hasn't shown up here yet -- apply ` +
+      (timeOffOnly ? '"Time Off only" ' : '') + (timeOffOnly && grantAdmin ? 'and Time Off Admin ' : grantAdmin ? 'Time Off Admin ' : '') +
+      'from their Users & Balances row once it appears.' };
+  }
+  let note = `Sign-in link sent to ${email}.`;
+  if (timeOffOnly) {
+    const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited from Employee Roster, Time Off only' });
+    const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+    note += overrideErr
+      ? ` Time Off only lockdown could not be saved (${overrideErr}) -- apply it from Admin > Users > 🧩 Panel Access.`
+      : ' Time Off only lockdown applied.';
+  }
+  if (grantAdmin) {
+    const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+    note += grantErr
+      ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users & Balances row.`
+      : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+  }
+  return { ok: true, msg: note };
 }
 
 // Owner-reported 2026-12-06: GMs were missing from this picker entirely. Root cause was the
@@ -1393,6 +1428,21 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
   // candidate's input shows at a time, and typing for one person never leaks into another's.
   const [emailPromptKey, setEmailPromptKey] = useState(null);
   const [emailDraft, setEmailDraft] = useState('');
+  // Access/admin options (owner ask, 2026-12-07: "figure out how to make sure that is the case" --
+  // this modal previously had NO lockdown or admin-grant option at all; every invite sent from
+  // here landed as a completely vanilla full-access profile. Modal-level (not per-row) since this
+  // is a picklist of many candidates, not a single-person form like AddUserManuallyModal -- these
+  // settings apply to whichever candidate gets invited next in this sitting. Defaults to "Full
+  // Meridian access" -- same default AddUserManuallyModal already uses -- NOT "Time Off only":
+  // this modal is reused by every existing invite workflow (a normal manager/GM/supervisor
+  // invite), and defaulting the lockdown ON here would silently narrow every one of those unless
+  // an admin noticed and switched it back, the opposite failure from the one this fix closes. An
+  // admin who specifically wants "Time Off only" now has the toggle to reach for -- it just isn't
+  // sprung on everyone by default.
+  const [access, setAccess] = useState('full');
+  const [grantAdmin, setGrantAdmin] = useState(false);
+  const [superAdmin, setSuperAdmin] = useState(false);
+  useEffect(() => { if (!grantAdmin) setSuperAdmin(false); }, [grantAdmin]);
   const candidates = useMemo(() => roster
     .filter(isManagerCandidate)
     .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
@@ -1400,7 +1450,7 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
 
   async function invite(row, manualEmail) {
     setBusyKey(row.key);
-    const res = await sendRosterInvite(row, manualEmail);
+    const res = await sendRosterInvite(row, manualEmail, { timeOffOnly: access === 'timeoff_only', grantAdmin, superAdmin });
     setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
     if (res.ok) { setEmailPromptKey(null); setEmailDraft(''); onChanged(); }
@@ -1411,6 +1461,20 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
     headerExtra: h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' }),
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { background: 'var(--surf2)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you invite below'),
+          h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+          access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
+            'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- independent of role.')),
+        div(null,
+          div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            h('input', { type: 'checkbox', id: 'roster-grant-admin', checked: grantAdmin, onChange: e => setGrantAdmin(e.target.checked), style: { width: 16, height: 16, cursor: 'pointer' } }),
+            lbl({ htmlFor: 'roster-grant-admin', style: { fontSize: 11.5, color: 'var(--text2)', cursor: 'pointer' } }, 'Grant Time Off Admin')),
+          grantAdmin && div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, marginLeft: 24 } },
+            h('input', { type: 'checkbox', id: 'roster-super-admin', checked: superAdmin, onChange: e => setSuperAdmin(e.target.checked), style: { width: 16, height: 16, cursor: 'pointer' } }),
+            lbl({ htmlFor: 'roster-super-admin', style: { fontSize: 11.5, color: 'var(--text2)', cursor: 'pointer' } }, 'Super Admin -- no restrictions within Time Off'))),
+      ),
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
@@ -1639,6 +1703,14 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
   // Balances row after their account already existed. This checkbox drives that SAME real grant
   // at invite time instead -- real, immediate, not deferred.
   const [grantAdmin, setGrantAdmin] = useState(false);
+  // Super Admin (owner ask, 2026-12-07: "whatever allows her to do everything and see everything")
+  // -- time_off_admins.super_admin already existed as a column and a display pill
+  // (AdminAdminsListTab's "Super admin" StatusPill) but had NO way to actually grant it from the
+  // UI anywhere in the app; grantTimeOffAdmin() always ran with its superAdmin default (false).
+  // Only meaningful when grantAdmin is also on -- reset alongside it so toggling "Regular user"
+  // can never leave a stale superAdmin:true waiting to be sent.
+  const [superAdmin, setSuperAdmin] = useState(false);
+  useEffect(() => { if (!grantAdmin) setSuperAdmin(false); }, [grantAdmin]);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -1682,10 +1754,10 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
       // Time Off Admin grant -- a separate, real, independent write (see this component's own
       // state comment on grantAdmin for why it's not the same axis as the lockdown above).
       if (grantAdmin) {
-        const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id });
+        const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
         applyNote += grantErr
           ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users & Balances row.`
-          : ' Time Off Admin granted.';
+          : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
       }
     }
     setSaving(false);
@@ -1737,7 +1809,12 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
         div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6 } },
           grantAdmin
             ? 'Grants Time Off Admin on invite -- full access to Users & Balances, Reports, Settings, and every request.'
-            : 'No Time Off Admin access -- sees and requests their own time off (plus whoever they oversee via Role, if anyone).')),
+            : 'No Time Off Admin access -- sees and requests their own time off (plus whoever they oversee via Role, if anyone).'),
+        grantAdmin && div({ style: { marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 } },
+          h('input', { type: 'checkbox', id: 'super-admin-toggle', checked: superAdmin, onChange: e => setSuperAdmin(e.target.checked),
+            style: { width: 16, height: 16, cursor: 'pointer' } }),
+          lbl({ htmlFor: 'super-admin-toggle', style: { fontSize: 11.5, color: 'var(--text2)', cursor: 'pointer' } }, 'Super Admin -- no restrictions within Time Off')),
+      ),
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--text2)' } }, msg),
       div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
         btn({ onClick: onClose, style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontWeight: 700 } }, 'Cancel'),
@@ -3073,15 +3150,27 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [] 
 // AdminAdminsListTab -- "who has Time Off admin rights", also extracted out of the former
 // AdminPoliciesTab for the same reason as AdminGrantCarryoverTab above: its own bounded section
 // instead of a trailing card nobody expects on a "Policies" screen.
-function AdminAdminsListTab({ admins, roster }) {
+export function AdminAdminsListTab({ admins, roster, onChanged }) {
   const nameOf = personId => roster.find(r => r.personId === personId)?.name || personId;
   const roleOf = personId => roster.find(r => r.personId === personId)?.role || null;
+  // Super Admin promote/demote (owner ask, 2026-12-07) -- grantTimeOffAdmin() already upserts by
+  // person_id, so re-calling it on an already-admin row with the opposite superAdmin value is a
+  // clean toggle, not a separate write path. Previously time_off_admins.super_admin had no UI
+  // control at all anywhere in the app -- only a display pill and the invite-time checkbox this
+  // same pass added to AddUserManuallyModal.
+  async function toggleSuper(a) {
+    await grantTimeOffAdmin({ personId: a.personId, superAdmin: !a.superAdmin });
+    onChanged?.();
+  }
   function adminRow(a) {
     const rowChildren = [
       h(Avatar, { key: 'av', name: nameOf(a.personId), color: roleColor(roleOf(a.personId)), size: 28 }),
-      span({ key: 'nm', style: { fontSize: 12.5, fontWeight: 700 } }, nameOf(a.personId)),
+      span({ key: 'nm', style: { fontSize: 12.5, fontWeight: 700, flex: 1 } }, nameOf(a.personId)),
     ];
     if (a.superAdmin) rowChildren.push(h(StatusPill, { key: 'sa', label: 'Super admin', tone: 'warn' }));
+    rowChildren.push(btn({ key: 'toggle', onClick: () => toggleSuper(a),
+      style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: a.superAdmin ? 'var(--text2)' : 'var(--text2)', cursor: 'pointer' } },
+      a.superAdmin ? 'Remove super admin' : 'Make super admin'));
     return div({ key: a.personId, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '8px 4px' } }, rowChildren);
   }
   const body = !admins.length
@@ -3124,7 +3213,7 @@ function AdminSettingsTab({ policies, routing, blackouts, admins, roster, onChan
     h(UnderlineTabs, { tabs: SETTINGS_SECTIONS, value: section, onChange: setSection }),
     section === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers }),
     section === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged }),
-    section === 'admins' && h(AdminAdminsListTab, { admins, roster }),
+    section === 'admins' && h(AdminAdminsListTab, { admins, roster, onChanged }),
     section === 'routing' && h(AdminRoutingTab, { routing, roster, onChanged, staffAssignments, prefill }),
   );
 }
