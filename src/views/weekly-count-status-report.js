@@ -22,7 +22,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
 import { loadQsrOnHand, loadWeeklyCountDayOverrides } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, detectWeeklyCountDay,
          mergeWeeklyCountDay, countDayDrift } from '../engine/count-cycle.js';
@@ -163,7 +163,7 @@ export function WeeklyCountStatusPanel({ stores, ds, settings, onClose, initialS
   }, [scope, groups, locScope, stores]);
   const scopeLabel = locScope.level === 'multi' ? `Custom (${locs.length} store${locs.length === 1 ? '' : 's'})`
     : scope === 'all' ? 'All stores' : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
-    : String(scope).startsWith('grp:') ? ('Patch ' + scope.slice(4)) : (sNameC(scope) || sName(scope));
+    : String(scope).startsWith('grp:') ? ('Patch ' + scope.slice(4)) : sName(scope);
 
   // Period selector — which month's on-hand snapshot to view (mirrors Inventory Control's
   // own period dropdown). "This week" status/day-detection always reads the CURRENTLY loaded

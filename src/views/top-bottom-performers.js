@@ -11,7 +11,7 @@
 // test cross-checking it against rankableMetricKeys()).
 import * as React from 'react';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, isValidCustomRange } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { Bar } from './visit-readiness.js';
 import { rankPerformers, PERFORMER_METRICS } from '../engine/top-bottom-performers.js';
 
@@ -49,7 +49,7 @@ function PerformerRow({ rank, row, metric, rows, direction, onSelect }) {
     style: { display: 'flex', alignItems: 'center', gap: 10, padding: '7px 14px', borderBottom: '.5px solid var(--bdr)', cursor: onSelect ? 'pointer' : 'default' },
   },
     div({ style: { width: 20, textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text3)' } }, rank),
-    div({ style: { width: 140, fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sNameC(row.loc) || row.loc),
+    div({ style: { width: 140, fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sName(row.loc) || row.loc),
     h(Bar, { score: normalize(row.value, rows, direction), w: 70 }),
     div({ style: { fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, minWidth: 74, textAlign: 'right' } }, metric.fmt(row.value)),
     div({ style: { fontSize: 9, color: 'var(--text3)', minWidth: 34, textAlign: 'right' } }, 'n=' + row.n),
@@ -177,7 +177,7 @@ export function TopBottomTab({ stores, ds, onSelectStore }) {
         thinRows.length ? div({ key: 'thin-hdr', style: { padding: '10px 14px 4px', fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em' } },
           'Insufficient data — excluded from ranking') : null,
         ...thinRows.map(row => div({ key: 'thin-' + row.loc, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 14px', borderBottom: '.5px solid var(--bdr)', opacity: .6 } },
-          div({ style: { width: 160, fontSize: 11 } }, sNameC(row.loc) || row.loc),
+          div({ style: { width: 160, fontSize: 11 } }, sName(row.loc) || row.loc),
           div({ style: { fontSize: 9, color: 'var(--text3)' } }, 'n=' + row.n + ' (too little data to rank against n=' + Math.round(result.maxN) + ')'))),
       ]),
   );

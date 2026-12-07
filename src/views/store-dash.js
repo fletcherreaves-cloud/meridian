@@ -3146,7 +3146,7 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
             color:'var(--text)',fontSize:'9.5px',padding:'3px 7px'}},
           h('option',{value:'all'},'All Stores (Avg)'),
           Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l=>
-            h('option',{key:l,value:l},sNameC(l))
+            h('option',{key:l,value:l},sName(l))
           )
         ),
         !embedded&&btn({className:'btn btn-sm',style:{color:'var(--text3)'},onClick:onClose},'✕')

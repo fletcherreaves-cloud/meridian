@@ -16,7 +16,7 @@
 // matching, which is correct for a trading-WEEK comparison and wrong for a calendar month.
 import * as React from 'react';
 import { Chart } from 'chart.js/auto';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -236,7 +236,7 @@ export function YoyTrendsPanel({ ds, stores, onClose }) {
     return computeYoyMonthlySeries(fullDs, { metricKey: metric.key, locs: scopedLocs, yearsBack, asOf });
   }, [fullDs, fetchedRows, metric.key, scopedLocs, yearsBack, asOf]);
 
-  const scopeLabel = scopeValue.level === 'all' ? 'All Locations' : scopeValue.level === 'state' ? scopeValue.id + ' Locations' : scopeValue.level === 'patch' ? 'Patch ' + scopeValue.id : sNameC(scopeValue.id);
+  const scopeLabel = scopeValue.level === 'all' ? 'All Locations' : scopeValue.level === 'state' ? scopeValue.id + ' Locations' : scopeValue.level === 'patch' ? 'Patch ' + scopeValue.id : sName(scopeValue.id);
 
   const rows = series ? exportRows(series, metric) : [];
   const columns = series ? [
@@ -277,7 +277,7 @@ export function YoyTrendsPanel({ ds, stores, onClose }) {
           style: { marginBottom: 14, padding: '10px 14px', background: 'rgba(245,158,11,.08)', border: '.5px solid rgba(245,158,11,.3)', borderRadius: 'var(--rl)', fontSize: 11, color: 'var(--text2)' },
         },
           series.excludedLocs.length > 0
-            ? `⚠ ${series.excludedLocs.length} location(s) excluded from this rollup — too new to compare across the full ${series.years.length}-year window (opened within the honeymoon-ramp period): ${series.flagged.map(f => sNameC(f.loc)).join(', ')}.`
+            ? `⚠ ${series.excludedLocs.length} location(s) excluded from this rollup — too new to compare across the full ${series.years.length}-year window (opened within the honeymoon-ramp period): ${series.flagged.map(f => sName(f.loc)).join(', ')}.`
             : `⚠ This store opened within the honeymoon-ramp window for part of this comparison — early years may reflect grand-opening performance, not real year-over-year change.`),
         h('div', { style: { background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 'var(--rl)', marginBottom: 16, overflow: 'hidden' } },
           h(YoyChart, { series, metric }),

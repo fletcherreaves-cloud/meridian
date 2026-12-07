@@ -61,7 +61,7 @@
 // draws the eye to what is live rather than what is important), colorblind-safe (color
 // is always paired with a glyph and the dimension's name, never color alone).
 import * as React from 'react';
-import { STORE_NAMES, sNameC, INV_ORG_COORDS, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, supervisorGroups } from '../constants.js';
 import { unpad, fobByStoreLatest } from './attention-now.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { CoachingModal } from './coaching-modal.js';
@@ -369,7 +369,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
       border: '.5px solid ' + withAlpha(selectedCell.status.color, '40'), fontSize: '10px',
     } },
       div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 } },
-        span({ style: { fontWeight: 800, color: 'var(--text)' } }, sNameC(selectedCell.loc)),
+        span({ style: { fontWeight: 800, color: 'var(--text)' } }, sName(selectedCell.loc)),
         span({ style: { color: selectedCell.status.color, fontSize: '9px', fontWeight: 700 } },
           selectedCell.status.key === 'crit' ? 'Critical' : selectedCell.status.key === 'warn' ? 'Watch' : selectedCell.status.key === 'unknown' ? 'No data' : 'Clean'),
         h('button', {

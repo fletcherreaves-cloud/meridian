@@ -583,6 +583,72 @@ describe('sync exceptions over the synthetic roster', () => {
 });
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
+// Task 2 (2026-12-07) -- "match to existing user" / "move to user", end to end through the REAL
+// src/lib/supabase.js functions against the fake backend: write -> read back -> feeds
+// buildEligibleRoster() -> undo -> reverted. The fake backend needs no changes for the table
+// read/write/upsert itself -- its ops are already generic over any table name, same as
+// time_off_exception_dismissals' shape. NOT covered here: the log_time_off_identity_link() DB
+// trigger that auto-writes time_off_audit_log (schema-time-off-identity-links.sql) -- this fake
+// backend only models that kind of trigger for time_off_requests (enforceTimeOffBalanceModel /
+// guardTimeOffRequestUpdateModel above); it has no generic audit-trigger simulation for any
+// other table, and neither do time_off_account_status/time_off_exception_dismissals' own real
+// triggers get one here. That's an existing harness gap, not something Task 2 introduces --
+// src/lib/supabase.js's linkTimeOffIdentity()/undoTimeOffIdentityLink() deliberately make NO
+// app-side writeTimeOffAuditLog() call (same convention as setTimeOffAccountStatus/
+// dismissTimeOffException), relying on the trigger -- verified by reading the SQL and the app
+// code, not by this harness.
+describe('identity links: "match to existing user" / "move to user" (Task 2)', () => {
+  const ADMIN = 'admin-u1';
+
+  beforeEach(() => {
+    H.backend.table('profiles').push({ id: ADMIN, name: 'Ops Admin', role: 'admin' });
+    H.backend.table('profiles').push({ id: 'u-jane', name: 'Jane Doe', role: 'gm', accessible_locs: ['0003708'], person: null });
+    H.backend.setUid(ADMIN);
+  });
+
+  it('links a LifeLenz-only candidate to an existing person', async () => {
+    const { error } = await lib.linkTimeOffIdentity({ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u-jane' });
+    expect(error).toBeNull();
+    const links = await lib.loadTimeOffIdentityLinks();
+    expect(links).toHaveLength(1);
+    expect(links[0]).toMatchObject({ loc: '3708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u-jane', linkedBy: ADMIN, undoneAt: null });
+  });
+
+  it('a linked candidate merges into the existing profile\'s row in buildEligibleRoster -- the real fix for "resurfaces on every future sync"', async () => {
+    await lib.linkTimeOffIdentity({ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u-jane' });
+    const links = await lib.loadTimeOffIdentityLinks();
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'name:jane smith', fullName: 'Jane Smith', jobTitleCode: '00641', status: 'Active' }];
+    const roster = buildEligibleRoster({ profiles: [{ id: 'u-jane', name: 'Jane Doe', role: 'gm', accessible_locs: ['0003708'], person: null }], lifelenzRoster, identityLinks: links });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ personId: 'u-jane', provenance: 'both' });
+    // And it drops out of Sync Exceptions' "New or possibly eligible" entirely (personId is set).
+    const out = detectSyncExceptions({ roster, statusChanges: null });
+    expect(out.newOrEligible).toEqual([]);
+  });
+
+  it('undoing a link is reversible -- the candidate reappears as new', async () => {
+    await lib.linkTimeOffIdentity({ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u-jane' });
+    const [link] = await lib.loadTimeOffIdentityLinks();
+    const { error } = await lib.undoTimeOffIdentityLink(link.id);
+    expect(error).toBeNull();
+    const links = await lib.loadTimeOffIdentityLinks();
+    expect(links[0].undoneAt).not.toBeNull();
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'name:jane smith', fullName: 'Jane Smith', jobTitleCode: '00641', status: 'Active' }];
+    const roster = buildEligibleRoster({ profiles: [{ id: 'u-jane', name: 'Jane Doe', role: 'gm', accessible_locs: ['0003708'], person: null }], lifelenzRoster, identityLinks: links });
+    expect(roster).toHaveLength(2); // back to two separate rows, exactly as before the link
+  });
+
+  it('re-linking the same (loc, lifelenzPersonKey) overwrites rather than duplicates (upsert onConflict)', async () => {
+    H.backend.table('profiles').push({ id: 'u-other', name: 'Other Person', role: 'gm', accessible_locs: ['0003708'], person: null });
+    await lib.linkTimeOffIdentity({ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u-jane' });
+    await lib.linkTimeOffIdentity({ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u-other' });
+    const links = await lib.loadTimeOffIdentityLinks();
+    expect(links).toHaveLength(1);
+    expect(links[0].linkedPersonId).toBe('u-other');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════
 describe('Time-Off-only restricted user (panel_access_overrides -> canSeePanel)', () => {
   const ctx = (userId, roleId, overrides, globalList = []) => ({ roleId, userId, roles: DEFAULT_ROLES, overrides, globalList });
 

@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$ } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange, trailing6moRange, annualizedFromSixMo } from '../engine/opportunity-district.js';
 
@@ -34,7 +34,7 @@ function StoreRow({ rank, row, onSelect }) {
     style: { display: 'flex', alignItems: 'center', gap: 10, padding: '7px 14px', borderBottom: '.5px solid var(--bdr)', cursor: onSelect ? 'pointer' : 'default' },
   },
     div({ style: { width: 20, textAlign: 'right', fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--text3)' } }, rank),
-    div({ style: { width: 150, fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sNameC(row.loc) || row.loc),
+    div({ style: { width: 150, fontSize: 12, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, sName(row.loc) || row.loc),
     div({ style: { flex: 1, fontSize: 9, color: 'var(--text3)' } },
       `Labor ${f$(row.labor$)} · Food ${f$(row.food$)} · GC ${f$(row.gc$)}`),
     div({

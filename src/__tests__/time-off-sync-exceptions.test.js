@@ -43,6 +43,7 @@ describe('computeRosterStatusChanges -- the pull script\'s read-before-overwrite
     expect(computeRosterStatusChanges(rows, prior, TODAY)).toEqual([{
       loc: '0003708', person_key: 'emp-1', employee_name: 'Pat Gm', job_title: '00641',
       change_type: 'status_change', prior_status: 'Active', new_status: 'Terminated', effective_date: TODAY,
+      matched_by: null,
     }]);
   });
 
@@ -65,6 +66,12 @@ describe('computeRosterStatusChanges -- the pull script\'s read-before-overwrite
     expect(computeRosterStatusChanges(rows, prior, TODAY)).toEqual([expect.objectContaining({
       person_key: 'emp-9', change_type: 'first_seen', prior_status: null, new_status: 'Active',
     })]);
+  });
+
+  it("flags a job-code-matched row's event with matched_by:'job_code', distinct from a clean name match", () => {
+    const rows = [{ loc: '0003708', personKey: 'emp-9', fullName: 'Married Name', jobTitleCode: '00647', status: 'Active', matchedBy: 'job_code' }];
+    const [c] = computeRosterStatusChanges(rows, prior, TODAY);
+    expect(c).toMatchObject({ change_type: 'first_seen', matched_by: 'job_code' });
   });
 
   it('person_key churn (synthetic name: key -> real id, same name, same store) is NOT a new person', () => {
@@ -106,6 +113,56 @@ describe('buildEligibleRoster -- carries the matched LifeLenz key + job code for
     const lifelenzRoster = [{ loc: '0003708', personKey: 'emp-1', fullName: 'Pat Gm', jobTitleCode: '00641', status: 'Active' }];
     const [row] = buildEligibleRoster({ profiles, lifelenzRoster });
     expect(row).toMatchObject({ personId: 'u1', personKey: null, lifelenzPersonKey: 'emp-1', jobTitleCode: '00641' });
+  });
+});
+
+// ── Task 2 (2026-12-07): buildEligibleRoster's identityLinks union source ──────────────────────
+describe('buildEligibleRoster -- identityLinks ("match to existing user" / "move to user")', () => {
+  it('merges a LifeLenz-only candidate into the linked EXISTING profile -- no separate "new" row', () => {
+    const profiles = [{ id: 'u1', name: 'Jane Doe', email: 'jane@x.com', role: 'gm', accessible_locs: ['0003708'], person: null }];
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'name:jane smith', fullName: 'Jane Smith', jobTitleCode: '00641', status: 'Active' }];
+    const identityLinks = [{ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u1', undoneAt: null }];
+    const roster = buildEligibleRoster({ profiles, lifelenzRoster, identityLinks });
+    expect(roster).toHaveLength(1); // not 2 -- no separate "Jane Smith" row
+    expect(roster[0]).toMatchObject({ personId: 'u1', provenance: 'both', lifelenzPersonKey: 'name:jane smith', lifelenzStatus: 'Active' });
+  });
+
+  it('an undone link is inert -- the candidate shows up separately again, exactly as before Task 2', () => {
+    const profiles = [{ id: 'u1', name: 'Jane Doe', role: 'gm', accessible_locs: ['0003708'], person: null }];
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'name:jane smith', fullName: 'Jane Smith', jobTitleCode: '00641', status: 'Active' }];
+    const identityLinks = [{ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u1', undoneAt: '2026-12-07T00:00:00Z' }];
+    const roster = buildEligibleRoster({ profiles, lifelenzRoster, identityLinks });
+    expect(roster).toHaveLength(2);
+  });
+
+  it('a link scoped to a DIFFERENT loc never cross-links a same-named synthetic key at another store', () => {
+    const profiles = [{ id: 'u1', name: 'Jane Doe', role: 'gm', accessible_locs: ['0003708'], person: null }];
+    const lifelenzRoster = [{ loc: '0005183', personKey: 'name:jane smith', fullName: 'Jane Smith', jobTitleCode: '00641', status: 'Active' }];
+    const identityLinks = [{ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'u1', undoneAt: null }];
+    const roster = buildEligibleRoster({ profiles, lifelenzRoster, identityLinks });
+    expect(roster).toHaveLength(2); // the 0005183 row is a DIFFERENT person -- not merged
+  });
+
+  it('a link whose target profile is missing/ineligible never silently drops the LifeLenz candidate', () => {
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'name:jane smith', fullName: 'Jane Smith', jobTitleCode: '00641', status: 'Active' }];
+    const identityLinks = [{ loc: '0003708', lifelenzPersonKey: 'name:jane smith', linkedPersonId: 'ghost-profile', undoneAt: null }];
+    const roster = buildEligibleRoster({ profiles: [], lifelenzRoster, identityLinks });
+    expect(roster).toHaveLength(1); // still listed, not dropped
+    expect(roster[0].personId).toBeNull();
+  });
+
+  it('propagates lifelenzMatchedBy from a job-code-resolved roster row through to the eligible roster row', () => {
+    const profiles = [{ id: 'u1', name: 'Pat Gm', role: 'gm', accessible_locs: ['0003708'], person: 'emp-real-id-2' }];
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'emp-real-id-2', fullName: 'Pat Gm', jobTitleCode: '00641', status: 'Active', matchedBy: 'job_code' }];
+    const [row] = buildEligibleRoster({ profiles, lifelenzRoster });
+    expect(row.lifelenzMatchedBy).toBe('job_code');
+  });
+
+  it('a clean (non-job-code) match carries lifelenzMatchedBy: null', () => {
+    const profiles = [{ id: 'u1', name: 'Pat Gm', role: 'gm', accessible_locs: ['0003708'], person: 'emp-1' }];
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'emp-1', fullName: 'Pat Gm', jobTitleCode: '00641', status: 'Active' }];
+    const [row] = buildEligibleRoster({ profiles, lifelenzRoster });
+    expect(row.lifelenzMatchedBy).toBeNull();
   });
 });
 
@@ -210,6 +267,12 @@ describe('detectSyncExceptions', () => {
     const statusChanges = [ev('emp-2', 'first_seen', null, 'Active', '2026-12-05')];
     expect(detectSyncExceptions({ roster, statusChanges, dismissals: [{ loc: '3708', candidateKey: 'emp-2', undoneAt: null }] }).newOrEligible).toEqual([]);
     expect(detectSyncExceptions({ roster, statusChanges, dismissals: [{ loc: '3708', candidateKey: 'emp-2', undoneAt: '2026-12-06' }] }).newOrEligible).toHaveLength(1);
+  });
+
+  it("Task 1's job-code match surfaces on the sync-exception row via the change-log event's own matched_by", () => {
+    const roster = buildEligibleRoster({ lifelenzRoster: [lz('emp-2', 'Fresh Hire', 'Active', '00647')] });
+    const out = detectSyncExceptions({ roster, statusChanges: [ev('emp-2', 'first_seen', null, 'Active', '2026-12-05', { matchedBy: 'job_code' })] });
+    expect(out.newOrEligible[0]).toMatchObject({ personKey: 'emp-2', lifelenzMatchedBy: 'job_code' });
   });
 
   it('lists the most recent events first', () => {

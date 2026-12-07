@@ -5,7 +5,7 @@
 // panel loads straight from Supabase on mount since the stream isn't part of ds's load pipeline.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$ } from '../utils/fmt.js';
 import { loadOilEfficiency } from '../lib/supabase.js';
 import { buildOilEfficiencyReport, qualityConcernStores } from '../engine/oil-efficiency.js';
@@ -40,11 +40,11 @@ function decisionLine(storeRows) {
   const qc = qualityConcernStores(storeRows);
   const worstDollar = storeRows.find(r => r.impact_3mo_dollars != null && r.impact_3mo_dollars > 0);
   if (qc.length) {
-    const names = qc.slice(0, 3).map(r => sNameC(r.loc) || r.loc_name).join(', ');
+    const names = qc.slice(0, 3).map(r => sName(r.loc) || r.loc_name).join(', ');
     return `What to do: ${qc.length} store${qc.length === 1 ? '' : 's'} flagged Quality Concern on oil — ${names}${qc.length > 3 ? ', +' + (qc.length - 3) + ' more' : ''}. Check filtration first, not just oil cost.`;
   }
   if (worstDollar) {
-    return `What to do: ${sNameC(worstDollar.loc) || worstDollar.loc_name} is the biggest $ opportunity — ${f$(worstDollar.impact_3mo_dollars)}/3mo over target.`;
+    return `What to do: ${sName(worstDollar.loc) || worstDollar.loc_name} is the biggest $ opportunity — ${f$(worstDollar.impact_3mo_dollars)}/3mo over target.`;
   }
   return 'What to do: every store in this selection is at or near target — no action needed right now.';
 }
@@ -72,7 +72,7 @@ export function OilEfficiencyPanel({ stores, onClose }) {
     title: 'Oil Efficiency',
     headers: ['Store', 'Period', 'Oil Use (3mo)', 'Restaurant Impact (3mo)', 'Filtration (3mo)', 'Oil Use (12mo)', 'Filtration (12mo)'],
     rows: (report?.storeRows || []).map(r => [
-      sNameC(r.loc) || r.loc_name, r.period, fPct(r.oil_use_3mo_pct),
+      sName(r.loc) || r.loc_name, r.period, fPct(r.oil_use_3mo_pct),
       fImpact(r.impact_3mo_dollars, r.impact_3mo_label), fPct(r.filtration_3mo_pct),
       fPct(r.oil_use_12mo_pct), fPct(r.filtration_12mo_pct),
     ]),
@@ -111,7 +111,7 @@ export function OilEfficiencyPanel({ stores, onClose }) {
                       h(SortTh, { label: 'Filtration (12mo)', colKey: 'filtration_12mo_pct', sortKey, sortDir, onSort, align: 'right' }),
                     )),
                     h('tbody', null, ...sorted.map((r, i) => tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-                      td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.loc_name),
+                      td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sName(r.loc) || r.loc_name),
                       td({ style: { padding: '5px 8px', color: 'var(--text2)' } }, r.period),
                       td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: (r.oil_use_3mo_pct || 0) < 0 ? 'var(--warn, #f59e0b)' : 'var(--text2)' } }, fPct(r.oil_use_3mo_pct)),
                       td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: r.impact_3mo_label === 'Quality Concern' ? 'var(--bad)' : (r.impact_3mo_dollars || 0) > 0 ? 'var(--bad)' : 'var(--text2)' } }, fImpact(r.impact_3mo_dollars, r.impact_3mo_label)),

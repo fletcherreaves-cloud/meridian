@@ -10,7 +10,7 @@ import { metricAvg, metricRate, metricSeries, ensureLazyFillWide } from '../engi
 import { lastClosedBusinessDay, businessDate } from '../engine/swing-feed.js';
 import { intradayPace } from '../engine/tracking-to-plan.js';
 import { oepeSeconds } from '../utils/oepe.js';
-import { STORE_NAMES, sNameC, getKB, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, sName, getKB, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { dKey } from '../utils/date.js';
 import { f$ } from '../utils/fmt.js';
@@ -2324,7 +2324,7 @@ export function CorrelationsTab({ ds }) {
   }, [ds, selLoc, target]);
 
   const kbEntry = uM(() => getKB(selLoc), [selLoc]);
-  const storeName = sNameC(selLoc);
+  const storeName = sName(selLoc);
   const targetObj = CORR_TARGETS.find(t => t.id === target);
 
   const strengthInfo = absR => {

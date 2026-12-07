@@ -474,7 +474,7 @@ function PreForecastBrief({stores,ds,settings,userEvents,weekStart,projPeriod,lo
                 div({style:{display:'flex',gap:6,flexWrap:'wrap'}},
                   calEvents.map((e,i)=>span({key:i,style:{fontSize:'9px',padding:'2px 8px',borderRadius:3,
                     background:'rgba(245,158,11,.1)',color:'#f59e0b',border:'.5px solid rgba(245,158,11,.3)',fontWeight:600}},
-                    e.icon+' '+e.label+(e.loc?' ('+sNameC(e.loc)+')':'')))
+                    e.icon+' '+e.label+(e.loc?' ('+sName(e.loc)+')':'')))
                 ))
             :div({style:{fontSize:'9px',color:'#10b981'}},'✅ No holidays or tagged events in forecast period'),
           lyRisks.length>0&&div({style:{marginTop:8,padding:'6px 8px',background:'rgba(249,115,22,.06)',borderRadius:4,

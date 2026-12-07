@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { INV_ORG_COORDS, STORE_NAMES, sName, sNameC, whoRan } from '../constants.js';
+import { INV_ORG_COORDS, STORE_NAMES, sName, whoRan } from '../constants.js';
 import { INV_MASTER, classifyInvArea, parseInvUOM } from '../parsers/inventory-parse.js';
 import { loadQsrInventorySummary } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
@@ -361,7 +361,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
         span({style:{fontSize:'8px',fontFamily:'var(--mono)',color:'var(--text3)',flexShrink:0}},r.wrin),
         span(null,r.description))),
     td({style:{padding:'4px 8px',fontSize:'8.5px',color:'var(--gold)'}},
-      r.sendLoc?sNameC(r.sendLoc):'Unknown'),
+      r.sendLoc?sName(r.sendLoc):'Unknown'),
     td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'8.5px',color:'#f97316'}},
       r.sendDays+'d / '+(r.excessCases||0)+'cs excess'),
     td({style:{padding:'4px 8px',textAlign:'center',fontSize:'10px'}},'→'),
@@ -369,7 +369,7 @@ function InventoryIntelligence({stores,ds,settings,onClose}){
       ?td({colSpan:3,style:{padding:'4px 8px',fontSize:'8.5px',color:'#f59e0b',fontStyle:'italic'}},
           'No Transfer Recipient Found — all other locations at or above threshold')
       :td({style:{padding:'4px 8px',fontSize:'8.5px',color:'#a5b4fc'}},
-          r.recvLoc?sNameC(r.recvLoc):'—'),
+          r.recvLoc?sName(r.recvLoc):'—'),
     !r.noRecipient&&td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'8.5px',color:'#10b981'}},r.recvDays+'d'),
     !r.noRecipient&&td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px',fontWeight:700,color:'#60a5fa'}},(r.xferDisplay||r.xferQty+' cs')),
     td({style:{padding:'4px 8px',textAlign:'right',fontFamily:'var(--mono)',fontSize:'9px',color:'var(--text3)'}},
@@ -583,7 +583,7 @@ function generateInventoryReportHTML(loc, allRows, svc, prod, overstk, transfers
     else msg='Negative usage rate. Review and correct this item count.';
     return{...r,actionMsg:msg};
   });
-  const storeName = loc ? sNameC(loc) : 'District Summary';
+  const storeName = loc ? sName(loc) : 'District Summary';
   const dateStr = new Date().toLocaleDateString('en-US',{weekday:'long',year:'numeric',month:'long',day:'numeric'});
   const totalExcessVal = overstk.reduce((a,r)=>a+(r.excessValue||0),0);
   const f2 = n => ('$'+Number(n||0).toFixed(2));
@@ -607,9 +607,9 @@ function generateInventoryReportHTML(loc, allRows, svc, prod, overstk, transfers
     <td class="num red">${f2(r.excessValue)}</td></tr>`;
   const xfrRow = (r,i) => `<tr class="${i%2?'alt':''}">
     <td><span style="font-size:8px;font-family:monospace;color:#64748b">${r.wrin}</span> ${r.description}</td>
-    <td class="gold">${r.sendLoc?sNameC(r.sendLoc):'Unknown'}</td>
+    <td class="gold">${r.sendLoc?sName(r.sendLoc):'Unknown'}</td>
     <td class="num orange">${r.sendDays}d</td><td class="center">→</td>
-    <td class="blue">${r.recvLoc?sNameC(r.recvLoc):'—'}</td>
+    <td class="blue">${r.recvLoc?sName(r.recvLoc):'—'}</td>
     <td class="num green">${r.recvDays}d</td>
     <td class="num bold-blue">${r.xferDisplay||r.xferQty+' cs'}</td>
     <td class="num dim">${r.dist}mi</td>

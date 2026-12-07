@@ -33,6 +33,7 @@ import {
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
+  loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -44,7 +45,7 @@ import {
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -573,7 +574,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       )),
     ),
 
-    requestOpen && h(ModalShell, { title: 'Request Time Off', subtitle: loc ? sNameC(loc) : undefined, onClose: () => setRequestOpen(false) },
+    requestOpen && h(ModalShell, { title: 'Request Time Off', subtitle: loc ? sName(loc) : undefined, onClose: () => setRequestOpen(false) },
       div({ style: { padding: 16 } }, requestForm)),
   );
 }
@@ -973,7 +974,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
   const month = useMemo(() => teamCalendarMonth({ year: viewY, month: viewM, requests, blackouts }), [viewY, viewM, requests, blackouts]);
   const todayDk = dKey(today);
   const monthLabel = new Date(viewY, viewM - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const scopeLabel = me?.accessible_locs?.length === 1 ? sNameC(unpadLoc(me.accessible_locs[0])) : 'All locations you can see';
+  const scopeLabel = me?.accessible_locs?.length === 1 ? sName(unpadLoc(me.accessible_locs[0])) : 'All locations you can see';
 
   // Leading/trailing overflow days from the adjacent months -- the engine (teamCalendarMonth)
   // only returns real cells for the viewed month; the mockup wants the grayed, non-interactive
@@ -1119,7 +1120,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
     },
       div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
         selectedCell.blackouts.map(b => div({ key: b.id }, Banner({ tone: 'crit' },
-          `Blackout: ${b.reason || 'restricted period'} · ${b.loc ? sNameC(unpadLoc(b.loc)) : 'org-wide'}`))),
+          `Blackout: ${b.reason || 'restricted period'} · ${b.loc ? sName(unpadLoc(b.loc)) : 'org-wide'}`))),
         !selectedCell.people.length && div({ style: { fontSize: 12, color: 'var(--text3)', padding: '8px 0' } }, 'Nobody is off this date.'),
         selectedCell.people.map(r => {
           const who = profilesById[r.personId];
@@ -1207,7 +1208,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   const [denyTarget, setDenyTarget] = useState(null);
 
   return h(React.Fragment, null, h(ModalShell, {
-    title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sNameC(person.loc) : ''}`,
+    title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sName(person.loc) : ''}`,
     icon: h(Avatar, { name: person.name, color: roleColor(person.role) }), onClose,
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
@@ -1215,7 +1216,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
         'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
       (jobTitle || person.loc || reportChain.length > 0 || person.preferredEmail || person.email) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
         jobTitle && div(null, h('b', null, 'Job title: '), jobTitle),
-        person.loc && div(null, h('b', null, 'Location: '), sNameC(person.loc)),
+        person.loc && div(null, h('b', null, 'Location: '), sName(person.loc)),
         // Both emails (owner ask, 2026-12-06: "list both in user profile") -- a work-domain
         // email (mcdok.com/emeraldarches.com) is the preferred one when present; the other
         // (LifeLenz contact / personal) is shown too, never dropped, so an admin can see both at
@@ -1376,7 +1377,7 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
                 h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
                 div(null,
                   div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
-                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch')
+                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sName(row.loc) : 'District/patch')
                     + (pref ? ' · ' + pref + (row.domainEmail ? ' (work)' : '') : ' · no email on file')),
                   other && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `Other on file: ${other}`)),
               ),
@@ -1407,6 +1408,82 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
             msgByKey[row.key] && div({ style: { fontSize: 11, color: msgByKey[row.key].startsWith('Could not') || msgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--good)', padding: '0 10px' } }, msgByKey[row.key]),
           );
         })),
+    ),
+  );
+}
+
+// ============================================================================
+// "Match to existing user" / "Link LifeLenz identity" (Task 2, 2026-12-07) -- ONE shared action,
+// TWO entry points, per the task's own framing ("may turn out to be the SAME action from the
+// other direction... decide whether that's a second entry point... rather than a second
+// implementation"). Checked against this file's existing person-picker pattern before writing a
+// new one (RosterInviteModal, just above) -- same ModalShell + search-input + Avatar-row list,
+// not a fresh design.
+//
+// `fixedSide` says which half of the pair is already known and which the admin is picking:
+//   { kind: 'candidate', row }  -- entry point A, from Sync Exceptions' "New or possibly
+//     eligible" list: `row` is the LifeLenz-only candidate (no personId yet); the admin picks the
+//     EXISTING person it actually is. Picker lists roster rows that already have an account.
+//   { kind: 'person', row }    -- entry point B, from a Users & Balances row that already has an
+//     account: the admin spots a mismatch from the OTHER direction and picks which LifeLenz-only
+//     candidate is actually this person. Picker lists roster rows with no account yet.
+// Both call the SAME linkTimeOffIdentity() write -- see that function's own header in
+// src/lib/supabase.js. Reversible: the "Recently actioned" list on Sync Exceptions gets a third
+// kind ('linked') with a one-click Undo, same convention dismiss/deactivate already have.
+export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
+  const [search, setSearch] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const pickingPerson = fixedSide.kind === 'candidate'; // true: admin is choosing an EXISTING person
+  const candidates = useMemo(() => roster
+    .filter(r => pickingPerson ? !!r.personId : (!r.personId && r.provenance === 'lifelenz'))
+    .filter(r => r.key !== fixedSide.row.key)
+    .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name)), [roster, search, pickingPerson, fixedSide.row.key]);
+
+  async function confirm(other) {
+    const personRow = pickingPerson ? other : fixedSide.row;
+    const candidateRow = pickingPerson ? fixedSide.row : other;
+    if (!personRow.personId || !candidateRow.loc || !candidateRow.personKey) {
+      setMsg('Missing loc/personKey on the LifeLenz side -- cannot link.');
+      return;
+    }
+    setBusy(true); setMsg('');
+    const { error } = await linkTimeOffIdentity({ loc: candidateRow.loc, lifelenzPersonKey: candidateRow.personKey, linkedPersonId: personRow.personId });
+    setBusy(false);
+    if (error) { setMsg('Could not link: ' + error); return; }
+    onChanged();
+    onClose();
+  }
+
+  const title = pickingPerson ? 'Match to existing user' : 'Link LifeLenz identity';
+  const subtitle = pickingPerson
+    ? `“${fixedSide.row.name}” is LifeLenz-only, with no Time Off account -- who is this really?`
+    : `Pick the LifeLenz-only candidate that is actually “${fixedSide.row.name}”.`;
+  return h(ModalShell, {
+    title, subtitle, onClose,
+    headerExtra: h(InfoDot, { title: 'For a name mismatch between LifeLenz and Meridian (most often a married/maiden-name change) -- links this LifeLenz identity to the existing person instead of treating them as new. Reversible from "Recently actioned" on Sync Exceptions. Logged to the Time Off audit log either way.' }),
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
+        style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
+      !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } },
+          pickingPerson ? 'Nobody with an account matches.' : 'No unmatched LifeLenz-only candidates match.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row =>
+          div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+              h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
+              div(null,
+                div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
+                div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch')
+                  + (row.jobTitleCode ? ' · ' + (resolveJobTitleByCode(row.jobTitleCode) || `job ${row.jobTitleCode}`) : '')),
+              ),
+            ),
+            btn({ onClick: () => confirm(row), disabled: busy,
+              style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busy ? .6 : 1 } },
+              busy ? 'Linking…' : 'This is them'),
+          ))),
+      msg && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, msg),
     ),
   );
 }
@@ -1723,7 +1800,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
   }
 
   const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
-  const storeLabel = loc ? sNameC(loc) : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch');
+  const storeLabel = loc ? sName(loc) : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch');
 
   const chain = useMemo(() => {
     if (loadError) return null;
@@ -1830,7 +1907,7 @@ const _TIER_COLOR = {
 const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', reports_to_graph: 'the org reports-to structure' };
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
-export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, onOpenPerson,
+export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
   staffAssignments = [], routing = [], onSuggestRouting, hireDates = [] }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
@@ -1848,6 +1925,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [rosterInviteOpen, setRosterInviteOpen] = useState(false);
   const [addUserOpen, setAddUserOpen] = useState(false);
+  // Task 2 (2026-12-07) -- the "move to user" entry point: an admin looking at an existing
+  // person's OWN row spots a LifeLenz-only candidate that's actually them (same underlying
+  // action as Sync Exceptions' "Match to existing user", just started from the other side).
+  const [linkFromPerson, setLinkFromPerson] = useState(null);
   const year = YEAR();
 
   // Role filter pills only show roles actually present in the roster -- never a dead filter for
@@ -2059,7 +2140,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   span({ style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name),
                   h(InfoDot, { title: PROVENANCE_TITLE[row.provenance] })),
                 div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                  (row.loc ? sNameC(row.loc) : 'District/patch') + ' · ' + tier),
+                  (row.loc ? sName(row.loc) : 'District/patch') + ' · ' + tier),
                 div({ 'data-contact': '', style: { fontSize: 11, color: contact ? 'var(--text2)' : 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                   contact || 'No email or phone on file'),
               )),
@@ -2093,7 +2174,12 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   row.personId && btn({ onClick: () => openEdit(row), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } }, 'Adjust'),
                   row.personId && btn({ onClick: () => toggleAdmin(row),
                     style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
-                    isAdmin ? '✓ Admin' : 'Make admin')),
+                    isAdmin ? '✓ Admin' : 'Make admin'),
+                  // Task 2 (2026-12-07): "move to user" -- spotting the mismatch from THIS
+                  // person's own row rather than from the Sync Exceptions candidate list.
+                  row.personId && btn({ onClick: () => setLinkFromPerson(row), title: 'Pick a LifeLenz-only candidate that is actually this person',
+                    style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
+                    'Link LifeLenz identity…')),
           ),
           isOpen && reports && div({ 'data-direct-reports': row.key, style: {
             padding: '8px 14px 12px 56px', minWidth: 600, background: idx % 2 ? 'var(--surf2)' : 'transparent',
@@ -2105,7 +2191,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               : reports.map(rp => div({ key: rp.key, style: { display: 'flex', alignItems: 'center', gap: 8 } },
                   h(Avatar, { name: rp.name, color: roleColor(rp.role), size: 22 }),
                   span({ style: { fontSize: 12, fontWeight: 700 } }, rp.name),
-                  span({ style: { fontSize: 11, color: 'var(--text3)' } }, rosterTierOf(rp) + (rp.loc && !row.loc ? ' · ' + sNameC(rp.loc) : '')))),
+                  span({ style: { fontSize: 11, color: 'var(--text3)' } }, rosterTierOf(rp) + (rp.loc && !row.loc ? ' · ' + sName(rp.loc) : '')))),
             suggestion && div({ 'data-routing-suggestion': row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
               marginTop: 4, padding: '8px 10px', borderRadius: 8, border: '.5px dashed var(--bdr2)' } },
               span({ style: { fontSize: 11.5, color: 'var(--text2)' } },
@@ -2119,6 +2205,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     )),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false) }),
+    linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
   );
 }
 
@@ -2140,7 +2227,11 @@ function _syncReasonText(row) {
       ? `LifeLenz: ${row.priorStatus || '?'} → ${row.newStatus || 'inactive'}${when}`
       : `LifeLenz shows ${row.newStatus || 'inactive'} (since before change tracking began)`)
     : 'Active in LifeLenz, no Time Off account yet';
-  return title ? `${why} · ${title}` : why;
+  const base = title ? `${why} · ${title}` : why;
+  // Task 1 (2026-12-07) -- a job-code-assisted match is never shown as a settled identity. Most
+  // commonly a married/maiden-name change: LifeLenz's name didn't exact-match, but exactly one
+  // person at this store shares the job title (+ hire date, when both sides have one).
+  return row.lifelenzMatchedBy === 'job_code' ? `${base} · ⚠ matched by job title + store, not name — please confirm` : base;
 }
 
 const SYNC_COLS = '2.2fr .9fr 2.6fr auto';
@@ -2151,13 +2242,18 @@ function _syncTableHeader() {
     span(null, 'Name'), span(null, 'Store'), span(null, 'Why they’re listed'), span(null, ''));
 }
 
-function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }) {
+function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
+  // Task 2 (2026-12-07): the "match to existing user" picker. `linkTarget` is the LifeLenz-only
+  // candidate row the admin clicked -- opening LinkIdentityModal in its 'candidate' direction.
+  const [linkTarget, setLinkTarget] = useState(null);
+  const nameOfPerson = pid => roster.find(r => r.personId === pid)?.name || pid;
   const recentlyActioned = [
     ...accountStatus.filter(s => s.status === 'deactivated').map(s => ({ kind: 'deactivated', ...s })),
     ...dismissals.filter(d => !d.undoneAt).map(d => ({ kind: 'dismissed', ...d })),
+    ...identityLinks.filter(l => !l.undoneAt).map(l => ({ kind: 'linked', ...l })),
   ];
   // "Last compared" -- the real most-recent detectedAt out of the change log we actually have,
   // never a fabricated precise time. Snapshot mode has no log at all, so it can only say "today"
@@ -2183,6 +2279,7 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
   }
   async function reactivate(personId) { await setTimeOffAccountStatus({ personId, status: 'active', reason: 'reactivated' }); onChanged(); }
   async function undoDismiss(id) { await undoTimeOffExceptionDismissal(id); onChanged(); }
+  async function undoLink(id) { await undoTimeOffIdentityLink(id); onChanged(); }
 
   function syncRow(row, idx, total, actions) {
     return div({ key: row.key, style: {
@@ -2195,7 +2292,7 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
       },
         h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
         span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
-      span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sNameC(row.loc) : 'District/patch'),
+      span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sName(row.loc) : 'District/patch'),
       span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
       div({ style: { display: 'flex', gap: 8, justifySelf: 'end' } }, actions(row)),
     );
@@ -2217,6 +2314,11 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
         h(StatusPill, { label: String(newOrEligible.length), tone: newOrEligible.length ? 'warn' : 'muted' })),
       !newOrEligible.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
         : div({ style: { overflowX: 'auto' } }, _syncTableHeader(), newOrEligible.map((row, idx) => syncRow(row, idx, newOrEligible.length, row => [
+            // Task 2 (2026-12-07): most useful on exactly the rows Task 1 couldn't auto-resolve
+            // (a name mismatch, e.g. married/maiden name) -- but offered on every row here, since
+            // an admin can spot the SAME person under any "possibly eligible" reason, not only a
+            // job-code-flagged one.
+            btn({ key: 'm', onClick: () => setLinkTarget(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Match to existing user'),
             btn({ key: 'd', onClick: () => dismiss(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Dismiss'),
             btn({ key: 'i', onClick: () => invite(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer' } }, 'Invite'),
           ]))),
@@ -2238,13 +2340,18 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, recentlyActioned.map((a, i) =>
           div({ key: i, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
             div(null,
-              h(StatusPill, { label: a.kind === 'deactivated' ? 'Deactivated' : 'Dismissed', tone: a.kind === 'deactivated' ? 'crit' : 'muted' }),
-              span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, a.reason || '')),
-            btn({ onClick: () => a.kind === 'deactivated' ? reactivate(a.personId) : undoDismiss(a.id),
+              h(StatusPill, {
+                label: a.kind === 'deactivated' ? 'Deactivated' : a.kind === 'linked' ? 'Matched' : 'Dismissed',
+                tone: a.kind === 'deactivated' ? 'crit' : a.kind === 'linked' ? 'good' : 'muted',
+              }),
+              span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } },
+                a.kind === 'linked' ? `${sNameC(a.loc)} → ${nameOfPerson(a.linkedPersonId)}` : (a.reason || ''))),
+            btn({ onClick: () => a.kind === 'deactivated' ? reactivate(a.personId) : a.kind === 'linked' ? undoLink(a.id) : undoDismiss(a.id),
               style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
               a.kind === 'deactivated' ? '↺ Reactivate' : '↺ Undo'),
           ))),
     )),
+    linkTarget && h(LinkIdentityModal, { roster, fixedSide: { kind: 'candidate', row: linkTarget }, onChanged, onClose: () => setLinkTarget(null) }),
   );
 }
 
@@ -2375,7 +2482,7 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
       scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
         h('select', { value: loc, onChange: e => setLoc(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sNameC(l))))),
+          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
       scope === 'person' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'For this specific person'),
         h('select', { value: personId, onChange: e => setPersonId(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
@@ -2418,7 +2525,7 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Store overrides · ${storeChains.length}`),
       !storeChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, storeChains.map(c => renderChain(c, sNameC(unpadLoc(c.key)))))),
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, storeChains.map(c => renderChain(c, sName(unpadLoc(c.key)))))),
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Individual overrides · ${personChains.length}`),
       !personChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
@@ -2505,7 +2612,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
     scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
       h('select', { value: loc, onChange: e => setLoc(e.target.value),
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-        STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sNameC(l))))),
+        STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
     div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
         h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
@@ -2541,7 +2648,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
           background: editingId === b.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
         } },
           span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
-          span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sNameC(unpadLoc(b.loc)) : 'Org-wide'),
+          span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sName(unpadLoc(b.loc)) : 'Org-wide'),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
           b.requiresLevel != null
             ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
@@ -2756,7 +2863,7 @@ function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
   if (scopeValue.level === 'do') return `DO: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'om') return `OM: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'patch') return `Patch: ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id}`;
-  if (scopeValue.level === 'store') return `Location: ${sNameC(scopeValue.id)}`;
+  if (scopeValue.level === 'store') return `Location: ${sName(scopeValue.id)}`;
   return 'Organization (all stores)';
 }
 
@@ -2871,7 +2978,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
       `Structure · ${scopeLocs.length} location${scopeLocs.length === 1 ? '' : 's'}`),
     div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 64, overflowY: 'auto' } },
       scopeLocs.slice().sort((a, b) => sNameC(a).localeCompare(sNameC(b))).map(loc =>
-        span({ key: loc, style: { fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surf2)', color: 'var(--text2)' } }, sNameC(loc)))),
+        span({ key: loc, style: { fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surf2)', color: 'var(--text2)' } }, sName(loc)))),
     !groups.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Nobody on the roster is assigned to these locations yet.')
       : div({ style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' } },
         groups.map(g => div({ key: g.tier, style: { fontSize: 11.5, color: 'var(--text2)' } },
@@ -2882,7 +2989,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -2900,7 +3007,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   useEffect(() => { setChangeSearch(''); }, [tier]);
   const year = YEAR();
   const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
-  const storeLabelOf = loc => sNameC(unpadLoc(loc));
+  const storeLabelOf = loc => sName(unpadLoc(loc));
   // Same detectSyncExceptions() detection AdminSyncTab itself runs -- read here only to show a
   // live count on the sub-nav's "Sync Exceptions" label, never to duplicate its logic.
   const exceptionCount = useMemo(() => {
@@ -2972,7 +3079,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     : scopeValue.level === 'do' ? (scopeValue.id ? `${scopeValue.id}'s DO district` : 'this scope')
     : scopeValue.level === 'om' ? (scopeValue.id ? `${scopeValue.id}'s OM district` : 'this scope')
     : scopeValue.level === 'patch' ? `the ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id} patch`
-    : scopeValue.level === 'store' ? sNameC(scopeValue.id)
+    : scopeValue.level === 'store' ? sName(scopeValue.id)
     : 'this scope';
 
   function doExportCsv() {
@@ -3047,7 +3154,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
             borderBottom: idx < report.byStore.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
           } },
             span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-              g.loc ? sNameC(g.loc) : 'District/patch'),
+              g.loc ? sName(g.loc) : 'District/patch'),
             div({ style: { height: 8, borderRadius: 4, background: 'var(--surf3)', overflow: 'hidden', width: '100%' } },
               div({ style: { height: '100%', width: `${Math.min(100, Math.max(0, (g.utilizationPct || 0) * 100))}%`, background: 'var(--accent,#f5bc00)', borderRadius: 4 } })),
             span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text2)', textAlign: 'right', whiteSpace: 'nowrap' } },
@@ -3056,7 +3163,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     )),
     ),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, onChanged, onOpenPerson }),
-    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }),
+    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
   );
 }
 
@@ -3221,6 +3328,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
   const [eligibleRoster, setEligibleRoster] = useState([]);
   const [accountStatus, setAccountStatus] = useState([]);
   const [dismissals, setDismissals] = useState([]);
+  const [identityLinks, setIdentityLinks] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [statusChanges, setStatusChanges] = useState(null);
   // Direct-report balance-change requests (owner ask, 2026-12-06) -- loaded for everyone (cheap,
@@ -3263,11 +3371,12 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}), loadOrgEmailDirectory(),
+        loadTimeOffIdentityLinks(),
       ]);
       setAdmins(adminRows);
       setPolicies(pol);
@@ -3278,9 +3387,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
       setProfiles(profRows);
       setAccountStatus(status);
       setDismissals(dism);
+      setIdentityLinks(links);
       setStaffAssignments(assignRows);
       setBalanceChangeRequests(balChanges);
-      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails }));
+      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails, identityLinks: links }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
       // Only Sync Exceptions reads the roster change log, and only admins see that tab -- skip the
@@ -3421,9 +3531,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
         me, directReports: myDirectReports, balances,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
-      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
+      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {

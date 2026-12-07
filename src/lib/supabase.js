@@ -9591,6 +9591,55 @@ export async function undoTimeOffExceptionDismissal(id) {
   return { error: error ? error.message : null };
 }
 
+// ── time_off_identity_links -- "this LifeLenz identity is this existing person" (Task 2,
+// 2026-12-07) ────────────────────────────────────────────────────────────────────────────────────
+// schema-time-off-identity-links.sql (a DRAFT as of this writing). Same shape/reversibility
+// convention as time_off_account_status/time_off_exception_dismissals above: a row is never
+// deleted, only marked undone, and a DB trigger (log_time_off_identity_link) writes
+// time_off_audit_log on every insert/update -- so, like those two tables, NO app-side
+// writeTimeOffAuditLog() call here (that would double-log).
+//
+// Returns [] when the table is unreachable (draft migration not run yet, or the read failed) --
+// unlike loadLifelenzRosterStatusChanges()'s null/[] distinction, there's no second detection
+// MODE here for buildEligibleRoster to switch on (no links is simply no links, same as "couldn't
+// check"), and buildEligibleRoster iterates this array directly with no null-guard of its own, so
+// returning null here would throw rather than degrade safely.
+export async function loadTimeOffIdentityLinks() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_identity_links')
+    .select('id, loc, lifelenz_person_key, linked_person_id, linked_by, linked_at, undone_by, undone_at');
+  if (error) { console.warn('[time_off_identity_links] unavailable (has the draft migration been run?):', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, loc: r.loc, lifelenzPersonKey: r.lifelenz_person_key, linkedPersonId: r.linked_person_id,
+    linkedBy: r.linked_by, linkedAt: r.linked_at, undoneBy: r.undone_by, undoneAt: r.undone_at,
+  }));
+}
+
+// The ONE write both Sync Exceptions entry points use (a LifeLenz-only candidate row picking an
+// existing person, or an existing person's own row picking a LifeLenz-only candidate) -- "match
+// to existing user" and "move to user" are the SAME action from the other direction, per the
+// task's own framing, so there is exactly one save function here, not two.
+export async function linkTimeOffIdentity({ loc, lifelenzPersonKey, linkedPersonId }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  if (!loc || !lifelenzPersonKey || !linkedPersonId) return { error: 'loc, lifelenzPersonKey and linkedPersonId are all required' };
+  const uid = await _currentUid();
+  const row = {
+    loc: String(loc).replace(/^0+/, '') || String(loc), lifelenz_person_key: lifelenzPersonKey,
+    linked_person_id: linkedPersonId, linked_by: uid, linked_at: new Date().toISOString(),
+    undone_by: null, undone_at: null,
+  };
+  const { error } = await supabase.from('time_off_identity_links').upsert(row, { onConflict: 'loc,lifelenz_person_key' });
+  return { error: error ? error.message : null };
+}
+
+export async function undoTimeOffIdentityLink(id) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await _currentUid();
+  const { error } = await supabase.from('time_off_identity_links')
+    .update({ undone_by: uid, undone_at: new Date().toISOString() }).eq('id', id);
+  return { error: error ? error.message : null };
+}
+
 // Eligible-roster union sources (src/engine/time-off.js's buildEligibleRoster consumes all
 // three). loadLifelenzEmployeeRoster() legitimately returns [] for any caller who isn't
 // admin/owner/do -- that table's RLS is wage-data-gated (schema-lifelenz-employee-roster.sql),
@@ -9607,12 +9656,24 @@ export async function loadTimeOffEligibleProfiles() {
 // PostgREST -- so roughly half the roster (every store past the first ~1000 rows) silently never
 // reached buildEligibleRoster/Sync Exceptions. Ordered by the table's own (loc, person_key) key so
 // page boundaries are deterministic (same reasoning as loadCustomerComplaints' secondary sort).
+// matched_by (Task 1, 2026-12-07 -- job-code-assisted identity matching): selected only after a
+// cheap existence probe, same reasoning as loadLifelenzRosterStatusChanges()'s own probe below --
+// schema-lifelenz-employee-roster-matched-by.sql is a DRAFT as of this writing, and a SELECT
+// naming a column that doesn't exist yet errors the WHOLE read (Postgres 42703), which would
+// silently empty Sync Exceptions' entire LifeLenz signal, not just hide one new field. Once the
+// migration is run, this starts returning real values with no code change needed.
+let _rosterMatchedByCol = null; // null = unknown yet, true/false once probed this session
 export async function loadLifelenzEmployeeRoster() {
   if (!supabase) return [];
+  if (_rosterMatchedByCol === null) {
+    const probe = await supabase.from('lifelenz_employee_roster').select('matched_by', { head: true }).limit(1);
+    _rosterMatchedByCol = !probe.error;
+  }
+  const cols = _rosterMatchedByCol ? 'loc, person_key, full_name, job_title_code, status, matched_by' : 'loc, person_key, full_name, job_title_code, status';
   const data = await fetchAll((from, to) => supabase.from('lifelenz_employee_roster')
-    .select('loc, person_key, full_name, job_title_code, status')
+    .select(cols)
     .order('loc').order('person_key').range(from, to), 1000, 'lifelenz_employee_roster');
-  return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, fullName: r.full_name, jobTitleCode: r.job_title_code, status: r.status }));
+  return (data || []).map(r => ({ loc: r.loc, personKey: r.person_key, fullName: r.full_name, jobTitleCode: r.job_title_code, status: r.status, matchedBy: r.matched_by || null }));
 }
 
 export async function loadLifelenzEmployeeContact() {
@@ -9723,17 +9784,27 @@ export async function saveLifelenzEmployeeRosterManual(rows) {
 // yet, or the read errored), so detectSyncExceptions() can tell "no change history exists" (fall
 // back to snapshot-only detection) apart from "history exists and nobody changed" (trust it).
 // An empty-but-real table returns [].
+// matched_by (Task 1, 2026-12-07): same probe-first pattern as loadLifelenzEmployeeRoster()
+// above and for the same reason -- schema-lifelenz-roster-status-changes-matched-by.sql is a
+// DRAFT as of this writing, so this column may not exist yet even though the table itself does.
+let _statusChangesMatchedByCol = null;
 export async function loadLifelenzRosterStatusChanges() {
   if (!supabase) return null;
   const probe = await supabase.from('lifelenz_roster_status_changes').select('id', { head: true, count: 'exact' });
   if (probe.error) { console.warn('[lifelenz_roster_status_changes] unavailable (has the draft migration been run?):', probe.error.message); return null; }
+  if (_statusChangesMatchedByCol === null) {
+    const colProbe = await supabase.from('lifelenz_roster_status_changes').select('matched_by', { head: true }).limit(1);
+    _statusChangesMatchedByCol = !colProbe.error;
+  }
+  const cols = 'id, loc, person_key, employee_name, job_title, change_type, prior_status, new_status, effective_date, detected_at'
+    + (_statusChangesMatchedByCol ? ', matched_by' : '');
   const data = await fetchAll((from, to) => supabase.from('lifelenz_roster_status_changes')
-    .select('id, loc, person_key, employee_name, job_title, change_type, prior_status, new_status, effective_date, detected_at')
+    .select(cols)
     .order('detected_at').order('id').range(from, to), 1000, 'lifelenz_roster_status_changes');
   if (data && data._partial) return null; // a truncated history can't be trusted to say "nothing changed"
   return (data || []).map(r => ({
     id: r.id, loc: r.loc, personKey: r.person_key, employeeName: r.employee_name, jobTitle: r.job_title,
     changeType: r.change_type, priorStatus: r.prior_status, newStatus: r.new_status,
-    effectiveDate: r.effective_date, detectedAt: r.detected_at,
+    effectiveDate: r.effective_date, detectedAt: r.detected_at, matchedBy: r.matched_by || null,
   }));
 }

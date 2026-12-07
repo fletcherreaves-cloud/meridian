@@ -7,7 +7,7 @@
 import * as React from 'react';
 import { computeVisitReadiness, analyzeGradedVisits, srcMeta, daysSince, activeVisitSuspension } from '../engine/visit-readiness.js';
 import { readinessReportHTML, readinessAuditCSV, reportFileBase, fmtMetric } from './visit-readiness-report.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
@@ -15,7 +15,6 @@ import { withAlpha } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
-const sName = loc => STORE_NAMES?.[String(loc)] || ('Store ' + loc);
 const BAND = { 'ready': { c: '#10b981', l: 'Ready' }, 'watch': { c: '#f59e0b', l: 'Watch' }, 'at-risk': { c: '#ef4444', l: 'At risk' } };
 // Dispatch #69 — renamed from "FS"/"Food Safety": this flag reads stat variance % and raw
 // waste %, which has zero overlap with what an EcoSure Food Safety visit actually assesses
@@ -117,7 +116,7 @@ function storeReportHTML(s) {
     ol{margin:6px 0 6px 18px}li{margin:4px 0}.foot{color:#888;font-size:10px;margin-top:18px;border-top:1px solid #eee;padding-top:8px}
     @media print{body{margin:16px}}
   </style></head><body>
-    <h1>${esc(sName(s.loc))} <span style="color:#999;font-weight:400;font-size:13px">#${esc(s.loc)}</span></h1>
+    <h1>${esc(sName(s.loc))}</h1>
     <div class="sub">Visit Readiness coaching report · ${date}</div>
     ${susp ? `<div class="gap" style="border-color:#c9a000;background:#fff8e1"><b>⏸ ${esc(susp.label)}</b> — ${esc(susp.reason)} No CFV/RGR score or coaching action is shown below through ${esc(susp.end)}. EcoSure and the metrics below keep updating in case the program resumes.</div>`
       : `<div><span class="score">${Math.round(s.readiness)}</span><span class="band">${b.l}</span><span class="fs">${fs.l.replace('W&V', 'Waste & variance:')}</span>
@@ -710,7 +709,7 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
   }, [scope, groups, locScope]);
   const scopeLabel = locScope.level === 'multi' ? `Custom (${locs.length} store${locs.length === 1 ? '' : 's'})`
     : scope === 'all' ? 'All stores' : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
-    : String(scope).startsWith('grp:') ? ('Patch ' + scope.slice(4)) : (sNameC(scope) || sName(scope));
+    : String(scope).startsWith('grp:') ? ('Patch ' + scope.slice(4)) : sName(scope);
   const res = useMemo(() => computeVisitReadiness(ds, { locs }), [ds, locs]);
   const [expanded, setExpanded] = useState(null);
   const [detail, setDetail] = useState('full');   // print: full per-store audit vs summary

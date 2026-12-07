@@ -18,7 +18,7 @@ import * as React from 'react';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { buildEquipmentStoreSummary, buildEquipmentStoreDetail } from '../engine/equipment-survey.js';
 import {
   loadEquipmentCatalogDirect, loadAllEquipmentEntriesDirect,
@@ -142,7 +142,7 @@ function EquipmentStoreDetailModal({ loc, entries, catalogById, onClose }) {
   const { rows, groups } = useMemo(() => buildEquipmentStoreDetail(entries, loc, catalogById), [entries, loc, catalogById]);
 
   return h(ModalShell, {
-    title: `📋 ${sNameC(loc) || loc} — Equipment on File`, onClose, maxWidth: 820, closeOnBackdrop: true,
+    title: `📋 ${sName(loc) || loc} — Equipment on File`, onClose, maxWidth: 820, closeOnBackdrop: true,
   },
     rows.length === 0
       ? div({ style: { color: 'var(--text3)', fontSize: 12, textAlign: 'center', padding: 20 } }, 'No equipment logged for this store yet.')
@@ -235,7 +235,7 @@ export function EquipmentResultsPanel({ stores, onClose }) {
           _statTile('PQRG settings reviewed', totals.items ? `${totals.reviewed} of ${totals.items}` : '—'),
         ),
         noDataLocs.length > 0 && div({ style: { fontSize: 11.5, color: 'var(--warn,#fb923c)', marginBottom: 12, background: 'var(--surf2)', border: '1px solid var(--bdr2)', borderRadius: 7, padding: '8px 10px' } },
-          `No equipment logged yet: ${noDataLocs.map(l => sNameC(l) || l).join(', ')}`),
+          `No equipment logged yet: ${noDataLocs.map(l => sName(l) || l).join(', ')}`),
         rows.length > 0 && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginBottom: 6 } }, 'Click a store name to see every item logged for it, grouped by area.'),
         div({ style: { overflowX: 'auto' } },
           table({ style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: 12.5 } },
@@ -248,7 +248,7 @@ export function EquipmentResultsPanel({ stores, onClose }) {
                   style: { ..._tdStyle, cursor: 'pointer', color: 'var(--accent)', fontWeight: 600 },
                   onClick: () => setDetailLoc(r.loc),
                   title: 'View all equipment on file for this store',
-                }, sNameC(r.loc) || r.loc),
+                }, sName(r.loc) || r.loc),
                 td({ style: _tdStyle }, r.itemCount),
                 td({ style: _tdStyle }, r.itemCount ? `${r.reviewedCount} / ${r.itemCount}` : '—'),
                 td({ style: _tdStyle }, fmtDate(r.lastSubmittedAt)),

@@ -18,6 +18,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 import { VisitPatterns } from '../views/visit-readiness.js';
+import { sName } from '../constants.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -87,10 +88,13 @@ describe('VisitPatterns amber threshold (dispatch #73)', () => {
     const header = container.querySelectorAll('div')[1];
     act(() => { header.click(); });
 
-    const overdueSpan = daysSinceLastSpan(container, 'Atoka-Mississippi');
-    const under2xSpan = daysSinceLastSpan(container, 'Purcell');
-    const onCadenceSpan = daysSinceLastSpan(container, 'Seminole-Milt Phillips');
-    const newStoreSpan = daysSinceLastSpan(container, 'Ponce de Leon-Hwy 81/I-10');
+    // Store number now shown alongside the name (sName, not the bare name) -- see
+    // memory/finding-store-number-alongside-name-2026-12-07.md. Built from the real helper so
+    // this fixture can't drift out of sync with the rendered format.
+    const overdueSpan = daysSinceLastSpan(container, sName(OVERDUE_LOC));
+    const under2xSpan = daysSinceLastSpan(container, sName(UNDER2X_LOC));
+    const onCadenceSpan = daysSinceLastSpan(container, sName(ONCADENCE_LOC));
+    const newStoreSpan = daysSinceLastSpan(container, sName(NEW_LOC));
 
     expect(overdueSpan.textContent).toBe('300d');
     expect(under2xSpan.textContent).toBe('220d');

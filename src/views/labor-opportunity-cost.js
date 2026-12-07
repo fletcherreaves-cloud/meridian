@@ -5,7 +5,7 @@
 // each column follows.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { buildLaborOpportunityCostReport, LABOR_OPP_COLUMNS, LABOR_OPP_DAILY_KEYS, laborOpportunityCostDailyRows } from '../engine/labor-opportunity-cost.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -72,7 +72,7 @@ export function LaborOpportunityCostPanel({ ds, stores, onClose }) {
   const getExportData = () => ({
     title: 'Labor Opportunity Cost',
     headers: ['Store', ...LABOR_OPP_COLUMNS.map(c => c.label)],
-    rows: (rows || []).map(r => [sNameC(r.loc) || r.name, ...LABOR_OPP_COLUMNS.map(c => _fmt(r[c.key], c.unit))]),
+    rows: (rows || []).map(r => [sName(r.loc) || r.name, ...LABOR_OPP_COLUMNS.map(c => _fmt(r[c.key], c.unit))]),
   });
 
   return h(ReportShell, {
@@ -100,7 +100,7 @@ export function LaborOpportunityCostPanel({ ds, stores, onClose }) {
               h('th', { style: { padding: '5px 8px' } }, ''),
             )),
             h('tbody', null, ...sorted.map((r, i) => tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-              td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
+              td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sName(r.loc) || r.name),
               ...LABOR_OPP_COLUMNS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } },
                 h(SignedCell, { v: r[c.key], unit: c.unit, signedBasis: c.signedBasis }))),
               td({ style: { padding: '5px 8px' } }, btn({ className: 'btn btn-sm', onClick: () => setDrillLoc(drillLoc === r.loc ? null : r.loc) }, drillLoc === r.loc ? 'Hide days' : 'Days')),
@@ -108,7 +108,7 @@ export function LaborOpportunityCostPanel({ ds, stores, onClose }) {
           ),
         ),
     drillLoc && div({ style: { marginTop: 14 } },
-      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillLoc) || drillLoc} — daily detail (${range?.s || ''} to ${range?.e || ''})`),
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillLoc) || drillLoc} — daily detail (${range?.s || ''} to ${range?.e || ''})`),
       !drillRows.length
         ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily labor-opportunity data for this store in the selected range.')
         : div({ style: { overflowX: 'auto' } },

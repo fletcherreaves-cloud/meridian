@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { Chart } from 'chart.js/auto';
 import { loadDtHistory } from '../lib/supabase.js';
-import { STORE_NAMES, sNameC, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, sName, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelector } from '../components/PanelControls.js';
 // Dispatch #128 Part 1 -- the DT number below used to sum raw dt_untilserve/dt_trans_cnt
 // directly, which is NOT the reconciled OEPE-without-park formula (#183/#185, r=0.9958 against a
@@ -389,7 +389,7 @@ function dtExportSpec(sorted, station, shortLabel, rangeLabel, trendLabel) {
   const rowsOut = sorted.map(s => {
     const sBands = stationBands(station, s.loc);
     return {
-      Store: sNameC(s.loc),
+      Store: sName(s.loc),
       [`Avg ${shortLabel}`]: fmtDT(s.avg),
       Transactions: s.trans,
       Trend: s.trend==null ? '—' : (s.trend<0?'▲ ':'▼ ')+Math.abs(s.trend).toFixed(1)+'s',
@@ -424,8 +424,8 @@ function buildDtPrintHtml({ rows, activeLocs, station, rangeLabel, trendLabel, s
   </div>`;
   const heroSection = `<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px">
       ${heroCard(`District Avg ${shortLabel}`, fmtDT(districtAvg), `${totalTrans.toLocaleString()} transactions`, dtColor(districtAvg, bands.green, bands.amber))}
-      ${bestStore  ? heroCard('Fastest Store', sNameC(bestStore.loc), fmtDT(bestStore.avg), '#10b981') : ''}
-      ${worstStore ? heroCard('Needs Attention', sNameC(worstStore.loc), fmtDT(worstStore.avg), '#ef4444') : ''}
+      ${bestStore  ? heroCard('Fastest Store', sName(bestStore.loc), fmtDT(bestStore.avg), '#10b981') : ''}
+      ${worstStore ? heroCard('Needs Attention', sName(worstStore.loc), fmtDT(worstStore.avg), '#ef4444') : ''}
       ${bestDp     ? heroCard('Fastest Daypart', bestDp.label, fmtDT(bestDp.avg), '#10b981') : ''}
       ${worstDp    ? heroCard('Slowest Daypart', worstDp.label, fmtDT(worstDp.avg), '#ef4444') : ''}
     </div>`;
@@ -440,7 +440,7 @@ function buildDtPrintHtml({ rows, activeLocs, station, rangeLabel, trendLabel, s
   const storeRows = sorted.map(s => {
     const sBands = stationBands(station, s.loc);
     const trendStr = s.trend == null ? '—' : (s.trend < 0 ? '▲ ' : '▼ ') + Math.abs(s.trend).toFixed(1) + 's';
-    return [esc(sNameC(s.loc)), `<b style="color:${dtColor(s.avg, sBands.green, sBands.amber)}">${fmtDT(s.avg)}</b>`,
+    return [esc(sName(s.loc)), `<b style="color:${dtColor(s.avg, sBands.green, sBands.amber)}">${fmtDT(s.avg)}</b>`,
       s.trans.toLocaleString(), trendStr,
       Math.round(sBands.green)+'s / '+Math.round(sBands.amber)+'s'+(sBands.hasTarget?'':' (default)')];
   });
@@ -555,7 +555,7 @@ function HmeTodayStrip({ hmeRows, activeLocs }) {
               fontWeight:700, borderBottom:'.5px solid var(--bdr)' }}, c)))),
         h('tbody', null, latest.map(r => h('tr', { key:r.loc, style:{ borderTop:'.5px solid var(--bdr)' }},
           h('td', { style:{ padding:'4px 8px', textAlign:'right', color:'var(--text3)', fontVariantNumeric:'tabular-nums' }}, r.storeRank ?? '—'),
-          h('td', { style:{ padding:'4px 8px', fontWeight:600 }}, sNameC(r.loc)),
+          h('td', { style:{ padding:'4px 8px', fontWeight:600 }}, sName(r.loc)),
           h('td', { style:{ padding:'4px 8px', textAlign:'right', fontVariantNumeric:'tabular-nums' }}, (r.cars ?? 0).toLocaleString()),
           h('td', { style:{ padding:'4px 8px', textAlign:'right', fontVariantNumeric:'tabular-nums' }}, r.avgSeconds ?? '—'),
           h('td', { style:{ padding:'4px 8px', textAlign:'right', fontVariantNumeric:'tabular-nums',
@@ -838,8 +838,8 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
             div({ style:{ display:'flex', gap:10, flexWrap:'wrap' }},
               h(SummaryCard, { label:`District Avg ${shortLabel}`, value:fmtDT(districtAvg),
                 color:dtColor(districtAvg, bands.green, bands.amber), sub:`${totalTrans.toLocaleString()} transactions` }),
-              bestStore  && h(SummaryCard, { label:'Fastest Store',  value:sNameC(bestStore.loc),  color:'#10b981', sub:fmtDT(bestStore.avg)  }),
-              worstStore && h(SummaryCard, { label:'Needs Attention', value:sNameC(worstStore.loc), color:'#ef4444', sub:fmtDT(worstStore.avg) }),
+              bestStore  && h(SummaryCard, { label:'Fastest Store',  value:sName(bestStore.loc),  color:'#10b981', sub:fmtDT(bestStore.avg)  }),
+              worstStore && h(SummaryCard, { label:'Needs Attention', value:sName(worstStore.loc), color:'#ef4444', sub:fmtDT(worstStore.avg) }),
               bestDp     && h(SummaryCard, { label:'Fastest Daypart', value:bestDp.label,           color:'#10b981', sub:fmtDT(bestDp.avg)     }),
               worstDp    && h(SummaryCard, { label:'Slowest Daypart', value:worstDp.label,          color:'#ef4444', sub:fmtDT(worstDp.avg)    }),
             ),
@@ -945,7 +945,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
                         : `${Math.abs(s.trend).toFixed(1)}s slower vs first half of period`;
                       return h('tr', { key:s.loc, style:{ borderTop:'.5px solid var(--bdr)', background:dtBg(s.avg, sBands.green, sBands.amber) }},
                         h('td', { style:{ padding:'5px 10px', fontSize:'10px', color:'var(--text)', fontWeight:600 }},
-                          sNameC(s.loc)),
+                          sName(s.loc)),
                         h('td', { style:{ padding:'5px 10px', fontSize:'10px', textAlign:'right' }},
                           div({ style:{ display:'flex', alignItems:'center', justifyContent:'flex-end', gap:6 }},
                             h(StationGauge, { value:s.avg, green:sBands.green, amber:sBands.amber, hasTarget:sBands.hasTarget, width:56 }),
