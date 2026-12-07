@@ -36,11 +36,16 @@ const MAX_FLAGGED_ROWS = 200; // DOM cap, same reasoning as forms-panel.js's MAX
 export function SquadleChecklistPanel({ ds, onClose }) {
   const { useState, useMemo } = React;
   const [selLoc, setSelLoc] = useState('all');
+  // Arbitrary multi-store selection (owner ask, 2026-11-02) -- parallel to `selLoc`'s existing
+  // 'all'|'fl'|'ok'|'__patch__X'|loc string shape, same pattern labor-analysis.js/
+  // skills-matrix.js use. Non-null overrides `selLoc`.
+  const [multiLocs, setMultiLocs] = useState(null);
   const [windowDays, setWindowDays] = useState(7);
 
   const rawRows = ds?.squadleChecklistRows || [];
 
   const scopedLocs = useMemo(() => {
+    if (multiLocs) return new Set(multiLocs.map(l => locNum(l)));
     if (selLoc === 'all') return null; // null = no filter
     if (selLoc === 'fl') return FL_LOCS;
     if (selLoc === 'ok') return new Set(ALL_LOCS.filter(l => !FL_LOCS.has(l)));
@@ -48,7 +53,7 @@ export function SquadleChecklistPanel({ ds, onClose }) {
       return new Set((supervisorGroups()?.[selLoc.slice(9)] || []).map(String));
     }
     return new Set([selLoc]);
-  }, [selLoc]);
+  }, [selLoc, multiLocs]);
 
   const cutoffStr = useMemo(() => {
     const d = new Date(); d.setDate(d.getDate() - windowDays);
@@ -80,18 +85,23 @@ export function SquadleChecklistPanel({ ds, onClose }) {
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown',
-        value: selLoc === 'all' ? { level: 'all', id: null }
+        mode: 'full', variant: 'dropdown', multi: true,
+        value: multiLocs ? { level: 'multi', ids: multiLocs }
+          : selLoc === 'all' ? { level: 'all', id: null }
           : selLoc === 'fl' ? { level: 'state', id: 'FL' }
           : selLoc === 'ok' ? { level: 'state', id: 'OK' }
           : selLoc.startsWith('__patch__') ? { level: 'patch', id: selLoc.slice(9) }
           : { level: 'store', id: selLoc },
-        onChange: v => setSelLoc(
-          v.level === 'all' ? 'all'
-            : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
-            : v.level === 'patch' ? '__patch__' + v.id
-            : v.level === 'store' ? v.id
-            : 'all'),
+        onChange: v => {
+          if (v.level === 'multi') { setMultiLocs(v.ids); return; }
+          setMultiLocs(null);
+          setSelLoc(
+            v.level === 'all' ? 'all'
+              : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
+              : v.level === 'patch' ? '__patch__' + v.id
+              : v.level === 'store' ? v.id
+              : 'all');
+        },
       }),
       div({ style: { display: 'flex', gap: 4 } },
         WINDOW_OPTIONS.map(d => btn({

@@ -2237,7 +2237,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
-      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', value: locValue, onChange: setLocValue }),
+      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
         ['all', ...presentRoles].map(id => btn({
           key: id, onClick: () => setRoleFilter(id),

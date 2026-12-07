@@ -346,11 +346,15 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     }));
     expect(container.textContent).toContain('Alex Rivera');
     expect(container.textContent).toContain('Jordan Casey');
-    const selects = [...container.querySelectorAll('select')];
-    const locSelect = selects.find(s => [...s.querySelectorAll('option')].some(o => o.value === 'store:3708'));
+    // LocationSelector is now variant:'dropdown', multi:true (multi-select sweep, 2026-12-07) --
+    // a native `<select multiple>` of bare loc values, not the single-pick `store:`-prefixed
+    // dropdown this test used before that conversion.
+    const locSelect = container.querySelector('select[multiple]');
     expect(locSelect).toBeTruthy();
+    const opt3708 = [...locSelect.options].find(o => o.value === '3708');
+    expect(opt3708).toBeTruthy();
     await act(async () => {
-      locSelect.value = 'store:3708';
+      opt3708.selected = true;
       locSelect.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(container.textContent).toContain('Alex Rivera');

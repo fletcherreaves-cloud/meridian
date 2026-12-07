@@ -46,6 +46,10 @@ function locsForSelection(sel, hierarchy) {
   if (sel.level === 'state') return (hierarchy.states.find(s => s.id === sel.id) || {}).locs || [];
   if (sel.level === 'patch') return (hierarchy.patches.find(p => p.id === sel.id) || {}).locs || [];
   if (sel.level === 'store') return [sel.id];
+  // multi (owner ask 2026-11-02, "multi-select any combination of locations") -- an arbitrary
+  // loc list, filtered against the real hierarchy so a stale/removed id can't leak through,
+  // same defensiveness locationSelectorLocs's own 'multi' branch has.
+  if (sel.level === 'multi') return (sel.ids || []).filter(id => hierarchy.locs.includes(id));
   return null;
 }
 
@@ -188,7 +192,7 @@ export function CompositeIndicesPanel({ ds, stores, onClose }) {
       TabBtn('coherence', '🧭 Operational Coherence'),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown', value: sel, onChange: setSel,
+        mode: 'full', variant: 'dropdown', multi: true, value: sel, onChange: setSel,
       })),
   },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
