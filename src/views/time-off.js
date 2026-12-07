@@ -53,7 +53,8 @@ import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissio
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { exportReportCSV, exportReportPDF } from '../utils/report-export.js';
+import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
+import { printHtml } from '../utils/print-html.js';
 import { thisWeek, dKey } from '../utils/date.js';
 
 // Shared location hierarchy for this panel's two NEW location controls (Users & Balances' "All
@@ -3525,14 +3526,68 @@ const _DETAIL_STATUS_OPTIONS = [
 // audit log is loaded ONCE by the parent the first time this tab opens (`auditLog`/`loadingLog`
 // props) rather than re-fetched here, since AdminDenialsTab's identical load would otherwise run
 // a second time for the exact same rows.
+const _DETAIL_VIEW_MODES = [
+  { id: 'table', label: 'Table' },
+  { id: 'calendar', label: 'Calendar' },
+  { id: 'combo', label: 'Combo' },
+];
+
+// Bespoke print HTML for the calendar-grid view (owner ask, 2026-12-07: "a calendar report with
+// options to print tabular or calendar grid, or maybe a combo"). Hardcoded inline styling, same
+// convention report-export.js's own printReportHTML/buildPrintHTML already use -- the print
+// iframe is a fresh document with none of the live app's CSS custom properties available (see
+// src/utils/print-html.js's own header). `month` is a teamCalendarMonth() result; escaping
+// matches report-export.js's own `_esc` pattern since this builds raw HTML from live data.
+function _escHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function _calendarGridHTML(month, monthLabel, nameOf) {
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const cellsHtml = [];
+  for (let i = 0; i < month.firstDOW; i++) cellsHtml.push('<td style="border:1px solid #ddd;padding:6px"></td>');
+  for (const cell of month.cells) {
+    const names = cell.people.map(p => _escHtml(nameOf(p.personId))).join(', ');
+    cellsHtml.push(`<td style="border:1px solid #ddd;padding:6px;vertical-align:top;${cell.people.length ? 'background:#fff6da' : ''}">` +
+      `<div style="font-weight:700">${cell.day}</div>` +
+      (cell.people.length ? `<div style="font-size:9.5px;color:#946200;margin-top:2px">${_escHtml(names)}</div>` : '') +
+      `</td>`);
+  }
+  while (cellsHtml.length % 7 !== 0) cellsHtml.push('<td style="border:1px solid #ddd;padding:6px"></td>');
+  let bodyRows = '';
+  for (let i = 0; i < cellsHtml.length; i += 7) bodyRows += `<tr>${cellsHtml.slice(i, i + 7).join('')}</tr>`;
+  return `<h2 style="font-size:14px;margin:18px 0 6px">${_escHtml(monthLabel)}</h2>` +
+    `<table style="border-collapse:collapse;width:100%;font-size:11px"><thead><tr>${DOW.map(d => `<th style="background:#f5bc00;color:#111;padding:4px;text-align:center">${d}</th>`).join('')}</tr></thead>` +
+    `<tbody>${bodyRows}</tbody></table>`;
+}
+
 function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLabelOf, scopeLocs, scopePersonId, scopeLabel, onOpenPerson }) {
   const [statusFilter, setStatusFilter] = useState(_DETAIL_STATUS_OPTIONS.map(o => o.id));
   const toggleStatus = id => setStatusFilter(cur => cur.includes(id) ? cur.filter(s => s !== id) : [...cur, id]);
+  // View mode (owner ask, 2026-12-07: "a calendar report with options to print tabular or
+  // calendar grid, or maybe a combo as a third option") -- 'table' is the original flat list;
+  // 'calendar' is a month grid of who's off (reusing teamCalendarMonth, same engine function
+  // TeamCalendarTab and the Snapshot tab already use, not a fourth parallel implementation);
+  // 'combo' shows both. Applies to on-screen AND print/PDF alike.
+  const [viewMode, setViewMode] = useState('table');
+  const today = new Date();
+  const [calY, setCalY] = useState(today.getFullYear());
+  const [calM, setCalM] = useState(today.getMonth() + 1);
 
   const report = useMemo(() => timeOffDetailReport({
     requests, auditLog, scopeLocs, scopePersonId,
     statusFilter: statusFilter.length < _DETAIL_STATUS_OPTIONS.length ? statusFilter : null,
   }), [requests, auditLog, scopeLocs, scopePersonId, statusFilter]);
+
+  // teamCalendarMonth() internally keeps only approved/pending occurrences per day (its own
+  // long-standing contract) -- exactly right here too: a calendar of "who's off", not a log of
+  // every decision, so a denied/cancelled row never shows as if someone were actually away.
+  const calMonth = useMemo(() => teamCalendarMonth({ year: calY, month: calM, requests: report.rows, blackouts: [] }), [report.rows, calY, calM]);
+  const calMonthLabel = new Date(calY, calM - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  function navCalMonth(delta) {
+    let m = calM + delta, y = calY;
+    if (m < 1) { m = 12; y--; } else if (m > 12) { m = 1; y++; }
+    setCalM(m); setCalY(y);
+  }
 
   const bucketLabelOf = b => BUCKET_LABEL[b] || b;
   const [pdfStatus, setPdfStatus] = useState('idle');
@@ -3552,11 +3607,89 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
       setPdfStatus('idle');
     }
   }
+  // Print follows whichever view mode is on screen right now -- table prints the flat list
+  // (same printReportHTML() every other flat report in this app already uses), calendar prints
+  // just the visible month's grid, combo prints both stacked on one document.
+  function doPrint() {
+    const generatedAt = new Date().toLocaleString();
+    const subtitle = `${scopeLabel} · Generated ${generatedAt}`;
+    if (viewMode === 'table') {
+      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt });
+      printReportHTML({ title: 'Time Off Detail', subtitle, headers, rows });
+      return;
+    }
+    const calHtml = _calendarGridHTML(calMonth, calMonthLabel, nameOf);
+    let bodyHtml = `<h1 style="font-size:18px;margin:0 0 4px">Time Off Detail</h1><p style="color:#666;font-size:10px;margin:0 0 10px">${_escHtml(subtitle)}</p>${calHtml}`;
+    if (viewMode === 'combo') {
+      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt });
+      bodyHtml += `<table style="border-collapse:collapse;width:100%;font-size:10px;margin-top:18px">` +
+        `<thead><tr>${headers.map(hd => `<th style="background:#f5bc00;color:#111;padding:5px 8px;text-align:left">${_escHtml(hd)}</th>`).join('')}</tr></thead>` +
+        `<tbody>${rows.map(r => `<tr>${r.map(c => `<td style="border:1px solid #ddd;padding:4px 8px">${_escHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    }
+    printHtml(`<!DOCTYPE html><html><head><title>Time Off Detail</title><style>body{font-family:Arial,sans-serif;margin:24px;color:#111}@media print{body{margin:10px}}</style></head><body>${bodyHtml}</body></html>`);
+  }
+
+  const tableSection = loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading decision history…')
+    : !report.rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No requests match this scope and status filter.')
+    : card(div({ style: { display: 'flex', flexDirection: 'column' } }, report.rows.map((r, idx) => {
+        const statusOpt = _DETAIL_STATUS_OPTIONS.find(o => o.id === r.status);
+        const decidedByText = r.status === 'cancelled'
+          ? (r.cancelledBySelf == null ? '—' : r.cancelledBySelf ? 'Self (employee)' : (r.decidedByActorId ? nameOf(r.decidedByActorId) : 'Someone else'))
+          : (r.decidedByActorId ? nameOf(r.decidedByActorId) : '—');
+        return btn({
+          key: r.id, onClick: () => onOpenPerson && onOpenPerson(r.personId), type: 'button',
+          style: {
+            display: 'grid', gridTemplateColumns: '1.3fr .8fr .8fr .8fr 1.3fr .9fr 1.1fr', gap: 10, alignItems: 'center', width: '100%',
+            padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            borderBottom: idx < report.rows.length - 1 ? '.5px solid var(--bdr)' : 'none',
+            cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+          },
+        },
+          span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
+          span({ style: { fontSize: 11.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.loc ? storeLabelOf(r.loc) : 'District/patch'),
+          span({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'nowrap' } }, bucketLabelOf(r.bucket)),
+          h(StatusPill, { label: statusOpt?.label || r.status, tone: statusOpt?.tone || 'muted' }),
+          span({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'nowrap' } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
+          span({ style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
+          div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            decidedByText + (r.denyReason ? ` · "${r.denyReason}"` : '')),
+        );
+      })));
+
+  const navBtnStyle = { width: 28, height: 28, borderRadius: 7, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, fontWeight: 700 };
+  const DOW_1 = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const calendarSection = card(div({ style: { padding: 18 } },
+    div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 } },
+      btn({ onClick: () => navCalMonth(-1), style: navBtnStyle, 'aria-label': 'Previous month' }, '←'),
+      div({ style: { fontWeight: 800, fontSize: 14, color: 'var(--text2)' } }, calMonthLabel),
+      btn({ onClick: () => navCalMonth(1), style: navBtnStyle, 'aria-label': 'Next month' }, '→')),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4, marginBottom: 4 } },
+      DOW_1.map((l, i) => div({ key: i, style: { textAlign: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text3)' } }, l))),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 } },
+      ...Array.from({ length: calMonth.firstDOW }, (_, i) => div({ key: 'lead' + i })),
+      ...calMonth.cells.map(cell => {
+        const names = cell.people.map(p => nameOf(p.personId));
+        return div({
+          key: cell.dk, title: names.length ? names.join(', ') : 'Nobody off',
+          style: {
+            minHeight: 56, borderRadius: 6, padding: '4px 4px', textAlign: 'left',
+            background: names.length ? 'var(--accent,#f5bc00)' : 'var(--surf2)',
+            color: names.length ? '#fff' : 'var(--text3)',
+          },
+        },
+          div({ style: { fontSize: 11, fontWeight: 700 } }, cell.day),
+          names.length > 0 && div({ style: { fontSize: 9, fontWeight: 600, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, names[0] + (names.length > 1 ? ` +${names.length - 1}` : '')));
+      })),
+  ));
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'Per-request detail'), h(PageTitle, null, 'Detail')),
-      div({ style: { display: 'flex', gap: 8 } },
+      div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        h(CapsuleToggle, { options: _DETAIL_VIEW_MODES, value: viewMode, onChange: setViewMode }),
+        btn({ onClick: doPrint,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '🖨 Print'),
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           '⬇ Export CSV'),
@@ -3578,32 +3711,8 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
       })),
       !statusFilter.length && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } }, 'No status selected -- showing nothing.'),
     )),
-    loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading decision history…')
-      : !report.rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No requests match this scope and status filter.')
-      : card(div({ style: { display: 'flex', flexDirection: 'column' } }, report.rows.map((r, idx) => {
-          const statusOpt = _DETAIL_STATUS_OPTIONS.find(o => o.id === r.status);
-          const decidedByText = r.status === 'cancelled'
-            ? (r.cancelledBySelf == null ? '—' : r.cancelledBySelf ? 'Self (employee)' : (r.decidedByActorId ? nameOf(r.decidedByActorId) : 'Someone else'))
-            : (r.decidedByActorId ? nameOf(r.decidedByActorId) : '—');
-          return btn({
-            key: r.id, onClick: () => onOpenPerson && onOpenPerson(r.personId), type: 'button',
-            style: {
-              display: 'grid', gridTemplateColumns: '1.3fr .8fr .8fr .8fr 1.3fr .9fr 1.1fr', gap: 10, alignItems: 'center', width: '100%',
-              padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
-              borderBottom: idx < report.rows.length - 1 ? '.5px solid var(--bdr)' : 'none',
-              cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
-            },
-          },
-            span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
-            span({ style: { fontSize: 11.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.loc ? storeLabelOf(r.loc) : 'District/patch'),
-            span({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'nowrap' } }, bucketLabelOf(r.bucket)),
-            h(StatusPill, { label: statusOpt?.label || r.status, tone: statusOpt?.tone || 'muted' }),
-            span({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'nowrap' } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
-            span({ style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
-            div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-              decidedByText + (r.denyReason ? ` · "${r.denyReason}"` : '')),
-          );
-        }))),
+    (viewMode === 'calendar' || viewMode === 'combo') && calendarSection,
+    (viewMode === 'table' || viewMode === 'combo') && tableSection,
   );
 }
 

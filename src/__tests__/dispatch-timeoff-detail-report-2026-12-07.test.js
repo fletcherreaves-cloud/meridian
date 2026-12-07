@@ -173,3 +173,86 @@ describe('AdminReportsTab > Detail tab (rendered)', () => {
     expect(container.textContent).not.toContain('Bob');
   });
 });
+
+describe('AdminDetailReportTab -- view modes (table/calendar/combo)', () => {
+  async function mount(el) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => { root.render(el); });
+    return { container };
+  }
+  // Dynamic, not hardcoded dates (standing rule) -- an approved request covering TODAY so the
+  // default current-month calendar view has something real to show regardless of when this runs.
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const viewModeRequests = [
+    { id: 'rv1', personId: 'p1', loc: '0003708', bucket: 'vacation', startDate: todayKey, endDate: todayKey, daysRequested: 1, status: 'approved', createdAt: todayKey },
+  ];
+  it('defaults to Table, and switching to Calendar shows a month grid with the approved person\'s name on today\'s cell', async () => {
+    const { AdminReportsTab } = await import('../views/time-off.js');
+    const h = React.createElement;
+    const profilesById = { p1: { id: 'p1', name: 'Alice' } };
+    const roster = [{ personId: 'p1', name: 'Alice' }];
+    const admin = { id: 'admin1', role: 'admin' };
+    const { container } = await mount(h(AdminReportsTab, {
+      balances: [], policies: { carryoverRule: 'use_it_or_lose_it' }, roster, me: admin, requests: viewModeRequests, profilesById,
+    }));
+    const detailTabBtn = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Detail');
+    await act(async () => { detailTabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Alice'))).toBe(true); // table row
+
+    const calendarToggle = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Calendar');
+    expect(calendarToggle).toBeTruthy();
+    await act(async () => { calendarToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    expect(container.textContent).toContain(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+    expect(container.textContent).toContain('Alice');
+    // Table rows (clickable buttons with the person's name) should no longer render in pure Calendar mode.
+    expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Alice'))).toBe(false);
+  });
+
+  it('Combo mode shows both the calendar grid and the table at once', async () => {
+    const { AdminReportsTab } = await import('../views/time-off.js');
+    const h = React.createElement;
+    const profilesById = { p1: { id: 'p1', name: 'Alice' } };
+    const roster = [{ personId: 'p1', name: 'Alice' }];
+    const admin = { id: 'admin1', role: 'admin' };
+    const { container } = await mount(h(AdminReportsTab, {
+      balances: [], policies: { carryoverRule: 'use_it_or_lose_it' }, roster, me: admin, requests: viewModeRequests, profilesById,
+    }));
+    const detailTabBtn = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Detail');
+    await act(async () => { detailTabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const comboToggle = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Combo');
+    await act(async () => { comboToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    expect(container.textContent).toContain(new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+    // The table row (a clickable button) is present alongside the calendar.
+    expect([...container.querySelectorAll('button')].some(b => b.textContent.includes('Alice'))).toBe(true);
+  });
+
+  it('month navigation (←/→) moves the calendar view without touching the status filter or table', async () => {
+    const { AdminReportsTab } = await import('../views/time-off.js');
+    const h = React.createElement;
+    const profilesById = { p1: { id: 'p1', name: 'Alice' } };
+    const roster = [{ personId: 'p1', name: 'Alice' }];
+    const admin = { id: 'admin1', role: 'admin' };
+    const { container } = await mount(h(AdminReportsTab, {
+      balances: [], policies: { carryoverRule: 'use_it_or_lose_it' }, roster, me: admin, requests: viewModeRequests, profilesById,
+    }));
+    const detailTabBtn = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Detail');
+    await act(async () => { detailTabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    const calendarToggle = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Calendar');
+    await act(async () => { calendarToggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    const currentLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    expect(container.textContent).toContain(currentLabel);
+    const nextBtn = [...container.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Next month');
+    await act(async () => { nextBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).not.toContain(currentLabel);
+  });
+});
