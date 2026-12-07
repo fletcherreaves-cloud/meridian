@@ -9114,6 +9114,26 @@ export async function revokeTimeOffAdmin(personId) {
   return { error: null };
 }
 
+// Backlog bl-20 (2026-12-07) -- each user's last-login date/time for the Users & Balances admin
+// tab. auth.users (where last_sign_in_at lives) is never reachable from a normal client query --
+// no RLS path exists to it -- so this calls the service-role-backed time-off-last-logins Edge
+// Function (supabase/functions/time-off-last-logins/index.ts) instead. That function itself
+// re-checks the caller is a real Time Off admin (same role/time_off_admins logic TimeOffPanel's
+// own loadAll() already uses), so a non-admin invoke comes back 403 -- handled here the same as
+// any other failure: fail-soft, {}. This is a nice-to-have column; it must never block the
+// Users & Balances tab from rendering.
+export async function loadTimeOffLastLogins() {
+  if (!supabase) return {};
+  try {
+    const { data, error } = await supabase.functions.invoke('time-off-last-logins');
+    if (error) { console.warn('[time-off-last-logins] invoke error:', error.message); return {}; }
+    return data?.lastLogins || {};
+  } catch (e) {
+    console.warn('[time-off-last-logins] invoke threw:', e?.message || e);
+    return {};
+  }
+}
+
 // `grant_source` ('auto' | 'manual') added 2026-12-06 for the auto grant-calculation engine
 // (src/engine/time-off-grants.js) -- see schema-time-off-auto-grants-2026-12-06.sql's header for
 // the full why. `.select` lists it explicitly rather than `select('*')` so a pre-migration
