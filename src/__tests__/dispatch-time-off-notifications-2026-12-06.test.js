@@ -1,9 +1,10 @@
 // @ts-nocheck
 // Time Off notification dispatch (2026-12-06, follow-on to the Profile screen's two stubs) --
 // covers the real pieces built in src/lib/supabase.js:
-//   - notifyTimeOffEvent(): a personal, ONE-recipient app_notifications insert (target_user_ids),
-//     in-app-bell-only (notify_push/notify_email both false -- see TimeOffProfileScreen's own
-//     header comment in src/views/time-off.js for exactly why, and what's deferred).
+//   - notifyTimeOffEvent(): a personal, ONE-recipient app_notifications insert (target_user_ids).
+//     Originally in-app-bell-only (notify_push/notify_email both false); both flipped true in the
+//     2026-12-07 push + email delivery dispatches -- see TimeOffProfileScreen's own header comment
+//     in src/views/time-off.js for exactly what's real now and what's still deferred/gated.
 //   - decideTimeOffRequest(): now also notifies the REQUESTER on approve/deny, reading person_id
 //     off the row itself (never a caller-supplied value).
 //   - loadAppNotifications()/countUnreadAppNotifications()'s new `forUserId` filter, backed by
@@ -45,20 +46,23 @@ beforeEach(() => {
 });
 
 describe('notifyTimeOffEvent', () => {
-  // notify_push flipped true 2026-12-07 (push delivery dispatch) -- see that function's own
-  // header comment in src/lib/supabase.js for why this is the real per-recipient-preference
-  // behavior and not a shortcut past it: the recipient's own saved push toggle can only be read
-  // server-side (send-push/index.ts, service-role), never from the caller of this function, so
-  // `notify_push: true` here means "wants push IF enabled," not "always pushes regardless."
-  // notify_email stays false, unchanged -- out of scope for this dispatch.
-  it('inserts a target_user_ids row, bell + push (not email), of type time_off', async () => {
+  // notify_push flipped true 2026-12-07 (push delivery dispatch); notify_email flipped true the
+  // same day in a follow-on dispatch -- see notifyTimeOffEvent()'s own header comment in
+  // src/lib/supabase.js for why both are the real per-recipient-preference behavior and not a
+  // shortcut past it: the recipient's own saved push/email toggles can only be read server-side
+  // (send-push/index.ts, service-role), never from the caller of this function, so
+  // `notify_push/notify_email: true` here means "wants this channel IF enabled," not "always
+  // sends regardless." (The email SEND itself is additionally gated to the owner's own address
+  // only, server-side in send-push/index.ts, until other users are live -- that gate doesn't
+  // change what this row records.)
+  it('inserts a target_user_ids row, bell + push + email, of type time_off', async () => {
     const res = await lib.notifyTimeOffEvent({ userId: 'requester-1', loc: '3708', title: 'Time off request approved', detail: '2026-12-10' });
     expect(res.saved).toBe(1);
     const rows = H.backend.table('app_notifications');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       type: 'time_off', title: 'Time off request approved', detail: '2026-12-10', loc: '3708',
-      target_user_ids: ['requester-1'], notify_push: true, notify_email: false, link: 'time-off',
+      target_user_ids: ['requester-1'], notify_push: true, notify_email: true, link: 'time-off',
     });
   });
 

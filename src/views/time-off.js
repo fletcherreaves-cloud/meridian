@@ -1726,12 +1726,24 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
 //         notifyTimeOffEvent()'s own header comment for exactly why the check sits there instead
 //         of here. ⚠️ Deploy itself (`supabase functions deploy send-push`) + the VAPID secrets
 //         were NOT run from this session -- see memory/finding-timeoff-push-delivery-2026-12-07.md.
-//       · Email ("Email reminders" above) and "Weekly digest": still NOT wired, unchanged,
-//         deliberately out of scope for the push dispatch too -- Resend's shared, unverified
-//         sender domain (`onboarding@resend.dev`, resend-notify.mjs's EMAIL_TO) cannot deliver to
-//         an arbitrary employee's own address until the owner verifies a real sending domain, a
-//         DNS/ownership decision only they can make. "Weekly digest" also still has no digest job
-//         to reuse. Both remain real follow-ons, not claimed done.
+//       · Email ("Email reminders" above): REAL now too (2026-12-07 follow-on dispatch, same day).
+//         The domain blocker this comment used to cite is resolved -- the owner registered
+//         meridianbi.app, verified a dedicated `notify.meridianbi.app` sending subdomain in
+//         Resend, and resend-notify.mjs's RESEND_FROM now uses it. send-push/index.ts sends the
+//         SAME way push does: this toggle's own saved value ('email', not 'push') is checked
+//         server-side via the identical user_settings read, for the identical own-row-RLS reason.
+//         ⚠️ BUT the owner added a safety gate mid-dispatch, and it is still live: no one but the
+//         owner is actually using this app yet, so every Time Off email currently lands in the
+//         OWNER's own inbox regardless of whose event it is -- never a real employee's address.
+//         send-push/index.ts's TIMEOFF_EMAIL_TO_OWNER_ONLY constant is the one line that changes
+//         once other users are actually onboarded; the preference-checking logic around it does
+//         not need to change. Deploy itself + RESEND_API_KEY as an Edge Function secret (a
+//         SEPARATE store from the GitHub Actions secret of the same name) were NOT run from this
+//         session either, same as push's VAPID secrets -- see
+//         memory/finding-timeoff-email-delivery-2026-12-07.md.
+//       · "Weekly digest": still NOT wired -- no digest job exists yet to reuse. Unchanged,
+//         deliberately out of scope for both the push and email dispatches; a real follow-on, not
+//         claimed done.
 //   - Sign Out calls the SAME `supabase.auth.signOut()` AuthGate.js's own real sign-out button
 //     already calls -- a real action, not a stub, unchanged by this pass.
 const _NOTIF_PREFS_KEY = 'mf_timeoff_notif_prefs_v1';
@@ -1850,9 +1862,10 @@ export function TimeOffProfileScreen({ me, onBack }) {
         div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.05em' } }, 'Notifications'),
         div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: -8, lineHeight: 1.5 } },
           'Saved to your account -- synced across every device you sign in on. Live today: in-app ',
-          'alerts in the 🔔 bell for new requests and decisions. Device push and email delivery ',
-          'aren\'t wired up yet (a provider/architecture decision, flagged for the owner) -- these ',
-          'toggles are saved and ready for when they are.'),
+          'alerts in the 🔔 bell, plus device push and email for new requests and decisions, both ',
+          'honoring the toggles below. While this app is still owner-only, Time Off emails land in ',
+          'the owner\'s own inbox rather than yours -- that changes once other employees are ',
+          'actually using it. The weekly digest isn\'t built yet; its toggle is saved and ready.'),
         [
           { key: 'push', label: 'Push notifications on this device', sub: 'Request approved/denied, reminders to act, balance changes' },
           { key: 'email', label: 'Email reminders', sub: 'A backup channel if push is off or unreachable' },

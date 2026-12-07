@@ -7133,16 +7133,21 @@ export async function insertAppNotifications(rows) {
 }
 
 // Fire-and-forget call to the send-push Edge Function (supabase/functions/send-push, 2026-12-07
-// Time Off push dispatch) — the client-callable entry point a live user action (approve/deny/
-// submit) needs to actually reach a subscriber's device, since the real VAPID sender
-// (scripts/lib/webpush-notify.mjs) is service-role + Node-`web-push`-only and only ever runs from
-// scheduled GitHub Actions scripts, never reachable from the browser. Mirrors triggerSync()'s own
-// fetch-to-`/functions/v1/<name>`-with-the-session-token shape (not supabase.functions.invoke,
-// matching this file's existing Edge-Function-calling convention) — see that function just above
-// for the identical pattern. Deliberately NOT awaited by any caller and never throws: a push
-// failing, or the function not being deployed yet, must never block or delay the real state
-// change it's attached to (the approve/deny/submit itself), same "never throws" discipline
-// notifyTimeOffEvent/decideTimeOffRequest already follow for the in-app-bell insert itself.
+// Time Off push dispatch; extended the same day to also send email, see that function's own
+// header) — the client-callable entry point a live user action (approve/deny/submit) needs to
+// actually reach a subscriber's device/inbox, since the real VAPID sender
+// (scripts/lib/webpush-notify.mjs) and the real Resend sender (scripts/lib/resend-notify.mjs) are
+// both service-role/Node-only and only ever run from scheduled GitHub Actions scripts, never
+// reachable from the browser. One call here now triggers both channels server-side — this
+// function's own name is push-specific for historical reasons (the push dispatch landed first)
+// but it is the single entry point for Time Off's push AND email delivery alike. Mirrors
+// triggerSync()'s own fetch-to-`/functions/v1/<name>`-with-the-session-token shape (not
+// supabase.functions.invoke, matching this file's existing Edge-Function-calling convention) —
+// see that function just above for the identical pattern. Deliberately NOT awaited by any caller
+// and never throws: either channel failing, or the function not being deployed yet, must never
+// block or delay the real state change it's attached to (the approve/deny/submit itself), same
+// "never throws" discipline notifyTimeOffEvent/decideTimeOffRequest already follow for the
+// in-app-bell insert itself.
 export function sendPushForNotification(notificationId) {
   if (!supabase || !notificationId) return;
   (async () => {
@@ -9305,7 +9310,8 @@ export async function submitTimeOffRequest({ personId, loc, bucket, startDate, e
 
 // General in-app notification, targeted at ONE specific person (app_notifications.target_user_ids
 // -- see src/engine/app-notifications.js's isNotificationForUser()), for a Time Off lifecycle
-// event (2026-12-06 dispatch, push delivery wired 2026-12-07).
+// event (2026-12-06 dispatch, push delivery wired 2026-12-07, email wired same day in a
+// follow-on dispatch).
 //
 // Push IS real now, via supabase/functions/send-push + sendPushForNotification() above --
 // notifyPush is always true (not conditional) because the recipient's own saved preference
@@ -9318,8 +9324,16 @@ export async function submitTimeOffRequest({ personId, loc, bucket, startDate, e
 // send-push/index.ts, which runs with service-role and can actually see it. This is the honest
 // shape of "respect the recipient's own saved preference" given where each piece of that
 // information is actually readable from -- not a shortcut past it.
-// Email stays false/unwired -- out of scope per this dispatch (blocked on a verified Resend
-// sending domain, a pending owner decision).
+// Email is ALSO real now, same send-push invocation, same reasoning: notifyEmail is always true
+// and the recipient's own "Email reminders" toggle is checked server-side exactly like push's
+// toggle is. ⚠️ BUT: unlike push, the real email it sends does not go to the actual recipient yet
+// -- owner-directed safety gate (2026-12-07, mid-dispatch correction), since no one but the owner
+// is live on the app and there's no real employee address to safely deliver to. Every Time Off
+// email currently lands in the owner's own inbox regardless of whose event it is -- see
+// send-push/index.ts's own TIMEOFF_EMAIL_TO_OWNER_ONLY comment for exactly where that gate lives
+// and what flips when it's lifted. `notifyEmail: true` here is still correct: it means "this event
+// wants email IF the recipient has it enabled," which is resolved for real server-side -- only the
+// final send address is temporarily hardcoded, not the preference logic.
 // `requestId` (Task 3, "new pending request" deep link) -- ONLY the first-approver-on-submit call
 // site passes this; it lands in `payload.requestId` and send-push/push-targets.js's
 // buildPushUrl() appends it to the push's deep-link URL so a click lands the approver straight on
@@ -9335,7 +9349,7 @@ export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId
       ...buildAppNotification({
         type: 'time_off', title, detail, loc, severity: 'info', link: 'time-off',
         payload: requestId ? { requestId } : null,
-        notifyPush: true, notifyEmail: false,
+        notifyPush: true, notifyEmail: true,
       }),
       target_user_ids: [userId],
     };

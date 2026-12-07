@@ -2,9 +2,10 @@
 
 ## Ask
 Make Time Off lifecycle push notifications (approve/deny/reopen, new-request-to-review) actually
-reach a person's device, not just the in-app bell. Scoped explicitly OUT: real email delivery to
-an employee address (blocked on the owner verifying a Resend sending domain) and a one-tap
-"Approve" action button straight from the notification shade.
+reach a person's device, not just the in-app bell. Scoped explicitly OUT at the time: real email
+delivery to an employee address (blocked on the owner verifying a Resend sending domain — ✅ that
+blocker cleared the same day, see `memory/finding-timeoff-email-delivery-2026-12-07.md`) and a
+one-tap "Approve" action button straight from the notification shade (still deferred, unchanged).
 
 ## What was real before this dispatch (verified by reading the code, not assumed)
 - `notifyTimeOffEvent()` (`src/lib/supabase.js`) already fired on every approve/deny/reopen (via
@@ -144,9 +145,15 @@ Routing.js itself needed no change — `time-off` was already `route:true`; this
   surface to verify-and-act. Scoping that properly felt like its own dispatch rather than a rushed
   addition on top of everything else here. The deep link (Task 3, above) is the one-tap-to-REVIEW
   version — getting the approver to the right screen, not performing the action blind.
-- Email delivery to a real employee address — unchanged, still blocked on the owner verifying a
-  Resend sending domain.
+- Email delivery to a real employee address — at the time this file was written, blocked on the
+  owner verifying a Resend sending domain. ✅ **UPDATED same day, follow-on dispatch — the domain
+  blocker is resolved and email delivery is now real, with its own owner-directed safety gate (the
+  actual send address is temporarily hardcoded to the owner's own inbox, not the real recipient,
+  until other users are onboarded).** See `memory/finding-timeoff-email-delivery-2026-12-07.md` for
+  the full writeup — do not treat email as still out of scope based on this file alone.
 - `send-push` deploy + Supabase secrets — not run from this session (no `supabase` CLI access).
+  Still true after the email follow-on dispatch; that dispatch adds exactly one more secret
+  (`RESEND_API_KEY`) to this same pending list, see the file linked above.
 
 ## Files touched
 - `scripts/lib/notification-targets.mjs` (new) — shared pure target resolver

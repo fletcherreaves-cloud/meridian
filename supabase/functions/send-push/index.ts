@@ -1,15 +1,18 @@
-// supabase/functions/send-push/index.ts — client-callable per-user Web Push delivery
-// (2026-12-07, Time Off push dispatch). Today's only real VAPID sender
-// (scripts/lib/webpush-notify.mjs) is service-role + Node-`web-push`-only, built for scheduled
-// GitHub Actions scripts — a live user action (approving/denying/submitting a Time Off request)
-// runs in the browser, which has neither the service-role key nor that npm package. This is the
-// missing client-callable entry point src/lib/supabase.js's notifyTimeOffEvent() now calls
-// fire-and-forget after every personal Time Off notification insert.
+// supabase/functions/send-push/index.ts — client-callable per-user Web Push + (2026-12-07,
+// follow-on dispatch) per-user email delivery. Today's only real VAPID sender
+// (scripts/lib/webpush-notify.mjs) and only real email sender (scripts/lib/resend-notify.mjs) are
+// both service-role/Node-only, built for scheduled GitHub Actions scripts — a live user action
+// (approving/denying/submitting a Time Off request) runs in the browser, which has neither the
+// service-role key nor those npm packages/secret reads. This is the missing client-callable entry
+// point src/lib/supabase.js's notifyTimeOffEvent() calls fire-and-forget after every personal Time
+// Off notification insert — one invocation now does both channels.
 //
 // Deploy:  supabase functions deploy send-push
-// Secrets (a SEPARATE store from the GitHub Actions secrets scripts/lib/webpush-notify.mjs reads
-// under the same names — `supabase secrets set ...` is required even though the names match):
+// Secrets (a SEPARATE store from the GitHub Actions secrets scripts/lib/webpush-notify.mjs and
+// scripts/lib/resend-notify.mjs read under the same names — `supabase secrets set ...` is
+// required even though the names match):
 //   VITE_VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY   -- same VAPID keypair, see webpush-notify.mjs
+//   RESEND_API_KEY                             -- same Resend account resend-notify.mjs uses
 //   SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY  -- same as every other function here
 //   MERIDIAN_APP_URL  -- optional, defaults to the production URL (see appUrl below)
 //
@@ -25,24 +28,44 @@
 //     (supabase/schema-app-notifications.sql) then confines this read to the caller's own tenant
 //     for free: a notificationId from another tenant simply comes back as "not found," exactly
 //     like any other cross-tenant read attempt, with no extra code needed here.
-//  3. Resolving WHICH subscriptions to push to (another user's push_subscriptions row) and
-//     reading the TARGET user's own saved push preference both need service-role —
-//     user_settings is strictly own-row RLS (schema-multitenant-phase2-rls.sql: "Enforce own-row
-//     only... isolating by tenant would let every user in a tenant read each other's settings"),
-//     so the CALLER's own JWT could never read the recipient's prefs even inside the same
-//     tenant. That is exactly why this preference check has to live here rather than in
-//     notifyTimeOffEvent() itself — see that function's own header comment in src/lib/supabase.js.
-//  4. Send via VAPID web-push (`npm:web-push`, Deno's npm-specifier support).
+//  3. Resolving WHICH subscriptions to push to / WHO is email-eligible (another user's
+//     push_subscriptions row, another user's own saved push/email preference) both need
+//     service-role — user_settings is strictly own-row RLS (schema-multitenant-phase2-rls.sql:
+//     "Enforce own-row only... isolating by tenant would let every user in a tenant read each
+//     other's settings"), so the CALLER's own JWT could never read the recipient's prefs even
+//     inside the same tenant. That is exactly why this preference check has to live here rather
+//     than in notifyTimeOffEvent() itself — see that function's own header comment in
+//     src/lib/supabase.js.
+//  4. Send push via VAPID web-push (`npm:web-push`, Deno's npm-specifier support).
+//  5. Send email via a plain `fetch` to the Resend API — NOT resend-notify.mjs's postResend()
+//     itself, which is a Node ESM module (reads `process.env`, bare Node import) and isn't
+//     Deno-importable; the request shape is mirrored by hand instead, same precedent this repo's
+//     other Resend-calling Edge Function (supabase/functions/equipment-survey/index.ts) already
+//     set for the identical reason.
+//
+// ⚠️ TEMPORARY SAFETY GATE on the email recipient (owner, 2026-12-07, mid-dispatch correction):
+// no one but the owner is live on the app yet, so there is no real employee recipient to deliver
+// to, and shipping a path that could email a wrong/test/stale profile address before other users
+// are actually onboarded is a real risk for zero benefit right now. Every Time Off email this
+// function sends goes to TIMEOFF_EMAIL_TO_OWNER_ONLY below — the owner's own address — REGARDLESS
+// of which employee the notification is actually about. This mirrors resend-notify.mjs's own
+// EMAIL_TO constant (the same single-owner-recipient pattern already used for EOM digest mail).
+// The real per-user preference check (usesPersonalEmailPrefs/filterByPersonalEmailPrefs) still
+// runs end to end regardless — only the final send address is hardcoded — so flipping this to a
+// real resolved recipient later is a one-line change (swap the constant for each eligible
+// target's own profiles.email), not a redesign. See
+// memory/finding-timeoff-email-delivery-2026-12-07.md.
 //
 // ⚠️ NOT independently deploy-verified this session (no `supabase` CLI access in this sandbox,
 // same limitation every other edge-function dispatch in this repo's memory/ notes records) —
-// see memory/finding-timeoff-push-delivery-2026-12-07.md for exactly what was and wasn't checked.
+// see memory/finding-timeoff-email-delivery-2026-12-07.md for exactly what was and wasn't checked.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 import {
   resolveTargetUserIds, filterSubscriptionsByUserIds, usesPersonalPushPrefs,
-  filterByPersonalPushPrefs, buildPushPayload,
+  filterByPersonalPushPrefs, usesPersonalEmailPrefs, filterByPersonalEmailPrefs,
+  buildPushPayload, buildEmailContent,
 } from './push-targets.js';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -54,6 +77,17 @@ const APP_URL = Deno.env.get('MERIDIAN_APP_URL') || 'https://meridianbi.vercel.a
 // Same VAPID subject scripts/lib/webpush-notify.mjs already uses — a push service may show this
 // to a user/operator, so it stays identical across both senders rather than a second contact.
 const VAPID_SUBJECT = 'mailto:fletcher.reaves@mcreaves.com';
+
+// Resend — mirrors supabase/functions/equipment-survey/index.ts's own RESEND_URL/RESEND_FROM
+// constants (that file's own comment explains why: resend-notify.mjs is Node-only and can't be
+// imported into a Deno Edge Function, so the request shape is hand-mirrored instead of shared).
+// RESEND_FROM is kept in sync by hand with resend-notify.mjs's own constant of the same name.
+const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY');
+const RESEND_URL = 'https://api.resend.com/emails';
+const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
+// See the file header's "TEMPORARY SAFETY GATE" comment — every Time Off email goes here, not to
+// the notification's actual target user, until other users are live.
+const TIMEOFF_EMAIL_TO_OWNER_ONLY = 'fletcher.reaves@mcreaves.com';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -91,23 +125,23 @@ Deno.serve(async (req: Request) => {
   const notificationId = String(body.notificationId || '');
   if (!UUID_RE.test(notificationId)) return json({ error: 'notificationId (uuid) is required' }, 400);
 
-  if (!configureVapid()) {
-    console.warn('[send-push] VITE_VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY not set on this function — skipping');
-    return json({ delivered: 0, reason: 'VAPID not configured' }, 200);
-  }
+  // No early return on a missing VAPID config (there used to be one) — this function now also
+  // sends email, which has its own, independent secret (RESEND_API_KEY) and must not be blocked
+  // by push's configuration. Each channel checks its own secret right before it would send
+  // (configureVapid() below, RESEND_API_KEY at Step 5) and skips itself alone when missing.
 
   // Step 2 — RLS-scoped read, confines this to the caller's own tenant (see header comment).
   const rls = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { global: { headers: { Authorization: auth } } });
   const { data: row } = await rls.from('app_notifications')
-    .select('id,type,title,detail,loc,link,payload,notify_push,target_user_ids,target_roles')
+    .select('id,type,title,detail,loc,link,payload,notify_push,notify_email,target_user_ids,target_roles')
     .eq('id', notificationId).maybeSingle();
   if (!row) return json({ delivered: 0, reason: 'not found' }, 200);
-  if (!row.notify_push) return json({ delivered: 0, reason: 'not opted in' }, 200);
+  if (!row.notify_push && !row.notify_email) return json({ delivered: 0, emailSent: false, reason: 'not opted in' }, 200);
 
   // Step 3 — service-role for everything that needs to see across users (see header comment).
   const svc = createClient(SUPABASE_URL, SERVICE_KEY);
   const { data: subs, error: subsErr } = await svc.from('push_subscriptions').select('id,user_id,endpoint,p256dh,auth_key');
-  if (subsErr) { console.warn('[send-push] push_subscriptions read error:', subsErr.message); return json({ delivered: 0, error: subsErr.message }, 200); }
+  if (subsErr) { console.warn('[send-push] push_subscriptions read error:', subsErr.message); return json({ delivered: 0, emailSent: false, error: subsErr.message }, 200); }
 
   let eligibleUserIds: Set<string> | null = null;
   if (row.target_user_ids?.length) {
@@ -118,35 +152,78 @@ Deno.serve(async (req: Request) => {
   }
   // else: eligibleUserIds stays null -- broadcast, matches every pre-targeting producer.
 
-  if (eligibleUserIds && usesPersonalPushPrefs(row)) {
+  // Resolve both channels' personal preferences off ONE user_settings read when either applies
+  // (today, both usesPersonalPushPrefs/usesPersonalEmailPrefs share the identical condition --
+  // type==='time_off' with target_user_ids -- so this is one query, not two).
+  let emailEligible = false;
+  if (eligibleUserIds && (usesPersonalPushPrefs(row) || usesPersonalEmailPrefs(row))) {
     const ids = [...eligibleUserIds];
     const { data: prefRows } = await svc.from('user_settings').select('user_id,value')
       .eq('key', 'timeoff_notif_prefs').in('user_id', ids);
     const prefsByUserId = new Map((prefRows || []).map((r: any) => [r.user_id, r.value]));
-    eligibleUserIds = filterByPersonalPushPrefs(eligibleUserIds, prefsByUserId);
+    if (usesPersonalEmailPrefs(row)) {
+      emailEligible = filterByPersonalEmailPrefs(eligibleUserIds, prefsByUserId).size > 0;
+    }
+    if (usesPersonalPushPrefs(row)) {
+      eligibleUserIds = filterByPersonalPushPrefs(eligibleUserIds, prefsByUserId);
+    }
   }
 
   const targets = filterSubscriptionsByUserIds(subs || [], eligibleUserIds);
   const payload = JSON.stringify(buildPushPayload(row, APP_URL));
 
-  // Step 4 — send. Same 404/410-means-dead-subscription hygiene as webpush-notify.mjs's own
+  // Step 4 — push. Same 404/410-means-dead-subscription hygiene as webpush-notify.mjs's own
   // sendWebPush() (standard Web Push convention) -- deletes the row right here rather than
   // leaving an unreachable device to accumulate failed sends forever.
   let delivered = 0, failed = 0;
-  for (const sub of targets) {
-    try {
-      await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth_key } }, payload);
-      delivered++;
-    } catch (e) {
-      failed++;
-      const status = (e as any)?.statusCode;
-      if (status === 404 || status === 410) {
-        const { error: delErr } = await svc.from('push_subscriptions').delete().eq('id', sub.id);
-        if (delErr) console.warn('[send-push] failed to delete expired subscription row:', delErr.message);
-      } else {
-        console.warn(`[send-push] send failed${status ? ` (status ${status})` : ''}: ${(e as any)?.message || e}`);
+  if (row.notify_push && configureVapid()) {
+    for (const sub of targets) {
+      try {
+        await webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth_key } }, payload);
+        delivered++;
+      } catch (e) {
+        failed++;
+        const status = (e as any)?.statusCode;
+        if (status === 404 || status === 410) {
+          const { error: delErr } = await svc.from('push_subscriptions').delete().eq('id', sub.id);
+          if (delErr) console.warn('[send-push] failed to delete expired subscription row:', delErr.message);
+        } else {
+          console.warn(`[send-push] send failed${status ? ` (status ${status})` : ''}: ${(e as any)?.message || e}`);
+        }
+      }
+    }
+  } else if (row.notify_push) {
+    console.warn('[send-push] VITE_VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY not set on this function — skipping push');
+  }
+
+  // Step 5 — email. See the file header's "TEMPORARY SAFETY GATE" comment: every send below goes
+  // to TIMEOFF_EMAIL_TO_OWNER_ONLY, not to the notification's real target user. `emailEligible`
+  // still reflects the REAL per-recipient preference check (false when the actual target opted
+  // out), so a recipient who turned email off still gets nothing, even though the owner is the
+  // one who would otherwise have received it.
+  let emailSent = false;
+  if (row.notify_email && emailEligible) {
+    if (!RESEND_API_KEY) {
+      console.warn('[send-push] RESEND_API_KEY not set on this function — skipping email');
+    } else {
+      const { subject, html } = buildEmailContent(row, APP_URL);
+      try {
+        const resp = await fetch(RESEND_URL, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ from: RESEND_FROM, to: [TIMEOFF_EMAIL_TO_OWNER_ONLY], subject, html }),
+        });
+        emailSent = resp.ok;
+        if (!resp.ok) {
+          let detail = '';
+          try { detail = await resp.text(); } catch { /* ignore */ }
+          console.warn(`[send-push] Resend API returned ${resp.status} for email: ${detail}`);
+        }
+      } catch (e) {
+        console.warn(`[send-push] email send threw: ${(e as any)?.message || e}`);
       }
     }
   }
-  return json({ delivered, failed, targeted: targets.length });
+
+  return json({ delivered, failed, targeted: targets.length, emailSent });
 });

@@ -20,7 +20,15 @@
 // pull run calls — one implementation, two callers.
 
 const RESEND_URL = 'https://api.resend.com/emails';
-const RESEND_FROM = 'Meridian <onboarding@resend.dev>'; // Resend's shared sender — no domain verified yet
+// 2026-12-07 — swapped off Resend's shared `onboarding@resend.dev` sender now that the owner has
+// registered meridianbi.app, stood up `notify.meridianbi.app` as a dedicated transactional-email
+// subdomain (so it can't collide with the root domain's own Google Workspace SPF record), and
+// verified it in Resend's dashboard (DKIM/SPF/DMARC/MX all "Verified", confirmed directly by the
+// owner, not assumed). Every existing sender through postResend() below (EOM digest email, the
+// AT&T SMS gateway send, the weekly/spot-check digests) only ever sends TO the owner's own address
+// or a small recipients list already reachable from the old shared domain, so this is a from-
+// address swap only — it does not change who any of them deliver to.
+const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
 export const EMAIL_TO = 'fletcher.reaves@mcreaves.com';
 export const SMS_TO = '3346722598@txt.att.net'; // AT&T email-to-SMS gateway
 
