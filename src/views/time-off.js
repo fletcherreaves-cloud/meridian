@@ -43,6 +43,7 @@ import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffDetailReport, timeOffDetailReportCsvRows,
+  timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
@@ -3935,6 +3936,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     { id: 'detail', label: 'Detail' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
+    { id: 'audit', label: 'Audit Log' },
   ];
 
   function pickTier(nextTier) {
@@ -4241,6 +4243,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
+    section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
   );
 }
 
@@ -4824,6 +4827,168 @@ function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpen
             style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } },
             busyId === undoTarget.id ? 'Reopening…' : 'Reopen request'))),
     ),
+  );
+}
+
+// Audit Log report (owner ask, 2026-12-07: "right now there is no dedicated place to just browse
+// the audit log itself" -- time_off_audit_log was only ever consumed as a side input to
+// AdminDenialsTab's deny-reason join and the Detail report's decided-by join above, never
+// browsable on its own, even though the owner, Molly, and eventually Hugh/Ashley are all real
+// admins now and "who changed what, when" is real accountability infrastructure, not a
+// nice-to-have). Loads its own copy of the log (same self-contained convention AdminDenialsTab
+// above already uses) rather than sharing AdminReportsTab's `detailAuditLog` -- that one is
+// scoped/loaded for the Detail report's own needs and unmounts with it; this tab needs a much
+// larger window (every action type, not just decisions) and should keep working independently of
+// whether Detail has ever been opened this session.
+// No location-based scope-tier picker here, unlike Utilization/Detail/Snapshot/Eligibility above
+// -- measured against the real `time_off_audit_log` schema first (see this file's own header
+// comment on timeOffAuditEntrySummary, and memory/finding-time-off-audit-log-viewer-2026-12-07.md
+// for the full measurement): the table itself has no location column, and most of the actions
+// that make up the bulk of real rows (policy.edit, admin.grant/revoke, balance.adjust,
+// routing.edit, temp_coverage.edit, benefit_tier.edit) are org- or person-level, not store-level,
+// so a store/patch/district picker would silently hide the common case rather than meaningfully
+// narrow it. The "by person" filter below is the honest substitute for the actions that DO have
+// one.
+// Generous -- the live table is 65 rows total as of this build; this just gives real headroom
+// before anyone has to think about pagination.
+const _AUDIT_LOAD_LIMIT = 2000;
+
+function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
+  const [auditLog, setAuditLog] = useState([]);
+  const [loadingLog, setLoadingLog] = useState(true);
+  const [loadErr, setLoadErr] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setLoadingLog(true);
+    loadTimeOffAuditLog({ limit: _AUDIT_LOAD_LIMIT }).then(rows => {
+      if (!alive) return;
+      setAuditLog(rows);
+      setLoadingLog(false);
+    }).catch(e => { if (alive) { setLoadErr(e?.message || 'Could not load the audit log.'); setLoadingLog(false); } });
+    return () => { alive = false; };
+  }, []);
+
+  const [actionFilter, setActionFilter] = useState(null); // null = all; else a Set of action ids
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [personSearch, setPersonSearch] = useState('');
+  const [expandedId, setExpandedId] = useState(null);
+
+  // Real distinct actions, derived from the batch actually loaded -- never a hardcoded list (see
+  // header comment), so a future action type this file hasn't been taught a nice label for still
+  // shows up as its own filter chip (auditActionLabel() prettifies it generically).
+  const presentActions = useMemo(() => distinctAuditActions(auditLog), [auditLog]);
+  function toggleAction(id) {
+    setActionFilter(cur => {
+      const base = cur ? new Set(cur) : new Set(presentActions);
+      if (base.has(id)) base.delete(id); else base.add(id);
+      // Selecting "every present action" is the same as no filter -- collapse back to null so a
+      // freshly-loaded batch with a brand-new action type isn't silently excluded just because it
+      // didn't exist yet when "all" was last toggled on.
+      return base.size === presentActions.length ? null : base;
+    });
+  }
+
+  const rows = useMemo(() => {
+    const search = personSearch.trim().toLowerCase();
+    return auditLog
+      .filter(e => !actionFilter || actionFilter.has(e.action))
+      .filter(e => !dateFrom || String(e.createdAt || '').slice(0, 10) >= dateFrom)
+      .filter(e => !dateTo || String(e.createdAt || '').slice(0, 10) <= dateTo)
+      .map(e => {
+        const subjectId = auditEntrySubjectPersonId(e);
+        const actorName = e.actorId ? nameOf(e.actorId) : 'System (automated)';
+        const subjectName = subjectId ? nameOf(subjectId) : null;
+        const summary = timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate });
+        return { ...e, subjectId, actorName, subjectName, summary };
+      })
+      .filter(e => !search || e.actorName.toLowerCase().includes(search) || (e.subjectName || '').toLowerCase().includes(search))
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  }, [auditLog, actionFilter, dateFrom, dateTo, personSearch, nameOf, storeLabelOf]);
+
+  const anyFilterActive = !!actionFilter || !!dateFrom || !!dateTo || !!personSearch.trim();
+  function clearFilters() { setActionFilter(null); setDateFrom(''); setDateTo(''); setPersonSearch(''); }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Accountability'), h(PageTitle, null, 'Audit Log'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+        `Every logged admin action, most recent first${loadingLog ? '' : ` -- showing ${rows.length} of ${auditLog.length} loaded`}.`)),
+    card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'From'),
+          h('input', { type: 'date', value: dateFrom, onChange: e => setDateFrom(e.target.value),
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'To'),
+          h('input', { type: 'date', value: dateTo, onChange: e => setDateTo(e.target.value),
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+        div({ style: { flex: '1 1 200px' } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Person (who did it, or who it was about)'),
+          h('input', { type: 'text', value: personSearch, onChange: e => setPersonSearch(e.target.value), placeholder: 'Search by name…',
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } })),
+        anyFilterActive && btn({ onClick: clearFilters, type: 'button',
+          style: { padding: '8px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' } },
+          'Clear filters'),
+      ),
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)' } }, 'Action type'),
+        div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, presentActions.map(id => {
+          const on = !actionFilter || actionFilter.has(id);
+          return btn({
+            key: id, type: 'button', onClick: () => toggleAction(id),
+            style: {
+              padding: '6px 12px', borderRadius: 999, border: `1px solid ${on ? 'var(--accent,#f5bc00)' : 'var(--bdr)'}`,
+              background: on ? 'var(--accent,#f5bc00)' : 'transparent', color: on ? '#1a1300' : 'var(--text2)',
+              fontWeight: 700, fontSize: 11.5, cursor: 'pointer', whiteSpace: 'nowrap',
+            },
+          }, auditActionLabel(id));
+        })),
+        !presentActions.length && !loadingLog && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } }, 'No logged actions yet.'),
+      ),
+    )),
+    loadErr && div({ style: { padding: '10px 14px', borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--crit)', fontSize: 12, color: 'var(--crit)' } }, loadErr),
+    loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading audit log…')
+      : !rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+          anyFilterActive ? 'No audit entries match these filters.' : 'No audit entries on file yet.')
+      : card(div({ style: { overflowX: 'auto' } },
+          div({ style: { display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1.3fr 3fr', gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 760,
+            fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+            span(null, 'When'), span(null, 'Who'), span(null, 'Action'), span(null, 'What changed')),
+          rows.map((r, idx) => {
+            const expanded = expandedId === r.id;
+            const hasCompact = r.summary == null;
+            return div({ key: r.id, style: { borderBottom: idx < rows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent' } },
+              div({ style: { display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1.3fr 3fr', gap: 12, padding: '9px 14px', alignItems: 'center', minWidth: 760 } },
+                span({ style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } },
+                  r.createdAt ? new Date(r.createdAt).toLocaleString() : '—'),
+                // Clicking opens the ACTOR's own profile -- that's who's named/avatared in this
+                // column, so what you click must match what you clicked on (AdminDenialsTab's own
+                // row button has the same name-shown == name-opened invariant). The subject -- who
+                // the action was ABOUT, when it differs from the actor -- is named in the summary
+                // text instead, same as every other report in this file folds a second person's
+                // name into prose rather than a second avatar.
+                r.actorId
+                  ? btn({ onClick: () => onOpenPerson && onOpenPerson(r.actorId), type: 'button',
+                      style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit' } },
+                      h(Avatar, { name: r.actorName, color: roleColor(roster.find(x => x.personId === r.actorId)?.role), size: 22 }),
+                      span({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.actorName))
+                  : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+                      h(Avatar, { name: r.actorName, color: roleColor(roster.find(x => x.personId === r.actorId)?.role), size: 22 }),
+                      span({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.actorName)),
+                h(StatusPill, { label: auditActionLabel(r.action), tone: 'muted' }),
+                div({ style: { fontSize: 12, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                  span(null, r.summary || timeOffAuditCompactChange(r)),
+                  btn({ onClick: () => setExpandedId(expanded ? null : r.id), type: 'button',
+                    style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 11, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' } },
+                    expanded ? 'Hide details' : 'Details')),
+              ),
+              expanded && div({ style: { padding: '0 14px 12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text3)' } },
+                div(null, h('b', null, 'Target: '), `${r.targetType}${r.targetId ? ` · ${r.targetId}` : ''}`),
+                r.before != null && div(null, h('b', null, 'Before: '), JSON.stringify(r.before)),
+                r.after != null && div(null, h('b', null, 'After: '), JSON.stringify(r.after)),
+                r.deviceInfo && div(null, h('b', null, 'Device: '), r.deviceInfo),
+                hasCompact && div({ style: { fontStyle: 'italic' } }, "No plain-English summary for this action type yet -- showing the raw before/after above."),
+              ),
+            );
+          }))),
   );
 }
 
