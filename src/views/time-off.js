@@ -410,8 +410,11 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     // (approverPersonId null, e.g. an overseer with no Meridian login yet) has nobody to notify,
     // so this is a no-op then, same as notifyTimeOffEvent()'s own guard.
     if (chain[0]?.approverPersonId) {
+      // requestId (Task 3, 2026-12-07 push dispatch) -- the one lifecycle event where a push
+      // notification's click should land the approver straight on the request itself, not just
+      // the panel. See notifyTimeOffEvent()'s own header comment for the full deep-link chain.
       await notifyTimeOffEvent({
-        userId: chain[0].approverPersonId, loc,
+        userId: chain[0].approverPersonId, loc, requestId: id,
         title: 'New time off request to review',
         detail: `${me?.name || me?.email || 'Someone'} · ${startDate === endDate ? startDate : `${startDate} – ${endDate}`}`,
       });
@@ -637,10 +640,17 @@ export function adminLandingSignals({
 export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
   isAdmin = false, roster = [], balances = [], policies, accountStatus = [], dismissals = [], statusChanges, onGoToSync, onGoToReports,
-  balanceChangeRequests = [],
+  balanceChangeRequests = [], highlightRequestId = null,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [balanceBusyId, setBalanceBusyId] = useState(null);
+  // Deep-link scroll target (Task 3, 2026-12-07 push dispatch) -- scrolls the request a push
+  // notification's click pointed at into view, once it's actually in the DOM. Never auto-decides
+  // anything; purely a "look here" nudge.
+  const highlightRef = useRef(null);
+  useEffect(() => {
+    if (highlightRequestId && highlightRef.current) highlightRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [highlightRequestId]);
   const pending = requests.filter(r => r.status === 'pending' && r.personId !== me?.id);
   const myLevel = roleLevel(me?.role);
   // Who may DECIDE a direct-report-proposed balance change (owner ask, 2026-12-06: "OM/DO or
@@ -781,7 +791,15 @@ export function ApprovalsTab({
     div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(r => {
       const who = profilesById[r.personId];
       const bl = blackoutInfo(r);
-      return card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10, background: bl ? 'var(--surf2)' : undefined, border: bl ? '.5px solid var(--warn)' : undefined } },
+      const isHighlighted = !!highlightRequestId && r.id === highlightRequestId;
+      return card(div({
+        ref: isHighlighted ? highlightRef : undefined,
+        style: {
+          padding: 14, display: 'flex', flexDirection: 'column', gap: 10,
+          background: bl ? 'var(--surf2)' : undefined,
+          border: isHighlighted ? '2px solid var(--accent)' : (bl ? '.5px solid var(--warn)' : undefined),
+        },
+      },
         div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
           btn({
             onClick: () => onOpenPerson && onOpenPerson(r.personId),
@@ -1611,30 +1629,31 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
 //     thread/session state and Model Assignment already use (src/lib/blob-sync.js) -- cross-
 //     device, not localStorage-only, per CLAUDE.md's "every new persistent data type goes into
 //     Supabase" rule. localStorage stays the instant-read path; cloud wins when newer.
-//   - Delivery is only PARTIALLY real, and deliberately so -- read before assuming either toggle
-//     does what its label suggests:
+//   - Delivery, as of the 2026-12-07 push dispatch:
 //       · In-app (the 🔔 bell): REAL and wired, for request submit (notifies the first approver)
 //         and approve/deny (notifies the requester) -- src/lib/supabase.js's notifyTimeOffEvent(),
 //         a personal, ONE-recipient app_notifications row (target_user_ids), not a tenant-wide
 //         broadcast. This required fixing a real gap: the bell used to show every row to every
 //         signed-in user regardless of targeting (fine for a broadcast alert, wrong for a
 //         personal one) -- see src/engine/app-notifications.js's isNotificationForUser().
-//       · Device push / email ("Push notifications on this device" / "Email reminders" above):
-//         NOT wired to real delivery yet, on purpose -- flagged as a follow-on, not claimed done.
-//         This app already has real push (scripts/lib/webpush-notify.mjs, VAPID) and real email
-//         (scripts/lib/resend-notify.mjs, Resend) integrations, but both are server-side-only
-//         (secrets no browser action can reach) and built for BROADCAST alerts: push delivery's
-//         own target-resolution (app-notification-delivery.mjs's subscriptionsFor) only reads
-//         target_roles, not target_user_ids, so it can't yet aim at one specific person either;
-//         and email always sends to ONE hardcoded owner address (resend-notify.mjs's EMAIL_TO) --
-//         Resend's shared, unverified sender domain (`onboarding@resend.dev`) cannot deliver to
-//         an arbitrary employee's own address at all until a real sending domain is verified.
-//         Reaching a specific employee's own device/inbox needs: (a) a client-callable entry
-//         point (an Edge Function -- today's push/email senders only run from scheduled Node
-//         scripts), (b) per-user push targeting, and (c) a verified sending domain for email.
-//         Each is a real provider/architecture decision, not an execution detail -- exactly what
-//         the owner asked not to be improvised unilaterally. "Weekly digest" has no digest job at
-//         all yet (none existed to reuse) -- same follow-on bucket.
+//       · Device push ("Push notifications on this device" above): REAL now. The three gaps the
+//         previous version of this comment listed are all closed: (a) a client-callable entry
+//         point -- supabase/functions/send-push, called fire-and-forget from notifyTimeOffEvent()
+//         itself; (b) per-user push targeting -- scripts/lib/notification-targets.mjs's
+//         resolveTargetUserIds(), shared by both the Node delivery path and this new function, so
+//         target_user_ids (not just target_roles) now resolves to one specific person's own
+//         subscription(s); (c) THIS toggle's own saved value is checked -- but server-side, inside
+//         send-push, because user_settings is strictly own-row RLS and the approver's/requester's
+//         browser (whoever triggers the OTHER person's notification) can never read it. See
+//         notifyTimeOffEvent()'s own header comment for exactly why the check sits there instead
+//         of here. ⚠️ Deploy itself (`supabase functions deploy send-push`) + the VAPID secrets
+//         were NOT run from this session -- see memory/finding-timeoff-push-delivery-2026-12-07.md.
+//       · Email ("Email reminders" above) and "Weekly digest": still NOT wired, unchanged,
+//         deliberately out of scope for the push dispatch too -- Resend's shared, unverified
+//         sender domain (`onboarding@resend.dev`, resend-notify.mjs's EMAIL_TO) cannot deliver to
+//         an arbitrary employee's own address until the owner verifies a real sending domain, a
+//         DNS/ownership decision only they can make. "Weekly digest" also still has no digest job
+//         to reuse. Both remain real follow-ons, not claimed done.
 //   - Sign Out calls the SAME `supabase.auth.signOut()` AuthGate.js's own real sign-out button
 //     already calls -- a real action, not a stub, unchanged by this pass.
 const _NOTIF_PREFS_KEY = 'mf_timeoff_notif_prefs_v1';
@@ -3172,7 +3191,14 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
 // ============================================================================
 // Shell
 // ============================================================================
-export function TimeOffPanel({ onClose }) {
+// initialApprovalRequestId (Task 3, 2026-12-07 push dispatch) -- App.js's `timeOffReqId` raw
+// query-param reader hands this down when the URL carried `?panel=time-off&req=<id>` (a click on
+// the "New time off request to review" push notification's deep link -- see
+// notifyTimeOffEvent()'s/push-targets.js's own comments for how `req` gets there). Switches
+// straight to Approvals once loadAll() resolves and this viewer is confirmed to actually HAVE an
+// approvals tab -- a stale/forwarded link opened by someone with no approval authority still
+// lands on the normal My Time Off tab, never a tab they can't see.
+export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
   const [me, setMe] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -3319,6 +3345,19 @@ export function TimeOffPanel({ onClose }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewingAsEmployee]);
 
+  // Deep link from a push notification's "New time off request to review" click (see
+  // TimeOffPanel's own `initialApprovalRequestId` prop comment above) -- switches to Approvals
+  // once loading resolves, but ONLY if this viewer actually has one (`iOversee`/`isAdmin`
+  // computed inline here, same formula the "Employee view" effect just above already uses,
+  // rather than the `const iOversee` further down -- this hook has to run before this
+  // component's `if (loading) return ...` early return below, same rules-of-hooks reason that
+  // effect's own inline `iOverseeNow` exists instead of reusing that later const).
+  useEffect(() => {
+    if (loading || !initialApprovalRequestId) return;
+    const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending');
+    if (isAdmin || iOverseeNow) setTab('approvals');
+  }, [loading, initialApprovalRequestId, isAdmin, requests, me?.id]);
+
   // Forces this whole subtree to the standalone fixed light palette defined in meridian.css under
   // [data-timeoff-root] -- see that block's own header comment for why (owner decision,
   // 2026-12-06: always white/light here, independent of the app's current theme/colorMode).
@@ -3377,7 +3416,7 @@ export function TimeOffPanel({ onClose }) {
       tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
       tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
-        balanceChangeRequests }),
+        balanceChangeRequests, highlightRequestId: initialApprovalRequestId }),
       tab === 'team-balances' && h(TeamBalancesTab, {
         me, directReports: myDirectReports, balances,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,

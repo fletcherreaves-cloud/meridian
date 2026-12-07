@@ -155,3 +155,51 @@ describe('deliverAppNotification — target_roles (task #91)', () => {
     expect(pushedSubIds).toEqual(['sub-gm-unrestricted']);
   });
 });
+
+// 2026-12-07 (Time Off dispatch) — target_user_ids, the first producer needing PERSONAL (not
+// role/store-scoped) push targeting. notifyTimeOffEvent() (src/lib/supabase.js) sets this on
+// every Time Off lifecycle notification.
+describe('deliverAppNotification — target_user_ids (2026-12-07)', () => {
+  const subs = [
+    { id: 'sub-a', user_id: 'u-a', endpoint: 'e1', p256dh: 'p', auth_key: 'a' },
+    { id: 'sub-b', user_id: 'u-b', endpoint: 'e2', p256dh: 'p', auth_key: 'a' },
+  ];
+  let profilesCalled = false;
+  const supabase = {
+    from: (table) => ({
+      select: () => {
+        if (table === 'profiles') profilesCalled = true;
+        return Promise.resolve(table === 'push_subscriptions' ? { data: subs, error: null } : { data: [], error: null });
+      },
+    }),
+  };
+
+  beforeEach(() => { profilesCalled = false; });
+
+  it('pushes only to the targeted user\'s own subscription(s)', async () => {
+    const row = { title: 't', detail: 'd', link: 'time-off', severity: 'info', notify_push: true, notify_email: false, target_user_ids: ['u-a'] };
+    await deliverAppNotification(row, { supabase });
+    const pushedSubIds = sendWebPushMock.mock.calls.map(([sub]) => sub.id);
+    expect(pushedSubIds).toEqual(['sub-a']);
+  });
+
+  it('never fetches profiles — target_user_ids is resolved without the role/accessible_locs join', async () => {
+    const row = { title: 't', notify_push: true, notify_email: false, target_user_ids: ['u-a'] };
+    await deliverAppNotification(row, { supabase });
+    expect(profilesCalled).toBe(false);
+  });
+
+  it('target_user_ids wins outright over an also-set target_roles — never widened to a role broadcast', async () => {
+    const row = { title: 't', notify_push: true, notify_email: false, target_user_ids: ['u-b'], target_roles: ['gm', 'vp'] };
+    await deliverAppNotification(row, { supabase });
+    const pushedSubIds = sendWebPushMock.mock.calls.map(([sub]) => sub.id);
+    expect(pushedSubIds).toEqual(['sub-b']);
+    expect(profilesCalled).toBe(false); // target_roles never even gets consulted
+  });
+
+  it('an empty target_user_ids array falls through to broadcast, same as unset', async () => {
+    const row = { title: 't', notify_push: true, notify_email: false, target_user_ids: [] };
+    await deliverAppNotification(row, { supabase });
+    expect(sendWebPushMock).toHaveBeenCalledTimes(subs.length);
+  });
+});

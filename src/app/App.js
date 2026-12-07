@@ -1560,6 +1560,16 @@ function App() {
     const raw = new URLSearchParams(typeof location !== 'undefined' ? location.search : '').get('panel');
     return raw === 'time-punches' ? 'punches' : 'schedule';
   });
+  // timeOffReqId (Task 3, 2026-12-07 push dispatch) -- the "new pending request" push
+  // notification's deep link carries a second query param (`req=<id>`, alongside `?panel=time-
+  // off`) so a click lands the approver straight on that request, not just the panel. Read ONCE
+  // on mount, same "raw param, once" shape as crewTab/aboveStoreInit above -- TimeOffPanel's own
+  // `initialApprovalRequestId` prop (below) decides what to do with it (switch to Approvals,
+  // scroll/highlight the matching card), this is just the URL read.
+  const [timeOffReqId] = useState(() => {
+    const sp = new URLSearchParams(typeof location !== 'undefined' ? location.search : '');
+    return sp.get('panel') === 'time-off' ? sp.get('req') : null;
+  });
   // forecastReportsTab (dispatch #106 Phase B) — which of ForecastReportsPanel's two internal
   // tabs to open, same pattern as schedTab/planningTab above. The 'fcst-accuracy'/
   // 'lifelenz-bridge' hub-tab dispatch branches below set this before routing to
@@ -5099,7 +5109,7 @@ function App() {
     // merges, wire a real callback here (e.g. a goRoute/openModal call into that screen) — that
     // one prop is the entire remaining integration step on this side.
     return h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {} },
-      h(TimeOffPanel, { onClose: () => {} }),
+      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId }),
     );
   }
 
@@ -5681,7 +5691,7 @@ function App() {
         subtitle:'Vacation & PTO',
         onBack:()=>goRoute(null),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(TimeOffPanel,{onClose:()=>goRoute(null)})),
+      }, h(TimeOffPanel,{onClose:()=>goRoute(null),initialApprovalRequestId:timeOffReqId})),
       routePanel==='stream-health'&&h(RoutePanelShell,{
         title:'📡 Stream Health',
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',

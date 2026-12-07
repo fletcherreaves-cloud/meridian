@@ -21,6 +21,7 @@
 // email notification already goes to) rather than a second address to maintain.
 import { sendWebPush } from './webpush-notify.mjs';
 import { postResend, EMAIL_TO } from './resend-notify.mjs';
+import { resolveTargetUserIds, filterSubscriptionsByUserIds } from './notification-targets.mjs';
 
 const APP_URL = process.env.MERIDIAN_APP_URL || 'https://meridianbi.vercel.app';
 
@@ -69,18 +70,21 @@ ${row.detail ? `<p style="margin:0 0 12px;font-size:13px">${row.detail}</p>` : '
 // with a matching role always qualifies regardless of `row.loc`. Joins client-side (two small
 // selects) rather than a SQL join, matching this file's own existing plain-`.select()` style —
 // push_subscriptions and profiles are both small tables at this repo's scale.
+//
+// `target_user_ids` (2026-12-07, Time Off dispatch) — resolved by the SAME shared helper
+// (notification-targets.mjs) the new client-callable send-push Edge Function uses, so the two
+// delivery paths can't drift on precedence. target_user_ids wins outright over target_roles when
+// both are set (see that module's own header for why) — checked first here, before ever reading
+// `profiles`, so a personally-targeted row (Time Off's own approve/deny/reopen) never pays for an
+// unneeded profiles fetch.
 async function subscriptionsFor(row, { supabase }) {
   const { data: subs, error: subErr } = await supabase.from('push_subscriptions').select('id,user_id,endpoint,p256dh,auth_key');
   if (subErr) { console.warn('[app-notification-delivery] push_subscriptions read error:', subErr.message); return []; }
+  if (row.target_user_ids?.length) return filterSubscriptionsByUserIds(subs, resolveTargetUserIds(row, null));
   if (!row.target_roles?.length) return subs || []; // unscoped — every existing producer's behavior, unchanged
   const { data: profiles, error: profErr } = await supabase.from('profiles').select('id,role,accessible_locs');
   if (profErr) { console.warn('[app-notification-delivery] profiles read error:', profErr.message); return []; }
-  const eligibleUserIds = new Set(
-    (profiles || [])
-      .filter(p => row.target_roles.includes(p.role) && (p.accessible_locs == null || (row.loc != null && p.accessible_locs.includes(row.loc))))
-      .map(p => p.id)
-  );
-  return (subs || []).filter(s => eligibleUserIds.has(s.user_id));
+  return filterSubscriptionsByUserIds(subs, resolveTargetUserIds(row, profiles));
 }
 
 /**
