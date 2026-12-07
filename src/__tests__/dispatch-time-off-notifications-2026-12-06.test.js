@@ -45,14 +45,20 @@ beforeEach(() => {
 });
 
 describe('notifyTimeOffEvent', () => {
-  it('inserts a target_user_ids row, in-app-bell-only (no push/email), of type time_off', async () => {
+  // notify_push flipped true 2026-12-07 (push delivery dispatch) -- see that function's own
+  // header comment in src/lib/supabase.js for why this is the real per-recipient-preference
+  // behavior and not a shortcut past it: the recipient's own saved push toggle can only be read
+  // server-side (send-push/index.ts, service-role), never from the caller of this function, so
+  // `notify_push: true` here means "wants push IF enabled," not "always pushes regardless."
+  // notify_email stays false, unchanged -- out of scope for this dispatch.
+  it('inserts a target_user_ids row, bell + push (not email), of type time_off', async () => {
     const res = await lib.notifyTimeOffEvent({ userId: 'requester-1', loc: '3708', title: 'Time off request approved', detail: '2026-12-10' });
     expect(res.saved).toBe(1);
     const rows = H.backend.table('app_notifications');
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       type: 'time_off', title: 'Time off request approved', detail: '2026-12-10', loc: '3708',
-      target_user_ids: ['requester-1'], notify_push: false, notify_email: false, link: 'time-off',
+      target_user_ids: ['requester-1'], notify_push: true, notify_email: false, link: 'time-off',
     });
   });
 

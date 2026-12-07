@@ -7120,11 +7120,46 @@ export async function countUnreadAppNotifications(forUserId = null) {
 // Plain insert, not upsert — each row is a distinct fired event, matching
 // eom_count_notifications' own convention (a producer's own fire-once/dedup logic, if any, is
 // its job, not this table's).
+// `.select('id')` (2026-12-07, Time Off push dispatch) — added so a caller can hand the new
+// row's id straight to sendPushForNotification() (below) without a second round trip. Purely
+// additive: every pre-existing call site only ever read `.saved`, never asserted the full
+// return-object shape (confirmed by reading every test that calls this through notifyTimeOffEvent/
+// notifyPanelOwners before adding this), so `ids` appearing alongside it changes nothing for them.
 export async function insertAppNotifications(rows) {
   if (!supabase || !rows?.length) return { saved: 0 };
-  const { error } = await supabase.from('app_notifications').insert(rows);
+  const { data, error } = await supabase.from('app_notifications').insert(rows).select('id');
   if (error) { console.warn('[app_notifications] insert error (table may not exist yet — run supabase/schema-app-notifications.sql):', error.message); return { saved: 0, error: error.message }; }
-  return { saved: rows.length };
+  return { saved: rows.length, ids: (data || []).map(r => r.id) };
+}
+
+// Fire-and-forget call to the send-push Edge Function (supabase/functions/send-push, 2026-12-07
+// Time Off push dispatch) — the client-callable entry point a live user action (approve/deny/
+// submit) needs to actually reach a subscriber's device, since the real VAPID sender
+// (scripts/lib/webpush-notify.mjs) is service-role + Node-`web-push`-only and only ever runs from
+// scheduled GitHub Actions scripts, never reachable from the browser. Mirrors triggerSync()'s own
+// fetch-to-`/functions/v1/<name>`-with-the-session-token shape (not supabase.functions.invoke,
+// matching this file's existing Edge-Function-calling convention) — see that function just above
+// for the identical pattern. Deliberately NOT awaited by any caller and never throws: a push
+// failing, or the function not being deployed yet, must never block or delay the real state
+// change it's attached to (the approve/deny/submit itself), same "never throws" discipline
+// notifyTimeOffEvent/decideTimeOffRequest already follow for the in-app-bell insert itself.
+export function sendPushForNotification(notificationId) {
+  if (!supabase || !notificationId) return;
+  (async () => {
+    try {
+      const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';
+      if (!sbUrl) return;
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      await fetch(`${sbUrl}/functions/v1/send-push`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` },
+        body: JSON.stringify({ notificationId }),
+      });
+    } catch (e) {
+      console.warn('[send-push] invoke error (non-fatal):', e?.message || e);
+    }
+  })();
 }
 
 // Convenience wrapper for the projection-ownership cross-user awareness ask (owner, 2026-11-07):
@@ -9270,21 +9305,44 @@ export async function submitTimeOffRequest({ personId, loc, bucket, startDate, e
 
 // General in-app notification, targeted at ONE specific person (app_notifications.target_user_ids
 // -- see src/engine/app-notifications.js's isNotificationForUser()), for a Time Off lifecycle
-// event (2026-12-06 dispatch). Deliberately in-app-bell ONLY for now: notifyPush/notifyEmail stay
-// false regardless of the recipient's own saved preference (TimeOffProfileScreen's "Push
-// notifications on this device" / "Email reminders" toggles), because real delivery on either
-// channel needs infrastructure that does not exist yet for a PERSONAL (not broadcast) event --
-// see that screen's own header comment for exactly what's missing on each channel and why this
-// isn't wired further tonight. Never throws -- a failed notification insert must never block the
-// real state change (the approve/deny/submit itself) it's attached to.
-export async function notifyTimeOffEvent({ userId, title, detail, loc } = {}) {
+// event (2026-12-06 dispatch, push delivery wired 2026-12-07).
+//
+// Push IS real now, via supabase/functions/send-push + sendPushForNotification() above --
+// notifyPush is always true (not conditional) because the recipient's own saved preference
+// (TimeOffProfileScreen's "Push notifications on this device" toggle, user_settings key
+// 'timeoff_notif_prefs') can NOT be read from here: that table is strictly own-row RLS
+// (schema-multitenant-phase2-rls.sql), so the CALLER of this function (the approver deciding
+// someone else's request, or the requester's own first-approver notify on submit) can never see
+// the TARGET's prefs, only their own. `notify_push: true` on the row means "this event wants push
+// IF the recipient has it enabled" -- the real per-recipient opt-out check happens server-side in
+// send-push/index.ts, which runs with service-role and can actually see it. This is the honest
+// shape of "respect the recipient's own saved preference" given where each piece of that
+// information is actually readable from -- not a shortcut past it.
+// Email stays false/unwired -- out of scope per this dispatch (blocked on a verified Resend
+// sending domain, a pending owner decision).
+// `requestId` (Task 3, "new pending request" deep link) -- ONLY the first-approver-on-submit call
+// site passes this; it lands in `payload.requestId` and send-push/push-targets.js's
+// buildPushUrl() appends it to the push's deep-link URL so a click lands the approver straight on
+// that request in My Approvals (src/app/App.js's `timeOffReqId` + ApprovalsTab's
+// `highlightRequestId`). Approve/deny/reopen notifications (the requester's own) have no action
+// to deep-link to, so they never pass it.
+// Never throws -- a failed notification insert (or a failed/undeployed push send) must never
+// block the real state change (the approve/deny/submit itself) it's attached to.
+export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId } = {}) {
   if (!supabase || !userId || !title) return { saved: 0 };
   try {
     const row = {
-      ...buildAppNotification({ type: 'time_off', title, detail, loc, severity: 'info', link: 'time-off', notifyPush: false, notifyEmail: false }),
+      ...buildAppNotification({
+        type: 'time_off', title, detail, loc, severity: 'info', link: 'time-off',
+        payload: requestId ? { requestId } : null,
+        notifyPush: true, notifyEmail: false,
+      }),
       target_user_ids: [userId],
     };
-    return await insertAppNotifications([row]);
+    const res = await insertAppNotifications([row]);
+    const id = res?.ids?.[0];
+    if (id) sendPushForNotification(id); // fire-and-forget, see that function's own header
+    return res;
   } catch (e) {
     console.warn('[time_off] notification insert error:', e.message);
     return { saved: 0, error: e.message };
