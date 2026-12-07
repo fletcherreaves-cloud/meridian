@@ -2194,7 +2194,15 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     onChanged();
   }
 
-  const COLS = '2.4fr .9fr .7fr .7fr auto';
+  // Trailing column is a FIXED width, never 'auto' -- header and data rows are each their own
+  // separate CSS grid (one div per row), so an 'auto' track resolves independently per grid: the
+  // header's near-empty 5th cell (a bare span) and a data row's 3-button actions cell are very
+  // different widths, which steals a different amount of space from the fr columns before it in
+  // each row -- exactly why STATUS/VACATION/PTO drifted further right in the header than in the
+  // data on screen (owner report, screenshot, 2026-12-07). A literal px width is deterministic
+  // across every row AND the header, so the columns always line up; the actions div below wraps
+  // instead of overflowing when a row shows all 3 buttons.
+  const COLS = '2.4fr .9fr .7fr .7fr 270px';
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -2317,10 +2325,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, pto ? fmtDaysAmount(availableDays(pto), policies) : '—'),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
             isEditing
-              ? div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+              ? div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, justifySelf: 'end' } },
                   btn({ onClick: () => save(row), style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' } }, 'Save'),
                   btn({ onClick: () => setEditing(null), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11.5, cursor: 'pointer' } }, 'Cancel'))
-              : div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+              : div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, justifySelf: 'end' } },
                   !row.personId && btn({ onClick: () => inviteRow(row), disabled: inviteBusy === row.key,
                     title: (row.preferredEmail || row.email) ? `Send a sign-in link to ${row.preferredEmail || row.email}` : 'No email on file -- use "Invite from Employee Roster" to add one, or "+ Add User Manually"',
                     style: { padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontSize: 11.5, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
@@ -3469,6 +3477,31 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'At risk of forfeiture'),
         div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, report.atRiskCount))),
     ),
+    // Vacation/PTO breakdown (owner ask, 2026-12-07: "make sure it distinguishes vacation from
+    // pto... use a table if it helps") -- the 4 KPI tiles above stay exactly as they were (every
+    // existing render test asserts their text is present); this is purely additive, splitting the
+    // same totals those tiles already show into their two real buckets, in the same house
+    // card-table-with-header-row style every other list in this file uses (Users & Balances,
+    // Eligibility Worksheet), not a literal HTML <table> -- consistent with the rest of the app.
+    card(div(null,
+      div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'Vacation vs. PTO'),
+      div({ style: {
+        display: 'grid', gridTemplateColumns: '1.1fr 1fr 1fr 1fr', gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+        fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
+      } }, span(null, 'Bucket'), span(null, 'Granted'), span(null, 'Used'), span(null, 'Utilization %')),
+      [
+        { label: 'Vacation', granted: report.vacationGrantedDays, used: report.vacationUsedDays, pct: report.vacationUtilizationPct },
+        { label: 'PTO', granted: report.ptoGrantedDays, used: report.ptoUsedDays, pct: report.ptoUtilizationPct },
+      ].map((b, idx) => div({ key: b.label, style: {
+        display: 'grid', gridTemplateColumns: '1.1fr 1fr 1fr 1fr', gap: 12, alignItems: 'center', padding: '10px 14px',
+        borderBottom: idx === 0 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+      } },
+        span({ style: { fontSize: 12.5, fontWeight: 700 } }, b.label),
+        span({ style: { fontSize: 12.5, fontWeight: 700 } }, b.granted.toFixed(1)),
+        span({ style: { fontSize: 12.5, fontWeight: 700 } }, b.used.toFixed(1)),
+        span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text2)' } }, b.pct == null ? '—' : (b.pct * 100).toFixed(1) + '%'),
+      )),
+    )),
     report.atRiskCount > 0 && Banner({ tone: 'warn' }, div(null,
       `${report.atRiskCount} ${report.atRiskCount === 1 ? 'person' : 'people'} in ${scopeNoun} ` +
       `${report.atRiskCount === 1 ? 'is' : 'are'} at risk of losing unused vacation/PTO days.` + (carryoverNote ? ' ' + carryoverNote : '') + ' ',
@@ -3500,21 +3533,35 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
           showAllEmployees ? 'Hide people' : 'View people →')),
       showAllEmployees && (!report.byPerson.length
         ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No balances on file for this scope.')
-        : div({ style: { display: 'flex', flexDirection: 'column' } }, report.byPerson.map((p, idx) =>
-          btn({
-            key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
-            style: {
-              display: 'grid', gridTemplateColumns: '1.6fr 1.2fr 1fr 1fr', gap: 12, alignItems: 'center', width: '100%',
-              padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
-              borderBottom: idx < report.byPerson.length - 1 ? '.5px solid var(--bdr)' : 'none',
-              cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+        // Real header row + Vacation/PTO as their OWN columns (owner ask, 2026-12-07: "make sure
+        // it distinguishes vacation from pto... use a table if it helps") -- was one blended
+        // "granted"/"used/avail" pair; now each bucket gets its own granted + used/avail pair, so
+        // the two numbers are never conflated. Same grid-table house style as Users & Balances/
+        // the Eligibility Worksheet, not a literal <table> -- consistent with the rest of the app.
+        : div({ style: { overflowX: 'auto' } },
+          div({ style: {
+            display: 'grid', gridTemplateColumns: '1.6fr 1.1fr .9fr 1.1fr .9fr 1.1fr', gap: 12, padding: '8px 14px',
+            borderBottom: '.5px solid var(--bdr)', minWidth: 640, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
+            textTransform: 'uppercase', letterSpacing: '.04em',
+          } },
+            span(null, 'Name'), span(null, 'Store'), span(null, 'Vacation granted'), span(null, 'Vacation used/avail'), span(null, 'PTO granted'), span(null, 'PTO used/avail')),
+          report.byPerson.map((p, idx) =>
+            btn({
+              key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
+              style: {
+                display: 'grid', gridTemplateColumns: '1.6fr 1.1fr .9fr 1.1fr .9fr 1.1fr', gap: 12, alignItems: 'center', width: '100%', minWidth: 640,
+                padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+                borderBottom: idx < report.byPerson.length - 1 ? '.5px solid var(--bdr)' : 'none',
+                cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+              },
             },
-          },
-            span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
-            span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
-            span({ style: { fontSize: 12, color: 'var(--text2)', whiteSpace: 'nowrap' } }, `${p.granted.toFixed(1)} granted`),
-            span({ style: { fontSize: 12.5, fontWeight: 700, color: p.available > 0 ? 'var(--text)' : 'var(--text3)', whiteSpace: 'nowrap' } }, `${p.used.toFixed(1)} used / ${p.available.toFixed(1)} avail`),
-          )))),
+              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
+              span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
+              span({ style: { fontSize: 12, color: 'var(--text2)', whiteSpace: 'nowrap' } }, p.vacationGranted.toFixed(1)),
+              span({ style: { fontSize: 12.5, fontWeight: 700, color: p.vacationAvailable > 0 ? 'var(--text)' : 'var(--text3)', whiteSpace: 'nowrap' } }, `${p.vacationUsed.toFixed(1)} / ${p.vacationAvailable.toFixed(1)}`),
+              span({ style: { fontSize: 12, color: 'var(--text2)', whiteSpace: 'nowrap' } }, p.ptoGranted.toFixed(1)),
+              span({ style: { fontSize: 12.5, fontWeight: 700, color: p.ptoAvailable > 0 ? 'var(--text)' : 'var(--text3)', whiteSpace: 'nowrap' } }, `${p.ptoUsed.toFixed(1)} / ${p.ptoAvailable.toFixed(1)}`),
+            )))),
     )),
     card(div(null,
       div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'Utilization by store'),
