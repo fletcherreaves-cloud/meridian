@@ -131,7 +131,13 @@ export function IconButton({ kind, tone = 'good', onClick, disabled, title, size
 // peer-tab bars (starting with Time Off's own restructure) should use this instead of adding a
 // 17th. `tabs`: [{id,label}]; `value`/`onChange` same contract as SegmentedPills above.
 export function UnderlineTabs({ tabs, value, onChange }) {
-  return div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap', borderBottom: '.5px solid var(--bdr)' } },
+  // Scrolls horizontally on one line instead of wrapping to a second row (owner report, live,
+  // 2026-12-07: "where the reports are listed let's make those scrollable in the same line...
+  // makes a difference on mobile") -- a wrapped tab bar breaks the underline look (the active
+  // tab's border no longer lines up under its own label once a sibling wraps below it), so this
+  // is the fix, not a narrower one. `overflowX:'auto'`, not `hidden`, per the panel contract's
+  // existing mobile-scroll convention for wide content.
+  return div({ style: { display: 'flex', gap: 4, flexWrap: 'nowrap', overflowX: 'auto', WebkitOverflowScrolling: 'touch', borderBottom: '.5px solid var(--bdr)' } },
     (tabs || []).map(t => h('button', {
       key: t.id, type: 'button', onClick: () => onChange(t.id),
       style: {
@@ -139,7 +145,7 @@ export function UnderlineTabs({ tabs, value, onChange }) {
         fontSize: 13, fontWeight: value === t.id ? 800 : 600,
         color: value === t.id ? 'var(--text)' : 'var(--text3)',
         borderBottom: value === t.id ? '2px solid var(--accent,#f5bc00)' : '2px solid transparent',
-        marginBottom: -1, whiteSpace: 'nowrap',
+        marginBottom: -1, whiteSpace: 'nowrap', flexShrink: 0,
       },
     }, t.label)));
 }
@@ -166,16 +172,19 @@ export function UnderlineTabs({ tabs, value, onChange }) {
 // inverts to near-white on a near-dark surface in dark mode, never a low-contrast or coincidental
 // match. `options`: [{id,label}]; same value/onChange contract as `SegmentedPills` above.
 export function CapsuleToggle({ options, value, onChange }) {
+  // Same mobile-scroll fix as UnderlineTabs above (owner report, 2026-12-07) -- a wrapped capsule
+  // (e.g. the Reports "Scope" tier picker, which can run to 7 options) used to stack onto a
+  // second row on a narrow screen; this keeps it one line and scrollable instead.
   return div({ style: {
     display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--surf2)',
-    borderRadius: 11, padding: 4, flexWrap: 'wrap',
+    borderRadius: 11, padding: 4, flexWrap: 'nowrap', overflowX: 'auto', WebkitOverflowScrolling: 'touch', maxWidth: '100%',
   }, role: 'group' },
     (options || []).map(opt => {
       const active = opt.id === value;
       return h('button', {
         key: opt.id, type: 'button', onClick: () => onChange(opt.id),
         style: {
-          padding: '7px 13px', borderRadius: 7, border: 'none', cursor: 'pointer',
+          padding: '7px 13px', borderRadius: 7, border: 'none', cursor: 'pointer', flexShrink: 0,
           fontSize: 12.5, fontWeight: 800, lineHeight: 1.2, whiteSpace: 'nowrap',
           background: active ? 'var(--text)' : 'transparent',
           color: active ? 'var(--surf)' : 'var(--text3)',

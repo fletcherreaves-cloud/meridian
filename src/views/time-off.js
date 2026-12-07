@@ -40,10 +40,12 @@ import { friendlyAuthError } from '../lib/auth-errors.js';
 import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
+  timeOffDetailReport, timeOffDetailReportCsvRows,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
 } from '../engine/time-off.js';
-import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
+import { autoGrantForRosterRow, grantTableSummary } from '../engine/time-off-grants.js';
+import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
@@ -329,6 +331,28 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     return rows;
   }, [requests, me?.id, loc, weekStartKey, weekEndKey, profilesById]);
 
+  // Mini calendar strip for "Off this week" (owner ask, 2026-12-07, bl-21: "could show a simple
+  // visual calendar ... highlighting the specific days teammates are already granted off -- so
+  // someone deciding when to request their own time off can see at a glance which days would
+  // stack coverage risk, before they even open the request form"). Deliberately a lightweight
+  // day-strip for the current week, not a full month grid -- that's TeamCalendarTab's own job
+  // (its own tab); this reuses offThisWeek's already-computed, already-store-scoped rows rather
+  // than a new query or getTimeOffOverlapCount() call (that helper answers "would MY new request
+  // overlap anyone," a different question from "which days already have someone off").
+  const weekDays = useMemo(() => {
+    const out = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(week.s.getTime() + i * 86400000);
+      out.push({ dk: dKey(d), dow: d.toLocaleDateString('en-US', { weekday: 'short' }), num: d.getDate() });
+    }
+    return out;
+  }, [week.s]);
+  const offCountByDay = useMemo(() => {
+    const m = {};
+    for (const day of weekDays) m[day.dk] = offThisWeek.filter(r => r.startDate <= day.dk && r.endDate >= day.dk).length;
+    return m;
+  }, [weekDays, offThisWeek]);
+
   // A balance card's footer line (mockup: "2.5 days pending approval" / "Resets Jan 1") -- real
   // pending days for that bucket when there are any, else the real carryover-policy outcome
   // (same three formulas AdminReportsTab's at-risk banner already derives from the same
@@ -564,6 +588,21 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       )),
       card(div({ style: { padding: 24, display: 'flex', flexDirection: 'column', gap: 2 } },
         div({ style: { fontSize: 16.5, fontWeight: 800, marginBottom: 8 } }, 'Off this week'),
+        loc && div({ style: { display: 'flex', gap: 6, marginBottom: 14 } },
+          weekDays.map(day => {
+            const count = offCountByDay[day.dk] || 0;
+            return div({
+              key: day.dk, title: count ? `${count} teammate${count === 1 ? '' : 's'} off` : 'Nobody off',
+              style: {
+                flex: 1, textAlign: 'center', padding: '7px 4px', borderRadius: 8,
+                background: count ? 'var(--accent,#f5bc00)' : 'var(--surf2)',
+                color: count ? '#fff' : 'var(--text3)',
+              },
+            },
+              div({ style: { fontSize: 9.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, day.dow),
+              div({ style: { fontSize: 14, fontWeight: 800, marginTop: 1 } }, day.num),
+              count > 0 && div({ style: { fontSize: 9.5, fontWeight: 700, marginTop: 1 } }, String(count)));
+          })),
         !offThisWeek.length
           ? div({ style: { fontSize: 12.5, color: 'var(--text3)', padding: '10px 0' } },
               loc ? 'Nobody from your store is off this week.' : 'No single store on file for you -- "off this week" needs one store.')
@@ -649,7 +688,7 @@ export function adminLandingSignals({
 export function ApprovalsTab({
   me, requests, profilesById, blackouts = [], onDecided, onOpenPerson,
   isAdmin = false, roster = [], balances = [], policies, accountStatus = [], dismissals = [], statusChanges, onGoToSync, onGoToReports,
-  balanceChangeRequests = [], highlightRequestId = null,
+  balanceChangeRequests = [], highlightRequestId = null, demoMode = false,
 }) {
   const [busyId, setBusyId] = useState(null);
   const [balanceBusyId, setBalanceBusyId] = useState(null);
@@ -731,9 +770,9 @@ export function ApprovalsTab({
 
   async function decide(id, status, comment) {
     setBusyId(id);
-    await decideTimeOffRequest({ id, status, comment });
+    if (!demoMode) await decideTimeOffRequest({ id, status, comment });
     setBusyId(null);
-    onDecided();
+    onDecided(id, status);
   }
 
   // Deny-reason prompt state -- holds the request waiting on a reason, not just a boolean, so
@@ -742,13 +781,15 @@ export function ApprovalsTab({
 
   async function overrideApprove(r) {
     setBusyId(r.id);
-    await decideTimeOffRequest({ id: r.id, status: 'approved' });
-    await writeTimeOffAuditLog({
-      action: 'request.override_approve', targetType: 'time_off_requests', targetId: r.id,
-      after: { loc: r.loc, startDate: r.startDate, endDate: r.endDate, overriddenBy: me?.id },
-    });
+    if (!demoMode) {
+      await decideTimeOffRequest({ id: r.id, status: 'approved' });
+      await writeTimeOffAuditLog({
+        action: 'request.override_approve', targetType: 'time_off_requests', targetId: r.id,
+        after: { loc: r.loc, startDate: r.startDate, endDate: r.endDate, overriddenBy: me?.id },
+      });
+    }
     setBusyId(null);
-    onDecided();
+    onDecided(r.id, 'approved');
   }
 
   const kpiRow = div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
@@ -2082,12 +2123,19 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   }, [hireDates]);
 
   // Computes AND applies the suggested grant for one row -- a no-op (but never an error) for a
-  // row with no personId (no login yet -- nothing to write a balance against) or an unmatched/
-  // ineligible job code (autoGrantForRosterRow's own matched/eligible flags).
+  // row with no personId (no login yet -- nothing to write a balance against) or an ineligible
+  // job code (autoGrantForRosterRow's own `eligible` flag -- true either for a real per-title
+  // benefit-guide match, or for an unmapped title that falls back to the org-wide default below).
+  // `fallback` (owner report, 2026-12-07) is the Grant & Carryover screen's own vacation/PTO
+  // numbers -- previously read nowhere at all; now the one place they actually do something, for
+  // the one case the benefit guide's job-title table doesn't cover.
   async function applyAutoGrantsTo(row) {
     if (!row.personId) return { applied: 0 };
-    const auto = autoGrantForRosterRow(row, { hireDateByKey, asOfYear: year });
-    if (!auto.matched || !auto.eligible) return { applied: 0 };
+    const auto = autoGrantForRosterRow(row, {
+      hireDateByKey, asOfYear: year,
+      fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
+    });
+    if (!auto.eligible) return { applied: 0 };
     const results = await Promise.all([
       applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'vacation', year, grantedDays: auto.vacationDays }),
       applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'pto', year, grantedDays: auto.ptoDaysPerYear }),
@@ -2757,11 +2805,45 @@ export function AdminGrantCarryoverTab({ policies, onChanged }) {
   }
 
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const benefitRows = useMemo(() => grantTableSummary(), []);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Org-wide'), h(PageTitle, null, 'Grant & Carryover')),
+    // Per-title benefit guide (owner report, live, 2026-12-07: "need the grant and carryover
+    // screen to be more intuitive... front load time off awards based on job title and
+    // referenced against benefit guide allotment. it is not a one size fits all") -- this table
+    // is the REAL grant policy and was already live (engine/time-off-grants.js's
+    // GRANT_TABLE_BY_JOB_CODE, wired into Users & Balances' "Apply Auto Grants") before this
+    // screen ever showed it; previously the only thing an admin saw here was the single flat
+    // "Annual grant" number below, which reads as THE policy but isn't -- it's a fallback (see
+    // next card). Read-only: this is sourced from the real benefit guide document, not something
+    // to freely retype in a text box and risk drifting from it.
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Per-title benefit guide'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        'The real policy, by job title -- not an org-wide flat number. Applied automatically via ' +
+        '"Apply Auto Grants" in Users & Balances (never overwrites a value an admin already set by hand).'),
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4 } },
+        div({ style: { display: 'grid', gridTemplateColumns: '1.6fr 1fr .8fr', gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)' } },
+          span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr')),
+        benefitRows.map((g, idx) => div({ key: g.label, style: {
+          display: 'grid', gridTemplateColumns: '1.6fr 1fr .8fr', gap: 10, padding: '8px 4px', fontSize: 12.5,
+          borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+        } },
+          div(null,
+            div({ style: { fontWeight: 700 } }, g.label),
+            div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
+          span({ style: { color: 'var(--text2)' } }, g.scheduleText),
+          span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear))),
+      ),
+      div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' } },
+        'All titles are use-it-or-lose-it (no carryover) per the benefit guide, independent of the org-wide carryover rule below.'),
+    )),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
-      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Annual grant'),
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Org-wide default (unmapped job titles only)'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        'Only applies when someone\'s job title isn\'t in the benefit guide table above -- it is the ' +
+        'fallback for that gap, never an override of a real per-title entitlement.'),
       div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
         div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Vacation days / year'),
           h('input', { type: 'number', value: form.vacationDaysPerYear ?? '', onChange: e => setForm({ ...form, vacationDaysPerYear: Number(e.target.value) }),
@@ -2778,8 +2860,9 @@ export function AdminGrantCarryoverTab({ policies, onChanged }) {
           h('select', { value: form.grantDay ?? 1, onChange: e => setForm({ ...form, grantDay: Number(e.target.value) }),
             style: { flex: 1, padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
             Array.from({ length: 28 }, (_, i) => i + 1).map(d => h('option', { key: d, value: d }, d))))),
-
-      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+    )),
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
+      div(null,
         div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, 'Carryover rule'),
         h(SegmentedPills, {
           value: form.carryoverRule || 'use_it_or_lose_it', onChange: v => setForm({ ...form, carryoverRule: v }),
@@ -2957,6 +3040,15 @@ const REPORT_TIERS = [
   { id: 'patch', label: 'Patch' },
   { id: 'location', label: 'Location' },
   { id: 'individual', label: 'Individual' },
+  // Arbitrary multi-location scope (owner ask, 2026-12-07: "all reports should be scoped or
+  // scopable to user defined locations... need to be able to select multiple locations as well
+  // that may not be in same patch"). Every other tier picks ONE named instance (one patch, one
+  // operator...); this is the one that doesn't fit a single named group, so it reuses the SAME
+  // `{level:'multi', ids:[...]}` value shape and LocationSelector `multi:true` picker Users &
+  // Balances already has (line ~1696) rather than inventing a second multi-select affordance --
+  // `_reportsScopeLocs()`'s existing fallthrough to `locationSelectorLocs()` already resolves it
+  // for free, no engine change needed.
+  { id: 'custom', label: 'Custom' },
 ];
 
 function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
@@ -2968,6 +3060,11 @@ function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
   if (scopeValue.level === 'om') return `OM: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'patch') return `Patch: ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id}`;
   if (scopeValue.level === 'store') return `Location: ${sName(scopeValue.id)}`;
+  if (scopeValue.level === 'multi') {
+    const ids = scopeValue.ids || [];
+    if (!ids.length) return 'Custom: no locations selected';
+    return `Custom: ${ids.length} location${ids.length === 1 ? '' : 's'} (${ids.slice(0, 3).map(sName).join(', ')}${ids.length > 3 ? ', …' : ''})`;
+  }
   return 'Organization (all stores)';
 }
 
@@ -3033,6 +3130,10 @@ export function reportsTierScope(tier, { me, tree, roster } = {}) {
   if (tier === 'om') return { scopeValue: { level: 'om', id: own.om || Object.keys(omGroups())[0] || null }, individualPersonId: '' };
   if (tier === 'patch') return { scopeValue: { level: 'patch', id: own.patch || t.patches[0]?.id || null }, individualPersonId: '' };
   if (tier === 'location') return { scopeValue: { level: 'store', id: own.store || t.locs[0] || null }, individualPersonId: '' };
+  // 'custom' (owner ask, 2026-12-07) has no single natural default -- picking an arbitrary set
+  // is a deliberate act, not something to pre-guess -- so it starts empty and the admin builds
+  // the list via the LocationSelector `multi:true` picker rendered for this tier.
+  if (tier === 'custom') return { scopeValue: { level: 'multi', ids: [] }, individualPersonId: '' };
   if (tier === 'individual') {
     const withLogin = (roster || []).filter(r => r.personId);
     const ownPerson = me?.id && withLogin.some(r => r.personId === me.id) ? me.id : (withLogin[0]?.personId || '');
@@ -3116,6 +3217,11 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // default so the common case (nobody's checking this) stays a one-line banner.
   const [showAtRisk, setShowAtRisk] = useState(false);
   useEffect(() => { setShowAtRisk(false); }, [scopeValue, individualPersonId]);
+  // "View all employees" toggle (owner ask, 2026-12-07: "need to see list of all associated
+  // employees and grants and balances") -- same collapsed-by-default convention as showAtRisk
+  // above; report.byPerson (engine/time-off.js) already has the full list, this just surfaces it.
+  const [showAllEmployees, setShowAllEmployees] = useState(false);
+  useEffect(() => { setShowAllEmployees(false); }, [scopeValue, individualPersonId]);
   const year = YEAR();
   // Falls back to profilesById (owner report, live, 2026-12-07: the at-risk CSV/screen list
   // showed a raw uuid for the owner's own account) -- admin/owner roles are deliberately excluded
@@ -3135,7 +3241,9 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // managed, undone or just reviewed."
   const deniedCount = requests.filter(r => r.status === 'denied').length;
   const REPORTS_SECTIONS = [
+    { id: 'snapshot', label: 'Snapshot' },
     { id: 'utilization', label: 'Utilization' },
+    { id: 'detail', label: 'Detail' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
   ];
@@ -3183,6 +3291,25 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     balances, policies, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
   }), [balances, policies, year, scopeLocs, individualPersonId]);
 
+  // Detail report (owner ask, 2026-12-07: per-individual, per-request detail with requested/
+  // decided dates and who decided/cancelled) -- audit log loaded only once the Detail tab is
+  // actually opened (same lazy-load-on-first-view convention AdminDenialsTab's own effect uses),
+  // not eagerly for every Reports session. Unfiltered by status here -- that's each report's own
+  // onscreen choice (AdminDetailReportTab); this feeds the shared scope card's "N requests" count,
+  // which describes the SCOPE, not whichever status filter happens to be selected right now.
+  const [detailAuditLog, setDetailAuditLog] = useState([]);
+  const [loadingDetailLog, setLoadingDetailLog] = useState(true);
+  useEffect(() => {
+    if (section !== 'detail') return;
+    let alive = true;
+    setLoadingDetailLog(true);
+    loadTimeOffAuditLog({ limit: 1000 }).then(rows => { if (alive) { setDetailAuditLog(rows); setLoadingDetailLog(false); } });
+    return () => { alive = false; };
+  }, [section]);
+  const detailReport = useMemo(() => timeOffDetailReport({
+    requests, auditLog: detailAuditLog, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+  }), [requests, detailAuditLog, scopeLocs, individualPersonId]);
+
   const scopeLabel = _reportsScopeLabel(scopeValue, individualPersonId, nameOf);
   // A plain noun phrase for the at-risk banner's sentence ("N people in <noun> are at risk…") --
   // kept separate from scopeLabel (the "Viewing: <label>" line's own tier-prefixed form) rather
@@ -3199,7 +3326,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     : 'this scope';
 
   function doExportCsv() {
-    const { headers, rows } = timeOffReportCsvRows(report, { nameOf, storeLabelOf });
+    const { headers, rows } = timeOffReportCsvRows(report, { nameOf, storeLabelOf, includeAllEmployees: true, generatedAt: new Date().toLocaleString() });
     exportReportCSV({ filename: `time-off-utilization_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`, headers, rows });
   }
 
@@ -3212,10 +3339,11 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   async function doExportPdf() {
     setPdfStatus('busy');
     try {
-      const { headers, rows } = timeOffReportCsvRows(report, { nameOf, storeLabelOf });
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = timeOffReportCsvRows(report, { nameOf, storeLabelOf, includeAllEmployees: true, generatedAt });
       await exportReportPDF({
         filename: `time-off-utilization_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`,
-        title: 'Time Off Utilization', subtitle: `${scopeLabel} · FY${year}`, headers, rows,
+        title: 'Time Off Utilization', subtitle: `${scopeLabel} · FY${year} · Generated ${generatedAt}`, headers, rows,
       });
     } finally {
       setPdfStatus('idle');
@@ -3227,30 +3355,35 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       ? `Carryover is capped at ${report.carryoverCapDays ?? '—'} day${report.carryoverCapDays === 1 ? '' : 's'} -- anything over that is forfeited when the year resets Jan 1.`
       : 'Carryover is use-it-or-lose-it -- any unused balance is forfeited when the year resets Jan 1.';
 
-  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
-    h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
-    section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
-      div(null, h(Eyebrow, null, 'Utilization & balance reporting'), h(PageTitle, null, 'Utilization')),
-      div({ style: { display: 'flex', gap: 8 } },
-        btn({ onClick: doExportCsv,
-          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '⬇ Export CSV'),
-        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
-          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
-          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
-    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+  // Shared scope card (owner ask, 2026-12-07: "all reports should be scoped or scopable to user
+  // defined locations... need to be able to select multiple locations as well") -- rendered once
+  // for every report tab that honors scope (Utilization and Detail so far), rather than once per
+  // tab, so scope/tier state is a single source of truth and a future report only has to read
+  // scopeLocs/scopePersonId, not rebuild a picker. `scopeCountLabel` is each section's own
+  // "N of what" phrase, since Utilization counts people and Detail counts requests.
+  const scopeCountLabel = section === 'detail'
+    ? `${detailReport.count} request${detailReport.count === 1 ? '' : 's'}`
+    : `${report.peopleCount} ${report.peopleCount === 1 ? 'person' : 'people'} · FY${year}`;
+  const scopeCard = card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Scope'),
       h(CapsuleToggle, { options: REPORT_TIERS, value: tier, onChange: pickTier }),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: 'var(--text3)' } },
-        span(null, `Viewing: ${scopeLabel} · ${report.peopleCount} ${report.peopleCount === 1 ? 'person' : 'people'} · FY${year}`),
-        !changing && btn({
+        span(null, `Viewing: ${scopeLabel} · ${scopeCountLabel}`),
+        tier !== 'custom' && !changing && btn({
           onClick: () => setChanging(true), type: 'button',
           style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 12, cursor: 'pointer', padding: 0 },
         }, 'change →'),
       ),
-      changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+      // Custom tier (owner ask, 2026-12-07) is "build an arbitrary list", not "pick one named
+      // instance" -- so it gets the SAME always-visible multi:true LocationSelector picker
+      // Users & Balances already uses, not the single-choice "change →" dropdown every other
+      // tier uses. scopeValue is already {level:'multi', ids:[...]} (reportsTierScope's default
+      // for this tier), so setScopeValue is a drop-in onChange.
+      tier === 'custom' && h(LocationSelector, {
+        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+        mode: 'full', variant: 'dropdown', multi: true, value: scopeValue, onChange: setScopeValue,
+      }),
+      tier !== 'custom' && changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
         // Search box (owner ask, 2026-12-06) -- only once a tier's own instance list is long
         // enough to actually need narrowing down; a tiny Organization/DO list doesn't.
         changeOptions.length > 6 && h('input', {
@@ -3265,8 +3398,29 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
           filteredChangeOptions.map(o => h('option', { key: o.id, value: o.id }, o.label))),
         changeSearch.trim() && !filteredChangeOptions.length && span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'No matches.'),
         btn({ onClick: () => { setChanging(false); setChangeSearch(''); }, type: 'button', style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: 12, cursor: 'pointer' } }, 'Cancel')),
-    )),
-    !individualPersonId && scopeLocs != null && h(ScopeStructureCard, { scopeLocs, roster, tier }),
+    ));
+  const scopeStructureCard = !individualPersonId && scopeLocs != null && h(ScopeStructureCard, { scopeLocs, roster, tier });
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
+    h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
+    (section === 'utilization' || section === 'detail' || section === 'snapshot') && scopeCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot') && scopeStructureCard,
+    section === 'snapshot' && h(AdminSnapshotTab, {
+      requests, balances, policies, roster,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+      scopeLabel, onOpenPerson,
+    }),
+    section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Utilization & balance reporting'), h(PageTitle, null, 'Utilization')),
+      div({ style: { display: 'flex', gap: 8 } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
       card(div({ style: { padding: 14 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Days granted'),
@@ -3305,6 +3459,30 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         )))),
     ),
     card(div(null,
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderBottom: showAllEmployees ? '.5px solid var(--bdr)' : 'none' } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, `All employees · ${report.peopleCount}`),
+        btn({ onClick: () => setShowAllEmployees(s => !s), type: 'button',
+          style: { background: 'none', border: 'none', padding: 0, fontWeight: 700, fontSize: 12, textDecoration: 'underline', cursor: 'pointer', color: 'var(--accent,#f5bc00)' } },
+          showAllEmployees ? 'Hide people' : 'View people →')),
+      showAllEmployees && (!report.byPerson.length
+        ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No balances on file for this scope.')
+        : div({ style: { display: 'flex', flexDirection: 'column' } }, report.byPerson.map((p, idx) =>
+          btn({
+            key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
+            style: {
+              display: 'grid', gridTemplateColumns: '1.6fr 1.2fr 1fr 1fr', gap: 12, alignItems: 'center', width: '100%',
+              padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              borderBottom: idx < report.byPerson.length - 1 ? '.5px solid var(--bdr)' : 'none',
+              cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+            },
+          },
+            span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
+            span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
+            span({ style: { fontSize: 12, color: 'var(--text2)', whiteSpace: 'nowrap' } }, `${p.granted.toFixed(1)} granted`),
+            span({ style: { fontSize: 12.5, fontWeight: 700, color: p.available > 0 ? 'var(--text)' : 'var(--text3)', whiteSpace: 'nowrap' } }, `${p.used.toFixed(1)} used / ${p.available.toFixed(1)} avail`),
+          )))),
+    )),
+    card(div(null,
       div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'Utilization by store'),
       !report.byStore.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No balances on file for this scope.')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 0 } }, report.byStore.map((g, idx) =>
@@ -3321,8 +3499,196 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
           ))),
     )),
     ),
+    section === 'detail' && h(AdminDetailReportTab, {
+      requests, auditLog: detailAuditLog, loadingLog: loadingDetailLog, nameOf, storeLabelOf,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+      scopeLabel, onOpenPerson,
+    }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
+  );
+}
+
+const _DETAIL_STATUS_OPTIONS = [
+  { id: 'pending', label: 'Pending', tone: 'warn' },
+  { id: 'approved', label: 'Approved', tone: 'good' },
+  { id: 'denied', label: 'Denied', tone: 'crit' },
+  { id: 'cancelled', label: 'Cancelled', tone: 'muted' },
+];
+
+// Time Off Detail report (owner ask, 2026-12-07: "create a report that goes into detail by scope
+// of days off by individual with date as well... could include columns for requested date,
+// approved date as well... select pending, denied (with reason), approved and canceled (noting
+// who canceled it, user or someone else)... Add current date and time to report pull as well for
+// records"). Scope (scopeLocs/scopePersonId/scopeLabel) comes from AdminReportsTab's shared scope
+// card, same source Utilization reads -- this tab adds its own status-filter chips on top. The
+// audit log is loaded ONCE by the parent the first time this tab opens (`auditLog`/`loadingLog`
+// props) rather than re-fetched here, since AdminDenialsTab's identical load would otherwise run
+// a second time for the exact same rows.
+function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLabelOf, scopeLocs, scopePersonId, scopeLabel, onOpenPerson }) {
+  const [statusFilter, setStatusFilter] = useState(_DETAIL_STATUS_OPTIONS.map(o => o.id));
+  const toggleStatus = id => setStatusFilter(cur => cur.includes(id) ? cur.filter(s => s !== id) : [...cur, id]);
+
+  const report = useMemo(() => timeOffDetailReport({
+    requests, auditLog, scopeLocs, scopePersonId,
+    statusFilter: statusFilter.length < _DETAIL_STATUS_OPTIONS.length ? statusFilter : null,
+  }), [requests, auditLog, scopeLocs, scopePersonId, statusFilter]);
+
+  const bucketLabelOf = b => BUCKET_LABEL[b] || b;
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  const fileBase = `time-off-detail_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+
+  function doExportCsv() {
+    const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt });
+      await exportReportPDF({ filename: fileBase, title: 'Time Off Detail', subtitle: `${scopeLabel} · Generated ${generatedAt}`, headers, rows });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Per-request detail'), h(PageTitle, null, 'Detail')),
+      div({ style: { display: 'flex', gap: 8 } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 8 } },
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Status'),
+      div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, _DETAIL_STATUS_OPTIONS.map(o => {
+        const on = statusFilter.includes(o.id);
+        return btn({
+          key: o.id, type: 'button', onClick: () => toggleStatus(o.id),
+          style: {
+            padding: '6px 12px', borderRadius: 999, border: `1px solid ${on ? 'var(--accent,#f5bc00)' : 'var(--bdr)'}`,
+            background: on ? 'var(--accent,#f5bc00)' : 'transparent', color: on ? '#1a1300' : 'var(--text2)',
+            fontWeight: 700, fontSize: 12, cursor: 'pointer',
+          },
+        }, o.label);
+      })),
+      !statusFilter.length && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } }, 'No status selected -- showing nothing.'),
+    )),
+    loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading decision history…')
+      : !report.rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No requests match this scope and status filter.')
+      : card(div({ style: { display: 'flex', flexDirection: 'column' } }, report.rows.map((r, idx) => {
+          const statusOpt = _DETAIL_STATUS_OPTIONS.find(o => o.id === r.status);
+          const decidedByText = r.status === 'cancelled'
+            ? (r.cancelledBySelf == null ? '—' : r.cancelledBySelf ? 'Self (employee)' : (r.decidedByActorId ? nameOf(r.decidedByActorId) : 'Someone else'))
+            : (r.decidedByActorId ? nameOf(r.decidedByActorId) : '—');
+          return btn({
+            key: r.id, onClick: () => onOpenPerson && onOpenPerson(r.personId), type: 'button',
+            style: {
+              display: 'grid', gridTemplateColumns: '1.3fr .8fr .8fr .8fr 1.3fr .9fr 1.1fr', gap: 10, alignItems: 'center', width: '100%',
+              padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              borderBottom: idx < report.rows.length - 1 ? '.5px solid var(--bdr)' : 'none',
+              cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+            },
+          },
+            span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
+            span({ style: { fontSize: 11.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.loc ? storeLabelOf(r.loc) : 'District/patch'),
+            span({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'nowrap' } }, bucketLabelOf(r.bucket)),
+            h(StatusPill, { label: statusOpt?.label || r.status, tone: statusOpt?.tone || 'muted' }),
+            span({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'nowrap' } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
+            span({ style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
+            div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              decidedByText + (r.denyReason ? ` · "${r.denyReason}"` : '')),
+          );
+        }))),
+  );
+}
+
+// Snapshot report (owner ask, live, 2026-12-07: "an easy way report to pull up a store or patch
+// to see current status of requests and balances and other good metrics. Incorporate more data
+// represented in boxes and charts and calendars to help"). Pulls together numbers already
+// computed elsewhere in Reports (timeOffUtilizationReport for balances/at-risk, a plain status
+// filter over `requests` for pending/this-week) rather than a third parallel aggregation -- this
+// tab's job is presentation (stat tiles + a calendar + a by-store bar list), not new math. Same
+// scope (scopeLocs/scopePersonId/scopeLabel) as Utilization and Detail, from the shared scope
+// card above.
+function AdminSnapshotTab({ requests, balances, policies, roster, scopeLocs, scopePersonId, scopeLabel, onOpenPerson }) {
+  const year = YEAR();
+  const scoped = useMemo(() => requests.filter(r => {
+    if (scopePersonId) return r.personId === scopePersonId;
+    if (scopeLocs) return !!r.loc && scopeLocs.includes(unpadLoc(r.loc));
+    return true;
+  }), [requests, scopeLocs, scopePersonId]);
+
+  const util = useMemo(() => timeOffUtilizationReport({ balances, policies, year, scopeLocs, scopePersonId }), [balances, policies, year, scopeLocs, scopePersonId]);
+
+  const week = thisWeek();
+  const weekStartKey = dKey(week.s), weekEndKey = dKey(week.e);
+  const pendingCount = scoped.filter(r => r.status === 'pending').length;
+  const offThisWeekCount = scoped.filter(r => r.status === 'approved' && r.startDate <= weekEndKey && r.endDate >= weekStartKey).length;
+
+  const today = new Date();
+  const month = useMemo(() => teamCalendarMonth({ year: today.getFullYear(), month: today.getMonth() + 1, requests: scoped, blackouts: [] }), [scoped]);
+  const monthLabel = today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const todayDk = dKey(today);
+  const DOW_1 = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Current status'), h(PageTitle, null, 'Snapshot')),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Pending approvals'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: pendingCount ? 'var(--warn)' : 'var(--text)' } }, pendingCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Off this week'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, offThisWeekCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'At risk of forfeiture'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: util.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, util.atRiskCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Utilization %'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, util.utilizationPct == null ? '—' : (util.utilizationPct * 100).toFixed(0) + '%'))),
+    ),
+    card(div({ style: { padding: 18 } },
+      div({ style: { fontWeight: 800, fontSize: 14, color: 'var(--text2)', textAlign: 'center', marginBottom: 12 } }, monthLabel),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4, marginBottom: 4 } },
+        DOW_1.map((l, i) => div({ key: i, style: { textAlign: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text3)' } }, l))),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 } },
+        ...Array.from({ length: month.firstDOW }, (_, i) => div({ key: 'lead' + i })),
+        ...month.cells.map(cell => {
+          const count = cell.people.length;
+          const isToday = cell.dk === todayDk;
+          return div({
+            key: cell.dk, title: count ? `${count} off` : 'Nobody off',
+            style: {
+              minHeight: 44, borderRadius: 6, padding: '4px 2px', textAlign: 'center',
+              background: count ? 'var(--accent,#f5bc00)' : 'var(--surf2)',
+              color: count ? '#fff' : 'var(--text3)',
+              border: isToday ? '1.5px solid var(--text)' : 'none',
+            },
+          },
+            div({ style: { fontSize: 11, fontWeight: 700 } }, cell.day),
+            count > 0 && div({ style: { fontSize: 9.5, fontWeight: 800, marginTop: 1 } }, String(count)));
+        })),
+    )),
+    util.byStore.length > 1 && card(div(null,
+      div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'By store'),
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 0 } }, util.byStore.map((g, idx) =>
+        div({ key: g.loc || 'district', style: {
+          display: 'grid', gridTemplateColumns: '1.4fr 2fr auto', gap: 12, alignItems: 'center', padding: '10px 14px',
+          borderBottom: idx < util.byStore.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+        } },
+          span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            g.loc ? sName(g.loc) : 'District/patch'),
+          div({ style: { height: 8, borderRadius: 4, background: 'var(--surf3)', overflow: 'hidden', width: '100%' } },
+            div({ style: { height: '100%', width: `${Math.min(100, Math.max(0, (g.utilizationPct || 0) * 100))}%`, background: 'var(--accent,#f5bc00)', borderRadius: 4 } })),
+          span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text2)', textAlign: 'right', whiteSpace: 'nowrap' } },
+            g.utilizationPct == null ? '—' : `${(g.utilizationPct * 100).toFixed(0)}% · ${g.peopleCount} ${g.peopleCount === 1 ? 'person' : 'people'}`),
+        ))),
+    )),
   );
 }
 
@@ -3488,6 +3854,49 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // real `isAdmin` state above stays true underneath the whole time, so flipping back to "Admin"
   // is instant and lossless (no re-fetch, no state loss) -- see `effectiveAdmin` just below.
   const [viewingAsEmployee, setViewingAsEmployee] = useState(false);
+  // Demo Mode (owner ask, 2026-12-07: "give it a test/demo mode of dummy data to see what
+  // reporting and admin and normal usage would look like") -- admin-only, CLIENT-SIDE, never
+  // persisted (resets on reload, same posture as View As Role). Turning it on swaps every piece
+  // of state loadAll() normally fetches for the invented cast in engine/time-off-demo.js, via the
+  // SAME setters loadAll() itself uses -- so every tab (Reports, Users & Balances, Approvals, My
+  // Time Off, Team Calendar) renders the demo data with zero other changes anywhere in this file.
+  // Turning it off just re-runs loadAll() and the real data returns untouched. No Supabase write
+  // ever happens here. A write action (Approve/Deny/etc.) left wired to the real decide/propose
+  // functions still fires a real API call against a demo row's id -- every demo id is a validly-
+  // formatted UUID specifically so that call fails SOFT (zero rows matched, no format error), not
+  // with a crash in front of an audience; the banner below says so explicitly.
+  const [demoMode, setDemoMode] = useState(false);
+  async function toggleDemoMode(on) {
+    setDemoMode(on);
+    if (on) {
+      const demo = buildDemoTimeOffData();
+      setEligibleRoster(demo.roster);
+      setBalances(demo.balances);
+      setRequests(demo.requests);
+      setStaffAssignments(demo.staffAssignments);
+      setBalanceChangeRequests(demo.balanceChangeRequests);
+      setProfiles(demo.profiles);
+      setAdmins(demo.admins);
+      setAccountStatus(demo.accountStatus);
+      setDismissals(demo.dismissals);
+      setIdentityLinks(demo.identityLinks);
+      setHireDates(demo.hireDates);
+      setStatusChanges(demo.statusChanges);
+    } else {
+      setLoading(true);
+      await loadAll();
+    }
+  }
+  // Applies a decide/approve/deny action LOCALLY while demo mode is active (owner report, live,
+  // 2026-12-07: "I still can't approve my pseudo request by changing roles" -- a click on
+  // Approve/Deny for a demo row still called the REAL decideTimeOffRequest, which silently
+  // matches zero rows against a fake id, and the resulting onDecided()->loadAll() then refetched
+  // REAL data and overwrote the whole demo view out from under the admin with no visible warning
+  // -- "the demo just vanished"). Real decide/approve actions never reach this function; only the
+  // three onDecided/onDecide wirings below call it, and only while demoMode is true.
+  function applyDemoDecision(id, status) {
+    setRequests(rs => rs.map(r => r.id === id ? { ...r, status, decidedAt: new Date().toISOString() } : r));
+  }
   const [tab, setTab] = useState('request');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -3740,12 +4149,31 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         value: viewingAsEmployee ? 'employee' : 'admin',
         onChange: v => setViewingAsEmployee(v === 'employee'),
       }),
+      // Demo Mode toggle (owner ask, 2026-12-07) -- admin-only, same as every other control in
+      // this header row. Deliberately NOT hidden while simulating a role: the two compose (demo
+      // data + "View as GM" together is exactly how you'd show the employee-facing experience
+      // over an invented, screenshot-safe cast instead of real balances).
+      isAdmin && btn({
+        onClick: () => toggleDemoMode(!demoMode), type: 'button',
+        style: {
+          padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer',
+          border: demoMode ? 'none' : '.5px solid var(--bdr)',
+          background: demoMode ? 'var(--crit,#dc2626)' : 'transparent', color: demoMode ? '#fff' : 'var(--text)',
+        },
+      }, demoMode ? '◉ Demo Data — tap to exit' : '◎ Demo Data'),
     ),
+    demoMode && Banner({ tone: 'warn' }, div(null,
+      '🧪 Showing invented demo data -- not real employees or balances. ',
+      'Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.')),
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
-      tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
+      tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
+        if (demoMode) { applyDemoDecision(id, status); return; }
+        await decideTimeOffRequest({ id, status, comment }); await loadAll();
+      } }),
+      tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, demoMode,
+        onDecided: (id, status) => { if (demoMode) { applyDemoDecision(id, status); return; } return loadAll(); }, onOpenPerson: openPerson,
         isAdmin: effectiveAdmin, roster: simRoster, balances: simBalances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
         balanceChangeRequests, highlightRequestId: initialApprovalRequestId }),
       tab === 'team-balances' && h(TeamBalancesTab, {
@@ -3760,7 +4188,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
       onClose: () => setPersonModal(null),
-      onDecide: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); },
+      onDecide: async (id, status, comment) => {
+        if (demoMode) { applyDemoDecision(id, status); return; }
+        await decideTimeOffRequest({ id, status, comment }); await loadAll();
+      },
     }),
   );
 }

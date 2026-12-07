@@ -304,6 +304,32 @@ describe('AdminReportsTab render', () => {
     expect(container.textContent).toContain('at risk of losing unused vacation/PTO days');
     expect(container.textContent).toContain('use-it-or-lose-it');
   });
+
+  it('"Custom" tier (owner ask, 2026-12-07: pick multiple locations even across patches) shows a multi-select picker and narrows the viewed scope', async () => {
+    const twoStoreBalances = [
+      { personId: 'p1', loc: '3708', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 10, carriedInDays: 0, adjustedDays: 0, usedDays: 2 },
+      { personId: 'p2', loc: '6178', bucket: 'vacation', year: new Date().getFullYear(), grantedDays: 8, carriedInDays: 0, adjustedDays: 0, usedDays: 1 },
+    ];
+    const { container } = await mount(h(AdminReportsTab, { balances: twoStoreBalances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
+    const customTab = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Custom');
+    expect(customTab).toBeTruthy();
+    await act(async () => { customTab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    expect(container.textContent).toContain('no locations selected');
+    const sel = container.querySelector('select[multiple]');
+    expect(sel).toBeTruthy();
+    const opt3708 = [...sel.querySelectorAll('option')].find(o => o.value === '3708');
+    expect(opt3708).toBeTruthy();
+    await act(async () => {
+      opt3708.selected = true;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('Custom: 1 location');
+    // Only 3708's balance (10 granted) is in scope now, not 6178's (8 granted) -- proves
+    // scopeLocs actually narrowed the report, not just the label text.
+    expect(container.textContent).toContain('10.0');
+    expect(container.textContent).not.toContain('18.0');
+  });
 });
 
 // ============================================================================

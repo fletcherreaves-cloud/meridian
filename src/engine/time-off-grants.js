@@ -69,6 +69,31 @@ export const GRANT_TABLE_BY_JOB_CODE = {
     vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5 },
 };
 
+// Pure, display-only grouping of GRANT_TABLE_BY_JOB_CODE by its real tiers (owner report, live,
+// 2026-12-07: "the grant and carryover screen needs to be more intuitive... it is not a one size
+// fits all" -- the Settings screen used to show only a single flat org-wide number and never
+// surfaced this real, already-live per-title table at all). Several job codes share one tier
+// (e.g. 10001/10002 are both "Hourly Assistant/Dept Manager") -- grouped here by label+schedule so
+// the UI renders one row per real tier, not one row per code. A human-readable `scheduleText` is
+// built here (not duplicated in the view) so the view stays presentation-only.
+export function grantTableSummary() {
+  const byKey = new Map();
+  for (const [code, t] of Object.entries(GRANT_TABLE_BY_JOB_CODE)) {
+    const key = `${t.label}::${JSON.stringify(t.vacationSchedule)}::${t.ptoDaysPerYear}`;
+    const cur = byKey.get(key) || { label: t.label, vacationSchedule: t.vacationSchedule, ptoDaysPerYear: t.ptoDaysPerYear, jobTitleCodes: [], anyUnconfirmed: false };
+    cur.jobTitleCodes.push(code);
+    if (t.unconfirmedLive) cur.anyUnconfirmed = true;
+    byKey.set(key, cur);
+  }
+  return [...byKey.values()]
+    .map(g => ({
+      ...g,
+      jobTitleCodes: g.jobTitleCodes.sort(),
+      scheduleText: g.vacationSchedule.map(t => `${t.weeks} wk${t.weeks === 1 ? '' : 's'} after ${t.afterYears} yr${t.afterYears === 1 ? '' : 's'}`).join(', then '),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
 // Deliberately NOT implemented: the manual's separate "Hourly managers (unspecified JTC, PTO
 // policy page) -- 2 PTO" catch-all row. Which job codes that row is meant to cover (any hourly
 // management code not individually named above? every code tierForJobCode() calls a management
@@ -101,18 +126,34 @@ function _yearOf(dateLike) {
 //                       person has not yet completed a calendar year of service. Show 0 -- that
 //                       IS the real policy answer (no proration -- see header), not a placeholder.
 //   matched: true, eligible: true, reason: null -- the real computed entitlement.
-export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear } = {}) {
+// `fallback` (owner report, live, 2026-12-07: "it is not a one size fits all" + the Grant &
+// Carryover screen's flat org-wide vacation/PTO numbers were discovered to be fully inert -- never
+// read by this engine or by anything else in the app, so an admin editing them was changing a
+// number that did nothing) -- an optional {vacationDaysPerYear, ptoDaysPerYear} used ONLY for an
+// unmapped job code (a title with no entry in the benefit guide's table at all). It is NOT used
+// for 'no_hire_date' or 'not_yet_eligible' -- those are real, known answers (missing data / not
+// yet earned) that a generic fallback number would wrongly paper over. `usedFallback: true` marks
+// a result that came from this org default rather than the per-title benefit guide, so a caller
+// can show that distinction rather than implying it's an exact tiered-title match.
+export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null } = {}) {
   const year = asOfYear == null ? new Date().getUTCFullYear() : asOfYear;
   const code = jobTitleCode == null ? null : String(jobTitleCode).trim();
   const table = code ? GRANT_TABLE_BY_JOB_CODE[code] : null;
 
   if (!table) {
-    return { matched: false, eligible: false, reason: 'unmapped_job_code', yearsOfService: null, label: null, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+    const fbVacation = Number(fallback?.vacationDaysPerYear) || 0;
+    const fbPto = Number(fallback?.ptoDaysPerYear) || 0;
+    const hasFallback = fbVacation > 0 || fbPto > 0;
+    return {
+      matched: false, eligible: hasFallback, usedFallback: hasFallback, reason: 'unmapped_job_code',
+      yearsOfService: null, label: null, jobTitleCode: code, vacationWeeks: null,
+      vacationDays: fbVacation, ptoDaysPerYear: fbPto,
+    };
   }
 
   const hireYear = _yearOf(hireDate);
   if (hireYear == null) {
-    return { matched: true, eligible: false, reason: 'no_hire_date', yearsOfService: null, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+    return { matched: true, eligible: false, usedFallback: false, reason: 'no_hire_date', yearsOfService: null, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
   }
 
   // "Eligible the following year of hire/promotion" -- hired 2024, eligible 2025: yearsOfService
@@ -121,14 +162,14 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear }
   // never a fraction of one (no proration -- see header).
   const yearsOfService = year - hireYear;
   if (yearsOfService < 1) {
-    return { matched: true, eligible: false, reason: 'not_yet_eligible', yearsOfService, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+    return { matched: true, eligible: false, usedFallback: false, reason: 'not_yet_eligible', yearsOfService, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
   }
 
   let weeks = 0;
   for (const tier of table.vacationSchedule) if (yearsOfService >= tier.afterYears) weeks = Math.max(weeks, tier.weeks);
 
   return {
-    matched: true, eligible: true, reason: null, yearsOfService, label: table.label, jobTitleCode: code,
+    matched: true, eligible: true, usedFallback: false, reason: null, yearsOfService, label: table.label, jobTitleCode: code,
     vacationWeeks: weeks, vacationDays: weeks * VACATION_DAYS_PER_WEEK,
     ptoDaysPerYear: table.ptoDaysPerYear,
   };
@@ -140,10 +181,10 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear }
 // as computeAutoGrantEntitlement, plus `hireDate` (null when no hire date could be resolved for
 // this row -- e.g. the viewer's role can't read lifelenz_employee_roster at all, per that table's
 // own Owner/Admin/DO RLS gate; see src/lib/supabase.js's loadLifelenzHireDates header).
-export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear } = {}) {
+export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear, fallback = null } = {}) {
   if (!row) return { matched: false, eligible: false, hireDate: null, vacationDays: 0, ptoDaysPerYear: 0 };
   const get = k => (hireDateByKey instanceof Map ? hireDateByKey.get(k) : hireDateByKey[k]);
   const hireDate = (row.lifelenzPersonKey && get(row.lifelenzPersonKey))
     || (row.personKey && get(row.personKey)) || null;
-  return { ...computeAutoGrantEntitlement({ jobTitleCode: row.jobTitleCode, hireDate, asOfYear }), hireDate };
+  return { ...computeAutoGrantEntitlement({ jobTitleCode: row.jobTitleCode, hireDate, asOfYear, fallback }), hireDate };
 }
