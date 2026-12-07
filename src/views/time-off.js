@@ -45,7 +45,7 @@ import {
   timeOffDetailReport, timeOffDetailReportCsvRows,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
-  buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive,
+  buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, scheduleTextOf,
@@ -2797,6 +2797,58 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     return m;
   }, [profiles]);
 
+  // ── Coverage Gaps (owner ask, 2026-12-07 -- both tables are essentially empty right now, and
+  // he wants a quick way to see which stores/patches still have no active Primary approver so he
+  // can fill them in systematically rather than guessing which ones he's already covered). Pure
+  // derivation over the SAME `routing`/`tempCoverage` props this tab already renders -- recomputes
+  // on every change, no separate fetch. `computeCoverageGaps` (engine/time-off.js) is the one
+  // place "does this store resolve to an active Primary" is defined; this component only decides
+  // how to group/display it and how the "Add assignment" affordance maps onto the add-step form.
+  //
+  // "Covered" has two tiers, shown as a named, visible toggle rather than one silently-picked
+  // definition (the dispatch's own instruction): a store/patch-specific row ("specific"), or
+  // nothing specific but the org-wide default still resolves ("default-only", `gaps.defaultOnly`)
+  // -- real coverage, so NOT in the primary "no coverage at all" gap list (`gaps.noCoverage`), but
+  // worth its own visible bucket since a brand-new system with zero specific assignments would
+  // otherwise read as either "100% gapped" or "100% fine" depending on which the UI silently chose.
+  const gaps = useMemo(() => computeCoverageGaps(ALL_LOCS, { routingRows: routing, tempCoverageRows: tempCoverage, patchByLoc: _patchByLoc }),
+    [routing, tempCoverage]);
+  const [gapView, setGapView] = useState('none'); // 'none' | 'default'
+  const gapLocs = gapView === 'default' ? gaps.defaultOnly : gaps.noCoverage;
+  const groupedGaps = useMemo(() => {
+    const m = new Map();
+    for (const loc of gapLocs) {
+      const patchId = _patchByLoc[unpadLoc(loc)] || null;
+      const key = patchId || '__none__';
+      if (!m.has(key)) m.set(key, []);
+      m.get(key).push(loc);
+    }
+    return [...m.entries()]
+      .map(([key, locs]) => ({
+        patchId: key === '__none__' ? null : key,
+        label: key === '__none__' ? 'No patch assigned' : ((_locTree.patches.find(p => p.id === key) || {}).label || key),
+        locs: locs.slice().sort((a, b) => sName(unpadLoc(a)).localeCompare(sName(unpadLoc(b)))),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [gapLocs]);
+
+  // Pre-fills the "Add a team assignment" form above with a store or patch already selected --
+  // reuses the exact same state setters `addRow`'s own form already has, so clicking "Add
+  // assignment →" is indistinguishable from an admin manually picking that scope themselves.
+  // Deliberately leaves the approver blank (there's no suggested approver for a pure gap, unlike
+  // the "Suggested from org structure" card above, which has a reports-to-graph candidate).
+  function prefillStoreGap(loc) {
+    setScope('store'); setLoc(loc); setPersonId(''); setApproverPersonId('');
+    setStepOrder('1'); setEscalateAfterHours('');
+    setMsg(`Pre-filled for ${sName(unpadLoc(loc))} -- pick an approver below, then click "Add step".`);
+  }
+  function prefillPatchGap(patchId) {
+    setScope('patch'); setPatch(patchId); setPersonId(''); setApproverPersonId('');
+    setStepOrder('1'); setEscalateAfterHours('');
+    const label = (_locTree.patches.find(p => p.id === patchId) || {}).label || patchId;
+    setMsg(`Pre-filled for the ${label} patch -- pick an approver below, then click "Add step".`);
+  }
+
   async function addRow() {
     if (!approverPersonId) { setMsg('Pick an approver first.'); return; }
     if (scope === 'store' && !loc) { setMsg('Pick a store first.'); return; }
@@ -2897,6 +2949,41 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
       orgRows.length
         ? 'Resolution order for a new request: active temporary coverage, then an individual override, then a store override, then a patch override, then this org-wide default.'
         : 'No org-wide default is configured yet -- any store, patch, or person without their own override will submit with no resolvable approver. Add at least one org-wide row below.'),
+    card(div({ 'data-coverage-gaps': '', style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Coverage Gaps'),
+        h(StatusPill, { label: `${gaps.noCoverage.length} with no coverage`, tone: gaps.noCoverage.length ? 'crit' : 'good' })),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        `${gaps.noCoverage.length} store${gaps.noCoverage.length === 1 ? '' : 's'} have no active Primary approver at all -- no store, patch, or org-wide default resolves. ` +
+        `${gaps.defaultOnly.length} store${gaps.defaultOnly.length === 1 ? '' : 's'} have only the org-wide default -- real coverage, but not a store- or patch-specific assignment yet.`),
+      h(SegmentedPills, {
+        value: gapView, onChange: setGapView,
+        options: [
+          { id: 'none', label: `No coverage at all (${gaps.noCoverage.length})` },
+          { id: 'default', label: `Org-wide default only (${gaps.defaultOnly.length})` },
+        ],
+      }),
+      !gapLocs.length
+        ? div({ style: { fontSize: 12, color: 'var(--good)', padding: '4px 2px' } },
+            gapView === 'default' ? 'No stores are relying solely on the org-wide default.' : 'Every store has a store, patch, or org-wide default approver.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+            groupedGaps.map(g => div({ key: 'gapgroup:' + (g.patchId || 'none') },
+              div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 } },
+                div({ style: { fontSize: 12, fontWeight: 700, color: 'var(--text2)' } }, `${g.label} · ${g.locs.length}`),
+                g.patchId && btn({ onClick: () => prefillPatchGap(g.patchId), 'data-gap-add-patch': g.patchId,
+                  style: { fontSize: 10.5, fontWeight: 700, padding: '4px 9px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
+                  'Add assignment for patch →')),
+              div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                g.locs.map(loc => div({ key: 'gaprow:' + loc, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '6px 10px', borderRadius: 6, background: 'var(--surf2)' } },
+                  span({ style: { fontSize: 12, color: 'var(--text)' } }, sName(unpadLoc(loc))),
+                  btn({ onClick: () => prefillStoreGap(loc), 'data-gap-add-store': loc,
+                    style: { fontSize: 10.5, fontWeight: 700, padding: '4px 9px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
+                    'Add assignment →'),
+                )),
+              ),
+            )),
+          ),
+    )),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a team assignment'),
       div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
