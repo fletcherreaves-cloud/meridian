@@ -34,6 +34,7 @@ import {
   loadLifelenzHireDates, loadProfileRosterDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
+  loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -44,7 +45,10 @@ import {
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
 } from '../engine/time-off.js';
-import { autoGrantForRosterRow, grantTableSummary } from '../engine/time-off-grants.js';
+import {
+  autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, scheduleTextOf,
+  GRANT_TABLE_BY_JOB_CODE,
+} from '../engine/time-off-grants.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
@@ -1989,7 +1993,7 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {} }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [] }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
@@ -2147,6 +2151,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r);
     return m;
   }, [profileRosterDates]);
+  // Admin-managed benefit-guide tiers (owner ask, 2026-12-07) win over the hardcoded constant the
+  // moment any exist -- see jobCodeTableFromTiers' own header in time-off-grants.js.
+  const jobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
 
   // Computes AND applies the suggested grant for one row -- a no-op (but never an error) for a
   // row with no personId (no login yet -- nothing to write a balance against) or an ineligible
@@ -2158,7 +2165,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   async function applyAutoGrantsTo(row) {
     if (!row.personId) return { applied: 0 };
     const auto = autoGrantForRosterRow(row, {
-      hireDateByKey, profileDatesByPersonId, asOfYear: year,
+      hireDateByKey, profileDatesByPersonId, asOfYear: year, jobCodeTable,
       fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
     });
     if (!auto.eligible) return { applied: 0 };
@@ -2826,7 +2833,12 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
 // former AdminPoliciesTab so it can be its own clearly-bounded Settings sub-section rather than
 // the top card in one continuous scroll (owner, 2026-12-06 follow-up: "come up with a way to
 // better separate the various settings so they dont appear to run on with one another").
-export function AdminGrantCarryoverTab({ policies, onChanged }) {
+// A blank benefit-tier edit form -- one vacation-schedule step by default (most tiers have one;
+// "+ Add vacation step" grows it for a stepped tier like Salaried Assistant Manager's 1wk/1yr,
+// then 2wk/5yr).
+function _emptyTierForm() { return { label: '', jtcText: '', vacationSchedule: [{ afterYears: '1', weeks: '1' }], ptoDaysPerYear: '0' }; }
+
+export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [] }) {
   const [form, setForm] = useState(policies || {});
   const [saving, setSaving] = useState(false);
   useEffect(() => { setForm(policies || {}); }, [policies]);
@@ -2839,7 +2851,73 @@ export function AdminGrantCarryoverTab({ policies, onChanged }) {
   }
 
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const benefitRows = useMemo(() => grantTableSummary(), []);
+  // benefitTiers (owner ask, 2026-12-07: "ability to manage and create or edit and remove
+  // categories") is the DB-backed, admin-editable source; grantTableSummary() (the hardcoded
+  // GRANT_TABLE_BY_JOB_CODE constant) is the fallback for an environment where that table hasn't
+  // been migrated/seeded yet -- see benefitTierSummaryRows' own header in time-off-grants.js.
+  const benefitRows = useMemo(() => benefitTiers.length ? benefitTierSummaryRows(benefitTiers) : grantTableSummary(), [benefitTiers]);
+
+  // ── Benefit-tier (category) CRUD -- owner ask, 2026-12-07 ──────────────────────────────────────
+  const [tierForm, setTierForm] = useState(_emptyTierForm());
+  const [editingTierId, setEditingTierId] = useState(null);
+  const [tierSaving, setTierSaving] = useState(false);
+  const [tierMsg, setTierMsg] = useState('');
+
+  function resetTierForm() { setEditingTierId(null); setTierForm(_emptyTierForm()); setTierMsg(''); }
+
+  // A row off the HARDCODED fallback (grantTableSummary()) has no `id` -- editing one and saving
+  // creates its first real time_off_benefit_tiers row rather than updating anything (there is
+  // nothing in the DB yet to update). This is deliberate: it's how a fallback category becomes a
+  // real, admin-managed one the first time anyone touches it.
+  function startEditTier(g) {
+    setEditingTierId(g.id || null);
+    setTierForm({
+      label: g.label,
+      jtcText: (g.jobTitleCodes || []).join(', '),
+      vacationSchedule: (g.vacationSchedule && g.vacationSchedule.length ? g.vacationSchedule : [{ afterYears: 1, weeks: 1 }])
+        .map(t => ({ afterYears: String(t.afterYears), weeks: String(t.weeks) })),
+      ptoDaysPerYear: String(g.ptoDaysPerYear ?? 0),
+    });
+    setTierMsg('');
+  }
+
+  function updateScheduleStep(i, field, value) {
+    setTierForm(f => ({ ...f, vacationSchedule: f.vacationSchedule.map((s, si) => si === i ? { ...s, [field]: value } : s) }));
+  }
+  function addScheduleStep() { setTierForm(f => ({ ...f, vacationSchedule: [...f.vacationSchedule, { afterYears: '', weeks: '' }] })); }
+  function removeScheduleStep(i) { setTierForm(f => ({ ...f, vacationSchedule: f.vacationSchedule.filter((_, si) => si !== i) })); }
+
+  async function saveTier() {
+    const label = tierForm.label.trim();
+    if (!label) { setTierMsg('Give this category a name.'); return; }
+    const jobTitleCodes = tierForm.jtcText.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+    if (!jobTitleCodes.length) { setTierMsg('Enter at least one job title code (JTC).'); return; }
+    const vacationSchedule = tierForm.vacationSchedule
+      .filter(s => s.afterYears !== '' && s.weeks !== '')
+      .map(s => ({ afterYears: Number(s.afterYears), weeks: Number(s.weeks) }))
+      .sort((a, b) => a.afterYears - b.afterYears);
+    setTierSaving(true); setTierMsg('');
+    const { error } = await saveTimeOffBenefitTier({
+      id: editingTierId || undefined, label, jobTitleCodes, vacationSchedule,
+      ptoDaysPerYear: Number(tierForm.ptoDaysPerYear) || 0,
+    });
+    setTierSaving(false);
+    if (error) { setTierMsg('Could not save: ' + error); return; }
+    const wasEditing = !!editingTierId;
+    resetTierForm();
+    setTierMsg(wasEditing ? 'Changes saved.' : 'Added.');
+    onChanged();
+  }
+
+  async function removeTier(id) {
+    if (!id) return;
+    if (editingTierId === id) resetTierForm();
+    await deleteTimeOffBenefitTier(id);
+    onChanged();
+  }
+
+  const BENEFIT_COLS = '1.6fr 1fr .8fr 150px';
+  const inputStyle = { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' };
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Org-wide'), h(PageTitle, null, 'Grant & Carryover')),
@@ -2850,28 +2928,68 @@ export function AdminGrantCarryoverTab({ policies, onChanged }) {
     // GRANT_TABLE_BY_JOB_CODE, wired into Users & Balances' "Apply Auto Grants") before this
     // screen ever showed it; previously the only thing an admin saw here was the single flat
     // "Annual grant" number below, which reads as THE policy but isn't -- it's a fallback (see
-    // next card). Read-only: this is sourced from the real benefit guide document, not something
-    // to freely retype in a text box and risk drifting from it.
+    // next card). Now admin-manageable (owner ask, 2026-12-07: "add ability to manage and create
+    // or edit and remove categories") -- see the "Add / edit category" card right below, and
+    // schema-time-off-benefit-tiers-2026-12-07.sql for the table this now persists to.
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Per-title benefit guide'),
       div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
         'The real policy, by job title -- not an org-wide flat number. Applied automatically via ' +
         '"Apply Auto Grants" in Users & Balances (never overwrites a value an admin already set by hand).'),
-      div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4 } },
-        div({ style: { display: 'grid', gridTemplateColumns: '1.6fr 1fr .8fr', gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)' } },
-          span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr')),
-        benefitRows.map((g, idx) => div({ key: g.label, style: {
-          display: 'grid', gridTemplateColumns: '1.6fr 1fr .8fr', gap: 10, padding: '8px 4px', fontSize: 12.5,
-          borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto' } },
+        div({ style: { display: 'grid', gridTemplateColumns: BENEFIT_COLS, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 560 } },
+          span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr'), span(null, '')),
+        benefitRows.map((g, idx) => div({ key: g.id || g.label, style: {
+          display: 'grid', gridTemplateColumns: BENEFIT_COLS, gap: 10, alignItems: 'center', padding: '8px 4px', fontSize: 12.5, minWidth: 560,
+          borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none',
+          background: editingTierId && editingTierId === g.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
         } },
           div(null,
             div({ style: { fontWeight: 700 } }, g.label),
             div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
           span({ style: { color: 'var(--text2)' } }, g.scheduleText),
-          span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear))),
+          span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear),
+          div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+            btn({ onClick: () => startEditTier(g), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
+            btn({ onClick: () => removeTier(g.id), disabled: !g.id, title: g.id ? '' : 'Not saved yet -- edit and save first',
+              style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: g.id ? 'var(--crit)' : 'var(--text3)', cursor: g.id ? 'pointer' : 'not-allowed', opacity: g.id ? 1 : .5 } }, 'Remove')),
+        )),
       ),
       div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' } },
         'All titles are use-it-or-lose-it (no carryover) per the benefit guide, independent of the org-wide carryover rule below.'),
+    )),
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, editingTierId ? 'Edit category' : 'Add a category'),
+        editingTierId && btn({ onClick: resetTierForm, style: { fontSize: 11.5, fontWeight: 700, color: 'var(--text3)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Cancel edit')),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Job title (category name)'),
+        h('input', { type: 'text', value: tierForm.label, placeholder: 'e.g. Certified Shift Manager',
+          onChange: e => setTierForm({ ...tierForm, label: e.target.value }), style: inputStyle })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Job title codes (JTC) -- comma or space separated'),
+        h('input', { type: 'text', value: tierForm.jtcText, placeholder: 'e.g. 00845, 00846, 00847',
+          onChange: e => setTierForm({ ...tierForm, jtcText: e.target.value }), style: inputStyle })),
+      div(null,
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Vacation schedule'),
+        div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          tierForm.vacationSchedule.map((step, i) => div({ key: i, style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+            span({ style: { color: 'var(--text3)' } }, 'After'),
+            h('input', { type: 'number', min: 0, value: step.afterYears, onChange: e => updateScheduleStep(i, 'afterYears', e.target.value),
+              style: { width: 56, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+            span({ style: { color: 'var(--text3)' } }, 'yr(s), grant'),
+            h('input', { type: 'number', min: 0, value: step.weeks, onChange: e => updateScheduleStep(i, 'weeks', e.target.value),
+              style: { width: 56, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+            span({ style: { color: 'var(--text3)' } }, 'week(s)'),
+            tierForm.vacationSchedule.length > 1 && btn({ onClick: () => removeScheduleStep(i), style: { fontSize: 11, color: 'var(--crit)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Remove step'),
+          )),
+          btn({ onClick: addScheduleStep, style: { alignSelf: 'flex-start', fontSize: 11.5, fontWeight: 700, color: 'var(--text2)', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0' } }, '+ Add vacation step (e.g. a raise at year 5)'),
+        )),
+      div({ style: { maxWidth: 220 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'PTO days / year'),
+        h('input', { type: 'number', min: 0, value: tierForm.ptoDaysPerYear, onChange: e => setTierForm({ ...tierForm, ptoDaysPerYear: e.target.value }), style: inputStyle })),
+      tierMsg && div({ style: { fontSize: 12, color: tierMsg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, tierMsg),
+      div({ style: { display: 'flex', gap: 8 } },
+        btn({ onClick: saveTier, disabled: tierSaving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: tierSaving ? .6 : 1 } },
+          tierSaving ? 'Saving…' : editingTierId ? 'Save Changes' : '+ Add Category'),
+        editingTierId && btn({ onClick: resetTierForm, disabled: tierSaving, style: { padding: '10px 18px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer' } }, 'Cancel')),
     )),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Org-wide default (unmapped job titles only)'),
@@ -2997,14 +3115,14 @@ const SETTINGS_SECTIONS = [
   { id: 'routing', label: 'Routing' },
 ];
 
-function AdminSettingsTab({ policies, routing, blackouts, admins, roster, onChanged, staffAssignments, prefill }) {
+function AdminSettingsTab({ policies, routing, blackouts, admins, roster, onChanged, staffAssignments, prefill, benefitTiers = [] }) {
   const [section, setSection] = useState('grant');
   useEffect(() => { if (prefill) setSection('routing'); }, [prefill]);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Settings')),
     h(UnderlineTabs, { tabs: SETTINGS_SECTIONS, value: section, onChange: setSection }),
-    section === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged }),
+    section === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers }),
     section === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged }),
     section === 'admins' && h(AdminAdminsListTab, { admins, roster }),
     section === 'routing' && h(AdminRoutingTab, { routing, roster, onChanged, staffAssignments, prefill }),
@@ -3228,7 +3346,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, hireDates = [], profileRosterDates = [] }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, hireDates = [], profileRosterDates = [], benefitTiers = [] }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -3449,7 +3567,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       scopeLabel, onOpenPerson,
     }),
     section === 'eligibility' && h(AdminEligibilityTab, {
-      roster, balances, policies, hireDates, profileRosterDates, onChanged,
+      roster, balances, policies, hireDates, profileRosterDates, onChanged, benefitTiers,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
     }),
@@ -3895,7 +4013,7 @@ function AdminSnapshotTab({ requests, balances, policies, roster, scopeLocs, sco
 // Crew/Crew Trainer): an unmapped code with no org-wide fallback set renders a plain "Not in
 // benefit guide" status, not a guess. That is a real, open policy question for the owner, not an
 // engineering call to make unilaterally -- see src/engine/time-off-grants.js's own header.
-function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profileRosterDates = [], onChanged, scopeLocs, scopePersonId, scopeLabel, onOpenPerson }) {
+function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profileRosterDates = [], onChanged, scopeLocs, scopePersonId, scopeLabel, onOpenPerson, benefitTiers = [] }) {
   const year = YEAR();
   const [groupByLoc, setGroupByLoc] = useState(true);
   const [editing, setEditing] = useState(null);
@@ -3913,6 +4031,9 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
     for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r);
     return m;
   }, [profileRosterDates]);
+  // Admin-managed benefit-guide tiers (owner ask, 2026-12-07) win over the hardcoded constant the
+  // moment any exist -- see jobCodeTableFromTiers' own header in time-off-grants.js.
+  const jobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
 
   const scoped = useMemo(() => roster.filter(r => {
     if (scopePersonId) return r.personId === scopePersonId;
@@ -3922,7 +4043,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
 
   const rows = useMemo(() => scoped.map(row => {
     const auto = autoGrantForRosterRow(row, {
-      hireDateByKey, profileDatesByPersonId, asOfYear: year,
+      hireDateByKey, profileDatesByPersonId, asOfYear: year, jobCodeTable,
       fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
     });
     const vacBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year) : null;
@@ -3939,7 +4060,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
       : auto.reason === 'not_yet_eligible' ? 'warn'
       : auto.eligible ? 'good' : 'muted';
     return { row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel, statusTone };
-  }), [scoped, hireDateByKey, profileDatesByPersonId, year, policies, balances]);
+  }), [scoped, hireDateByKey, profileDatesByPersonId, year, policies, balances, jobCodeTable]);
 
   const sorted = useMemo(() => rows.slice().sort((a, b) =>
     (a.row.loc || '').localeCompare(b.row.loc || '') || a.row.name.localeCompare(b.row.name)), [rows]);
@@ -4315,6 +4436,12 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // admin-only fetch gate as hireDates (profiles RLS would just return the caller's own row for
   // anyone else, same as every other profiles read in this file).
   const [profileRosterDates, setProfileRosterDates] = useState([]);
+  // Admin-managed per-title benefit-guide tiers (owner ask, 2026-12-07: "ability to manage and
+  // create or edit and remove categories") -- public read (everyone, not admin-gated, same as
+  // `policies` above), loaded in the main Promise.all below. An empty array is the normal
+  // fail-soft state before this migration has been seeded, or if the read fails for any reason --
+  // see jobCodeTable's own comment for how that falls back to the hardcoded constant.
+  const [benefitTiers, setBenefitTiers] = useState([]);
   // bl-20 (2026-12-07) -- {profileId: isoStringOrNull}, from the service-role-backed
   // time-off-last-logins Edge Function. Admin-only fetch (same gate as hireDates/statusChanges
   // just above/below -- a non-admin session never sees the Users & Balances tab that uses this,
@@ -4350,15 +4477,16 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links, tiers] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}), loadOrgEmailDirectory(),
-        loadTimeOffIdentityLinks(),
+        loadTimeOffIdentityLinks(), loadTimeOffBenefitTiers(),
       ]);
       setAdmins(adminRows);
       setPolicies(pol);
+      setBenefitTiers(tiers);
       setBalances(bal);
       setRequests(reqs);
       setRouting(route);
@@ -4574,9 +4702,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates }),
-      tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
+      tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers }),
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,

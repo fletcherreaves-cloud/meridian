@@ -9582,6 +9582,46 @@ export async function deleteTimeOffBlackoutDate(id) {
   return { error: null };
 }
 
+// time_off_benefit_tiers (owner ask, 2026-12-07: "ability to manage and create or edit and remove
+// categories") -- the admin-manageable twin of src/engine/time-off-grants.js's hardcoded
+// GRANT_TABLE_BY_JOB_CODE constant. Public read (any signed-in viewer -- same as
+// loadTimeOffPolicies/loadTimeOffBlackoutDates above), admin-gated write via RLS
+// (public.is_time_off_admin(), schema-time-off-benefit-tiers-2026-12-07.sql). An empty array here
+// (RLS blocked, table not yet migrated, or a demo/offline session) is a normal, expected
+// fail-soft state -- src/engine/time-off-grants.js's jobCodeTableFromTiers/benefitTierSummaryRows
+// callers both treat [] as "fall back to GRANT_TABLE_BY_JOB_CODE", never as an error to surface.
+export async function loadTimeOffBenefitTiers() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_benefit_tiers')
+    .select('id, label, job_title_codes, vacation_schedule, pto_days_per_year').order('label', { ascending: true });
+  if (error) { console.warn('[time_off_benefit_tiers] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, label: r.label, jobTitleCodes: r.job_title_codes || [],
+    vacationSchedule: r.vacation_schedule || [], ptoDaysPerYear: Number(r.pto_days_per_year) || 0,
+  }));
+}
+
+export async function saveTimeOffBenefitTier({ id, label, jobTitleCodes, vacationSchedule, ptoDaysPerYear }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const row = {
+    label, job_title_codes: jobTitleCodes || [], vacation_schedule: vacationSchedule || [],
+    pto_days_per_year: Number(ptoDaysPerYear) || 0, updated_at: new Date().toISOString(),
+  };
+  if (id) row.id = id;
+  const { error } = await supabase.from('time_off_benefit_tiers').upsert(row, { onConflict: 'id' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'benefit_tier.edit', targetType: 'time_off_benefit_tiers', targetId: id || label, after: row });
+  return { error: null };
+}
+
+export async function deleteTimeOffBenefitTier(id) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_benefit_tiers').delete().eq('id', id);
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'benefit_tier.edit', targetType: 'time_off_benefit_tiers', targetId: id, after: { deleted: true } });
+  return { error: null };
+}
+
 export async function loadTimeOffRequestDraft(personId) {
   if (!supabase || !personId) return null;
   const { data, error } = await supabase.from('time_off_request_drafts').select('payload, updated_at').eq('person_id', personId).maybeSingle();
