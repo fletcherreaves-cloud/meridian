@@ -2099,7 +2099,16 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // honest RLS failure surfaced below, never silently swallowed -- exactly like
   // AddUserManuallyModal's own best-effort role/store apply already does.
   const [roleStoresTarget, setRoleStoresTarget] = useState(null);
-  const mySuperAdmin = admins.some(a => a.personId === me?.id && a.superAdmin);
+  // Must also accept the app-level role bypass -- same formula TimeOffPanel's own loadAll() uses
+  // for `amIAdmin` (`role==='admin'||role==='owner'||<time_off_admins row>`). Measured live,
+  // 2026-12-07: the real owner's own primary login (role='admin') has NO time_off_admins row at
+  // all -- `admins.some(...)` alone would hide this button from the one account that already has
+  // unconditional access to every Time Off admin surface, including this exact write, through the
+  // role bypass. Checking only the grant table was the bug, not a feature -- this was caught by
+  // the owner asking "does my own login have Time Off super admin" rather than by a test, since
+  // every existing test fixture happened to set admins to a grant row and never exercised "admin
+  // by role, no grant row at all."
+  const mySuperAdmin = me?.role === 'admin' || me?.role === 'owner' || admins.some(a => a.personId === me?.id && a.superAdmin);
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
   // Sort/group control (owner ask, 2026-12-06): flat A-Z (the long-standing default) or grouped by

@@ -53,6 +53,17 @@ describe('AdminUsersTab -- "Role & Stores" action (Time Off Super Admin only)', 
     expect(btns).not.toContain('Role & Stores');
   });
 
+  it('shows the action for the app owner\'s own login even with NO time_off_admins row at all (measured real gap, 2026-12-07)', async () => {
+    // The real owner's own primary login: role='admin', zero rows in time_off_admins. Checking
+    // only the grant table hid this button from the one account that already has unconditional
+    // access to this exact write through the role bypass -- this is the regression test for that.
+    const { container } = await mount(h(AdminUsersTab, {
+      roster, balances: [], admins: [], onChanged: vi.fn(), me: { id: 'owner-id', role: 'admin' }, profiles: [],
+    }));
+    const btns = [...container.querySelectorAll('button')].map(b => b.textContent);
+    expect(btns).toContain('Role & Stores');
+  });
+
   it('shows the action for a viewer who IS a Time Off super admin', async () => {
     const admins = [{ personId: 'me-id', superAdmin: true }];
     const { container } = await mount(h(AdminUsersTab, {

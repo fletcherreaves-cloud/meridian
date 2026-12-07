@@ -20,10 +20,23 @@ same write** `admin.js`'s `updateRole()`/`saveLocs()` already make, through the 
 policy**. This is not a new authority tier and not a widened one: it's a second UI surface over an
 authority that already existed.
 
-**The gate is visibility, not a new permission.** `mySuperAdmin = admins.some(a => a.personId ===
-me?.id && a.superAdmin)` controls whether the "Role & Stores" button renders at all — but whether
-the underlying write actually *succeeds* is decided entirely server-side by Postgres, exactly as
-before.
+**The gate is visibility, not a new permission.** `mySuperAdmin` controls whether the "Role &
+Stores" button renders at all — but whether the underlying write actually *succeeds* is decided
+entirely server-side by Postgres, exactly as before.
+
+🟢 **Fixed same day — the first cut of `mySuperAdmin` checked only the grant table
+(`admins.some(a => a.personId === me?.id && a.superAdmin)`) and missed the role bypass.** Caught
+because the owner asked "does my own primary login have Time Off super admin" and a live check
+answered: **no** — `fletcher.reaves@mcreaves.com`'s profile has ZERO rows in `time_off_admins` at
+all. That's fine for every other Time Off admin surface, because `TimeOffPanel`'s own `loadAll()`
+already computes the general `isAdmin` flag as `role==='admin' || role==='owner' ||
+<time_off_admins row>` — the owner's own `role='admin'` already bypasses everything, grant row or
+not. The new button's gate didn't use that same formula, so it was the one surface in the whole
+panel that would have been invisible on the owner's own login. Fixed to the same formula:
+`mySuperAdmin = me?.role === 'admin' || me?.role === 'owner' || admins.some(a => a.personId ===
+me?.id && a.superAdmin)`. No existing test caught this because every fixture that exercised the
+button happened to supply a grant row — none modeled "admin by role, no grant row at all," which
+is the real owner's actual, measured state. A new test covers exactly that shape.
 
 ## Measured, not assumed: why this works for Molly specifically
 
