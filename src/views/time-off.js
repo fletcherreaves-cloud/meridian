@@ -41,7 +41,7 @@ import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
-  fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount,
+  fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
 } from '../engine/time-off.js';
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
@@ -3435,7 +3435,21 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
 // straight to Approvals once loadAll() resolves and this viewer is confirmed to actually HAVE an
 // approvals tab -- a stale/forwarded link opened by someone with no approval authority still
 // lands on the normal My Time Off tab, never a tab they can't see.
-export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
+//
+// `viewAsRole`/`viewAsScope`/`assignmentRows` (owner ask, 2026-12-07: "fix the me mimicking as
+// role to work in this time off section... it would help me to simulate approving time off and
+// other factors") -- App.js's existing View As Role sandbox (task #97) was never threaded into
+// this panel, so an admin "viewing as GM" everywhere else in the app still saw their own real,
+// unrestricted admin view here: every request/balance across all 27 stores, every admin tab, and
+// (the sharper bug) authority checks that read `me.role` straight off the REAL signed-in admin
+// profile -- so even "viewing as GM" would still show the OM/DO-only balance-change decision
+// section. See `simulating`/`meView`/`inSimScope` below for how this mirrors what every OTHER
+// View As Role consumer already does (`viewAsAllowedLocs`, curated-home.js) -- a pure client-side
+// display/gating simulation, never a real RLS re-scope: the real admin's own `me.id` never
+// changes, so a decide/approve action taken while simulating is a REAL action by the real admin,
+// exactly as if they'd done it from the real Approvals tab -- simulating a role here is a way to
+// see and exercise the UI a holder of that role would get, not a second identity.
+export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsRole = null, viewAsScope = null }) {
   const [me, setMe] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -3605,7 +3619,30 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
   if (loading) return div({ ..._toRoot, style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12, background: 'var(--bg)' } }, 'Loading…');
   if (!supabase) return div({ ..._toRoot, style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12, background: 'var(--bg)' } }, 'Time Off needs a live connection -- not available in local-only mode.');
 
-  const iOversee = requests.some(r => r.personId !== me?.id && r.status === 'pending');
+  // View As Role simulation (see this function's own header comment) -- pure derivation lives in
+  // engine/time-off.js's viewAsSimState()/inSimScope() (independently tested there); `simulating`
+  // is true only for a REAL Time Off admin previewing a role below their own (level 1) -- "View as
+  // Owner" from an Admin account, or no simulation at all, leaves everything below exactly as it
+  // was. `staffAssignments` is this panel's own already-loaded staff_assignments rows
+  // (loadStaffAssignments(), same table/shape App.js's ds.assignmentRows reads) -- reused rather
+  // than threading a second copy down from App.js.
+  const simState = viewAsSimState({ isAdmin, viewAsRole, viewAsScope, staffAssignments });
+  const { simulating, simAltitude } = simState;
+  const simRequests = simulating ? requests.filter(r => inSimScope(r.loc, simState)) : requests;
+  const simBalances = simulating ? balances.filter(b => inSimScope(b.loc, simState)) : balances;
+  const simRoster = simulating ? eligibleRoster.filter(r => inSimScope(r.loc, simState)) : eligibleRoster;
+  // `meView` overrides ONLY `role` (and, for a store-tier simulation, `accessible_locs`, so
+  // TeamCalendarTab's own "Viewing: <store>" label reads right) -- `id` is untouched, so every
+  // self-exclusion check below (`r.personId !== me?.id`) still correctly excludes the REAL signed-
+  // in admin, and every decide/approve action a simulated session takes is still a real action
+  // taken by the real admin, not a second identity. This is what makes ApprovalsTab's existing
+  // `myLevel = roleLevel(me?.role)` (and blackoutOverrideInfo's identical reuse of it) correctly
+  // reflect the SIMULATED role's authority (e.g. "View as GM" can no longer see the OM/DO-only
+  // balance-change decision section) with no changes needed inside ApprovalsTab itself.
+  const meView = simulating ? { ...me, role: viewAsRole, accessible_locs: simAltitude === 'store' ? [viewAsScope] : me?.accessible_locs } : me;
+  const simScopeLabel = simulating ? (simAltitude === 'store' ? sName(unpadLoc(viewAsScope)) : viewAsScope ? viewAsScope : null) : null;
+
+  const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending');
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look
   // and feel of the mockup here"). The mockup's own real nav (read directly from
   // AdminReports.dc.html/AdminUsers.dc.html) is an Employee/Admin ROLE-VIEW toggle, and in Admin
@@ -3631,11 +3668,16 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
   // renders at all, and passed to loadAll's own admin-only Supabase reads, neither of which this
   // view toggle should affect). This is what makes "Employee" view a pure render-time filter: no
   // data is re-fetched or dropped, only what's DRAWN from state already in memory changes.
-  const effectiveAdmin = isAdmin && !viewingAsEmployee;
+  // Simulating any role below admin's own forces the same employee-shaped view the real
+  // Employee/Admin toggle produces -- "View as GM" must never leave the real Time Off admin
+  // surface (Users & Balances, Reports, Settings) reachable.
+  const effectiveAdmin = isAdmin && !viewingAsEmployee && !simulating;
   // "My Team" eligibility (owner ask, 2026-12-06) -- this viewer's OWN roster row (by personId,
   // not by role) and whatever buildDirectReports() resolved for it (directReportsMap, computed
   // above with the other hooks -- see rules-of-hooks note there for why it can't live here,
-  // after the loading/!supabase early returns).
+  // after the loading/!supabase early returns). Deliberately NOT simulated -- the real admin has
+  // no roster row of their own regardless of which role is being previewed, so "My Team" stays
+  // empty under simulation exactly as it already was; out of scope for this pass.
   const myRosterRow = eligibleRoster.find(r => r.personId === me?.id) || null;
   const myDirectReports = myRosterRow ? (directReportsMap.get(myRosterRow.key) || []) : [];
   const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0 });
@@ -3644,7 +3686,19 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
     div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '14px 14px 0' } },
       h(TimeOffBrandMark),
-      isAdmin && h(CapsuleToggle, {
+      // Simulation label (owner ask, 2026-12-07) -- the shell-level "View As" banner already
+      // shows above this whole panel, but this file forces its own fixed light palette
+      // (_toRoot) and is often opened as a full RoutePanelShell, so a second, concrete reminder
+      // of exactly what's being previewed -- and that Approvals/Calendar are now scoped to it --
+      // stays worth the extra line here.
+      simulating && h(StatusPill, {
+        label: `Viewing as ${DEFAULT_ROLES.find(r => r.id === viewAsRole)?.label || viewAsRole}` + (simScopeLabel ? ` · ${simScopeLabel}` : ''),
+        tone: 'warn',
+      }),
+      // Hidden while simulating -- "View as GM" already forces the employee-shaped view below
+      // (effectiveAdmin), so a second, independent Employee/Admin toggle here would just be a
+      // confusing, no-op control sitting next to it.
+      isAdmin && !simulating && h(CapsuleToggle, {
         options: [{ id: 'employee', label: 'Employee' }, { id: 'admin', label: 'Admin' }],
         value: viewingAsEmployee ? 'employee' : 'admin',
         onChange: v => setViewingAsEmployee(v === 'employee'),
@@ -3653,9 +3707,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
-      tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
-        isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
+      tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
+      tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
+        isAdmin: effectiveAdmin, roster: simRoster, balances: simBalances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
         balanceChangeRequests, highlightRequestId: initialApprovalRequestId }),
       tab === 'team-balances' && h(TeamBalancesTab, {
         me, directReports: myDirectReports, balances, policies,
@@ -3667,7 +3721,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
-      person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
+      person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
       onClose: () => setPersonModal(null),
       onDecide: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); },
     }),

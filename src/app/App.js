@@ -5109,7 +5109,7 @@ function App() {
     // merges, wire a real callback here (e.g. a goRoute/openModal call into that screen) — that
     // one prop is the entire remaining integration step on this side.
     return h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {} },
-      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId }),
+      h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope }),
     );
   }
 
@@ -5691,7 +5691,7 @@ function App() {
         subtitle:'Vacation & PTO',
         onBack:()=>goRoute(null),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(TimeOffPanel,{onClose:()=>goRoute(null),initialApprovalRequestId:timeOffReqId})),
+      }, h(TimeOffPanel,{onClose:()=>goRoute(null),initialApprovalRequestId:timeOffReqId,viewAsRole,viewAsScope})),
       routePanel==='stream-health'&&h(RoutePanelShell,{
         title:'📡 Stream Health',
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',
