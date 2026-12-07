@@ -33,6 +33,7 @@ import {
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
+  loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -1393,6 +1394,82 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
   );
 }
 
+// ============================================================================
+// "Match to existing user" / "Link LifeLenz identity" (Task 2, 2026-12-07) -- ONE shared action,
+// TWO entry points, per the task's own framing ("may turn out to be the SAME action from the
+// other direction... decide whether that's a second entry point... rather than a second
+// implementation"). Checked against this file's existing person-picker pattern before writing a
+// new one (RosterInviteModal, just above) -- same ModalShell + search-input + Avatar-row list,
+// not a fresh design.
+//
+// `fixedSide` says which half of the pair is already known and which the admin is picking:
+//   { kind: 'candidate', row }  -- entry point A, from Sync Exceptions' "New or possibly
+//     eligible" list: `row` is the LifeLenz-only candidate (no personId yet); the admin picks the
+//     EXISTING person it actually is. Picker lists roster rows that already have an account.
+//   { kind: 'person', row }    -- entry point B, from a Users & Balances row that already has an
+//     account: the admin spots a mismatch from the OTHER direction and picks which LifeLenz-only
+//     candidate is actually this person. Picker lists roster rows with no account yet.
+// Both call the SAME linkTimeOffIdentity() write -- see that function's own header in
+// src/lib/supabase.js. Reversible: the "Recently actioned" list on Sync Exceptions gets a third
+// kind ('linked') with a one-click Undo, same convention dismiss/deactivate already have.
+export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
+  const [search, setSearch] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const pickingPerson = fixedSide.kind === 'candidate'; // true: admin is choosing an EXISTING person
+  const candidates = useMemo(() => roster
+    .filter(r => pickingPerson ? !!r.personId : (!r.personId && r.provenance === 'lifelenz'))
+    .filter(r => r.key !== fixedSide.row.key)
+    .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name)), [roster, search, pickingPerson, fixedSide.row.key]);
+
+  async function confirm(other) {
+    const personRow = pickingPerson ? other : fixedSide.row;
+    const candidateRow = pickingPerson ? fixedSide.row : other;
+    if (!personRow.personId || !candidateRow.loc || !candidateRow.personKey) {
+      setMsg('Missing loc/personKey on the LifeLenz side -- cannot link.');
+      return;
+    }
+    setBusy(true); setMsg('');
+    const { error } = await linkTimeOffIdentity({ loc: candidateRow.loc, lifelenzPersonKey: candidateRow.personKey, linkedPersonId: personRow.personId });
+    setBusy(false);
+    if (error) { setMsg('Could not link: ' + error); return; }
+    onChanged();
+    onClose();
+  }
+
+  const title = pickingPerson ? 'Match to existing user' : 'Link LifeLenz identity';
+  const subtitle = pickingPerson
+    ? `“${fixedSide.row.name}” is LifeLenz-only, with no Time Off account -- who is this really?`
+    : `Pick the LifeLenz-only candidate that is actually “${fixedSide.row.name}”.`;
+  return h(ModalShell, {
+    title, subtitle, onClose,
+    headerExtra: h(InfoDot, { title: 'For a name mismatch between LifeLenz and Meridian (most often a married/maiden-name change) -- links this LifeLenz identity to the existing person instead of treating them as new. Reversible from "Recently actioned" on Sync Exceptions. Logged to the Time Off audit log either way.' }),
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
+        style: { padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
+      !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } },
+          pickingPerson ? 'Nobody with an account matches.' : 'No unmatched LifeLenz-only candidates match.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row =>
+          div({ key: row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+            div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+              h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
+              div(null,
+                div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
+                div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch')
+                  + (row.jobTitleCode ? ' · ' + (resolveJobTitleByCode(row.jobTitleCode) || `job ${row.jobTitleCode}`) : '')),
+              ),
+            ),
+            btn({ onClick: () => confirm(row), disabled: busy,
+              style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busy ? .6 : 1 } },
+              busy ? 'Linking…' : 'This is them'),
+          ))),
+      msg && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, msg),
+    ),
+  );
+}
+
 // "+ Add User Manually" -- Full name / Email / Role / Store scope / App-access toggle, per the
 // mockup's second screenshot. Sends the SAME real magic-link invite admin.js's own Users tab
 // sends (supabase.auth.signInWithOtp) -- not a second, parallel user-creation path -- then makes
@@ -1811,7 +1888,7 @@ const _TIER_COLOR = {
 const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', reports_to_graph: 'the org reports-to structure' };
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
-export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, onOpenPerson,
+export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
   staffAssignments = [], routing = [], onSuggestRouting, hireDates = [] }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
@@ -1829,6 +1906,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [rosterInviteOpen, setRosterInviteOpen] = useState(false);
   const [addUserOpen, setAddUserOpen] = useState(false);
+  // Task 2 (2026-12-07) -- the "move to user" entry point: an admin looking at an existing
+  // person's OWN row spots a LifeLenz-only candidate that's actually them (same underlying
+  // action as Sync Exceptions' "Match to existing user", just started from the other side).
+  const [linkFromPerson, setLinkFromPerson] = useState(null);
   const year = YEAR();
 
   // Role filter pills only show roles actually present in the roster -- never a dead filter for
@@ -2074,7 +2155,12 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   row.personId && btn({ onClick: () => openEdit(row), style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } }, 'Adjust'),
                   row.personId && btn({ onClick: () => toggleAdmin(row),
                     style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
-                    isAdmin ? '✓ Admin' : 'Make admin')),
+                    isAdmin ? '✓ Admin' : 'Make admin'),
+                  // Task 2 (2026-12-07): "move to user" -- spotting the mismatch from THIS
+                  // person's own row rather than from the Sync Exceptions candidate list.
+                  row.personId && btn({ onClick: () => setLinkFromPerson(row), title: 'Pick a LifeLenz-only candidate that is actually this person',
+                    style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
+                    'Link LifeLenz identity…')),
           ),
           isOpen && reports && div({ 'data-direct-reports': row.key, style: {
             padding: '8px 14px 12px 56px', minWidth: 600, background: idx % 2 ? 'var(--surf2)' : 'transparent',
@@ -2100,6 +2186,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     )),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false) }),
+    linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
   );
 }
 
@@ -2121,7 +2208,11 @@ function _syncReasonText(row) {
       ? `LifeLenz: ${row.priorStatus || '?'} → ${row.newStatus || 'inactive'}${when}`
       : `LifeLenz shows ${row.newStatus || 'inactive'} (since before change tracking began)`)
     : 'Active in LifeLenz, no Time Off account yet';
-  return title ? `${why} · ${title}` : why;
+  const base = title ? `${why} · ${title}` : why;
+  // Task 1 (2026-12-07) -- a job-code-assisted match is never shown as a settled identity. Most
+  // commonly a married/maiden-name change: LifeLenz's name didn't exact-match, but exactly one
+  // person at this store shares the job title (+ hire date, when both sides have one).
+  return row.lifelenzMatchedBy === 'job_code' ? `${base} · ⚠ matched by job title + store, not name — please confirm` : base;
 }
 
 const SYNC_COLS = '2.2fr .9fr 2.6fr auto';
@@ -2132,13 +2223,18 @@ function _syncTableHeader() {
     span(null, 'Name'), span(null, 'Store'), span(null, 'Why they’re listed'), span(null, ''));
 }
 
-function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }) {
+function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
+  // Task 2 (2026-12-07): the "match to existing user" picker. `linkTarget` is the LifeLenz-only
+  // candidate row the admin clicked -- opening LinkIdentityModal in its 'candidate' direction.
+  const [linkTarget, setLinkTarget] = useState(null);
+  const nameOfPerson = pid => roster.find(r => r.personId === pid)?.name || pid;
   const recentlyActioned = [
     ...accountStatus.filter(s => s.status === 'deactivated').map(s => ({ kind: 'deactivated', ...s })),
     ...dismissals.filter(d => !d.undoneAt).map(d => ({ kind: 'dismissed', ...d })),
+    ...identityLinks.filter(l => !l.undoneAt).map(l => ({ kind: 'linked', ...l })),
   ];
   // "Last compared" -- the real most-recent detectedAt out of the change log we actually have,
   // never a fabricated precise time. Snapshot mode has no log at all, so it can only say "today"
@@ -2164,6 +2260,7 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
   }
   async function reactivate(personId) { await setTimeOffAccountStatus({ personId, status: 'active', reason: 'reactivated' }); onChanged(); }
   async function undoDismiss(id) { await undoTimeOffExceptionDismissal(id); onChanged(); }
+  async function undoLink(id) { await undoTimeOffIdentityLink(id); onChanged(); }
 
   function syncRow(row, idx, total, actions) {
     return div({ key: row.key, style: {
@@ -2198,6 +2295,11 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
         h(StatusPill, { label: String(newOrEligible.length), tone: newOrEligible.length ? 'warn' : 'muted' })),
       !newOrEligible.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
         : div({ style: { overflowX: 'auto' } }, _syncTableHeader(), newOrEligible.map((row, idx) => syncRow(row, idx, newOrEligible.length, row => [
+            // Task 2 (2026-12-07): most useful on exactly the rows Task 1 couldn't auto-resolve
+            // (a name mismatch, e.g. married/maiden name) -- but offered on every row here, since
+            // an admin can spot the SAME person under any "possibly eligible" reason, not only a
+            // job-code-flagged one.
+            btn({ key: 'm', onClick: () => setLinkTarget(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Match to existing user'),
             btn({ key: 'd', onClick: () => dismiss(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Dismiss'),
             btn({ key: 'i', onClick: () => invite(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer' } }, 'Invite'),
           ]))),
@@ -2219,13 +2321,18 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, recentlyActioned.map((a, i) =>
           div({ key: i, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
             div(null,
-              h(StatusPill, { label: a.kind === 'deactivated' ? 'Deactivated' : 'Dismissed', tone: a.kind === 'deactivated' ? 'crit' : 'muted' }),
-              span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } }, a.reason || '')),
-            btn({ onClick: () => a.kind === 'deactivated' ? reactivate(a.personId) : undoDismiss(a.id),
+              h(StatusPill, {
+                label: a.kind === 'deactivated' ? 'Deactivated' : a.kind === 'linked' ? 'Matched' : 'Dismissed',
+                tone: a.kind === 'deactivated' ? 'crit' : a.kind === 'linked' ? 'good' : 'muted',
+              }),
+              span({ style: { marginLeft: 8, fontSize: 11, color: 'var(--text3)' } },
+                a.kind === 'linked' ? `${sNameC(a.loc)} → ${nameOfPerson(a.linkedPersonId)}` : (a.reason || ''))),
+            btn({ onClick: () => a.kind === 'deactivated' ? reactivate(a.personId) : a.kind === 'linked' ? undoLink(a.id) : undoDismiss(a.id),
               style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer' } },
               a.kind === 'deactivated' ? '↺ Reactivate' : '↺ Undo'),
           ))),
     )),
+    linkTarget && h(LinkIdentityModal, { roster, fixedSide: { kind: 'candidate', row: linkTarget }, onChanged, onClose: () => setLinkTarget(null) }),
   );
 }
 
@@ -2863,7 +2970,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -3037,7 +3144,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     )),
     ),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, onChanged, onOpenPerson }),
-    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, statusChanges, onChanged, onOpenPerson }),
+    section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
   );
 }
 
@@ -3195,6 +3302,7 @@ export function TimeOffPanel({ onClose }) {
   const [eligibleRoster, setEligibleRoster] = useState([]);
   const [accountStatus, setAccountStatus] = useState([]);
   const [dismissals, setDismissals] = useState([]);
+  const [identityLinks, setIdentityLinks] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [statusChanges, setStatusChanges] = useState(null);
   // Direct-report balance-change requests (owner ask, 2026-12-06) -- loaded for everyone (cheap,
@@ -3237,11 +3345,12 @@ export function TimeOffPanel({ onClose }) {
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
         loadTimeOffApprovalRouting(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}), loadOrgEmailDirectory(),
+        loadTimeOffIdentityLinks(),
       ]);
       setAdmins(adminRows);
       setPolicies(pol);
@@ -3252,9 +3361,10 @@ export function TimeOffPanel({ onClose }) {
       setProfiles(profRows);
       setAccountStatus(status);
       setDismissals(dism);
+      setIdentityLinks(links);
       setStaffAssignments(assignRows);
       setBalanceChangeRequests(balChanges);
-      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails }));
+      setEligibleRoster(buildEligibleRoster({ profiles: profRows, staffAssignments: assignRows, lifelenzRoster: lzRoster, lifelenzContact: lzContact, orgEmails, identityLinks: links }));
       const amIAdmin = !!myProfile && (myProfile.role === 'admin' || myProfile.role === 'owner' || adminRows.some(a => a.personId === myProfile.id));
       setIsAdmin(amIAdmin);
       // Only Sync Exceptions reads the roster change log, and only admins see that tab -- skip the
@@ -3382,9 +3492,9 @@ export function TimeOffPanel({ onClose }) {
         me, directReports: myDirectReports, balances,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
-      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, onOpenPerson: openPerson,
+      tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {

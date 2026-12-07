@@ -135,3 +135,88 @@ describe('resolveRosterPersonKeys()', () => {
     expect(unresolved).toBe(1);
   });
 });
+
+// ── Task 1 (2026-12-07): job-code-assisted matching -- the fallback this file's own header
+// comment says to try BEFORE a name-match failure becomes a synthetic key, for the married/
+// maiden-name-change case. `rosterInfoById` is getRecentShiftIdentities()'s own new return value
+// (real employment id -> last-known {jobTitleCode, hireDate}).
+describe('resolveRosterPersonKeys() -- job-code-assisted matching (Task 1, 2026-12-07)', () => {
+  const nameToId = new Map([
+    ['jordan rivera', 'emp-real-id-1'], // already resolvable by name -- never a job-code candidate too
+    ['pat lee', 'AMBIGUOUS'],
+  ]);
+  const rosterInfoById = new Map([
+    ['emp-real-id-1', { jobTitleCode: '00647', hireDate: '2024-01-10' }], // claimed by name match above
+    ['emp-real-id-2', { jobTitleCode: '00641', hireDate: '2023-05-01' }], // unique GM at this store
+    ['emp-real-id-3', { jobTitleCode: '00650', hireDate: '2025-02-01' }], // crew, shares a code with -4
+    ['emp-real-id-4', { jobTitleCode: '00650', hireDate: '2025-03-01' }], // crew, shares a code with -3
+  ]);
+
+  it('resolves a married/maiden-name mismatch by a UNIQUE job-code match, flagged distinctly from a clean name match', () => {
+    const { rows, unresolved, jobCodeMatched } = resolveRosterPersonKeys(
+      [{ firstName: 'Married', lastName: 'Name', jobTitleCode: '00641' }], nameToId, rosterInfoById,
+    );
+    expect(rows[0]).toMatchObject({ personKey: 'emp-real-id-2', resolved: true, matchedBy: 'job_code' });
+    expect(unresolved).toBe(0);
+    expect(jobCodeMatched).toBe(1);
+  });
+
+  it('a clean exact-name match never carries matchedBy at all', () => {
+    const { rows } = resolveRosterPersonKeys(
+      [{ firstName: 'Jordan', lastName: 'Rivera', jobTitleCode: '00647' }], nameToId, rosterInfoById,
+    );
+    expect(rows[0].matchedBy).toBeUndefined();
+  });
+
+  it('two candidates sharing the same job code at this store -- genuinely ambiguous, never guessed, same as the name-ambiguity path', () => {
+    const { rows, unresolved, jobCodeMatched, jobCodeAmbiguous } = resolveRosterPersonKeys(
+      [{ firstName: 'New', lastName: 'Crewmate', jobTitleCode: '00650' }], nameToId, rosterInfoById,
+    );
+    expect(rows[0]).toMatchObject({ personKey: 'name:new crewmate', resolved: false });
+    expect(rows[0].matchedBy).toBeUndefined();
+    expect(unresolved).toBe(1);
+    expect(jobCodeMatched).toBe(0);
+    expect(jobCodeAmbiguous).toBe(1);
+  });
+
+  it('no job-code signal at all (unmapped code, or nobody at this store shares it) falls back exactly as before', () => {
+    const { rows, unresolved, jobCodeMatched } = resolveRosterPersonKeys(
+      [{ firstName: 'No', lastName: 'Signal', jobTitleCode: '99999' }], nameToId, rosterInfoById,
+    );
+    expect(rows[0]).toMatchObject({ personKey: 'name:no signal', resolved: false });
+    expect(unresolved).toBe(1);
+    expect(jobCodeMatched).toBe(0);
+  });
+
+  it('an id already claimed by an exact NAME match this run is never also offered as a job-code candidate', () => {
+    // emp-real-id-1 shares job code 00647 with this row, but it's already claimed by the
+    // 'jordan rivera' exact-name match above -- must NOT be double-assigned here.
+    const { rows, unresolved, jobCodeMatched } = resolveRosterPersonKeys(
+      [
+        { firstName: 'Jordan', lastName: 'Rivera', jobTitleCode: '00647' },
+        { firstName: 'Another', lastName: 'Person', jobTitleCode: '00647' },
+      ],
+      nameToId, rosterInfoById,
+    );
+    expect(rows[0]).toMatchObject({ personKey: 'emp-real-id-1', resolved: true });
+    expect(rows[1]).toMatchObject({ personKey: 'name:another person', resolved: false }); // no OTHER candidate left
+    expect(unresolved).toBe(1);
+    expect(jobCodeMatched).toBe(0);
+  });
+
+  it('cross-checks hireDate when both sides have one -- a mismatched hire date rules out an otherwise-unique job-code candidate', () => {
+    const { rows, unresolved } = resolveRosterPersonKeys(
+      [{ firstName: 'Married', lastName: 'Name', jobTitleCode: '00641', hireDate: new Date('2024-09-09') }],
+      nameToId, rosterInfoById, // emp-real-id-2's own hireDate is 2023-05-01 -- does not match
+    );
+    expect(rows[0].resolved).toBe(false);
+    expect(unresolved).toBe(1);
+  });
+
+  it('a missing hireDate on either side never blocks an otherwise-unique job-code match', () => {
+    const { rows } = resolveRosterPersonKeys(
+      [{ firstName: 'Married', lastName: 'Name', jobTitleCode: '00641', hireDate: null }], nameToId, rosterInfoById,
+    );
+    expect(rows[0]).toMatchObject({ personKey: 'emp-real-id-2', resolved: true, matchedBy: 'job_code' });
+  });
+});

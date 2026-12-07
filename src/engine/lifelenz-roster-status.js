@@ -72,6 +72,14 @@ export function computeRosterStatusChanges(rows, priorRows, today) {
     const base = {
       loc: r.loc, person_key: r.personKey, employee_name: r.fullName || null,
       job_title: r.jobTitleCode || null, new_status: String(r.status).trim(), effective_date: today,
+      // matched_by (Task 1, 2026-12-07): carries resolveRosterPersonKeys()' own 'job_code' flag
+      // through to this change log, which is the ONLY LifeLenz signal a GM-tier Time Off Admin
+      // can read at all (lifelenz_employee_roster itself is wage-gated to admin/owner/do) -- see
+      // schema-lifelenz-employee-roster-matched-by.sql's header for the known gap this doesn't
+      // close: a job-code match that recurs on a day whose STATUS didn't also change emits no new
+      // row here (this function only logs transitions), so a Time Off Admin who isn't admin/
+      // owner/do only sees the caveat on the day it was first detected, not every day after.
+      matched_by: r.matchedBy || null,
     };
     if (prior) {
       if (prior.status == null || String(prior.status).trim() === '') continue;
