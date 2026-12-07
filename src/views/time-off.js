@@ -36,6 +36,7 @@ import {
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
+  saveFeatureRequest,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -319,6 +320,15 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   const currentAvail = currentBal ? availableDays(currentBal) : null;
   const afterApproval = currentAvail != null ? currentAvail - nDays : null;
 
+  // Vacation self-service lockdown (owner ask, 2026-12-07, `time_off_policies.
+  // vacation_self_service_locked`) -- "require [employees] to commit to their vacations prior
+  // to the year beginning... lock down the ability to a user to actually use this app to
+  // request a vacation day, rather notify them of their balance of vacation days only... give
+  // the user a notification to contact their supervisor for changes." Scoped to the `vacation`
+  // bucket ONLY -- `pto` stays fully self-service regardless of this setting's value, per the
+  // owner's own explicit carve-out.
+  const vacationLocked = bucket === 'vacation' && !!policies?.vacationSelfServiceLocked;
+
   // "Off this week" (Home card) -- teammates at THIS person's own store, approved, overlapping
   // the current calendar week. One row per person (first match wins if they have more than one
   // overlapping approved request, which shouldn't happen but is defensive). Needs exactly one
@@ -421,6 +431,10 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   }, [startDate, endDate, loc]);
 
   async function submit() {
+    // Defense in depth -- the UI below never renders a submit button while vacationLocked, but
+    // this guards the function itself against a stale draft-resume or any other path that could
+    // still call submit() with bucket==='vacation' while the setting is on.
+    if (vacationLocked) { setMsg('Vacation requests are locked -- contact your supervisor for any changes.'); return; }
     if (!me?.id || !startDate || !endDate || nDays <= 0) { setMsg('Pick a valid start and end date.'); return; }
     // Owner-reported 2026-12-06: a request was accepted with zero available balance for that
     // bucket. `afterApproval` was already computed and shown in red when negative, but nothing
@@ -489,55 +503,75 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
           { id: 'pto', label: 'PTO', sub: ptoBal ? `${fmtDaysAmount(availableDays(ptoBal), policies)} available` : '— available' },
         ],
       }),
-      div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
-        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
-          h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
-            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
-        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
-          h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
-            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
-      ),
-      nDays > 0 && div({ style: {
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
-        borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)',
-      } },
-        div(null,
-          div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Current balance'),
-          div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? fmtDaysAmount(currentAvail, policies) : '—')),
-        span({ style: { fontSize: 18, color: 'var(--text3)' } }, '→'),
-        div(null,
-          div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'If approved'),
-          div({ style: { fontSize: 16, fontWeight: 800, color: afterApproval != null && afterApproval < 0 ? 'var(--crit)' : 'var(--text)' } },
-            afterApproval != null ? fmtDaysAmount(afterApproval, policies) : '—')),
-        div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${fmtDaysCount(nDays, policies)} requested`),
-      ),
-      overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
-      conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
-      h('textarea', { value: note, onChange: e => setNote(e.target.value), placeholder: 'Note (optional)', rows: 2,
-        style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } }),
-
-      div(null,
-        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 8 } }, 'Who will review this'),
-        div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', paddingBottom: 4 } },
-          [{ name: me?.name || me?.email || 'You', role: me?.role, you: true }, ...previewChain].map((s, i, arr) => ([
-            i > 0 && div({ key: 'line' + i, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
-            div({ key: 'step' + i, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 84, flexShrink: 0 } },
-              h(StepCircle, { n: i + 1, state: i === 0 ? 'done' : 'pending' }),
-              h(Avatar, { name: s.you ? 'You' : s.name, color: roleColor(s.role), size: 26 }),
-              div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 84 } }, s.you ? 'You' : s.name),
-              div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, s.you ? 'Requester' : roleLabelOf(s.role)),
-            ),
-          ])),
+      // Locked vacation: replace the whole submission UI (dates/note/approval-chain preview/
+      // submit button) with the balance + a contact-your-supervisor message -- "notify them of
+      // their balance of vacation days only" rather than hide it (owner's own wording). PTO
+      // (the `else` branch below, reached whenever bucket!=='vacation' or the setting is off) is
+      // completely unchanged.
+      ...(vacationLocked ? [
+        div({ style: {
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '14px 16px',
+          borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)',
+        } },
+          div(null,
+            div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Your vacation balance'),
+            div({ style: { fontSize: 28, fontWeight: 900, marginTop: 2 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies) : '—')),
+          span({ style: { fontSize: 13, color: 'var(--text3)', textAlign: 'right' } }, `${displayUnitLabel(policies)} available`),
         ),
-        !previewChain.length && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 6 } }, 'No approver is configured for your store yet -- an admin needs to set up Routing before this can be sent.'),
-      ),
+        Banner({ tone: 'warn' },
+          'Vacation days are committed ahead of the year and can no longer be requested in the app. Contact your supervisor for any changes -- they\'ll be added to your record by an admin.'),
+        msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
+      ] : [
+        div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
+          div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
+            h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
+              style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+          div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
+            h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
+              style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+        ),
+        nDays > 0 && div({ style: {
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
+          borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)',
+        } },
+          div(null,
+            div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Current balance'),
+            div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? fmtDaysAmount(currentAvail, policies) : '—')),
+          span({ style: { fontSize: 18, color: 'var(--text3)' } }, '→'),
+          div(null,
+            div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'If approved'),
+            div({ style: { fontSize: 16, fontWeight: 800, color: afterApproval != null && afterApproval < 0 ? 'var(--crit)' : 'var(--text)' } },
+              afterApproval != null ? fmtDaysAmount(afterApproval, policies) : '—')),
+          div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${fmtDaysCount(nDays, policies)} requested`),
+        ),
+        overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
+        conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
+        h('textarea', { value: note, onChange: e => setNote(e.target.value), placeholder: 'Note (optional)', rows: 2,
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } }),
 
-      msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-      (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; return btn({
-        onClick: submit, disabled: saving || !startDate || !endDate || overBalance,
-        title: overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
-        style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: overBalance ? 'not-allowed' : 'pointer', opacity: saving || overBalance ? .6 : 1 } },
-        saving ? 'Submitting…' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
+        div(null,
+          div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 8 } }, 'Who will review this'),
+          div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', paddingBottom: 4 } },
+            [{ name: me?.name || me?.email || 'You', role: me?.role, you: true }, ...previewChain].map((s, i, arr) => ([
+              i > 0 && div({ key: 'line' + i, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
+              div({ key: 'step' + i, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 84, flexShrink: 0 } },
+                h(StepCircle, { n: i + 1, state: i === 0 ? 'done' : 'pending' }),
+                h(Avatar, { name: s.you ? 'You' : s.name, color: roleColor(s.role), size: 26 }),
+                div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 84 } }, s.you ? 'You' : s.name),
+                div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, s.you ? 'Requester' : roleLabelOf(s.role)),
+              ),
+            ])),
+          ),
+          !previewChain.length && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 6 } }, 'No approver is configured for your store yet -- an admin needs to set up Routing before this can be sent.'),
+        ),
+
+        msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
+        (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; return btn({
+          onClick: submit, disabled: saving || !startDate || !endDate || overBalance,
+          title: overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
+          style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: overBalance ? 'not-allowed' : 'pointer', opacity: saving || overBalance ? .6 : 1 } },
+          saving ? 'Submitting…' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
+      ]),
   );
 
   // Home layout, mockup-exact structure (Main.dc.html): greeting header with the request button
@@ -3445,6 +3479,29 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [] 
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Org-wide'), h(PageTitle, null, 'Grant & Carryover')),
+    // Vacation self-service lockdown (owner ask, 2026-12-07) -- "the eligible employees are
+    // required to commit to their vacations prior to the year beginning... lock down the
+    // ability to a user to actually use this app to request a vacation day, rather notify them
+    // of their balance of vacation days only." Added as a real setting "for future use" per the
+    // owner's own wording, defaulting off (today's unchanged behavior). When on, RequestTab
+    // (this file, the My Time Off -> + Request Time Off flow) shows a contact-your-supervisor
+    // message in place of the vacation submit UI while still showing the balance; `pto` stays
+    // fully self-service either way -- this toggle has zero effect on it. Part of the SAME
+    // `form`/`save()` round trip as every other field on this tab (carryover rule, proration,
+    // display units) rather than its own immediate-save control, since it belongs with the rest
+    // of the org-wide policy defaults this screen already edits as one unit.
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+        div(null,
+          div({ style: { fontWeight: 700, fontSize: 13 } }, 'Vacation requests are admin-managed'),
+          div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2, maxWidth: 480 } },
+            'When on, employees can no longer submit a vacation request in the app -- they see their ' +
+            'current balance and a message to contact their supervisor. Balances are still added/' +
+            'adjusted here by an admin. PTO requests are never affected by this setting.')),
+        h(ToggleSwitch, { on: !!form.vacationSelfServiceLocked, label: 'Vacation self-service lockdown',
+          onChange: v => setForm({ ...form, vacationSelfServiceLocked: v }) }),
+      ),
+    )),
     // Per-title benefit guide (owner report, live, 2026-12-07: "need the grant and carryover
     // screen to be more intuitive... front load time off awards based on job title and
     // referenced against benefit guide allotment. it is not a one size fits all") -- this table
@@ -4888,6 +4945,88 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
 // changes, so a decide/approve action taken while simulating is a REAL action by the real admin,
 // exactly as if they'd done it from the real Approvals tab -- simulating a role here is a way to
 // see and exercise the UI a holder of that role would get, not a second identity.
+// ============================================================================
+// Help & Support (owner ask, 2026-12-07) -- "add a place for her [Molly] to send product design
+// requests or help for changes and functionality. All users need access to basic help and
+// troubleshooting, even in locked down Time Off Only environment." Scoped explicitly by the
+// owner when asked to scope this further: "Simple request form only, for now" -- NOT wired into
+// SAGE or any restricted-chat experience. This modal is rendered once, at TimeOffPanel's own
+// shell level (see the Help button in its header row below), not per-tab -- that's what makes
+// it reachable from every tab AND from the real "Time Off only" lockdown
+// (buildTimeOffOnlyOverrideRows, engine/permissions.js), which denies every other registered
+// panel by design. A route-based Help page would be invisible to exactly the users who need it
+// most; this is inside TimeOffPanel's own rendered output instead.
+//
+// Table choice (checked whether a helper/table already exists before building a new one, per
+// CLAUDE.md's standing rule): reuses the existing `feature_requests` table rather than a new
+// one. Measured live before deciding -- it already has exactly the columns this needs
+// (title/description/category/submitted_by, all nullable-safe for this use), a public
+// INSERT/SELECT policy (any signed-in user, including a plain Time-Off-only employee with zero
+// admin grants), and a `set_tenant_id_trg` BEFORE INSERT trigger that fills `tenant_id`
+// automatically -- so `saveFeatureRequest()` (already live, already called by the main Feature
+// Requests panel and by SAGE's own "🐞 Log" action) works here with no schema change at all.
+// `feature_requests`' own shape IS roadmap/voting-oriented (votes, status, completed_version,
+// is_seed) -- a mismatch for a one-off help ticket in the abstract -- but none of those columns
+// are required (all default or nullable) and none of them render anything misleading for a row
+// nobody votes on or marks "completed" against a version number; a brand-new dedicated table
+// would duplicate the exact same four columns this already has for no real gain, and would need
+// its own RLS policy + a second admin-facing list UI that doesn't exist yet. Tagged as
+// Time-Off-sourced via a `Time Off · <category>` prefix on `category` itself, so it reads as
+// its own distinct filter chip in the Feature Requests/Task Queue panel's dynamic category-pill
+// bar (task-queue.js's `presentCats`, derived from whatever category values are actually on
+// file) rather than blending into a main-app submission -- no new column needed for that either.
+// Full writeup: memory/plan-vacation-lockdown-help-2026-12-07.md.
+const HELP_CATEGORIES = [
+  { id: 'bug', label: 'Bug' },
+  { id: 'question', label: 'Question' },
+  { id: 'feature', label: 'Feature idea' },
+  { id: 'access', label: 'Access issue' },
+];
+
+export function TimeOffHelpModal({ me, onClose }) {
+  const [cat, setCat] = useState('question');
+  const [desc, setDesc] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [sent, setSent] = useState(false);
+
+  async function submit() {
+    const text = desc.trim();
+    if (!text) { setMsg('Describe what you need help with.'); return; }
+    setSaving(true); setMsg('');
+    const label = HELP_CATEGORIES.find(c => c.id === cat)?.label || 'Question';
+    const saved = await saveFeatureRequest({
+      title: `[Time Off] ${label}: ${text.slice(0, 60)}${text.length > 60 ? '…' : ''}`,
+      description: text,
+      category: `Time Off · ${label}`,
+      submitted_by: me?.name || me?.email || 'Time Off user',
+    });
+    setSaving(false);
+    if (!saved) { setMsg('Could not send -- try again in a moment.'); return; }
+    setDesc('');
+    setSent(true);
+  }
+
+  return h(ModalShell, { title: 'Help & Support', subtitle: 'Bugs, questions, access issues, or an idea -- goes to Molly', onClose },
+    sent
+      ? div({ style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' } },
+          div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--good)' } }, 'Sent -- thanks.'),
+          div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Molly will follow up if there\'s anything to respond to.'),
+          btn({ onClick: () => setSent(false), style: { fontSize: 12, fontWeight: 700, color: 'var(--text2)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 } }, 'Send another'),
+        )
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+          h(SegmentedPills, { fill: true, value: cat, onChange: setCat, options: HELP_CATEGORIES }),
+          h('textarea', {
+            value: desc, onChange: e => setDesc(e.target.value), rows: 5, placeholder: 'What do you need help with?',
+            style: { width: '100%', padding: 10, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' },
+          }),
+          msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
+          btn({ onClick: submit, disabled: saving,
+            style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+            saving ? 'Sending…' : 'Send'),
+        ));
+}
+
 export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsRole = null, viewAsScope = null }) {
   const [me, setMe] = useState(null);
   const [profiles, setProfiles] = useState([]);
@@ -4999,6 +5138,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // object each time (not a bare string) so clicking the same link twice in a row still re-fires
   // the effect that reads it, even though the target section hasn't changed.
   const [reportsJump, setReportsJump] = useState(null);
+  // Help & Support (see TimeOffHelpModal's own header comment above) -- one piece of state at
+  // the shell level, same as personModal, so the entry point renders once in the header row
+  // below and reaches every tab, including the real "Time Off only" lockdown.
+  const [helpOpen, setHelpOpen] = useState(false);
   const goToSyncExceptions = useCallback(() => { setReportsJump({ section: 'sync' }); setTab('reports'); }, []);
 
   const loadAll = useCallback(async () => {
@@ -5220,6 +5363,14 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
           background: demoMode ? 'var(--crit,#dc2626)' : 'transparent', color: demoMode ? '#fff' : 'var(--text)',
         },
       }, demoMode ? '◉ Demo Data — tap to exit' : '◎ Demo Data'),
+      // Help & Support entry point (see TimeOffHelpModal's own header comment) -- always
+      // rendered, every role, every tab, with zero gate: this is the one control in this header
+      // row that is NOT admin-only, since it's exactly as needed by a plain employee locked to
+      // "Time Off only" as by an admin.
+      btn({
+        onClick: () => setHelpOpen(true), type: 'button', title: 'Help & Support',
+        style: { padding: '7px 12px', borderRadius: 8, fontWeight: 700, fontSize: 12, cursor: 'pointer', border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)' },
+      }, '? Help'),
     ),
     demoMode && Banner({ tone: 'warn' }, div(null,
       '🧪 Showing invented demo data -- not real employees or balances. ',
@@ -5252,5 +5403,6 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         await decideTimeOffRequest({ id, status, comment }); await loadAll();
       },
     }),
+    helpOpen && h(TimeOffHelpModal, { me, onClose: () => setHelpOpen(false) }),
   );
 }
