@@ -51,7 +51,7 @@ import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissio
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { exportReportCSV } from '../utils/report-export.js';
+import { exportReportCSV, exportReportPDF } from '../utils/report-export.js';
 import { thisWeek, dKey } from '../utils/date.js';
 
 // Shared location hierarchy for this panel's two NEW location controls (Users & Balances' "All
@@ -3064,7 +3064,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {} }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -3080,8 +3080,20 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // tier changes so a search typed for one tier's list never silently filters a different one.
   const [changeSearch, setChangeSearch] = useState('');
   useEffect(() => { setChangeSearch(''); }, [tier]);
+  // "View people" toggle for the at-risk-of-forfeiture banner (owner ask, 2026-12-07) -- the
+  // banner and "Utilization by store" rows only ever showed counts; report.atRisk (engine/
+  // time-off.js's timeOffUtilizationReport()) already has the real per-person list -- it was
+  // being computed and exported to CSV all along, just never rendered on screen. Collapsed by
+  // default so the common case (nobody's checking this) stays a one-line banner.
+  const [showAtRisk, setShowAtRisk] = useState(false);
+  useEffect(() => { setShowAtRisk(false); }, [scopeValue, individualPersonId]);
   const year = YEAR();
-  const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
+  // Falls back to profilesById (owner report, live, 2026-12-07: the at-risk CSV/screen list
+  // showed a raw uuid for the owner's own account) -- admin/owner roles are deliberately excluded
+  // from `roster` (buildEligibleRoster's own ELIGIBLE_ROLES), so a balance row that belongs to
+  // one of them can never resolve a name off roster alone, same reasoning openPerson()'s own
+  // roster -> profilesById -> raw-id fallback chain already follows.
+  const nameOf = pid => roster.find(r => r.personId === pid)?.name || profilesById[pid]?.name || profilesById[pid]?.email || pid;
   const storeLabelOf = loc => sName(unpadLoc(loc));
   // Same detectSyncExceptions() detection AdminSyncTab itself runs -- read here only to show a
   // live count on the sub-nav's "Sync Exceptions" label, never to duplicate its logic.
@@ -3162,6 +3174,25 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     exportReportCSV({ filename: `time-off-utilization_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`, headers, rows });
   }
 
+  // "⬇ PDF" (owner ask, 2026-12-07, "follow up on pdf reports") -- this report only ever had a
+  // CSV export; reuses the same shared exportReportPDF() (report-export.js, jsPDF+autoTable) and
+  // the SAME {headers, rows} this report already builds for CSV, so the two exports can never
+  // disagree. Same busy-state convention as ReportShell.js's own PDF button (pdfStatus/"Generating
+  // PDF…"/disabled) -- jsPDF loads lazily and a real "All Stores" export can take a beat.
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const { headers, rows } = timeOffReportCsvRows(report, { nameOf, storeLabelOf });
+      await exportReportPDF({
+        filename: `time-off-utilization_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`,
+        title: 'Time Off Utilization', subtitle: `${scopeLabel} · FY${year}`, headers, rows,
+      });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
   const carryoverNote = report.carryoverRule === 'unlimited_carryover' ? null
     : report.carryoverRule === 'capped_carryover'
       ? `Carryover is capped at ${report.carryoverCapDays ?? '—'} day${report.carryoverCapDays === 1 ? '' : 's'} -- anything over that is forfeited when the year resets Jan 1.`
@@ -3173,9 +3204,13 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'Utilization & balance reporting'), h(PageTitle, null, 'Utilization')),
-      btn({ onClick: doExportCsv,
-        style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-        '⬇ Export CSV')),
+      div({ style: { display: 'flex', gap: 8 } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Scope'),
       h(CapsuleToggle, { options: REPORT_TIERS, value: tier, onChange: pickTier }),
@@ -3217,9 +3252,29 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'At risk of forfeiture'),
         div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, report.atRiskCount))),
     ),
-    report.atRiskCount > 0 && Banner({ tone: 'warn' },
+    report.atRiskCount > 0 && Banner({ tone: 'warn' }, div(null,
       `${report.atRiskCount} ${report.atRiskCount === 1 ? 'person' : 'people'} in ${scopeNoun} ` +
-      `${report.atRiskCount === 1 ? 'is' : 'are'} at risk of losing unused vacation/PTO days.` + (carryoverNote ? ' ' + carryoverNote : '')),
+      `${report.atRiskCount === 1 ? 'is' : 'are'} at risk of losing unused vacation/PTO days.` + (carryoverNote ? ' ' + carryoverNote : '') + ' ',
+      btn({ onClick: () => setShowAtRisk(s => !s), type: 'button',
+        style: { background: 'none', border: 'none', padding: 0, font: 'inherit', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', color: 'inherit' } },
+        showAtRisk ? 'Hide people' : 'View people →'))),
+    report.atRiskCount > 0 && showAtRisk && card(div(null,
+      div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 12.5, borderBottom: '.5px solid var(--bdr)' } }, 'At risk of forfeiture -- who'),
+      div({ style: { display: 'flex', flexDirection: 'column' } }, report.atRisk.map((p, idx) =>
+        btn({
+          key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
+          style: {
+            display: 'grid', gridTemplateColumns: '1.6fr 1.4fr auto', gap: 12, alignItems: 'center', width: '100%',
+            padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            borderBottom: idx < report.atRisk.length - 1 ? '.5px solid var(--bdr)' : 'none',
+            cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+          },
+        },
+          span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
+          span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
+          span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', whiteSpace: 'nowrap' } }, `${p.atRiskDays.toFixed(1)} day${p.atRiskDays === 1 ? '' : 's'}`),
+        )))),
+    ),
     card(div(null,
       div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'Utilization by store'),
       !report.byStore.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No balances on file for this scope.')
@@ -3608,7 +3663,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, policies }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {

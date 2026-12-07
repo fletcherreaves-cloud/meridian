@@ -49,6 +49,23 @@ describe('exportReportCSV', () => {
     exportReportCSV({ filename: 'Report.csv', headers: ['A'], rows: [[1]] });
     expect(clicks).toEqual(['Report.csv']);
   });
+
+  // Owner report, live, 2026-12-07: a store name's em dash rendered as "Äî" mojibake when the
+  // exported CSV was opened in Excel -- Excel assumes the system codepage for a BOM-less .csv
+  // instead of UTF-8, so any non-ASCII byte sequence gets re-decoded wrong.
+  it('prepends a UTF-8 BOM so Excel reads non-ASCII characters (em dash, accents) correctly', async () => {
+    let capturedBlob;
+    const origCreateObjectURL = URL.createObjectURL;
+    URL.createObjectURL = (blob) => { capturedBlob = blob; return origCreateObjectURL(blob); };
+    try {
+      exportReportCSV({ filename: 'Report', headers: ['Store'], rows: [['Ardmore—Broadway']] });
+      const text = await capturedBlob.text();
+      expect(text.charCodeAt(0)).toBe(0xFEFF);
+      expect(text).toContain('Ardmore—Broadway');
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+    }
+  });
 });
 
 describe('exportReportXLSX', () => {

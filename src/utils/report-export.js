@@ -34,8 +34,15 @@ function _csvCell(v) {
 /** Builds the CSV string and triggers a browser download. Synchronous -- no library to load. */
 export function exportReportCSV({ filename, headers, rows }) {
   const csv = [headers, ...rows].map(r => r.map(_csvCell).join(',')).join('\n');
+  // UTF-8 BOM (owner report, live, 2026-12-07: a store name's em dash rendered as "Äî" mojibake
+  // when opened in Excel) -- with no BOM, Excel assumes the system codepage (Windows-1252 on a
+  // US machine) instead of UTF-8 for a plain .csv, so any non-ASCII byte sequence (an em dash,
+  // a curly quote, an accented name) gets re-decoded wrong. The BOM is the one signal Excel
+  // actually honors for CSV; it's invisible in every other consumer (a plain-text viewer, Node's
+  // own fs.readFileSync, this file's own tests) and does not change the data, only how Excel
+  // decides to read it.
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' }));
   a.download = _withExt(filename, 'csv');
   a.click();
 }
