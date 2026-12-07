@@ -41,7 +41,7 @@ import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
-  fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount,
+  fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
 } from '../engine/time-off.js';
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
@@ -51,7 +51,7 @@ import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissio
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { exportReportCSV } from '../utils/report-export.js';
+import { exportReportCSV, exportReportPDF } from '../utils/report-export.js';
 import { thisWeek, dKey } from '../utils/date.js';
 
 // Shared location hierarchy for this panel's two NEW location controls (Users & Balances' "All
@@ -1969,6 +1969,45 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     return true;
   }), [roster, roleFilter, search, scopeLocs]);
 
+  // Column-header sort (owner ask, 2026-12-07: "add sort to the column headers... get them all
+  // together that way") -- a row with no value for the clicked column (no login yet for Status,
+  // no balance on file for Vacation/PTO) always sorts LAST regardless of direction, so one click
+  // clusters every row that actually HAS something together at the top -- the direction toggle
+  // only controls the order *within* that populated group, never whether empty rows show first.
+  const [sortCol, setSortCol] = useState(null); // null -- untouched, keeps the existing name/tier order below
+  const [sortDir, setSortDir] = useState('asc');
+  function toggleSort(col) {
+    if (sortCol === col) { setSortDir(d => d === 'asc' ? 'desc' : 'asc'); return; }
+    setSortCol(col);
+    // Name reads naturally A-Z first; a balance/status column reads naturally
+    // most/active-first, so each column's FIRST click lands on its more useful direction.
+    setSortDir(col === 'name' ? 'asc' : 'desc');
+  }
+  function balanceVal(personId, bucket) {
+    if (!personId) return null;
+    const b = balances.find(x => x.personId === personId && x.bucket === bucket && x.year === year);
+    return b ? availableDays(b) : null;
+  }
+  const sortedFiltered = useMemo(() => {
+    if (!sortCol) return filtered;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const valueOf = row => {
+      if (sortCol === 'name') return row.name || '';
+      if (sortCol === 'status') return row.personId ? 1 : null; // "Active" sorts as a value; "No login yet" sorts last
+      if (sortCol === 'vacation') return balanceVal(row.personId, 'vacation');
+      if (sortCol === 'pto') return balanceVal(row.personId, 'pto');
+      return null;
+    };
+    return filtered.slice().sort((a, b) => {
+      const av = valueOf(a), bv = valueOf(b);
+      const aEmpty = av == null || av === '', bEmpty = bv == null || bv === '';
+      if (aEmpty && bEmpty) return 0;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      return av < bv ? -dir : av > bv ? dir : 0;
+    });
+  }, [filtered, balances, year, sortCol, sortDir]);
+
   // Same exception count Sync Exceptions itself computes (detectSyncExceptions, real LifeLenz
   // change-log detection when available) -- read-only here, just a summary banner pointing at
   // that tab; no detection logic duplicated or reimplemented.
@@ -1980,9 +2019,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // Direct reports + routing suggestions are derived over the WHOLE roster (a GM's reports are
   // still their reports when a filter hides them), then only rendered for visible rows.
   const directReports = useMemo(() => buildDirectReports(roster, { staffAssignments }), [roster, staffAssignments]);
+  // Column sort (sortedFiltered) only applies to the flat view -- groupRosterByTier() does its
+  // own within-tier alphabetical sort (engine/time-off.js), which a column sort would otherwise
+  // silently undo; tier grouping is a different, already-useful way to cluster rows and keeps its
+  // existing A-Z behavior rather than taking on a second, conflicting sort order.
   const groups = useMemo(() => viewMode === 'tier'
     ? groupRosterByTier(filtered)
-    : [{ tier: null, rows: filtered }], [filtered, viewMode]);
+    : [{ tier: null, rows: sortedFiltered }], [filtered, sortedFiltered, viewMode]);
 
   function toggleExpanded(key) {
     setExpanded(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -2120,7 +2163,14 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     card(div({ style: { overflowX: 'auto' } },
       div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
-        span(null, 'Name'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, '')),
+        ...['name', 'status', 'vacation', 'pto'].map(col =>
+          btn({ key: col, onClick: () => toggleSort(col), type: 'button',
+            style: { display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', padding: 0,
+              cursor: 'pointer', font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit',
+              color: sortCol === col ? 'var(--text)' : 'var(--text3)' } },
+            { name: 'Name', status: 'Status', vacation: 'Vacation', pto: 'PTO' }[col],
+            sortCol === col && span({ 'aria-hidden': true }, sortDir === 'asc' ? '▲' : '▼'))),
+        span(null, '')),
       !filtered.length
         ? div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No one matches.')
         : groups.map(g => h(React.Fragment, { key: g.tier || 'all' },
@@ -3027,7 +3077,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {} }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -3043,8 +3093,20 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // tier changes so a search typed for one tier's list never silently filters a different one.
   const [changeSearch, setChangeSearch] = useState('');
   useEffect(() => { setChangeSearch(''); }, [tier]);
+  // "View people" toggle for the at-risk-of-forfeiture banner (owner ask, 2026-12-07) -- the
+  // banner and "Utilization by store" rows only ever showed counts; report.atRisk (engine/
+  // time-off.js's timeOffUtilizationReport()) already has the real per-person list -- it was
+  // being computed and exported to CSV all along, just never rendered on screen. Collapsed by
+  // default so the common case (nobody's checking this) stays a one-line banner.
+  const [showAtRisk, setShowAtRisk] = useState(false);
+  useEffect(() => { setShowAtRisk(false); }, [scopeValue, individualPersonId]);
   const year = YEAR();
-  const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
+  // Falls back to profilesById (owner report, live, 2026-12-07: the at-risk CSV/screen list
+  // showed a raw uuid for the owner's own account) -- admin/owner roles are deliberately excluded
+  // from `roster` (buildEligibleRoster's own ELIGIBLE_ROLES), so a balance row that belongs to
+  // one of them can never resolve a name off roster alone, same reasoning openPerson()'s own
+  // roster -> profilesById -> raw-id fallback chain already follows.
+  const nameOf = pid => roster.find(r => r.personId === pid)?.name || profilesById[pid]?.name || profilesById[pid]?.email || pid;
   const storeLabelOf = loc => sName(unpadLoc(loc));
   // Same detectSyncExceptions() detection AdminSyncTab itself runs -- read here only to show a
   // live count on the sub-nav's "Sync Exceptions" label, never to duplicate its logic.
@@ -3125,6 +3187,25 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     exportReportCSV({ filename: `time-off-utilization_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`, headers, rows });
   }
 
+  // "⬇ PDF" (owner ask, 2026-12-07, "follow up on pdf reports") -- this report only ever had a
+  // CSV export; reuses the same shared exportReportPDF() (report-export.js, jsPDF+autoTable) and
+  // the SAME {headers, rows} this report already builds for CSV, so the two exports can never
+  // disagree. Same busy-state convention as ReportShell.js's own PDF button (pdfStatus/"Generating
+  // PDF…"/disabled) -- jsPDF loads lazily and a real "All Stores" export can take a beat.
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const { headers, rows } = timeOffReportCsvRows(report, { nameOf, storeLabelOf });
+      await exportReportPDF({
+        filename: `time-off-utilization_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`,
+        title: 'Time Off Utilization', subtitle: `${scopeLabel} · FY${year}`, headers, rows,
+      });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
   const carryoverNote = report.carryoverRule === 'unlimited_carryover' ? null
     : report.carryoverRule === 'capped_carryover'
       ? `Carryover is capped at ${report.carryoverCapDays ?? '—'} day${report.carryoverCapDays === 1 ? '' : 's'} -- anything over that is forfeited when the year resets Jan 1.`
@@ -3136,9 +3217,13 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'Utilization & balance reporting'), h(PageTitle, null, 'Utilization')),
-      btn({ onClick: doExportCsv,
-        style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-        '⬇ Export CSV')),
+      div({ style: { display: 'flex', gap: 8 } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Scope'),
       h(CapsuleToggle, { options: REPORT_TIERS, value: tier, onChange: pickTier }),
@@ -3180,9 +3265,29 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'At risk of forfeiture'),
         div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, report.atRiskCount))),
     ),
-    report.atRiskCount > 0 && Banner({ tone: 'warn' },
+    report.atRiskCount > 0 && Banner({ tone: 'warn' }, div(null,
       `${report.atRiskCount} ${report.atRiskCount === 1 ? 'person' : 'people'} in ${scopeNoun} ` +
-      `${report.atRiskCount === 1 ? 'is' : 'are'} at risk of losing unused vacation/PTO days.` + (carryoverNote ? ' ' + carryoverNote : '')),
+      `${report.atRiskCount === 1 ? 'is' : 'are'} at risk of losing unused vacation/PTO days.` + (carryoverNote ? ' ' + carryoverNote : '') + ' ',
+      btn({ onClick: () => setShowAtRisk(s => !s), type: 'button',
+        style: { background: 'none', border: 'none', padding: 0, font: 'inherit', fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', color: 'inherit' } },
+        showAtRisk ? 'Hide people' : 'View people →'))),
+    report.atRiskCount > 0 && showAtRisk && card(div(null,
+      div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 12.5, borderBottom: '.5px solid var(--bdr)' } }, 'At risk of forfeiture -- who'),
+      div({ style: { display: 'flex', flexDirection: 'column' } }, report.atRisk.map((p, idx) =>
+        btn({
+          key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
+          style: {
+            display: 'grid', gridTemplateColumns: '1.6fr 1.4fr auto', gap: 12, alignItems: 'center', width: '100%',
+            padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            borderBottom: idx < report.atRisk.length - 1 ? '.5px solid var(--bdr)' : 'none',
+            cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+          },
+        },
+          span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
+          span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
+          span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', whiteSpace: 'nowrap' } }, `${p.atRiskDays.toFixed(1)} day${p.atRiskDays === 1 ? '' : 's'}`),
+        )))),
+    ),
     card(div(null,
       div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'Utilization by store'),
       !report.byStore.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No balances on file for this scope.')
@@ -3343,7 +3448,21 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
 // straight to Approvals once loadAll() resolves and this viewer is confirmed to actually HAVE an
 // approvals tab -- a stale/forwarded link opened by someone with no approval authority still
 // lands on the normal My Time Off tab, never a tab they can't see.
-export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
+//
+// `viewAsRole`/`viewAsScope`/`assignmentRows` (owner ask, 2026-12-07: "fix the me mimicking as
+// role to work in this time off section... it would help me to simulate approving time off and
+// other factors") -- App.js's existing View As Role sandbox (task #97) was never threaded into
+// this panel, so an admin "viewing as GM" everywhere else in the app still saw their own real,
+// unrestricted admin view here: every request/balance across all 27 stores, every admin tab, and
+// (the sharper bug) authority checks that read `me.role` straight off the REAL signed-in admin
+// profile -- so even "viewing as GM" would still show the OM/DO-only balance-change decision
+// section. See `simulating`/`meView`/`inSimScope` below for how this mirrors what every OTHER
+// View As Role consumer already does (`viewAsAllowedLocs`, curated-home.js) -- a pure client-side
+// display/gating simulation, never a real RLS re-scope: the real admin's own `me.id` never
+// changes, so a decide/approve action taken while simulating is a REAL action by the real admin,
+// exactly as if they'd done it from the real Approvals tab -- simulating a role here is a way to
+// see and exercise the UI a holder of that role would get, not a second identity.
+export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsRole = null, viewAsScope = null }) {
   const [me, setMe] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -3513,7 +3632,30 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
   if (loading) return div({ ..._toRoot, style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12, background: 'var(--bg)' } }, 'Loading…');
   if (!supabase) return div({ ..._toRoot, style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12, background: 'var(--bg)' } }, 'Time Off needs a live connection -- not available in local-only mode.');
 
-  const iOversee = requests.some(r => r.personId !== me?.id && r.status === 'pending');
+  // View As Role simulation (see this function's own header comment) -- pure derivation lives in
+  // engine/time-off.js's viewAsSimState()/inSimScope() (independently tested there); `simulating`
+  // is true only for a REAL Time Off admin previewing a role below their own (level 1) -- "View as
+  // Owner" from an Admin account, or no simulation at all, leaves everything below exactly as it
+  // was. `staffAssignments` is this panel's own already-loaded staff_assignments rows
+  // (loadStaffAssignments(), same table/shape App.js's ds.assignmentRows reads) -- reused rather
+  // than threading a second copy down from App.js.
+  const simState = viewAsSimState({ isAdmin, viewAsRole, viewAsScope, staffAssignments });
+  const { simulating, simAltitude } = simState;
+  const simRequests = simulating ? requests.filter(r => inSimScope(r.loc, simState)) : requests;
+  const simBalances = simulating ? balances.filter(b => inSimScope(b.loc, simState)) : balances;
+  const simRoster = simulating ? eligibleRoster.filter(r => inSimScope(r.loc, simState)) : eligibleRoster;
+  // `meView` overrides ONLY `role` (and, for a store-tier simulation, `accessible_locs`, so
+  // TeamCalendarTab's own "Viewing: <store>" label reads right) -- `id` is untouched, so every
+  // self-exclusion check below (`r.personId !== me?.id`) still correctly excludes the REAL signed-
+  // in admin, and every decide/approve action a simulated session takes is still a real action
+  // taken by the real admin, not a second identity. This is what makes ApprovalsTab's existing
+  // `myLevel = roleLevel(me?.role)` (and blackoutOverrideInfo's identical reuse of it) correctly
+  // reflect the SIMULATED role's authority (e.g. "View as GM" can no longer see the OM/DO-only
+  // balance-change decision section) with no changes needed inside ApprovalsTab itself.
+  const meView = simulating ? { ...me, role: viewAsRole, accessible_locs: simAltitude === 'store' ? [viewAsScope] : me?.accessible_locs } : me;
+  const simScopeLabel = simulating ? (simAltitude === 'store' ? sName(unpadLoc(viewAsScope)) : viewAsScope ? viewAsScope : null) : null;
+
+  const iOversee = simRequests.some(r => r.personId !== meView?.id && r.status === 'pending');
   // Flat, peer-level tab structure (owner, 2026-12-06: "the tabs at top... really want the look
   // and feel of the mockup here"). The mockup's own real nav (read directly from
   // AdminReports.dc.html/AdminUsers.dc.html) is an Employee/Admin ROLE-VIEW toggle, and in Admin
@@ -3539,11 +3681,16 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
   // renders at all, and passed to loadAll's own admin-only Supabase reads, neither of which this
   // view toggle should affect). This is what makes "Employee" view a pure render-time filter: no
   // data is re-fetched or dropped, only what's DRAWN from state already in memory changes.
-  const effectiveAdmin = isAdmin && !viewingAsEmployee;
+  // Simulating any role below admin's own forces the same employee-shaped view the real
+  // Employee/Admin toggle produces -- "View as GM" must never leave the real Time Off admin
+  // surface (Users & Balances, Reports, Settings) reachable.
+  const effectiveAdmin = isAdmin && !viewingAsEmployee && !simulating;
   // "My Team" eligibility (owner ask, 2026-12-06) -- this viewer's OWN roster row (by personId,
   // not by role) and whatever buildDirectReports() resolved for it (directReportsMap, computed
   // above with the other hooks -- see rules-of-hooks note there for why it can't live here,
-  // after the loading/!supabase early returns).
+  // after the loading/!supabase early returns). Deliberately NOT simulated -- the real admin has
+  // no roster row of their own regardless of which role is being previewed, so "My Team" stays
+  // empty under simulation exactly as it already was; out of scope for this pass.
   const myRosterRow = eligibleRoster.find(r => r.personId === me?.id) || null;
   const myDirectReports = myRosterRow ? (directReportsMap.get(myRosterRow.key) || []) : [];
   const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0 });
@@ -3552,7 +3699,19 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
     div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '14px 14px 0' } },
       h(TimeOffBrandMark),
-      isAdmin && h(CapsuleToggle, {
+      // Simulation label (owner ask, 2026-12-07) -- the shell-level "View As" banner already
+      // shows above this whole panel, but this file forces its own fixed light palette
+      // (_toRoot) and is often opened as a full RoutePanelShell, so a second, concrete reminder
+      // of exactly what's being previewed -- and that Approvals/Calendar are now scoped to it --
+      // stays worth the extra line here.
+      simulating && h(StatusPill, {
+        label: `Viewing as ${DEFAULT_ROLES.find(r => r.id === viewAsRole)?.label || viewAsRole}` + (simScopeLabel ? ` · ${simScopeLabel}` : ''),
+        tone: 'warn',
+      }),
+      // Hidden while simulating -- "View as GM" already forces the employee-shaped view below
+      // (effectiveAdmin), so a second, independent Employee/Admin toggle here would just be a
+      // confusing, no-op control sitting next to it.
+      isAdmin && !simulating && h(CapsuleToggle, {
         options: [{ id: 'employee', label: 'Employee' }, { id: 'admin', label: 'Admin' }],
         value: viewingAsEmployee ? 'employee' : 'admin',
         onChange: v => setViewingAsEmployee(v === 'employee'),
@@ -3561,9 +3720,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
-      tab === 'calendar' && h(TeamCalendarTab, { me, requests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
-      tab === 'approvals' && h(ApprovalsTab, { me, requests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
-        isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
+      tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); } }),
+      tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, onDecided: loadAll, onOpenPerson: openPerson,
+        isAdmin: effectiveAdmin, roster: simRoster, balances: simBalances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
         balanceChangeRequests, highlightRequestId: initialApprovalRequestId }),
       tab === 'team-balances' && h(TeamBalancesTab, {
         me, directReports: myDirectReports, balances, policies,
@@ -3571,11 +3730,11 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null }) {
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, policies }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
-      person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
+      person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
       onClose: () => setPersonModal(null),
       onDecide: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); },
     }),

@@ -233,6 +233,31 @@ describe('AdminUsersTab -- group control, contact line, invite, direct reports',
     expect(onSuggestRouting).toHaveBeenCalledWith(expect.objectContaining({ personId: 'pO', approverPersonId: 'pAS' }));
     expect(saveTimeOffApprovalRoutingRow).not.toHaveBeenCalled();
   });
+
+  // Column-header sort (owner ask, 2026-12-07) -- a row with no value for the clicked column
+  // always sorts LAST regardless of direction, so one click clusters every row that actually HAS
+  // a balance together at the top, which is the whole point ("get them all together that way").
+  it('clicking a column header sorts rows by that column, with no-value rows always last', async () => {
+    const year = new Date().getFullYear();
+    const balances = [
+      { personId: 'pSM', loc: '3708', bucket: 'vacation', year, grantedDays: 10, usedDays: 0 },
+      { personId: 'pO', loc: '5183', bucket: 'vacation', year, grantedDays: 5, usedDays: 0 },
+    ];
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, balances, roster, staffAssignments: ASSIGN }));
+    const rowOrder = () => [...container.querySelectorAll('[data-roster-row]')].map(r => r.getAttribute('data-roster-row'));
+    // Before any sort -- roster's own given order (gm, sm, dm, other, as, om).
+    expect(rowOrder()).toEqual(['gm', 'sm', 'dm', 'other', 'as', 'om']);
+
+    // First click on Vacation defaults to descending -- the two populated rows (10, then 5) come
+    // first in that order, everyone else (no balance on file) follows, in their original order.
+    await click(buttonByText(container, 'Vacation'));
+    expect(rowOrder()).toEqual(['sm', 'other', 'gm', 'dm', 'as', 'om']);
+
+    // Second click on the SAME column reverses direction (ascending) -- the two populated rows
+    // swap, but the no-value rows still sort last either way.
+    await click(buttonByText(container, 'Vacation'));
+    expect(rowOrder()).toEqual(['other', 'sm', 'gm', 'dm', 'as', 'om']);
+  });
 });
 
 describe('AdminRoutingTab -- suggestion pre-fills, only "Add step" writes', () => {

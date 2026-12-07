@@ -16,6 +16,7 @@ import { DEFAULT_ROLES } from './permissions.js';
 import { currentHolderOfTarget, directTargetsOf, whoOversees, AssignmentCycleError } from './assignment-graph.js';
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
+import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
 
 const _key = s => String(s == null ? '' : s).trim();
 const _normName = s => _key(s).toLowerCase().replace(/\s+/g, ' ');
@@ -23,6 +24,41 @@ const _normName = s => _key(s).toLowerCase().replace(/\s+/g, ' ');
 export function roleLevel(roleId) {
   const r = DEFAULT_ROLES.find(r => r.id === roleId);
   return r ? r.level : null;
+}
+
+// ============================================================================
+// View As Role scoping for Time Off (owner ask, 2026-12-07: "fix the me mimicking as role to
+// work in this time off section... simulate approving time off and other factors"). Pure
+// derivation, extracted here (rather than left inline in TimeOffPanel) so it's independently
+// testable, same reasoning reportsTierScope()/viewerOwnLocationScope() below are their own
+// functions rather than inline component logic. See views/time-off.js's TimeOffPanel header
+// comment for the full why -- this only ever simulates what a holder of `viewAsRole` would SEE;
+// it never changes who is actually signed in.
+//
+// `simulating` is true only for a real Time Off admin (isAdmin) previewing a role strictly below
+// their own (level 1) -- "View as Owner" from an Admin account, or no simulation at all, yields
+// `simulating: false` and every other field null, so every caller's existing, un-simulated
+// behavior is exactly preserved. `simAllowedLocs` reuses `viewAsAllowedLocs()` (curated-home.js),
+// the SAME helper every other View As Role consumer in the app already uses (At A Glance,
+// SwingAlarm, Security, Curated Home) -- null means "no restriction yet" (a district-tier role,
+// or a patch/store-tier role with no specific scope picked), exactly as it does for them.
+export function viewAsSimState({ isAdmin, viewAsRole, viewAsScope, staffAssignments = [] } = {}) {
+  const simLevel = viewAsRole ? roleLevel(viewAsRole) : null;
+  const simulating = !!isAdmin && !!viewAsRole && simLevel != null && simLevel > 1;
+  const simAltitude = simulating ? altitudeForRole(viewAsRole) : null;
+  const simAllowedLocs = simulating ? viewAsAllowedLocs(simAltitude, viewAsScope, staffAssignments) : null;
+  return { simulating, simLevel, simAltitude, simAllowedLocs };
+}
+
+// A row is in scope when no simulation is active, the simulated altitude carries no restriction
+// yet (district tier, or a patch/store role with no scope picked -- `simAllowedLocs == null`), or
+// the row's own loc is a member of the resolved set. A null/undefined `loc` (a district/patch-
+// tier person or request) is OUT of scope the moment a specific scope narrows things down -- a
+// simulated GM/AS/OM/DO at a real store or patch never oversees another district/patch-tier
+// person, same as a real one wouldn't.
+export function inSimScope(loc, simState) {
+  if (!simState?.simulating || simState.simAllowedLocs == null) return true;
+  return loc != null && simState.simAllowedLocs.has(unpadLoc(loc));
 }
 
 // ============================================================================
