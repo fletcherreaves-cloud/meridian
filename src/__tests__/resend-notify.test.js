@@ -317,7 +317,8 @@ describe('sendEmailNotification — Resend API request shape', () => {
     expect(opts.headers.Authorization).toBe('Bearer test-key-123');
     expect(opts.headers['Content-Type']).toBe('application/json');
     const body = JSON.parse(opts.body);
-    expect(body.from).toBe('Meridian <onboarding@resend.dev>');
+    // 2026-12-07 — verified-domain swap (see resend-notify.mjs's own RESEND_FROM comment).
+    expect(body.from).toBe('Meridian <notifications@notify.meridianbi.app>');
     expect(body.to).toEqual([EMAIL_TO]);
     expect(body.to).toEqual(['fletcher.reaves@mcreaves.com']);
     expect(body.html).toContain('Purcell');

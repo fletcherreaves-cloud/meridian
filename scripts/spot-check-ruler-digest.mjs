@@ -37,7 +37,7 @@ import {
 import { fetchFobSnapshotForStore, resolveFobTargets, buildFobTargetReport } from './qsrsoft-onhand-pull.mjs';
 import { sessionsFromLog } from '../src/engine/count-cycle.js';
 import { buildSpotCheckRuler, rankStoresByGap } from '../src/engine/spot-check-ruler.js';
-import { postResend } from './lib/resend-notify.mjs';
+import { postResend, gateRecipients } from './lib/resend-notify.mjs';
 import { recipientsFor } from './lib/eom-digest-notify.mjs';
 
 const DEBUG = process.env.QSRSOFT_DEBUG === '1';
@@ -208,9 +208,12 @@ async function main() {
   const ranked = rankStoresByGap(rulers);
   const { subject, html } = buildDigestEmailHtml(ranked, period);
   const recipients = await recipientsFor('district', 'ALL', [], []);
-  const results = await Promise.all(recipients.map(to => postResend({ to, subject, html })));
+  // Owner-only safety gate (resend-notify.mjs's EMAIL_DIGESTS_OWNER_ONLY_GATE) -- caps the
+  // actual Resend send to the owner's own address only, until other recipients are ready.
+  const sendTo = gateRecipients(recipients);
+  const results = await Promise.all(sendTo.map(to => postResend({ to, subject, html })));
   const ok = results.filter(Boolean).length;
-  console.log(`[spot-check-ruler-digest] ✓ ${ok}/${recipients.length} sent — top store: ${ranked[0]?.storeName || ranked[0]?.loc} (${ranked[0]?.counterfactual?.swingPts?.toFixed?.(2) ?? '—'}pp swing)`);
+  console.log(`[spot-check-ruler-digest] ✓ ${ok}/${sendTo.length} sent — top store: ${ranked[0]?.storeName || ranked[0]?.loc} (${ranked[0]?.counterfactual?.swingPts?.toFixed?.(2) ?? '—'}pp swing)`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
