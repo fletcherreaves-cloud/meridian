@@ -27,4 +27,8 @@ export default {version:'5.970', date:'2026-12-07', changes:[
   'only a single flat org-wide number. That flat number is relabeled as the fallback for a job ' +
   'title the benefit guide doesn\'t cover, and now actually does something -- it was being read ' +
   'by nothing before this.',
+  'Time Off Reports: new "Snapshot" tab (now the default) -- a quick current-status view for ' +
+  'whatever scope is selected: pending/off-this-week/at-risk/utilization stat tiles, a ' +
+  'current-month calendar of who\'s off, and a by-store breakdown when scope spans more than one ' +
+  'location.',
 ]}

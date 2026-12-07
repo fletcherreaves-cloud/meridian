@@ -3241,6 +3241,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // managed, undone or just reviewed."
   const deniedCount = requests.filter(r => r.status === 'denied').length;
   const REPORTS_SECTIONS = [
+    { id: 'snapshot', label: 'Snapshot' },
     { id: 'utilization', label: 'Utilization' },
     { id: 'detail', label: 'Detail' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
@@ -3403,8 +3404,13 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
     h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
-    (section === 'utilization' || section === 'detail') && scopeCard,
-    (section === 'utilization' || section === 'detail') && scopeStructureCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot') && scopeCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot') && scopeStructureCard,
+    section === 'snapshot' && h(AdminSnapshotTab, {
+      requests, balances, policies, roster,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+      scopeLabel, onOpenPerson,
+    }),
     section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'Utilization & balance reporting'), h(PageTitle, null, 'Utilization')),
@@ -3598,6 +3604,91 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
               decidedByText + (r.denyReason ? ` · "${r.denyReason}"` : '')),
           );
         }))),
+  );
+}
+
+// Snapshot report (owner ask, live, 2026-12-07: "an easy way report to pull up a store or patch
+// to see current status of requests and balances and other good metrics. Incorporate more data
+// represented in boxes and charts and calendars to help"). Pulls together numbers already
+// computed elsewhere in Reports (timeOffUtilizationReport for balances/at-risk, a plain status
+// filter over `requests` for pending/this-week) rather than a third parallel aggregation -- this
+// tab's job is presentation (stat tiles + a calendar + a by-store bar list), not new math. Same
+// scope (scopeLocs/scopePersonId/scopeLabel) as Utilization and Detail, from the shared scope
+// card above.
+function AdminSnapshotTab({ requests, balances, policies, roster, scopeLocs, scopePersonId, scopeLabel, onOpenPerson }) {
+  const year = YEAR();
+  const scoped = useMemo(() => requests.filter(r => {
+    if (scopePersonId) return r.personId === scopePersonId;
+    if (scopeLocs) return !!r.loc && scopeLocs.includes(unpadLoc(r.loc));
+    return true;
+  }), [requests, scopeLocs, scopePersonId]);
+
+  const util = useMemo(() => timeOffUtilizationReport({ balances, policies, year, scopeLocs, scopePersonId }), [balances, policies, year, scopeLocs, scopePersonId]);
+
+  const week = thisWeek();
+  const weekStartKey = dKey(week.s), weekEndKey = dKey(week.e);
+  const pendingCount = scoped.filter(r => r.status === 'pending').length;
+  const offThisWeekCount = scoped.filter(r => r.status === 'approved' && r.startDate <= weekEndKey && r.endDate >= weekStartKey).length;
+
+  const today = new Date();
+  const month = useMemo(() => teamCalendarMonth({ year: today.getFullYear(), month: today.getMonth() + 1, requests: scoped, blackouts: [] }), [scoped]);
+  const monthLabel = today.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const todayDk = dKey(today);
+  const DOW_1 = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Current status'), h(PageTitle, null, 'Snapshot')),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Pending approvals'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: pendingCount ? 'var(--warn)' : 'var(--text)' } }, pendingCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Off this week'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, offThisWeekCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'At risk of forfeiture'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: util.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, util.atRiskCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Utilization %'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, util.utilizationPct == null ? '—' : (util.utilizationPct * 100).toFixed(0) + '%'))),
+    ),
+    card(div({ style: { padding: 18 } },
+      div({ style: { fontWeight: 800, fontSize: 14, color: 'var(--text2)', textAlign: 'center', marginBottom: 12 } }, monthLabel),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4, marginBottom: 4 } },
+        DOW_1.map((l, i) => div({ key: i, style: { textAlign: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text3)' } }, l))),
+      div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 } },
+        ...Array.from({ length: month.firstDOW }, (_, i) => div({ key: 'lead' + i })),
+        ...month.cells.map(cell => {
+          const count = cell.people.length;
+          const isToday = cell.dk === todayDk;
+          return div({
+            key: cell.dk, title: count ? `${count} off` : 'Nobody off',
+            style: {
+              minHeight: 44, borderRadius: 6, padding: '4px 2px', textAlign: 'center',
+              background: count ? 'var(--accent,#f5bc00)' : 'var(--surf2)',
+              color: count ? '#fff' : 'var(--text3)',
+              border: isToday ? '1.5px solid var(--text)' : 'none',
+            },
+          },
+            div({ style: { fontSize: 11, fontWeight: 700 } }, cell.day),
+            count > 0 && div({ style: { fontSize: 9.5, fontWeight: 800, marginTop: 1 } }, String(count)));
+        })),
+    )),
+    util.byStore.length > 1 && card(div(null,
+      div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'By store'),
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 0 } }, util.byStore.map((g, idx) =>
+        div({ key: g.loc || 'district', style: {
+          display: 'grid', gridTemplateColumns: '1.4fr 2fr auto', gap: 12, alignItems: 'center', padding: '10px 14px',
+          borderBottom: idx < util.byStore.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+        } },
+          span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            g.loc ? sName(g.loc) : 'District/patch'),
+          div({ style: { height: 8, borderRadius: 4, background: 'var(--surf3)', overflow: 'hidden', width: '100%' } },
+            div({ style: { height: '100%', width: `${Math.min(100, Math.max(0, (g.utilizationPct || 0) * 100))}%`, background: 'var(--accent,#f5bc00)', borderRadius: 4 } })),
+          span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text2)', textAlign: 'right', whiteSpace: 'nowrap' } },
+            g.utilizationPct == null ? '—' : `${(g.utilizationPct * 100).toFixed(0)}% · ${g.peopleCount} ${g.peopleCount === 1 ? 'person' : 'people'}`),
+        ))),
+    )),
   );
 }
 
