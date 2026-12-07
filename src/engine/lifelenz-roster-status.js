@@ -91,3 +91,46 @@ export function computeRosterStatusChanges(rows, priorRows, today) {
   }
   return changes;
 }
+
+// ── Job-title CHANGE detection (owner ask, 2026-12-07: "job title start dates... keep track of
+// that") ───────────────────────────────────────────────────────────────────────────────────────
+// Same read-before-overwrite moment and same prior-row shape as computeRosterStatusChanges above
+// (one prior read already feeds that diff + employee_pay_rate_changes; this is the third diff off
+// the same read, not a new query) -- but comparing job_title_code instead of status, so the real
+// 2027 Manager Benefit Guide's own eligibility rule ("...the following year of hire OR PROMOTION
+// date..." -- time-off-grants.js's header) has an actual promotion-date signal to anchor on,
+// instead of only ever using original hire_date.
+//
+// Deliberately narrower than computeRosterStatusChanges: this ONLY logs a real transition (prior
+// row exists, had a real code on file, and it differs from this run's code). It never logs a
+// "first_seen" row of its own -- a brand-new person's first job-title code is not a promotion, and
+// computeRosterStatusChanges already records their arrival via its own first_seen event; a second
+// one here would just be noise. person_key churn (synthetic 'name:<x>' <-> real employment id) is
+// matched by normalized name at the same loc, same reasoning as the status-change function, so a
+// key resolving mid-stream never manufactures a fake promotion either.
+export function computeJobTitleChanges(rows, priorRows, today) {
+  const priorByKey = new Map();
+  const priorByName = new Map();
+  for (const p of (priorRows || [])) {
+    priorByKey.set(`${p.loc}|${p.person_key}`, p);
+    if (p.full_name) priorByName.set(`${p.loc}|${_normName(p.full_name)}`, p);
+  }
+  const changes = [];
+  const seen = new Set();
+  for (const r of (rows || [])) {
+    if (!r || !r.personKey || !r.jobTitleCode) continue; // no signal to compare -- never a candidate
+    const k = `${r.loc}|${r.personKey}`;
+    if (seen.has(k)) continue; // one event per person per run, even if the CSV repeats a row
+    seen.add(k);
+    const prior = priorByKey.get(k) || (r.fullName ? priorByName.get(`${r.loc}|${_normName(r.fullName)}`) : undefined);
+    if (!prior || !prior.job_title_code) continue; // no comparable prior code -- not a transition
+    if (String(prior.job_title_code).trim() === String(r.jobTitleCode).trim()) continue;
+    changes.push({
+      loc: r.loc, person_key: r.personKey, employee_name: r.fullName || null,
+      job_title: r.jobTitleCode, prior_job_title: String(prior.job_title_code).trim(),
+      change_type: 'job_title_change', new_status: r.status || null, prior_status: null,
+      effective_date: today, matched_by: r.matchedBy || null,
+    });
+  }
+  return changes;
+}

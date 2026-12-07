@@ -49,6 +49,16 @@ create table if not exists public.profiles (
   phone              text,
   phone_source       text check (phone_source in ('lifelenz','self_entered')),
   phone_verified_at  timestamptz,
+  -- hire_date/job_title_code/job_title_started_at: owner ask 2026-12-07 (Time Off eligibility
+  -- worksheet). The real ALTER TABLE lives in schema-profiles-roster-dates-2026-12-07.sql, same
+  -- "live-table touch in its own file, declared here for the schema-drift test" convention as
+  -- phone/phone_source/phone_verified_at just above. See that migration's header for the full
+  -- why (denormalized off the wage-gated lifelenz_employee_roster, so Time Off eligibility logic
+  -- works for any admin, not just Owner/Admin/DO; job_title_started_at is the promotion-date
+  -- signal computeAutoGrantEntitlement's eligibilityAnchorDate() prefers over hire_date).
+  hire_date              date,
+  job_title_code         text,
+  job_title_started_at   date,
   created_at       timestamptz default now()
 );
 

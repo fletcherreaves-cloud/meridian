@@ -181,10 +181,43 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, 
 // as computeAutoGrantEntitlement, plus `hireDate` (null when no hire date could be resolved for
 // this row -- e.g. the viewer's role can't read lifelenz_employee_roster at all, per that table's
 // own Owner/Admin/DO RLS gate; see src/lib/supabase.js's loadLifelenzHireDates header).
-export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear, fallback = null } = {}) {
+// `profileDatesByPersonId` (owner ask, 2026-12-07) -- an optional {personId -> {hireDate,
+// jobTitleCode, jobTitleStartedAt}} map off profiles' own denormalized columns (see
+// schema-profiles-roster-dates-2026-12-07.sql), tried FIRST for every field: hireDate/jobTitleCode
+// because profiles is readable broadly (any admin session) where lifelenz_employee_roster
+// (hireDateByKey's source) is Owner/Admin/DO only, and jobTitleStartedAt because it has no other
+// source at all. Backward compatible -- omit it and this behaves exactly as it always has.
+export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear, fallback = null, profileDatesByPersonId = null } = {}) {
   if (!row) return { matched: false, eligible: false, hireDate: null, vacationDays: 0, ptoDaysPerYear: 0 };
   const get = k => (hireDateByKey instanceof Map ? hireDateByKey.get(k) : hireDateByKey[k]);
-  const hireDate = (row.lifelenzPersonKey && get(row.lifelenzPersonKey))
+  const fallbackHireDate = (row.lifelenzPersonKey && get(row.lifelenzPersonKey))
     || (row.personKey && get(row.personKey)) || null;
-  return { ...computeAutoGrantEntitlement({ jobTitleCode: row.jobTitleCode, hireDate, asOfYear, fallback }), hireDate };
+  const profDates = (profileDatesByPersonId && row.personId)
+    ? (profileDatesByPersonId instanceof Map ? profileDatesByPersonId.get(row.personId) : profileDatesByPersonId[row.personId])
+    : null;
+  const jobTitleCode = profDates?.jobTitleCode || row.jobTitleCode;
+  const hireDate = eligibilityAnchorDate({
+    hireDate: profDates?.hireDate || fallbackHireDate,
+    jobTitleStartedAt: profDates?.jobTitleStartedAt || null,
+  });
+  return { ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback }), hireDate };
+}
+
+// ── Eligibility anchor date (owner ask, 2026-12-07: "job title start dates... keep track of
+// that in the profiles") ─────────────────────────────────────────────────────────────────────────
+// computeAutoGrantEntitlement's `hireDate` param is really "the date the eligibility clock
+// anchors on" -- and the real benefit guide text (header above) says that's "the following year
+// of hire OR PROMOTION date", not hire date alone. Until now this engine only ever had hire_date
+// to pass it. `job_title_started_at` (computed by resolveJobTitleStartDates/
+// backfillProfilesFromRoster in scripts/lifelenz-pull.mjs, from the NEW job-title-change log --
+// computeJobTitleChanges in lifelenz-roster-status.js) is the promotion-date signal: the most
+// recent detected job-title change for this person, or hire_date itself when none has ever been
+// observed. Because it already falls back to hire_date at the point it's computed, preferring it
+// here can never LOSE information -- it only ever prefers a more specific date when one exists.
+// Honest limitation, stated plainly rather than hidden: job-title-change tracking starts the day
+// this shipped, so for anyone promoted before then, job_title_started_at is indistinguishable from
+// hire_date (same value) until their next real title change is observed going forward -- this is
+// not a backfilled promotion history, it's the mechanism that starts building one from here on.
+export function eligibilityAnchorDate({ hireDate, jobTitleStartedAt } = {}) {
+  return jobTitleStartedAt || hireDate || null;
 }
