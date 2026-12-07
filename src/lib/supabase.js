@@ -9490,19 +9490,25 @@ export async function loadTimeOffApprovalRouting() {
   // mutually-exclusive scope tier alongside loc/person_id; see engine/time-off.js's
   // resolveApprovalChain for how it's resolved.
   const { data, error } = await supabase.from('time_off_approval_routing')
-    .select('id, loc, person_id, patch, step_order, approver_person_id, escalate_after_hours')
+    .select('id, loc, person_id, patch, patch_locs, step_order, approver_person_id, escalate_after_hours')
     .order('step_order', { ascending: true });
   if (error) { console.warn('[time_off_approval_routing] load error:', error.message); return []; }
   return (data || []).map(r => ({
-    id: r.id, loc: r.loc, personId: r.person_id, patch: r.patch, stepOrder: r.step_order,
+    id: r.id, loc: r.loc, personId: r.person_id, patch: r.patch, patchLocs: r.patch_locs || null, stepOrder: r.step_order,
     approverPersonId: r.approver_person_id, escalateAfterHours: r.escalate_after_hours,
   }));
 }
 
-export async function saveTimeOffApprovalRoutingRow({ id, loc, personId, patch, stepOrder, approverPersonId, escalateAfterHours }) {
+// `patchLocs` (Teams enforcement build, 2026-12-07 -- schema-time-off-teams-enforcement-
+// 2026-12-07.sql) is the resolved store list for a patch-scoped row, written here from the
+// SAME _locTree every patch picker in the panel already reads (src/views/time-off.js's call
+// sites). public.is_active_time_off_approver() reads this column directly -- Postgres has no
+// independent copy of patch membership to resolve "which stores are in this patch" on its own.
+export async function saveTimeOffApprovalRoutingRow({ id, loc, personId, patch, patchLocs, stepOrder, approverPersonId, escalateAfterHours }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const row = {
-    loc: loc || null, person_id: personId || null, patch: patch || null, step_order: stepOrder,
+    loc: loc || null, person_id: personId || null, patch: patch || null,
+    patch_locs: patch ? (patchLocs || null) : null, step_order: stepOrder,
     approver_person_id: approverPersonId, escalate_after_hours: escalateAfterHours ?? null,
     updated_at: new Date().toISOString(),
   };
@@ -9533,21 +9539,23 @@ export async function deleteTimeOffApprovalRoutingRow(id) {
 export async function loadTimeOffTempCoverage() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('time_off_temp_coverage')
-    .select('id, scope_type, loc, patch, person_id, covering_person_id, start_date, end_date, reason')
+    .select('id, scope_type, loc, patch, patch_locs, person_id, covering_person_id, start_date, end_date, reason')
     .order('start_date', { ascending: false });
   if (error) { console.warn('[time_off_temp_coverage] load error:', error.message); return []; }
   return (data || []).map(r => ({
-    id: r.id, scopeType: r.scope_type, loc: r.loc, patch: r.patch, personId: r.person_id,
+    id: r.id, scopeType: r.scope_type, loc: r.loc, patch: r.patch, patchLocs: r.patch_locs || null, personId: r.person_id,
     coveringPersonId: r.covering_person_id, startDate: r.start_date, endDate: r.end_date, reason: r.reason,
   }));
 }
 
-export async function saveTimeOffTempCoverageRow({ id, scopeType, loc, patch, personId, coveringPersonId, startDate, endDate, reason }) {
+// `patchLocs` -- same convention as saveTimeOffApprovalRoutingRow above.
+export async function saveTimeOffTempCoverageRow({ id, scopeType, loc, patch, patchLocs, personId, coveringPersonId, startDate, endDate, reason }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const row = {
     scope_type: scopeType,
     loc: scopeType === 'store' ? (loc || null) : null,
     patch: scopeType === 'patch' ? (patch || null) : null,
+    patch_locs: scopeType === 'patch' ? (patchLocs || null) : null,
     person_id: scopeType === 'person' ? (personId || null) : null,
     covering_person_id: coveringPersonId, start_date: startDate, end_date: endDate, reason: reason || null,
     updated_at: new Date().toISOString(),

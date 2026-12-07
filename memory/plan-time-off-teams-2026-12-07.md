@@ -3,6 +3,17 @@
 > Builds on `memory/project-time-off-system.md` (the original schema/engine/UI) and extends the
 > Routing tab it documents. Read that file first for context this one doesn't repeat.
 
+> 🟢 **RESOLVED same night, same session -- the "NOT acted on" section below is now history, not
+> the current state.** The owner gave DIRECT, in-conversation confirmation ("Close the real gap >
+> let's go this route for sure") right after this build's own report correctly declined to act on
+> a relayed version of the same instruction. That confirmation changes the authority chain
+> entirely -- the coordinating session itself then built the real enforcement layer, in its own
+> pass, on top of this one. Full design + the live verification record (including a real
+> correctness bug this pass found and fixed) is in
+> `memory/plan-time-off-teams-enforcement-2026-12-07.md`. **Do not re-raise this as an open
+> question** -- the Decide-button/RLS boundary described as "NOT built" below now IS built and
+> verified; read the enforcement memory file for what actually changed.
+
 ## What this is
 
 A real admin-facing "Teams" feature for assigning approval responsibility, replacing/extending

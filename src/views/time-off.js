@@ -2728,6 +2728,11 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     const { error } = await saveTimeOffApprovalRoutingRow({
       loc: scope === 'store' ? loc : null,
       patch: scope === 'patch' ? patch : null,
+      // Resolved store list for a patch-scoped row, same _locTree every patch picker in this
+      // panel already reads -- public.is_active_time_off_approver() has no server-side copy of
+      // patch membership to resolve this on its own (schema-time-off-teams-enforcement-
+      // 2026-12-07.sql's own header explains why), so it travels with the row.
+      patchLocs: scope === 'patch' ? (_locTree.patches.find(p => p.id === patch)?.locs || null) : null,
       personId: scope === 'person' ? personId : null,
       stepOrder: Number(stepOrder) || 1,
       approverPersonId,
@@ -2936,7 +2941,9 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
     if (endDate < startDate) { setMsg('End date must be on or after the start date.'); return; }
     setSaving(true); setMsg('');
     const { error } = await saveTimeOffTempCoverageRow({
-      id: editingId || undefined, scopeType, loc, patch, personId, coveringPersonId, startDate, endDate, reason,
+      id: editingId || undefined, scopeType, loc, patch,
+      patchLocs: scopeType === 'patch' ? (_locTree.patches.find(p => p.id === patch)?.locs || null) : null,
+      personId, coveringPersonId, startDate, endDate, reason,
     });
     setSaving(false);
     if (error) { setMsg('Could not save: ' + error); return; }

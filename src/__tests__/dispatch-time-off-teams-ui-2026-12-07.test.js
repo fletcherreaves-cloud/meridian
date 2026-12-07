@@ -110,6 +110,35 @@ describe('AdminRoutingTab (Teams) -- patch scope + rank labels render', () => {
     expect(call.loc).toBeNull();
     expect(call.personId).toBeNull();
     expect(call.patch).toBeTruthy();
+    // Teams enforcement follow-up (2026-12-07): a patch-scope save must also carry the resolved
+    // store list -- public.is_active_time_off_approver() has no server-side copy of patch
+    // membership, so it reads this column directly off the row. The default patch picked by the
+    // "Patch" scope button is a REAL entry from the real location hierarchy (not the fixture's
+    // "TestPatch" label above, which only appears in pre-existing display rows), so it resolves
+    // to a real, non-empty store list.
+    expect(Array.isArray(call.patchLocs)).toBe(true);
+    expect(call.patchLocs.length).toBeGreaterThan(0);
+  });
+
+  it('saving a store-scope step sends patchLocs: null (only a patch-scope row carries it)', async () => {
+    saveTimeOffApprovalRoutingRow.mockClear();
+    const { container } = await mount(h(AdminRoutingTab, { routing: [], roster, profiles: [], onChanged: vi.fn(), staffAssignments: [] }));
+    const scopeButtons = [...container.querySelectorAll('button')];
+    const storeBtn = scopeButtons.find(b => b.textContent === 'Store');
+    expect(storeBtn).toBeTruthy();
+    await act(async () => { storeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    const selects = [...container.querySelectorAll('select')];
+    const approverSelect = selects.find(s => [...s.options].some(o => o.value === 'approver-1'));
+    await act(async () => { setSelectValue(approverSelect, 'approver-1'); });
+    const addBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Add step');
+    await act(async () => { addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    expect(saveTimeOffApprovalRoutingRow).toHaveBeenCalledTimes(1);
+    const call = saveTimeOffApprovalRoutingRow.mock.calls[0][0];
+    expect(call.loc).toBeTruthy();
+    expect(call.patch).toBeNull();
+    expect(call.patchLocs).toBeNull();
   });
 });
 
@@ -181,5 +210,57 @@ describe('AdminRoutingTab -- Temporary Coverage section (time-boxed override)', 
     await act(async () => { addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(saveTimeOffTempCoverageRow).not.toHaveBeenCalled();
     expect(container.textContent).toContain('End date must be on or after the start date.');
+  });
+
+  it('adding a patch-scope temp-coverage row sends the resolved patchLocs array', async () => {
+    saveTimeOffTempCoverageRow.mockClear();
+    const { container } = await mount(h(AdminRoutingTab, { routing: [], roster, profiles: [], tempCoverage: [], onChanged: vi.fn(), staffAssignments: [] }));
+
+    // Switch the Temporary Coverage section's own scope picker to Patch -- the main Teams card
+    // above it also has a "Patch" button, so take the LAST match (same disambiguation the
+    // existing "who is covering" test above already relies on for this section's own controls).
+    const patchButtons = [...container.querySelectorAll('button')].filter(b => b.textContent === 'Patch');
+    expect(patchButtons.length).toBeGreaterThanOrEqual(1);
+    await act(async () => { patchButtons[patchButtons.length - 1].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    const selects = [...container.querySelectorAll('select')];
+    const coveringMatches = selects.filter(s => [...s.options].some(o => o.value === 'approver-2'));
+    const coveringSelect = coveringMatches[coveringMatches.length - 1];
+    await act(async () => { setSelectValue(coveringSelect, 'approver-2'); });
+
+    const dateInputs = [...container.querySelectorAll('input[type="date"]')];
+    await act(async () => {
+      setInputValue(dateInputs[0], '2026-12-10');
+      setInputValue(dateInputs[1], '2026-12-20');
+    });
+
+    const addBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '+ Add Temporary Coverage');
+    await act(async () => { addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    expect(saveTimeOffTempCoverageRow).toHaveBeenCalledTimes(1);
+    const call = saveTimeOffTempCoverageRow.mock.calls[0][0];
+    expect(call.scopeType).toBe('patch');
+    expect(call.patch).toBeTruthy();
+    expect(Array.isArray(call.patchLocs)).toBe(true);
+    expect(call.patchLocs.length).toBeGreaterThan(0);
+  });
+
+  it('adding a store-scope temp-coverage row sends patchLocs: null', async () => {
+    saveTimeOffTempCoverageRow.mockClear();
+    const { container } = await mount(h(AdminRoutingTab, { routing: [], roster, profiles: [], tempCoverage: [], onChanged: vi.fn(), staffAssignments: [] }));
+    const selects = [...container.querySelectorAll('select')];
+    const coveringMatches = selects.filter(s => [...s.options].some(o => o.value === 'approver-2'));
+    const coveringSelect = coveringMatches[coveringMatches.length - 1];
+    await act(async () => { setSelectValue(coveringSelect, 'approver-2'); });
+    const dateInputs = [...container.querySelectorAll('input[type="date"]')];
+    await act(async () => {
+      setInputValue(dateInputs[0], '2026-12-10');
+      setInputValue(dateInputs[1], '2026-12-20');
+    });
+    const addBtn = [...container.querySelectorAll('button')].find(b => b.textContent === '+ Add Temporary Coverage');
+    await act(async () => { addBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+
+    expect(saveTimeOffTempCoverageRow).toHaveBeenCalledTimes(1);
+    expect(saveTimeOffTempCoverageRow.mock.calls[0][0].patchLocs).toBeNull();
   });
 });
