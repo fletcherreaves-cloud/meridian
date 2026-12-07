@@ -111,14 +111,17 @@ describe('Reports > Utilization tab -- vacation/PTO rendered distinctly', () => 
     expect(container.textContent).toContain('PTO');
   });
 
-  it('"All employees" table has separate Vacation/PTO column headers and each person\'s own split numbers', async () => {
+  it('"Per-person balance detail" table has granted/carried-in/used/adjusted/available columns, both buckets, for each person', async () => {
     const { container } = await mount(React.createElement(AdminReportsTab, { balances, policies: { carryoverRule: 'use_it_or_lose_it' }, roster }));
-    const viewPeopleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('View people') && b.closest('div').parentElement.textContent.includes('All employees'));
+    const viewPeopleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('View people') && b.closest('div').parentElement.textContent.includes('Per-person balance detail'));
     await act(async () => { viewPeopleBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('Vacation granted');
-    expect(container.textContent).toContain('Vacation used/avail');
-    expect(container.textContent).toContain('PTO granted');
-    expect(container.textContent).toContain('PTO used/avail');
+    expect(container.textContent).toContain('Granted');
+    expect(container.textContent).toContain('Carried-in');
+    expect(container.textContent).toContain('Used');
+    expect(container.textContent).toContain('Adjusted');
+    expect(container.textContent).toContain('Available');
+    expect(container.textContent).toContain('Vacation');
+    expect(container.textContent).toContain('PTO');
     expect(container.textContent).toContain('Alex Rivera');
   });
 });

@@ -705,6 +705,79 @@ export function approverAccessGap({ approverPersonId, storesInScope = [], access
   return missing.length ? { missing } : null;
 }
 
+// ============================================================================
+// Coverage Gaps (owner ask, 2026-12-07 -- "Teams" + "Teams enforcement" were both just built,
+// both tables are essentially empty while the owner populates real assignments by hand, and he
+// wants a quick way to see which stores/patches still have NO active Primary approver so he can
+// fill the gaps systematically). Pure, store-by-store: does an ACTIVE step_order===1 row (either
+// permanent routing or temp coverage) resolve for this store today?
+//
+// Deliberately NOT a call to resolveApprovalChain() per store -- that function resolves for a
+// REQUEST (a specific person + their loc), and its person-level tier (`routingRows.filter(r =>
+// r.personId === personId)`) answers "who approves for Fletcher" rather than "does this STORE
+// have anyone," which is a different question with no single personId to test against. A
+// person-level override intentionally does NOT count toward covering a store here, matching the
+// dispatch's own listed scope: "store-level loc match, OR patch-level patch/patch_locs match, OR
+// an org-wide default row ... OR an active time_off_temp_coverage row" -- person is not in that
+// list. Everything it DOES check (loc match, patch match via patchByLoc, the org-default triple-
+// null row, the temp-coverage date window) reuses the exact same fields/semantics
+// resolveApprovalChain/activeTempCoverage/isTempCoverageActive already define, just evaluated
+// per-store instead of per-request, so there is no second definition of "what counts as a match"
+// to drift out of sync -- only a second definition of "whose coverage counts," which is the
+// actual owner ask.
+//
+// A patch-scoped row matches a store two ways, OR'd (dispatch's own wording, "patch/patch_locs
+// match"): the LIVE lookup via `patchByLoc` (the same buildLocationHierarchy()-derived map every
+// other patch resolution in this file uses, so a patch whose membership changed since the row
+// was saved still resolves correctly), OR the row's own stored `patchLocs` snapshot (the
+// resolved list written at save time -- schema-time-off-teams-enforcement-2026-12-07.sql's own
+// tradeoff note: it's what Postgres's `is_active_time_off_approver()` has to go on, since it has
+// no live copy of patch membership). Checking both means a store the row covers by EITHER
+// definition shows as covered, rather than silently gapping a store whose patch membership moved
+// after the row was saved but whose `patchLocs` snapshot (or vice versa, the live tree) still
+// names it.
+//
+// Returns 'specific' (a store/patch-scoped permanent row, or any active temp coverage, names
+// this store), 'default' (nothing store/patch-specific, but an org-wide default row exists), or
+// 'none' (nothing resolves -- a real gap).
+export function storeCoverageStatus(loc, { routingRows = [], tempCoverageRows = [], patchByLoc = {}, asOfDate = new Date() } = {}) {
+  const l = unpadLoc(loc);
+  const patch = patchByLoc[l] || null;
+  const matchesPatchRow = r => r.patch && (r.patch === patch || (r.patchLocs || []).map(unpadLoc).includes(l));
+
+  const activeTemp = (tempCoverageRows || []).filter(r => isTempCoverageActive(r, asOfDate));
+  const tempHit = activeTemp.some(r =>
+    (r.scopeType === 'store' && r.loc && unpadLoc(r.loc) === l) ||
+    (r.scopeType === 'patch' && matchesPatchRow(r)));
+  if (tempHit) return 'specific';
+
+  const primaryRows = (routingRows || []).filter(r => r.stepOrder === 1);
+  const storeHit = primaryRows.some(r => !r.personId && !r.patch && r.loc && unpadLoc(r.loc) === l);
+  if (storeHit) return 'specific';
+
+  const patchHit = primaryRows.some(r => !r.personId && !r.loc && matchesPatchRow(r));
+  if (patchHit) return 'specific';
+
+  const defaultHit = primaryRows.some(r => !r.personId && !r.loc && !r.patch);
+  if (defaultHit) return 'default';
+
+  return 'none';
+}
+
+// Convenience wrapper over storeCoverageStatus() for a whole store list (ALL_LOCS/STORE_NAMES,
+// per the dispatch) -- one pass, grouped by status, for the Coverage Gaps UI. `patchByLoc` is
+// still the caller's responsibility to build (buildPatchByLoc(_locTree.patches)), same as every
+// other caller in this file -- this never builds its own second copy of the location tree.
+export function computeCoverageGaps(locs = [], { routingRows = [], tempCoverageRows = [], patchByLoc = {}, asOfDate = new Date() } = {}) {
+  const rows = locs.map(loc => ({ loc, status: storeCoverageStatus(loc, { routingRows, tempCoverageRows, patchByLoc, asOfDate }) }));
+  return {
+    rows,
+    noCoverage: rows.filter(r => r.status === 'none').map(r => r.loc),
+    defaultOnly: rows.filter(r => r.status === 'default').map(r => r.loc),
+    specific: rows.filter(r => r.status === 'specific').map(r => r.loc),
+  };
+}
+
 function sortChainRows(rows) {
   return rows
     .slice()
@@ -951,13 +1024,28 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     const cur = byPerson.get(b.personId) || {
       personId: b.personId, loc: b.loc ? unpadLoc(b.loc) : null, granted: 0, used: 0,
       vacationGranted: 0, vacationUsed: 0, ptoGranted: 0, ptoUsed: 0,
+      // Balances Report polish (owner ask, 2026-12-07: "granted / carried-in / used / adjusted /
+      // available days, both Vacation and PTO") -- additive, raw-component breakdown alongside
+      // the combined vacationGranted/ptoGranted above. `vacationGranted` keeps its EXACT existing
+      // meaning (grantedDays+carriedInDays+adjustedDays) for every caller that already reads it;
+      // these three new fields are just that same sum's own components, tracked separately so a
+      // report can show "Granted 10 · Carried-in 2 · Adjusted 0" instead of one blended number.
+      // vacationGrantedRaw + vacationCarriedIn + vacationAdjusted - vacationUsed === vacationAvailable,
+      // same identity availableDays() already uses per-row.
+      vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
+      ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
     };
     const granted = (b.grantedDays || 0) + (b.carriedInDays || 0) + (b.adjustedDays || 0);
     const used = b.usedDays || 0;
     cur.granted += granted;
     cur.used += used;
-    if (b.bucket === 'vacation') { cur.vacationGranted += granted; cur.vacationUsed += used; }
-    else if (b.bucket === 'pto') { cur.ptoGranted += granted; cur.ptoUsed += used; }
+    if (b.bucket === 'vacation') {
+      cur.vacationGranted += granted; cur.vacationUsed += used;
+      cur.vacationGrantedRaw += (b.grantedDays || 0); cur.vacationCarriedIn += (b.carriedInDays || 0); cur.vacationAdjusted += (b.adjustedDays || 0);
+    } else if (b.bucket === 'pto') {
+      cur.ptoGranted += granted; cur.ptoUsed += used;
+      cur.ptoGrantedRaw += (b.grantedDays || 0); cur.ptoCarriedIn += (b.carriedInDays || 0); cur.ptoAdjusted += (b.adjustedDays || 0);
+    }
     byPerson.set(b.personId, cur);
   }
   const people = [...byPerson.values()].map(p => ({
@@ -996,10 +1084,17 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     const cur = byLocMap.get(lk) || {
       loc: p.loc, granted: 0, used: 0, peopleCount: 0,
       vacationGranted: 0, vacationUsed: 0, ptoGranted: 0, ptoUsed: 0,
+      // Same additive raw-component sums as byPerson above, rolled up per store -- this is what
+      // lets the Balances Report print a per-store SUBTOTAL line (Granted/Carried-in/Used/
+      // Adjusted/Available) instead of just the existing granted/used/utilizationPct bar.
+      vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
+      ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
     };
     cur.granted += p.granted; cur.used += p.used; cur.peopleCount += 1;
     cur.vacationGranted += p.vacationGranted; cur.vacationUsed += p.vacationUsed;
     cur.ptoGranted += p.ptoGranted; cur.ptoUsed += p.ptoUsed;
+    cur.vacationGrantedRaw += p.vacationGrantedRaw; cur.vacationCarriedIn += p.vacationCarriedIn; cur.vacationAdjusted += p.vacationAdjusted;
+    cur.ptoGrantedRaw += p.ptoGrantedRaw; cur.ptoCarriedIn += p.ptoCarriedIn; cur.ptoAdjusted += p.ptoAdjusted;
     byLocMap.set(lk, cur);
   }
   const byStore = [...byLocMap.values()]
@@ -1065,6 +1160,65 @@ export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf
   if (generatedAt) {
     rows.push(['', '', '', '', '']);
     rows.push([`Generated: ${generatedAt}`, '', '', '', '']);
+  }
+  return { headers, rows };
+}
+
+// ============================================================================
+// Balances Report -- polished, pullable per-person detail (owner ask, 2026-12-07: "super
+// professional looking" balances report for any scope). A SEPARATE {headers, rows} shape from
+// timeOffReportCsvRows above (which stays completely unchanged, and still backs the existing
+// Summary CSV/PDF export) -- this one is person-level only, with its own 8 real columns
+// (Granted/Carried-in/Used/Adjusted/Available, both buckets) rather than text mashed into the
+// summary export's 5-column shape. No new engine computation: `report.byPerson`'s
+// vacation/ptoGrantedRaw+CarriedIn+Adjusted (additive fields on timeOffUtilizationReport() above)
+// already carry every number this needs -- this is purely a column-per-component view of data
+// that function already tracks (vacationGrantedRaw + vacationCarriedIn + vacationAdjusted -
+// vacationUsed === vacationAvailable, same identity availableDays() uses per balance row).
+//
+// One row per person per bucket (Vacation then PTO), same name/store-blank-on-second-row pairing
+// convention timeOffReportCsvRows' own All-employees section already uses, grouped and sorted by
+// store for a clean read. A per-store SUBTOTAL row pair follows each store's people, but only
+// when the scope actually spans more than one store (report.byStore.length > 1) -- a single-
+// store or Individual scope has nothing to subtotal.
+export function timeOffBalanceDetailRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
+  const headers = ['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available'];
+  const n1 = (x) => Number((x || 0).toFixed(1));
+  const bucketRow = (name, store, bucket, granted, carriedIn, used, adjusted, available) =>
+    [name, store, bucket, n1(granted), n1(carriedIn), n1(used), n1(adjusted), n1(available)];
+
+  const groups = new Map();
+  for (const p of (report?.byPerson || [])) {
+    const key = p.loc || '__district';
+    if (!groups.has(key)) groups.set(key, { loc: p.loc, people: [] });
+    groups.get(key).people.push(p);
+  }
+  // District/patch (loc===null) sorts last -- '￿' is higher than any real store label.
+  const ordered = [...groups.values()].sort((a, b) =>
+    (a.loc ? storeLabelOf(a.loc) : '￿').localeCompare(b.loc ? storeLabelOf(b.loc) : '￿'));
+  for (const g of ordered) g.people.sort((a, b) => nameOf(a.personId).localeCompare(nameOf(b.personId)));
+
+  const showSubtotals = (report?.byStore?.length || 0) > 1;
+  const storeAgg = new Map((report?.byStore || []).map(g => [g.loc || '__district', g]));
+
+  const rows = [];
+  for (const g of ordered) {
+    const storeLabel = g.loc ? storeLabelOf(g.loc) : 'District/patch';
+    for (const p of g.people) {
+      rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable));
+      rows.push(bucketRow('', '', 'PTO', p.ptoGrantedRaw, p.ptoCarriedIn, p.ptoUsed, p.ptoAdjusted, p.ptoAvailable));
+    }
+    if (showSubtotals) {
+      const agg = storeAgg.get(g.loc || '__district');
+      if (agg) {
+        rows.push(bucketRow('Subtotal', storeLabel, 'Vacation', agg.vacationGrantedRaw, agg.vacationCarriedIn, agg.vacationUsed, agg.vacationAdjusted, agg.vacationGranted - agg.vacationUsed));
+        rows.push(bucketRow('', '', 'PTO', agg.ptoGrantedRaw, agg.ptoCarriedIn, agg.ptoUsed, agg.ptoAdjusted, agg.ptoGranted - agg.ptoUsed));
+      }
+    }
+  }
+  if (generatedAt) {
+    rows.push(['', '', '', '', '', '', '', '']);
+    rows.push([`Generated: ${generatedAt}`, '', '', '', '', '', '', '']);
   }
   return { headers, rows };
 }
@@ -1146,4 +1300,223 @@ export function timeOffDetailReportCsvRows(report, { nameOf = (id) => id, storeL
     rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
   }
   return { headers, rows };
+}
+
+// ============================================================================
+// Audit Log report (owner ask, 2026-12-07: a real, standalone "who changed what, when" screen --
+// time_off_audit_log was only ever consumed as a side input to AdminDenialsTab/the Detail report
+// above, never browsable on its own). Schema measured live against the real Supabase table
+// (`time_off_audit_log`: id/actor_id/action/target_type/target_id/before_data/after_data/
+// device_info/created_at -- NO location column of its own) before writing any of this -- see
+// memory/finding-time-off-audit-log-viewer-2026-12-07.md for the full column list, the real
+// distinct `action` values measured in the live table, and why store/patch/district scoping is
+// deliberately NOT offered here (most actions' before/after payloads carry no `loc` at all --
+// policy.edit, admin.grant/revoke, balance.adjust, routing.edit are org/person-level, not
+// store-level -- so a scope-tier picker would silently hide rows for the common case rather than
+// meaningfully narrow them; the few actions that DO carry a `loc` -- request.*, blackout.edit,
+// exception.dismiss -- are better served by the "by person" filter this report already has).
+// ============================================================================
+
+// Every action string this codebase is currently known to write, human label -> restaurant
+// words, not a raw dot-path. Deliberately a label LOOKUP, not the filter's own source of truth --
+// AdminAuditLogTab derives which actions to offer as filter chips from the real rows it loads, so
+// a new action type this map hasn't caught up with still renders (prettified generically below),
+// it just won't yet have a nicer chip label.
+const _AUDIT_ACTION_LABEL = {
+  'request.submit': 'Request submitted', 'request.draft_save': 'Draft saved', 'request.draft_expired': 'Draft expired',
+  'request.approve': 'Request approved', 'request.override_approve': 'Request approved (override)',
+  'request.deny': 'Request denied', 'request.reopen': 'Request reopened', 'request.cancel': 'Request cancelled',
+  'request.award': 'Time off awarded',
+  'balance.adjust': 'Balance adjusted', 'balance.auto_grant': 'Balance auto-granted',
+  'balance_change.propose': 'Balance change proposed', 'balance_change.approve': 'Balance change approved', 'balance_change.deny': 'Balance change denied',
+  'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked',
+  'account.mark_transfer': 'Marked as store transfer', 'account.deactivate': 'Account deactivated', 'account.reactivate': 'Account reactivated',
+  'exception.dismiss': 'Sync exception dismissed', 'exception.dismiss_undo': 'Sync exception un-dismissed',
+  'routing.edit': 'Approval routing edited', 'routing.mass_edit': 'Approval routing mass-edited',
+  'temp_coverage.edit': 'Temporary coverage edited', 'blackout.edit': 'Blackout date edited',
+  'benefit_tier.edit': 'Benefit tier edited', 'policy.edit': 'Policy edited',
+};
+// Prettified fallback for an action string this map doesn't (yet) know about -- 'foo.bar_baz' ->
+// 'Foo bar baz' -- so a future action type still reads as words, never a raw dotted identifier.
+export function auditActionLabel(action) {
+  if (_AUDIT_ACTION_LABEL[action]) return _AUDIT_ACTION_LABEL[action];
+  const s = String(action || '').replace(/[._]+/g, ' ').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '(unknown action)';
+}
+
+const _AUDIT_BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
+// First present key wins -- these payloads mix raw snake_case DB rows (inserted/selected
+// verbatim) and hand-built camelCase objects depending on which write path logged them; see this
+// file's own `_fld` convention nowhere else needed because every OTHER report here only ever
+// reads engine-normalized rows, never a raw audit payload.
+function _fld(obj, ...keys) {
+  if (!obj) return undefined;
+  for (const k of keys) { if (obj[k] !== undefined && obj[k] !== null) return obj[k]; }
+  return undefined;
+}
+
+// Plain-English one-line summary for one time_off_audit_log row (owner ask, 2026-12-07: "a plain-
+// English one-line summary of the change where feasible... fall back to a compact before/after
+// display for actions where a one-line summary isn't practical" -- same "say the number AND the
+// decision" standing rule every other report in this file already follows). Pure: every id ->
+// name/label resolution is a caller-supplied function (nameOf/storeLabelOf/fmtDate), the same
+// dependency-injection convention timeOffReportCsvRows/timeOffDetailReportCsvRows already use, so
+// this has no Supabase/React dependency and is directly unit-testable with plain fixture rows.
+// Returns null for an action this function doesn't recognize -- the caller (AdminAuditLogTab)
+// falls back to a compact before/after display in that case, never a crash or a blank cell.
+export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf = String, fmtDate = String } = {}) {
+  if (!entry) return null;
+  const { action, targetId, before, after } = entry;
+  const bucketLabel = b => _AUDIT_BUCKET_LABEL[b] || b || 'time off';
+  const dateRange = (s, e) => !s ? null : (!e || s === e ? fmtDate(s) : `${fmtDate(s)} – ${fmtDate(e)}`);
+  const personOf = d => _fld(d, 'person_id', 'personId', 'target_person_id', 'targetPersonId');
+
+  switch (action) {
+    case 'request.submit': {
+      const when = dateRange(_fld(after, 'start_date', 'startDate'), _fld(after, 'end_date', 'endDate'));
+      const days = _fld(after, 'days_requested', 'daysRequested');
+      return `${nameOf(personOf(after) || targetId)} submitted a ${bucketLabel(_fld(after, 'bucket'))} request` +
+        (when ? ` for ${when}` : '') + (days != null ? ` (${days} day${days === 1 ? '' : 's'})` : '');
+    }
+    case 'request.draft_save':
+      return `${nameOf(targetId)} saved an in-progress request draft`;
+    case 'request.draft_expired':
+      return `${nameOf(targetId)}'s in-progress request draft expired`;
+    case 'request.approve':
+    case 'request.override_approve': {
+      const pid = personOf(before) || personOf(after);
+      const when = dateRange(_fld(before, 'start_date', 'startDate'), _fld(before, 'end_date', 'endDate'));
+      return `Approved ${pid ? nameOf(pid) + "'s" : 'a'} ${bucketLabel(_fld(before, 'bucket'))} request` +
+        (when ? ` (${when})` : '') + (action === 'request.override_approve' ? ' -- admin override' : '');
+    }
+    case 'request.deny': {
+      const pid = personOf(before);
+      const when = dateRange(_fld(before, 'start_date', 'startDate'), _fld(before, 'end_date', 'endDate'));
+      const reason = _fld(after, 'comment');
+      return `Denied ${pid ? nameOf(pid) + "'s" : 'a'} ${bucketLabel(_fld(before, 'bucket'))} request` +
+        (when ? ` (${when})` : '') + (reason ? ` -- "${reason}"` : '');
+    }
+    case 'request.reopen': {
+      const pid = personOf(before);
+      return `Reopened ${pid ? nameOf(pid) + "'s" : 'a'} denied request for another look`;
+    }
+    case 'request.cancel':
+      return 'Cancelled a time off request';
+    case 'request.award': {
+      const when = dateRange(_fld(after, 'start_date', 'startDate'), _fld(after, 'end_date', 'endDate'));
+      return `Awarded ${nameOf(personOf(after))} a ${bucketLabel(_fld(after, 'bucket'))} request` + (when ? ` for ${when}` : '');
+    }
+    case 'balance.adjust':
+    case 'balance.auto_grant': {
+      const [pid, bucket, year] = String(targetId || '').split(':');
+      const granted = _fld(after, 'grantedDays');
+      const verb = action === 'balance.auto_grant' ? 'Auto-granted' : 'Set';
+      return `${verb} ${nameOf(pid)}'s ${bucketLabel(bucket)} balance for ${year || '—'}` +
+        (granted != null ? ` to ${granted} granted day${granted === 1 ? '' : 's'}` : '');
+    }
+    case 'balance_change.propose':
+      return `Proposed a balance change for ${nameOf(personOf(after) || 'an employee')}`;
+    case 'balance_change.approve':
+    case 'balance_change.deny': {
+      const pid = personOf(before);
+      return `${action === 'balance_change.approve' ? 'Approved' : 'Denied'} a proposed balance change for ${pid ? nameOf(pid) : 'an employee'}`;
+    }
+    case 'admin.grant':
+      return `Granted ${nameOf(targetId)} Time Off Admin access` + (_fld(after, 'superAdmin') ? ' (Super Admin)' : '');
+    case 'admin.revoke':
+      return `Revoked ${nameOf(targetId)}'s Time Off Admin access`;
+    case 'account.mark_transfer':
+      return `Marked ${_fld(after, 'name') || nameOf(targetId)} as a store transfer`;
+    case 'account.deactivate':
+      return `Deactivated ${nameOf(targetId)}'s Time Off account` + (_fld(after, 'reason') ? ` -- ${_fld(after, 'reason')}` : '');
+    case 'account.reactivate':
+      return `Reactivated ${nameOf(targetId)}'s Time Off account`;
+    case 'exception.dismiss':
+      return 'Dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'exception.dismiss_undo':
+      return 'Un-dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'routing.edit':
+    case 'routing.mass_edit':
+      if (_fld(after, 'deleted')) return 'Deleted an approval routing step';
+      return `Set approval routing step ${_fld(after, 'step_order') ?? '?'} to ${_fld(after, 'approver_person_id') ? nameOf(_fld(after, 'approver_person_id')) : '(no approver)'}`;
+    case 'temp_coverage.edit': {
+      if (_fld(after, 'deleted')) return 'Deleted a temporary coverage assignment';
+      const when = dateRange(_fld(after, 'start_date'), _fld(after, 'end_date'));
+      return `Set temporary coverage to ${_fld(after, 'covering_person_id') ? nameOf(_fld(after, 'covering_person_id')) : '—'}` + (when ? ` for ${when}` : '');
+    }
+    case 'blackout.edit': {
+      if (_fld(after, 'deleted')) return 'Deleted a blackout date';
+      const when = dateRange(_fld(after, 'start_date'), _fld(after, 'end_date'));
+      return `Set a blackout date${_fld(after, 'loc') ? ` for ${storeLabelOf(_fld(after, 'loc'))}` : ' (org-wide)'}` + (when ? ` (${when})` : '');
+    }
+    case 'benefit_tier.edit':
+      if (_fld(after, 'deleted')) return 'Deleted a benefit tier';
+      return `Edited the "${_fld(after, 'label') || targetId}" benefit tier`;
+    case 'policy.edit':
+      return 'Updated the time off policy settings';
+    default:
+      return null;
+  }
+}
+
+// Distinct action strings actually present in a loaded batch of audit rows, newest-seen order
+// collapsed to first-seen (stable, not alphabetical -- a filter bar reading top-to-bottom roughly
+// follows "what's been happening lately" the same way the rows themselves do). Pure; the caller
+// decides how large a batch to load, this just reflects what's really there -- never a hardcoded
+// enum, per the owner's own "derive it from a live query, don't guess" instruction.
+export function distinctAuditActions(auditLog = []) {
+  const seen = new Set();
+  const out = [];
+  for (const e of auditLog) { if (e?.action && !seen.has(e.action)) { seen.add(e.action); out.push(e.action); } }
+  return out;
+}
+
+// Which person id a given audit entry is "about", if any -- the Audit Log viewer's "by person"
+// filter narrows to this (never just the actor, since e.g. an admin adjusting someone ELSE's
+// balance is "about" that someone else, not the admin). Not every action has one -- routing/
+// policy/benefit-tier edits are organizational, not person-level -- those return null, same
+// honest limitation this file documents everywhere else a field just isn't on the row.
+export function auditEntrySubjectPersonId(entry) {
+  if (!entry) return null;
+  const { action, targetId, before, after } = entry;
+  switch (action) {
+    case 'request.draft_save': case 'request.draft_expired':
+    case 'admin.grant': case 'admin.revoke': case 'account.mark_transfer':
+    case 'account.deactivate': case 'account.reactivate':
+      return targetId || null;
+    case 'balance.adjust': case 'balance.auto_grant':
+      return String(targetId || '').split(':')[0] || null;
+    case 'routing.edit': case 'routing.mass_edit': case 'temp_coverage.edit':
+    case 'blackout.edit': case 'benefit_tier.edit': case 'policy.edit':
+    case 'exception.dismiss': case 'exception.dismiss_undo':
+      return null;
+    default:
+      return _fld(before, 'person_id', 'personId', 'target_person_id', 'targetPersonId')
+        || _fld(after, 'person_id', 'personId', 'target_person_id', 'targetPersonId') || null;
+  }
+}
+
+// Compact "before -> after" fallback for an action timeOffAuditEntrySummary() doesn't have a
+// one-line phrasing for -- deliberately dumb (a handful of top-level key:value pairs, not a deep
+// pretty-printer) since this is the LAST resort the viewer reaches for, after the real summary
+// and the real subject-person resolution have both already been tried. Caps both the number of
+// keys and the string length so one oversized payload (a routing mass-edit, say) can't blow out a
+// table row -- '…' marks the truncation either way, never a silent cut.
+function _compactPayload(obj, maxKeys = 4, maxLen = 160) {
+  if (!obj || typeof obj !== 'object') return null;
+  const keys = Object.keys(obj).filter(k => obj[k] !== null && obj[k] !== undefined);
+  if (!keys.length) return null;
+  const shown = keys.slice(0, maxKeys).map(k => `${k}: ${JSON.stringify(obj[k])}`).join(', ');
+  const suffix = keys.length > maxKeys ? ', …' : '';
+  const s = shown + suffix;
+  return s.length > maxLen ? s.slice(0, maxLen - 1) + '…' : s;
+}
+export function timeOffAuditCompactChange(entry) {
+  if (!entry) return '';
+  const before = _compactPayload(entry.before);
+  const after = _compactPayload(entry.after);
+  if (!before && !after) return '(no change data recorded)';
+  if (!before) return `Set: ${after}`;
+  if (!after) return `Was: ${before}`;
+  return `${before} → ${after}`;
 }
