@@ -95,6 +95,10 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
   const [tab, setTab] = useState('report');       // 'report' | 'config'
   const [flhHours, setFlhHours] = useState('lifelenz'); // FLH template hours basis: 'lifelenz' (F) | 'target' (O)
   const [scope, setScope] = useState('all');
+  // Arbitrary multi-store selection (owner ask, 2026-11-02) -- parallel to `scope`'s existing
+  // 'all'|'fl'|'ok'|'__patch__X'|loc string shape, same pattern skills-matrix.js/
+  // dt-speedofservice.js/graded-visits.js use for this identical shape. Non-null overrides `scope`.
+  const [multiLocs, setMultiLocs] = useState(null);
   const [weekStart, setWeekStart] = useState(null); // selected week (ISO Monday); null = current week
   const [sched, setSched] = useState([]);           // raw daily lifelenz_schedule rows (auto source)
   const [manual, setManual] = useState({ weekStart: null, rows: {} }); // MBI upload / lifelenz_labor_week (gap-fill)
@@ -143,12 +147,13 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
   const shiftWeek = delta => { const base = (week && week.weekStart) ? new Date(week.weekStart + 'T00:00:00') : new Date(); base.setDate(base.getDate() + delta * 7); setWeekStart(base.toISOString().slice(0, 10)); };
 
   const activeLocs = useMemo(() => {
+    if (multiLocs) return new Set(multiLocs.map(locNum));
     if (scope === 'all') return null;
     if (scope === 'fl') return new Set(ALL_LOCS.filter(l => FL_LOCS.has(l)));
     if (scope === 'ok') return new Set(ALL_LOCS.filter(l => !FL_LOCS.has(l)));
     if (scope.startsWith('__patch__')) return new Set(((supervisorGroups() || {})[scope.slice(9)] || []).map(l => locNum(l)));
     return new Set([locNum(scope)]);
-  }, [scope]);
+  }, [scope, multiLocs]);
 
   // Analyze the weekly inputs → derived rows + dollar-weighted subtotals.
   const model = useMemo(() => {
@@ -239,12 +244,13 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
   // WHAT SCOPE it covers, and WHAT PERIOD. This used to be `labor-analysis-${weekStart||'week'}.csv`
   // — no scope token at all, and the literal word "week" whenever weekStart was missing.
   const scopeLabel = useMemo(() => {
+    if (multiLocs) return `Custom (${multiLocs.length} store${multiLocs.length === 1 ? '' : 's'})`;
     if (scope === 'all') return 'All Stores';
     if (scope === 'fl') return 'Florida';
     if (scope === 'ok') return 'Oklahoma';
     if (scope.startsWith('__patch__')) return scope.slice(9);
     return `${storeNm(scope)} #${locNum(scope)}`;
-  }, [scope]);
+  }, [scope, multiLocs]);
   const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'scope';
   // No weekStart = no week resolved at all; stamp the export date so the file is still
   // self-identifying rather than falling back to the literal word "week".
@@ -334,19 +340,24 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
 
   const scopeSelect = h(LocationSelector, {
     stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-    mode: 'full', variant: 'dropdown',
-    value: scope === 'all' ? { level: 'all', id: null }
+    mode: 'full', variant: 'dropdown', multi: true,
+    value: multiLocs ? { level: 'multi', ids: multiLocs }
+      : scope === 'all' ? { level: 'all', id: null }
       : scope === 'fl' ? { level: 'state', id: 'FL' }
       : scope === 'ok' ? { level: 'state', id: 'OK' }
       : scope.startsWith('__patch__') ? { level: 'patch', id: scope.slice(9) }
       : { level: 'store', id: scope },
-    onChange: v => setScope(
-      v.level === 'all' ? 'all'
-        : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
-        : v.level === 'patch' ? '__patch__' + v.id
-        : v.level === 'store' ? v.id
-        : 'all'
-    ),
+    onChange: v => {
+      if (v.level === 'multi') { setMultiLocs(v.ids); return; }
+      setMultiLocs(null);
+      setScope(
+        v.level === 'all' ? 'all'
+          : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
+          : v.level === 'patch' ? '__patch__' + v.id
+          : v.level === 'store' ? v.id
+          : 'all'
+      );
+    },
   });
 
   const tabBtn = (id, label) => btn({ onClick: () => setTab(id), style: { padding: '4px 12px', borderRadius: 6, border: '1px solid var(--bdr)', background: tab === id ? 'var(--amber)' : 'var(--surf)', color: tab === id ? '#111' : 'var(--text2)', fontSize: 11, fontWeight: 700, cursor: 'pointer' } }, label);

@@ -2240,6 +2240,10 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded}) {
   const [cStart,   setCStart]    = uSt('');
   const [cEnd,     setCEnd]      = uSt('');
   const [selLoc,   setSelLoc]    = uSt('all');
+  // Arbitrary multi-store selection (owner ask, 2026-11-02) -- parallel to `selLoc`'s existing
+  // 'all'|'ok'|'fl'|loc string shape, same pattern labor-analysis.js/skills-matrix.js/
+  // dt-speedofservice.js/graded-visits.js use. Non-null overrides `selLoc`.
+  const [multiLocs, setMultiLocs] = uSt(null);
   const [tab,      setTab]       = uSt('overview');
   const [sortMet,  setSortMet]   = uSt('laborPct');
   const [sortDir,  setSortDir]   = uSt(1);
@@ -2270,11 +2274,12 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded}) {
   const range = uM(()=>{const r=curP.fn();return(r.s&&r.e&&!isNaN(r.s)&&!isNaN(r.e)&&r.s<=r.e)?r:null;},[selPeriod,cStart,cEnd]);
 
   const activeLocs = uM(()=>{
+    if(multiLocs) return allLocs.filter(l=>multiLocs.includes(l));
     if(selLoc==='all') return allLocs;
     if(selLoc==='ok')  return okLocs;
     if(selLoc==='fl')  return flLocs;
     return allLocs.includes(selLoc)?[selLoc]:[];
-  },[selLoc,allLocs,okLocs,flLocs]);
+  },[selLoc,multiLocs,allLocs,okLocs,flLocs]);
 
   // ── Per-location stats ──
   const locStats = uM(()=>{
@@ -2932,7 +2937,8 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded}) {
       div({style:{flex:1}},
         div({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',marginBottom:3}},
           '⚡ Labor Intelligence — '+curP.l+
-          (selLoc!=='all'&&selLoc!=='ok'&&selLoc!=='fl'?' · '+(STORE_NAMES[selLoc]||selLoc):selLoc==='ok'?' · MCDOK':selLoc==='fl'?' · Emerald Arches':' · All Locations')
+          (multiLocs?' · Custom ('+activeLocs.length+' store'+(activeLocs.length===1?'':'s')+')'
+            :selLoc!=='all'&&selLoc!=='ok'&&selLoc!=='fl'?' · '+(STORE_NAMES[selLoc]||selLoc):selLoc==='ok'?' · MCDOK':selLoc==='fl'?' · Emerald Arches':' · All Locations')
         ),
         div({style:{display:'flex',gap:10,flexWrap:'wrap',fontSize:'9px'}},
           critN>0&&span({style:{color:'#ef4444',fontWeight:700}},critN+' critical'),
@@ -3010,17 +3016,22 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded}) {
           // pattern report-subscriptions.js/above-store-onepager.js established).
           h(LocationSelector, {
             stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-            mode: 'full', variant: 'dropdown',
-            value: selLoc === 'all' ? { level: 'all', id: null }
+            mode: 'full', variant: 'dropdown', multi: true,
+            value: multiLocs ? { level: 'multi', ids: multiLocs }
+              : selLoc === 'all' ? { level: 'all', id: null }
               : selLoc === 'ok' ? { level: 'state', id: 'OK' }
               : selLoc === 'fl' ? { level: 'state', id: 'FL' }
               : { level: 'store', id: selLoc },
-            onChange: v => setSelLoc(
-              v.level === 'all' ? 'all'
-                : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
-                : v.level === 'store' ? v.id
-                : 'all'
-            ),
+            onChange: v => {
+              if (v.level === 'multi') { setMultiLocs(v.ids); return; }
+              setMultiLocs(null);
+              setSelLoc(
+                v.level === 'all' ? 'all'
+                  : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
+                  : v.level === 'store' ? v.id
+                  : 'all'
+              );
+            },
           })
         ),
         dist&&span({style:{fontSize:'9px',padding:'3px 10px',borderRadius:99,background:'var(--surf2)',border:'.5px solid var(--bdr)',color:'var(--text2)'}},

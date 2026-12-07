@@ -230,15 +230,14 @@ describe('FormsCompletionPanel — dispatch #101: per-occurrence detail, locatio
     // matches locationSelectorLocs's own contract, same as every other LocationSelector consumer.
     expect(loadQsrFormsCompletionMock.mock.calls[0][0].locs).toEqual([STORE_B, STORE_A]);
 
-    // LocationSelector here renders as variant:'dropdown' (2026-11-02 app-wide rollout) -- a
-    // single <select>, not a pill per store, so pick the store via its <option> value instead
-    // of a button click.
-    const select = container.querySelector('select');
-    const storeOption = [...select.querySelectorAll('option')].find(o => o.value === `store:${STORE_B}`);
+    // LocationSelector here renders as variant:'dropdown', multi:true (multi-select sweep,
+    // 2026-12-07) -- a native `<select multiple>` of bare loc values, not the single-pick
+    // `store:`-prefixed dropdown this test used before that conversion.
+    const select = container.querySelector('select[multiple]');
+    const storeOption = [...select.querySelectorAll('option')].find(o => o.value === STORE_B);
     expect(storeOption).toBeTruthy();
     await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
-      setter.call(select, `store:${STORE_B}`);
+      storeOption.selected = true;
       select.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await flush(container);

@@ -61,6 +61,12 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [store, setStore] = useState('all');
+  // Arbitrary multi-store selection (owner ask, 2026-11-02), orthogonal to `store`'s existing
+  // 'all'|'fl'|'ok'|'__patch__X'|loc string shape -- kept as its own state rather than widening
+  // that string, same "parallel state ahead of the existing translation" shape labor-analysis.js/
+  // dt-speedofservice.js/graded-visits.js use for this identical string scope pattern. Non-null
+  // means "ignore `store`, use this set instead."
+  const [multiLocs, setMultiLocs] = useState(null);
   const [q, setQ] = useState('');
   const [sortBy, setSortBy] = useState('name');   // 'name' | 'role' | job key
   const [minRating, setMinRating] = useState(0);   // dim cells below this
@@ -93,13 +99,14 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
 
   const scoped = useMemo(() => {
     let r = rows;
-    if (store === 'fl') r = r.filter(e => FL_LOCS.has(locNum(e.loc)));
+    if (multiLocs) { const set = new Set(multiLocs.map(locNum)); r = r.filter(e => set.has(locNum(e.loc))); }
+    else if (store === 'fl') r = r.filter(e => FL_LOCS.has(locNum(e.loc)));
     else if (store === 'ok') r = r.filter(e => !FL_LOCS.has(locNum(e.loc)));
     else if (store.startsWith('__patch__')) { const set = new Set(((supervisorGroups() || {})[store.slice(9)] || []).map(l => locNum(l))); r = r.filter(e => set.has(locNum(e.loc))); }
     else if (store !== 'all') r = r.filter(e => locNum(e.loc) === locNum(store));
     if (q.trim()) { const s = q.trim().toLowerCase(); r = r.filter(e => (e.employee || '').toLowerCase().includes(s) || (e.role || '').toLowerCase().includes(s)); }
     return r;
-  }, [rows, store, q]);
+  }, [rows, store, multiLocs, q]);
 
   const jobs = useMemo(() => {
     const set = new Set();
@@ -133,7 +140,7 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
 
   const empRow = e => h('tr', { key: e.loc + '|' + e.employee },
     h('td', { style: { ...td, position: 'sticky', left: 0, background: 'var(--surf)', zIndex: 1, fontWeight: 600, minWidth: 150 } }, e.employee,
-      store === 'all' ? span({ style: { color: 'var(--text3)', fontWeight: 400, fontSize: 8.5, marginLeft: 5 } }, e.homeStore || locNum(e.loc)) : null),
+      (store === 'all' || multiLocs) ? span({ style: { color: 'var(--text3)', fontWeight: 400, fontSize: 8.5, marginLeft: 5 } }, e.homeStore || locNum(e.loc)) : null),
     h('td', { style: { ...td, color: 'var(--text2)', fontSize: 9 } }, e.role || '—'),
     ...jobs.map(j => skillCell(e, j)));
 
@@ -143,7 +150,7 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
     const lines = [cols.map(csvCell).join(',')];
     for (const e of sorted) lines.push([e.employee, e.role || '', e.homeStore || '', ...jobs.map(j => (e.skills || {})[j] ?? '')].map(csvCell).join(','));
     const blob = new Blob([lines.join('\n')], { type: 'text/csv' }); const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = `skills-matrix-${store === 'all' ? 'all' : locNum(store)}-${new Date().toISOString().slice(0,10)}.csv`; a.click(); URL.revokeObjectURL(url);
+    const a = document.createElement('a'); a.href = url; a.download = `skills-matrix-${multiLocs ? 'custom' : store === 'all' ? 'all' : locNum(store)}-${new Date().toISOString().slice(0,10)}.csv`; a.click(); URL.revokeObjectURL(url);
   };
   const printReport = () => {
     const esc = s => String(s == null ? '' : s).replace(/[&<>]/g, x => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[x]));
@@ -237,19 +244,24 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
         h('input', { value: q, onChange: e => setQ(e.target.value), placeholder: 'Search name / title…', style: { ...selStyle, minWidth: 140 } }),
         h(LocationSelector, {
           stores: stores.map(([loc]) => ({ loc })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-          mode: 'full', variant: 'dropdown',
-          value: store === 'all' ? { level: 'all', id: null }
+          mode: 'full', variant: 'dropdown', multi: true,
+          value: multiLocs ? { level: 'multi', ids: multiLocs }
+            : store === 'all' ? { level: 'all', id: null }
             : store === 'fl' ? { level: 'state', id: 'FL' }
             : store === 'ok' ? { level: 'state', id: 'OK' }
             : store.startsWith('__patch__') ? { level: 'patch', id: store.slice(9) }
             : { level: 'store', id: store },
-          onChange: v => setStore(
-            v.level === 'all' ? 'all'
-              : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
-              : v.level === 'patch' ? '__patch__' + v.id
-              : v.level === 'store' ? v.id
-              : 'all'
-          ),
+          onChange: v => {
+            if (v.level === 'multi') { setMultiLocs(v.ids); return; }
+            setMultiLocs(null);
+            setStore(
+              v.level === 'all' ? 'all'
+                : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
+                : v.level === 'patch' ? '__patch__' + v.id
+                : v.level === 'store' ? v.id
+                : 'all'
+            );
+          },
         }),
         h('select', { value: sortBy, onChange: e => setSortBy(e.target.value), title: 'Sort rows', style: selStyle },
           h('option', { value: 'name' }, 'Sort: Name'), h('option', { value: 'role' }, 'Sort: Job Title')),

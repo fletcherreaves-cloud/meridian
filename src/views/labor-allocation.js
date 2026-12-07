@@ -300,7 +300,7 @@ export function LaborAllocationPanel({ ds, stores, settings, onClose, embedded }
                 color: daypart === dp ? 'var(--amber)' : 'var(--text2)' } }, dp))),
           h(LocationSelector, {
             stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-            mode: 'full', variant: 'dropdown', value: storeLocSel, onChange: setStoreLocSel,
+            mode: 'full', variant: 'dropdown', multi: true, value: storeLocSel, onChange: setStoreLocSel,
           })),
         h(PerStoreTable, { byStore, daypart, tpphTargets, onSaveTarget: handleSaveTarget, locs: storeLocFilterLocs }))
     : tab === 'overnight' ? h(OvernightTable, { byStore, openness, excessByStore, storeLaborConfig })

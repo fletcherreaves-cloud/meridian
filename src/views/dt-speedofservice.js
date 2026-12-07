@@ -572,6 +572,13 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   // forms-panel.js's own adoption. Default unchanged in spirit (was 90d).
   const [dateRange, setDateRange] = React.useState(() => resolveDatePreset('90d'));
   const [orgFilter, setOrgFilter] = React.useState('all');
+  // Arbitrary multi-store selection (owner ask, 2026-11-02) -- parallel to `orgFilter`'s existing
+  // 'all'|'fl'|'ok'|'__patch__X'|loc string shape, same pattern labor-analysis.js/
+  // skills-matrix.js/graded-visits.js use. Non-null overrides `orgFilter`, and is a genuine fit
+  // here specifically: Store Ranking + trendMode:'store' already compare one line per store in
+  // scope, so picking an arbitrary custom combination to compare is this panel's own feature,
+  // not a bolt-on.
+  const [multiLocs, setMultiLocs] = React.useState(null);
   const [sortCol,   setSortCol]   = React.useState('avg');
   const [sortDir,   setSortDir]   = React.useState(1); // 1=asc (fast first), -1=desc
   const [trendMode, setTrendMode] = React.useState('avg'); // 'avg' | 'store' | 'patch'
@@ -594,6 +601,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   const activeLocs = React.useMemo(() => {
     const storeLocs = new Set((stores || []).map(s => String(s.loc)));
     const base = ALL_LOCS.filter(l => storeLocs.has(l) || storeLocs.size === 0);
+    if (multiLocs) { const set = new Set(multiLocs); return base.filter(l => set.has(l)); }
     if (orgFilter === 'fl') return base.filter(l =>  FL_LOCS.has(l));
     if (orgFilter === 'ok') return base.filter(l => !FL_LOCS.has(l));
     if (orgFilter.startsWith('__patch__')) {
@@ -603,7 +611,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
     }
     if (orgFilter !== 'all') return base.filter(l => l === orgFilter);
     return base;
-  }, [stores, orgFilter]);
+  }, [stores, orgFilter, multiLocs]);
 
   const hmeRows = ds?.hmeDtRows || [];
 
@@ -746,7 +754,8 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   const maxAvg   = Math.max(1, ...hourData.map(r => r.avg || 0));
 
   // Label for trend chart tooltip
-  const trendLabel = orgFilter === 'all' ? 'District avg'
+  const trendLabel = multiLocs ? `Custom (${activeLocs.length} store${activeLocs.length === 1 ? '' : 's'})`
+    : orgFilter === 'all' ? 'District avg'
     : orgFilter === 'fl' ? 'Florida avg'
     : orgFilter === 'ok' ? 'Oklahoma avg'
     : orgFilter.startsWith('__patch__') ? orgFilter.slice(9).split(' ')[0] + ' Patch'
@@ -797,19 +806,24 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
       h(DateRangeControl, { presets: DATE_RANGE_PRESETS, value: dateRange, onChange: setDateRange }),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown',
-        value: orgFilter === 'all' ? { level: 'all', id: null }
+        mode: 'full', variant: 'dropdown', multi: true,
+        value: multiLocs ? { level: 'multi', ids: multiLocs }
+          : orgFilter === 'all' ? { level: 'all', id: null }
           : orgFilter === 'fl' ? { level: 'state', id: 'FL' }
           : orgFilter === 'ok' ? { level: 'state', id: 'OK' }
           : orgFilter.startsWith('__patch__') ? { level: 'patch', id: orgFilter.slice(9) }
           : { level: 'store', id: orgFilter },
-        onChange: v => setOrgFilter(
-          v.level === 'all' ? 'all'
-            : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
-            : v.level === 'patch' ? '__patch__' + v.id
-            : v.level === 'store' ? v.id
-            : 'all'
-        ),
+        onChange: v => {
+          if (v.level === 'multi') { setMultiLocs(v.ids); return; }
+          setMultiLocs(null);
+          setOrgFilter(
+            v.level === 'all' ? 'all'
+              : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
+              : v.level === 'patch' ? '__patch__' + v.id
+              : v.level === 'store' ? v.id
+              : 'all'
+          );
+        },
       }),
       // Dispatch #136 Part 1 -- Export (CSV/JSON, current station + on-screen sort) and Print
       // Report (full district document -- station/store/weekly-trend/daypart/hour tables, not

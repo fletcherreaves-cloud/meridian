@@ -166,6 +166,7 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
 
   const totalAnnualizedImpact = filteredChanges.reduce((s, c) => s + (c.annualizedImpact || 0), 0);
   const locSelLabel = locSel.level === 'all' ? null
+    : locSel.level === 'multi' ? `Custom (${scopedLocSet.size} store${scopedLocSet.size === 1 ? '' : 's'})`
     : locSel.level === 'store' ? (sName(locSel.id) || locSel.id)
     : locSel.level === 'state' ? locSel.id
     : locSel.id;
@@ -215,7 +216,7 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
           span({ style: { fontSize: '9px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Location'),
           h(LocationSelector, {
             stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-            mode: 'full', variant: 'dropdown', value: locSel, onChange: setLocSel,
+            mode: 'full', variant: 'dropdown', multi: true, value: locSel, onChange: setLocSel,
           }),
           locSel.level !== 'all' && btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => setLocSel({ level: 'all', id: null }) }, '✕ Clear (' + locSelLabel + ')'),
         ),

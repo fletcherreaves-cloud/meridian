@@ -182,6 +182,10 @@ export function GradedVisitsPanel({ ds, onClose }) {
   const [visits, setVisits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selLoc, setSelLoc] = useState('all');
+  // Arbitrary multi-store selection (owner ask, 2026-11-02) -- parallel to `selLoc`'s existing
+  // 'all'|'fl'|'ok'|'__patch__X'|loc string shape, same pattern labor-analysis.js/
+  // skills-matrix.js/dt-speedofservice.js use. Non-null overrides `selLoc`.
+  const [multiLocs, setMultiLocs] = useState(null);
   const [typeFilter, setTypeFilter] = useState('all');
   // null = All time. Graded visits are sparse (a handful per store per YEAR, not per day like
   // most DateRangeControl consumers), so unlike those panels this one does NOT default to a
@@ -273,12 +277,13 @@ export function GradedVisitsPanel({ ds, onClose }) {
   // Standardized location scope (All → State → Patch → Store), matching the rest
   // of the app. null = all stores.
   const activeLocs = useMemo(() => {
+    if (multiLocs) return new Set(multiLocs.map(l => locNum(l)));
     if (selLoc === 'all') return null;
     if (selLoc === 'fl') return new Set(ALL_LOCS.filter(l => FL_LOCS.has(l)));
     if (selLoc === 'ok') return new Set(ALL_LOCS.filter(l => !FL_LOCS.has(l)));
     if (selLoc.startsWith('__patch__')) return new Set(((supervisorGroups() || {})[selLoc.slice(9)] || []).map(l => locNum(l)));
     return new Set([locNum(selLoc)]);
-  }, [selLoc]);
+  }, [selLoc, multiLocs]);
   const filtered = useMemo(() => visits.filter(v =>
     (activeLocs === null || activeLocs.has(locNum(v.store))) &&
     (typeFilter === 'all' || (v.reportType || 'CFV') === typeFilter) &&
@@ -295,7 +300,8 @@ export function GradedVisitsPanel({ ds, onClose }) {
   // Visit-pattern top stats (Note 2): most-probable daypart / channel / day-of-week
   // for the current filter (respects type + location). Reuses the readiness engine.
   const patterns = useMemo(() => analyzeGradedVisits(filtered), [filtered]);
-  const scopeLabel = selLoc === 'all' ? 'All Stores' : selLoc === 'fl' ? 'Florida' : selLoc === 'ok' ? 'Oklahoma'
+  const scopeLabel = multiLocs ? `Custom (${multiLocs.length} store${multiLocs.length === 1 ? '' : 's'})`
+    : selLoc === 'all' ? 'All Stores' : selLoc === 'fl' ? 'Florida' : selLoc === 'ok' ? 'Oklahoma'
     : selLoc.startsWith('__patch__') ? selLoc.slice(9) : storeLabel(selLoc);
 
   const csvCell = c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
@@ -669,19 +675,24 @@ export function GradedVisitsPanel({ ds, onClose }) {
         types.map(t => h('option', { key: t, value: t }, t))),
       h(LocationSelector, {
         stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown',
-        value: selLoc === 'all' ? { level: 'all', id: null }
+        mode: 'full', variant: 'dropdown', multi: true,
+        value: multiLocs ? { level: 'multi', ids: multiLocs }
+          : selLoc === 'all' ? { level: 'all', id: null }
           : selLoc === 'fl' ? { level: 'state', id: 'FL' }
           : selLoc === 'ok' ? { level: 'state', id: 'OK' }
           : selLoc.startsWith('__patch__') ? { level: 'patch', id: selLoc.slice(9) }
           : { level: 'store', id: selLoc },
-        onChange: v => setSelLoc(
-          v.level === 'all' ? 'all'
-            : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
-            : v.level === 'patch' ? '__patch__' + v.id
-            : v.level === 'store' ? v.id
-            : 'all'
-        ),
+        onChange: v => {
+          if (v.level === 'multi') { setMultiLocs(v.ids); return; }
+          setMultiLocs(null);
+          setSelLoc(
+            v.level === 'all' ? 'all'
+              : v.level === 'state' ? (v.id === 'OK' ? 'ok' : 'fl')
+              : v.level === 'patch' ? '__patch__' + v.id
+              : v.level === 'store' ? v.id
+              : 'all'
+          );
+        },
       }),
       div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
         btn({
