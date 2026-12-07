@@ -41,6 +41,7 @@ import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
+  fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount,
 } from '../engine/time-off.js';
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
@@ -326,7 +327,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   // (same three formulas AdminReportsTab's at-risk banner already derives from the same
   // policies row) rather than a guessed/generic reset date.
   function balanceFooterNote(bucketId, pendingDays) {
-    if (pendingDays > 0) return `${pendingDays} day${pendingDays === 1 ? '' : 's'} pending approval`;
+    if (pendingDays > 0) return `${fmtDaysCount(pendingDays, policies)} pending approval`;
     if (!policies) return null;
     if (policies.carryoverRule === 'unlimited_carryover') return 'Carries over, no cap';
     if (policies.carryoverRule === 'capped_carryover') return `Carries over up to ${policies.carryoverCapDays ?? '—'} day${policies.carryoverCapDays === 1 ? '' : 's'}`;
@@ -386,7 +387,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     // (currentAvail == null -- "an admin hasn't set this up yet") is left to the existing routing/
     // admin visibility rather than blocked here, since that is a setup gap, not an overdraft.
     if (bucket !== 'unpaid' && afterApproval != null && afterApproval < 0) {
-      setMsg(`Not enough ${BUCKET_LABEL[bucket] || bucket} balance -- you have ${currentAvail.toFixed(1)} day${currentAvail === 1 ? '' : 's'} available, this request needs ${nDays}.`);
+      setMsg(`Not enough ${BUCKET_LABEL[bucket] || bucket} balance -- you have ${fmtDaysAmount(currentAvail, policies)} available, this request needs ${fmtDaysCount(nDays, policies)}.`);
       return;
     }
     setSaving(true); setMsg('');
@@ -439,8 +440,8 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       h(SegmentedPills, {
         fill: true, value: bucket, onChange: setBucket,
         options: [
-          { id: 'vacation', label: 'Vacation', sub: vacBal ? `${availableDays(vacBal).toFixed(1)} available` : '— available' },
-          { id: 'pto', label: 'PTO', sub: ptoBal ? `${availableDays(ptoBal).toFixed(1)} available` : '— available' },
+          { id: 'vacation', label: 'Vacation', sub: vacBal ? `${fmtDaysAmount(availableDays(vacBal), policies)} available` : '— available' },
+          { id: 'pto', label: 'PTO', sub: ptoBal ? `${fmtDaysAmount(availableDays(ptoBal), policies)} available` : '— available' },
         ],
       }),
       div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
@@ -457,13 +458,13 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       } },
         div(null,
           div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Current balance'),
-          div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? `${currentAvail.toFixed(1)} days` : '—')),
+          div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? fmtDaysAmount(currentAvail, policies) : '—')),
         span({ style: { fontSize: 18, color: 'var(--text3)' } }, '→'),
         div(null,
           div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'If approved'),
           div({ style: { fontSize: 16, fontWeight: 800, color: afterApproval != null && afterApproval < 0 ? 'var(--crit)' : 'var(--text)' } },
-            afterApproval != null ? `${afterApproval.toFixed(1)} days` : '—')),
-        div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${nDays} day${nDays === 1 ? '' : 's'} requested`),
+            afterApproval != null ? fmtDaysAmount(afterApproval, policies) : '—')),
+        div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${fmtDaysCount(nDays, policies)} requested`),
       ),
       overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
       conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
@@ -521,10 +522,10 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
           return cardKeyed(b.bucket, [
             div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
               span({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.06em' } }, BUCKET_LABEL[b.bucket] || b.bucket),
-              span({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text2)' } }, `${granted.toFixed(1)} granted`)),
+              span({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text2)' } }, `${toDisplayAmount(granted, policies).toFixed(1)} granted`)),
             div({ style: { display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 } },
-              span({ style: { fontSize: 40, fontWeight: 900, letterSpacing: '-0.03em', color: accent } }, avail.toFixed(1)),
-              span({ style: { fontSize: 15, fontWeight: 600, color: 'var(--text2)' } }, 'days left')),
+              span({ style: { fontSize: 40, fontWeight: 900, letterSpacing: '-0.03em', color: accent } }, toDisplayAmount(avail, policies).toFixed(1)),
+              span({ style: { fontSize: 15, fontWeight: 600, color: 'var(--text2)' } }, `${displayUnitLabel(policies)} left`)),
             div({ style: { height: 8, borderRadius: 5, background: 'var(--surf3)', marginTop: 10, overflow: 'hidden' } },
               div({ style: { width: pct + '%', height: '100%', background: accent, borderRadius: 5 } })),
             note && div({ style: { fontSize: 13, color: 'var(--text2)', marginTop: 6 } }, note),
@@ -544,7 +545,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
               div({ style: { flex: 1, minWidth: 0 } },
                 div({ style: { fontSize: 14.5, fontWeight: 700 } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)}${r.startDate !== r.endDate ? '–' + fmtDate(r.endDate) : ''}`),
                 div({ style: { fontSize: 12.5, color: 'var(--text2)', marginTop: 2 } },
-                  `${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}${r.createdAt ? ' · submitted ' + fmtDate(String(r.createdAt).slice(0, 10)) : ''}`)),
+                  `${fmtDaysCount(r.daysRequested, policies)}${r.createdAt ? ' · submitted ' + fmtDate(String(r.createdAt).slice(0, 10)) : ''}`)),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
                 r.status === 'pending' && btn({ onClick: () => cancel(r.id),
@@ -791,7 +792,7 @@ export function ApprovalsTab({
             h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
             div(null,
               div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
-              div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`),
+              div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies)}`),
               r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
             ),
           ),
@@ -880,7 +881,7 @@ function ProposeBalanceChangeModal({ person, year, balances, onClose, onSaved })
   );
 }
 
-export function TeamBalancesTab({ me, directReports = [], balances = [], myProposals = [], onChanged }) {
+export function TeamBalancesTab({ me, directReports = [], balances = [], myProposals = [], policies, onChanged }) {
   const [proposing, setProposing] = useState(null);
   const year = YEAR();
 
@@ -903,7 +904,7 @@ export function TeamBalancesTab({ me, directReports = [], balances = [], myPropo
               div({ style: { minWidth: 0 } },
                 div({ style: { fontWeight: 700, fontSize: 12.5 } }, p.name),
                 div({ style: { fontSize: 11, color: 'var(--text3)' } },
-                  `Vacation: ${vac ? availableDays(vac).toFixed(1) : '—'} · PTO: ${pto ? availableDays(pto).toFixed(1) : '—'}`),
+                  `Vacation: ${vac ? fmtDaysAmount(availableDays(vac), policies) : '—'} · PTO: ${pto ? fmtDaysAmount(availableDays(pto), policies) : '—'}`),
                 mine.length > 0 && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 2 } }, `${mine.length} proposal${mine.length === 1 ? '' : 's'} awaiting approval`))),
             p.personId && btn({ onClick: () => setProposing(p),
               style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
@@ -1151,7 +1152,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
 // per CLAUDE.md's "Employee NAME visibility..." rule drawing the line at sensitive status/sync
 // data rather than at names themselves.
 // ============================================================================
-export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], onClose, onDecide }) {
+export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, accountStatus, statusChanges, staffAssignments = [], policies, onClose, onDecide }) {
   const [busyId, setBusyId] = useState(null);
   if (!person) return null;
   const year = YEAR();
@@ -1211,10 +1212,10 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
       person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
         card(div({ style: { padding: 12 } },
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Vacation available'),
-          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, vacBal ? availableDays(vacBal).toFixed(1) : '—'))),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies) : '—'))),
         card(div({ style: { padding: 12 } },
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'PTO available'),
-          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, ptoBal ? availableDays(ptoBal).toFixed(1) : '—')))),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, ptoBal ? fmtDaysAmount(availableDays(ptoBal), policies) : '—')))),
       person.personId && myStatus && myStatus.status === 'deactivated' && Banner({ tone: 'crit' }, `Account deactivated${myStatus.reason ? ': ' + myStatus.reason : ''}.`),
       person.personId && div(null,
         div({ style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, `Request history · ${history.length}`),
@@ -1226,7 +1227,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
                 h(DateChip, { iso: r.startDate }),
                 div(null,
                   span({ style: { fontWeight: 700, fontSize: 12 } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)}–${fmtDate(r.endDate)}`),
-                  span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, `${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`))),
+                  span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies)))),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
                 canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
@@ -1889,7 +1890,7 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [] }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], policies }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
@@ -2135,13 +2136,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div(null,
-                  div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, vac ? availableDays(vac).toFixed(1) : '—'),
+                  div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, vac ? fmtDaysAmount(availableDays(vac), policies) : '—'),
                   h(GrantSourceBadge, { grantSource: vac?.grantSource })),
             isEditing
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div(null,
-                  div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, pto ? availableDays(pto).toFixed(1) : '—'),
+                  div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, pto ? fmtDaysAmount(availableDays(pto), policies) : '—'),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
             isEditing
               ? div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
@@ -2645,7 +2646,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
 // former AdminPoliciesTab so it can be its own clearly-bounded Settings sub-section rather than
 // the top card in one continuous scroll (owner, 2026-12-06 follow-up: "come up with a way to
 // better separate the various settings so they dont appear to run on with one another").
-function AdminGrantCarryoverTab({ policies, onChanged }) {
+export function AdminGrantCarryoverTab({ policies, onChanged }) {
   const [form, setForm] = useState(policies || {});
   const [saving, setSaving] = useState(false);
   useEffect(() => { setForm(policies || {}); }, [policies]);
@@ -2705,6 +2706,30 @@ function AdminGrantCarryoverTab({ policies, onChanged }) {
             { id: 'prorated_by_day', label: 'Prorated by day' },
           ],
         })),
+
+      // Display units (owner ask, 2026-12-07: "allow for it to be set by admin in settings" --
+      // deliberately admin-settable rather than derived from a benefits/policy document, since
+      // none exists in this system to derive a conversion rate from). Storage, every admin grant/
+      // carryover input above, and the Reports tab's aggregate utilization figures all stay in
+      // DAYS regardless of this setting -- it only changes how a PERSON's own balance/request
+      // length is FORMATTED when they read it (My Time Off, Approvals, a person's drill-down,
+      // Users & Balances' availability summary). See engine/time-off.js's fmtDaysAmount/
+      // fmtDaysCount, the two formatters every such display call site now routes through.
+      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+        div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 4 } }, 'Display units'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 8 } },
+          'How a balance or request length is shown to people. Grants, carryover caps, and the Reports tab always stay in days -- this only changes what everyone else reads.'),
+        h(SegmentedPills, {
+          value: form.displayUnit || 'days', onChange: v => setForm({ ...form, displayUnit: v }),
+          options: [
+            { id: 'days', label: 'Days' },
+            { id: 'hours', label: 'Hours' },
+          ],
+        }),
+        (form.displayUnit || 'days') === 'hours' && div({ style: { marginTop: 10, maxWidth: 220 } },
+          lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Hours per day'),
+          h('input', { type: 'number', min: 0.5, step: 0.5, value: form.hoursPerDay ?? 8, onChange: e => setForm({ ...form, hoursPerDay: Number(e.target.value) || 8 }),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))),
 
       btn({ onClick: save, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Saving…' : 'Save defaults'),
@@ -3143,7 +3168,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
           ))),
     )),
     ),
-    section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, onChanged, onOpenPerson }),
+    section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
   );
 }
@@ -3157,7 +3182,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
 // 'request.deny' row in time_off_audit_log. So this loads the audit log once and joins it to
 // `requests` client-side rather than duplicating the reason onto the request row -- one source
 // of truth for "why", same as every other decision this panel logs.
-function AdminDenialsTab({ requests, roster, nameOf, onChanged, onOpenPerson }) {
+function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpenPerson }) {
   const [auditLog, setAuditLog] = useState([]);
   const [loadingLog, setLoadingLog] = useState(true);
   const [busyId, setBusyId] = useState(null);
@@ -3208,7 +3233,7 @@ function AdminDenialsTab({ requests, roster, nameOf, onChanged, onOpenPerson }) 
               div(null,
                 div({ style: { fontWeight: 700, fontSize: 13 } }, `${nameOf(r.personId)} · ${BUCKET_LABEL[r.bucket] || r.bucket}`),
                 div({ style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 2 } },
-                  `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${r.daysRequested} day${r.daysRequested === 1 ? '' : 's'}`)),
+                  `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies)}`)),
             ),
             btn({ onClick: () => setUndoTarget(r), type: 'button', disabled: busyId === r.id,
               style: { padding: '7px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 11.5, whiteSpace: 'nowrap' } },
@@ -3489,16 +3514,16 @@ export function TimeOffPanel({ onClose }) {
         isAdmin: effectiveAdmin, roster: eligibleRoster, balances, policies, accountStatus, dismissals, statusChanges, onGoToSync: goToSyncExceptions, onGoToReports: () => setTab('reports'),
         balanceChangeRequests }),
       tab === 'team-balances' && h(TeamBalancesTab, {
-        me, directReports: myDirectReports, balances,
+        me, directReports: myDirectReports, balances, policies,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates }),
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, policies }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
-      person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments,
+      person: personModal, me, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
       onClose: () => setPersonModal(null),
       onDecide: async (id, status, comment) => { await decideTimeOffRequest({ id, status, comment }); await loadAll(); },
     }),

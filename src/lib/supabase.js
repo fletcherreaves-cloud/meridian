@@ -9022,6 +9022,11 @@ export async function loadTimeOffPolicies() {
     vacationDaysPerYear: Number(data.vacation_days_per_year), ptoDaysPerYear: Number(data.pto_days_per_year),
     carryoverRule: data.carryover_rule, carryoverCapDays: data.carryover_cap_days,
     grantMonth: data.grant_month, grantDay: data.grant_day, prorationMethod: data.proration_method,
+    // Display-units setting (owner ask, 2026-12-07: admin-settable, not derived from a policy
+    // document) -- storage stays in DAYS everywhere (requests, balances, grants); this only
+    // controls how a day figure is FORMATTED for a human to read. See engine/time-off.js's
+    // fmtDaysAmount/fmtDaysCount, the two formatters every display call site routes through.
+    displayUnit: data.display_unit || 'days', hoursPerDay: Number(data.hours_per_day ?? 8),
   };
 }
 
@@ -9035,6 +9040,8 @@ export async function saveTimeOffPolicies(patch) {
   if (patch.grantMonth != null) row.grant_month = patch.grantMonth;
   if (patch.grantDay != null) row.grant_day = patch.grantDay;
   if (patch.prorationMethod != null) row.proration_method = patch.prorationMethod;
+  if (patch.displayUnit != null) row.display_unit = patch.displayUnit;
+  if (patch.hoursPerDay != null) row.hours_per_day = patch.hoursPerDay;
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'policy.edit', targetType: 'time_off_policies', targetId: '1', after: patch });

@@ -605,6 +605,41 @@ export function daysRequested(startDate, endDate) {
   return Math.round((e - s) / 86400000) + 1;
 }
 
+// ── Display-unit formatting (owner ask, 2026-12-07: admin-settable hours-vs-days toggle) ───────
+// Storage is ALWAYS days -- time_off_requests.days_requested, time_off_balances' granted/carried/
+// adjusted/used columns, and every admin grant/policy-editing input in src/views/time-off.js all
+// stay exactly as they were. This is a READ-side formatter only: it takes a day count that's
+// already been computed from storage and renders it the way `policies.displayUnit` says a human
+// should see it. `policies` may be null/missing the two new fields (a stale cached copy, or a
+// caller that never loaded them) -- both default to the pre-existing behavior (days, 8/day) so
+// nothing regresses for a caller that doesn't thread `policies` through.
+//
+// Two shapes, matching the two ways a day count already appears throughout the UI:
+//   - fmtDaysAmount: a decimal balance/available figure ("10.0 days" / "80.0 hrs") -- always
+//     one decimal, no singular/plural grammar.
+//   - fmtDaysCount: a whole request's length, English singular/plural in days mode ("1 day" /
+//     "2 days"); hours mode has no singular/plural concept so it's just the number + "hrs".
+// Never used for anything an admin TYPES INTO a form (grant amounts, carryover caps) -- those
+// write directly to the days-denominated schema and stay in days on purpose, per this dispatch's
+// own scoping note (memory/finding-timeoff-hours-days-setting-2026-12-07.md).
+function _hpd(policies) { const n = Number(policies?.hoursPerDay); return (n > 0) ? n : 8; }
+// The two split-out pieces, for a layout that styles the number and the unit word differently
+// (e.g. a big number + a small "days left"/"hrs left" label) -- fmtDaysAmount/fmtDaysCount below
+// are just these two joined, for the (more common) plain-string call sites.
+export function displayUnitLabel(policies) { return policies?.displayUnit === 'hours' ? 'hrs' : 'days'; }
+export function toDisplayAmount(days, policies) {
+  const n = Number(days) || 0;
+  return policies?.displayUnit === 'hours' ? n * _hpd(policies) : n;
+}
+export function fmtDaysAmount(days, policies) {
+  return `${toDisplayAmount(days, policies).toFixed(1)} ${displayUnitLabel(policies)}`;
+}
+export function fmtDaysCount(days, policies) {
+  const n = Number(days) || 0;
+  if (policies?.displayUnit === 'hours') return `${toDisplayAmount(n, policies).toFixed(1)} hrs`;
+  return `${n} day${n === 1 ? '' : 's'}`;
+}
+
 // ============================================================================
 // Team Calendar (2026-12-06, dispatch "add a Team Calendar tab") -- a pure month-grid derivation
 // over the SAME `requests`/`blackouts` state TimeOffPanel already loads for every tab (no new
