@@ -69,6 +69,16 @@ export const GRANT_TABLE_BY_JOB_CODE = {
     vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5 },
 };
 
+// Human-readable rendering of a vacationSchedule array (e.g. "1 wk after 1 yr, then 2 wks after
+// 5 yrs") -- shared by grantTableSummary() below (the hardcoded-constant grouping) and
+// benefitTierSummaryRows() (the DB-backed table, src/lib/supabase.js's loadTimeOffBenefitTiers),
+// so both render identically regardless of which source is feeding the Settings screen.
+export function scheduleTextOf(vacationSchedule) {
+  return (vacationSchedule || [])
+    .map(t => `${t.weeks} wk${t.weeks === 1 ? '' : 's'} after ${t.afterYears} yr${t.afterYears === 1 ? '' : 's'}`)
+    .join(', then ');
+}
+
 // Pure, display-only grouping of GRANT_TABLE_BY_JOB_CODE by its real tiers (owner report, live,
 // 2026-12-07: "the grant and carryover screen needs to be more intuitive... it is not a one size
 // fits all" -- the Settings screen used to show only a single flat org-wide number and never
@@ -76,6 +86,13 @@ export const GRANT_TABLE_BY_JOB_CODE = {
 // (e.g. 10001/10002 are both "Hourly Assistant/Dept Manager") -- grouped here by label+schedule so
 // the UI renders one row per real tier, not one row per code. A human-readable `scheduleText` is
 // built here (not duplicated in the view) so the view stays presentation-only.
+//
+// This stays the FALLBACK source for an environment where time_off_benefit_tiers (owner ask,
+// 2026-12-07: "ability to manage and create or edit and remove categories") hasn't been read yet
+// or hasn't been migrated/seeded -- src/views/time-off.js's AdminGrantCarryoverTab calls this
+// only when the DB-backed benefitTiers list is empty; see benefitTierSummaryRows() below for the
+// DB-backed equivalent, and jobCodeTableFromTiers() for the DB-backed lookup table
+// computeAutoGrantEntitlement/autoGrantForRosterRow read instead of GRANT_TABLE_BY_JOB_CODE.
 export function grantTableSummary() {
   const byKey = new Map();
   for (const [code, t] of Object.entries(GRANT_TABLE_BY_JOB_CODE)) {
@@ -86,12 +103,38 @@ export function grantTableSummary() {
     byKey.set(key, cur);
   }
   return [...byKey.values()]
-    .map(g => ({
-      ...g,
-      jobTitleCodes: g.jobTitleCodes.sort(),
-      scheduleText: g.vacationSchedule.map(t => `${t.weeks} wk${t.weeks === 1 ? '' : 's'} after ${t.afterYears} yr${t.afterYears === 1 ? '' : 's'}`).join(', then '),
-    }))
+    .map(g => ({ ...g, jobTitleCodes: g.jobTitleCodes.sort(), scheduleText: scheduleTextOf(g.vacationSchedule) }))
     .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+// benefitTierSummaryRows: the SAME display shape grantTableSummary() produces, but straight off
+// admin-managed tiers (time_off_benefit_tiers rows, as src/lib/supabase.js's
+// loadTimeOffBenefitTiers returns them: {id, label, jobTitleCodes, vacationSchedule,
+// ptoDaysPerYear}). No grouping needed here -- unlike the hardcoded constant, which is keyed by
+// job code and has to be grouped back UP into tiers, each DB row already IS one tier/category.
+// Sorted by label to match grantTableSummary()'s own ordering, so switching between the two
+// sources (DB-backed vs. fallback) never visibly reorders the table.
+export function benefitTierSummaryRows(tiers) {
+  return (tiers || [])
+    .map(t => ({ ...t, scheduleText: scheduleTextOf(t.vacationSchedule) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+// jobCodeTableFromTiers: turns an array of admin-managed benefit-tier rows into the SAME
+// {code: {label, vacationSchedule, ptoDaysPerYear}} shape GRANT_TABLE_BY_JOB_CODE already has, so
+// computeAutoGrantEntitlement/autoGrantForRosterRow work identically whichever source they're
+// given -- one lookup shape, two possible sources (the hardcoded constant, or this). A job code
+// listed on more than one tier (an admin data-entry mistake, not expected) resolves to whichever
+// tier appears LAST in the array -- same "last write wins" a plain object literal would give.
+export function jobCodeTableFromTiers(tiers) {
+  const table = {};
+  for (const t of tiers || []) {
+    for (const code of t.jobTitleCodes || []) {
+      const c = String(code).trim();
+      if (c) table[c] = { label: t.label, vacationSchedule: t.vacationSchedule || [], ptoDaysPerYear: Number(t.ptoDaysPerYear) || 0 };
+    }
+  }
+  return table;
 }
 
 // Deliberately NOT implemented: the manual's separate "Hourly managers (unspecified JTC, PTO
@@ -135,10 +178,15 @@ function _yearOf(dateLike) {
 // yet earned) that a generic fallback number would wrongly paper over. `usedFallback: true` marks
 // a result that came from this org default rather than the per-title benefit guide, so a caller
 // can show that distinction rather than implying it's an exact tiered-title match.
-export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null } = {}) {
+// `jobCodeTable` (owner ask, 2026-12-07: "ability to manage and create or edit and remove
+// categories") -- defaults to the hardcoded GRANT_TABLE_BY_JOB_CODE constant so every existing
+// caller that doesn't pass this behaves EXACTLY as before; a caller with admin-managed
+// time_off_benefit_tiers rows passes jobCodeTableFromTiers(tiers) instead to read the live,
+// editable table.
+export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
   const year = asOfYear == null ? new Date().getUTCFullYear() : asOfYear;
   const code = jobTitleCode == null ? null : String(jobTitleCode).trim();
-  const table = code ? GRANT_TABLE_BY_JOB_CODE[code] : null;
+  const table = code ? jobCodeTable[code] : null;
 
   if (!table) {
     const fbVacation = Number(fallback?.vacationDaysPerYear) || 0;
@@ -187,7 +235,7 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, 
 // because profiles is readable broadly (any admin session) where lifelenz_employee_roster
 // (hireDateByKey's source) is Owner/Admin/DO only, and jobTitleStartedAt because it has no other
 // source at all. Backward compatible -- omit it and this behaves exactly as it always has.
-export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear, fallback = null, profileDatesByPersonId = null } = {}) {
+export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear, fallback = null, profileDatesByPersonId = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
   if (!row) return { matched: false, eligible: false, hireDate: null, vacationDays: 0, ptoDaysPerYear: 0 };
   const get = k => (hireDateByKey instanceof Map ? hireDateByKey.get(k) : hireDateByKey[k]);
   const fallbackHireDate = (row.lifelenzPersonKey && get(row.lifelenzPersonKey))
@@ -200,7 +248,7 @@ export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear
     hireDate: profDates?.hireDate || fallbackHireDate,
     jobTitleStartedAt: profDates?.jobTitleStartedAt || null,
   });
-  return { ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback }), hireDate };
+  return { ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable }), hireDate };
 }
 
 // ── Eligibility anchor date (owner ask, 2026-12-07: "job title start dates... keep track of

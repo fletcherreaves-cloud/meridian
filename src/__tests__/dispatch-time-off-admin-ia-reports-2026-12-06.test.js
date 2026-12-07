@@ -632,7 +632,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     expect(values).toHaveLength(DEFAULT_ROLES.length);
   });
 
-  it('picking "Time Off only" shows the real-lockdown note (explicit Deny for every other panel, independent of role) and locks the Role picker to Manager', async () => {
+  it('picking "Time Off only" shows the real-lockdown note (explicit Deny for every other panel, independent of role) -- Role stays freely pickable', async () => {
     const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
     expect(container.textContent).not.toContain('explicit Deny for every other panel');
     const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
@@ -643,9 +643,18 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     expect(container.textContent).toContain('explicit Deny for every other panel');
     expect(container.textContent).toContain('independent of whatever role they end up with');
     expect(container.textContent).toContain('🧩 Panel Access');
+    // Role is NOT force-reset or disabled (owner correction, 2026-12-07: "Molly > Admin (locked
+    // to Time Off for now)" -- a role of 'admin' plus "Time Off only" is a real, supported
+    // combination; the DENY rows win even over a level-1 role's bypass, so the lockdown holds
+    // regardless of role).
     const roleSelect = container.querySelector('select');
-    expect(roleSelect.value).toBe('manager');
-    expect(roleSelect.disabled).toBe(true);
+    expect(roleSelect.disabled).toBe(false);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+      setter.call(roleSelect, 'admin');
+      roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(roleSelect.value).toBe('admin');
   });
 
   it('"Time Off only" + a found profile calls savePanelAccessOverridesBatch with the real DENY-every-other-panel lockdown (not just an ALLOW for time-off), and reports success', async () => {
@@ -798,7 +807,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
       await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'new-admin-id' });
+      expect(grantTimeOffAdmin).toHaveBeenCalledWith({ personId: 'new-admin-id', superAdmin: false });
       expect(container.textContent).toContain('Time Off Admin granted.');
       // Account Access Type was never touched -- Full Meridian access (the default), no lockdown.
       expect(savePanelAccessOverridesBatch).not.toHaveBeenCalled();
