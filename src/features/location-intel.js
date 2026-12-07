@@ -426,7 +426,7 @@ function DemographicsSection({selLoc,activeLevel,locs}){
 
   var errBanner=(err||errors.length>0)&&div({style:{padding:'8px 12px',marginBottom:12,borderRadius:8,background:'rgba(239,68,68,.08)',border:'.5px solid rgba(239,68,68,.3)',fontSize:'10px',color:'#fca5a5',lineHeight:1.6}},
     err&&div(null,'⚠ '+err),
-    errors.length>0&&div(null,errors.length+' store'+(errors.length===1?'':'s')+' failed: '+errors.map(function(e){return sNameC(e.loc)+' ('+e.error+')';}).join('; ')));
+    errors.length>0&&div(null,errors.length+' store'+(errors.length===1?'':'s')+' failed: '+errors.map(function(e){return sName(e.loc)+' ('+e.error+')';}).join('; ')));
 
   if(activeLevel!=='store'){
     var rows=locs.slice().sort(function(a,b){return sNameC(a).localeCompare(sNameC(b));});
@@ -442,7 +442,7 @@ function DemographicsSection({selLoc,activeLevel,locs}){
             h('tbody',null,rows.map(function(loc){
               var d=byLoc[loc];
               return tr({key:loc,style:{borderTop:'.5px solid var(--bdr)'}},
-                td({style:tdStyle},sNameC(loc)),
+                td({style:tdStyle},sName(loc)),
                 td({style:tdNumStyle},d&&d.population!=null?d.population.toLocaleString():'—'),
                 td({style:tdNumStyle},d?fmtMoney(d.medianHouseholdIncome):'—'),
                 td({style:tdNumStyle},d?fmtNum(d.medianAge,1):'—'),
@@ -457,7 +457,7 @@ function DemographicsSection({selLoc,activeLevel,locs}){
   if(!loaded)return div(null,header,div({style:{padding:30,textAlign:'center',color:'var(--text3)',fontSize:11}},'Loading…'));
   if(!d)return div(null,header,errBanner,
     div({style:{padding:30,textAlign:'center',color:'var(--text3)',fontSize:11,lineHeight:1.8}},
-      'No demographic data yet for '+sNameC(selLoc)+'.',
+      'No demographic data yet for '+sName(selLoc)+'.',
       div(null,'Click 🔄 Refresh Demographics above to pull it (fetches all 27 stores, ~30-60s).')));
 
   var kpis=[
@@ -470,7 +470,7 @@ function DemographicsSection({selLoc,activeLevel,locs}){
   ];
   return div(null,header,errBanner,
     div({style:secStyle},
-      div({style:secHdrStyle},sNameC(selLoc)+' — Trade-Area Snapshot'),
+      div({style:secHdrStyle},sName(selLoc)+' — Trade-Area Snapshot'),
       div({style:{padding:'12px 14px'}},
         div({style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:10,marginBottom:10}},
           kpis.map(function(k,i){
@@ -567,7 +567,7 @@ function LocationIntelligence({store,allStores,ds,settings,scope,onClose,embedde
     ),
     activeLevel==='store'&&h('select',{key:'sel',value:selLoc,onChange:function(e){setSelLoc(e.target.value);},
       style:{background:'var(--surf3)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',color:'var(--text)',fontSize:'10px',padding:'3px 6px',maxWidth:180}},
-      locs.map(function(l){return h('option',{key:l,value:l},sNameC(l));})
+      locs.map(function(l){return h('option',{key:l,value:l},sName(l));})
     ),
     div({key:'mode',style:{display:'flex',gap:0,border:'.5px solid var(--bdr)',borderRadius:'var(--r)',overflow:'hidden',marginLeft:'auto'}},
       [['statistical','📊 Statistical'],['ai','🤖 AI Narrative'],['demographics','🏘 Demographics']].map(function(pair){

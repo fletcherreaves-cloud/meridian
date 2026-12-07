@@ -44,7 +44,7 @@ import {
 import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -570,7 +570,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       )),
     ),
 
-    requestOpen && h(ModalShell, { title: 'Request Time Off', subtitle: loc ? sNameC(loc) : undefined, onClose: () => setRequestOpen(false) },
+    requestOpen && h(ModalShell, { title: 'Request Time Off', subtitle: loc ? sName(loc) : undefined, onClose: () => setRequestOpen(false) },
       div({ style: { padding: 16 } }, requestForm)),
   );
 }
@@ -955,7 +955,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
   const month = useMemo(() => teamCalendarMonth({ year: viewY, month: viewM, requests, blackouts }), [viewY, viewM, requests, blackouts]);
   const todayDk = dKey(today);
   const monthLabel = new Date(viewY, viewM - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const scopeLabel = me?.accessible_locs?.length === 1 ? sNameC(unpadLoc(me.accessible_locs[0])) : 'All locations you can see';
+  const scopeLabel = me?.accessible_locs?.length === 1 ? sName(unpadLoc(me.accessible_locs[0])) : 'All locations you can see';
 
   // Leading/trailing overflow days from the adjacent months -- the engine (teamCalendarMonth)
   // only returns real cells for the viewed month; the mockup wants the grayed, non-interactive
@@ -1101,7 +1101,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
     },
       div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
         selectedCell.blackouts.map(b => div({ key: b.id }, Banner({ tone: 'crit' },
-          `Blackout: ${b.reason || 'restricted period'} · ${b.loc ? sNameC(unpadLoc(b.loc)) : 'org-wide'}`))),
+          `Blackout: ${b.reason || 'restricted period'} · ${b.loc ? sName(unpadLoc(b.loc)) : 'org-wide'}`))),
         !selectedCell.people.length && div({ style: { fontSize: 12, color: 'var(--text3)', padding: '8px 0' } }, 'Nobody is off this date.'),
         selectedCell.people.map(r => {
           const who = profilesById[r.personId];
@@ -1189,7 +1189,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
   const [denyTarget, setDenyTarget] = useState(null);
 
   return h(React.Fragment, null, h(ModalShell, {
-    title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sNameC(person.loc) : ''}`,
+    title: person.name, subtitle: `${titleText}${person.loc ? ' · ' + sName(person.loc) : ''}`,
     icon: h(Avatar, { name: person.name, color: roleColor(person.role) }), onClose,
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
@@ -1197,7 +1197,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
         'No Time Off account yet' + (person.lifelenzStatus ? ` -- LifeLenz shows them ${person.lifelenzStatus}.` : '.')),
       (jobTitle || person.loc || reportChain.length > 0 || person.preferredEmail || person.email) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
         jobTitle && div(null, h('b', null, 'Job title: '), jobTitle),
-        person.loc && div(null, h('b', null, 'Location: '), sNameC(person.loc)),
+        person.loc && div(null, h('b', null, 'Location: '), sName(person.loc)),
         // Both emails (owner ask, 2026-12-06: "list both in user profile") -- a work-domain
         // email (mcdok.com/emeraldarches.com) is the preferred one when present; the other
         // (LifeLenz contact / personal) is shown too, never dropped, so an admin can see both at
@@ -1358,7 +1358,7 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
                 h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
                 div(null,
                   div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
-                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sNameC(row.loc) : 'District/patch')
+                  div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sName(row.loc) : 'District/patch')
                     + (pref ? ' · ' + pref + (row.domainEmail ? ' (work)' : '') : ' · no email on file')),
                   other && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `Other on file: ${other}`)),
               ),
@@ -1704,7 +1704,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
   }
 
   const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
-  const storeLabel = loc ? sNameC(loc) : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch');
+  const storeLabel = loc ? sName(loc) : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch');
 
   const chain = useMemo(() => {
     if (loadError) return null;
@@ -2040,7 +2040,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   span({ style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name),
                   h(InfoDot, { title: PROVENANCE_TITLE[row.provenance] })),
                 div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-                  (row.loc ? sNameC(row.loc) : 'District/patch') + ' · ' + tier),
+                  (row.loc ? sName(row.loc) : 'District/patch') + ' · ' + tier),
                 div({ 'data-contact': '', style: { fontSize: 11, color: contact ? 'var(--text2)' : 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
                   contact || 'No email or phone on file'),
               )),
@@ -2086,7 +2086,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               : reports.map(rp => div({ key: rp.key, style: { display: 'flex', alignItems: 'center', gap: 8 } },
                   h(Avatar, { name: rp.name, color: roleColor(rp.role), size: 22 }),
                   span({ style: { fontSize: 12, fontWeight: 700 } }, rp.name),
-                  span({ style: { fontSize: 11, color: 'var(--text3)' } }, rosterTierOf(rp) + (rp.loc && !row.loc ? ' · ' + sNameC(rp.loc) : '')))),
+                  span({ style: { fontSize: 11, color: 'var(--text3)' } }, rosterTierOf(rp) + (rp.loc && !row.loc ? ' · ' + sName(rp.loc) : '')))),
             suggestion && div({ 'data-routing-suggestion': row.key, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap',
               marginTop: 4, padding: '8px 10px', borderRadius: 8, border: '.5px dashed var(--bdr2)' } },
               span({ style: { fontSize: 11.5, color: 'var(--text2)' } },
@@ -2176,7 +2176,7 @@ function AdminSyncTab({ roster, accountStatus, dismissals, statusChanges, onChan
       },
         h(Avatar, { name: row.name, color: roleColor(row.role), size: 28 }),
         span({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
-      span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sNameC(row.loc) : 'District/patch'),
+      span({ style: { fontSize: 12, color: 'var(--text2)' } }, row.loc ? sName(row.loc) : 'District/patch'),
       span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, _syncReasonText(row)),
       div({ style: { display: 'flex', gap: 8, justifySelf: 'end' } }, actions(row)),
     );
@@ -2356,7 +2356,7 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
       scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
         h('select', { value: loc, onChange: e => setLoc(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sNameC(l))))),
+          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
       scope === 'person' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'For this specific person'),
         h('select', { value: personId, onChange: e => setPersonId(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
@@ -2399,7 +2399,7 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Store overrides · ${storeChains.length}`),
       !storeChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, storeChains.map(c => renderChain(c, sNameC(unpadLoc(c.key)))))),
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, storeChains.map(c => renderChain(c, sName(unpadLoc(c.key)))))),
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Individual overrides · ${personChains.length}`),
       !personChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
@@ -2486,7 +2486,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
     scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
       h('select', { value: loc, onChange: e => setLoc(e.target.value),
         style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
-        STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sNameC(l))))),
+        STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
     div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
         h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
@@ -2522,7 +2522,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
           background: editingId === b.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
         } },
           span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
-          span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sNameC(unpadLoc(b.loc)) : 'Org-wide'),
+          span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sName(unpadLoc(b.loc)) : 'Org-wide'),
           span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
           b.requiresLevel != null
             ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
@@ -2737,7 +2737,7 @@ function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
   if (scopeValue.level === 'do') return `DO: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'om') return `OM: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'patch') return `Patch: ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id}`;
-  if (scopeValue.level === 'store') return `Location: ${sNameC(scopeValue.id)}`;
+  if (scopeValue.level === 'store') return `Location: ${sName(scopeValue.id)}`;
   return 'Organization (all stores)';
 }
 
@@ -2852,7 +2852,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
       `Structure · ${scopeLocs.length} location${scopeLocs.length === 1 ? '' : 's'}`),
     div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 64, overflowY: 'auto' } },
       scopeLocs.slice().sort((a, b) => sNameC(a).localeCompare(sNameC(b))).map(loc =>
-        span({ key: loc, style: { fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surf2)', color: 'var(--text2)' } }, sNameC(loc)))),
+        span({ key: loc, style: { fontSize: 11, padding: '2px 8px', borderRadius: 999, background: 'var(--surf2)', color: 'var(--text2)' } }, sName(loc)))),
     !groups.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Nobody on the roster is assigned to these locations yet.')
       : div({ style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' } },
         groups.map(g => div({ key: g.tier, style: { fontSize: 11.5, color: 'var(--text2)' } },
@@ -2881,7 +2881,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   useEffect(() => { setChangeSearch(''); }, [tier]);
   const year = YEAR();
   const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
-  const storeLabelOf = loc => sNameC(unpadLoc(loc));
+  const storeLabelOf = loc => sName(unpadLoc(loc));
   // Same detectSyncExceptions() detection AdminSyncTab itself runs -- read here only to show a
   // live count on the sub-nav's "Sync Exceptions" label, never to duplicate its logic.
   const exceptionCount = useMemo(() => {
@@ -2953,7 +2953,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     : scopeValue.level === 'do' ? (scopeValue.id ? `${scopeValue.id}'s DO district` : 'this scope')
     : scopeValue.level === 'om' ? (scopeValue.id ? `${scopeValue.id}'s OM district` : 'this scope')
     : scopeValue.level === 'patch' ? `the ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id} patch`
-    : scopeValue.level === 'store' ? sNameC(scopeValue.id)
+    : scopeValue.level === 'store' ? sName(scopeValue.id)
     : 'this scope';
 
   function doExportCsv() {
@@ -3028,7 +3028,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
             borderBottom: idx < report.byStore.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
           } },
             span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-              g.loc ? sNameC(g.loc) : 'District/patch'),
+              g.loc ? sName(g.loc) : 'District/patch'),
             div({ style: { height: 8, borderRadius: 4, background: 'var(--surf3)', overflow: 'hidden', width: '100%' } },
               div({ style: { height: '100%', width: `${Math.min(100, Math.max(0, (g.utilizationPct || 0) * 100))}%`, background: 'var(--accent,#f5bc00)', borderRadius: 4 } })),
             span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text2)', textAlign: 'right', whiteSpace: 'nowrap' } },

@@ -13,7 +13,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { cycleCompliance, diffNewWrins } from '../engine/count-cycle.js';
 import { defaultPeriod, lastPeriods } from './eom-dashboard.js';
 import { loadQsrOnHand } from '../lib/supabase.js';
@@ -54,7 +54,7 @@ export function SpotCheckRulerReportPanel({ stores, onClose }) {
   }, [loc]);
 
   const comp = loc ? compByLoc[loc] : null;
-  const storeName = loc ? (sNameC(loc) || loc) : '';
+  const storeName = loc ? (sName(loc) || loc) : '';
   const treeStores = (stores && stores.length) ? stores : _allStores;
 
   return h(RoutePanelShell, {

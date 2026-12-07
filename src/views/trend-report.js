@@ -6,7 +6,7 @@
 // communication, not a one-off export. Print/CSV follow the same printHtml pattern smart-
 // targets.js and the One-Pager panels already use (see utils/print-html.js).
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { escapeHtml } from '../utils/fmt.js';
@@ -319,7 +319,7 @@ export function TrendReportPanel({ ds, stores, onClose }) {
   // (Sales, Guest Count) and identical to combined for 'rate' metrics, which were never affected.
   const combinedTrendPoints = [...sections].reverse().map(p => ({ value: p.pace }));
 
-  const scopeLabel = scopeValue.level === 'all' ? 'All Locations' : scopeValue.level === 'state' ? scopeValue.id + ' Locations' : scopeValue.level === 'patch' ? 'Patch ' + scopeValue.id : sNameC(scopeValue.id);
+  const scopeLabel = scopeValue.level === 'all' ? 'All Locations' : scopeValue.level === 'state' ? scopeValue.id + ' Locations' : scopeValue.level === 'patch' ? 'Patch ' + scopeValue.id : sName(scopeValue.id);
 
   // ── Email Summary data (Combined/OK/FL, fixed) ──────────────────────────────────────────
   const allLocs = tree.locs;

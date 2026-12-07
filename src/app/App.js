@@ -22,7 +22,7 @@ const ReactDOM = { createRoot }
 import { addD, addDR, dKey, nDK, dowOf, sodOf, eodOf, setWeekStartDay, mwStart, nwStart, fmtDI, fmtRng, nDays, rngMode, dFmt, dFmtShort, dFmtDow, thisWeek, businessDate } from '../utils/date.js';
 import { mark as _traceMark, reportRender as _traceRender } from '../utils/click-trace.js';
 import { isHoliday, getHolidayAdj, buildHolidays, HOLIDAY_MAP } from '../utils/holidays.js';
-import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
+import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs, shouldDefaultToCuratedHome } from '../engine/curated-home.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
 import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
@@ -1804,7 +1804,7 @@ function App() {
   const viewAsAltitude = viewAsRole ? altitudeForRole(viewAsRole) : null;
   const viewAsScopeLabel = viewAsAltitude === 'store' ? 'Store' : viewAsAltitude === 'patch' ? 'Patch' : null;
   const viewAsScopeOptions = viewAsAltitude === 'store'
-    ? Object.keys(STORE_NAMES).map(loc => ({ id: loc, label: sNameC(loc) }))
+    ? Object.keys(STORE_NAMES).map(loc => ({ id: loc, label: sName(loc) }))
     : viewAsAltitude === 'patch'
     // Dual-role fix (2026-11-13): this used to be ONLY supervisorGroups() keys, so a pure DO who
     // never also holds an AS patch (e.g. Hugh Bonner -- DO over the whole OK district, no
@@ -5168,7 +5168,7 @@ function App() {
         // narrowed TAB_LIST has no button for.
         if(modal==='eom-dashboard'||modal.startsWith('eom-dashboard:'))
           perm('analytics.store')&&(setEomInitialMode('scoreboard'),setEomInitialStore(modal.includes(':')?modal.split(':')[1]:null),goRoute('eom-dashboard'));
-        if(modal==='brief')          perm('analytics.brief')&&(selStore?setBriefScope({scope:'store',label:sNameC(selStore),locs:[selStore]}):setBriefScope({scope:'district',label:settings.districtNameShort||'District',locs:null}),goRoute('brief'));
+        if(modal==='brief')          perm('analytics.brief')&&(selStore?setBriefScope({scope:'store',label:sName(selStore),locs:[selStore]}):setBriefScope({scope:'district',label:settings.districtNameShort||'District',locs:null}),goRoute('brief'));
         // perm 'analytics.district', not 'analytics.brief' (RBAC audit §4.6, task #88,
         // 2026-12-06) -- DistrictPriorityBrief's own header comment (analytics.js) already
         // documents its intended role set as "area_supervisor/om/do/vp/owner/admin, all pass

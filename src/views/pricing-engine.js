@@ -27,7 +27,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { normLoc } from '../engine/insights.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
 import { computeItemMargins, enrichItemMargins, enrichItemRecipe, clampToLastClosedDay, computeComboCost, crossStoreCompare, simulatePriceImpact, estimateOutageLostSales } from '../engine/pricing-engine.js';
@@ -147,7 +147,7 @@ function ItemRow({ row, wide, expanded, onToggle }) {
         (wide ? (expanded ? '▾ ' : '▸ ') : '') + '#' + row.itemNumber),
       td({ style: { padding: '6px 10px', fontSize: 11, color: 'var(--text2)' } }, row.descr || '—'),
       td({ style: { padding: '6px 10px', fontSize: 9, color: 'var(--text3)' } },
-        wide ? 'All stores' : sNameC(row.loc) || row.loc),
+        wide ? 'All stores' : sName(row.loc) || row.loc),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)' } }, f$2(row.menuPrice)),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } },
         f$2(row.foodCost + row.paperCost)),
@@ -164,7 +164,7 @@ function ItemRow({ row, wide, expanded, onToggle }) {
     wide && expanded && row.storeRows && row.storeRows.map(sr => tr({
       key: row.itemNumber + '|' + sr.loc, style: { borderBottom: '.5px solid var(--bdr)', background: 'var(--surf2)' },
     },
-      td({ style: { padding: '4px 10px 4px 28px', fontSize: 10, color: 'var(--text3)' }, colSpan: 3 }, sNameC(sr.loc) || sr.loc),
+      td({ style: { padding: '4px 10px 4px 28px', fontSize: 10, color: 'var(--text3)' }, colSpan: 3 }, sName(sr.loc) || sr.loc),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$2(sr.menuPrice)),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$2(sr.foodCost + sr.paperCost)),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$2(sr.marginDollars)),
@@ -219,7 +219,7 @@ function DrainRow({ row, wide, expanded, onToggle }) {
         (wide ? (expanded ? '▾ ' : '▸ ') : '') + '#' + row.itemNumber),
       td({ style: { padding: '6px 10px', fontSize: 11, color: 'var(--text2)' } }, row.descr || '—'),
       td({ style: { padding: '6px 10px', fontSize: 9, color: 'var(--text3)' } },
-        wide ? 'All stores' : sNameC(row.loc) || row.loc),
+        wide ? 'All stores' : sName(row.loc) || row.loc),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--crit)' } }, f$0(row.wasteDollars)),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, fPc(row.wastePctOfActivity)),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700 } }, f$0(row.compDollars)),
@@ -229,7 +229,7 @@ function DrainRow({ row, wide, expanded, onToggle }) {
     wide && expanded && row.storeRows && row.storeRows.map(sr => tr({
       key: row.itemNumber + '|' + sr.loc, style: { borderBottom: '.5px solid var(--bdr)', background: 'var(--surf2)' },
     },
-      td({ style: { padding: '4px 10px 4px 28px', fontSize: 10, color: 'var(--text3)' }, colSpan: 3 }, sNameC(sr.loc) || sr.loc),
+      td({ style: { padding: '4px 10px 4px 28px', fontSize: 10, color: 'var(--text3)' }, colSpan: 3 }, sName(sr.loc) || sr.loc),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$0(sr.wasteDollars)),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, fPc(sr.wastePctOfActivity)),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$0(sr.compDollars)),
@@ -279,7 +279,7 @@ function OutageRow({ row, wide, expanded, onToggle }) {
         (wide ? (expanded ? '▾ ' : '▸ ') : '') + '#' + row.itemNumber),
       td({ style: { padding: '6px 10px', fontSize: 11, color: 'var(--text2)' } }, row.descr || '—'),
       td({ style: { padding: '6px 10px', fontSize: 9, color: 'var(--text3)' } },
-        wide ? 'All stores' : sNameC(row.loc) || row.loc),
+        wide ? 'All stores' : sName(row.loc) || row.loc),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)', fontWeight: 700, color: 'var(--crit)' } }, f$0(row.estLostRevenue)),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$0(row.estLostMarginDollars)),
       td({ style: { padding: '6px 10px', fontSize: 11, textAlign: 'right', fontFamily: 'var(--mono)' } }, row.totalHours.toFixed(1) + 'h'),
@@ -289,7 +289,7 @@ function OutageRow({ row, wide, expanded, onToggle }) {
     wide && expanded && row.stores && row.stores.map(sr => tr({
       key: row.itemNumber + '|' + sr.loc, style: { borderBottom: '.5px solid var(--bdr)', background: 'var(--surf2)' },
     },
-      td({ style: { padding: '4px 10px 4px 28px', fontSize: 10, color: 'var(--text3)' }, colSpan: 3 }, sNameC(sr.loc) || sr.loc),
+      td({ style: { padding: '4px 10px 4px 28px', fontSize: 10, color: 'var(--text3)' }, colSpan: 3 }, sName(sr.loc) || sr.loc),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$0(sr.estLostRevenue)),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, f$0(sr.estLostMarginDollars)),
       td({ style: { padding: '4px 10px', fontSize: 10, textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, sr.totalHours.toFixed(1) + 'h'),
@@ -707,7 +707,7 @@ function CrossStoreTab({ itemRows, crossStore, wide }) {
                 th({ style: { textAlign: 'right', padding: '4px 10px', color: 'var(--text3)', fontWeight: 700, fontSize: 9 }, title: 'This item\'s margin vs. this SAME store\'s own median margin across every other item — not a comparison to other stores.' }, 'Δ vs Store\'s Own Median'),
               )),
               tbody({}, it.stores.map(sr => tr({ key: sr.loc, style: { borderTop: '.5px solid var(--bdr)' } },
-                td({ style: { padding: '4px 10px', color: 'var(--text)' } }, sNameC(sr.loc) || sr.loc),
+                td({ style: { padding: '4px 10px', color: 'var(--text)' } }, sName(sr.loc) || sr.loc),
                 td({ style: { padding: '4px 10px', textAlign: 'right', fontFamily: 'var(--mono)' } }, sr.menuPrice != null ? f$2(sr.menuPrice) : '—'),
                 td({ style: { padding: '4px 10px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, (sr.foodCost != null && sr.paperCost != null) ? f$2(sr.foodCost + sr.paperCost) : '—'),
                 td({ style: { padding: '4px 10px', textAlign: 'right', fontFamily: 'var(--mono)' } }, fPc(sr.marginPct)),
@@ -813,7 +813,7 @@ function PriceImpactTab({ itemRows, wide, rangeLabel }) {
             th({ style: { textAlign: 'right', padding: '4px 10px', color: 'var(--text3)', fontWeight: 700, fontSize: 9 } }, 'Profit Impact'),
           )),
           tbody({}, sim.stores.map(sr => tr({ key: sr.loc, style: { borderTop: '.5px solid var(--bdr)' } },
-            td({ style: { padding: '4px 10px', color: 'var(--text)' } }, sNameC(sr.loc) || sr.loc),
+            td({ style: { padding: '4px 10px', color: 'var(--text)' } }, sName(sr.loc) || sr.loc),
             td({ style: { padding: '4px 10px', textAlign: 'right', fontFamily: 'var(--mono)' } }, f$2(sr.menuPrice) + ' → ' + f$2(sr.newMenuPrice)),
             td({ style: { padding: '4px 10px', textAlign: 'right', fontFamily: 'var(--mono)' } }, fPc(sr.marginPct) + ' → ' + fPc(sr.newMarginPct)),
             td({ style: { padding: '4px 10px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, fN0(sr.volume)),
@@ -1067,7 +1067,7 @@ export function PricingEnginePanel({ stores, ds, onClose }) {
     .slice(0, 15), [displayRows]);
 
   const scopeLabel = scope.level === 'all' ? 'District' : scope.level === 'store'
-    ? (sNameC(scope.id) || scope.id) : scope.level === 'multi'
+    ? (sName(scope.id) || scope.id) : scope.level === 'multi'
     ? `Custom (${scopedLocs.length} store${scopedLocs.length === 1 ? '' : 's'})`
     : (tree.storeLabel ? scope.id : scope.id);
 

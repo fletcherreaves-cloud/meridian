@@ -685,7 +685,7 @@ function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClea
             div({className:'set-row'},div({className:'set-lbl'},'Stores'),
               div({style:{fontSize:12,color:'var(--text)'}},
                 Array.isArray(accessibleLocs)&&accessibleLocs.length
-                  ? `${accessibleLocs.length} of ${Object.keys(STORE_NAMES).length}: `+accessibleLocs.map(l=>sNameC(l)||l).join(', ')
+                  ? `${accessibleLocs.length} of ${Object.keys(STORE_NAMES).length}: `+accessibleLocs.map(l=>sName(l)||l).join(', ')
                   : `All ${Object.keys(STORE_NAMES).length} stores`)),
             div({className:'set-note'},Array.isArray(accessibleLocs)&&accessibleLocs.length
               ? 'This is intentional, set by an admin for your account — not every store is hidden by accident. Contact an admin if this looks wrong.'

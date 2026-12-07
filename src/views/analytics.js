@@ -1972,7 +1972,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
               tbody(null,incidents.map(inc=>{
                 const daysOpen=Math.max(0,Math.floor((Date.now()-new Date(inc.detectedAt).getTime())/86400000));
                 return tr({key:inc.id,style:{borderBottom:'.5px solid var(--bdr)'}},
-                  td({style:{padding:'4px 8px',fontWeight:500}},sNameC(inc.loc)),
+                  td({style:{padding:'4px 8px',fontWeight:500}},sName(inc.loc)),
                   td({style:{padding:'4px 8px',fontFamily:'var(--mono)'}},inc.stream),
                   td({style:{padding:'4px 8px'}},inc.dateStart===inc.dateEnd?inc.dateStart:`${inc.dateStart} → ${inc.dateEnd}`),
                   td({style:{padding:'4px 8px'}},inc.cause.replace(/_/g,' ')),
@@ -2201,7 +2201,7 @@ function StoreVlhConfigPanel({onClose}) {
     const st  = status[loc];
     return h('tr', {key:loc, style:{background:i%2?'transparent':'var(--surf2)',borderBottom:'.5px solid var(--bdr)'}},
       h('td',{style:{padding:'5px 8px 5px 12px',whiteSpace:'nowrap'}},
-        span({style:{fontWeight:600,color:'var(--gold)',fontSize:'9px'}}, sNameC(loc))),
+        span({style:{fontWeight:600,color:'var(--gold)',fontSize:'9px'}}, sName(loc))),
       h('td',{style:{padding:'4px 8px',textAlign:'center'}},
         h('input',{type:'checkbox',checked:!!cfg.aot,onChange:e=>saveField(loc,'aot',e.target.checked),
           style:{cursor:'pointer',accentColor:'var(--gold)'}})),
@@ -3098,7 +3098,7 @@ function WhyEnginePanel({stores, ds, settings, userEvents, onUpdate, onClose}) {
                   const bl = topBucket?(BUCKET_LABELS[topBucket[0]]||{}):{};
                   return h('tr',{key:loc,style:{borderBottom:'.5px solid var(--bdr)',
                     cursor:'pointer'},onClick:()=>jumpToStore(loc)},
-                    h('td',{style:{padding:'7px 8px',fontWeight:700,color:'var(--amber)'}},sNameC(loc)),
+                    h('td',{style:{padding:'7px 8px',fontWeight:700,color:'var(--amber)'}},sName(loc)),
                     h('td',{style:{padding:'7px 8px',textAlign:'center',
                       color:r.mape>12?'#ef4444':r.mape>8?'#f59e0b':'#10b981',fontWeight:700}},r.mape.toFixed(2)+'%'),
                     h('td',{style:{padding:'7px 8px',textAlign:'center',color:'var(--text2)'}},r.explainedPct.toFixed(2)+'%'),
@@ -3497,7 +3497,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
   const fobPrintHTML=()=>{
     if(!metrics) return '<p>No FOB data for the current selection.</p>';
     const esc2=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-    const scopeLabel=selLoc==='all'?'All Locations':selLoc==='ok'?'MCDOK — OK':selLoc==='fl'?'Emerald Arches — FL':sNameC(selLoc);
+    const scopeLabel=selLoc==='all'?'All Locations':selLoc==='ok'?'MCDOK — OK':selLoc==='fl'?'Emerald Arches — FL':sName(selLoc);
     const tc=metrics.pLFoodPct,fob=metrics.fobPct,bfood=metrics.baseFoodPct;
     const aboveCount=FOB_COMP.filter(c=>c.lower&&metrics[c.key]&&metrics[c.key].diffPct>0.001).length;
     const kpis=[
@@ -3699,14 +3699,14 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
 
       // ── Contributors table ──────────────────────────────────────────
       !metrics?div({style:{flexShrink:0,padding:'40px 0',display:'flex',alignItems:'center',justifyContent:'center',color:'var(--text3)',fontSize:'11px'}},
-        'No FOB data for '+monthLabel(selMonth)+(selLoc!=='all'?' · '+sNameC(selLoc):'')):
+        'No FOB data for '+monthLabel(selMonth)+(selLoc!=='all'?' · '+sName(selLoc):'')):
       div({style:{flexShrink:0,padding:'0 0 20px'}},
         // Instruction note
         div({style:{padding:'6px 16px',fontSize:'8.5px',color:'var(--text3)',borderBottom:'.5px solid var(--bdr)',
           background:'var(--surf2)',display:'flex',gap:12}},
           span(null,'Click any row to expand location breakdown.'),
           span(null,'Difference % = Actual − Target. Positive = over target (unfavorable for cost items). Green = under target.'),
-          span({style:{marginLeft:'auto'}},selLoc==='all'?'District weighted average by sales':selLoc==='ok'?'MCDOK — OK weighted average by sales':selLoc==='fl'?'Emerald Arches — FL weighted average by sales':'Per-location result for '+sNameC(selLoc))
+          span({style:{marginLeft:'auto'}},selLoc==='all'?'District weighted average by sales':selLoc==='ok'?'MCDOK — OK weighted average by sales':selLoc==='fl'?'Emerald Arches — FL weighted average by sales':'Per-location result for '+sName(selLoc))
         ),
         h('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:'9px'}},
           h('thead',null,h('tr',null,
@@ -3726,7 +3726,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
   // rootCauseItems/topDriver Classic already computes, just read top-to-bottom instead of as a
   // dense table. No new data, no new diagnosis, no trend history (that needs a real multi-month
   // series this panel doesn't compute yet — left for a later pass rather than faked here).
-  const scopeLabel = selLoc==='all'?'All Locations':selLoc==='ok'?'MCDOK — OK':selLoc==='fl'?'Emerald Arches — FL':sNameC(selLoc);
+  const scopeLabel = selLoc==='all'?'All Locations':selLoc==='ok'?'MCDOK — OK':selLoc==='fl'?'Emerald Arches — FL':sName(selLoc);
   const focusBody = (analysisLoading||analysisEmpty) ? analysisBody : (()=>{
     const fob = metrics && metrics.fobPct;
     const driver = topDriver;
@@ -3822,7 +3822,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
           h('option',{value:'all'},'All Locations ('+allLocs.length+')'),
           h('option',{value:'ok'},'MCDOK — OK ('+okLocs.length+')'),
           h('option',{value:'fl'},'Emerald Arches — FL ('+flLocs.length+')'),
-          allLocs.map(l=>h('option',{key:l,value:l},sNameC(l))))),
+          allLocs.map(l=>h('option',{key:l,value:l},sName(l))))),
       // Export — already present pre-dispatch #188 (ExportDropdown's CSV/JSON + "HTML Report /
       // Print" pattern, dispatch #129); Food Cost was NOT one of the panel-contract's named
       // print/export gaps. Analysis-mode only: EOM's own print (the harvested PrintReport
@@ -4291,7 +4291,7 @@ function ForecastAccuracyPanel({stores, ds, settings, userEvents, onClose, heade
           style:{background:'var(--surf3)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'9px',padding:'3px 6px',marginLeft:8}},
           h('option',{value:'all'},'All Locations ('+allLocs.length+')'),
-          allLocs.map(l=>h('option',{key:l,value:l},sNameC(l)))),
+          allLocs.map(l=>h('option',{key:l,value:l},sName(l)))),
         div({style:{marginLeft:'auto',display:'flex',gap:8,alignItems:'center'}},
           running&&btn({className:'btn btn-sm',style:{color:'var(--crit)',borderColor:'rgba(244,63,94,.3)'},
             // #dispatch11 — cancelRef.current=true alone only stops the chunk loop on its
@@ -4373,7 +4373,7 @@ function ForecastAccuracyPanel({stores, ds, settings, userEvents, onClose, heade
             )),
             h('tbody',null, sorted.map((loc,i)=>{
               const s=results.byStore[String(loc)];if(!s) return null;
-              const nm=sNameC(String(loc));
+              const nm=sName(String(loc));
               const vals={ly:s.lyMape,ai:s.aiMape,blend:s.blendMape,simple:s.simpleMape,di:s.diMape};
               return tr({key:loc,style:{borderBottom:'.5px solid var(--bdr)',background:i%2?'var(--surf2)':'transparent'}},
                 td({style:{padding:'5px 8px 5px 16px',fontWeight:600,color:'var(--gold)'}},''+nm),
@@ -5640,7 +5640,7 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
                 div({style:{display:'flex',flexWrap:'wrap',gap:4}},
                   event.candidates.map((c,ci)=>div({key:ci,style:{fontSize:'8.5px',
                     background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:4,padding:'3px 8px'}},
-                    sNameC(c.loc)+
+                    sName(c.loc)+
                     ' · '+c.dist.toFixed(0)+'mi · '+(c.varPct>0?'+':'')+c.varPct.toFixed(2)+'%')))),
               div({style:{display:'flex',gap:6}},
                 btn({className:'btn btn-a',style:{fontSize:'9px'},onClick:()=>{
@@ -5825,7 +5825,7 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
               color:'var(--text)',fontSize:'10px',padding:'3px 8px',maxWidth:180}},
             h('option',{value:'all'},'All Stores ('+Object.keys(results||{}).length+')'),
             Object.keys(results||{}).map(loc=>h('option',{key:loc,value:loc},
-              sNameC(loc))))),
+              sName(loc))))),
         div({style:{display:'flex',flexDirection:'column',gap:1}},
           span({style:{fontSize:'7px',color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px'}},'Sort'),
           div({style:{display:'flex',gap:3}},
@@ -5836,7 +5836,7 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
           btn({className:'btn btn-sm'+(showHols?' btn-a':''),
             onClick:()=>setShowHols(v=>!v)},'🎉 Holidays')),
         span({style:{fontSize:'9px',color:'var(--text3)',alignSelf:'flex-end',paddingBottom:2}},
-          tabRows.length+' rows'+(selLoc!=='all'?' · '+sNameC(selLoc):''))
+          tabRows.length+' rows'+(selLoc!=='all'?' · '+sName(selLoc):''))
       ),
       // Results table
       tabRows.length>0?
@@ -5930,7 +5930,7 @@ function OpenCoachingSection({ds, onCoachingSaved, onLogVerdict}) {
             const isOpen = expandedCycle === c.id;
             return div({key:c.id,style:{border:'.5px solid var(--bdr)',borderRadius:'var(--r)',overflow:'hidden'}},
               div({onClick:()=>setExpandedCycle(p=>p===c.id?null:c.id),style:{display:'flex',alignItems:'center',gap:8,padding:'7px 10px',cursor:'pointer',background:'var(--surf)'}},
-                span({style:{fontWeight:700,fontSize:'10.5px',color:'var(--text)',flexShrink:0}}, sNameC(c.loc)),
+                span({style:{fontWeight:700,fontSize:'10.5px',color:'var(--text)',flexShrink:0}}, sName(c.loc)),
                 span({style:{fontSize:'9px',color:'var(--text3)',flexShrink:0}}, spec?.label || c.metric),
                 div({style:{flex:1,minWidth:0,fontSize:'9px',color:'var(--text3)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},
                   !isOpen && (c.note || '')),
@@ -5982,7 +5982,7 @@ function UnexplainedRateJumpsSection({ds, stores, onPayEventSaved}) {
       jumps.length===0
         ? div({style:{fontSize:'9px',color:'var(--text3)',textAlign:'center',padding:8}},'No unexplained AROP jumps right now.')
         : jumps.map(j => div({key:j.loc,style:{display:'flex',alignItems:'center',gap:10,padding:'6px 10px',borderRadius:'var(--r)',background:'var(--surf)',border:'.5px solid var(--bdr)',fontSize:'10px'}},
-            span({style:{fontWeight:700,color:'var(--text)',minWidth:140}}, sNameC(j.loc)),
+            span({style:{fontWeight:700,color:'var(--text)',minWidth:140}}, sName(j.loc)),
             span({style:{color:'var(--text2)',fontFamily:'var(--mono)'}}, '$'+j.prior.toFixed(2)+' → $'+j.current.toFixed(2)),
             span({style:{color:'#f59e0b',fontWeight:700,fontFamily:'var(--mono)'}}, '+$'+j.delta.toFixed(2)+'/hr'),
             btn({style:{marginLeft:'auto',fontSize:'9px',padding:'2px 8px',borderRadius:4,background:'transparent',color:'var(--amber)',border:'.5px solid rgba(245,188,0,.4)',cursor:'pointer'},
@@ -6228,7 +6228,7 @@ function AttentionPanel({stores, ds, dateRange, swingAcks, swingItems, onSelectS
               ?div({style:{fontSize:'9px',color:'var(--text3)'}},'No stores currently clean')
               :greenStores.map(s=>span({key:s.loc,style:{fontSize:'9px',color:'var(--text2)',
                   padding:'3px 8px',borderRadius:12,background:'rgba(16,185,129,.08)',
-                  border:'.5px solid rgba(16,185,129,.2)'}},s.name||sNameC(s.loc)))
+                  border:'.5px solid rgba(16,185,129,.2)'}},s.name||sName(s.loc)))
           )
         ),
 
@@ -6496,7 +6496,7 @@ function DialedInPanel({stores, ds, settings, userEvents, onUpdateSettings, onCl
           return div({key:i,style:{display:'flex',gap:8,padding:'3px 10px',
             borderTop:'.5px solid var(--bdr)',background:_inel?'transparent':'rgba(239,68,68,.04)'}},
             span({style:{color:_inel?'var(--text3)':'var(--crit)',fontWeight:700,minWidth:14}},_inel?'ⓘ':'✗'),
-            span({style:{fontWeight:600,minWidth:120,color:_inel?'var(--text2)':undefined}},sNameC(s.loc)),
+            span({style:{fontWeight:600,minWidth:120,color:_inel?'var(--text2)':undefined}},sName(s.loc)),
             span({style:{color:'var(--text3)'}},'Rows: '+s.rows),
             span({style:{color:_inel?'var(--text3)':'var(--crit)',flex:1}},'→ '+s.detail),
             s.diag?span({style:{fontFamily:'var(--mono)',fontSize:'8px',color:'var(--text3)',flexBasis:'100%'}},
@@ -7257,8 +7257,8 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
         'Entire '+scope.charAt(0).toUpperCase()+scope.slice(1)),
       scope!=='district'&&(stores||[]).filter(s=>getLocs().includes(s.loc)).map(s=>
         btn({key:s.loc,className:'btn btn-sm',style:{fontSize:'9px'},
-          onClick:()=>generateBrief([s.loc],sNameC(s.loc))},
-          sNameC(s.loc)
+          onClick:()=>generateBrief([s.loc],sName(s.loc))},
+          sName(s.loc)
         )
       )
     ),

@@ -10,7 +10,7 @@ import { matchedVsLY } from '../engine/vs-ly.js';
 import { groupEventRanges } from '../engine/events-import.js';
 import { shiftDays } from '../engine/trading-days.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC, EVENT_TYPES, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, EVENT_TYPES, supervisorGroups } from '../constants.js';
 import { supabase, loadEomCountStatus, loadLaborRows, loadQsrActSummary } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
@@ -205,7 +205,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
         : scope === 'fl' ? (INV_ORG_COORDS[l] || {}).state === 'FL' : l === scope);
   }, [scope, groups]);
   const scopeLabel = scope === 'all' ? ('All ' + Object.keys(STORE_NAMES).length + ' stores') : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
-    : scope.startsWith('grp:') ? ('Patch: ' + scope.slice(4) + ' (' + locs.length + ')') : (sNameC(scope) || scope);
+    : scope.startsWith('grp:') ? ('Patch: ' + scope.slice(4) + ' (' + locs.length + ')') : (sName(scope) || scope);
 
   const range = useMemo(() => {
     const now = new Date(); const y = now.getFullYear(), m = now.getMonth();
@@ -337,7 +337,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
     }
     if (showP('fob')) {
       L.push(`FOB %: ${fmtV(d.byKey.fobPct?.actual, '%')} (target ${fmtV(d.byKey.fobPct?.target, '%')})${d.lyFobPct != null ? `; vs LY ${fmtV(d.lyFobPct, '%')} (${d.fobVsLyPp <= 0 ? '' : '+'}${(d.fobVsLyPp * 100).toFixed(2)}pp, ${d.fobVsLyPp <= 0 ? 'better' : 'worse'})` : ''}`);
-      if (countSummary && countSummary.n) L.push(`EOM count (Food+Cond, ${eomPeriod}): ${countSummary.nDone}/${countSummary.n} stores complete, avg ${fmtV(countSummary.avgPct, '%')}${countSummary.behind.length ? '; behind: ' + countSummary.behind.map(b => (sNameC(b.loc) || b.loc) + ' ' + fmtV(b.pct, '%')).join(', ') : ''}`);
+      if (countSummary && countSummary.n) L.push(`EOM count (Food+Cond, ${eomPeriod}): ${countSummary.nDone}/${countSummary.n} stores complete, avg ${fmtV(countSummary.avgPct, '%')}${countSummary.behind.length ? '; behind: ' + countSummary.behind.map(b => (sName(b.loc) || b.loc) + ' ' + fmtV(b.pct, '%')).join(', ') : ''}`);
     }
     if (showP('schedule') && d.sched) L.push(`Scheduling: Scheduled Labor % (Total) ${fmtV(d.sched.laborPctTotal, '%')}; ${fmtHrs(d.sched.schedHrs)} sched vs ${fmtHrs(d.sched.fcstHrs)} fcst (${d.sched.hrsDiff >= 0 ? '+' : ''}${fmtHrs(d.sched.hrsDiff)}); Schd TPMH ${fmtV(d.sched.tpmh, 'n')}; of total scheduled hours — Fixed ${fmtV(d.sched.fixedPct, '%')} / Floor ${fmtV(d.sched.floorPct, '%')} / VLH ${fmtV(d.sched.vlhPct, '%')} (Fixed+Floor combined ${fmtV(d.sched.combinedPct, '%')}, cap ${fmtV(d.sched.combinedMax, '%')})`);
     if (showP('labor')) L.push(`Labor %: ${fmtV(d.byKey.laborPct?.actual, '%')} (target ${fmtV(d.byKey.laborPct?.target, '%')}); TPPH ${fmtV(d.byKey.tpph?.actual, 'n')}`);
@@ -346,7 +346,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
       L.push(`Controls: Cash O/S ${fmtV(d.controls.cashOS, '%')}; T-Reds After ${fmtV(d.controls.tRedA, '%')}; Discount ${fmtV(d.controls.disc, '%')}`);
       const co = d.controlsOut;
       if (co) {
-        const worst = (key, label, signed) => { const o = co[key]; if (!o || !o.outliers || !o.outliers.length) return null; return label + ' ' + o.outliers.map(p => (sNameC(p.loc) || p.loc) + ' ' + p.date.slice(5) + ' ' + (signed ? pct(p.val) : fmtV(p.val, '%'))).join(', '); };
+        const worst = (key, label, signed) => { const o = co[key]; if (!o || !o.outliers || !o.outliers.length) return null; return label + ' ' + o.outliers.map(p => (sName(p.loc) || p.loc) + ' ' + p.date.slice(5) + ' ' + (signed ? pct(p.val) : fmtV(p.val, '%'))).join(', '); };
         const parts = [worst('cashOSPct', 'Cash O/S:', true), worst('tRedAPct', 'T-Reds After:', false), worst('discPct', 'Discount:', false)].filter(Boolean);
         if (parts.length) L.push('  Controls outliers — ' + parts.join(' | '));
       }
@@ -465,7 +465,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
         + printRow('Discount %', d.controls.disc, null, '%', true);
       const co = d.controlsOut;
       if (co) {
-        const worst = (key, label, signed) => { const o = co[key]; if (!o || !o.outliers || !o.outliers.length) return null; return `${label} ` + o.outliers.map(p => `${sNameC(p.loc) || p.loc} ${p.date.slice(5)} ${signed ? pct(p.val) : fmtV(p.val, '%')}`).join(', '); };
+        const worst = (key, label, signed) => { const o = co[key]; if (!o || !o.outliers || !o.outliers.length) return null; return `${label} ` + o.outliers.map(p => `${sName(p.loc) || p.loc} ${p.date.slice(5)} ${signed ? pct(p.val) : fmtV(p.val, '%')}`).join(', '); };
         const parts = [worst('cashOSPct', 'Cash O/S:', true), worst('tRedAPct', 'T-Reds After:', false), worst('discPct', 'Discount:', false)].filter(Boolean);
         if (parts.length) rows += `<tr><td colspan="3" style="font-size:9.5px;color:#b45309;padding-top:4px">Outliers — ${esc(parts.join(' | '))}</td></tr>`;
       }
@@ -540,7 +540,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
           const w = Math.max(6, (Math.abs(o.val) / maxSev) * 100);
           return div({ key: i, style: { display: 'flex', alignItems: 'center', gap: 6, padding: '1px 0' } },
             span({ style: { fontSize: '8.5px', color: 'var(--text3)', width: 100, flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-              (sNameC(o.loc) || o.loc) + ' ' + o.date.slice(5)),
+              (sName(o.loc) || o.loc) + ' ' + o.date.slice(5)),
             div({ style: { flex: 1, height: 7, background: 'var(--bdr)', borderRadius: 3, overflow: 'hidden' } },
               div({ style: { width: w + '%', height: '100%', background: 'var(--crit)' } })),
             span({ style: { fontSize: '8.5px', fontWeight: 700, color: 'var(--crit)', width: 46, textAlign: 'right', flexShrink: 0 } },
@@ -558,7 +558,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
     if (locs.length <= 1) return [];
     const fobMap = fobByRange(fobRows, range);
     return locs.map(loc => {
-      const L = String(loc).replace(/^0+/, ''); const name = sNameC(L) || L;
+      const L = String(loc).replace(/^0+/, ''); const name = sName(L) || L;
       let cols = [];
       if (panelKey === 'sales') {
         const s = matchedVsLY(effectiveDs, [loc], range, 'sales'); const g = matchedVsLY(effectiveDs, [loc], range, 'gc');
@@ -719,7 +719,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
               span({ style: { fontWeight: 700, color: countSummary.nDone === countSummary.n ? '#4ade80' : '#f5bc00', minWidth: 60, textAlign: 'right' } }, countSummary.nDone + '/' + countSummary.n)),
             countSummary.behind.length ? div({ style: { fontSize: '9px', color: 'var(--text3)', padding: '0 0 3px 2px', lineHeight: 1.4 } },
               span(null, '↳ behind: '),
-              ...countSummary.behind.map((b, i) => span({ key: i, style: { color: '#f5bc00' } }, (i ? ' · ' : '') + (sNameC(b.loc) || b.loc) + ' ' + fmtV(b.pct, '%')))) : null)
+              ...countSummary.behind.map((b, i) => span({ key: i, style: { color: '#f5bc00' } }, (i ? ' · ' : '') + (sName(b.loc) || b.loc) + ' ' + fmtV(b.pct, '%')))) : null)
           : (eomCount === null ? div({ key: 'ccl', style: { fontSize: '9px', color: 'var(--text3)', paddingTop: 3 } }, 'Count status loading…') : null)),
         // Scheduling / VLH (LifeLenz) — schedule-quality metrics distinct from actual labor.
         // Reconciled to the Scheduling panel via computeScheduleRollup (ratios of aggregates).
@@ -796,7 +796,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
           h('table', { key: 'tbl', style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: '11px' } }, [
             h('thead', { key: 'h' }, h('tr', null, ['Store', 'Sales', 'vs LY (TD)', 'FOB %', 'Labor %', 'OEPE'].map((t, i) => h('th', { key: i, title: t === 'vs LY (TD)' ? 'Trading Day — same day-of-week, 364 days back' : undefined, style: { textAlign: i === 0 ? 'left' : 'right', fontSize: '8.5px', textTransform: 'uppercase', color: 'var(--text3)', padding: '3px 6px', borderBottom: '1px solid var(--bdr2)' } }, t)))),
             h('tbody', { key: 'b' }, d.perStore.map((r, i) => h('tr', { key: i, style: { borderBottom: '1px solid var(--bdr)' } }, [
-              h('td', { key: 'a', style: { padding: '3px 6px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, sNameC(r.loc) || r.loc),
+              h('td', { key: 'a', style: { padding: '3px 6px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, sName(r.loc) || r.loc),
               h('td', { key: 's', style: { padding: '3px 6px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtV(r.netSales, '$')),
               h('td', { key: 'v', style: { padding: '3px 6px', textAlign: 'right', fontWeight: 700, color: (r.salesVsLYPct || 0) >= 0 ? '#4ade80' : 'var(--crit)' } }, r.salesVsLYPct == null ? '—' : (r.salesVsLYPct >= 0 ? '+' : '') + r.salesVsLYPct.toFixed(2) + '%'),
               h('td', { key: 'f', style: { padding: '3px 6px', textAlign: 'right', color: badge(r.fobPct, r.fobTarget, true) } }, fmtV(r.fobPct, '%')),

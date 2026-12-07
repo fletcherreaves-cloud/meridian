@@ -20,7 +20,7 @@
 // performance-reviews.js and easiest to keep separately testable/greppable there.
 import * as React from 'react';
 import { LocationSelector } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { loadTargetOverrides, saveTargetOverride, deleteTargetOverride } from '../lib/supabase.js';
 import {
   TARGET_OVERRIDE_FIELDS, SCOPE_LABELS, COMPANY_SCOPE_ID,
@@ -53,7 +53,7 @@ function scopeToSelector(scope_type, scope_id) {
 const scopeRowLabel = (scope_type, scope_id) => scope_type === 'company' ? 'Company-wide (all stores)'
   : scope_type === 'state' ? 'State: ' + scope_id
   : scope_type === 'patch' ? 'Patch: ' + scope_id
-  : 'Store: ' + (sNameC(scope_id) || scope_id);
+  : 'Store: ' + (sName(scope_id) || scope_id);
 
 // Dispatch #142 item 4 — usd used Number.toLocaleString()'s default (up to 3 decimal
 // places), so an imported target with float noise (e.g. from a workbook % calculation)

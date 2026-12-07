@@ -5,7 +5,7 @@
 // never shown together as a trend report before.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { fP } from '../utils/fmt.js';
 import { buildChannelMixReport, CHANNEL_MIX_METRICS, channelMixDailyRows } from '../engine/channel-mix.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -42,7 +42,7 @@ export function ChannelMixPanel({ ds, stores, onClose }) {
   const getExportData = () => ({
     title: 'Channel Mix',
     headers: ['Store', ...CHANNEL_MIX_METRICS.flatMap(m => [m.label, m.label + ' Trend'])],
-    rows: (rows || []).map(r => [sNameC(r.loc) || r.name, ...CHANNEL_MIX_METRICS.flatMap(m => [fPctOrDash(r[m.key]), fTrendPts(r[m.key + 'TrendPts'])])]),
+    rows: (rows || []).map(r => [sName(r.loc) || r.name, ...CHANNEL_MIX_METRICS.flatMap(m => [fPctOrDash(r[m.key]), fTrendPts(r[m.key + 'TrendPts'])])]),
   });
 
   return h(ReportShell, {
@@ -70,7 +70,7 @@ export function ChannelMixPanel({ ds, stores, onClose }) {
               h('th', { style: { padding: '5px 8px' } }, ''),
             )),
             h('tbody', null, ...sorted.map((r, i) => tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-              td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
+              td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sName(r.loc) || r.name),
               ...CHANNEL_MIX_METRICS.flatMap(m => [
                 td({ key: m.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, fPctOrDash(r[m.key])),
                 td({ key: m.key + 'T', style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: r[m.key + 'TrendPts'] == null ? 'var(--text3)' : 'var(--text2)' } }, fTrendPts(r[m.key + 'TrendPts'])),
@@ -80,7 +80,7 @@ export function ChannelMixPanel({ ds, stores, onClose }) {
           ),
         ),
     drillLoc && div({ style: { marginTop: 14 } },
-      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillLoc) || drillLoc} — daily channel mix (${range?.s || ''} to ${range?.e || ''})`),
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillLoc) || drillLoc} — daily channel mix (${range?.s || ''} to ${range?.e || ''})`),
       !drillRows.length
         ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily channel-mix data for this store in the selected range.')
         : div({ style: { overflowX: 'auto' } },
