@@ -1714,10 +1714,15 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
-  // "Time Off only" always uses the lowest-privilege role, regardless of whatever was picked
-  // before the toggle was flipped -- see this file's header comment above for why that (plus the
-  // guaranteed ALLOW override in send(), below) is what "Time Off only" actually means here.
-  useEffect(() => { if (access === 'timeoff_only') setRole('manager'); }, [access]);
+  // Role and Account Access Type are independent axes (owner correction, 2026-12-07: "Molly >
+  // Admin (locked to Time Off for now)" -- a role of 'admin' PLUS "Time Off only" is a real,
+  // supported combination, not a contradiction). This used to force-reset role to 'manager'
+  // whenever "Time Off only" was picked, on the theory that the lockdown needed a low-privilege
+  // role as a defense-in-depth floor -- but buildTimeOffOnlyOverrideRows' DENY rows win even over
+  // a level-1 role's unconditional admin/owner bypass (permissions.js's own canSeePanel
+  // precedence), so the lockdown holds regardless of role. Forcing 'manager' was a stale
+  // "sane default" assumption, not a real requirement, and it was blocking exactly this
+  // legitimate request (an admin-tier Time Off Super Admin who should see only Time Off).
 
   async function send() {
     if (!name.trim() || !email.trim()) { setMsg('Full name and email are both required.'); return; }
@@ -1778,10 +1783,10 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
         h('input', { type: 'email', value: email, onChange: e => setEmail(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Role'),
-        h('select', { value: role, disabled: access === 'timeoff_only', onChange: e => setRole(e.target.value),
-          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', opacity: access === 'timeoff_only' ? .6 : 1 } },
+        h('select', { value: role, onChange: e => setRole(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
           MANUAL_ROLE_OPTIONS.map(r => h('option', { key: r.id, value: r.id }, r.label))),
-        access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Set to Manager (lowest privilege) as a sane default while "Time Off only" is selected -- the real lockdown below is independent of this.')),
+        access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Independent of "Time Off only" below -- any role can be combined with the lockdown (e.g. an admin-tier Super Admin who should only see Time Off).')),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store / scope'),
         // multi: true -- a business owner/operator or patch-spanning hire often needs an arbitrary
         // combination of stores that doesn't line up with any existing State/Patch grouping (owner
@@ -2488,13 +2493,28 @@ function _syncTableHeader() {
     span(null, 'Name'), span(null, 'Store'), span(null, 'Why they’re listed'), span(null, ''));
 }
 
-function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson }) {
+export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], statusChanges, onChanged, onOpenPerson }) {
   const { mode, newOrEligible, flaggedInactive, baselineCount } = useMemo(
     () => detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals }),
     [roster, statusChanges, accountStatus, dismissals]);
   // Task 2 (2026-12-07): the "match to existing user" picker. `linkTarget` is the LifeLenz-only
   // candidate row the admin clicked -- opening LinkIdentityModal in its 'candidate' direction.
   const [linkTarget, setLinkTarget] = useState(null);
+  // Access/admin options (owner ask, 2026-12-07: onboarding Molly/Ashley/Hugh, found while
+  // answering "how to best tie them in without creating a manual user and having duplicates" --
+  // this screen's own "Invite" button was a REAL, SEPARATE gap from the one just fixed in
+  // RosterInviteModal/sendRosterInvite: this component defined its OWN local invite() that only
+  // ever called dismissTimeOffException -- it never sent an actual sign-in link at all, silently.
+  // It now calls the same real sendRosterInvite() every other entry point uses, with the same
+  // modal-level Account Access Type / Time Off Admin / Super Admin options RosterInviteModal has
+  // (a picklist of many rows, not a single-person form) -- defaults to Full Meridian access, same
+  // convention as every other invite surface.
+  const [inviteAccess, setInviteAccess] = useState('full');
+  const [inviteGrantAdmin, setInviteGrantAdmin] = useState(false);
+  const [inviteSuperAdmin, setInviteSuperAdmin] = useState(false);
+  useEffect(() => { if (!inviteGrantAdmin) setInviteSuperAdmin(false); }, [inviteGrantAdmin]);
+  const [inviteBusyKey, setInviteBusyKey] = useState(null);
+  const [inviteMsgByKey, setInviteMsgByKey] = useState({});
   const nameOfPerson = pid => roster.find(r => r.personId === pid)?.name || pid;
   const recentlyActioned = [
     ...accountStatus.filter(s => s.status === 'deactivated').map(s => ({ kind: 'deactivated', ...s })),
@@ -2511,7 +2531,16 @@ function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], s
   const lastCompared = lastComparedDate && !isNaN(+lastComparedDate)
     ? lastComparedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null;
 
-  async function invite(row) { await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' }); onChanged(); }
+  // Real send (was: dismissTimeOffException only -- a silent no-op invite, see this component's
+  // own state comment above). sendRosterInvite() already calls dismissTimeOffException internally
+  // once the send succeeds, so this never double-dismisses.
+  async function invite(row) {
+    setInviteBusyKey(row.key);
+    const res = await sendRosterInvite(row, undefined, { timeOffOnly: inviteAccess === 'timeoff_only', grantAdmin: inviteGrantAdmin, superAdmin: inviteSuperAdmin });
+    setInviteMsgByKey(m => ({ ...m, [row.key]: res.msg }));
+    setInviteBusyKey(null);
+    if (res.ok) onChanged();
+  }
   async function dismiss(row) { await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'not eligible' }); onChanged(); }
   async function deactivate(row) { await setTimeOffAccountStatus({ personId: row.personId, status: 'deactivated', reason: `LifeLenz shows ${row.newStatus || 'inactive'}${row.changedAt ? ` as of ${row.changedAt}` : ''}, no transfer confirmed` }); onChanged(); }
   // No account_status/exception_dismissals row makes sense for "transfer" (the person isn't
@@ -2554,6 +2583,20 @@ function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], s
       ? Banner({ tone: 'warn' }, 'LifeLenz change history isn’t available yet, so this is a point-in-time comparison only: it can’t tell who is new since the last sync from who has been on the roster all along.')
       : baselineCount > 0 && div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
         `Comparing against LifeLenz’s day-over-day change history. ${baselineCount} other LifeLenz ${baselineCount === 1 ? 'person was' : 'people were'} already on the roster before change tracking began and ${baselineCount === 1 ? 'is' : 'are'} not listed as new. Invite them from Users & Balances if needed.`),
+    newOrEligible.length > 0 && card(div({ style: { padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
+      div(null,
+        div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- set BEFORE inviting, applies to whoever you invite below'),
+        h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+        inviteAccess === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
+          'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- independent of role.')),
+      div(null,
+        div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
+          h('input', { type: 'checkbox', id: 'sync-grant-admin', checked: inviteGrantAdmin, onChange: e => setInviteGrantAdmin(e.target.checked), style: { width: 16, height: 16, cursor: 'pointer' } }),
+          lbl({ htmlFor: 'sync-grant-admin', style: { fontSize: 11.5, color: 'var(--text2)', cursor: 'pointer' } }, 'Grant Time Off Admin')),
+        inviteGrantAdmin && div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, marginLeft: 24 } },
+          h('input', { type: 'checkbox', id: 'sync-super-admin', checked: inviteSuperAdmin, onChange: e => setInviteSuperAdmin(e.target.checked), style: { width: 16, height: 16, cursor: 'pointer' } }),
+          lbl({ htmlFor: 'sync-super-admin', style: { fontSize: 11.5, color: 'var(--text2)', cursor: 'pointer' } }, 'Super Admin -- no restrictions within Time Off'))),
+    )),
     card(div(null,
       div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderBottom: newOrEligible.length ? 'none' : undefined } },
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'New or possibly eligible'),
@@ -2566,7 +2609,10 @@ function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks = [], s
             // job-code-flagged one.
             btn({ key: 'm', onClick: () => setLinkTarget(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Match to existing user'),
             btn({ key: 'd', onClick: () => dismiss(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Dismiss'),
-            btn({ key: 'i', onClick: () => invite(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer' } }, 'Invite'),
+            btn({ key: 'i', onClick: () => invite(row), disabled: inviteBusyKey === row.key,
+              style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', opacity: inviteBusyKey === row.key ? .6 : 1 } },
+              inviteBusyKey === row.key ? 'Sending…' : 'Invite'),
+            inviteMsgByKey[row.key] && span({ key: 'msg', style: { fontSize: 10.5, color: inviteMsgByKey[row.key].startsWith('Could not') || inviteMsgByKey[row.key].startsWith('No email') ? 'var(--crit)' : 'var(--text3)', maxWidth: 220 } }, inviteMsgByKey[row.key]),
           ]))),
     )),
     card(div(null,
