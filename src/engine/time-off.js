@@ -1024,13 +1024,28 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     const cur = byPerson.get(b.personId) || {
       personId: b.personId, loc: b.loc ? unpadLoc(b.loc) : null, granted: 0, used: 0,
       vacationGranted: 0, vacationUsed: 0, ptoGranted: 0, ptoUsed: 0,
+      // Balances Report polish (owner ask, 2026-12-07: "granted / carried-in / used / adjusted /
+      // available days, both Vacation and PTO") -- additive, raw-component breakdown alongside
+      // the combined vacationGranted/ptoGranted above. `vacationGranted` keeps its EXACT existing
+      // meaning (grantedDays+carriedInDays+adjustedDays) for every caller that already reads it;
+      // these three new fields are just that same sum's own components, tracked separately so a
+      // report can show "Granted 10 · Carried-in 2 · Adjusted 0" instead of one blended number.
+      // vacationGrantedRaw + vacationCarriedIn + vacationAdjusted - vacationUsed === vacationAvailable,
+      // same identity availableDays() already uses per-row.
+      vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
+      ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
     };
     const granted = (b.grantedDays || 0) + (b.carriedInDays || 0) + (b.adjustedDays || 0);
     const used = b.usedDays || 0;
     cur.granted += granted;
     cur.used += used;
-    if (b.bucket === 'vacation') { cur.vacationGranted += granted; cur.vacationUsed += used; }
-    else if (b.bucket === 'pto') { cur.ptoGranted += granted; cur.ptoUsed += used; }
+    if (b.bucket === 'vacation') {
+      cur.vacationGranted += granted; cur.vacationUsed += used;
+      cur.vacationGrantedRaw += (b.grantedDays || 0); cur.vacationCarriedIn += (b.carriedInDays || 0); cur.vacationAdjusted += (b.adjustedDays || 0);
+    } else if (b.bucket === 'pto') {
+      cur.ptoGranted += granted; cur.ptoUsed += used;
+      cur.ptoGrantedRaw += (b.grantedDays || 0); cur.ptoCarriedIn += (b.carriedInDays || 0); cur.ptoAdjusted += (b.adjustedDays || 0);
+    }
     byPerson.set(b.personId, cur);
   }
   const people = [...byPerson.values()].map(p => ({
@@ -1069,10 +1084,17 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     const cur = byLocMap.get(lk) || {
       loc: p.loc, granted: 0, used: 0, peopleCount: 0,
       vacationGranted: 0, vacationUsed: 0, ptoGranted: 0, ptoUsed: 0,
+      // Same additive raw-component sums as byPerson above, rolled up per store -- this is what
+      // lets the Balances Report print a per-store SUBTOTAL line (Granted/Carried-in/Used/
+      // Adjusted/Available) instead of just the existing granted/used/utilizationPct bar.
+      vacationGrantedRaw: 0, vacationCarriedIn: 0, vacationAdjusted: 0,
+      ptoGrantedRaw: 0, ptoCarriedIn: 0, ptoAdjusted: 0,
     };
     cur.granted += p.granted; cur.used += p.used; cur.peopleCount += 1;
     cur.vacationGranted += p.vacationGranted; cur.vacationUsed += p.vacationUsed;
     cur.ptoGranted += p.ptoGranted; cur.ptoUsed += p.ptoUsed;
+    cur.vacationGrantedRaw += p.vacationGrantedRaw; cur.vacationCarriedIn += p.vacationCarriedIn; cur.vacationAdjusted += p.vacationAdjusted;
+    cur.ptoGrantedRaw += p.ptoGrantedRaw; cur.ptoCarriedIn += p.ptoCarriedIn; cur.ptoAdjusted += p.ptoAdjusted;
     byLocMap.set(lk, cur);
   }
   const byStore = [...byLocMap.values()]
@@ -1138,6 +1160,65 @@ export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf
   if (generatedAt) {
     rows.push(['', '', '', '', '']);
     rows.push([`Generated: ${generatedAt}`, '', '', '', '']);
+  }
+  return { headers, rows };
+}
+
+// ============================================================================
+// Balances Report -- polished, pullable per-person detail (owner ask, 2026-12-07: "super
+// professional looking" balances report for any scope). A SEPARATE {headers, rows} shape from
+// timeOffReportCsvRows above (which stays completely unchanged, and still backs the existing
+// Summary CSV/PDF export) -- this one is person-level only, with its own 8 real columns
+// (Granted/Carried-in/Used/Adjusted/Available, both buckets) rather than text mashed into the
+// summary export's 5-column shape. No new engine computation: `report.byPerson`'s
+// vacation/ptoGrantedRaw+CarriedIn+Adjusted (additive fields on timeOffUtilizationReport() above)
+// already carry every number this needs -- this is purely a column-per-component view of data
+// that function already tracks (vacationGrantedRaw + vacationCarriedIn + vacationAdjusted -
+// vacationUsed === vacationAvailable, same identity availableDays() uses per balance row).
+//
+// One row per person per bucket (Vacation then PTO), same name/store-blank-on-second-row pairing
+// convention timeOffReportCsvRows' own All-employees section already uses, grouped and sorted by
+// store for a clean read. A per-store SUBTOTAL row pair follows each store's people, but only
+// when the scope actually spans more than one store (report.byStore.length > 1) -- a single-
+// store or Individual scope has nothing to subtotal.
+export function timeOffBalanceDetailRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
+  const headers = ['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available'];
+  const n1 = (x) => Number((x || 0).toFixed(1));
+  const bucketRow = (name, store, bucket, granted, carriedIn, used, adjusted, available) =>
+    [name, store, bucket, n1(granted), n1(carriedIn), n1(used), n1(adjusted), n1(available)];
+
+  const groups = new Map();
+  for (const p of (report?.byPerson || [])) {
+    const key = p.loc || '__district';
+    if (!groups.has(key)) groups.set(key, { loc: p.loc, people: [] });
+    groups.get(key).people.push(p);
+  }
+  // District/patch (loc===null) sorts last -- '￿' is higher than any real store label.
+  const ordered = [...groups.values()].sort((a, b) =>
+    (a.loc ? storeLabelOf(a.loc) : '￿').localeCompare(b.loc ? storeLabelOf(b.loc) : '￿'));
+  for (const g of ordered) g.people.sort((a, b) => nameOf(a.personId).localeCompare(nameOf(b.personId)));
+
+  const showSubtotals = (report?.byStore?.length || 0) > 1;
+  const storeAgg = new Map((report?.byStore || []).map(g => [g.loc || '__district', g]));
+
+  const rows = [];
+  for (const g of ordered) {
+    const storeLabel = g.loc ? storeLabelOf(g.loc) : 'District/patch';
+    for (const p of g.people) {
+      rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable));
+      rows.push(bucketRow('', '', 'PTO', p.ptoGrantedRaw, p.ptoCarriedIn, p.ptoUsed, p.ptoAdjusted, p.ptoAvailable));
+    }
+    if (showSubtotals) {
+      const agg = storeAgg.get(g.loc || '__district');
+      if (agg) {
+        rows.push(bucketRow('Subtotal', storeLabel, 'Vacation', agg.vacationGrantedRaw, agg.vacationCarriedIn, agg.vacationUsed, agg.vacationAdjusted, agg.vacationGranted - agg.vacationUsed));
+        rows.push(bucketRow('', '', 'PTO', agg.ptoGrantedRaw, agg.ptoCarriedIn, agg.ptoUsed, agg.ptoAdjusted, agg.ptoGranted - agg.ptoUsed));
+      }
+    }
+  }
+  if (generatedAt) {
+    rows.push(['', '', '', '', '', '', '', '']);
+    rows.push([`Generated: ${generatedAt}`, '', '', '', '', '', '', '']);
   }
   return { headers, rows };
 }
