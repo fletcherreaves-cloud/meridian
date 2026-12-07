@@ -20,4 +20,11 @@ export default {version:'5.970', date:'2026-12-07', changes:[
   'cancelled); CSV/PDF export include the deny reason and a "Generated: <date/time>" line.',
   'Reports and other tab/toggle bars (Reports sub-tabs, Scope tier picker, Time Off top nav) now ' +
   'scroll horizontally on one line instead of wrapping to a second row on narrow screens.',
+  'Time Off Reports > Scope: new "Custom" tier lets you pick any combination of locations, even ' +
+  'across different patches, instead of being limited to one named Patch/Operator/DO/OM group.',
+  'Time Off Settings > Grant & Carryover: redesigned to show the real per-job-title benefit guide ' +
+  '(vacation/PTO by title, already live via Users & Balances\' "Apply Auto Grants") instead of ' +
+  'only a single flat org-wide number. That flat number is relabeled as the fallback for a job ' +
+  'title the benefit guide doesn\'t cover, and now actually does something -- it was being read ' +
+  'by nothing before this.',
 ]}

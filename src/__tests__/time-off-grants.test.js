@@ -10,8 +10,60 @@ describe('computeAutoGrantEntitlement', () => {
     expect(out.matched).toBe(false);
     expect(out.reason).toBe('unmapped_job_code');
     expect(out.eligible).toBe(false);
+    expect(out.usedFallback).toBe(false);
     expect(out.vacationDays).toBe(0);
     expect(out.ptoDaysPerYear).toBe(0);
+  });
+
+  // Org-wide fallback (owner report, live, 2026-12-07: the Grant & Carryover screen's flat
+  // vacation/PTO numbers were discovered to be fully inert -- read by nothing -- so this is what
+  // makes them actually do something: the ONE default for a job title the benefit guide doesn't
+  // cover, never for a known title that's just missing a hire date or not yet eligible.
+  it('an unmapped job code WITH a fallback becomes eligible using the fallback numbers, marked usedFallback', () => {
+    const out = computeAutoGrantEntitlement({
+      jobTitleCode: '00650', hireDate: '2020-01-01', asOfYear: 2026,
+      fallback: { vacationDaysPerYear: 10, ptoDaysPerYear: 2 },
+    });
+    expect(out.matched).toBe(false);
+    expect(out.reason).toBe('unmapped_job_code');
+    expect(out.eligible).toBe(true);
+    expect(out.usedFallback).toBe(true);
+    expect(out.vacationDays).toBe(10);
+    expect(out.ptoDaysPerYear).toBe(2);
+  });
+
+  it('a fallback of all zeros/blank never fakes eligibility', () => {
+    const out = computeAutoGrantEntitlement({
+      jobTitleCode: '00650', hireDate: '2020-01-01', asOfYear: 2026,
+      fallback: { vacationDaysPerYear: 0, ptoDaysPerYear: null },
+    });
+    expect(out.eligible).toBe(false);
+    expect(out.usedFallback).toBe(false);
+  });
+
+  it('a fallback is never applied to a MATCHED title just missing a hire date or not yet eligible -- those stay their own real answer', () => {
+    const noHire = computeAutoGrantEntitlement({
+      jobTitleCode: '00647', hireDate: null, asOfYear: 2026, fallback: { vacationDaysPerYear: 10, ptoDaysPerYear: 2 },
+    });
+    expect(noHire.eligible).toBe(false);
+    expect(noHire.reason).toBe('no_hire_date');
+    expect(noHire.usedFallback).toBe(false);
+
+    const notYet = computeAutoGrantEntitlement({
+      jobTitleCode: '00647', hireDate: '2026-06-01', asOfYear: 2026, fallback: { vacationDaysPerYear: 10, ptoDaysPerYear: 2 },
+    });
+    expect(notYet.eligible).toBe(false);
+    expect(notYet.reason).toBe('not_yet_eligible');
+    expect(notYet.usedFallback).toBe(false);
+  });
+
+  it('a real tiered match never carries usedFallback, even when a fallback is passed', () => {
+    const out = computeAutoGrantEntitlement({
+      jobTitleCode: '00647', hireDate: '2020-01-01', asOfYear: 2026, fallback: { vacationDaysPerYear: 99, ptoDaysPerYear: 99 },
+    });
+    expect(out.eligible).toBe(true);
+    expect(out.usedFallback).toBe(false);
+    expect(out.vacationDays).toBe(VACATION_DAYS_PER_WEEK); // the real 1-week tier, not the fallback
   });
 
   it('a matched code with no hire date is matched but not eligible (missing data, not a real 0)', () => {
@@ -122,5 +174,18 @@ describe('autoGrantForRosterRow', () => {
 
   it('a null row never throws', () => {
     expect(autoGrantForRosterRow(null)).toMatchObject({ matched: false, hireDate: null });
+  });
+
+  it('passes `fallback` through to computeAutoGrantEntitlement for an unmapped job code', () => {
+    const row = { jobTitleCode: '00999', personKey: 'p1' };
+    const out = autoGrantForRosterRow(row, {
+      hireDateByKey: { p1: '2020-01-01' }, asOfYear: 2026,
+      fallback: { vacationDaysPerYear: 5, ptoDaysPerYear: 1 },
+    });
+    expect(out.matched).toBe(false);
+    expect(out.eligible).toBe(true);
+    expect(out.usedFallback).toBe(true);
+    expect(out.vacationDays).toBe(5);
+    expect(out.ptoDaysPerYear).toBe(1);
   });
 });

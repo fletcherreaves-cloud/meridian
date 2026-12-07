@@ -44,7 +44,7 @@ import {
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
 } from '../engine/time-off.js';
-import { autoGrantForRosterRow } from '../engine/time-off-grants.js';
+import { autoGrantForRosterRow, grantTableSummary } from '../engine/time-off-grants.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
@@ -2123,12 +2123,19 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   }, [hireDates]);
 
   // Computes AND applies the suggested grant for one row -- a no-op (but never an error) for a
-  // row with no personId (no login yet -- nothing to write a balance against) or an unmatched/
-  // ineligible job code (autoGrantForRosterRow's own matched/eligible flags).
+  // row with no personId (no login yet -- nothing to write a balance against) or an ineligible
+  // job code (autoGrantForRosterRow's own `eligible` flag -- true either for a real per-title
+  // benefit-guide match, or for an unmapped title that falls back to the org-wide default below).
+  // `fallback` (owner report, 2026-12-07) is the Grant & Carryover screen's own vacation/PTO
+  // numbers -- previously read nowhere at all; now the one place they actually do something, for
+  // the one case the benefit guide's job-title table doesn't cover.
   async function applyAutoGrantsTo(row) {
     if (!row.personId) return { applied: 0 };
-    const auto = autoGrantForRosterRow(row, { hireDateByKey, asOfYear: year });
-    if (!auto.matched || !auto.eligible) return { applied: 0 };
+    const auto = autoGrantForRosterRow(row, {
+      hireDateByKey, asOfYear: year,
+      fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
+    });
+    if (!auto.eligible) return { applied: 0 };
     const results = await Promise.all([
       applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'vacation', year, grantedDays: auto.vacationDays }),
       applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'pto', year, grantedDays: auto.ptoDaysPerYear }),
@@ -2798,11 +2805,45 @@ export function AdminGrantCarryoverTab({ policies, onChanged }) {
   }
 
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const benefitRows = useMemo(() => grantTableSummary(), []);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Org-wide'), h(PageTitle, null, 'Grant & Carryover')),
+    // Per-title benefit guide (owner report, live, 2026-12-07: "need the grant and carryover
+    // screen to be more intuitive... front load time off awards based on job title and
+    // referenced against benefit guide allotment. it is not a one size fits all") -- this table
+    // is the REAL grant policy and was already live (engine/time-off-grants.js's
+    // GRANT_TABLE_BY_JOB_CODE, wired into Users & Balances' "Apply Auto Grants") before this
+    // screen ever showed it; previously the only thing an admin saw here was the single flat
+    // "Annual grant" number below, which reads as THE policy but isn't -- it's a fallback (see
+    // next card). Read-only: this is sourced from the real benefit guide document, not something
+    // to freely retype in a text box and risk drifting from it.
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Per-title benefit guide'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        'The real policy, by job title -- not an org-wide flat number. Applied automatically via ' +
+        '"Apply Auto Grants" in Users & Balances (never overwrites a value an admin already set by hand).'),
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4 } },
+        div({ style: { display: 'grid', gridTemplateColumns: '1.6fr 1fr .8fr', gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)' } },
+          span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr')),
+        benefitRows.map((g, idx) => div({ key: g.label, style: {
+          display: 'grid', gridTemplateColumns: '1.6fr 1fr .8fr', gap: 10, padding: '8px 4px', fontSize: 12.5,
+          borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+        } },
+          div(null,
+            div({ style: { fontWeight: 700 } }, g.label),
+            div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
+          span({ style: { color: 'var(--text2)' } }, g.scheduleText),
+          span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear))),
+      ),
+      div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' } },
+        'All titles are use-it-or-lose-it (no carryover) per the benefit guide, independent of the org-wide carryover rule below.'),
+    )),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
-      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Annual grant'),
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Org-wide default (unmapped job titles only)'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        'Only applies when someone\'s job title isn\'t in the benefit guide table above -- it is the ' +
+        'fallback for that gap, never an override of a real per-title entitlement.'),
       div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
         div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Vacation days / year'),
           h('input', { type: 'number', value: form.vacationDaysPerYear ?? '', onChange: e => setForm({ ...form, vacationDaysPerYear: Number(e.target.value) }),
@@ -2819,8 +2860,9 @@ export function AdminGrantCarryoverTab({ policies, onChanged }) {
           h('select', { value: form.grantDay ?? 1, onChange: e => setForm({ ...form, grantDay: Number(e.target.value) }),
             style: { flex: 1, padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
             Array.from({ length: 28 }, (_, i) => i + 1).map(d => h('option', { key: d, value: d }, d))))),
-
-      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+    )),
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
+      div(null,
         div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, 'Carryover rule'),
         h(SegmentedPills, {
           value: form.carryoverRule || 'use_it_or_lose_it', onChange: v => setForm({ ...form, carryoverRule: v }),
@@ -2998,6 +3040,15 @@ const REPORT_TIERS = [
   { id: 'patch', label: 'Patch' },
   { id: 'location', label: 'Location' },
   { id: 'individual', label: 'Individual' },
+  // Arbitrary multi-location scope (owner ask, 2026-12-07: "all reports should be scoped or
+  // scopable to user defined locations... need to be able to select multiple locations as well
+  // that may not be in same patch"). Every other tier picks ONE named instance (one patch, one
+  // operator...); this is the one that doesn't fit a single named group, so it reuses the SAME
+  // `{level:'multi', ids:[...]}` value shape and LocationSelector `multi:true` picker Users &
+  // Balances already has (line ~1696) rather than inventing a second multi-select affordance --
+  // `_reportsScopeLocs()`'s existing fallthrough to `locationSelectorLocs()` already resolves it
+  // for free, no engine change needed.
+  { id: 'custom', label: 'Custom' },
 ];
 
 function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
@@ -3009,6 +3060,11 @@ function _reportsScopeLabel(scopeValue, individualPersonId, nameOf) {
   if (scopeValue.level === 'om') return `OM: ${scopeValue.id || '(none assigned yet)'}`;
   if (scopeValue.level === 'patch') return `Patch: ${(_locTree.patches.find(p => p.id === scopeValue.id) || {}).label || scopeValue.id}`;
   if (scopeValue.level === 'store') return `Location: ${sName(scopeValue.id)}`;
+  if (scopeValue.level === 'multi') {
+    const ids = scopeValue.ids || [];
+    if (!ids.length) return 'Custom: no locations selected';
+    return `Custom: ${ids.length} location${ids.length === 1 ? '' : 's'} (${ids.slice(0, 3).map(sName).join(', ')}${ids.length > 3 ? ', …' : ''})`;
+  }
   return 'Organization (all stores)';
 }
 
@@ -3074,6 +3130,10 @@ export function reportsTierScope(tier, { me, tree, roster } = {}) {
   if (tier === 'om') return { scopeValue: { level: 'om', id: own.om || Object.keys(omGroups())[0] || null }, individualPersonId: '' };
   if (tier === 'patch') return { scopeValue: { level: 'patch', id: own.patch || t.patches[0]?.id || null }, individualPersonId: '' };
   if (tier === 'location') return { scopeValue: { level: 'store', id: own.store || t.locs[0] || null }, individualPersonId: '' };
+  // 'custom' (owner ask, 2026-12-07) has no single natural default -- picking an arbitrary set
+  // is a deliberate act, not something to pre-guess -- so it starts empty and the admin builds
+  // the list via the LocationSelector `multi:true` picker rendered for this tier.
+  if (tier === 'custom') return { scopeValue: { level: 'multi', ids: [] }, individualPersonId: '' };
   if (tier === 'individual') {
     const withLogin = (roster || []).filter(r => r.personId);
     const ownPerson = me?.id && withLogin.some(r => r.personId === me.id) ? me.id : (withLogin[0]?.personId || '');
@@ -3308,12 +3368,21 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       h(CapsuleToggle, { options: REPORT_TIERS, value: tier, onChange: pickTier }),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: 'var(--text3)' } },
         span(null, `Viewing: ${scopeLabel} · ${scopeCountLabel}`),
-        !changing && btn({
+        tier !== 'custom' && !changing && btn({
           onClick: () => setChanging(true), type: 'button',
           style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 12, cursor: 'pointer', padding: 0 },
         }, 'change →'),
       ),
-      changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+      // Custom tier (owner ask, 2026-12-07) is "build an arbitrary list", not "pick one named
+      // instance" -- so it gets the SAME always-visible multi:true LocationSelector picker
+      // Users & Balances already uses, not the single-choice "change →" dropdown every other
+      // tier uses. scopeValue is already {level:'multi', ids:[...]} (reportsTierScope's default
+      // for this tier), so setScopeValue is a drop-in onChange.
+      tier === 'custom' && h(LocationSelector, {
+        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+        mode: 'full', variant: 'dropdown', multi: true, value: scopeValue, onChange: setScopeValue,
+      }),
+      tier !== 'custom' && changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
         // Search box (owner ask, 2026-12-06) -- only once a tier's own instance list is long
         // enough to actually need narrowing down; a tiny Organization/DO list doesn't.
         changeOptions.length > 6 && h('input', {
