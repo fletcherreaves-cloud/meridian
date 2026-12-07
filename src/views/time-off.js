@@ -33,7 +33,7 @@ import {
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
-  loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink,
+  loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -109,6 +109,13 @@ function fmtDate(iso) {
   if (!iso) return '—';
   const d = new Date(iso + 'T00:00:00Z');
   return isNaN(+d) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+// bl-20 (2026-12-07) -- last_sign_in_at is a full timestamp (unlike every other date this file
+// formats), so it reuses fmtDate() off its own date slice -- same `.slice(0, 10)`-before-fmtDate
+// pattern this file already uses for other full timestamps (e.g. `r.createdAt` above). 'Never' for
+// null/missing is the fallback; the exact timestamp is still available via the caller's `title=`.
+function fmtLastLogin(iso) {
+  return iso ? fmtDate(String(iso).slice(0, 10)) : 'Never';
 }
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
 // Hoisted to module scope (2026-12-06, Team Calendar pass) -- was a local const inside RequestTab
@@ -1922,7 +1929,7 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], policies }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], policies, lastLogins = {} }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
@@ -2213,7 +2220,16 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                 `${isOpen ? '▾' : '▸'} Direct reports (${reports.length})`),
               inviteMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: inviteMsg[row.key].startsWith('Sign-in') ? 'var(--good)' : 'var(--crit)' } }, inviteMsg[row.key]),
             ),
-            h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
+            div(null,
+              h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
+              // bl-20 (2026-12-07): last-login date next to the Active/No-login-yet pill. Only a
+              // row with a real personId can have ever logged in at all; lastLogins is keyed by
+              // profile id (same id as row.personId), fed from the service-role-backed
+              // time-off-last-logins Edge Function (loadTimeOffLastLogins, lib/supabase.js).
+              row.personId && div({
+                style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3, whiteSpace: 'nowrap' },
+                title: lastLogins[row.personId] ? new Date(lastLogins[row.personId]).toLocaleString() : undefined,
+              }, `Last login: ${fmtLastLogin(lastLogins[row.personId])}`)),
             isEditing
               ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
@@ -3498,6 +3514,11 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // admin-only reads below (loadLifelenzRosterStatusChanges). A non-admin viewer never needs this
   // -- they can't see Users & Balances' "Apply Auto Grants" action at all.
   const [hireDates, setHireDates] = useState([]);
+  // bl-20 (2026-12-07) -- {profileId: isoStringOrNull}, from the service-role-backed
+  // time-off-last-logins Edge Function. Admin-only fetch (same gate as hireDates/statusChanges
+  // just above/below -- a non-admin session never sees the Users & Balances tab that uses this,
+  // and the function itself 403s a non-admin caller regardless).
+  const [lastLogins, setLastLogins] = useState({});
   // Shared "click a name" drill-down (2026-12-06) -- one piece of state at the shell level so
   // Admin Users & Balances, Sync Exceptions, Approvals, and the new Team Calendar tab can all open
   // the SAME modal instead of each rolling its own. See PersonDrilldownModal's own header for why
@@ -3557,6 +3578,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // Hire dates for the auto grant-calculation engine -- admin-only fetch (RLS-gated anyway;
       // see loadLifelenzHireDates' own header -- a non-admin session would just get []).
       setHireDates(amIAdmin ? await loadLifelenzHireDates() : []);
+      // bl-20: last-login map for Users & Balances -- admin-only fetch, same reasoning as
+      // hireDates immediately above (loadTimeOffLastLogins already fails soft to {} on its own).
+      setLastLogins(amIAdmin ? await loadTimeOffLastLogins() : {});
     } catch (e) {
       setError('Failed to load Time Off data: ' + (e?.message || String(e)));
     }
@@ -3729,7 +3753,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, policies }),
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, policies, lastLogins }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
