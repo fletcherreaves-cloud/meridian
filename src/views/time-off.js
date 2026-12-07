@@ -1956,6 +1956,45 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     return true;
   }), [roster, roleFilter, search, scopeLocs]);
 
+  // Column-header sort (owner ask, 2026-12-07: "add sort to the column headers... get them all
+  // together that way") -- a row with no value for the clicked column (no login yet for Status,
+  // no balance on file for Vacation/PTO) always sorts LAST regardless of direction, so one click
+  // clusters every row that actually HAS something together at the top -- the direction toggle
+  // only controls the order *within* that populated group, never whether empty rows show first.
+  const [sortCol, setSortCol] = useState(null); // null -- untouched, keeps the existing name/tier order below
+  const [sortDir, setSortDir] = useState('asc');
+  function toggleSort(col) {
+    if (sortCol === col) { setSortDir(d => d === 'asc' ? 'desc' : 'asc'); return; }
+    setSortCol(col);
+    // Name reads naturally A-Z first; a balance/status column reads naturally
+    // most/active-first, so each column's FIRST click lands on its more useful direction.
+    setSortDir(col === 'name' ? 'asc' : 'desc');
+  }
+  function balanceVal(personId, bucket) {
+    if (!personId) return null;
+    const b = balances.find(x => x.personId === personId && x.bucket === bucket && x.year === year);
+    return b ? availableDays(b) : null;
+  }
+  const sortedFiltered = useMemo(() => {
+    if (!sortCol) return filtered;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const valueOf = row => {
+      if (sortCol === 'name') return row.name || '';
+      if (sortCol === 'status') return row.personId ? 1 : null; // "Active" sorts as a value; "No login yet" sorts last
+      if (sortCol === 'vacation') return balanceVal(row.personId, 'vacation');
+      if (sortCol === 'pto') return balanceVal(row.personId, 'pto');
+      return null;
+    };
+    return filtered.slice().sort((a, b) => {
+      const av = valueOf(a), bv = valueOf(b);
+      const aEmpty = av == null || av === '', bEmpty = bv == null || bv === '';
+      if (aEmpty && bEmpty) return 0;
+      if (aEmpty) return 1;
+      if (bEmpty) return -1;
+      return av < bv ? -dir : av > bv ? dir : 0;
+    });
+  }, [filtered, balances, year, sortCol, sortDir]);
+
   // Same exception count Sync Exceptions itself computes (detectSyncExceptions, real LifeLenz
   // change-log detection when available) -- read-only here, just a summary banner pointing at
   // that tab; no detection logic duplicated or reimplemented.
@@ -1967,9 +2006,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // Direct reports + routing suggestions are derived over the WHOLE roster (a GM's reports are
   // still their reports when a filter hides them), then only rendered for visible rows.
   const directReports = useMemo(() => buildDirectReports(roster, { staffAssignments }), [roster, staffAssignments]);
+  // Column sort (sortedFiltered) only applies to the flat view -- groupRosterByTier() does its
+  // own within-tier alphabetical sort (engine/time-off.js), which a column sort would otherwise
+  // silently undo; tier grouping is a different, already-useful way to cluster rows and keeps its
+  // existing A-Z behavior rather than taking on a second, conflicting sort order.
   const groups = useMemo(() => viewMode === 'tier'
     ? groupRosterByTier(filtered)
-    : [{ tier: null, rows: filtered }], [filtered, viewMode]);
+    : [{ tier: null, rows: sortedFiltered }], [filtered, sortedFiltered, viewMode]);
 
   function toggleExpanded(key) {
     setExpanded(prev => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -2107,7 +2150,14 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     card(div({ style: { overflowX: 'auto' } },
       div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
-        span(null, 'Name'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, '')),
+        ...['name', 'status', 'vacation', 'pto'].map(col =>
+          btn({ key: col, onClick: () => toggleSort(col), type: 'button',
+            style: { display: 'flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', padding: 0,
+              cursor: 'pointer', font: 'inherit', textTransform: 'inherit', letterSpacing: 'inherit',
+              color: sortCol === col ? 'var(--text)' : 'var(--text3)' } },
+            { name: 'Name', status: 'Status', vacation: 'Vacation', pto: 'PTO' }[col],
+            sortCol === col && span({ 'aria-hidden': true }, sortDir === 'asc' ? '▲' : '▼'))),
+        span(null, '')),
       !filtered.length
         ? div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No one matches.')
         : groups.map(g => h(React.Fragment, { key: g.tier || 'all' },
