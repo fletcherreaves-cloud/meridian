@@ -4,7 +4,7 @@
 // small, independently-testable lib imported by both the real pull script and its own unit
 // tests. Reuses postResend()/EMAIL_TO from resend-notify.mjs (dispatch #215 exported postResend
 // for exactly this reuse) rather than a second Resend POST implementation.
-import { postResend, EMAIL_TO, fobComponentsTableHtml } from './resend-notify.mjs';
+import { postResend, EMAIL_TO, gateRecipients, fobComponentsTableHtml } from './resend-notify.mjs';
 import { safeCreateClient } from './safe-supabase-client.mjs';
 import { loadDigestSubscriberEmails } from './email-digest-subscriptions.mjs';
 import { resolveDigestRecipients } from '../../src/engine/contact-directory.js';
@@ -101,19 +101,20 @@ ${recountHtml}
 // One roll-up GROUP (buildEomDigest()'s per-group shape, src/engine/eom-digest.js) -> one email.
 //
 // `recipients` (owner req, 2026-10-29: "create a way for me to copy the context that's actually
-// emailed to me currently... so I can just paste in the emails and email it out myself") -- while
-// Resend's sandbox sender can only deliver to the owner's own address, every other recipient
-// recipientsFor() resolves to silently 403s. Rendering the full resolved list INSIDE the one copy
-// that does land (the owner's) turns that copy into a stopgap: open it, select the monospace
-// list, paste into To/Bcc, forward the rest of the body. No separate tool or UI needed -- it's
-// already the exact content being emailed, just made copyable. Harmless once a domain is
-// verified and every recipient starts receiving their own copy directly (optional to remove then,
-// not required to).
+// emailed to me currently... so I can just paste in the emails and email it out myself") -- this
+// was originally written for Resend's sandbox-sender limitation (every recipient but the owner
+// silently 403'd); as of 2026-12-07 the real constraint is resend-notify.mjs's
+// EMAIL_DIGESTS_OWNER_ONLY_GATE, a deliberate owner-stated gate, not a Resend limitation -- the
+// domain itself is verified and could deliver to everyone now. The stopgap value is identical
+// either way: rendering the full resolved list INSIDE the one copy that does land (the owner's)
+// turns that copy into a manual-forward tool -- open it, select the monospace list, paste into
+// To/Bcc, forward the rest of the body. Harmless to leave in place once the gate lifts and every
+// recipient starts receiving their own copy directly (optional to remove then, not required to).
 export function buildDigestEmailContent(group, level, recipients = []) {
   const levelLabel = LEVEL_LABELS[level] || level;
   const subject = `Meridian — ${levelLabel} EOM Digest: ${group.label}`;
   const recipientsBlock = recipients.length ? `<div style="margin:0 0 14px;padding:10px 14px;background:#fff8e1;border:1px dashed #f5bc00;border-radius:8px;font-size:11.5px;color:#555">
-<strong>📬 Intended recipients (${recipients.length})</strong> — Resend's sandbox sender can currently only deliver this one copy, to you. Copy the list below into your email client's To/Bcc field and forward/paste the rest of this message to send it yourself; once a real sending domain is verified with Resend, every recipient gets their own copy automatically and this block goes away.<br>
+<strong>📬 Intended recipients (${recipients.length})</strong> — this copy currently reaches only you, by a deliberate owner-set gate (not a Resend limitation — the sending domain is verified). Copy the list below into your email client's To/Bcc field and forward/paste the rest of this message to send it yourself; once the gate lifts, every recipient gets their own copy automatically and this block goes away.<br>
 <span style="font-family:ui-monospace,Menlo,monospace">${recipients.map(escapeHtml).join(', ')}</span>
 </div>` : '';
 
@@ -151,7 +152,12 @@ ${group.stores && group.stores.length ? `<h3 style="margin:20px 0 4px;border-top
 
 export async function sendDigestEmail(group, level, excludeEmails = []) {
   const recipients = await recipientsFor(level, group.key, group.stores || [], excludeEmails);
+  // buildDigestEmailContent() renders the REAL recipients list in its own "📬 Intended
+  // recipients" preview block regardless of the gate below -- see that function's own comment.
   const { subject, html } = buildDigestEmailContent(group, level, recipients);
-  const results = await Promise.all(recipients.map(to => postResend({ to, subject, html })));
+  // Owner-only safety gate (resend-notify.mjs's EMAIL_DIGESTS_OWNER_ONLY_GATE) -- caps the
+  // actual Resend send to the owner's own address only, until other users/recipients are ready.
+  const sendTo = gateRecipients(recipients);
+  const results = await Promise.all(sendTo.map(to => postResend({ to, subject, html })));
   return results.every(Boolean);
 }

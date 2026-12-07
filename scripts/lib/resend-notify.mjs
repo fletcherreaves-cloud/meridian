@@ -20,9 +20,44 @@
 // pull run calls — one implementation, two callers.
 
 const RESEND_URL = 'https://api.resend.com/emails';
-const RESEND_FROM = 'Meridian <onboarding@resend.dev>'; // Resend's shared sender — no domain verified yet
+// 2026-12-07 — swapped off Resend's shared `onboarding@resend.dev` sender now that the owner has
+// registered meridianbi.app, stood up `notify.meridianbi.app` as a dedicated transactional-email
+// subdomain (so it can't collide with the root domain's own Google Workspace SPF record), and
+// verified it in Resend's dashboard (DKIM/SPF/DMARC/MX all "Verified", confirmed directly by the
+// owner, not assumed).
+// ⚠️ CORRECTED same day — this comment originally claimed the swap "does not change who any of
+// them deliver to." That was WRONG, caught in review before merge: `eom-digest-notify.mjs`'s
+// sendDigestEmail() (and weekly-cycle-digest-send.mjs's own subscriber send) resolve a REAL
+// multi-recipient list (GMs, supervisors, operators, above-store leadership, opt-in subscribers —
+// see src/engine/contact-directory.js) and map a `postResend()` call over every one of them.
+// Under the OLD sandbox sender those all silently 403'd except the owner's own address
+// (contact-directory.js's own CONTACTS.aboveStore comment says so explicitly) — a verified domain
+// means every one of them would have started actually receiving mail, for the first time, with no
+// further code change, the moment this PR merged. See EMAIL_DIGESTS_OWNER_ONLY_GATE below, added
+// specifically to prevent that from happening on this merge.
+const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
 export const EMAIL_TO = 'fletcher.reaves@mcreaves.com';
 export const SMS_TO = '3346722598@txt.att.net'; // AT&T email-to-SMS gateway
+
+// ⚠️ TEMPORARY SAFETY GATE (owner, 2026-12-07, verbatim: "let's not start sending any emails to
+// anyone but me at this time though. no one else is live on the app" / "only email me for now!").
+// Every multi-recipient email sender in this repo — EOM Digest (eom-digest-notify.mjs),
+// Weekly Cycle Digest (weekly-cycle-digest-send.mjs), Spot-Check Ruler Digest (reuses
+// eom-digest-notify.mjs's recipientsFor(), so it's covered by the same gate with no separate
+// change) — routes its resolved real recipient list through gateRecipients() below instead of
+// sending to each one directly. The REAL recipient list is still computed in full and unchanged
+// everywhere it's used for anything other than the actual send (the EOM Digest's own
+// "📬 Intended recipients" preview block inside the owner's copy, any on-screen recipients
+// picker) — only the Resend send target is capped to the owner's own address. This is the exact
+// same pattern supabase/functions/send-push/index.ts's TIMEOFF_EMAIL_TO_OWNER_ONLY uses for Time
+// Off email, applied here to the pre-existing digest senders this PR's own domain swap would
+// otherwise have silently switched on. Flip EMAIL_DIGESTS_OWNER_ONLY_GATE to false once other
+// users/recipients are ready to receive real digest email — every other piece of this plumbing
+// (recipient resolution, opt-in subscriptions, the preview block) already works unchanged.
+export const EMAIL_DIGESTS_OWNER_ONLY_GATE = true;
+export function gateRecipients(recipients) {
+  return EMAIL_DIGESTS_OWNER_ONLY_GATE ? [EMAIL_TO] : recipients;
+}
 
 const CLASS_ORDER = ['food', 'condiment', 'paper', 'nonproduct'];
 const CLASS_LABELS = { food: 'Food', condiment: 'Condiment', paper: 'Paper', nonproduct: 'Non-Product' };

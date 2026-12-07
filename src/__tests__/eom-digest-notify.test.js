@@ -17,6 +17,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 vi.stubEnv('VITE_SUPABASE_URL', '');
 vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', '');
 const { recipientsFor, buildDigestEmailContent, sendDigestEmail } = await import('../../scripts/lib/eom-digest-notify.mjs');
+import { EMAIL_TO } from '../../scripts/lib/resend-notify.mjs';
 import { buildEomDigest } from '../engine/eom-digest.js';
 import { CONTACTS, STORE_STAFF } from '../engine/contact-directory.js';
 
@@ -353,7 +354,16 @@ describe('sendDigestEmail — Resend API request shape', () => {
   beforeEach(() => { originalFetch = global.fetch; process.env.RESEND_API_KEY = 'test-key-123'; });
   afterEach(() => { global.fetch = originalFetch; delete process.env.RESEND_API_KEY; vi.restoreAllMocks(); });
 
-  it('POSTs to the Resend API once per resolved recipient, with the group\'s subject/html', async () => {
+  // 2026-12-07 -- this test used to assert "once per resolved recipient." That stopped being
+  // true the moment resend-notify.mjs's RESEND_FROM swapped to a verified domain: every one of
+  // those real recipients (Molly, Hugh, operators, supervisors, the one store's GM) would have
+  // started actually receiving mail for the first time with no further code change (the OLD
+  // sandbox sender silently 403'd everyone but EMAIL_TO). Caught in review before merge; the
+  // owner's call was to gate every digest sender to owner-only until other recipients are ready
+  // (resend-notify.mjs's EMAIL_DIGESTS_OWNER_ONLY_GATE) -- so this test now asserts the GATED
+  // behavior: exactly one send, to EMAIL_TO, while the full resolved list still renders inside
+  // that one email's "Intended recipients" block (the pre-existing copy/paste stopgap, unchanged).
+  it('sends exactly ONE email, to EMAIL_TO, with the full resolved recipient list rendered inside it (owner-only gate)', async () => {
     // 2026-10-29 -- recipientsFor() now does real role-based routing (see the 'recipientsFor'
     // describe block above), so a group with stores resolves to more than just EMAIL_TO. Gives
     // GROUP a stores array here (GROUP itself stays stores:[] for the other describe blocks,
@@ -374,17 +384,18 @@ describe('sendDigestEmail — Resend API request shape', () => {
     const ok = await sendDigestEmail(group, 'patch');
 
     expect(ok).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(expectedRecipients.length);
+    // The owner-only gate: exactly one real Resend call, to EMAIL_TO, regardless of how many
+    // real recipients were resolved.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, firstOpts] = fetchMock.mock.calls[0];
     expect(url).toBe('https://api.resend.com/emails');
-    const toValues = fetchMock.mock.calls.map(([, opts]) => JSON.parse(opts.body).to[0]);
-    expect(toValues).toEqual(expect.arrayContaining(expectedRecipients));
     const body = JSON.parse(firstOpts.body);
+    expect(body.to).toEqual([EMAIL_TO]);
     expect(body.subject).toContain('Mary Ratliff');
     expect(body.html).toContain(GROUP.headline);
-    // The copy/paste stopgap (owner req, 2026-10-29): the one copy that does land should carry
-    // the full resolved recipient list, ready to paste into a To/Bcc field, until Resend's
-    // sandbox-sender restriction is lifted by a verified domain.
+    // The copy/paste stopgap (owner req, 2026-10-29, unchanged by the gate): the one copy that
+    // does land still carries the FULL resolved recipient list, ready to paste into a To/Bcc
+    // field, until the owner-only gate lifts.
     expectedRecipients.forEach(r => expect(body.html).toContain(r));
   });
 
