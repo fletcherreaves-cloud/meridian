@@ -1301,3 +1301,222 @@ export function timeOffDetailReportCsvRows(report, { nameOf = (id) => id, storeL
   }
   return { headers, rows };
 }
+
+// ============================================================================
+// Audit Log report (owner ask, 2026-12-07: a real, standalone "who changed what, when" screen --
+// time_off_audit_log was only ever consumed as a side input to AdminDenialsTab/the Detail report
+// above, never browsable on its own). Schema measured live against the real Supabase table
+// (`time_off_audit_log`: id/actor_id/action/target_type/target_id/before_data/after_data/
+// device_info/created_at -- NO location column of its own) before writing any of this -- see
+// memory/finding-time-off-audit-log-viewer-2026-12-07.md for the full column list, the real
+// distinct `action` values measured in the live table, and why store/patch/district scoping is
+// deliberately NOT offered here (most actions' before/after payloads carry no `loc` at all --
+// policy.edit, admin.grant/revoke, balance.adjust, routing.edit are org/person-level, not
+// store-level -- so a scope-tier picker would silently hide rows for the common case rather than
+// meaningfully narrow them; the few actions that DO carry a `loc` -- request.*, blackout.edit,
+// exception.dismiss -- are better served by the "by person" filter this report already has).
+// ============================================================================
+
+// Every action string this codebase is currently known to write, human label -> restaurant
+// words, not a raw dot-path. Deliberately a label LOOKUP, not the filter's own source of truth --
+// AdminAuditLogTab derives which actions to offer as filter chips from the real rows it loads, so
+// a new action type this map hasn't caught up with still renders (prettified generically below),
+// it just won't yet have a nicer chip label.
+const _AUDIT_ACTION_LABEL = {
+  'request.submit': 'Request submitted', 'request.draft_save': 'Draft saved', 'request.draft_expired': 'Draft expired',
+  'request.approve': 'Request approved', 'request.override_approve': 'Request approved (override)',
+  'request.deny': 'Request denied', 'request.reopen': 'Request reopened', 'request.cancel': 'Request cancelled',
+  'request.award': 'Time off awarded',
+  'balance.adjust': 'Balance adjusted', 'balance.auto_grant': 'Balance auto-granted',
+  'balance_change.propose': 'Balance change proposed', 'balance_change.approve': 'Balance change approved', 'balance_change.deny': 'Balance change denied',
+  'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked',
+  'account.mark_transfer': 'Marked as store transfer', 'account.deactivate': 'Account deactivated', 'account.reactivate': 'Account reactivated',
+  'exception.dismiss': 'Sync exception dismissed', 'exception.dismiss_undo': 'Sync exception un-dismissed',
+  'routing.edit': 'Approval routing edited', 'routing.mass_edit': 'Approval routing mass-edited',
+  'temp_coverage.edit': 'Temporary coverage edited', 'blackout.edit': 'Blackout date edited',
+  'benefit_tier.edit': 'Benefit tier edited', 'policy.edit': 'Policy edited',
+};
+// Prettified fallback for an action string this map doesn't (yet) know about -- 'foo.bar_baz' ->
+// 'Foo bar baz' -- so a future action type still reads as words, never a raw dotted identifier.
+export function auditActionLabel(action) {
+  if (_AUDIT_ACTION_LABEL[action]) return _AUDIT_ACTION_LABEL[action];
+  const s = String(action || '').replace(/[._]+/g, ' ').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '(unknown action)';
+}
+
+const _AUDIT_BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
+// First present key wins -- these payloads mix raw snake_case DB rows (inserted/selected
+// verbatim) and hand-built camelCase objects depending on which write path logged them; see this
+// file's own `_fld` convention nowhere else needed because every OTHER report here only ever
+// reads engine-normalized rows, never a raw audit payload.
+function _fld(obj, ...keys) {
+  if (!obj) return undefined;
+  for (const k of keys) { if (obj[k] !== undefined && obj[k] !== null) return obj[k]; }
+  return undefined;
+}
+
+// Plain-English one-line summary for one time_off_audit_log row (owner ask, 2026-12-07: "a plain-
+// English one-line summary of the change where feasible... fall back to a compact before/after
+// display for actions where a one-line summary isn't practical" -- same "say the number AND the
+// decision" standing rule every other report in this file already follows). Pure: every id ->
+// name/label resolution is a caller-supplied function (nameOf/storeLabelOf/fmtDate), the same
+// dependency-injection convention timeOffReportCsvRows/timeOffDetailReportCsvRows already use, so
+// this has no Supabase/React dependency and is directly unit-testable with plain fixture rows.
+// Returns null for an action this function doesn't recognize -- the caller (AdminAuditLogTab)
+// falls back to a compact before/after display in that case, never a crash or a blank cell.
+export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf = String, fmtDate = String } = {}) {
+  if (!entry) return null;
+  const { action, targetId, before, after } = entry;
+  const bucketLabel = b => _AUDIT_BUCKET_LABEL[b] || b || 'time off';
+  const dateRange = (s, e) => !s ? null : (!e || s === e ? fmtDate(s) : `${fmtDate(s)} – ${fmtDate(e)}`);
+  const personOf = d => _fld(d, 'person_id', 'personId', 'target_person_id', 'targetPersonId');
+
+  switch (action) {
+    case 'request.submit': {
+      const when = dateRange(_fld(after, 'start_date', 'startDate'), _fld(after, 'end_date', 'endDate'));
+      const days = _fld(after, 'days_requested', 'daysRequested');
+      return `${nameOf(personOf(after) || targetId)} submitted a ${bucketLabel(_fld(after, 'bucket'))} request` +
+        (when ? ` for ${when}` : '') + (days != null ? ` (${days} day${days === 1 ? '' : 's'})` : '');
+    }
+    case 'request.draft_save':
+      return `${nameOf(targetId)} saved an in-progress request draft`;
+    case 'request.draft_expired':
+      return `${nameOf(targetId)}'s in-progress request draft expired`;
+    case 'request.approve':
+    case 'request.override_approve': {
+      const pid = personOf(before) || personOf(after);
+      const when = dateRange(_fld(before, 'start_date', 'startDate'), _fld(before, 'end_date', 'endDate'));
+      return `Approved ${pid ? nameOf(pid) + "'s" : 'a'} ${bucketLabel(_fld(before, 'bucket'))} request` +
+        (when ? ` (${when})` : '') + (action === 'request.override_approve' ? ' -- admin override' : '');
+    }
+    case 'request.deny': {
+      const pid = personOf(before);
+      const when = dateRange(_fld(before, 'start_date', 'startDate'), _fld(before, 'end_date', 'endDate'));
+      const reason = _fld(after, 'comment');
+      return `Denied ${pid ? nameOf(pid) + "'s" : 'a'} ${bucketLabel(_fld(before, 'bucket'))} request` +
+        (when ? ` (${when})` : '') + (reason ? ` -- "${reason}"` : '');
+    }
+    case 'request.reopen': {
+      const pid = personOf(before);
+      return `Reopened ${pid ? nameOf(pid) + "'s" : 'a'} denied request for another look`;
+    }
+    case 'request.cancel':
+      return 'Cancelled a time off request';
+    case 'request.award': {
+      const when = dateRange(_fld(after, 'start_date', 'startDate'), _fld(after, 'end_date', 'endDate'));
+      return `Awarded ${nameOf(personOf(after))} a ${bucketLabel(_fld(after, 'bucket'))} request` + (when ? ` for ${when}` : '');
+    }
+    case 'balance.adjust':
+    case 'balance.auto_grant': {
+      const [pid, bucket, year] = String(targetId || '').split(':');
+      const granted = _fld(after, 'grantedDays');
+      const verb = action === 'balance.auto_grant' ? 'Auto-granted' : 'Set';
+      return `${verb} ${nameOf(pid)}'s ${bucketLabel(bucket)} balance for ${year || '—'}` +
+        (granted != null ? ` to ${granted} granted day${granted === 1 ? '' : 's'}` : '');
+    }
+    case 'balance_change.propose':
+      return `Proposed a balance change for ${nameOf(personOf(after) || 'an employee')}`;
+    case 'balance_change.approve':
+    case 'balance_change.deny': {
+      const pid = personOf(before);
+      return `${action === 'balance_change.approve' ? 'Approved' : 'Denied'} a proposed balance change for ${pid ? nameOf(pid) : 'an employee'}`;
+    }
+    case 'admin.grant':
+      return `Granted ${nameOf(targetId)} Time Off Admin access` + (_fld(after, 'superAdmin') ? ' (Super Admin)' : '');
+    case 'admin.revoke':
+      return `Revoked ${nameOf(targetId)}'s Time Off Admin access`;
+    case 'account.mark_transfer':
+      return `Marked ${_fld(after, 'name') || nameOf(targetId)} as a store transfer`;
+    case 'account.deactivate':
+      return `Deactivated ${nameOf(targetId)}'s Time Off account` + (_fld(after, 'reason') ? ` -- ${_fld(after, 'reason')}` : '');
+    case 'account.reactivate':
+      return `Reactivated ${nameOf(targetId)}'s Time Off account`;
+    case 'exception.dismiss':
+      return 'Dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'exception.dismiss_undo':
+      return 'Un-dismissed a roster sync exception' + (_fld(after, 'loc') ? ` at ${storeLabelOf(_fld(after, 'loc'))}` : '');
+    case 'routing.edit':
+    case 'routing.mass_edit':
+      if (_fld(after, 'deleted')) return 'Deleted an approval routing step';
+      return `Set approval routing step ${_fld(after, 'step_order') ?? '?'} to ${_fld(after, 'approver_person_id') ? nameOf(_fld(after, 'approver_person_id')) : '(no approver)'}`;
+    case 'temp_coverage.edit': {
+      if (_fld(after, 'deleted')) return 'Deleted a temporary coverage assignment';
+      const when = dateRange(_fld(after, 'start_date'), _fld(after, 'end_date'));
+      return `Set temporary coverage to ${_fld(after, 'covering_person_id') ? nameOf(_fld(after, 'covering_person_id')) : '—'}` + (when ? ` for ${when}` : '');
+    }
+    case 'blackout.edit': {
+      if (_fld(after, 'deleted')) return 'Deleted a blackout date';
+      const when = dateRange(_fld(after, 'start_date'), _fld(after, 'end_date'));
+      return `Set a blackout date${_fld(after, 'loc') ? ` for ${storeLabelOf(_fld(after, 'loc'))}` : ' (org-wide)'}` + (when ? ` (${when})` : '');
+    }
+    case 'benefit_tier.edit':
+      if (_fld(after, 'deleted')) return 'Deleted a benefit tier';
+      return `Edited the "${_fld(after, 'label') || targetId}" benefit tier`;
+    case 'policy.edit':
+      return 'Updated the time off policy settings';
+    default:
+      return null;
+  }
+}
+
+// Distinct action strings actually present in a loaded batch of audit rows, newest-seen order
+// collapsed to first-seen (stable, not alphabetical -- a filter bar reading top-to-bottom roughly
+// follows "what's been happening lately" the same way the rows themselves do). Pure; the caller
+// decides how large a batch to load, this just reflects what's really there -- never a hardcoded
+// enum, per the owner's own "derive it from a live query, don't guess" instruction.
+export function distinctAuditActions(auditLog = []) {
+  const seen = new Set();
+  const out = [];
+  for (const e of auditLog) { if (e?.action && !seen.has(e.action)) { seen.add(e.action); out.push(e.action); } }
+  return out;
+}
+
+// Which person id a given audit entry is "about", if any -- the Audit Log viewer's "by person"
+// filter narrows to this (never just the actor, since e.g. an admin adjusting someone ELSE's
+// balance is "about" that someone else, not the admin). Not every action has one -- routing/
+// policy/benefit-tier edits are organizational, not person-level -- those return null, same
+// honest limitation this file documents everywhere else a field just isn't on the row.
+export function auditEntrySubjectPersonId(entry) {
+  if (!entry) return null;
+  const { action, targetId, before, after } = entry;
+  switch (action) {
+    case 'request.draft_save': case 'request.draft_expired':
+    case 'admin.grant': case 'admin.revoke': case 'account.mark_transfer':
+    case 'account.deactivate': case 'account.reactivate':
+      return targetId || null;
+    case 'balance.adjust': case 'balance.auto_grant':
+      return String(targetId || '').split(':')[0] || null;
+    case 'routing.edit': case 'routing.mass_edit': case 'temp_coverage.edit':
+    case 'blackout.edit': case 'benefit_tier.edit': case 'policy.edit':
+    case 'exception.dismiss': case 'exception.dismiss_undo':
+      return null;
+    default:
+      return _fld(before, 'person_id', 'personId', 'target_person_id', 'targetPersonId')
+        || _fld(after, 'person_id', 'personId', 'target_person_id', 'targetPersonId') || null;
+  }
+}
+
+// Compact "before -> after" fallback for an action timeOffAuditEntrySummary() doesn't have a
+// one-line phrasing for -- deliberately dumb (a handful of top-level key:value pairs, not a deep
+// pretty-printer) since this is the LAST resort the viewer reaches for, after the real summary
+// and the real subject-person resolution have both already been tried. Caps both the number of
+// keys and the string length so one oversized payload (a routing mass-edit, say) can't blow out a
+// table row -- '…' marks the truncation either way, never a silent cut.
+function _compactPayload(obj, maxKeys = 4, maxLen = 160) {
+  if (!obj || typeof obj !== 'object') return null;
+  const keys = Object.keys(obj).filter(k => obj[k] !== null && obj[k] !== undefined);
+  if (!keys.length) return null;
+  const shown = keys.slice(0, maxKeys).map(k => `${k}: ${JSON.stringify(obj[k])}`).join(', ');
+  const suffix = keys.length > maxKeys ? ', …' : '';
+  const s = shown + suffix;
+  return s.length > maxLen ? s.slice(0, maxLen - 1) + '…' : s;
+}
+export function timeOffAuditCompactChange(entry) {
+  if (!entry) return '';
+  const before = _compactPayload(entry.before);
+  const after = _compactPayload(entry.after);
+  if (!before && !after) return '(no change data recorded)';
+  if (!before) return `Set: ${after}`;
+  if (!after) return `Was: ${before}`;
+  return `${before} → ${after}`;
+}
