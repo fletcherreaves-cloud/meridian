@@ -6,18 +6,26 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { CashVariancePatternPanel } from '../views/cash-variance-pattern.js';
+import { lastClosedBusinessDay } from '../utils/date.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const STORES = [{ loc: '3708' }];
-const D = (d) => new Date(Date.now() - d * 86400000);
+// Anchored to lastClosedBusinessDay(), NOT raw Date.now() (2026-12-07 fix) -- the real panel's
+// '28d' preset (PanelControls.js's resolveDatePreset) ends its window at lastClosedBusinessDay(),
+// which is ALWAYS yesterday's business date, never literal "today" (utils/date.js's own header:
+// "the current business day is still filling, never closed"). A fixture anchored to Date.now()
+// instead is permanently offset by one day from the real window -- the day-of-week that falls on
+// "today" loses an occurrence every single run (3 instead of 4), and the day-of-week 28 days
+// before "today" (which is the SAME day-of-week, 28 being a multiple of 7) is the one short a
+// row. This only turned visibly red on days where "today" happens to be the one weekday this
+// test asserts on (Monday) -- a real, permanent bug with a 1-in-7 visible-failure cadence, not a
+// true flake. Confirmed by reproducing on main with no other changes before writing this fix.
+const _anchor = lastClosedBusinessDay(new Date());
+const D = (d) => new Date(_anchor.getTime() - d * 86400000);
 
-// The panel's real default range is ReportShell's '28d' preset, not a fixed 21 days (confirmed
-// live: a prior 21-day fixture under-filled that 28-day window by a week, so whichever weekday
-// fell in the uncovered gap missed the table's own "minimum 3 observed days" threshold and
-// silently dropped out -- flaky depending on which real calendar day the suite happened to run
-// on). 28 consecutive days = exactly 4 occurrences of every day-of-week regardless of which day
-// "today" is, so this can never under-fill the real resolved window no matter when it runs.
+// 28 consecutive days = exactly 4 occurrences of every day-of-week regardless of which day the
+// anchor lands on, so this can never under-fill the real resolved window no matter when it runs.
 function buildCtrlRows() {
   const rows = [];
   for (let d = 0; d < 28; d++) {
