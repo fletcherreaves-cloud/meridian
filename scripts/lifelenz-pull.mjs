@@ -1421,6 +1421,16 @@ async function fetchEmployeeRosterReport(token, scheduleId, employeeIds) {
 // response rows back to a real employment id, since that CSV echoes back NAME ONLY, never the
 // id it was requested with (measured directly off the live response, 2026-11-05 -- confirmed
 // no id/geid column exists in employee_roster_report's CSV at all).
+// rosterInfoById (added for Task 1, job-code-assisted identity matching -- 2026-12-07): one
+// extra loc-scoped read of THIS store's own last-known lifelenz_employee_roster rows for the
+// real employment ids already in `employeeIds` -- i.e. "what job title/hire date did we last
+// record for each real person this store already has shift history for". This is the secondary
+// signal resolveRosterPersonKeys() below uses when a roster CSV row's name doesn't exact-match
+// anyone in nameToId (most commonly a married/maiden-name change between what LifeLenz's shift
+// data has on file -- employee_name above -- and what the roster CSV now reports). Scoped to
+// `employeeIds` (never the whole table) so this stays a small, cheap, per-store query -- the same
+// "scope the read to what this batch actually needs" discipline detectAndRecordLifelenzRoster
+// Changes() below already applies to its own prior-row read.
 async function getRecentShiftIdentities(loc, sinceDate) {
   const { data, error } = await supabase
     .from('lifelenz_shift_assignments')
@@ -1428,7 +1438,7 @@ async function getRecentShiftIdentities(loc, sinceDate) {
     .eq('loc', loc)
     .gte('date', toISO(sinceDate))
     .not('assigned_employment_id', 'is', null);
-  if (error) { console.warn(`[employee-roster] identity lookup failed for ${loc}: ${error.message}`); return { employeeIds: [], nameToId: new Map() }; }
+  if (error) { console.warn(`[employee-roster] identity lookup failed for ${loc}: ${error.message}`); return { employeeIds: [], nameToId: new Map(), rosterInfoById: new Map() }; }
   const nameToId = new Map(); // normalized name -> id, or 'AMBIGUOUS' when 2+ distinct ids share a name at this store
   const employeeIds = new Set();
   for (const r of (data || [])) {
@@ -1440,7 +1450,24 @@ async function getRecentShiftIdentities(loc, sinceDate) {
     if (existing === undefined) nameToId.set(key, r.assigned_employment_id);
     else if (existing !== 'AMBIGUOUS' && existing !== r.assigned_employment_id) nameToId.set(key, 'AMBIGUOUS');
   }
-  return { employeeIds: [...employeeIds], nameToId };
+
+  const rosterInfoById = new Map(); // real employment id -> { jobTitleCode, hireDate }
+  if (employeeIds.size) {
+    const { data: priorRoster, error: priorErr } = await supabase
+      .from('lifelenz_employee_roster')
+      .select('person_key,job_title_code,hire_date')
+      .eq('loc', loc)
+      .in('person_key', [...employeeIds]);
+    if (priorErr) {
+      console.warn(`[employee-roster] job-code candidate lookup failed for ${loc}: ${priorErr.message}`);
+    } else {
+      for (const r of (priorRoster || [])) {
+        if (!r.person_key || !r.job_title_code) continue; // no signal to offer -- never a candidate
+        rosterInfoById.set(r.person_key, { jobTitleCode: r.job_title_code, hireDate: r.hire_date || null });
+      }
+    }
+  }
+  return { employeeIds: [...employeeIds], nameToId, rosterInfoById };
 }
 
 // Resolves each roster row's person_key to a real assignedEmploymentId by exact (loc, name)
@@ -1450,31 +1477,90 @@ async function getRecentShiftIdentities(loc, sinceDate) {
 // person's history). A resolved key is what lets the Pay Rate History panel join this row to
 // the person's own measured crew hours for $ impact; a synthetic key still persists and is
 // still diffable, just not joinable.
-function resolveRosterPersonKeys(rows, nameToId) {
-  let ambiguous = 0, unresolved = 0;
-  const out = rows.map(r => {
+//
+// ── Job-code-assisted matching (Task 1, 2026-12-07) ─────────────────────────────────────────────
+// A name that fails the exact match above most commonly means a married/maiden-name change
+// between what LifeLenz's shift data has on file for a real employment id (nameToId, built from
+// lifelenz_shift_assignments.employee_name) and what THIS run's roster CSV now reports (a
+// married name the shift system hasn't picked up yet, or vice versa) -- not a brand-new person.
+// Before falling back to a synthetic key, try a SECOND signal: does exactly one real employment
+// id among `rosterInfoById` (this store's own real ids with a last-known job_title_code, from
+// getRecentShiftIdentities()) share this row's SAME job_title_code, with no other plausible
+// candidate? `hireDate` is cross-checked too when both sides have one, as extra confidence, but
+// is never required on its own -- the roster CSV's own hireDate can legitimately be missing.
+//
+// This deliberately mirrors nameToId's own 'AMBIGUOUS' discipline: 0 candidates (no signal) or
+// 2+ candidates (genuinely ambiguous -- can't tell which of two people with the same job title at
+// this store is the right one) both fall through to the SAME unresolved synthetic-key path as
+// before, unchanged. Only a UNIQUE candidate resolves, and a job-code resolution is never
+// indistinguishable from a clean name match -- it is flagged `matchedBy: 'job_code'` on the
+// returned row (clean exact-name matches carry no `matchedBy` at all) so nothing downstream
+// (the Sync Exceptions UI, the roster snapshot, the change log) can mistake "looks like this
+// person, by job title + store, not by name" for an actually-confirmed identity. An id already
+// claimed by an exact NAME match this same run is never also offered as a job-code candidate --
+// one real id cannot resolve two different CSV rows in the same pass.
+function resolveRosterPersonKeys(rows, nameToId, rosterInfoById = new Map()) {
+  let ambiguous = 0, unresolved = 0, jobCodeMatched = 0, jobCodeAmbiguous = 0;
+  const usedIds = new Set();
+
+  // Pass 1: exact name match (unchanged), recording which real ids this run's rows already claim
+  // by name so pass 2 never offers one of them again as a job-code candidate.
+  const firstPass = rows.map(r => {
     const key = normalizeRosterName(r.firstName, r.lastName);
     const id = nameToId.get(key);
-    if (id === 'AMBIGUOUS') { ambiguous++; return { ...r, personKey: `name:${key}`, resolved: false }; }
-    if (id) return { ...r, personKey: id, resolved: true };
+    if (id === 'AMBIGUOUS') return { r, key, nameId: 'AMBIGUOUS' };
+    if (id) { usedIds.add(id); return { r, key, nameId: id }; }
+    return { r, key, nameId: null };
+  });
+
+  const out = firstPass.map(({ r, key, nameId }) => {
+    if (nameId === 'AMBIGUOUS') { ambiguous++; return { ...r, personKey: `name:${key}`, resolved: false }; }
+    if (nameId) return { ...r, personKey: nameId, resolved: true };
+
+    // Pass 2: job-code candidate search, only for rows the exact-name pass couldn't place.
+    if (r.jobTitleCode) {
+      const candidates = [...rosterInfoById.entries()].filter(([id, info]) =>
+        !usedIds.has(id) && info.jobTitleCode === r.jobTitleCode &&
+        (!r.hireDate || !info.hireDate || toDateStr(r.hireDate) === info.hireDate));
+      if (candidates.length === 1) {
+        const [id] = candidates[0];
+        usedIds.add(id); jobCodeMatched++;
+        return { ...r, personKey: id, resolved: true, matchedBy: 'job_code' };
+      }
+      if (candidates.length > 1) jobCodeAmbiguous++;
+    }
     unresolved++;
     return { ...r, personKey: `name:${key}`, resolved: false };
   });
-  return { rows: out, ambiguous, unresolved };
+  return { rows: out, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous };
 }
 
+let _matchedByColWarned = false;
 async function upsertEmployeeRoster(rows) {
   if (!rows.length) return 0;
   const now = new Date().toISOString();
+  // matched_by (Task 1, 2026-12-07): null for a clean exact-name match (today's behavior,
+  // unchanged); 'job_code' when resolveRosterPersonKeys() placed this row by job title + store
+  // instead of name -- see schema-lifelenz-employee-roster-matched-by.sql (DRAFT) for the column
+  // this writes to and why it lives on the wage-gated snapshot rather than a broadly-readable one.
   const upsert = rows.map(r => ({
     loc: r.loc, person_key: r.personKey, full_name: r.fullName || null,
     job_title_code: r.jobTitleCode, hire_date: toDateStr(r.hireDate),
     restaurant_start_date: toDateStr(r.restaurantStartDate), status: r.status,
     termination_date: toDateStr(r.terminationDate), termination_reason: r.terminationReason,
-    pay_rate: r.payRate, updated_at: now,
+    pay_rate: r.payRate, matched_by: r.matchedBy || null, updated_at: now,
   }));
-  const { error } = await supabase.from('lifelenz_employee_roster')
+  let { error } = await supabase.from('lifelenz_employee_roster')
     .upsert(upsert, { onConflict: 'tenant_id,loc,person_key' });
+  // Degrade gracefully if the DRAFT matched_by migration hasn't been run yet -- a missing column
+  // (Postgres 42703) must never take down the WHOLE roster save, just drop the one new field and
+  // retry once. Warned loudly (once) so the gap doesn't go unnoticed, same posture as the sibling
+  // "has the draft migration been run?" warnings this file already has for lifelenz_roster_status_changes.
+  if (error && error.code === '42703' && /matched_by/.test(error.message || '')) {
+    if (!_matchedByColWarned) { console.warn('[employee-roster] matched_by column missing (has schema-lifelenz-employee-roster-matched-by.sql been run?) -- saving without it:', error.message); _matchedByColWarned = true; }
+    const fallback = upsert.map(({ matched_by, ...rest }) => rest);
+    ({ error } = await supabase.from('lifelenz_employee_roster').upsert(fallback, { onConflict: 'tenant_id,loc,person_key' }));
+  }
   if (error) { console.warn('[employee-roster] upsert error:', error.message); return 0; }
   return upsert.length;
 }
@@ -1641,7 +1727,7 @@ async function detectAndRecordLifelenzRosterChanges(rows) {
 async function pullEmployeeRoster(token, schedules, today = new Date()) {
   const since = addDay(today, -60);
   console.log(`[employee-roster] pulling crew pay-rate ground truth for ${schedules.length} store(s)…`);
-  let totalRows = 0, totalSaved = 0, totalChanges = 0, totalStatusChanges = 0, totalAmbiguous = 0, totalUnresolved = 0, fetchFailed = false;
+  let totalRows = 0, totalSaved = 0, totalChanges = 0, totalStatusChanges = 0, totalAmbiguous = 0, totalUnresolved = 0, totalJobCodeMatched = 0, totalJobCodeAmbiguous = 0, fetchFailed = false;
   const touchedLocs = [];
   for (const schedule of schedules) {
     const scheduleId = schedule.id || schedule.scheduleId;
@@ -1649,7 +1735,7 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     if (!loc) continue;
     touchedLocs.push(loc);
 
-    const { employeeIds, nameToId } = await getRecentShiftIdentities(loc, since);
+    const { employeeIds, nameToId, rosterInfoById } = await getRecentShiftIdentities(loc, since);
     if (!employeeIds.length) continue;
 
     let rawRows;
@@ -1661,16 +1747,17 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     }
     if (!rawRows.length) continue;
 
-    const { rows, ambiguous, unresolved } = resolveRosterPersonKeys(rawRows, nameToId);
+    const { rows, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous } = resolveRosterPersonKeys(rawRows, nameToId, rosterInfoById);
     totalAmbiguous += ambiguous; totalUnresolved += unresolved;
+    totalJobCodeMatched += jobCodeMatched; totalJobCodeAmbiguous += jobCodeAmbiguous;
 
     const { payRate: changes, status: statusChanges } = await detectAndRecordLifelenzRosterChanges(rows);
     const saved = await upsertEmployeeRoster(rows);
     const contactSaved = await upsertEmployeeContact(rows);
     totalRows += rows.length; totalSaved += saved; totalChanges += changes; totalStatusChanges += statusChanges;
-    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${statusChanges} status change(s),${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id`);
+    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${statusChanges} status change(s),${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id${jobCodeMatched ? ` (${jobCodeMatched} via job title + store, not name -- please confirm)` : ''}`);
   }
-  console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded, ${totalStatusChanges} status change(s) recorded${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
+  console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded, ${totalStatusChanges} status change(s) recorded${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${totalJobCodeMatched ? `, ${totalJobCodeMatched} resolved via job title + store (not name) -- flagged for confirmation` : ''}${totalJobCodeAmbiguous ? `, ${totalJobCodeAmbiguous} job-code candidate set(s) ambiguous (left unresolved)` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
 
   // Cross-loc duplicate cleanup (see reconcileRosterLocDuplicates()'s own header comment) --
   // runs ONCE per pullEmployeeRoster() call, after every schedule this run touched has already
