@@ -6,7 +6,7 @@
 // this report is the retrospective view that detector has never had.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { buildPriceChangeImpactReport, priceChangeDailyRows, DEFAULT_WINDOW_DAYS } from '../engine/price-change-impact.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -56,7 +56,7 @@ export function PriceChangeImpactPanel({ ds, stores, onClose }) {
   const getExportData = () => ({
     title: 'Price Change Impact',
     headers: ['Store', ...COLS.map(c => c.label)],
-    rows: (rows || []).map(r => [sNameC(r.loc) || r.name, ...COLS.map(c => c.fmt(r[c.key]))]),
+    rows: (rows || []).map(r => [sName(r.loc) || r.name, ...COLS.map(c => c.fmt(r[c.key]))]),
   });
 
   return h(ReportShell, {
@@ -85,7 +85,7 @@ export function PriceChangeImpactPanel({ ds, stores, onClose }) {
             h('tbody', null, ...sorted.map((r, i) => {
               const rowKey = r.loc + '|' + r.date;
               return tr({ key: rowKey, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-                td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
+                td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sName(r.loc) || r.name),
                 ...COLS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, c.fmt(r[c.key]))),
                 td({ style: { padding: '5px 8px' } }, btn({ className: 'btn btn-sm', onClick: () => setDrillKey(drillKey === rowKey ? null : rowKey) }, drillKey === rowKey ? 'Hide days' : 'Days')),
               );
@@ -93,7 +93,7 @@ export function PriceChangeImpactPanel({ ds, stores, onClose }) {
           ),
         ),
     drillRow && div({ style: { marginTop: 14 } },
-      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillRow.loc) || drillRow.name} — daily sales/guests, ${DEFAULT_WINDOW_DAYS} days before/after the ${drillRow.date} change`),
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillRow.loc) || drillRow.name} — daily sales/guests, ${DEFAULT_WINDOW_DAYS} days before/after the ${drillRow.date} change`),
       !drillRows.length
         ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily sales/guest data around this change date.')
         : div({ style: { overflowX: 'auto' } },

@@ -354,7 +354,7 @@ export function ScheduleRetentionSection({ ds, stores }) {
   const { pre, post } = React.useMemo(() => splitWeeksAtMark(weeks, markedWeekKey), [weeks, markedWeekKey]);
   const preSet = React.useMemo(() => new Set(pre.map(w => w.weekKey)), [pre]);
 
-  const storeLabel = loc ? sNameC(loc) : null;
+  const storeLabel = loc ? sName(loc) : null;
   const periodLabel = weeks.length ? 'Wk of ' + wkLabel(weeks[0].weekStart) + ' → Wk of ' + wkLabel(weeks[weeks.length - 1].weekStart) : '';
 
   // ── Inline SVG sparkline factory — dispatch #140 item 5 generalizes the old laborPct-only
@@ -685,7 +685,7 @@ export function ScheduleRetentionRollupSection({ ds, stores, settings }) {
   const scopeLabel = scope.level === 'all' ? 'All Locations'
     : scope.level === 'state' ? (tree.states.find(s => s.id === scope.id)?.label || scope.id)
     : scope.level === 'patch' ? (tree.patches.find(p => p.id === scope.id)?.label || scope.id)
-    : scope.id ? sNameC(scope.id) : '';
+    : scope.id ? sName(scope.id) : '';
 
   const th = t => h('th', { key: t, style: { textAlign: t === 'Group' ? 'left' : 'right', padding: '6px 8px', fontSize: 9.5, textTransform: 'uppercase', color: 'var(--text3)', whiteSpace: 'nowrap' } }, t);
   const td = (v, style) => h('td', { style: { textAlign: 'right', padding: '6px 8px', fontSize: 11, fontFamily: 'var(--mono)', whiteSpace: 'nowrap', ...style } }, v);

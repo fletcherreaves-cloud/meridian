@@ -9,7 +9,7 @@
 // matched -- see PRs #2127/#2129 and the DoorDash dispatch). ONE view for both platforms, per
 // the owner's own framing ("tie in to our reconciliation") -- not a second silo.
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle } from '../components/PanelControls.js';
 import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily, loadDoorDashTransactions, loadDoorDashPayoutSummary } from '../lib/supabase.js';
@@ -76,7 +76,7 @@ function PeriodsTable({ rows, kbPayoutStatus = 'delivery_payout_status', detailL
         }),
       )),
       h('tbody', null, ...rows.map((r, i) => h('tr', { key: r.loc + '-' + r.payoutReferenceId + '-' + i, style: { borderTop: '.5px solid var(--bdr)' } },
-        h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sNameC(r.loc)),
+        h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sName(r.loc)),
         h('td', { style: { padding: '5px 10px', color: 'var(--text3)', whiteSpace: 'nowrap' } }, fDate(r.payoutDate)),
         h('td', {
           style: { padding: '5px 10px', color: 'var(--text3)', whiteSpace: 'nowrap' },
@@ -155,7 +155,7 @@ function OrdersTable({ rows, vendor = 'uber', kbSplitTax = 'delivery_split_tax' 
         }),
       )),
       h('tbody', null, ...rows.map((r, i) => h('tr', { key: r.loc + '-' + r.orderId + '-' + i, style: { borderTop: '.5px solid var(--bdr)' } },
-        h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sNameC(r.loc)),
+        h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sName(r.loc)),
         h('td', { style: { padding: '5px 10px', color: 'var(--text3)', fontFamily: 'monospace', fontSize: 10.5 } }, r.orderId),
         h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.salesExclTax)),
         h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.taxOnSales)),
@@ -194,7 +194,7 @@ function DailyCompareTable({ rows, otherLabel = 'Uber', otherTaxKey = 'uberTax',
       h('tbody', null, ...rows.map((r, i) => {
         const flagged = r.taxDelta == null || Math.abs(r.taxDelta) > 1;
         return h('tr', { key: r.loc + '-' + r.date + '-' + i, style: { borderTop: '.5px solid var(--bdr)' } },
-          h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sNameC(r.loc)),
+          h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, sName(r.loc)),
           h('td', { style: { padding: '5px 10px', color: 'var(--text3)', whiteSpace: 'nowrap' } }, r.date),
           h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r.qsrTax)),
           h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fMoney(r[otherTaxKey])),
@@ -223,7 +223,7 @@ function FacilitatorRemittanceTable({ rows, totalRow }) {
     key: isTotal ? 'total' : r.loc,
     style: { borderTop: isTotal ? '1px solid var(--bdr)' : '.5px solid var(--bdr)', fontWeight: isTotal ? 800 : 400, background: isTotal ? 'var(--surf2)' : 'transparent' },
   },
-    h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, isTotal ? 'District Total' : sNameC(r.loc)),
+    h('td', { style: { padding: '5px 10px', color: 'var(--text)' } }, isTotal ? 'District Total' : sName(r.loc)),
     h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: '#10b981' } }, fMoney(r.facilitatorRemitted)),
     h('td', { style: { padding: '5px 10px', textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: r.selfRemitRemaining > 0.01 ? '#f59e0b' : 'var(--text)' } }, fMoney(r.selfRemitRemaining)),
     h('td', {
@@ -421,7 +421,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
         ),
         noRateLocs.length > 0 && div({
           style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '.5px solid rgba(245,158,11,.3)', borderRadius: 'var(--r)', padding: '8px 12px' },
-        }, '⚠ No store tax rate on file yet for: ' + noRateLocs.map(l => sNameC(l)).join(', ') + ' — add it to the Organization Structure workbook\'s Locations sheet (Combined_Sales_Tax_Rate) and re-upload.'),
+        }, '⚠ No store tax rate on file yet for: ' + noRateLocs.map(l => sName(l)).join(', ') + ' — add it to the Organization Structure workbook\'s Locations sheet (Combined_Sales_Tax_Rate) and re-upload.'),
         div(null,
           div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', marginBottom: 8 } }, 'Payout Periods'),
           h(PeriodsTable, { rows: periodRows }),
@@ -494,7 +494,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
             ),
             ddNoRateLocs.length > 0 && div({
               key: 'dd-norate', style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '.5px solid rgba(245,158,11,.3)', borderRadius: 'var(--r)', padding: '8px 12px' },
-            }, '⚠ No store tax rate on file yet for: ' + ddNoRateLocs.map(l => sNameC(l)).join(', ') + ' — add it to the Organization Structure workbook\'s Locations sheet (Combined_Sales_Tax_Rate) and re-upload.'),
+            }, '⚠ No store tax rate on file yet for: ' + ddNoRateLocs.map(l => sName(l)).join(', ') + ' — add it to the Organization Structure workbook\'s Locations sheet (Combined_Sales_Tax_Rate) and re-upload.'),
             div({ key: 'dd-periods' },
               div({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text)', marginBottom: 8 } }, 'Payout Periods'),
               h(PeriodsTable, { rows: ddPeriodRows, kbPayoutStatus: 'delivery_payout_status_doordash', detailLabel: 'Detailed Transactions' }),

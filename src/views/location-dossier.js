@@ -20,7 +20,7 @@
 // staged loaders have resolved so far, same as every other reactive panel in this app.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$, fP, fN } from '../utils/fmt.js';
 import {
   dossierWindows, buildFactualGrid, dossierSparklineSeries, DOSSIER_METRICS, topFindings, dossierStoreContext, dossierTrends, dossierCorrelations, topCorrelations,
@@ -238,7 +238,7 @@ export function LocationDossierPanel({ ds, stores, userRole, orgRoles, onClose }
   const getExportData = () => {
     if (!selection?.loc || !grid) return { title: 'Location Dossier', headers: [], rows: [] };
     return {
-      title: 'Location Dossier — ' + (sNameC(selection.loc) || selection.loc),
+      title: 'Location Dossier — ' + (sName(selection.loc) || selection.loc),
       headers: ['Metric', ...selection.windows.map(w => w.label)],
       rows: grid.map(g => [g.label, ...selection.windows.map(w => fmtDossierVal(g.values[w.id], g.unit))]),
     };
@@ -251,7 +251,7 @@ export function LocationDossierPanel({ ds, stores, userRole, orgRoles, onClose }
       const lines = grid.map(g => g.label + ': ' + selection.windows.map(w => w.label + '=' + fmtDossierVal(g.values[w.id], g.unit)).join(', '));
       const { headline } = topFindings(allFindings);
       const prompt = 'You are a McDonald\'s District Manager writing a one-paragraph plain-language summary of ' +
-        'this store\'s current state for a busy operator. Store: ' + (sNameC(selection.loc) || selection.loc) + '.\n\n' +
+        'this store\'s current state for a busy operator. Store: ' + (sName(selection.loc) || selection.loc) + '.\n\n' +
         'METRICS ACROSS WINDOWS:\n' + lines.join('\n') + '\n\n' +
         'TOP FINDINGS:\n' + (headline.map(f => '- ' + f.m).join('\n') || 'None flagged.') + '\n\n' +
         'Write 1 paragraph, plain language, naming the number AND what to do about it. No bullet points. Maximum 120 words.';
@@ -276,7 +276,7 @@ export function LocationDossierPanel({ ds, stores, userRole, orgRoles, onClose }
           ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Loading…')
           : div(null,
           div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' } },
-            span({ style: { fontSize: 16, fontWeight: 800, color: 'var(--text)' } }, sNameC(selection.loc) || selection.loc),
+            span({ style: { fontSize: 16, fontWeight: 800, color: 'var(--text)' } }, sName(selection.loc) || selection.loc),
             selection.store.gm && span({ style: { fontSize: 10, color: 'var(--text2)' } }, 'GM: ', selection.store.gm),
             selection.store.sup && span({ style: { fontSize: 10, color: 'var(--text2)' } }, 'Sup: ', selection.store.sup),
             selection.store.operator && span({ style: { fontSize: 10, color: 'var(--text2)' } }, 'Op: ', selection.store.operator),

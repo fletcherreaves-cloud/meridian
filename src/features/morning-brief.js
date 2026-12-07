@@ -379,7 +379,7 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
     .sort((a,b)=>b.year!==a.year?b.year-a.year:b.month-a.month)[0]||null;
 
   return {
-    loc, name: sNameC(loc),
+    loc, name: sName(loc),
     // #363 — was a stale hardcoded SUPERVISOR_PATCHES map (short last names, several locs
     // wrong vs the live org — e.g. it had '43701' under 'Podroza' where the live
     // DEF_SETTINGS.supervisorGroups has it under 'Brad Denley'). whoRan is the same

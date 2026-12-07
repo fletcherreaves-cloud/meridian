@@ -199,8 +199,11 @@ describe('NotificationBell — dropdown', () => {
     expect(loadAppNotifications).toHaveBeenCalled();
     expect(document.body.textContent).toContain('Notifications');
     expect(document.body.textContent).not.toContain('EOM Count Notifications'); // header is generic now
-    // Store names resolved via sNameC (real Meridian store names for 3708/5183), not blank.
-    expect(document.querySelector('[data-notif-row="n1"]').textContent).not.toContain('3708');
+    // Store names resolved via sName (real Meridian store names for 3708/5183), not blank --
+    // now rendered as "<number> — <name>" (store number alongside name, 2026-12-07; see
+    // memory/finding-store-number-alongside-name-2026-12-07.md), so the row DOES contain '3708',
+    // just as part of the real resolved label rather than a blank/raw-loc fallback.
+    expect(document.querySelector('[data-notif-row="n1"]').textContent).toContain('3708 — Ardmore-Broadway');
     expect(document.body.textContent).toContain('Food + Condiment complete');
     expect(document.body.textContent).toContain('Paper complete');
     // The generic, non-EOM row renders too, with its own title/detail.

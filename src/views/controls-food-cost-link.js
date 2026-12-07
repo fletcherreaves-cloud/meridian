@@ -6,7 +6,7 @@
 // shown side by side before.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { buildControlsFoodCostReport, CONTROLS_FOOD_COST_METRICS, CONTROLS_LINK_METRICS, controlsFoodCostDailyRows } from '../engine/controls-food-cost-link.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -43,7 +43,7 @@ export function ControlsFoodCostLinkPanel({ ds, stores, onClose }) {
   const getExportData = () => ({
     title: 'Controls ↔ Food Cost Linkage',
     headers: ['Store', 'Month', ...CONTROLS_FOOD_COST_METRICS.map(m => m.label)],
-    rows: (rows || []).map(r => [sNameC(r.loc) || r.name, r.month, ...CONTROLS_FOOD_COST_METRICS.map(m => _fmt(r[m.key], m.unit))]),
+    rows: (rows || []).map(r => [sName(r.loc) || r.name, r.month, ...CONTROLS_FOOD_COST_METRICS.map(m => _fmt(r[m.key], m.unit))]),
   });
 
   return h(ReportShell, {
@@ -73,7 +73,7 @@ export function ControlsFoodCostLinkPanel({ ds, stores, onClose }) {
             h('tbody', null, ...sorted.map((r, i) => {
               const rowKey = r.loc + '|' + r.month;
               return tr({ key: rowKey, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-                td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
+                td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sName(r.loc) || r.name),
                 td({ style: { padding: '5px 8px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, r.month),
                 ...CONTROLS_FOOD_COST_METRICS.map(m => td({ key: m.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, _fmt(r[m.key], m.unit))),
                 td({ style: { padding: '5px 8px' } }, btn({ className: 'btn btn-sm', onClick: () => setDrillKey(drillKey === rowKey ? null : rowKey) }, drillKey === rowKey ? 'Hide days' : 'Days')),
@@ -82,7 +82,7 @@ export function ControlsFoodCostLinkPanel({ ds, stores, onClose }) {
           ),
         ),
     drillRow && div({ style: { marginTop: 14 } },
-      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillRow.loc) || drillRow.name} — daily Controls detail for ${drillRow.month} (FOB's own ratios are monthly-only and have no daily equivalent to drill into)`),
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillRow.loc) || drillRow.name} — daily Controls detail for ${drillRow.month} (FOB's own ratios are monthly-only and have no daily equivalent to drill into)`),
       !drillRows.length
         ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily Controls data for this store/month.')
         : div({ style: { overflowX: 'auto' } },

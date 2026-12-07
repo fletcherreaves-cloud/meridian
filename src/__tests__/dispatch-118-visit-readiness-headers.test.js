@@ -12,14 +12,17 @@ import { act } from 'react';
 
 import { VisitReadinessPanel } from '../views/visit-readiness.js';
 import { daysSince } from '../engine/visit-readiness.js';
-import { DEFAULT_TARGETS, STORE_NAMES } from '../constants.js';
+import { DEFAULT_TARGETS, sName } from '../constants.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const LOCS = Object.keys(DEFAULT_TARGETS).slice(0, 2);
 const [VISITED_LOC, NO_VISIT_LOC] = LOCS;
-const VISITED_NAME = STORE_NAMES[VISITED_LOC] || ('Store ' + VISITED_LOC);
-const NO_VISIT_NAME = STORE_NAMES[NO_VISIT_LOC] || ('Store ' + NO_VISIT_LOC);
+// Store number now shown alongside the name (sName, not bare STORE_NAMES lookup) -- see
+// memory/finding-store-number-alongside-name-2026-12-07.md. Reusing the real helper here
+// instead of re-deriving the format keeps this fixture from drifting out of sync with it.
+const VISITED_NAME = sName(VISITED_LOC);
+const NO_VISIT_NAME = sName(NO_VISIT_LOC);
 const recent = n => new Date(Date.now() - n * 864e5);
 
 // Same shape as visit-readiness-caption.test.js's goodRows() -- enough metric coverage per

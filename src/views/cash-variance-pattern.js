@@ -7,7 +7,7 @@
 // "verify, don't accuse" convention).
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { buildCashVariancePatternReport, CASH_VARIANCE_METRICS, cashVarianceDailyRows } from '../engine/cash-variance-pattern.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -46,7 +46,7 @@ export function CashVariancePatternPanel({ ds, stores, onClose }) {
   const getExportData = () => ({
     title: 'Cash Variance Pattern',
     headers: ['Store', 'Day of Week', 'Days Observed', ...CASH_VARIANCE_METRICS.map(m => m.label)],
-    rows: (rows || []).map(r => [sNameC(r.loc) || r.name, r.dowLabel, r.n, ...CASH_VARIANCE_METRICS.map(m => _fmt(r[m.key], m.unit))]),
+    rows: (rows || []).map(r => [sName(r.loc) || r.name, r.dowLabel, r.n, ...CASH_VARIANCE_METRICS.map(m => _fmt(r[m.key], m.unit))]),
   });
 
   return h(ReportShell, {
@@ -77,7 +77,7 @@ export function CashVariancePatternPanel({ ds, stores, onClose }) {
             h('tbody', null, ...sorted.map((r, i) => {
               const rowKey = r.loc + '|' + r.dow;
               return tr({ key: rowKey, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-                td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.name),
+                td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sName(r.loc) || r.name),
                 td({ style: { padding: '5px 8px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, r.dowLabel),
                 td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text3)' } }, r.n),
                 ...CASH_VARIANCE_METRICS.map(m => td({ key: m.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, _fmt(r[m.key], m.unit))),
@@ -87,7 +87,7 @@ export function CashVariancePatternPanel({ ds, stores, onClose }) {
           ),
         ),
     drillRow && div({ style: { marginTop: 14 } },
-      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillRow.loc) || drillRow.name} — ${drillRow.dowLabel}s (${drillRows.length} day${drillRows.length === 1 ? '' : 's'} behind this average)`),
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillRow.loc) || drillRow.name} — ${drillRow.dowLabel}s (${drillRows.length} day${drillRows.length === 1 ? '' : 's'} behind this average)`),
       !drillRows.length
         ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No individual days found for this store/day-of-week combination.')
         : div({ style: { overflowX: 'auto' } },

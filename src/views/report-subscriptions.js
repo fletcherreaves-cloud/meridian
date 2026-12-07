@@ -7,7 +7,7 @@
 // today these drive in-app, pre-scoped launch only.
 import * as React from 'react';
 import { loadReportSubs, saveReportSubs } from '../lib/supabase.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
 import { ONEPAGER_PANELS } from './above-store-onepager.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -87,7 +87,7 @@ const scopeLabel = (scope, groups) => {
   if (scope === 'ok') return 'Oklahoma';
   if (scope === 'fl') return 'Florida';
   if (String(scope).startsWith('grp:')) return 'Patch: ' + scope.slice(4);
-  return sNameC(scope) || scope;
+  return sName(scope) || scope;
 };
 // A short, stable id without Date.now()/Math.random() (unavailable in some contexts) — index+scope+report.
 const mkId = (list) => 'sub' + (list.reduce((m, s) => Math.max(m, +(String(s.id).replace(/\D/g, '')) || 0), 0) + 1);

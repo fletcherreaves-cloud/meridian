@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { sName, sNameC, OPTIONAL_PANELS } from '../constants.js';
+import { sName, OPTIONAL_PANELS } from '../constants.js';
 import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
 import { SignOutBtn, ChangePasswordBtn } from '../components/AuthGate.js';
@@ -757,7 +757,7 @@ function NotificationRow({ row, onClick, onDismiss }) {
   },
     div({ style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 } },
       unread && span({ title: 'Unread', style: { width: 6, height: 6, borderRadius: '50%', background: 'var(--gold)', flexShrink: 0 } }),
-      span({ style: { fontSize: '11px', fontWeight: 700, color: 'var(--text)' } }, sNameC(row.loc)),
+      span({ style: { fontSize: '11px', fontWeight: 700, color: 'var(--text)' } }, sName(row.loc)),
       span({ style: { fontSize: '9px', color: 'var(--text3)', marginLeft: 'auto', whiteSpace: 'nowrap' } }, timeAgoShort(row.created_at)),
       h(DismissBtn, { onDismiss: () => onDismiss(row) })
     ),
@@ -850,7 +850,7 @@ function GenericNotificationRow({ row, onClick, onDismiss }) {
     div({ style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: row.detail ? 3 : 0 } },
       unread && span({ title: 'Unread', style: { width: 6, height: 6, borderRadius: '50%', background: 'var(--gold)', flexShrink: 0 } }),
       span({ title: row.severity, style: { width: 6, height: 6, borderRadius: '50%', background: SEVERITY_COLOR[row.severity] || SEVERITY_COLOR.info, flexShrink: 0 } }),
-      span({ style: { fontSize: '11px', fontWeight: 700, color: 'var(--text)' } }, row.loc ? `${sNameC(row.loc)} — ${row.title}` : row.title),
+      span({ style: { fontSize: '11px', fontWeight: 700, color: 'var(--text)' } }, row.loc ? `${sName(row.loc)} — ${row.title}` : row.title),
       span({ style: { fontSize: '9px', color: 'var(--text3)', marginLeft: 'auto', whiteSpace: 'nowrap' } }, timeAgoShort(row.created_at)),
       h(DismissBtn, { onDismiss: () => onDismiss(row) })
     ),
@@ -1220,7 +1220,7 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
   const viewTitle = view==='command'?'Home':
     view==='district'?'District Overview':
     view==='org'?'Org Structure':
-    view==='store'&&selStore?sNameC(selStore)||'Store Detail':
+    view==='store'&&selStore?sName(selStore)||'Store Detail':
     'Meridian';
 
   // Week label for projection context

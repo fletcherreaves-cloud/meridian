@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { simpleSelectStyle } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { computeFobReferenceTable, FOB_REFERENCE_METRICS } from '../engine/fob-reference.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -58,7 +58,7 @@ export function FobReferenceTablePanel({ ds, stores, onClose }) {
   // Flattened one-row-per-store view of the currently selected metric -- sortable by any window
   // column directly (useSortedRows sorts on a row's own fields, not a nested per-metric lookup).
   const displayRows = useMemo(() => (rows || []).map(r => ({
-    loc: r.loc, name: sNameC(r.loc) || r.loc, ...r.metrics[metric.key],
+    loc: r.loc, name: sName(r.loc) || r.loc, ...r.metrics[metric.key],
   })), [rows, metric]);
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(displayRows);
 
@@ -67,7 +67,7 @@ export function FobReferenceTablePanel({ ds, stores, onClose }) {
     headers: ['Store', 'Metric', ...WINDOW_COLS.map(c => c.label), 'Trend'],
     rows: (rows || []).flatMap(r => FOB_REFERENCE_METRICS.map(m => {
       const cell = r.metrics[m.key];
-      return [sNameC(r.loc) || r.loc, m.label,
+      return [sName(r.loc) || r.loc, m.label,
         ...WINDOW_COLS.map(c => _fmt(cell[c.key], m.kind)), cell.trend];
     })),
   });

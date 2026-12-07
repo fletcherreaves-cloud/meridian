@@ -39,7 +39,7 @@
 //      drill-through link simply doesn't render (no dead buttons), so this panel still works
 //      standalone (e.g. in a test) without the App.js wiring.
 import * as React from 'react';
-import { sNameC, operatorGroups, unpadLoc, INV_ORG_COORDS, STORE_NAMES } from '../constants.js';
+import { sName, operatorGroups, unpadLoc, INV_ORG_COORDS, STORE_NAMES } from '../constants.js';
 import { withAlpha } from '../utils/fmt.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadUserSetting, saveUserSetting, loadInvCountSessions, saveRecommendation } from '../lib/supabase.js';
@@ -623,7 +623,7 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
     if (value.level === 'state') return stateLabel(value.id);
     if (value.level === 'patch') return (tree.patches.find(p => p.id === value.id) || {}).label || value.id;
     if (value.level === 'group') return (tree.groups || []).find(g => g.id === value.id)?.name || value.id;
-    if (value.level === 'store') return sNameC(value.id) || value.id;
+    if (value.level === 'store') return sName(value.id) || value.id;
     if (value.level === 'multi') {
       const ids = value.ids || [];
       // The "add a whole group at once" quick-add (LocationSelector's own dropdown+multi variant)
@@ -786,7 +786,7 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
   const scopeTag = viewAsScope && (altitude === 'store' || altitude === 'patch') && span({
     style: { fontSize: 11, fontWeight: 700, color: 'var(--amber,#f5bc00)', background: 'var(--surf2,#f3f4f6)',
       border: '1px solid var(--amber,#f5bc00)', borderRadius: 999, padding: '3px 10px' },
-  }, '@ ' + (altitude === 'store' ? sNameC(viewAsScope) : viewAsScope));
+  }, '@ ' + (altitude === 'store' ? sName(viewAsScope) : viewAsScope));
 
   // The Huddle (owner request 2026-11-08, Phase 1) -- scope/date key for the cached AI
   // narrative; see src/engine/huddle-narrative.js. ✅ CORRECTED 2026-11-09 (owner bug report —

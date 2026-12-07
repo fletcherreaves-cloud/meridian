@@ -206,7 +206,8 @@ describe('AdminReportsTab -- capsule tier row', () => {
     expect(container.textContent).toContain('Organization (all stores)');
     const locationBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Location');
     await act(async () => { locationBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('Location: Ardmore-Broadway'); // the viewer's OWN store, zero extra clicks
+    // Store number now shown alongside the name (sName, not bare sNameC) -- see memory/finding-store-number-alongside-name-2026-12-07.md
+    expect(container.textContent).toContain('Location: 3708 — Ardmore-Broadway'); // the viewer's OWN store, zero extra clicks
   });
 
   // 2026-12-06 (Reports org-tier fix, owner ask: "Organization should be McDok or emerald

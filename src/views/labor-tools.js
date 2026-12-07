@@ -281,7 +281,7 @@ function DARDaypartPanel({stores, ds, settings, onClose}) {
           div({style:{marginBottom:12,padding:'10px 14px',background:'rgba(245,158,11,.07)',
             borderRadius:'var(--r)',border:'.5px solid rgba(245,158,11,.2)',fontSize:'9px',color:'var(--amber)',lineHeight:1.7}},
             span({style:{fontWeight:700}},'Capacity Analysis — '),
-            `For ${sNameC(selLoc)}: `,
+            `For ${sName(selLoc)}: `,
             data.peakGCHour&&`Peak GC hour is ${data.peakGCHour.label} (avg ${Math.round(data.peakGCHour.gc||0)} guests). `,
             data.peakOepeHour&&`Highest OEPE is ${data.peakOepeHour.label} (avg ${Math.round(data.peakOepeHour.oepe||0)}s). `,
             data.peakGCHour&&data.peakOepeHour&&data.peakGCHour.hour===data.peakOepeHour.hour
@@ -557,7 +557,7 @@ function ProductMixPanel({stores, ds, settings, onClose}) {
         h('select',{value:cloudLoc||'',onChange:e=>setCloudLocSel(e.target.value),
           style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'9px',padding:'3px 6px'}},
-          cloudLocs.map(l=>h('option',{key:l,value:l},sNameC(l)))
+          cloudLocs.map(l=>h('option',{key:l,value:l},sName(l)))
         ),
         span({style:{fontSize:'8px',color:'var(--text3)',marginLeft:8}},'Range:'),
         ...['7','30','90','180','all'].map(r=>btn({key:r,className:'btn btn-sm',
@@ -603,7 +603,7 @@ function ProductMixPanel({stores, ds, settings, onClose}) {
             ? (pmixFailed
               ? 'The cloud read failed. Try reopening this panel, or check Data Manager for the pull\'s sync status.'
               : hasCloudPMix
-                ? 'No product-mix rows for '+(cloudLoc?sNameC(cloudLoc):'this store')+' in the selected range. Try a wider range or another store.'
+                ? 'No product-mix rows for '+(cloudLoc?sName(cloudLoc):'this store')+' in the selected range. Try a wider range or another store.'
                 : 'The auto-pull hasn\'t landed any qsr_product_mix rows yet. Check the Manual tab, or Data Manager for the pull\'s sync status.')
             : 'Load Product Mix files (Product_Mix_YYYYMMDD_to_YYYYMMDD_[store].xlsx) to see menu analytics.')
       ):
@@ -611,7 +611,7 @@ function ProductMixPanel({stores, ds, settings, onClose}) {
         // Summary strip
         data&&div({style:{display:'flex',gap:8,marginBottom:14,flexWrap:'wrap'}},
           ...(dataSrc==='cloud'?[
-            {l:'Store',v:sNameC(cloudLoc)},
+            {l:'Store',v:sName(cloudLoc)},
             {l:'Family Groups',v:data.length},
             {l:'Total Units',  v:data.reduce((a,f)=>a+f.units,0).toLocaleString()},
             {l:'Disc Units',   v:data.reduce((a,f)=>a+f.disc,0).toLocaleString()},
@@ -665,7 +665,7 @@ function ProductMixPanel({stores, ds, settings, onClose}) {
         // Top items (cloud only -- item-level grain the manual-upload rollup doesn't carry)
         dataSrc==='cloud'&&cloudTopItems.length>0&&div({style:{marginTop:16}},
           div({style:{fontSize:'9px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.4px',marginBottom:8}},
-            'Top Items — '+sNameC(cloudLoc)+' · '+(cloudRange==='all'?'All Time':cloudRange+'D')),
+            'Top Items — '+sName(cloudLoc)+' · '+(cloudRange==='all'?'All Time':cloudRange+'D')),
           h('table',{style:{width:'100%',borderCollapse:'collapse',fontSize:'9px'}},
             h('thead',null,h('tr',null,
               h('th',{style:{textAlign:'left',padding:'4px 6px',color:'var(--text3)',fontSize:'8px',textTransform:'uppercase',borderBottom:'.5px solid var(--bdr)'}},'Item'),
@@ -3109,7 +3109,7 @@ function PayEventsReportPanel({ stores, ds, onPayEventSaved }) {
       ? div({ style: { fontSize: '10px', color: 'var(--text3)', marginBottom: 16 } }, 'No unexplained AROP jumps right now.')
       : div({ style: { display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 } },
         ...jumps.map(j => div({ key: j.loc, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px', borderRadius: 6, background: 'var(--surf2)', border: '.5px solid rgba(245,158,11,.3)', fontSize: '10px' } },
-          span({ style: { fontWeight: 700, color: 'var(--text)', minWidth: 140 } }, sNameC(j.loc)),
+          span({ style: { fontWeight: 700, color: 'var(--text)', minWidth: 140 } }, sName(j.loc)),
           span({ style: { color: 'var(--text2)', fontFamily: 'var(--mono)' } }, rateStr(j.prior) + ' → ' + rateStr(j.current)),
           span({ style: { color: '#f59e0b', fontWeight: 700, fontFamily: 'var(--mono)' } }, '+' + rateStr(j.delta) + '/hr'),
           btn({ style: { marginLeft: 'auto', fontSize: '9px', padding: '2px 8px', borderRadius: 4, background: 'transparent', color: 'var(--amber)', border: '.5px solid rgba(245,188,0,.4)', cursor: 'pointer' },
@@ -3121,7 +3121,7 @@ function PayEventsReportPanel({ stores, ds, onPayEventSaved }) {
       h('select', { value: newLoc, onChange: e => setNewLoc(e.target.value),
         style: { background: 'var(--surf3)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: '10px', padding: '4px 8px' } },
         h('option', { value: '' }, 'Choose a store…'),
-        ...allLocs.map(l => h('option', { key: l, value: l }, sNameC(l)))),
+        ...allLocs.map(l => h('option', { key: l, value: l }, sName(l)))),
       btn({ className: 'btn btn-sm', disabled: !newLoc, style: { opacity: newLoc ? 1 : .5 },
         onClick: () => { setModalDefaultDate(null); setModalLoc(newLoc); } }, '💰 Log Pay Event')),
 
@@ -3135,7 +3135,7 @@ function PayEventsReportPanel({ stores, ds, onPayEventSaved }) {
             ...['Store', 'Type', 'Effective', '$/hr', 'Who/What', 'AROP before→after', 'Labor % Δ', 'Weekly $ impact', 'Annualized'].map((l, i) =>
               th({ key: i, style: { textAlign: i > 0 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
           h('tbody', null, ...events.map(({ ev, impact }, i) => tr({ key: ev.id || i, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sNameC(ev.loc)),
+            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sName(ev.loc)),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)' } }, (PAY_EVENT_TYPES[ev.raiseType] || {}).label || ev.raiseType),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, ev.effectiveDate),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, ev.amountPerHour != null ? rateStr(ev.amountPerHour) : '—'),
@@ -3220,7 +3220,7 @@ function ScheduleDisciplinePanel({ ds }) {
             ...['Store', 'Edits', 'Hours Δ', 'Cost Δ', 'Last Edit'].map((l, i) =>
               th({ key: i, style: { textAlign: i > 0 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
           tbody(null, ...storeSummary.map((s, i) => tr({ key: s.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sNameC(s.loc)),
+            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sName(s.loc)),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, s.editCount),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, hrs(s.hoursVarianceSum)),
             td({ style: { padding: '5px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'var(--mono)', color: dolColor(s.costVarianceSum) } }, dol(s.costVarianceSum)),
@@ -3240,7 +3240,7 @@ function ScheduleDisciplinePanel({ ds }) {
           tbody(null, ...editors.map((e, i) => tr({ key: e.editedBy, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
             td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, e.editedBy),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, e.editCount),
-            td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text3)', fontSize: '8.5px' } }, e.locs.map(l => sNameC(l)).join(', ')),
+            td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text3)', fontSize: '8.5px' } }, e.locs.map(l => sName(l)).join(', ')),
             td({ style: { padding: '5px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'var(--mono)', color: dolColor(e.costVarianceSum) } }, dol(e.costVarianceSum)),
           )))
         )
@@ -3256,7 +3256,7 @@ function ScheduleDisciplinePanel({ ds }) {
               th({ key: i, style: { textAlign: i > 4 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
           tbody(null, ...recent.map((r, i) => tr({ key: r.loc + '|' + r.editedBy + '|' + r.occurredAt + '|' + i, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
             td({ style: { padding: '5px 8px', color: 'var(--text3)', fontFamily: 'var(--mono)', whiteSpace: 'nowrap' } }, r.occurredAt ? String(r.occurredAt).slice(0, 16).replace('T', ' ') : '—'),
-            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sNameC(r.loc)),
+            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sName(r.loc)),
             td({ style: { padding: '5px 8px', color: 'var(--text2)', fontSize: '8.5px' } }, r.employeeName || '—'),
             td({ style: { padding: '5px 8px', color: 'var(--text2)', fontSize: '8.5px' } }, r.editedBy),
             td({ style: { padding: '5px 8px', color: 'var(--text3)', fontSize: '8.5px' } }, (r.originalValue || '—') + ' → ' + (r.updatedValue || '—')),
@@ -3325,7 +3325,7 @@ function ComplianceAuditPanel({ ds }) {
             ...['Store', 'Violations', 'Cost Penalty', 'Hour Penalty', 'Dismissed', 'Last Violation'].map((l, i) =>
               th({ key: i, style: { textAlign: i > 0 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
           tbody(null, ...storeSummary.map((s, i) => tr({ key: s.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sNameC(s.loc)),
+            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sName(s.loc)),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, s.violationCount),
             td({ style: { padding: '5px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'var(--mono)', color: costColor(s.costPenaltySum) } }, dol(s.costPenaltySum)),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, hrs(s.hourPenaltySum)),
@@ -3363,7 +3363,7 @@ function ComplianceAuditPanel({ ds }) {
           tbody(null, ...employees.map((e, i) => tr({ key: e.employeeName, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
             td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, e.employeeName),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, e.violationCount),
-            td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text3)', fontSize: '8.5px' } }, e.locs.map(l => sNameC(l)).join(', ')),
+            td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text3)', fontSize: '8.5px' } }, e.locs.map(l => sName(l)).join(', ')),
             td({ style: { padding: '5px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'var(--mono)', color: costColor(e.costPenaltySum) } }, dol(e.costPenaltySum)),
           )))
         )
@@ -3379,7 +3379,7 @@ function ComplianceAuditPanel({ ds }) {
               th({ key: i, style: { textAlign: i > 5 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
           tbody(null, ...recent.map((r, i) => tr({ key: r.loc + '|' + r.complianceWarningId + '|' + i, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
             td({ style: { padding: '5px 8px', color: 'var(--text3)', fontFamily: 'var(--mono)', whiteSpace: 'nowrap' } }, r.shiftDate ? String(r.shiftDate).slice(0, 10) : '—'),
-            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sNameC(r.loc)),
+            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sName(r.loc)),
             td({ style: { padding: '5px 8px', color: 'var(--text2)', fontSize: '8.5px' } }, r.employeeName || '—'),
             td({ style: { padding: '5px 8px', color: 'var(--text2)', fontSize: '8.5px' } }, r.category || '—'),
             td({ style: { padding: '5px 8px', color: 'var(--text3)', fontSize: '8.5px' } }, r.title || r.description || '—'),
@@ -3422,7 +3422,7 @@ function EmployeePerformancePanel({ ds }) {
             ...['Store', 'Employees', 'Avg Attendance %', 'Absences', 'Late', 'Discipline', 'Commendations', 'Hours Worked'].map((l, i) =>
               th({ key: i, style: { textAlign: i > 0 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
           tbody(null, ...storeSummary.map((s, i) => tr({ key: s.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sNameC(s.loc)),
+            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sName(s.loc)),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, s.employeeCount),
             td({ style: { padding: '5px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'var(--mono)', color: s.avgAttendanceRate != null && s.avgAttendanceRate < 80 ? '#ef4444' : 'var(--text)' } }, pct1(s.avgAttendanceRate)),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, s.totalAbsences),
@@ -3443,7 +3443,7 @@ function EmployeePerformancePanel({ ds }) {
             ...['Store', 'Employee', 'Attendance %', 'Absences', 'Late', 'Scheduled', 'Worked'].map((l, i) =>
               th({ key: i, style: { textAlign: i > 1 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
           tbody(null, ...lowAttendance.map((r, i) => tr({ key: r.loc + '|' + r.geid, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sNameC(r.loc)),
+            td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, sName(r.loc)),
             td({ style: { padding: '5px 8px', color: 'var(--text2)', fontSize: '8.5px' } }, r.employeeName || '—'),
             td({ style: { padding: '5px 8px', textAlign: 'right', fontWeight: 700, fontFamily: 'var(--mono)', color: '#ef4444' } }, pct1(r.attendanceRate)),
             td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, r.absentCount),

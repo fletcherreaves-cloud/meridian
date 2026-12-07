@@ -21,7 +21,7 @@
 // nothing here depends on an earlier tab's data.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { loadOepeHourlyActivity } from '../lib/supabase.js';
 import { computeDaypartOepeReport, DAYPART_PRESETS, ALL_HOUR_SLOTS, customDaypartSegment, dailyOepeRowsForSegment } from '../engine/daypart-oepe-report.js';
 import { DT_OEPE_WINDOW_COLS, DT_OEPE_DRILL_WINDOW_KEY } from '../engine/dt-oepe-report.js';
@@ -92,7 +92,7 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
   }, [runParams, cacheKey]);
 
   const activeSegLabel = activeSegmentDef?.label || seg;
-  const displayRows = (rows || []).map(r => ({ loc: r.loc, name: sNameC(r.loc) || r.loc, ...r.segments[activeSegmentDef?.key] }));
+  const displayRows = (rows || []).map(r => ({ loc: r.loc, name: sName(r.loc) || r.loc, ...r.segments[activeSegmentDef?.key] }));
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(displayRows);
 
   const drillRows = (drillLoc && runParams && activeSegmentDef)
@@ -102,7 +102,7 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
   const getExportData = () => ({
     title: `OEPE w/o Parked — ${activeSegLabel}`,
     headers: ['Store', ...DT_OEPE_WINDOW_COLS.map(c => c.label)],
-    rows: (rows || []).map(r => [sNameC(r.loc) || r.loc, ...DT_OEPE_WINDOW_COLS.map(c => _fmtSec(r.segments[activeSegmentDef.key][c.key]))]),
+    rows: (rows || []).map(r => [sName(r.loc) || r.loc, ...DT_OEPE_WINDOW_COLS.map(c => _fmtSec(r.segments[activeSegmentDef.key][c.key]))]),
   });
 
   return h(ReportShell, {
@@ -162,7 +162,7 @@ export function DaypartOepeReportPanel({ ds, stores, onClose }) {
               ),
             ),
     drillLoc && div({ style: { marginTop: 14 } },
-      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillLoc) || drillLoc} — daily DT OEPE w/o Parked, ${activeSegLabel}, ${_drillWindowLabel}`),
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillLoc) || drillLoc} — daily DT OEPE w/o Parked, ${activeSegLabel}, ${_drillWindowLabel}`),
       !drillRows.length
         ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily OEPE data for this store/daypart in this window.')
         : div({ style: { overflowX: 'auto' } },
