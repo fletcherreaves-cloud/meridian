@@ -9067,6 +9067,14 @@ export async function loadTimeOffPolicies() {
     // controls how a day figure is FORMATTED for a human to read. See engine/time-off.js's
     // fmtDaysAmount/fmtDaysCount, the two formatters every display call site routes through.
     displayUnit: data.display_unit || 'days', hoursPerDay: Number(data.hours_per_day ?? 8),
+    // Vacation self-service lockdown (owner ask, 2026-12-07) -- "the eligible employees are
+    // required to commit to their vacations prior to the year beginning... lock down the
+    // ability to a user to actually use this app to request a vacation day, rather notify them
+    // of their balance of vacation days only." When true, RequestTab (src/views/time-off.js)
+    // replaces the vacation-bucket submit UI with a contact-your-supervisor message while still
+    // showing the balance; `pto` is unaffected regardless of this value. Added as a setting "for
+    // future use" per the owner's own wording -- defaults false (today's unchanged behavior).
+    vacationSelfServiceLocked: !!data.vacation_self_service_locked,
   };
 }
 
@@ -9082,6 +9090,7 @@ export async function saveTimeOffPolicies(patch) {
   if (patch.prorationMethod != null) row.proration_method = patch.prorationMethod;
   if (patch.displayUnit != null) row.display_unit = patch.displayUnit;
   if (patch.hoursPerDay != null) row.hours_per_day = patch.hoursPerDay;
+  if (patch.vacationSelfServiceLocked != null) row.vacation_self_service_locked = !!patch.vacationSelfServiceLocked;
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'policy.edit', targetType: 'time_off_policies', targetId: '1', after: patch });

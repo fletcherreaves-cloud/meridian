@@ -684,7 +684,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       // hand-written approximation that could drift from what buildTimeOffOnlyOverrideRows
       // actually computes.
       expect(rows).toEqual(buildTimeOffOnlyOverrideRows('new-profile-id', {
-        note: 'Added via Time Off > Users & Balances, Time Off only',
+        note: 'Added via Time Off > Users, Time Off only',
       }));
       // The load-bearing shape check: one DENY per every OTHER real panel, plus exactly one
       // ALLOW for time-off -- this is what distinguishes the real lockdown from the old
