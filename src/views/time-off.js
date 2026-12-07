@@ -2083,8 +2083,23 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [] }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {}, benefitTiers = [], me, profiles = [] }) {
   const [editing, setEditing] = useState(null); // key of row being edited
+  // Role & Accessible Stores, from inside Time Off (owner ask, 2026-12-07): a Time Off Super
+  // Admin who is locked to "Time Off only" (Molly's case) has no way to reach the main Admin
+  // app's own Users tab -- panel_access_overrides denies every other panel for her, by design.
+  // The underlying write (profiles.update({role})/({accessible_locs})) is the SAME one admin.js's
+  // updateRole()/saveLocs() already make, and the SAME RLS policy gates it either way
+  // ("profiles: admin all" / "admin_write_profiles", both `get_my_role() = 'admin'` literally --
+  // NOT a Time Off Admin grant, and not merely being signed in as this app's real owner either,
+  // per that policy's own literal text). So this is a UI-only addition: it lets a Time Off Super
+  // Admin whose profiles.role genuinely IS 'admin' (Molly, per the owner's own plan) do Step B of
+  // onboarding without ever navigating to -- or seeing -- the main Admin app. A Time Off Super
+  // Admin whose role is NOT literally 'admin' will see the same write attempted and the same
+  // honest RLS failure surfaced below, never silently swallowed -- exactly like
+  // AddUserManuallyModal's own best-effort role/store apply already does.
+  const [roleStoresTarget, setRoleStoresTarget] = useState(null);
+  const mySuperAdmin = admins.some(a => a.personId === me?.id && a.superAdmin);
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
   // Sort/group control (owner ask, 2026-12-06): flat A-Z (the long-standing default) or grouped by
@@ -2434,6 +2449,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   row.personId && btn({ onClick: () => toggleAdmin(row),
                     style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
                     isAdmin ? '✓ Admin' : 'Make admin'),
+                  mySuperAdmin && row.personId && btn({ onClick: () => setRoleStoresTarget(row), title: 'Set app Role and Accessible Stores -- the same fields the main Admin app\'s Users tab edits',
+                    style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
+                    'Role & Stores'),
                   // Task 2 (2026-12-07): "move to user" -- spotting the mismatch from THIS
                   // person's own row rather than from the Sync Exceptions candidate list.
                   row.personId && btn({ onClick: () => setLinkFromPerson(row), title: 'Pick a LifeLenz-only candidate that is actually this person',
@@ -2465,6 +2483,57 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
+    roleStoresTarget && h(RoleStoresEditModal, {
+      row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
+    }),
+  );
+}
+
+// Role & Accessible Stores editor (owner ask, 2026-12-07) -- lets a Time Off Super Admin set the
+// SAME two profiles fields (role, accessible_locs) admin.js's own Users tab edits, without ever
+// leaving Time Off. See AdminUsersTab's own header comment above for the full "why" (the RLS
+// policy this write goes through, and why it works for Molly specifically). Deliberately a
+// SEPARATE modal rather than reusing the vacation/pto inline-edit row state above -- different
+// fields, different save path, and keeping them apart means neither can leak into the other's
+// save() call.
+export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) {
+  const current = profiles.find(p => p.id === row.personId);
+  const [role, setRole] = useState(current?.role || row.role || 'manager');
+  const currentLocs = current?.accessible_locs;
+  const [locValue, setLocValue] = useState(
+    currentLocs && currentLocs.length ? { level: 'multi', ids: currentLocs.map(unpadLoc) } : { level: 'all', id: null }
+  );
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  async function save() {
+    setSaving(true); setMsg('');
+    const accessLocs = locValue.level === 'all' ? null
+      : locValue.level === 'multi' ? (locValue.ids.length ? locValue.ids : null)
+      : locationSelectorLocs(locValue, _locTree);
+    const { error } = await supabase.from('profiles').update({ role, accessible_locs: accessLocs }).eq('id', row.personId);
+    setSaving(false);
+    if (error) { setMsg('Could not save -- ' + error.message); return; }
+    setMsg('Saved.');
+    onChanged?.();
+  }
+
+  return h(ModalShell, { title: `Role & Stores -- ${row.name}`, subtitle: 'Sets profiles.role and profiles.accessible_locs -- the same fields the main Admin app\'s Users tab edits', onClose },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
+      div(null,
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Role'),
+        h('select', { value: role, onChange: e => setRole(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
+      div(null,
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Accessible Stores (blank = all)'),
+        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue })),
+      msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
+      div({ style: { display: 'flex', gap: 8 } },
+        btn({ onClick: save, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+          saving ? 'Saving…' : 'Save'),
+        btn({ onClick: onClose, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer' } }, 'Cancel')),
+    ),
   );
 }
 
@@ -5075,7 +5144,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers }),
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers }),
     ),
