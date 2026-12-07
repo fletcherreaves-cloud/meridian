@@ -8,7 +8,7 @@
 // real computation lives in engine/dt-oepe-report.js.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { computeDtOepeReport, DT_OEPE_WINDOW_COLS, dtOepeDailyRows, DT_OEPE_DRILL_WINDOW_KEY } from '../engine/dt-oepe-report.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 
@@ -38,7 +38,7 @@ export function DtOepeReportPanel({ ds, stores, onClose }) {
     setDrillLoc(null);
   };
 
-  const displayRows = (rows || []).map(r => ({ loc: r.loc, name: sNameC(r.loc) || r.loc, ...r }));
+  const displayRows = (rows || []).map(r => ({ loc: r.loc, name: sName(r.loc) || r.loc, ...r }));
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(displayRows);
 
   const drillRows = (drillLoc && asOf) ? dtOepeDailyRows(ds, drillLoc, asOf) : [];
@@ -46,7 +46,7 @@ export function DtOepeReportPanel({ ds, stores, onClose }) {
   const getExportData = () => ({
     title: 'DT OEPE w/o Parked',
     headers: ['Store', ...DT_OEPE_WINDOW_COLS.map(c => c.label)],
-    rows: (rows || []).map(r => [sNameC(r.loc) || r.loc, ...DT_OEPE_WINDOW_COLS.map(c => _fmtSec(r[c.key]))]),
+    rows: (rows || []).map(r => [sName(r.loc) || r.loc, ...DT_OEPE_WINDOW_COLS.map(c => _fmtSec(r[c.key]))]),
   });
 
   return h(ReportShell, {
@@ -81,7 +81,7 @@ export function DtOepeReportPanel({ ds, stores, onClose }) {
           ),
         ),
     drillLoc && div({ style: { marginTop: 14 } },
-      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillLoc) || drillLoc} — daily DT OEPE w/o Parked, ${_drillWindowLabel}`),
+      div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillLoc) || drillLoc} — daily DT OEPE w/o Parked, ${_drillWindowLabel}`),
       !drillRows.length
         ? div({ style: { color: 'var(--text3)', fontSize: '11px', padding: '10px 0' } }, 'No daily OEPE data for this store in this window.')
         : div({ style: { overflowX: 'auto' } },

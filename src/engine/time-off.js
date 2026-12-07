@@ -56,7 +56,7 @@ export function roleLevel(roleId) {
 // that person's events in lifelenz_roster_status_changes.) loc = their current store (for a
 // store-level role) or null (for AS/OM/DO, whose scope is a set of stores, not one store).
 export function buildEligibleRoster({
-  profiles = [], staffAssignments = [], lifelenzRoster = [], lifelenzContact = [], orgEmails = [], asOfDate = new Date(),
+  profiles = [], staffAssignments = [], lifelenzRoster = [], lifelenzContact = [], orgEmails = [], identityLinks = [], asOfDate = new Date(),
 } = {}) {
   const byKey = new Map(); // dedup key -> row
 
@@ -66,6 +66,23 @@ export function buildEligibleRoster({
   for (const r of lifelenzRoster) rosterByPersonKey.set(_key(r.personKey), r);
   const rosterByName = new Map(); // normalized full_name -> roster row, for profiles with no person_key match
   for (const r of lifelenzRoster) if (r.fullName) rosterByName.set(_normName(r.fullName), r);
+
+  // Admin-confirmed identity links (Task 2, 2026-12-07, Sync Exceptions "Match to existing user" /
+  // "Link LifeLenz identity") -- schema-time-off-identity-links.sql's time_off_identity_links,
+  // {loc, lifelenzPersonKey, linkedPersonId, undoneAt}[]. Only active (never-undone) links apply;
+  // keyed by (loc, lifelenzPersonKey) together, same reasoning rosterByPersonKey/rosterByName
+  // DON'T loc-scope today (an acknowledged, pre-existing limitation for synthetic 'name:<x>' keys,
+  // not new here) -- but THIS table's own unique constraint IS (loc, lifelenz_person_key), so
+  // honoring that scoping here costs nothing and avoids a synthetic key collision across two
+  // different stores silently cross-linking the wrong person.
+  const linkByLocKey = new Map(); // "loc|lifelenzPersonKey" -> link row
+  const linkByProfileId = new Map(); // profiles.id -> link row (last one wins if more than one)
+  for (const l of identityLinks) {
+    if (!l || l.undoneAt || !l.lifelenzPersonKey || !l.linkedPersonId) continue;
+    linkByLocKey.set(`${unpadLoc(l.loc)}|${_key(l.lifelenzPersonKey)}`, l);
+    linkByProfileId.set(l.linkedPersonId, l);
+  }
+  const profileRowKeyByPersonId = new Map(); // filled as branch 1 below assigns each profile its dedup key
   // Work-domain email directory (owner ask, 2026-12-06), name-keyed -- same reasoning as
   // rosterByName above, since the org-structure-file source (src/parsers/index.js's
   // parseOrgStructureEmails) carries only a name, not a geid. Matched by normalized full name
@@ -89,15 +106,22 @@ export function buildEligibleRoster({
   for (const p of profiles) {
     if (!ELIGIBLE_ROLES.has(p.role)) continue;
     const key = p.person ? `person:${_key(p.person)}` : `profile:${p.id}`;
+    profileRowKeyByPersonId.set(p.id, key);
+    // Third fallback (Task 2): an admin-confirmed identity link for THIS profile, tried only
+    // after the normal person_key/name matches -- an explicit confirmation never loses to an
+    // automatic one, but it's also never required when one of those already resolves cleanly.
+    const link = linkByProfileId.get(p.id);
     const matchedRoster = (p.person && rosterByPersonKey.get(_key(p.person)))
-      || (p.name && rosterByName.get(_normName(p.name)));
+      || (p.name && rosterByName.get(_normName(p.name)))
+      || (link && rosterByPersonKey.get(_key(link.lifelenzPersonKey)));
     const matchedContact = p.person ? contactByPersonKey.get(_key(p.person)) : null;
     upsert(key, {
       personId: p.id, personKey: p.person || null, name: p.name || p.email || '(unnamed)',
       email: matchedContact?.email || p.email || null, phone: matchedContact?.cellPhone || null,
       role: p.role, loc: p.accessible_locs && p.accessible_locs.length === 1 ? unpadLoc(p.accessible_locs[0]) : null,
       lifelenzStatus: matchedRoster?.status || null, lifelenzPersonKey: matchedRoster?.personKey || null,
-      jobTitleCode: matchedRoster?.jobTitleCode || null, __source: 'profile',
+      jobTitleCode: matchedRoster?.jobTitleCode || null, lifelenzMatchedBy: matchedRoster?.matchedBy || null,
+      __source: 'profile',
     });
     if (matchedRoster) upsert(key, { __source: 'lifelenz' });
   }
@@ -137,6 +161,7 @@ export function buildEligibleRoster({
       lifelenzStatus: existing?.lifelenzStatus || matchedRoster?.status || null,
       lifelenzPersonKey: existing?.lifelenzPersonKey || matchedRoster?.personKey || null,
       jobTitleCode: existing?.jobTitleCode || matchedRoster?.jobTitleCode || null,
+      lifelenzMatchedBy: existing?.lifelenzMatchedBy || matchedRoster?.matchedBy || null,
       __source: 'staff_assignment',
     });
     if (matchedRoster) upsert(key, { __source: 'lifelenz' });
@@ -159,12 +184,20 @@ export function buildEligibleRoster({
     if (r.jobTitleCode && NON_MANAGER_JOB_CODES.has(String(r.jobTitleCode).trim())) continue;
     const key = `person:${_key(r.personKey)}`;
     if (byKey.has(key)) continue;
+    // Task 2: this LifeLenz identity has been admin-linked to an existing person -- if that
+    // person's own row actually exists in byKey (the common case: branch 1 above merged it),
+    // skip adding a SECOND, separate entry for the same human. If the link points at a profile
+    // that isn't in byKey for some reason (deleted/ineligible-role profile -- a stale link), fall
+    // through and list this row normally rather than silently dropping a real person because of
+    // a link that no longer resolves to anything.
+    const link = linkByLocKey.get(`${unpadLoc(r.loc)}|${_key(r.personKey)}`);
+    if (link && byKey.has(profileRowKeyByPersonId.get(link.linkedPersonId))) continue;
     const matchedContact = contactByPersonKey.get(_key(r.personKey));
     upsert(key, {
       personId: null, personKey: r.personKey, name: r.fullName || r.personKey,
       email: matchedContact?.email || null, phone: matchedContact?.cellPhone || null,
       role: null, loc: unpadLoc(r.loc), lifelenzStatus: r.status, lifelenzPersonKey: r.personKey,
-      jobTitleCode: r.jobTitleCode || null, __source: 'lifelenz',
+      jobTitleCode: r.jobTitleCode || null, lifelenzMatchedBy: r.matchedBy || null, __source: 'lifelenz',
     });
   }
 
@@ -184,6 +217,10 @@ export function buildEligibleRoster({
       phone: row.phone || null, role: row.role || null,
       loc: row.loc ?? null, lifelenzStatus: row.lifelenzStatus || null,
       lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,
+      // Task 1 (2026-12-07): 'job_code' when this person's LifeLenz identity was resolved by job
+      // title + store, not by name (see resolveRosterPersonKeys() in scripts/lifelenz-pull.mjs) --
+      // surfaced by Sync Exceptions as a confirm-me suggestion, never treated as a settled match.
+      lifelenzMatchedBy: row.lifelenzMatchedBy || null,
       provenance: (hasLifelenz && hasAssignment) ? 'both' : hasLifelenz ? 'lifelenz' : 'staff_assignment',
       sources: provenance,
     };
@@ -450,6 +487,11 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
       changedAt: signal === 'change_log' ? (ev.effectiveDate || null) : null,
       priorStatus: signal === 'change_log' ? (ev.priorStatus ?? null) : null,
       newStatus: signal === 'change_log' ? ev.newStatus : (row.lifelenzStatus || null),
+      // Task 1 (2026-12-07): prefer the roster snapshot's own live matched_by (admin/owner/do --
+      // always current) over the change log's event-scoped one (every other Time Off Admin --
+      // only set the day it was first detected; see schema-lifelenz-roster-status-changes-
+      // matched-by.sql's header for that known gap).
+      lifelenzMatchedBy: row.lifelenzMatchedBy || (ev && ev.matchedBy) || null,
     };
 
     if (row.personId) {

@@ -166,7 +166,7 @@ function CalendarManagerPanel({stores, ds, settings, userEvents, onUpdate, onClo
     return out;
   },[monthData,viewY,viewM,daysInMonth]);
 
-  const scopeLabel = scope==='all'?'All stores':scope==='ok'?'Oklahoma':scope==='fl'?'Florida':(sNameC(scope)||scope);
+  const scopeLabel = scope==='all'?'All stores':scope==='ok'?'Oklahoma':scope==='fl'?'Florida':(sName(scope)||scope);
   // Build a deduped agenda (same shape as monthAgenda) for ANY month — used by multi-month print.
   const agendaForMonth = (y, m) => {
     const dim = new Date(y, m, 0).getDate();
@@ -969,7 +969,7 @@ function CalendarManagerPanel({stores, ds, settings, userEvents, onUpdate, onClo
                   div({style:{fontSize:'8px',color:'var(--text3)',textTransform:'uppercase'}},d.dow)),
                 div({style:{flex:1,display:'flex',flexDirection:'column',gap:3}},
                   ...d.events.map((e,i)=>{ const et=EVENT_TYPES[e.type]||EVENT_TYPES.other; const cx=e.status==='canceled';
-                    const bits=[e.opponent?'vs '+e.opponent:null,e.kickoff,e.locs.length>1?e.locs.length+' stores':(sNameC(e.locs[0])||null),e.status&&e.status!=='scheduled'?e.status:null].filter(Boolean).join(' · ');
+                    const bits=[e.opponent?'vs '+e.opponent:null,e.kickoff,e.locs.length>1?e.locs.length+' stores':(sName(e.locs[0])||null),e.status&&e.status!=='scheduled'?e.status:null].filter(Boolean).join(' · ');
                     return div({key:i,onClick:()=>{setDayPanel(d.dk);setDayEvtOpen(null);},
                       style:{display:'flex',alignItems:'baseline',gap:6,cursor:'pointer',borderLeft:'3px solid '+et.col,background:et.col+'11',borderRadius:4,padding:'3px 7px'}},
                       span({style:{fontSize:'12px'}},e.icon||et.icon),
@@ -993,7 +993,7 @@ function CalendarManagerPanel({stores, ds, settings, userEvents, onUpdate, onClo
             'These are tagged on a FIXED date, but the real date shifts every year (Black Friday, Small '+
             'Business Saturday, Cyber Monday, tax-free weekends). Likely from a recurring rule saved before '+
             'v4.925 added the mismatch warning. ',
-            floatingMismatches.slice(0,6).map(m=>(sNameC(m.loc)||m.loc)+' · '+m.dk+' "'+m.label+'"').join('  ·  '),
+            floatingMismatches.slice(0,6).map(m=>(sName(m.loc)||m.loc)+' · '+m.dk+' "'+m.label+'"').join('  ·  '),
             floatingMismatches.length>6?'  …and '+(floatingMismatches.length-6)+' more':''),
           btn({className:'btn btn-sm btn-red',style:{fontSize:'8px'},disabled:mismatchBusy,onClick:cleanupFloatingMismatches},
             mismatchBusy?'Removing…':'🧹 Remove all mistagged')
@@ -1367,7 +1367,7 @@ async function generateReviewPack(loc, ds, settings, userEvents) {
 
   if(!rows.length){
     const msg=holExcluded>0
-      ?'✅ '+holExcluded+' holiday'+(holExcluded!==1?'s are':' is')+' excluded for '+sNameC(loc)+'. No other untagged anomalies remain — nothing to send out.'
+      ?'✅ '+holExcluded+' holiday'+(holExcluded!==1?'s are':' is')+' excluded for '+sName(loc)+'. No other untagged anomalies remain — nothing to send out.'
       :'All anomalies for '+(STORE_NAMES[loc]||loc)+' are already tagged. Nothing to review.';
     alert(msg);return;
   }

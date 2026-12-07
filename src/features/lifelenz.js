@@ -733,7 +733,7 @@ function LifeLenzBridgePanel({stores, ds, settings, userEvents, onClose, headerT
                   const shapeFlagCount=r.days?r.days.filter(d=>d.shapeFlag).length:0;
                   return h('tr',{key:loc,style:{borderBottom:'.5px solid var(--bdr)',
                     cursor:'pointer'},onClick:()=>jumpToStore(loc)},
-                    h('td',{style:{padding:'7px 8px',fontWeight:700,color:'var(--amber)'}},sNameC(loc)),
+                    h('td',{style:{padding:'7px 8px',fontWeight:700,color:'var(--amber)'}},sName(loc)),
                     h('td',{style:{padding:'7px 8px',textAlign:'center',
                       color:r.biasStats.overall.avgBiasPct>=0?'#10b981':'var(--crit)',fontWeight:700}},
                       fmtPct(r.biasStats.overall.avgBiasPct)),

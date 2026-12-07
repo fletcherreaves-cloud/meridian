@@ -14,7 +14,7 @@
 // _panelFallback, plus a startup prefetch so the chunk has almost always already arrived
 // by the time ds/stores are ready (T1 alone can take several seconds) — see App.js.
 import * as React from 'react';
-import { STORE_NAMES, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc } from '../constants.js';
 import { dKey, addD, mwStart, spanTagInfo, businessDate } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
@@ -336,7 +336,7 @@ function ToleranceRollupTile({ ds, stores, settings }) {
         m.red > 0 && h('span', { style: { fontSize: 9.5, fontWeight: 700, color: TOL_STATUS_COLOR.red } }, m.red + ' red'),
         m.yellow > 0 && h('span', { style: { fontSize: 9.5, fontWeight: 700, color: TOL_STATUS_COLOR.yellow } }, m.yellow + ' yellow')))),
     rollup.storeRows.length > 0 && div({ style: { padding: '8px 14px', fontSize: 9, color: 'var(--text3)', borderTop: '.5px solid var(--bdr)' } },
-      'Most out of tolerance: ' + rollup.storeRows.slice(0, 3).map(s => sNameC(s.loc) + ' (' + s.n + ')').join(' · '))
+      'Most out of tolerance: ' + rollup.storeRows.slice(0, 3).map(s => sName(s.loc) + ' (' + s.n + ')').join(' · '))
   );
 }
 
@@ -376,7 +376,7 @@ function ManualPullTriggersTile({ ds, stores }) {
       ...triggers.slice(0, 6).map((t, i) => div({ key: t.loc + '-' + t.metricId + '-' + i, style: { padding: '7px 14px', borderBottom: '.5px solid var(--bdr)' } },
         div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
           h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: t.severity === 'red' ? TOL_STATUS_COLOR.red : TOL_STATUS_COLOR.yellow, flexShrink: 0 } }),
-          h('div', { style: { flex: 1, fontSize: 10.5, color: 'var(--text)', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, sNameC(t.loc) + ' — ' + t.report)),
+          h('div', { style: { flex: 1, fontSize: 10.5, color: 'var(--text)', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, sName(t.loc) + ' — ' + t.report)),
         h('div', { style: { fontSize: 9.5, color: 'var(--text3)', marginTop: 2, lineHeight: 1.4, paddingLeft: 14 } }, t.reason)))),
     triggers.length > 6 && div({ style: { padding: '8px 14px', fontSize: 9, color: 'var(--text3)', borderTop: '.5px solid var(--bdr)' } },
       '+' + (triggers.length - 6) + ' more — see Data Manager for the full list.')
@@ -521,7 +521,7 @@ function VisitReadinessTile({ ds, stores, onNav }) {
   const subs = weakest.subs || {};
   return card(head,
     div({ style: { padding: '14px 16px' } },
-      div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, (sNameC ? sNameC(weakest.loc) : weakest.loc)),
+      div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, (sName ? sName(weakest.loc) : weakest.loc)),
       div({ style: { display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 8 } },
         // Bolder hero-number treatment (owner-directed 2026-11-09, "Today vs Bolder" study) —
         // 22px -> 36px: this is the one figure the whole tile exists to show, same "give the
@@ -611,7 +611,7 @@ function CoachingLoopTile({ ds, onNav }) {
 
   return card(head,
     div({ style: { padding: '14px 16px' } },
-      div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, (sNameC ? sNameC(latest.loc) : latest.loc) + ' — ' + spec.label),
+      div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, (sName ? sName(latest.loc) : latest.loc) + ' — ' + spec.label),
       latest.note && div({ style: { fontSize: 11.5, color: 'var(--text2,#cbd5e1)', marginTop: 4, lineHeight: 1.4 } }, '"' + latest.note + '"'),
       div({ style: { display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 10, fontFamily: 'var(--mono)' } },
         h('span', { style: { fontSize: 14, color: 'var(--text3)' } }, pct(latest.baseline)),
@@ -3015,7 +3015,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   background:'rgba(239,68,68,.08)',border:'.5px solid rgba(239,68,68,.2)',
                   color:'var(--text2)',display:'flex',gap:4,alignItems:'center'},
                   onClick:()=>onOpenStore&&onOpenStore(a.loc),title:'Click to open '+a.loc},
-                  span({style:{fontWeight:700,color:'var(--gold)'}},sNameC(a.loc).split(',')[0].trim()),
+                  span({style:{fontWeight:700,color:'var(--gold)'}},sName(a.loc).split(',')[0].trim()),
                   span({style:{color:'var(--text3)'}},'·'),
                   span(null,a.issues.join(', '))
                 )

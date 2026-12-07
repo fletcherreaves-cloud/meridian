@@ -14,7 +14,7 @@
 //     (written by the pull script's own diff) -- managementRateChanges() just reshapes it.
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { STORE_NAMES, sNameC, INV_ORG_COORDS, unpadLoc } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, unpadLoc } from '../constants.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadLifeLenzShiftPay, loadLifeLenzShiftAssignments, logAppAccess } from '../lib/supabase.js';
 import {
@@ -166,7 +166,7 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
 
   const totalAnnualizedImpact = filteredChanges.reduce((s, c) => s + (c.annualizedImpact || 0), 0);
   const locSelLabel = locSel.level === 'all' ? null
-    : locSel.level === 'store' ? (sNameC(locSel.id) || locSel.id)
+    : locSel.level === 'store' ? (sName(locSel.id) || locSel.id)
     : locSel.level === 'state' ? locSel.id
     : locSel.id;
 
@@ -253,7 +253,7 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
                       onClick: () => setLocSel(isSel ? { level: 'all', id: null } : { level: 'store', id: rId }),
                       style: { borderBottom: '.5px solid var(--bdr)', cursor: 'pointer', background: isSel ? 'var(--adim)' : (i % 2 ? 'var(--surf)' : 'transparent') },
                     },
-                      td({ style: { padding: '4px 8px', color: isSel ? 'var(--amber)' : 'var(--text2)', fontWeight: isSel ? 700 : 400, whiteSpace: 'nowrap' } }, sNameC(r.loc) || r.loc),
+                      td({ style: { padding: '4px 8px', color: isSel ? 'var(--amber)' : 'var(--text2)', fontWeight: isSel ? 700 : 400, whiteSpace: 'nowrap' } }, sName(r.loc) || r.loc),
                       td({ style: { padding: '4px 8px', color: 'var(--text3)' } }, r.state),
                       td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, r.employees.size),
                       td({ style: { padding: '4px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, moneyRound(r.weeklyImpact)),
@@ -300,7 +300,7 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
                 ...['Store', 'Employee', 'Role', 'Effective', 'Rate', 'Δ', 'Weekly $', 'Annualized $', 'Hours basis', 'Rate basis'].map((l, i) =>
                   th({ key: i, style: { textAlign: i > 2 ? 'right' : 'left', fontSize: '8px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px', padding: '4px 8px', borderBottom: '.5px solid var(--bdr)' } }, l)))),
               h('tbody', null, ...filteredChanges.map((c, i) => tr({ key: c.source + c.personKey + c.effectiveDate, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-                td({ style: { padding: '5px 8px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, sNameC(c.loc) || c.loc || '—'),
+                td({ style: { padding: '5px 8px', color: 'var(--text2)', whiteSpace: 'nowrap' } }, sName(c.loc) || c.loc || '—'),
                 td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap' } }, c.name),
                 td({ style: { padding: '5px 8px', color: 'var(--text3)', fontSize: '8.5px' } }, c.jobTitle || (c.source === 'crew' || c.source === 'crew-roster' ? 'Crew' : '—')),
                 td({ style: { padding: '5px 8px', textAlign: 'right', color: 'var(--text2)', fontFamily: 'var(--mono)' } }, c.effectiveDate),

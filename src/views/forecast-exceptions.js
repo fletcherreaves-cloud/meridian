@@ -9,7 +9,7 @@
 // See memory/finding-forecast-exceptions-2026-12-05.md for what "exception" means and why.
 import * as React from 'react';
 import { computeForecastExceptions } from '../engine/forecast-exceptions.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy } from '../components/PanelControls.js';
 
@@ -58,7 +58,7 @@ function ExceptionRow({ e, onOpenStore }) {
     tabIndex: clickable ? 0 : undefined,
     onClick: clickable ? () => onOpenStore(e.loc) : undefined,
     onKeyDown: clickable ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onOpenStore(e.loc); } } : undefined,
-    title: clickable ? 'Open ' + sNameC(e.loc) + ' — Forecast Table' : undefined,
+    title: clickable ? 'Open ' + sName(e.loc) + ' — Forecast Table' : undefined,
     style: {
       display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 14px',
       borderBottom: '.5px solid var(--bdr)', cursor: clickable ? 'pointer' : 'default',
@@ -66,7 +66,7 @@ function ExceptionRow({ e, onOpenStore }) {
   },
     span({ style: { fontSize: 16, lineHeight: 1 }, title: e.metricLabel }, METRIC_ICON[e.metric] || '•'),
     div({ style: { width: 140, flexShrink: 0 } },
-      div({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: clickable ? 'var(--amber)' : undefined } }, sNameC(e.loc)),
+      div({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: clickable ? 'var(--amber)' : undefined } }, sName(e.loc)),
       div({ style: { fontSize: 9, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px' } }, e.metricLabel)),
     div({ style: { width: 150, flexShrink: 0, textAlign: 'right' } },
       div({ style: { fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700 } }, fmtValue(e.value, e.valueKind)),

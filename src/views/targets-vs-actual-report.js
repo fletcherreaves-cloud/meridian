@@ -9,7 +9,7 @@
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { DATE_RANGE_PRESETS, MTD_PRESET } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
 import { ymKey } from '../engine/monthly-targets-v2.js';
 import { computeTargetsVsActual, YEARLY_TARGET_METRICS, FOB_COMPONENT_KEYS, FOB_SUMMARY_KEYS } from '../engine/targets-vs-actual.js';
 import { fP, f$, fN } from '../utils/fmt.js';
@@ -316,7 +316,7 @@ export function TargetsVsActualReportPanel({ ds, stores, onClose }) {
     title: _title, subtitle: _subtitle,
     headers: ['Store', 'Metric', 'Target', 'Actual', 'Variance', 'Status'],
     rows: (activeRows || []).flatMap(r => r.metrics.map(m => [
-      sNameC(r.loc) || r.loc, m.label, _targetText(m), _actualText(m),
+      sName(r.loc) || r.loc, m.label, _targetText(m), _actualText(m),
       _fmtDiff(m.diff, m.unit), _STATUS_LABEL[m.status],
     ])),
   });

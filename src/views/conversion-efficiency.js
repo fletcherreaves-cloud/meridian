@@ -15,7 +15,7 @@
 // latest period rather than summing across periods.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { loadConversionEfficiency } from '../lib/supabase.js';
 import { buildConversionEfficiencyReport, itemsForStore } from '../engine/conversion-efficiency.js';
@@ -60,7 +60,7 @@ function decisionLine(storeRows) {
   if (totalOpp <= 0 || !worst || (worst.totalOpportunityAnnual || 0) <= 0) {
     return 'What to do: every store in this selection is at or under its food-conversion targets — no action needed right now.';
   }
-  return `What to do: ${sNameC(worst.loc) || worst.loc_name} is the biggest opportunity — ${f$(worst.totalOpportunityAnnual)}/yr tied up in ${worst.worstItem || 'one raw item'} alone. Start there.`;
+  return `What to do: ${sName(worst.loc) || worst.loc_name} is the biggest opportunity — ${f$(worst.totalOpportunityAnnual)}/yr tied up in ${worst.worstItem || 'one raw item'} alone. Start there.`;
 }
 
 export function ConversionEfficiencyPanel({ stores, onClose }) {
@@ -88,7 +88,7 @@ export function ConversionEfficiencyPanel({ stores, onClose }) {
     title: 'Conversion Efficiency Ratio',
     headers: ['Store', 'Period', 'Est. Annual $ Opportunity', 'YTD $ Impact vs. 2025', 'Items Tracked', 'Biggest Driver'],
     rows: (report?.storeRows || []).map(r => [
-      sNameC(r.loc) || r.loc_name, r.period, fSigned$(r.totalOpportunityAnnual), fSigned$(r.totalImpactYtd),
+      sName(r.loc) || r.loc_name, r.period, fSigned$(r.totalOpportunityAnnual), fSigned$(r.totalImpactYtd),
       String(r.itemCount), r.worstItem || '—',
     ]),
   });
@@ -128,7 +128,7 @@ export function ConversionEfficiencyPanel({ stores, onClose }) {
                       h('th', { style: { padding: '5px 8px' } }, ''),
                     )),
                     h('tbody', null, ...sorted.map((r, i) => tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
-                      td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sNameC(r.loc) || r.loc_name),
+                      td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, sName(r.loc) || r.loc_name),
                       td({ style: { padding: '5px 8px', color: 'var(--text2)' } }, r.period),
                       td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: (r.totalOpportunityAnnual || 0) > 0 ? 'var(--bad)' : 'var(--text2)' } }, fSigned$(r.totalOpportunityAnnual)),
                       td({ style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, fSigned$(r.totalImpactYtd)),
@@ -138,7 +138,7 @@ export function ConversionEfficiencyPanel({ stores, onClose }) {
                   ),
                 ),
                 drillLoc && div({ style: { marginTop: 14 } },
-                  div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sNameC(drillLoc) || drillLoc} — all 18 raw items (${report.storeRows.find(r => r.loc === drillLoc)?.period || ''})`),
+                  div({ style: { fontSize: '12px', fontWeight: 700, color: 'var(--text)', marginBottom: 6 } }, `${sName(drillLoc) || drillLoc} — all 18 raw items (${report.storeRows.find(r => r.loc === drillLoc)?.period || ''})`),
                   div({ style: { overflowX: 'auto' } },
                     h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '9.5px', minWidth: 1100 } },
                       h('thead', null, h('tr', null,
