@@ -827,19 +827,40 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     return true;
   });
 
+  // Per-bucket breakdown (owner ask, 2026-12-07: "make sure it distinguishes vacation from
+  // pto") -- additive alongside the existing combined granted/used (every prior field keeps its
+  // exact prior meaning and value; nothing here changes `granted`/`used`/`available` for any
+  // existing caller). `vacationGranted`/`ptoGranted` etc. are the SAME per-row math
+  // (grantedDays+carriedInDays+adjustedDays), just accumulated into the bucket-specific running
+  // total instead of (as well as) the combined one.
   const byPerson = new Map();
   for (const b of rows) {
-    const cur = byPerson.get(b.personId) || { personId: b.personId, loc: b.loc ? unpadLoc(b.loc) : null, granted: 0, used: 0 };
+    const cur = byPerson.get(b.personId) || {
+      personId: b.personId, loc: b.loc ? unpadLoc(b.loc) : null, granted: 0, used: 0,
+      vacationGranted: 0, vacationUsed: 0, ptoGranted: 0, ptoUsed: 0,
+    };
     const granted = (b.grantedDays || 0) + (b.carriedInDays || 0) + (b.adjustedDays || 0);
+    const used = b.usedDays || 0;
     cur.granted += granted;
-    cur.used += (b.usedDays || 0);
+    cur.used += used;
+    if (b.bucket === 'vacation') { cur.vacationGranted += granted; cur.vacationUsed += used; }
+    else if (b.bucket === 'pto') { cur.ptoGranted += granted; cur.ptoUsed += used; }
     byPerson.set(b.personId, cur);
   }
-  const people = [...byPerson.values()].map(p => ({ ...p, available: p.granted - p.used }));
+  const people = [...byPerson.values()].map(p => ({
+    ...p, available: p.granted - p.used,
+    vacationAvailable: p.vacationGranted - p.vacationUsed, ptoAvailable: p.ptoGranted - p.ptoUsed,
+  }));
 
   const totalGrantedDays = people.reduce((s, p) => s + p.granted, 0);
   const totalUsedDays = people.reduce((s, p) => s + p.used, 0);
   const utilizationPct = totalGrantedDays > 0 ? totalUsedDays / totalGrantedDays : null;
+  const vacationGrantedDays = people.reduce((s, p) => s + p.vacationGranted, 0);
+  const vacationUsedDays = people.reduce((s, p) => s + p.vacationUsed, 0);
+  const vacationUtilizationPct = vacationGrantedDays > 0 ? vacationUsedDays / vacationGrantedDays : null;
+  const ptoGrantedDays = people.reduce((s, p) => s + p.ptoGranted, 0);
+  const ptoUsedDays = people.reduce((s, p) => s + p.ptoUsed, 0);
+  const ptoUtilizationPct = ptoGrantedDays > 0 ? ptoUsedDays / ptoGrantedDays : null;
 
   // At-risk-of-forfeiture -- driven by the real, already-editable carryover policy, not a
   // standalone guess: use_it_or_lose_it forfeits every unused day at year-end; capped_carryover
@@ -859,8 +880,13 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
   const byLocMap = new Map();
   for (const p of people) {
     const lk = p.loc || '__district';
-    const cur = byLocMap.get(lk) || { loc: p.loc, granted: 0, used: 0, peopleCount: 0 };
+    const cur = byLocMap.get(lk) || {
+      loc: p.loc, granted: 0, used: 0, peopleCount: 0,
+      vacationGranted: 0, vacationUsed: 0, ptoGranted: 0, ptoUsed: 0,
+    };
     cur.granted += p.granted; cur.used += p.used; cur.peopleCount += 1;
+    cur.vacationGranted += p.vacationGranted; cur.vacationUsed += p.vacationUsed;
+    cur.ptoGranted += p.ptoGranted; cur.ptoUsed += p.ptoUsed;
     byLocMap.set(lk, cur);
   }
   const byStore = [...byLocMap.values()]
@@ -876,6 +902,10 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
   return {
     year, peopleCount: people.length, carryoverRule: rule, carryoverCapDays: cap ?? null,
     totalGrantedDays, totalUsedDays, utilizationPct,
+    // Vacation/PTO breakdown of the same totals above (owner ask, 2026-12-07) -- additive, the
+    // combined fields above keep their exact prior meaning for every existing caller.
+    vacationGrantedDays, vacationUsedDays, vacationUtilizationPct,
+    ptoGrantedDays, ptoUsedDays, ptoUtilizationPct,
     atRiskCount: atRisk.length, atRisk, byStore, byPerson: peopleSorted,
   };
 }
@@ -905,9 +935,15 @@ export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf
   if (includeAllEmployees && report?.byPerson?.length) {
     rows.push(['', '', '', '', '']);
     rows.push(['All employees', 'Store', 'Days granted', 'Days used/available', '']);
+    // One row per BUCKET per person (owner ask, 2026-12-07: "make sure it distinguishes vacation
+    // from pto") -- the name/store only print on the Vacation row, the PTO row's own first two
+    // cells stay blank so the pair visually reads as one person's two numbers, not two people.
     for (const p of report.byPerson) {
-      rows.push([nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
-        Number(p.granted.toFixed(1)), `${Number(p.used.toFixed(1))} used / ${Number(p.available.toFixed(1))} avail`, '']);
+      const loc = p.loc ? storeLabelOf(p.loc) : 'District/patch';
+      rows.push([nameOf(p.personId), loc, `Vacation: ${Number(p.vacationGranted.toFixed(1))}`,
+        `${Number(p.vacationUsed.toFixed(1))} used / ${Number(p.vacationAvailable.toFixed(1))} avail`, '']);
+      rows.push(['', '', `PTO: ${Number(p.ptoGranted.toFixed(1))}`,
+        `${Number(p.ptoUsed.toFixed(1))} used / ${Number(p.ptoAvailable.toFixed(1))} avail`, '']);
     }
   }
   // "For records" timestamp (owner ask, 2026-12-07: "Add current date and time to report pull as
