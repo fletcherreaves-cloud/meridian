@@ -7,4 +7,17 @@ export default {version:'5.970', date:'2026-12-07', changes:[
   'Time Off: the "Off this week" home card now shows a 7-day mini calendar strip above its list, ' +
   'so you can see at a glance which days already have teammates off before you open the request ' +
   'form -- no more scanning a plain list to spot overlap.',
+  'Time Off: fixed Demo Data mode so approving/denying a demo request actually works -- clicking ' +
+  'Approve/Deny on a demo row (Approvals, Team Calendar, or a person drill-down) used to silently ' +
+  'fail against the real backend and then reload real data over the whole demo view with no ' +
+  'warning. Demo decisions now apply locally and never touch real data.',
+  'Time Off Reports > Utilization: added a "View all employees" list (grants/used/available for ' +
+  'every person in scope, not just who\'s at risk of forfeiture), and every Utilization export ' +
+  '(CSV/PDF) now includes the full employee list plus a "Generated: <date/time>" line for records.',
+  'Time Off Reports: new "Detail" tab -- a per-request list scoped the same way Utilization is, ' +
+  'with Requested/Decided dates, who decided it, and (for a cancellation) whether the employee ' +
+  'cancelled it themselves or someone else did. Filter by status (pending/approved/denied/' +
+  'cancelled); CSV/PDF export include the deny reason and a "Generated: <date/time>" line.',
+  'Reports and other tab/toggle bars (Reports sub-tabs, Scope tier picker, Time Off top nav) now ' +
+  'scroll horizontally on one line instead of wrapping to a second row on narrow screens.',
 ]}

@@ -867,10 +867,16 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
     .map(g => ({ ...g, utilizationPct: g.granted > 0 ? g.used / g.granted : null }))
     .sort((a, b) => (b.utilizationPct ?? -1) - (a.utilizationPct ?? -1));
 
+  // Full per-person list (owner ask, 2026-12-07: "need to see list of all associated employees
+  // and grants and balances", not just the at-risk subset above) -- `people` was already computed
+  // for atRisk/byStore but never returned itself. Sorted by available-desc so the view's default
+  // ordering is meaningful without the caller having to re-sort.
+  const peopleSorted = people.slice().sort((a, b) => b.available - a.available);
+
   return {
     year, peopleCount: people.length, carryoverRule: rule, carryoverCapDays: cap ?? null,
     totalGrantedDays, totalUsedDays, utilizationPct,
-    atRiskCount: atRisk.length, atRisk, byStore,
+    atRiskCount: atRisk.length, atRisk, byStore, byPerson: peopleSorted,
   };
 }
 
@@ -879,7 +885,7 @@ export function timeOffUtilizationReport({ balances = [], policies = null, scope
 // CSV-via-Blob (the ~20-copy pattern that file's own header comment says to stop growing).
 // `nameOf`/`storeLabelOf` are caller-supplied lookups (the view already has roster/STORE_NAMES in
 // hand) so this stays a pure data transform with no identity-resolution of its own.
-export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc } = {}) {
+export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, includeAllEmployees = false, generatedAt = null } = {}) {
   const headers = ['Location', 'People', 'Days granted', 'Days used', 'Utilization %'];
   const rows = (report?.byStore || []).map(g => [
     g.loc ? storeLabelOf(g.loc) : 'District/patch', g.peopleCount,
@@ -892,6 +898,103 @@ export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf
     rows.push(['', '', '', '', '']);
     rows.push(['At risk of forfeiture', 'Store', '', 'Days at risk', '']);
     for (const p of report.atRisk) rows.push([nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch', '', Number(p.atRiskDays.toFixed(1)), '']);
+  }
+  // All associated employees + their grants/balances (owner ask, 2026-12-07) -- opt-in via
+  // includeAllEmployees since the default export stays the existing by-store/at-risk shape;
+  // callers that want the full roster-level detail pass this explicitly.
+  if (includeAllEmployees && report?.byPerson?.length) {
+    rows.push(['', '', '', '', '']);
+    rows.push(['All employees', 'Store', 'Days granted', 'Days used/available', '']);
+    for (const p of report.byPerson) {
+      rows.push([nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
+        Number(p.granted.toFixed(1)), `${Number(p.used.toFixed(1))} used / ${Number(p.available.toFixed(1))} avail`, '']);
+    }
+  }
+  // "For records" timestamp (owner ask, 2026-12-07: "Add current date and time to report pull as
+  // well for records") -- trailing row, same convention as the other sub-sections above, so it
+  // survives into CSV/XLSX/PDF without any exporter-specific plumbing.
+  if (generatedAt) {
+    rows.push(['', '', '', '', '']);
+    rows.push([`Generated: ${generatedAt}`, '', '', '', '']);
+  }
+  return { headers, rows };
+}
+
+// Which audit-log action produced the CURRENT decision for each status -- 'request.deny' for
+// denied, 'request.approve' OR 'request.override_approve' for approved (ApprovalsTab's two
+// distinct approve paths, see overrideApprove() in views/time-off.js), 'request.cancel' for
+// cancelled. Pending/escalated rows have no decision yet, so no action to look up.
+const _DECISION_ACTIONS = { denied: ['request.deny'], approved: ['request.approve', 'request.override_approve'], cancelled: ['request.cancel'] };
+
+// Time Off Detail report (owner ask, 2026-12-07: "create a report that goes into detail by scope
+// of days off by individual with date as well... columns for requested date, approved date...
+// select pending, denied (with reason), approved and canceled (noting who canceled it, user or
+// someone else)"). Pure: joins `requests` to `auditLog` the SAME way AdminDenialsTab's own
+// denyLogById already does (most-recent matching action per request id, auditLog assumed
+// newest-first per loadTimeOffAuditLog()'s own order) -- generalized here to approve/cancel too,
+// rather than a second bespoke join. `statusFilter`, when given, is an array of statuses to
+// include (e.g. ['pending','denied']); omitted/empty means every status.
+export function timeOffDetailReport({ requests = [], auditLog = [], scopeLocs = null, scopePersonId = null, statusFilter = null } = {}) {
+  const scoped = requests.filter(r => {
+    if (scopePersonId) return r.personId === scopePersonId;
+    if (scopeLocs) return !!r.loc && scopeLocs.includes(unpadLoc(r.loc));
+    return true;
+  });
+  const filtered = (statusFilter && statusFilter.length) ? scoped.filter(r => statusFilter.includes(r.status)) : scoped;
+
+  const logByKey = new Map();
+  for (const e of auditLog) {
+    const key = `${e.targetId}:${e.action}`;
+    if (!logByKey.has(key)) logByKey.set(key, e);
+  }
+  const decisionLogFor = (requestId, status) => {
+    for (const action of (_DECISION_ACTIONS[status] || [])) {
+      const e = logByKey.get(`${requestId}:${action}`);
+      if (e) return e;
+    }
+    return null;
+  };
+
+  const rows = filtered
+    .map(r => {
+      const log = decisionLogFor(r.id, r.status);
+      // "who canceled it, user or someone else" -- the one status where WHO decided is itself the
+      // point, not just a byline. null (not false) when there's no cancel yet to compare, so the
+      // CSV builder can render "" rather than a misleading "Self".
+      const cancelledBySelf = r.status === 'cancelled' ? (log ? log.actorId === r.personId : null) : null;
+      return {
+        id: r.id, personId: r.personId, loc: r.loc ? unpadLoc(r.loc) : null, bucket: r.bucket,
+        startDate: r.startDate, endDate: r.endDate, daysRequested: r.daysRequested ?? null, status: r.status,
+        requestedAt: r.createdAt || null, decidedAt: r.decidedAt || null,
+        decidedByActorId: log?.actorId || null, denyReason: r.status === 'denied' ? (log?.after?.comment || null) : null,
+        cancelledBySelf,
+      };
+    })
+    .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
+
+  return { count: rows.length, statusFilter: (statusFilter && statusFilter.length) ? statusFilter.slice() : null, rows };
+}
+
+// Pure: a timeOffDetailReport() result -> {headers, rows}, same flat shape report-export.js's
+// exporters consume. `bucketLabelOf` mirrors nameOf/storeLabelOf -- the engine stays
+// identifier-only (BUCKET_LABEL is a view-layer display map) so this function needs no import
+// from views/time-off.js and stays independently testable with raw bucket ids.
+export function timeOffDetailReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, bucketLabelOf = (b) => b, generatedAt = null } = {}) {
+  const headers = ['Name', 'Location', 'Type', 'Status', 'Start', 'End', 'Days', 'Requested', 'Decided', 'Decided by', 'Note'];
+  const rows = (report?.rows || []).map(r => {
+    const decidedBy = r.status === 'cancelled'
+      ? (r.cancelledBySelf == null ? '' : r.cancelledBySelf ? 'Self (employee)' : (r.decidedByActorId ? nameOf(r.decidedByActorId) : 'Someone else'))
+      : (r.decidedByActorId ? nameOf(r.decidedByActorId) : '');
+    return [
+      nameOf(r.personId), r.loc ? storeLabelOf(r.loc) : 'District/patch', bucketLabelOf(r.bucket),
+      r.status.charAt(0).toUpperCase() + r.status.slice(1), r.startDate, r.endDate, r.daysRequested ?? '',
+      r.requestedAt ? String(r.requestedAt).slice(0, 10) : '', r.decidedAt ? String(r.decidedAt).slice(0, 10) : '',
+      decidedBy, r.denyReason || '',
+    ];
+  });
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
   }
   return { headers, rows };
 }

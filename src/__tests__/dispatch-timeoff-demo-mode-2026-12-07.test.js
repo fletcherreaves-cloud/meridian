@@ -25,6 +25,7 @@ vi.mock('../lib/supabase.js', () => ({
 
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { ApprovalsTab, AdminReportsTab } from '../views/time-off.js';
+import { decideTimeOffRequest } from '../lib/supabase.js';
 
 const h = React.createElement;
 const UUID_RE = /^[0-9a-f-]{36}$/i;
@@ -137,5 +138,43 @@ describe('Demo data renders cleanly through real admin surfaces', () => {
     // Avery Kim (demo person 5, 12 granted / 0 used) is deliberately fully at risk -- her real
     // demo name, not a raw id, must show up in the drill-down.
     expect(container.textContent).toContain('Avery Kim');
+  });
+});
+
+describe('Demo Mode approve/deny does not silently revert to real data (owner report, 2026-12-07: "I still can\'t approve my pseudo request by changing roles")', () => {
+  const demo = buildDemoTimeOffData({ asOfDate: new Date('2026-12-07T12:00:00Z'), year: 2026 });
+  const profilesById = Object.fromEntries(demo.profiles.map(p => [p.id, p]));
+  const admin = { id: 'real-admin-id', role: 'admin' };
+
+  it('demoMode=true: clicking Approve on a pending demo request calls onDecided(id,status) locally and never calls the real decideTimeOffRequest', async () => {
+    decideTimeOffRequest.mockClear();
+    const pending = demo.requests.find(r => r.status === 'pending' && r.personId !== admin.id);
+    expect(pending).toBeTruthy();
+    const onDecided = vi.fn();
+    const { container } = await mount(h(ApprovalsTab, {
+      me: admin, requests: demo.requests, profilesById, isAdmin: true, demoMode: true,
+      roster: demo.roster, balances: demo.balances, policies: null,
+      balanceChangeRequests: [], onDecided,
+    }));
+    const approveBtns = [...container.querySelectorAll('button[title="Approve"]')];
+    expect(approveBtns.length).toBeGreaterThan(0);
+    await act(async () => { approveBtns[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(decideTimeOffRequest).not.toHaveBeenCalled();
+    expect(onDecided).toHaveBeenCalledWith(pending.id, 'approved');
+  });
+
+  it('demoMode=false (default): clicking Approve calls the real decideTimeOffRequest and onDecided(id,status)', async () => {
+    decideTimeOffRequest.mockClear();
+    const pending = demo.requests.find(r => r.status === 'pending' && r.personId !== admin.id);
+    const onDecided = vi.fn();
+    const { container } = await mount(h(ApprovalsTab, {
+      me: admin, requests: demo.requests, profilesById, isAdmin: true,
+      roster: demo.roster, balances: demo.balances, policies: null,
+      balanceChangeRequests: [], onDecided,
+    }));
+    const approveBtns = [...container.querySelectorAll('button[title="Approve"]')];
+    await act(async () => { approveBtns[0].dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(decideTimeOffRequest).toHaveBeenCalledWith({ id: pending.id, status: 'approved', comment: undefined });
+    expect(onDecided).toHaveBeenCalledWith(pending.id, 'approved');
   });
 });
