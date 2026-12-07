@@ -705,6 +705,79 @@ export function approverAccessGap({ approverPersonId, storesInScope = [], access
   return missing.length ? { missing } : null;
 }
 
+// ============================================================================
+// Coverage Gaps (owner ask, 2026-12-07 -- "Teams" + "Teams enforcement" were both just built,
+// both tables are essentially empty while the owner populates real assignments by hand, and he
+// wants a quick way to see which stores/patches still have NO active Primary approver so he can
+// fill the gaps systematically). Pure, store-by-store: does an ACTIVE step_order===1 row (either
+// permanent routing or temp coverage) resolve for this store today?
+//
+// Deliberately NOT a call to resolveApprovalChain() per store -- that function resolves for a
+// REQUEST (a specific person + their loc), and its person-level tier (`routingRows.filter(r =>
+// r.personId === personId)`) answers "who approves for Fletcher" rather than "does this STORE
+// have anyone," which is a different question with no single personId to test against. A
+// person-level override intentionally does NOT count toward covering a store here, matching the
+// dispatch's own listed scope: "store-level loc match, OR patch-level patch/patch_locs match, OR
+// an org-wide default row ... OR an active time_off_temp_coverage row" -- person is not in that
+// list. Everything it DOES check (loc match, patch match via patchByLoc, the org-default triple-
+// null row, the temp-coverage date window) reuses the exact same fields/semantics
+// resolveApprovalChain/activeTempCoverage/isTempCoverageActive already define, just evaluated
+// per-store instead of per-request, so there is no second definition of "what counts as a match"
+// to drift out of sync -- only a second definition of "whose coverage counts," which is the
+// actual owner ask.
+//
+// A patch-scoped row matches a store two ways, OR'd (dispatch's own wording, "patch/patch_locs
+// match"): the LIVE lookup via `patchByLoc` (the same buildLocationHierarchy()-derived map every
+// other patch resolution in this file uses, so a patch whose membership changed since the row
+// was saved still resolves correctly), OR the row's own stored `patchLocs` snapshot (the
+// resolved list written at save time -- schema-time-off-teams-enforcement-2026-12-07.sql's own
+// tradeoff note: it's what Postgres's `is_active_time_off_approver()` has to go on, since it has
+// no live copy of patch membership). Checking both means a store the row covers by EITHER
+// definition shows as covered, rather than silently gapping a store whose patch membership moved
+// after the row was saved but whose `patchLocs` snapshot (or vice versa, the live tree) still
+// names it.
+//
+// Returns 'specific' (a store/patch-scoped permanent row, or any active temp coverage, names
+// this store), 'default' (nothing store/patch-specific, but an org-wide default row exists), or
+// 'none' (nothing resolves -- a real gap).
+export function storeCoverageStatus(loc, { routingRows = [], tempCoverageRows = [], patchByLoc = {}, asOfDate = new Date() } = {}) {
+  const l = unpadLoc(loc);
+  const patch = patchByLoc[l] || null;
+  const matchesPatchRow = r => r.patch && (r.patch === patch || (r.patchLocs || []).map(unpadLoc).includes(l));
+
+  const activeTemp = (tempCoverageRows || []).filter(r => isTempCoverageActive(r, asOfDate));
+  const tempHit = activeTemp.some(r =>
+    (r.scopeType === 'store' && r.loc && unpadLoc(r.loc) === l) ||
+    (r.scopeType === 'patch' && matchesPatchRow(r)));
+  if (tempHit) return 'specific';
+
+  const primaryRows = (routingRows || []).filter(r => r.stepOrder === 1);
+  const storeHit = primaryRows.some(r => !r.personId && !r.patch && r.loc && unpadLoc(r.loc) === l);
+  if (storeHit) return 'specific';
+
+  const patchHit = primaryRows.some(r => !r.personId && !r.loc && matchesPatchRow(r));
+  if (patchHit) return 'specific';
+
+  const defaultHit = primaryRows.some(r => !r.personId && !r.loc && !r.patch);
+  if (defaultHit) return 'default';
+
+  return 'none';
+}
+
+// Convenience wrapper over storeCoverageStatus() for a whole store list (ALL_LOCS/STORE_NAMES,
+// per the dispatch) -- one pass, grouped by status, for the Coverage Gaps UI. `patchByLoc` is
+// still the caller's responsibility to build (buildPatchByLoc(_locTree.patches)), same as every
+// other caller in this file -- this never builds its own second copy of the location tree.
+export function computeCoverageGaps(locs = [], { routingRows = [], tempCoverageRows = [], patchByLoc = {}, asOfDate = new Date() } = {}) {
+  const rows = locs.map(loc => ({ loc, status: storeCoverageStatus(loc, { routingRows, tempCoverageRows, patchByLoc, asOfDate }) }));
+  return {
+    rows,
+    noCoverage: rows.filter(r => r.status === 'none').map(r => r.loc),
+    defaultOnly: rows.filter(r => r.status === 'default').map(r => r.loc),
+    specific: rows.filter(r => r.status === 'specific').map(r => r.loc),
+  };
+}
+
 function sortChainRows(rows) {
   return rows
     .slice()
