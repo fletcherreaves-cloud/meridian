@@ -9197,6 +9197,27 @@ export async function loadLifelenzHireDates() {
   return (data || []).map(r => ({ personKey: r.person_key, hireDate: r.hire_date }));
 }
 
+// ── profiles.hire_date / job_title_code / job_title_started_at (owner ask, 2026-12-07) ───────────
+// The denormalized, NON-wage-gated twin of loadLifelenzHireDates() above -- see
+// supabase/schema-profiles-roster-dates-2026-12-07.sql's header for the full why. A row here is
+// only ever as fresh as the last daily LifeLenz pull that resolved this person to a real
+// employment id AND found a profiles row with a matching `person`; a brand-new invite or a person
+// LifeLenz has never reported a shift for will have all three fields null here -- the
+// Eligibility Worksheet falls back to loadLifelenzHireDates()'s wage-gated read for exactly that
+// case (src/engine/time-off-grants.js's eligibilityAnchorDate() never sees the difference, it
+// just gets whichever date was resolved). Unpaged: profiles is nowhere near PostgREST's 1000-row
+// cap (measured low hundreds, not thousands, unlike the two roster tables above).
+export async function loadProfileRosterDates() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('profiles')
+    .select('id, hire_date, job_title_code, job_title_started_at')
+    .not('hire_date', 'is', null);
+  if (error) { console.warn('[profiles] load error (roster dates):', error.message); return []; }
+  return (data || []).map(r => ({
+    personId: r.id, hireDate: r.hire_date, jobTitleCode: r.job_title_code, jobTitleStartedAt: r.job_title_started_at,
+  }));
+}
+
 // The guarded write: computes nothing itself (the caller passes the already-computed
 // `grantedDays`, from computeAutoGrantEntitlement) and only ever writes when there is no existing
 // row OR the existing row is still grant_source:'auto' -- a 'manual' row is read and left

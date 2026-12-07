@@ -44,7 +44,7 @@ import { rollupShiftsByRole, shiftsForEmployeeSchedule, enrichRowsWithJobTitleBy
 import { computePayRateChanges } from './qsrsoft-employee-roster-pull.mjs';
 // Status twin of computePayRateChanges (Time Off Sync Exceptions, 2026-12-06) -- see
 // supabase/schema-lifelenz-roster-status-changes.sql and detectAndRecordLifelenzRosterChanges() below.
-import { computeRosterStatusChanges } from '../src/engine/lifelenz-roster-status.js';
+import { computeRosterStatusChanges, computeJobTitleChanges } from '../src/engine/lifelenz-roster-status.js';
 // Cross-loc roster duplicate cleanup (dispatch, 2026-12-06 -- Bobbie Marshall finding). Pure
 // decision logic lives in src/engine/ (zero imports, Node+browser safe) rather than here, so the
 // browser-side manual Employee Roster upload path (src/lib/supabase.js) can reuse the EXACT same
@@ -1687,12 +1687,13 @@ async function reconcileRosterLocDuplicates(locs, { dryRun = false } = {}) {
 // change there read as "no prior on file" and was never logged). One parse = one store's CSV
 // (parseEmployeeRosterCSV stamps a single loc), a few hundred rows at most -- under the cap.
 let _statusLogWarned = false;
+let _jobTitleLogWarned = false;
 async function detectAndRecordLifelenzRosterChanges(rows) {
-  if (!rows.length) return { payRate: 0, status: 0 };
+  if (!rows.length) return { payRate: 0, status: 0, jobTitle: 0 };
   const locs = [...new Set(rows.map(r => r.loc))];
   const { data: current, error: readErr } = await supabase
-    .from('lifelenz_employee_roster').select('loc,person_key,pay_rate,status,full_name').in('loc', locs);
-  if (readErr) { console.warn('[employee-roster] read current rates failed (skipping change detection this run):', readErr.message); return { payRate: 0, status: 0 }; }
+    .from('lifelenz_employee_roster').select('loc,person_key,pay_rate,status,full_name,job_title_code').in('loc', locs);
+  if (readErr) { console.warn('[employee-roster] read current rates failed (skipping change detection this run):', readErr.message); return { payRate: 0, status: 0, jobTitle: 0 }; }
   const today = toDateStr(new Date());
 
   let status = 0;
@@ -1704,6 +1705,19 @@ async function detectAndRecordLifelenzRosterChanges(rows) {
     } else status = statusChanges.length;
   }
 
+  // Job-title change detection (owner ask, 2026-12-07: the promotion-date signal for Time Off
+  // eligibility) -- same prior read, same insert target (schema-lifelenz-job-title-change-
+  // 2026-12-07.sql widened change_type + added prior_job_title), separate diff function so a
+  // status flip and a title change on the same run are two distinct, independently-readable rows.
+  let jobTitle = 0;
+  const jobTitleChanges = computeJobTitleChanges(rows, current || [], today);
+  if (jobTitleChanges.length) {
+    const { error: jtErr } = await supabase.from('lifelenz_roster_status_changes').insert(jobTitleChanges);
+    if (jtErr) {
+      if (!_jobTitleLogWarned) { console.warn('[employee-roster] job-title change-log insert failed (has schema-lifelenz-job-title-change-2026-12-07.sql been run?):', jtErr.message); _jobTitleLogWarned = true; }
+    } else jobTitle = jobTitleChanges.length;
+  }
+
   const priorByKey = new Map((current || []).map(r => [`${r.loc}|${r.person_key}`, r.pay_rate]));
   // Shaped to computePayRateChanges()'s generic {loc, geid, hourly_pay_rate, full_employee_name,
   // job_title_code_description} contract -- geid here IS personKey, reusing that function's
@@ -1713,10 +1727,52 @@ async function detectAndRecordLifelenzRosterChanges(rows) {
     full_employee_name: r.fullName, job_title_code_description: r.jobTitleCode,
   }));
   const changes = computePayRateChanges(shaped, priorByKey, today, 'lifelenz_roster');
-  if (!changes.length) return { payRate: 0, status };
+  if (!changes.length) return { payRate: 0, status, jobTitle };
   const { error: insErr } = await supabase.from('employee_pay_rate_changes').insert(changes);
-  if (insErr) { console.warn('[employee-roster] change-log insert failed:', insErr.message); return { payRate: 0, status }; }
-  return { payRate: changes.length, status };
+  if (insErr) { console.warn('[employee-roster] change-log insert failed:', insErr.message); return { payRate: 0, status, jobTitle }; }
+  return { payRate: changes.length, status, jobTitle };
+}
+
+// ── profiles.hire_date / job_title_code / job_title_started_at backfill (owner ask, 2026-12-07)
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// See schema-profiles-roster-dates-2026-12-07.sql's header for the full why. Only ever writes a
+// profile that already exists and whose `person` matches a REAL (non-synthetic) person_key this
+// batch resolved -- never creates a profile, never touches anyone with no login yet (there is
+// nothing to write onto).
+async function resolveJobTitleStartDates(personKeys, locs) {
+  const map = new Map();
+  if (!personKeys.length) return map;
+  const { data, error } = await supabase.from('lifelenz_roster_status_changes')
+    .select('person_key, effective_date').eq('change_type', 'job_title_change')
+    .in('loc', locs).in('person_key', personKeys).order('effective_date', { ascending: false });
+  if (error) { console.warn('[employee-roster] job-title-start-date read failed (has prior_job_title been added?):', error.message); return map; }
+  for (const r of (data || [])) if (!map.has(r.person_key)) map.set(r.person_key, r.effective_date);
+  return map;
+}
+
+async function backfillProfilesFromRoster(rows, locs) {
+  const realRows = rows.filter(r => r.personKey && !String(r.personKey).startsWith('name:'));
+  if (!realRows.length) return 0;
+  const personKeys = realRows.map(r => r.personKey);
+  const { data: matchedProfiles, error: profErr } = await supabase
+    .from('profiles').select('id, person').in('person', personKeys);
+  if (profErr) { console.warn('[employee-roster] profiles backfill read failed (has schema-profiles-roster-dates-2026-12-07.sql been run?):', profErr.message); return 0; }
+  if (!matchedProfiles?.length) return 0;
+  const startedAtByKey = await resolveJobTitleStartDates(personKeys, locs);
+  const rowByKey = new Map(realRows.map(r => [r.personKey, r]));
+  let updated = 0;
+  for (const p of matchedProfiles) {
+    const row = rowByKey.get(p.person);
+    if (!row) continue;
+    const { error } = await supabase.from('profiles').update({
+      hire_date: row.hireDate || null,
+      job_title_code: row.jobTitleCode || null,
+      job_title_started_at: startedAtByKey.get(p.person) || row.hireDate || null,
+    }).eq('id', p.id);
+    if (!error) updated++;
+    else console.warn(`[employee-roster] profiles backfill write failed for ${p.id}:`, error.message);
+  }
+  return updated;
 }
 
 // Pulls crew pay-rate ground truth for every store schedule. Best-effort, additive, never
@@ -1727,7 +1783,7 @@ async function detectAndRecordLifelenzRosterChanges(rows) {
 async function pullEmployeeRoster(token, schedules, today = new Date()) {
   const since = addDay(today, -60);
   console.log(`[employee-roster] pulling crew pay-rate ground truth for ${schedules.length} store(s)…`);
-  let totalRows = 0, totalSaved = 0, totalChanges = 0, totalStatusChanges = 0, totalAmbiguous = 0, totalUnresolved = 0, totalJobCodeMatched = 0, totalJobCodeAmbiguous = 0, fetchFailed = false;
+  let totalRows = 0, totalSaved = 0, totalChanges = 0, totalStatusChanges = 0, totalJobTitleChanges = 0, totalProfilesBackfilled = 0, totalAmbiguous = 0, totalUnresolved = 0, totalJobCodeMatched = 0, totalJobCodeAmbiguous = 0, fetchFailed = false;
   const touchedLocs = [];
   for (const schedule of schedules) {
     const scheduleId = schedule.id || schedule.scheduleId;
@@ -1751,13 +1807,18 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     totalAmbiguous += ambiguous; totalUnresolved += unresolved;
     totalJobCodeMatched += jobCodeMatched; totalJobCodeAmbiguous += jobCodeAmbiguous;
 
-    const { payRate: changes, status: statusChanges } = await detectAndRecordLifelenzRosterChanges(rows);
+    const { payRate: changes, status: statusChanges, jobTitle: jobTitleChanges } = await detectAndRecordLifelenzRosterChanges(rows);
     const saved = await upsertEmployeeRoster(rows);
     const contactSaved = await upsertEmployeeContact(rows);
+    // Backfill profiles AFTER the status/job-title change logs above have been written for this
+    // batch -- resolveJobTitleStartDates() reads lifelenz_roster_status_changes, so a title
+    // change detected THIS run is already reflected in job_title_started_at, not one run stale.
+    const profilesBackfilled = await backfillProfilesFromRoster(rows, [loc]);
     totalRows += rows.length; totalSaved += saved; totalChanges += changes; totalStatusChanges += statusChanges;
-    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${statusChanges} status change(s),${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id${jobCodeMatched ? ` (${jobCodeMatched} via job title + store, not name -- please confirm)` : ''}`);
+    totalJobTitleChanges += jobTitleChanges; totalProfilesBackfilled += profilesBackfilled;
+    console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${statusChanges} status change(s), ${jobTitleChanges} job-title change(s), ${profilesBackfilled} profile(s) backfilled,${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id${jobCodeMatched ? ` (${jobCodeMatched} via job title + store, not name -- please confirm)` : ''}`);
   }
-  console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded, ${totalStatusChanges} status change(s) recorded${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${totalJobCodeMatched ? `, ${totalJobCodeMatched} resolved via job title + store (not name) -- flagged for confirmation` : ''}${totalJobCodeAmbiguous ? `, ${totalJobCodeAmbiguous} job-code candidate set(s) ambiguous (left unresolved)` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
+  console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded, ${totalStatusChanges} status change(s) recorded, ${totalJobTitleChanges} job-title change(s) recorded, ${totalProfilesBackfilled} profile(s) backfilled (hire_date/job_title_code/job_title_started_at)${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${totalJobCodeMatched ? `, ${totalJobCodeMatched} resolved via job title + store (not name) -- flagged for confirmation` : ''}${totalJobCodeAmbiguous ? `, ${totalJobCodeAmbiguous} job-code candidate set(s) ambiguous (left unresolved)` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
 
   // Cross-loc duplicate cleanup (see reconcileRosterLocDuplicates()'s own header comment) --
   // runs ONCE per pullEmployeeRoster() call, after every schedule this run touched has already

@@ -538,6 +538,45 @@ describe('RosterInviteModal -- real invite mechanism', () => {
 });
 
 // ============================================================================
+describe('AddUserManuallyModal -- roster-match hint (owner ask, 2026-12-07: auto-match manual entry to the full roster)', () => {
+  const roster = [
+    { key: 'lz1', personId: null, name: 'Jordan Rivera', loc: '3708' },
+    { key: 'lz2', personId: 'u-existing', name: 'Already Invited', loc: '6178' },
+  ];
+
+  it('typing a name that matches an unlinked roster candidate shows a hint, case/whitespace-insensitively', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {}, roster }));
+    const nameInput = container.querySelector('input[type="text"]');
+    await act(async () => { setNativeValue(nameInput, 'jordan   rivera'); });
+    expect(container.textContent).toContain('Possible match already on the roster');
+    expect(container.textContent).toContain('Jordan Rivera');
+    expect(container.textContent).toContain('Invite from Employee Roster');
+  });
+
+  it('a candidate who already has an account (personId set) is never flagged -- not a duplicate risk', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {}, roster }));
+    const nameInput = container.querySelector('input[type="text"]');
+    await act(async () => { setNativeValue(nameInput, 'Already Invited'); });
+    expect(container.textContent).not.toContain('Possible match already on the roster');
+  });
+
+  it('a short/no name shows no hint, and an unmatched name shows no hint either', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {}, roster }));
+    const nameInput = container.querySelector('input[type="text"]');
+    await act(async () => { setNativeValue(nameInput, 'Jo'); });
+    expect(container.textContent).not.toContain('Possible match already on the roster');
+    await act(async () => { setNativeValue(nameInput, 'Nobody Like This'); });
+    expect(container.textContent).not.toContain('Possible match already on the roster');
+  });
+
+  it('omitting roster entirely (the old call shape) never throws and shows no hint', async () => {
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
+    const nameInput = container.querySelector('input[type="text"]');
+    await act(async () => { setNativeValue(nameInput, 'Jordan Rivera'); });
+    expect(container.textContent).not.toContain('Possible match already on the roster');
+  });
+});
+
 describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring', () => {
   it('sends signInWithOtp with the name as user metadata, and reports when the new profile could not be found yet', async () => {
     vi.useFakeTimers();

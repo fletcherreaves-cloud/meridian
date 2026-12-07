@@ -2,7 +2,7 @@
 // Time Off auto grant-calculation engine (owner ask 2026-12-06) -- src/engine/time-off-grants.js.
 // Pure-logic tests only; no Supabase I/O here, same split as time-off-engine.test.js.
 import { describe, it, expect } from 'vitest';
-import { computeAutoGrantEntitlement, autoGrantForRosterRow, GRANT_TABLE_BY_JOB_CODE, VACATION_DAYS_PER_WEEK } from '../engine/time-off-grants.js';
+import { computeAutoGrantEntitlement, autoGrantForRosterRow, eligibilityAnchorDate, GRANT_TABLE_BY_JOB_CODE, VACATION_DAYS_PER_WEEK } from '../engine/time-off-grants.js';
 
 describe('computeAutoGrantEntitlement', () => {
   it('an unmapped job code returns matched:false and zero entitlement, never a guess', () => {
@@ -187,5 +187,52 @@ describe('autoGrantForRosterRow', () => {
     expect(out.usedFallback).toBe(true);
     expect(out.vacationDays).toBe(5);
     expect(out.ptoDaysPerYear).toBe(1);
+  });
+});
+
+describe('autoGrantForRosterRow -- profileDatesByPersonId (owner ask, 2026-12-07)', () => {
+  it('prefers profiles.hire_date/job_title_code over the wage-gated hireDateByKey/row.jobTitleCode', () => {
+    const row = { personId: 'u1', jobTitleCode: '00650', lifelenzPersonKey: 'geid-1', personKey: 'geid-1' };
+    const out = autoGrantForRosterRow(row, {
+      hireDateByKey: new Map([['geid-1', '2010-01-01']]), asOfYear: 2026,
+      profileDatesByPersonId: new Map([['u1', { hireDate: '2024-01-01', jobTitleCode: '00647', jobTitleStartedAt: null }]]),
+    });
+    expect(out.matched).toBe(true); // 00647, not the unmapped 00650 from row/hireDateByKey
+    expect(out.hireDate).toBe('2024-01-01');
+  });
+
+  it('prefers jobTitleStartedAt (the promotion-date signal) over hire_date when both are on the profile', () => {
+    const row = { personId: 'u1', jobTitleCode: '00647', personKey: 'geid-1' };
+    const out = autoGrantForRosterRow(row, {
+      asOfYear: 2026,
+      profileDatesByPersonId: { u1: { hireDate: '2018-01-01', jobTitleCode: '00647', jobTitleStartedAt: '2024-06-01' } },
+    });
+    expect(out.hireDate).toBe('2024-06-01');
+    expect(out.yearsOfService).toBe(2); // 2026-2024, not 2026-2018
+  });
+
+  it('a row with no matching profile entry falls back to the old hireDateByKey/row.jobTitleCode behavior unchanged', () => {
+    const row = { personId: 'u1', jobTitleCode: '00647', personKey: 'geid-1' };
+    const out = autoGrantForRosterRow(row, { hireDateByKey: new Map([['geid-1', '2020-01-01']]), asOfYear: 2026, profileDatesByPersonId: new Map() });
+    expect(out.hireDate).toBe('2020-01-01');
+  });
+
+  it('omitting profileDatesByPersonId entirely behaves exactly as before (backward compatible)', () => {
+    const row = { jobTitleCode: '00647', personKey: 'geid-1' };
+    const out = autoGrantForRosterRow(row, { hireDateByKey: new Map([['geid-1', '2020-01-01']]), asOfYear: 2026 });
+    expect(out.hireDate).toBe('2020-01-01');
+  });
+});
+
+describe('eligibilityAnchorDate -- hire date OR promotion date, per the manual\'s own wording', () => {
+  it('prefers jobTitleStartedAt (the promotion-date signal) when present', () => {
+    expect(eligibilityAnchorDate({ hireDate: '2018-01-01', jobTitleStartedAt: '2024-06-01' })).toBe('2024-06-01');
+  });
+  it('falls back to hireDate when no job-title-change has ever been observed', () => {
+    expect(eligibilityAnchorDate({ hireDate: '2018-01-01', jobTitleStartedAt: null })).toBe('2018-01-01');
+  });
+  it('returns null when neither is known -- never a guessed date', () => {
+    expect(eligibilityAnchorDate({})).toBe(null);
+    expect(eligibilityAnchorDate()).toBe(null);
   });
 });

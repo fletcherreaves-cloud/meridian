@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { normalizeLifelenzStatus, computeRosterStatusChanges } from '../engine/lifelenz-roster-status.js';
+import { normalizeLifelenzStatus, computeRosterStatusChanges, computeJobTitleChanges } from '../engine/lifelenz-roster-status.js';
 import { buildEligibleRoster, detectSyncExceptions } from '../engine/time-off.js';
 
 const TODAY = '2026-12-06';
@@ -104,6 +104,58 @@ describe('computeRosterStatusChanges -- the pull script\'s read-before-overwrite
   it('a row repeated in one CSV records one event, not two', () => {
     const r = { loc: '0003708', personKey: 'emp-1', fullName: 'Pat Gm', status: 'Terminated' };
     expect(computeRosterStatusChanges([r, r], prior, TODAY)).toHaveLength(1);
+  });
+});
+
+describe('computeJobTitleChanges -- the promotion-date signal (owner ask, 2026-12-07)', () => {
+  const prior = [
+    { loc: '0003708', person_key: 'emp-1', full_name: 'Pat Gm', job_title_code: '00650' },
+    { loc: '0003708', person_key: 'emp-2', full_name: 'Sam Swing', job_title_code: '00647' },
+    { loc: '0003708', person_key: 'name:jo trainee', full_name: 'Jo Trainee', job_title_code: '00648' },
+    { loc: '0003708', person_key: 'emp-4', full_name: 'Lee Null', job_title_code: null },
+  ];
+
+  it('a job-title change (e.g. a promotion) is recorded with both codes', () => {
+    const rows = [{ loc: '0003708', personKey: 'emp-1', fullName: 'Pat Gm', jobTitleCode: '00647', status: 'Active' }];
+    expect(computeJobTitleChanges(rows, prior, TODAY)).toEqual([{
+      loc: '0003708', person_key: 'emp-1', employee_name: 'Pat Gm', job_title: '00647',
+      prior_job_title: '00650', change_type: 'job_title_change', new_status: 'Active', prior_status: null,
+      effective_date: TODAY, matched_by: null,
+    }]);
+  });
+
+  it('an unchanged job title records nothing', () => {
+    const rows = [{ loc: '0003708', personKey: 'emp-2', fullName: 'Sam Swing', jobTitleCode: '00647', status: 'Active' }];
+    expect(computeJobTitleChanges(rows, prior, TODAY)).toEqual([]);
+  });
+
+  it("a brand-new person (no prior row at all) is NOT logged here -- first_seen belongs to computeRosterStatusChanges", () => {
+    const rows = [{ loc: '0003708', personKey: 'emp-9', fullName: 'New Person', jobTitleCode: '00647', status: 'Active' }];
+    expect(computeJobTitleChanges(rows, prior, TODAY)).toEqual([]);
+  });
+
+  it('no prior job title on file is not comparable -- never a fabricated "change from null"', () => {
+    const rows = [{ loc: '0003708', personKey: 'emp-4', fullName: 'Lee Null', jobTitleCode: '00647', status: 'Active' }];
+    expect(computeJobTitleChanges(rows, prior, TODAY)).toEqual([]);
+  });
+
+  it('person_key churn (synthetic name: key -> real id) is matched by name, not treated as a new hire', () => {
+    const rows = [{ loc: '0003708', personKey: 'emp-3', fullName: 'Jo Trainee', jobTitleCode: '00648', status: 'Active' }];
+    expect(computeJobTitleChanges(rows, prior, TODAY)).toEqual([]);
+    const promoted = [{ loc: '0003708', personKey: 'emp-3', fullName: 'Jo Trainee', jobTitleCode: '00647', status: 'Active' }];
+    expect(computeJobTitleChanges(promoted, prior, TODAY)).toEqual([expect.objectContaining({
+      person_key: 'emp-3', prior_job_title: '00648', job_title: '00647',
+    })]);
+  });
+
+  it('a row with no job title code at all is never a candidate', () => {
+    const rows = [{ loc: '0003708', personKey: 'emp-1', fullName: 'Pat Gm', jobTitleCode: null, status: 'Active' }];
+    expect(computeJobTitleChanges(rows, prior, TODAY)).toEqual([]);
+  });
+
+  it('a row repeated in one CSV records one event, not two', () => {
+    const r = { loc: '0003708', personKey: 'emp-1', fullName: 'Pat Gm', jobTitleCode: '00647', status: 'Active' };
+    expect(computeJobTitleChanges([r, r], prior, TODAY)).toHaveLength(1);
   });
 });
 
@@ -289,11 +341,12 @@ describe('wiring -- the call sites actually use the new detection', () => {
 
   it('scripts/lifelenz-pull.mjs computes status changes from the same prior read and inserts them into lifelenz_roster_status_changes', () => {
     const src = read('../../scripts/lifelenz-pull.mjs');
-    expect(src).toMatch(/import \{ computeRosterStatusChanges \} from '\.\.\/src\/engine\/lifelenz-roster-status\.js'/);
+    expect(src).toMatch(/import \{ computeRosterStatusChanges, computeJobTitleChanges \} from '\.\.\/src\/engine\/lifelenz-roster-status\.js'/);
     expect(src).toMatch(/computeRosterStatusChanges\(rows, current/);
     expect(src).toMatch(/from\('lifelenz_roster_status_changes'\)\.insert\(statusChanges\)/);
-    // The prior read must be loc-scoped (an unscoped read is truncated at 1000 of 1924 rows).
-    expect(src).toMatch(/select\('loc,person_key,pay_rate,status,full_name'\)\.in\('loc', locs\)/);
+    // The prior read must be loc-scoped (an unscoped read is truncated at 1000 of 1924 rows), and
+    // (2026-12-07) must also carry job_title_code so computeJobTitleChanges has a prior to diff.
+    expect(src).toMatch(/select\('loc,person_key,pay_rate,status,full_name,job_title_code'\)\.in\('loc', locs\)/);
     // And the diff must run BEFORE the upsert that overwrites the prior status.
     const body = src.slice(src.indexOf('async function pullEmployeeRoster('));
     expect(body.indexOf('detectAndRecordLifelenzRosterChanges(rows)')).toBeLessThan(body.indexOf('upsertEmployeeRoster(rows)'));

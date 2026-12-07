@@ -31,7 +31,7 @@ import {
   loadLifelenzRosterStatusChanges,
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
-  loadLifelenzHireDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
+  loadLifelenzHireDates, loadProfileRosterDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
 } from '../lib/supabase.js';
@@ -1606,12 +1606,26 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
 // label shown in this one dropdown changes.
 const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.map(r => r.id === 'owner' ? { ...r, label: 'Owner / Operator' } : r);
 
-export function AddUserManuallyModal({ onChanged, onClose }) {
+export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('manager');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [access, setAccess] = useState('full');
+  // Roster-match hint (owner ask, 2026-12-07: "add eligible employees by searching and importing
+  // rather than manual entry, or use manual entry and auto match somehow to full roster") -- most
+  // of this ask was already built (RosterInviteModal's search; LinkIdentityModal's name matching
+  // for an existing account). The one real gap this modal had: typing a name here with no idea
+  // whether that person is ALREADY on the roster waiting for a real invite, which would create a
+  // second, disconnected identity instead of reusing the real one. A substring match (3+ chars,
+  // case/whitespace-insensitive) against unlinked roster candidates (!personId -- someone who
+  // already has an account isn't a duplicate risk here) surfaces that before the admin submits,
+  // never blocking the manual path -- some people genuinely aren't on any roster at all.
+  const nameMatches = useMemo(() => {
+    const q = name.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (q.length < 3) return [];
+    return roster.filter(r => !r.personId && r.name && r.name.toLowerCase().replace(/\s+/g, ' ').includes(q)).slice(0, 5);
+  }, [name, roster]);
   // Time Off Admin grant (owner's own question, 2026-12-06: "if i sent an invite through there
   // and wanted someone to have access to only admin functions in the time off section would that
   // be judged based on role selection?" -- no, it never was: time_off_admins is its own authority
@@ -1680,6 +1694,10 @@ export function AddUserManuallyModal({ onChanged, onClose }) {
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Full name'),
         h('input', { type: 'text', value: name, onChange: e => setName(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      nameMatches.length > 0 && div({ style: { fontSize: 11.5, color: 'var(--warn)', background: 'var(--surf2)', borderRadius: 8, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 3 } },
+        div({ style: { fontWeight: 700 } }, nameMatches.length === 1 ? 'Possible match already on the roster:' : `${nameMatches.length} possible matches already on the roster:`),
+        nameMatches.map(r => div({ key: r.key, style: { color: 'var(--text2)' } }, `${r.name} · ${r.loc ? sName(r.loc) : 'District/patch'}`)),
+        div({ style: { color: 'var(--text3)' } }, 'If this is the same person, close this and use "Invite from Employee Roster" instead -- a manual add here creates a separate account rather than connecting to their real roster record.')),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Email'),
         h('input', { type: 'email', value: email, onChange: e => setEmail(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
@@ -1971,7 +1989,7 @@ const _SUGGEST_BASIS = { same_store_gm: 'their store’s General Manager', repor
 const _CURRENT_SOURCE = { store_override: 'store override', org_default: 'org-wide default', reports_to_graph: 'reports-to structure', none: 'no approver configured' };
 
 export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync, statusChanges, accountStatus, dismissals, identityLinks = [], onOpenPerson,
-  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], policies, lastLogins = {} }) {
+  staffAssignments = [], routing = [], onSuggestRouting, hireDates = [], profileRosterDates = [], policies, lastLogins = {} }) {
   const [editing, setEditing] = useState(null); // key of row being edited
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
@@ -2122,6 +2140,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     for (const r of hireDates) if (r.personKey) m.set(r.personKey, r.hireDate);
     return m;
   }, [hireDates]);
+  // profiles.hire_date/job_title_code/job_title_started_at (owner ask, 2026-12-07) -- tried FIRST
+  // by autoGrantForRosterRow, ahead of hireDateByKey above; see that function's own header.
+  const profileDatesByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r);
+    return m;
+  }, [profileRosterDates]);
 
   // Computes AND applies the suggested grant for one row -- a no-op (but never an error) for a
   // row with no personId (no login yet -- nothing to write a balance against) or an ineligible
@@ -2133,7 +2158,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   async function applyAutoGrantsTo(row) {
     if (!row.personId) return { applied: 0 };
     const auto = autoGrantForRosterRow(row, {
-      hireDateByKey, asOfYear: year,
+      hireDateByKey, profileDatesByPersonId, asOfYear: year,
       fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
     });
     if (!auto.eligible) return { applied: 0 };
@@ -2333,7 +2358,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         }))),
     )),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
-    addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false) }),
+    addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
   );
 }
@@ -3195,7 +3220,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {} }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, hireDates = [], profileRosterDates = [] }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -3243,6 +3268,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   const deniedCount = requests.filter(r => r.status === 'denied').length;
   const REPORTS_SECTIONS = [
     { id: 'snapshot', label: 'Snapshot' },
+    { id: 'eligibility', label: 'Eligibility' },
     { id: 'utilization', label: 'Utilization' },
     { id: 'detail', label: 'Detail' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
@@ -3364,6 +3390,8 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // "N of what" phrase, since Utilization counts people and Detail counts requests.
   const scopeCountLabel = section === 'detail'
     ? `${detailReport.count} request${detailReport.count === 1 ? '' : 's'}`
+    : section === 'eligibility'
+    ? `${roster.filter(r => individualPersonId ? r.personId === individualPersonId : (scopeLocs == null || (r.loc && scopeLocs.includes(unpadLoc(r.loc))))).length} on roster`
     : `${report.peopleCount} ${report.peopleCount === 1 ? 'person' : 'people'} · FY${year}`;
   const scopeCard = card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Scope'),
@@ -3405,10 +3433,15 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
     h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
-    (section === 'utilization' || section === 'detail' || section === 'snapshot') && scopeCard,
-    (section === 'utilization' || section === 'detail' || section === 'snapshot') && scopeStructureCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility') && scopeCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
       requests, balances, policies, roster,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+      scopeLabel, onOpenPerson,
+    }),
+    section === 'eligibility' && h(AdminEligibilityTab, {
+      roster, balances, policies, hireDates, profileRosterDates, onChanged,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
     }),
@@ -3801,6 +3834,204 @@ function AdminSnapshotTab({ requests, balances, policies, roster, scopeLocs, sco
   );
 }
 
+// ============================================================================
+// Admin > Reports > Eligibility -- "who, by data we have, is eligible for time off benefits and
+// what they are, by location and patch... a useable worksheet to manage with overrides... bulk
+// update" (owner ask, 2026-12-07). Built from the SAME real per-title benefit table + hire/
+// promotion-date signal "Apply Auto Grants" already uses (autoGrantForRosterRow,
+// GRANT_TABLE_BY_JOB_CODE in time-off-grants.js) -- this is that computation surfaced as its own
+// worksheet, scoped to EVERY roster row (not just people who already have a login), with the
+// bulk-apply action visible here too, not only buried in Users & Balances ("where did that go").
+//
+// Deliberately does NOT invent a vacation/PTO number for a job code the benefit guide doesn't
+// cover (e.g. Maintenance -- 00670/00671, measured NOT in GRANT_TABLE_BY_JOB_CODE, same bucket as
+// Crew/Crew Trainer): an unmapped code with no org-wide fallback set renders a plain "Not in
+// benefit guide" status, not a guess. That is a real, open policy question for the owner, not an
+// engineering call to make unilaterally -- see src/engine/time-off-grants.js's own header.
+function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profileRosterDates = [], onChanged, scopeLocs, scopePersonId, scopeLabel, onOpenPerson }) {
+  const year = YEAR();
+  const [groupByLoc, setGroupByLoc] = useState(true);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState({ vacation: '0', pto: '0' });
+  const [bulkMsg, setBulkMsg] = useState('');
+  const [busyKey, setBusyKey] = useState(null);
+
+  const hireDateByKey = useMemo(() => {
+    const m = new Map();
+    for (const r of hireDates) if (r.personKey) m.set(r.personKey, r.hireDate);
+    return m;
+  }, [hireDates]);
+  const profileDatesByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r);
+    return m;
+  }, [profileRosterDates]);
+
+  const scoped = useMemo(() => roster.filter(r => {
+    if (scopePersonId) return r.personId === scopePersonId;
+    if (scopeLocs) return !!r.loc && scopeLocs.includes(unpadLoc(r.loc));
+    return true;
+  }), [roster, scopeLocs, scopePersonId]);
+
+  const rows = useMemo(() => scoped.map(row => {
+    const auto = autoGrantForRosterRow(row, {
+      hireDateByKey, profileDatesByPersonId, asOfYear: year,
+      fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
+    });
+    const vacBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year) : null;
+    const ptoBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year) : null;
+    const jobTitleLabel = resolveJobTitleByCode(auto.jobTitleCode) || (auto.jobTitleCode ? `Job ${auto.jobTitleCode}` : '—');
+    const hasOverride = !!(vacBal || ptoBal);
+    const statusLabel = hasOverride ? 'Granted'
+      : !auto.matched ? (auto.usedFallback ? 'Org-wide default' : 'Not in benefit guide')
+      : auto.reason === 'no_hire_date' ? 'No start date on file'
+      : auto.reason === 'not_yet_eligible' ? 'Not yet eligible'
+      : auto.eligible ? 'Eligible' : '—';
+    const statusTone = hasOverride ? 'good'
+      : !auto.matched && !auto.usedFallback ? 'muted'
+      : auto.reason === 'not_yet_eligible' ? 'warn'
+      : auto.eligible ? 'good' : 'muted';
+    return { row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel, statusTone };
+  }), [scoped, hireDateByKey, profileDatesByPersonId, year, policies, balances]);
+
+  const sorted = useMemo(() => rows.slice().sort((a, b) =>
+    (a.row.loc || '').localeCompare(b.row.loc || '') || a.row.name.localeCompare(b.row.name)), [rows]);
+  const groups = useMemo(() => {
+    if (!groupByLoc) return [{ loc: undefined, items: sorted }];
+    const byLoc = new Map();
+    for (const item of sorted) {
+      const key = item.row.loc || '__district__';
+      if (!byLoc.has(key)) byLoc.set(key, []);
+      byLoc.get(key).push(item);
+    }
+    return [...byLoc.entries()].map(([loc, items]) => ({ loc: loc === '__district__' ? null : loc, items }))
+      .sort((a, b) => (a.loc || '').localeCompare(b.loc || ''));
+  }, [sorted, groupByLoc]);
+
+  function openEdit(item) {
+    setForm({
+      vacation: item.vacBal ? String(item.vacBal.grantedDays) : (item.auto.vacationDays || 0).toFixed(1),
+      pto: item.ptoBal ? String(item.ptoBal.grantedDays) : (item.auto.ptoDaysPerYear || 0).toFixed(1),
+    });
+    setEditing(item.row.key);
+  }
+
+  async function save(item) {
+    if (!item.row.personId) { setEditing(null); return; }
+    await Promise.all([
+      saveTimeOffBalance({ personId: item.row.personId, loc: item.row.loc, bucket: 'vacation', year, grantedDays: Number(form.vacation) || 0 }),
+      saveTimeOffBalance({ personId: item.row.personId, loc: item.row.loc, bucket: 'pto', year, grantedDays: Number(form.pto) || 0 }),
+    ]);
+    setEditing(null);
+    onChanged();
+  }
+
+  // Same "the filter/scope is the scope, never touches anyone outside it" convention as Users &
+  // Balances' own applyAutoGrantsBulk; a row with no login yet or no real eligible suggestion is
+  // silently skipped (counted, never erroring), same as applyAutoGrant's own never-clobber-manual
+  // guard (a row that already has a balance on file, auto or manual, is left untouched).
+  async function applyBulk() {
+    setBusyKey('bulk'); setBulkMsg('');
+    let applied = 0, skipped = 0;
+    for (const item of sorted) {
+      if (!item.row.personId || item.vacBal || item.ptoBal || !item.auto.eligible) { skipped++; continue; }
+      const results = await Promise.all([
+        applyAutoGrant({ personId: item.row.personId, loc: item.row.loc, bucket: 'vacation', year, grantedDays: item.auto.vacationDays }),
+        applyAutoGrant({ personId: item.row.personId, loc: item.row.loc, bucket: 'pto', year, grantedDays: item.auto.ptoDaysPerYear }),
+      ]);
+      if (results.some(r => r.applied)) applied++; else skipped++;
+    }
+    setBusyKey(null);
+    setBulkMsg(`Applied ${applied} auto grant${applied === 1 ? '' : 's'} across ${sorted.length} people in this scope (${skipped} skipped -- no login yet, already set, or not eligible).`);
+    onChanged();
+  }
+
+  function doPrint() {
+    printReportHTML({
+      title: 'Time Off Eligibility Worksheet', subtitle: `${scopeLabel} · FY${year} · Generated: ${new Date().toLocaleString()}`,
+      headers: ['Name', 'Location', 'Job Title', 'Start Date', 'Status', 'Vacation', 'PTO'],
+      rows: sorted.map(({ row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel }) => [
+        row.name, row.loc ? sName(row.loc) : 'District/patch', jobTitleLabel,
+        auto.hireDate ? fmtDate(String(auto.hireDate).slice(0, 10)) : '—', statusLabel,
+        vacBal ? fmtDaysCount(vacBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies) : '—'),
+        ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies) : '—'),
+      ]),
+    });
+  }
+
+  const unmappedCount = rows.filter(r => !r.auto.matched && !r.auto.usedFallback).length;
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Front-loaded, by job title + start date'), h(PageTitle, null, 'Eligibility Worksheet')),
+      div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+        btn({ onClick: applyBulk, disabled: busyKey === 'bulk',
+          title: 'Computes a suggested vacation/PTO grant from job title + start date for everyone shown below -- never overwrites a value already on file',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: busyKey === 'bulk' ? .6 : 1 } },
+          busyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
+        btn({ onClick: doPrint, style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } }, '🖶 Print'),
+        h(SegmentedPills, {
+          value: groupByLoc ? 'loc' : 'flat', onChange: v => setGroupByLoc(v === 'loc'),
+          options: [{ id: 'loc', label: 'By location' }, { id: 'flat', label: 'Flat list' }],
+        }),
+      )),
+    bulkMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, bulkMsg),
+    unmappedCount > 0 && Banner({ tone: 'info' },
+      `${unmappedCount} ${unmappedCount === 1 ? 'person has a' : 'people have'} job title${unmappedCount === 1 ? '' : 's'} not in the per-title benefit guide ` +
+      `(e.g. Maintenance, Crew, Crew Trainer) and no org-wide default set -- flagged here, never guessed. ` +
+      `Set an org-wide default in Settings > Grant & Carryover, or confirm the real schedule for these titles.`),
+    !sorted.length ? card(div({ style: { padding: 24, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Nobody matches this scope.'))
+      : groups.map(g => cardKeyed(g.loc === undefined ? 'all' : (g.loc || '__district__'), div(null,
+          groupByLoc && div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 12.5, borderBottom: '.5px solid var(--bdr)', background: 'var(--surf2)' } },
+            (g.loc ? sName(g.loc) : 'District/patch') + ` (${g.items.length})`),
+          div({ style: { overflowX: 'auto' } },
+            div({
+              style: {
+                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr auto', gap: 10, padding: '8px 14px',
+                borderBottom: '.5px solid var(--bdr)', minWidth: 760, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
+                textTransform: 'uppercase', letterSpacing: '.04em',
+              },
+            },
+              span(null, 'Name'), span(null, 'Job Title'), span(null, 'Start Date'), span(null, 'Status'), span(null, 'Vacation'), span(null, 'PTO'), span(null, '')),
+            g.items.map((item, idx) => {
+              const { row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel, statusTone } = item;
+              const isEditing = editing === row.key;
+              return div({ key: row.key, style: {
+                display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr auto', gap: 10, alignItems: 'center', padding: '10px 14px', minWidth: 760,
+                borderBottom: idx < g.items.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              } },
+                btn({
+                  onClick: () => onOpenPerson && onOpenPerson(row), type: 'button',
+                  style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left' },
+                },
+                  h(Avatar, { name: row.name, color: roleColor(row.role), size: 26 }),
+                  div({ style: { minWidth: 0 } },
+                    div({ style: { fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name),
+                    !groupByLoc && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, row.loc ? sName(row.loc) : 'District/patch'))),
+                span({ style: { fontSize: 12, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, jobTitleLabel),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, auto.hireDate ? fmtDate(String(auto.hireDate).slice(0, 10)) : '—'),
+                h(StatusPill, { label: statusLabel, tone: statusTone }),
+                isEditing
+                  ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
+                      style: { width: '100%', padding: 5, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+                  : div({ style: { fontSize: 12.5, fontWeight: 700 } }, vacBal ? fmtDaysCount(vacBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies) + ' (auto)' : '—')),
+                isEditing
+                  ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
+                      style: { width: '100%', padding: 5, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+                  : div({ style: { fontSize: 12.5, fontWeight: 700 } }, ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies) + ' (auto)' : '—')),
+                isEditing
+                  ? div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+                      btn({ onClick: () => save(item), style: { padding: '5px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Save'),
+                      btn({ onClick: () => setEditing(null), style: { padding: '5px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11, cursor: 'pointer' } }, 'Cancel'))
+                  : row.personId
+                    ? btn({ onClick: () => openEdit(item), type: 'button', style: { padding: '5px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11, whiteSpace: 'nowrap' } }, 'Override')
+                    : span({ style: { fontSize: 10.5, color: 'var(--text3)', whiteSpace: 'nowrap' } }, 'No login yet'),
+              );
+            }),
+          )))),
+  );
+}
+
 // Denied Requests report (owner ask, 2026-12-06: "need to be able to see where i denied it in a
 // report so it can be managed, undone or just reviewed") -- every denied time_off_requests row,
 // with WHO denied it and WHY, and an Undo action to reopen it for a second look. The request row
@@ -4032,6 +4263,11 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // admin-only reads below (loadLifelenzRosterStatusChanges). A non-admin viewer never needs this
   // -- they can't see Users & Balances' "Apply Auto Grants" action at all.
   const [hireDates, setHireDates] = useState([]);
+  // profiles.hire_date/job_title_code/job_title_started_at (owner ask, 2026-12-07) -- the
+  // non-wage-gated twin of hireDates above; see loadProfileRosterDates' own header. Same
+  // admin-only fetch gate as hireDates (profiles RLS would just return the caller's own row for
+  // anyone else, same as every other profiles read in this file).
+  const [profileRosterDates, setProfileRosterDates] = useState([]);
   // bl-20 (2026-12-07) -- {profileId: isoStringOrNull}, from the service-role-backed
   // time-off-last-logins Edge Function. Admin-only fetch (same gate as hireDates/statusChanges
   // just above/below -- a non-admin session never sees the Users & Balances tab that uses this,
@@ -4096,6 +4332,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // Hire dates for the auto grant-calculation engine -- admin-only fetch (RLS-gated anyway;
       // see loadLifelenzHireDates' own header -- a non-admin session would just get []).
       setHireDates(amIAdmin ? await loadLifelenzHireDates() : []);
+      setProfileRosterDates(amIAdmin ? await loadProfileRosterDates() : []);
       // bl-20: last-login map for Users & Balances -- admin-only fetch, same reasoning as
       // hireDates immediately above (loadTimeOffLastLogins already fails soft to {} on its own).
       setLastLogins(amIAdmin ? await loadTimeOffLastLogins() : {});
@@ -4290,8 +4527,8 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
-        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, policies, lastLogins }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById }),
+        staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates }),
       tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill }),
     ),
     personModal && h(PersonDrilldownModal, {
