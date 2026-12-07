@@ -1,10 +1,8 @@
 // @ts-nocheck
 export default {version:'5.969', date:'2026-12-07', changes:[
-  'Time Off: new "Demo Data" mode (admin-only) -- swaps in an invented roster/balances/requests ' +
-  'cast spanning every tier and both states, so Reports, Users & Balances, Approvals and My Time ' +
-  'Off can all be shown with believable data instead of real employees. Composes with the View ' +
-  'As Role sandbox. Never writes anything; turning it off reloads your real data.',
-  'Time Off: the "Off this week" home card now shows a 7-day mini calendar strip above its list, ' +
-  'so you can see at a glance which days already have teammates off before you open the request ' +
-  'form -- no more scanning a plain list to spot overlap.',
+  'Time Off: the Users & Balances admin tab now shows each user\'s last-login date next to the ' +
+  'existing Active/"No login yet" status pill. Backed by a new service-role Edge Function ' +
+  '(time-off-last-logins) since auth.users\' last_sign_in_at has no RLS path reachable from a ' +
+  'normal client query -- gated to real Time Off admins only (profiles.role admin/owner, or a ' +
+  'time_off_admins grant), and fails soft to showing nothing if the function isn\'t deployed yet.',
 ]}
