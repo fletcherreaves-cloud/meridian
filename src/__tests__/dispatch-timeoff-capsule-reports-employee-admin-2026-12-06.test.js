@@ -28,6 +28,11 @@ const saveUserSetting = vi.fn().mockResolvedValue(undefined);
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signOut: (...a) => signOut(...a), getUser: (...a) => getUser(...a), updateUser: (...a) => updateUser(...a) }, from: (...a) => fromMock(...a) },
   loadTimeOffApprovalRouting: vi.fn().mockResolvedValue([]),
+  // Teams build (2026-12-07) -- TimeOffProfileScreen's load effect now also fetches temp
+  // coverage rows alongside routing; an unmocked call here would throw and surface as the
+  // generic "Could not load your approval chain right now" loadError path instead of the
+  // honest no-approver message this test actually checks for.
+  loadTimeOffTempCoverage: vi.fn().mockResolvedValue([]),
   loadTimeOffEligibleProfiles: vi.fn().mockResolvedValue([]),
   loadLifelenzEmployeeRoster: vi.fn().mockResolvedValue([]),
   loadLifelenzEmployeeContact: vi.fn().mockResolvedValue([]),

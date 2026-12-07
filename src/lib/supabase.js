@@ -9486,20 +9486,23 @@ export async function getTimeOffOverlapCount({ loc, startDate, endDate }) {
 
 export async function loadTimeOffApprovalRouting() {
   if (!supabase) return [];
+  // `patch` (Teams build, 2026-12-07 -- schema-time-off-teams-2026-12-07.sql) is the third,
+  // mutually-exclusive scope tier alongside loc/person_id; see engine/time-off.js's
+  // resolveApprovalChain for how it's resolved.
   const { data, error } = await supabase.from('time_off_approval_routing')
-    .select('id, loc, person_id, step_order, approver_person_id, escalate_after_hours')
+    .select('id, loc, person_id, patch, step_order, approver_person_id, escalate_after_hours')
     .order('step_order', { ascending: true });
   if (error) { console.warn('[time_off_approval_routing] load error:', error.message); return []; }
   return (data || []).map(r => ({
-    id: r.id, loc: r.loc, personId: r.person_id, stepOrder: r.step_order,
+    id: r.id, loc: r.loc, personId: r.person_id, patch: r.patch, stepOrder: r.step_order,
     approverPersonId: r.approver_person_id, escalateAfterHours: r.escalate_after_hours,
   }));
 }
 
-export async function saveTimeOffApprovalRoutingRow({ id, loc, personId, stepOrder, approverPersonId, escalateAfterHours }) {
+export async function saveTimeOffApprovalRoutingRow({ id, loc, personId, patch, stepOrder, approverPersonId, escalateAfterHours }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const row = {
-    loc: loc || null, person_id: personId || null, step_order: stepOrder,
+    loc: loc || null, person_id: personId || null, patch: patch || null, step_order: stepOrder,
     approver_person_id: approverPersonId, escalate_after_hours: escalateAfterHours ?? null,
     updated_at: new Date().toISOString(),
   };
@@ -9508,7 +9511,7 @@ export async function saveTimeOffApprovalRoutingRow({ id, loc, personId, stepOrd
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({
     action: 'routing.edit', targetType: 'time_off_approval_routing',
-    targetId: id || `${loc || 'org'}:${personId || ''}:${stepOrder}`, after: row,
+    targetId: id || `${loc || patch || 'org'}:${personId || ''}:${stepOrder}`, after: row,
   });
   return { error: null };
 }
@@ -9518,6 +9521,52 @@ export async function deleteTimeOffApprovalRoutingRow(id) {
   const { error } = await supabase.from('time_off_approval_routing').delete().eq('id', id);
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'routing.edit', targetType: 'time_off_approval_routing', targetId: id, after: { deleted: true } });
+  return { error: null };
+}
+
+// ============================================================================
+// time_off_temp_coverage -- time-boxed approval coverage, independent of the permanent chain
+// above (Teams build, owner ask 2026-12-07; schema-time-off-teams-2026-12-07.sql). Same public-
+// read / admin-write RLS shape as time_off_approval_routing -- "transparent," per the owner's own
+// word for that table.
+// ============================================================================
+export async function loadTimeOffTempCoverage() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_temp_coverage')
+    .select('id, scope_type, loc, patch, person_id, covering_person_id, start_date, end_date, reason')
+    .order('start_date', { ascending: false });
+  if (error) { console.warn('[time_off_temp_coverage] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, scopeType: r.scope_type, loc: r.loc, patch: r.patch, personId: r.person_id,
+    coveringPersonId: r.covering_person_id, startDate: r.start_date, endDate: r.end_date, reason: r.reason,
+  }));
+}
+
+export async function saveTimeOffTempCoverageRow({ id, scopeType, loc, patch, personId, coveringPersonId, startDate, endDate, reason }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const row = {
+    scope_type: scopeType,
+    loc: scopeType === 'store' ? (loc || null) : null,
+    patch: scopeType === 'patch' ? (patch || null) : null,
+    person_id: scopeType === 'person' ? (personId || null) : null,
+    covering_person_id: coveringPersonId, start_date: startDate, end_date: endDate, reason: reason || null,
+    updated_at: new Date().toISOString(),
+  };
+  if (id) row.id = id;
+  const { error } = await supabase.from('time_off_temp_coverage').upsert(row, { onConflict: 'id' });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({
+    action: 'temp_coverage.edit', targetType: 'time_off_temp_coverage',
+    targetId: id || `${scopeType}:${loc || patch || personId || ''}:${startDate}`, after: row,
+  });
+  return { error: null };
+}
+
+export async function deleteTimeOffTempCoverageRow(id) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.from('time_off_temp_coverage').delete().eq('id', id);
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'temp_coverage.edit', targetType: 'time_off_temp_coverage', targetId: id, after: { deleted: true } });
   return { error: null };
 }
 

@@ -553,9 +553,10 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 }
 
 // ============================================================================
-// Approval chain resolution (owner decision, 2026-12-05): person_id override > loc override >
-// the reports-to graph (for district/patch-tier requesters, per schema-time-off.sql's header) >
-// the org-wide default (loc=null, person_id=null rows in routingRows).
+// Approval chain resolution (owner decision, 2026-12-05, extended 2026-12-07 for Teams):
+// active temp coverage (person > store > patch) > person_id override > loc override > patch
+// override > the reports-to graph (for district/patch-tier requesters, per schema-time-off.sql's
+// header) > the org-wide default (loc=null, person_id=null, patch=null rows in routingRows).
 //
 // The reports-to-graph step only fires for a requester with NO single store (loc falsy) AND a
 // resolvable identity (personKey set) -- a store-level requester (GM/SM/AM/DM) always has a
@@ -565,6 +566,21 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 // optional and default to producing no graph fallback (an empty array resolves to no overseer,
 // same as passing nothing) -- existing callers that don't know about this branch keep their old
 // person > loc > org-default behavior unchanged.
+//
+// `patchByLoc` (owner ask, 2026-12-07 "Teams" build -- see schema-time-off-teams-2026-12-07.sql)
+// maps an unpadded loc -> patch id, built by the caller from the SAME buildLocationHierarchy()
+// tree every LocationSelector consumer already uses (buildPatchByLoc() below does this). A patch
+// override is a THIRD scope tier on time_off_approval_routing, checked only when the requester
+// has a loc (so it can be resolved to a patch) and no loc-level override already matched --
+// optional/defaulted, so an existing caller that never passes it just never matches a patch row
+// (none exist for it anyway) and keeps its old behavior byte-for-byte.
+//
+// `tempCoverageRows` (same build) are time_off_temp_coverage rows -- a time-boxed override that
+// wins over EVERY permanent row below, at whichever scope (person, then store, then patch) is
+// active for `asOfDate`. A temp-coverage match returns a single-step chain (the covering person
+// is the whole chain for that window, not stacked onto the permanent one) -- "don't over-engineer
+// the semantics," per the dispatch. Optional/defaulted the same way, so again a no-op for any
+// caller that doesn't pass it.
 //
 // A graph-resolved step carries `approverPersonKey` (a geid/name, not a profile id) instead of
 // `approverPersonId` -- this function stays pure and makes no Supabase/profile-shape assumption;
@@ -576,20 +592,117 @@ export function detectSyncExceptions({ roster = [], statusChanges = null, accoun
 // throws on a missing routing row -- a store/person with no explicit routing at all falls back
 // to the single org-wide default chain, or [] if even that doesn't exist yet (the app must show
 // "no approver configured yet" rather than crash).
-export function resolveApprovalChain({ personId, loc, routingRows = [], personKey = null, staffAssignments = [], asOfDate = new Date() }) {
+//
+// ⚠️ Deliberately informational, same as the table it reads (owner-confirmed, 2026-12-05,
+// restated in this dispatch's own prompt): this function decides who a request SNAPSHOTS onto
+// as "responsible," never who is DB-authorized to decide it. The real Decide-button gate
+// (src/views/time-off.js's `canDecide`) and the RLS UPDATE policies on time_off_requests /
+// time_off_approval_steps (supabase/schema-rls-my-locs.sql, keyed off profiles.accessible_locs
+// via public.my_locs()) are untouched by this function and by the Teams feature built around it
+// -- see memory/plan-time-off-teams-2026-12-07.md for why a mid-build message proposing to make
+// this the real authorization boundary was not acted on without the owner's own direct say.
+export function resolveApprovalChain({
+  personId, loc, routingRows = [], personKey = null, staffAssignments = [], asOfDate = new Date(),
+  patchByLoc = {}, tempCoverageRows = [],
+}) {
+  const patch = loc ? (patchByLoc[unpadLoc(loc)] || null) : null;
+
+  const temp = activeTempCoverage({ personId, loc, patch, tempCoverageRows, asOfDate });
+  if (temp) return [{ stepOrder: 1, approverPersonId: temp.coveringPersonId, approverPersonKey: null, escalateAfterHours: null }];
+
   const personRows = routingRows.filter(r => r.personId && r.personId === personId);
   if (personRows.length) return sortChainRows(personRows);
 
   if (loc) {
-    const locRows = routingRows.filter(r => !r.personId && r.loc && unpadLoc(r.loc) === unpadLoc(loc));
+    const locRows = routingRows.filter(r => !r.personId && !r.patch && r.loc && unpadLoc(r.loc) === unpadLoc(loc));
     if (locRows.length) return sortChainRows(locRows);
+    if (patch) {
+      const patchRows = routingRows.filter(r => !r.personId && !r.loc && r.patch && r.patch === patch);
+      if (patchRows.length) return sortChainRows(patchRows);
+    }
   } else if (personKey) {
     const overseerKey = nextOverseerOf({ personKey, asOfDate, staffAssignments });
     if (overseerKey) return [{ stepOrder: 1, approverPersonId: null, approverPersonKey: overseerKey, escalateAfterHours: null }];
   }
 
-  const orgRows = routingRows.filter(r => !r.personId && !r.loc);
+  const orgRows = routingRows.filter(r => !r.personId && !r.loc && !r.patch);
   return sortChainRows(orgRows);
+}
+
+// Pure: [{id, locs}] (buildLocationHierarchy()'s `tree.patches`) -> { [unpaddedLoc]: patchId }.
+// Built once by the caller (time-off.js) from the SAME location hierarchy every LocationSelector
+// consumer reads, so Teams' patch tier can never silently disagree with the Patch tier shown
+// anywhere else in the app (same single-source-of-truth reasoning dispatch #139 established for
+// buildLocationHierarchy's patches in the first place).
+export function buildPatchByLoc(patches = []) {
+  const m = {};
+  for (const p of patches) for (const l of (p.locs || [])) m[unpadLoc(l)] = p.id;
+  return m;
+}
+
+// YYYY-MM-DD for either a Date or an already-ISO string -- same string-ownership rule
+// utils/date.js's dKey documents ("a date-only string already names a calendar day; round-
+// tripping it through a timezone can only corrupt it"), reimplemented locally rather than
+// imported since this engine file makes no utils/ dependency today and the need is one line.
+function _dateKey(d) {
+  if (typeof d === 'string') { const m = /^(\d{4}-\d{2}-\d{2})/.exec(d); if (m) return m[1]; }
+  const dt = d instanceof Date ? d : new Date(d);
+  return dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+}
+
+// A temp-coverage row is active exactly when asOfDate falls inside its own [startDate,endDate]
+// window, inclusive on both ends -- same inclusive-range convention blackoutConflicts() uses
+// just below. Exported standalone (not just folded into activeTempCoverage) so the date-window
+// edge (before / during / after) is directly testable without also exercising scope precedence.
+export function isTempCoverageActive(row, asOfDate = new Date()) {
+  if (!row || !row.startDate || !row.endDate) return false;
+  const k = _dateKey(asOfDate);
+  return row.startDate <= k && row.endDate >= k;
+}
+
+// The single active temp-coverage row (if any) for this request's scope, person > store > patch
+// -- same precedence order as the permanent chain above, so "temp coverage wins at whichever
+// scope would otherwise have resolved it" never surprises an admin who already understands that
+// ordering. Returns the raw row (camelCase, per loadTimeOffTempCoverage's own mapping) or null.
+export function activeTempCoverage({ personId, loc, patch, tempCoverageRows = [], asOfDate = new Date() }) {
+  const active = (tempCoverageRows || []).filter(r => isTempCoverageActive(r, asOfDate));
+  if (!active.length) return null;
+  const byPerson = personId && active.find(r => r.scopeType === 'person' && r.personId === personId);
+  if (byPerson) return byPerson;
+  const byStore = loc && active.find(r => r.scopeType === 'store' && r.loc && unpadLoc(r.loc) === unpadLoc(loc));
+  if (byStore) return byStore;
+  const byPatch = patch && active.find(r => r.scopeType === 'patch' && r.patch === patch);
+  if (byPatch) return byPatch;
+  return null;
+}
+
+// UI label for a routing row's step_order, inside ONE scope's chain -- "Rank: primary or
+// secondary per scope assignment" (the dispatch's own wording) is deliberately NOT a new DB
+// column: step 1 = Primary, step 2 = Secondary reuses the exact ordering/escalation machinery
+// time_off_approval_routing already had (see schema-time-off-teams-2026-12-07.sql's header), so
+// a pre-existing 3+ step escalation chain (built via the old "Add a routing step" form) keeps
+// resolving exactly as it always did -- it just also gets a readable label for steps beyond 2.
+export function rankLabelForStep(stepOrder) {
+  if (stepOrder === 1) return 'Primary';
+  if (stepOrder === 2) return 'Secondary';
+  return `Escalation step ${stepOrder}`;
+}
+
+// Non-blocking "this approver may not have access yet" check (owner ask, 2026-12-07) -- compares
+// an approver/covering person's profiles.accessible_locs against the stores a Teams scope
+// actually covers. `accessibleLocs == null` is Meridian's existing "unrestricted" convention
+// (district/VP/admin-tier profiles; see CLAUDE.md's RLS section) so it never flags a gap. Returns
+// null (no gap -- nothing to show) or { missing: [loc,...] } (the stores that scope covers which
+// this person's accessible_locs does NOT) -- purely informational, per the dispatch: it decides
+// what warning badge to show, never whether a save is allowed.
+export function approverAccessGap({ approverPersonId, storesInScope = [], accessibleLocsById = {} }) {
+  if (!approverPersonId || !storesInScope.length) return null;
+  const accessible = accessibleLocsById[approverPersonId];
+  if (accessible === undefined) return null; // unknown person -- nothing to compare against
+  if (accessible == null) return null; // null = unrestricted, always covers
+  const set = new Set((accessible || []).map(unpadLoc));
+  const missing = storesInScope.map(unpadLoc).filter(l => !set.has(l));
+  return missing.length ? { missing } : null;
 }
 
 function sortChainRows(rows) {
