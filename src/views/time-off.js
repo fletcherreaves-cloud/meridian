@@ -30,6 +30,7 @@ import {
   loadTimeOffEligibleProfiles, loadLifelenzEmployeeRoster, loadLifelenzEmployeeContact, loadStaffAssignments,
   loadLifelenzRosterStatusChanges,
   saveTimeOffApprovalSteps, writeTimeOffAuditLog, saveTimeOffApprovalRoutingRow, deleteTimeOffApprovalRoutingRow,
+  loadTimeOffTempCoverage, saveTimeOffTempCoverageRow, deleteTimeOffTempCoverageRow,
   saveTimeOffBlackoutDate, deleteTimeOffBlackoutDate, savePanelAccessOverridesBatch, notifyTimeOffEvent,
   loadLifelenzHireDates, loadProfileRosterDates, applyAutoGrant, loadBalanceChangeRequests, proposeBalanceChange, decideBalanceChangeRequest,
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
@@ -44,6 +45,7 @@ import {
   timeOffDetailReport, timeOffDetailReportCsvRows,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
+  buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, scheduleTextOf,
@@ -67,6 +69,10 @@ import { thisWeek, dKey } from '../utils/date.js';
 // built once over every store the app knows about, not re-derived per render.
 const ALL_LOCS = Object.keys(STORE_NAMES);
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
+// Teams' patch scope (2026-12-07) resolves through this SAME tree -- never a second patch
+// definition -- so it can't silently disagree with the Patch tier every other LocationSelector
+// consumer already shows. See engine/time-off.js's buildPatchByLoc/resolveApprovalChain.
+const _patchByLoc = buildPatchByLoc(_locTree.patches);
 
 // Supabase's magic-link redirect target -- byte-identical to src/views/admin.js's own sendInvite()
 // computation (not extracted into a shared helper for a 2-line, 2-call-site expression). Kept here
@@ -279,7 +285,7 @@ function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
 // ============================================================================
 // My Time Off
 // ============================================================================
-export function RequestTab({ me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster, onSubmitted, onOpenPerson }) {
+export function RequestTab({ me, balances, policies, requests, blackouts, routing, tempCoverage = [], profilesById, staffAssignments, roster, onSubmitted, onOpenPerson }) {
   const [bucket, setBucket] = useState('vacation');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
@@ -374,13 +380,13 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   // the requester knows who will see this before they send it. Chain resolution never depends on
   // the dates themselves (loc/person only), so this is stable while the user is still picking dates.
   const previewChain = useMemo(() => {
-    const rawChain = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments });
+    const rawChain = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
     return rawChain.map(step => {
       const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
         : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
       return { name: row?.name || step.approverPersonKey || 'Unassigned', role: row?.role || null };
     });
-  }, [me?.id, me?.person, loc, routing, staffAssignments, roster]);
+  }, [me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   // Draft resume -- owner decision 2026-12-05: a session timing out mid-form must neither
   // silently discard what was typed nor silently submit it.
@@ -437,7 +443,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     // it's resolved through the roster here; the engine itself stays pure and makes no DB-shape
     // assumption. A graph overseer with no Meridian login yet resolves to a null approverPersonId
     // (still a real, named step -- just without a specific person wired up yet).
-    const rawChain = resolveApprovalChain({ personId: me.id, loc, routingRows: routing, personKey: me?.person, staffAssignments });
+    const rawChain = resolveApprovalChain({ personId: me.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
     const chain = rawChain.map(step => {
       const approverPersonId = step.approverPersonId
         || (step.approverPersonKey ? (roster.find(r => r.personKey === step.approverPersonKey)?.personId || null) : null);
@@ -1913,6 +1919,7 @@ function ToggleSwitch({ on, onChange, label }) {
 
 export function TimeOffProfileScreen({ me, onBack }) {
   const [routing, setRouting] = useState([]);
+  const [tempCoverage, setTempCoverage] = useState([]);
   const [roster, setRoster] = useState([]);
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [loadError, setLoadError] = useState(false);
@@ -1928,10 +1935,11 @@ export function TimeOffProfileScreen({ me, onBack }) {
   useEffect(() => {
     (async () => {
       try {
-        const [routeRows, profRows, lzRoster, lzContact, assignRows] = await Promise.all([
-          loadTimeOffApprovalRouting(), loadTimeOffEligibleProfiles(), loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
+        const [routeRows, tempRows, profRows, lzRoster, lzContact, assignRows] = await Promise.all([
+          loadTimeOffApprovalRouting(), loadTimeOffTempCoverage(), loadTimeOffEligibleProfiles(), loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         ]);
         setRouting(routeRows || []);
+        setTempCoverage(tempRows || []);
         setStaffAssignments(assignRows || []);
         setRoster(buildEligibleRoster({ profiles: profRows || [], staffAssignments: assignRows || [], lifelenzRoster: lzRoster || [], lifelenzContact: lzContact || [] }));
       } catch (e) { setLoadError(true); }
@@ -1970,13 +1978,13 @@ export function TimeOffProfileScreen({ me, onBack }) {
 
   const chain = useMemo(() => {
     if (loadError) return null;
-    const raw = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments });
+    const raw = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
     return raw.map(step => {
       const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
         : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
       return { name: row?.name || step.approverPersonKey || 'Unassigned', role: row?.role || null, escalateAfterHours: step.escalateAfterHours };
     });
-  }, [loadError, me?.id, me?.person, loc, routing, staffAssignments, roster]);
+  }, [loadError, me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   async function doSignOut() { await supabase.auth.signOut(); }
 
@@ -2657,15 +2665,30 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
 // ============================================================================
 const STORE_OPTIONS = Object.keys(STORE_NAMES).sort((a, b) => sNameC(a).localeCompare(sNameC(b)));
 
+// ── Teams (2026-12-07 build, extends the original Routing tab) ───────────────────────────────
 // `prefill` / the "Suggested from org structure" card (2026-12-06): suggestApprovalRouting()
 // (engine/time-off.js) proposes an individual override for people with NO person-level routing
 // row yet. Choosing one only FILLS this tab's own add-step form -- nothing is written until the
 // admin clicks the same "Add step" button as always (applyPreset's propose-then-confirm pattern).
 // People who already have an explicit override never get a suggestion, and the manual editor is
 // otherwise unchanged.
-export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments = [], prefill = null }) {
+//
+// Scope now has THREE tiers (org/store/person, as before, plus `patch` -- a named group of
+// stores, resolved through the SAME buildLocationHierarchy() tree/_patchByLoc every other
+// LocationSelector consumer reads, never a second patch definition). `rank` (Primary/Secondary)
+// is a LABEL over the pre-existing step_order, via rankLabelForStep() -- step 1 is Primary, step
+// 2 Secondary, 3+ keeps reading as an escalation step, exactly as it always did.
+//
+// `profiles` (raw rows, snake_case accessible_locs) feeds the non-blocking "may not have access
+// yet" badge -- approverAccessGap() (engine/time-off.js) compares an approver's
+// profiles.accessible_locs against the stores a scope actually covers. Purely informational, per
+// the owner's own explicit sign-off (also restated in this dispatch's prompt): it never blocks a
+// save, and it does NOT gate who can actually decide a request -- that stays `canDecide` (below)
+// and the RLS policies on time_off_requests/time_off_approval_steps, untouched by this feature.
+export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles = [], onChanged, staffAssignments = [], prefill = null }) {
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
+  const [patch, setPatch] = useState(_locTree.patches[0]?.id || '');
   const [personId, setPersonId] = useState('');
   const [stepOrder, setStepOrder] = useState('1');
   const [approverPersonId, setApproverPersonId] = useState('');
@@ -2690,14 +2713,26 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
   const requesterOptions = roster.filter(r => r.personId);
   const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
   const roleOf = pid => roster.find(r => r.personId === pid)?.role || null;
+  const accessibleLocsById = useMemo(() => {
+    const m = {};
+    for (const p of profiles) m[p.id] = p.accessible_locs ?? null;
+    return m;
+  }, [profiles]);
 
   async function addRow() {
     if (!approverPersonId) { setMsg('Pick an approver first.'); return; }
     if (scope === 'store' && !loc) { setMsg('Pick a store first.'); return; }
+    if (scope === 'patch' && !patch) { setMsg('Pick a patch first.'); return; }
     if (scope === 'person' && !personId) { setMsg('Pick a person first.'); return; }
     setSaving(true); setMsg('');
     const { error } = await saveTimeOffApprovalRoutingRow({
       loc: scope === 'store' ? loc : null,
+      patch: scope === 'patch' ? patch : null,
+      // Resolved store list for a patch-scoped row, same _locTree every patch picker in this
+      // panel already reads -- public.is_active_time_off_approver() has no server-side copy of
+      // patch membership to resolve this on its own (schema-time-off-teams-enforcement-
+      // 2026-12-07.sql's own header explains why), so it travels with the row.
+      patchLocs: scope === 'patch' ? (_locTree.patches.find(p => p.id === patch)?.locs || null) : null,
       personId: scope === 'person' ? personId : null,
       stepOrder: Number(stepOrder) || 1,
       approverPersonId,
@@ -2714,14 +2749,15 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
     onChanged();
   }
 
-  const orgRows = routing.filter(r => !r.loc && !r.personId);
+  const orgRows = routing.filter(r => !r.loc && !r.personId && !r.patch);
   const storeRows = routing.filter(r => r.loc);
+  const patchRows = routing.filter(r => r.patch);
   const personRows = routing.filter(r => r.personId);
 
-  // Group each scope's rows into its own ordered chain -- a store/person override can itself be
-  // multiple steps (step 1 approves first, step 2 escalates to, etc.), and each distinct
-  // store/person is its OWN chain, not one flat list. Purely a grouping of the same rows the
-  // list already read; resolveApprovalChain's own resolution order is untouched.
+  // Group each scope's rows into its own ordered chain -- a store/patch/person override can
+  // itself be multiple steps (step 1 approves first, step 2 escalates to, etc.), and each
+  // distinct store/patch/person is its OWN chain, not one flat list. Purely a grouping of the
+  // same rows the list already read; resolveApprovalChain's own resolution order is untouched.
   function groupChains(rows, keyFn) {
     const m = new Map();
     for (const r of rows) {
@@ -2733,48 +2769,79 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
   }
   const orgChains = groupChains(orgRows, () => 'org');
   const storeChains = groupChains(storeRows, r => r.loc);
+  const patchChains = groupChains(patchRows, r => r.patch);
   const personChains = groupChains(personRows, r => r.personId);
 
-  function renderChain(chain, heading) {
+  // The stores a chain's own scope actually covers, for the accessible_locs consistency check
+  // below -- org = every store the app knows about, store = itself, patch = that patch's real
+  // store list (same _locTree every LocationSelector reads), person = that person's own loc, if
+  // they have a single one (a district/patch-tier person has no single store to check against,
+  // so the warning simply doesn't fire for them -- nothing wrong to flag).
+  function storesInScopeFor(chainType, key) {
+    if (chainType === 'org') return ALL_LOCS;
+    if (chainType === 'store') return [key];
+    if (chainType === 'patch') return (_locTree.patches.find(p => p.id === key)?.locs) || [];
+    const row = roster.find(r => r.personId === key);
+    return row?.loc ? [row.loc] : [];
+  }
+
+  function renderChain(chain, heading, chainType) {
+    const storesInScope = storesInScopeFor(chainType, chain.key);
     return card(div({ style: { padding: 16 }, key: heading + ':' + chain.key },
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 10 } }, heading),
       div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', paddingBottom: 4 } },
-        chain.steps.map((r, i) => ([
-          i > 0 && div({ key: 'line' + r.id, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
-          div({ key: 'step' + r.id, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 108, flexShrink: 0 } },
-            h(StepCircle, { n: i + 1, state: i === 0 ? 'active' : 'pending' }),
-            h(Avatar, { name: nameOf(r.approverPersonId), color: roleColor(roleOf(r.approverPersonId)), size: 26 }),
-            div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 108 } }, nameOf(r.approverPersonId)),
-            div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, roleLabelOf(roleOf(r.approverPersonId))),
-            div({ style: { fontSize: 9.5, color: r.escalateAfterHours ? 'var(--warn)' : 'var(--text3)', textAlign: 'center' } },
-              r.escalateAfterHours ? `escalates after ${r.escalateAfterHours}h` : 'never escalates'),
-            btn({ onClick: () => removeRow(r.id), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
-          ),
-        ])),
+        chain.steps.map((r, i) => {
+          const gap = approverAccessGap({ approverPersonId: r.approverPersonId, storesInScope, accessibleLocsById });
+          return ([
+            i > 0 && div({ key: 'line' + r.id, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
+            div({ key: 'step' + r.id, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 120, flexShrink: 0 } },
+              h(StepCircle, { n: i + 1, state: i === 0 ? 'active' : 'pending' }),
+              h(StatusPill, { label: rankLabelForStep(r.stepOrder), tone: r.stepOrder === 1 ? 'good' : r.stepOrder === 2 ? 'muted' : 'warn' }),
+              h(Avatar, { name: nameOf(r.approverPersonId), color: roleColor(roleOf(r.approverPersonId)), size: 26 }),
+              div({ style: { fontSize: 11, fontWeight: 700, textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 120 } }, nameOf(r.approverPersonId)),
+              div({ style: { fontSize: 9.5, color: 'var(--text3)', textAlign: 'center' } }, roleLabelOf(roleOf(r.approverPersonId))),
+              div({ style: { fontSize: 9.5, color: r.escalateAfterHours ? 'var(--warn)' : 'var(--text3)', textAlign: 'center' } },
+                r.escalateAfterHours ? `escalates after ${r.escalateAfterHours}h` : 'never escalates'),
+              gap && div({ title: `Accessible Stores doesn't cover: ${gap.missing.map(l => sName(l)).join(', ')}`,
+                style: { fontSize: 9, fontWeight: 700, color: 'var(--warn)', textAlign: 'center', lineHeight: 1.3 } },
+                '⚠ may not have access yet -- check Accessible Stores in Admin > Users'),
+              btn({ onClick: () => removeRow(r.id), style: { fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove'),
+            ),
+          ]);
+        }),
       ),
     ));
   }
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    div(null, h(Eyebrow, null, 'Who approves what'), h(PageTitle, null, 'Approval Routing')),
+    div(null, h(Eyebrow, null, 'Who approves what'), h(PageTitle, null, 'Teams')),
     Banner({ tone: orgRows.length ? 'info' : 'warn' },
       orgRows.length
-        ? 'Resolution order for a new request: an individual override, then a store override, then this org-wide default.'
-        : 'No org-wide default is configured yet -- any store or person without their own override will submit with no resolvable approver. Add at least one org-wide row below.'),
+        ? 'Resolution order for a new request: active temporary coverage, then an individual override, then a store override, then a patch override, then this org-wide default.'
+        : 'No org-wide default is configured yet -- any store, patch, or person without their own override will submit with no resolvable approver. Add at least one org-wide row below.'),
     card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
-      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a routing step'),
+      div({ style: { fontWeight: 700, fontSize: 13 } }, 'Add a team assignment'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        'Step 1 is Primary, step 2 Secondary -- add a 3rd+ step only for a further escalation backup.'),
       h(SegmentedPills, {
         value: scope, onChange: setScope,
         options: [
           { id: 'org', label: 'Org-wide default' },
-          { id: 'store', label: 'Store override' },
-          { id: 'person', label: 'Individual override' },
+          { id: 'store', label: 'Store' },
+          { id: 'patch', label: 'Patch' },
+          { id: 'person', label: 'Individual' },
         ],
       }),
       scope === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
         h('select', { value: loc, onChange: e => setLoc(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
           STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
+      scope === 'patch' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Patch'),
+        h('select', { value: patch, onChange: e => setPatch(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          _locTree.patches.length
+            ? _locTree.patches.map(p => h('option', { key: p.id, value: p.id }, `${p.label} (${p.locs.length} stores)`))
+            : h('option', { value: '' }, 'No patches defined yet'))),
       scope === 'person' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'For this specific person'),
         h('select', { value: personId, onChange: e => setPersonId(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
@@ -2786,7 +2853,7 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
             h('option', { value: '' }, '— choose —'),
             approverOptions.map(r => h('option', { key: r.personId, value: r.personId }, r.name)))),
-        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Step'),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Step (1=Primary, 2=Secondary)'),
           h('input', { type: 'number', min: 1, value: stepOrder, onChange: e => setStepOrder(e.target.value),
             style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
         div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Escalate after (hrs)'),
@@ -2813,15 +2880,184 @@ export function AdminRoutingTab({ routing, roster, onChanged, staffAssignments =
     div(null,
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Org-wide default · ${orgChains.length}`),
       !orgChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, orgChains.map(c => renderChain(c, 'Org-wide default')))),
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, orgChains.map(c => renderChain(c, 'Org-wide default', 'org')))),
     div(null,
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Store overrides · ${storeChains.length}`),
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Store teams · ${storeChains.length}`),
       !storeChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, storeChains.map(c => renderChain(c, sName(unpadLoc(c.key)))))),
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, storeChains.map(c => renderChain(c, sName(unpadLoc(c.key)), 'store')))),
     div(null,
-      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Individual overrides · ${personChains.length}`),
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Patch teams · ${patchChains.length}`),
+      !patchChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, patchChains.map(c => renderChain(c, (_locTree.patches.find(p => p.id === c.key)?.label) || c.key, 'patch')))),
+    div(null,
+      div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 8 } }, `Individual teams · ${personChains.length}`),
       !personChains.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '0 2px' } }, 'None configured.')
-        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, personChains.map(c => renderChain(c, nameOf(c.key))))),
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } }, personChains.map(c => renderChain(c, nameOf(c.key), 'person')))),
+    h(AdminTempCoverageSection, { tempCoverage, roster, onChanged, accessibleLocsById }),
+  );
+}
+
+// ── Temporary coverage (2026-12-07) -- a time-boxed override, independent of the permanent
+// chains above (e.g. covering someone's vacation). Assignable to ANY roster person, scoped the
+// same way (person/store/patch), always with a start/end date. See engine/time-off.js's
+// isTempCoverageActive/activeTempCoverage for the window + precedence logic this feeds.
+function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleLocsById }) {
+  const [scopeType, setScopeType] = useState('store');
+  const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
+  const [patch, setPatch] = useState(_locTree.patches[0]?.id || '');
+  const [personId, setPersonId] = useState('');
+  const [coveringPersonId, setCoveringPersonId] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [editingId, setEditingId] = useState(null);
+
+  const people = roster.filter(r => r.personId);
+  const nameOf = pid => roster.find(r => r.personId === pid)?.name || pid;
+  const roleOf = pid => roster.find(r => r.personId === pid)?.role || null;
+  const today = dKey(new Date());
+
+  function resetForm() {
+    setEditingId(null); setScopeType('store'); setLoc(STORE_OPTIONS[0] || ''); setPatch(_locTree.patches[0]?.id || '');
+    setPersonId(''); setCoveringPersonId(''); setStartDate(''); setEndDate(''); setReason(''); setMsg('');
+  }
+
+  function startEdit(row) {
+    setEditingId(row.id); setScopeType(row.scopeType);
+    setLoc(row.loc ? unpadLoc(row.loc) : (STORE_OPTIONS[0] || ''));
+    setPatch(row.patch || _locTree.patches[0]?.id || '');
+    setPersonId(row.personId || ''); setCoveringPersonId(row.coveringPersonId || '');
+    setStartDate(row.startDate || ''); setEndDate(row.endDate || ''); setReason(row.reason || ''); setMsg('');
+  }
+
+  async function save() {
+    if (!coveringPersonId) { setMsg('Pick who is covering first.'); return; }
+    if (scopeType === 'store' && !loc) { setMsg('Pick a store first.'); return; }
+    if (scopeType === 'patch' && !patch) { setMsg('Pick a patch first.'); return; }
+    if (scopeType === 'person' && !personId) { setMsg('Pick whose requests are being covered first.'); return; }
+    if (!startDate || !endDate) { setMsg('Pick a start and end date first.'); return; }
+    if (endDate < startDate) { setMsg('End date must be on or after the start date.'); return; }
+    setSaving(true); setMsg('');
+    const { error } = await saveTimeOffTempCoverageRow({
+      id: editingId || undefined, scopeType, loc, patch,
+      patchLocs: scopeType === 'patch' ? (_locTree.patches.find(p => p.id === patch)?.locs || null) : null,
+      personId, coveringPersonId, startDate, endDate, reason,
+    });
+    setSaving(false);
+    if (error) { setMsg('Could not save: ' + error); return; }
+    const wasEditing = !!editingId;
+    resetForm();
+    setMsg(wasEditing ? 'Changes saved.' : 'Added.');
+    onChanged();
+  }
+
+  async function removeRow(id) {
+    if (editingId === id) resetForm();
+    await deleteTimeOffTempCoverageRow(id);
+    onChanged();
+  }
+
+  function scopeLabel(row) {
+    if (row.scopeType === 'store') return row.loc ? sName(unpadLoc(row.loc)) : '—';
+    if (row.scopeType === 'patch') return (_locTree.patches.find(p => p.id === row.patch)?.label) || row.patch || '—';
+    return nameOf(row.personId);
+  }
+
+  function windowStatus(row) {
+    if (row.startDate > today) return { label: 'Upcoming', tone: 'muted' };
+    if (row.endDate < today) return { label: 'Ended', tone: 'muted' };
+    return { label: 'Active now', tone: 'good' };
+  }
+
+  const sorted = tempCoverage.slice().sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
+  const COLS = '1.3fr 1.6fr 1.3fr 1fr auto';
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 14, borderTop: '.5px solid var(--bdr)', paddingTop: 16, marginTop: 4 } },
+    div(null, h(Eyebrow, null, 'Time-boxed'), h(PageTitle, null, 'Temporary Coverage')),
+    Banner({ tone: 'info' }, 'A temp-coverage assignment wins over every permanent team above, for its own scope, only while today falls inside its date window.'),
+    card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, editingId ? 'Edit temporary coverage' : '+ Add temporary coverage'),
+        editingId && btn({ onClick: resetForm, style: { fontSize: 11.5, fontWeight: 700, color: 'var(--text3)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Cancel edit')),
+      h(SegmentedPills, {
+        value: scopeType, onChange: setScopeType,
+        options: [{ id: 'store', label: 'Store' }, { id: 'patch', label: 'Patch' }, { id: 'person', label: 'Individual' }],
+      }),
+      scopeType === 'store' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store'),
+        h('select', { value: loc, onChange: e => setLoc(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          STORE_OPTIONS.map(l => h('option', { key: l, value: l }, sName(l))))),
+      scopeType === 'patch' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Patch'),
+        h('select', { value: patch, onChange: e => setPatch(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          _locTree.patches.length
+            ? _locTree.patches.map(p => h('option', { key: p.id, value: p.id }, `${p.label} (${p.locs.length} stores)`))
+            : h('option', { value: '' }, 'No patches defined yet'))),
+      scopeType === 'person' && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Whose requests are covered'),
+        h('select', { value: personId, onChange: e => setPersonId(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          h('option', { value: '' }, '— choose —'),
+          people.map(r => h('option', { key: r.personId, value: r.personId }, r.name)))),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Who is covering (any roster person)'),
+        h('select', { value: coveringPersonId, onChange: e => setCoveringPersonId(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          h('option', { value: '' }, '— choose —'),
+          people.map(r => h('option', { key: r.personId, value: r.personId }, r.name)))),
+      div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
+          h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
+          h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      ),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Reason (optional)'),
+        h('input', { type: 'text', value: reason, onChange: e => setReason(e.target.value), placeholder: 'e.g. covering vacation',
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
+      div({ style: { display: 'flex', gap: 8 } },
+        btn({ onClick: save, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
+          saving ? 'Saving…' : editingId ? 'Save Changes' : '+ Add Temporary Coverage'),
+        editingId && btn({ onClick: resetForm, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer' } }, 'Cancel')),
+    )),
+    card(div(null,
+      div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Temporary coverage · ${sorted.length}`),
+      !sorted.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No temporary coverage on file.')
+        : div({ style: { overflowX: 'auto' } },
+          div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+            fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 640 } },
+            span(null, 'Scope'), span(null, 'Covering'), span(null, 'Dates'), span(null, 'Status'), span(null, '')),
+          sorted.map((row, idx) => {
+            const status = windowStatus(row);
+            const storesInScope = row.scopeType === 'store' ? [row.loc]
+              : row.scopeType === 'patch' ? ((_locTree.patches.find(p => p.id === row.patch)?.locs) || [])
+              : (roster.find(r => r.personId === row.personId)?.loc ? [roster.find(r => r.personId === row.personId).loc] : []);
+            const gap = approverAccessGap({ approverPersonId: row.coveringPersonId, storesInScope, accessibleLocsById });
+            return div({ key: row.id, style: {
+              display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 640,
+              borderBottom: idx < sorted.length - 1 ? '.5px solid var(--bdr)' : 'none',
+              background: editingId === row.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
+            } },
+              div(null,
+                span({ style: { fontSize: 12.5, fontWeight: 700 } }, scopeLabel(row)),
+                div({ style: { fontSize: 10, color: 'var(--text3)', textTransform: 'capitalize' } }, row.scopeType)),
+              div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                h(Avatar, { name: nameOf(row.coveringPersonId), color: roleColor(roleOf(row.coveringPersonId)), size: 22 }),
+                div(null,
+                  span({ style: { fontSize: 12.5 } }, nameOf(row.coveringPersonId)),
+                  gap && div({ title: `Accessible Stores doesn't cover: ${gap.missing.map(l => sName(l)).join(', ')}`,
+                    style: { fontSize: 9, fontWeight: 700, color: 'var(--warn)' } }, '⚠ may not have access yet'))),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, `${fmtDate(row.startDate)} – ${fmtDate(row.endDate)}`),
+              h(StatusPill, { label: status.label, tone: status.tone }),
+              div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
+                btn({ onClick: () => startEdit(row), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
+                btn({ onClick: () => removeRow(row.id), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer' } }, 'Remove')),
+            );
+          }),
+        ),
+    )),
   );
 }
 
@@ -3247,10 +3483,10 @@ const SETTINGS_SECTIONS = [
   { id: 'grant', label: 'Grant & Carryover' },
   { id: 'blackouts', label: 'Blackout Dates' },
   { id: 'admins', label: 'Time Off Admins' },
-  { id: 'routing', label: 'Routing' },
+  { id: 'routing', label: 'Teams' },
 ];
 
-function AdminSettingsTab({ policies, routing, blackouts, admins, roster, onChanged, staffAssignments, prefill, benefitTiers = [] }) {
+function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [] }) {
   const [section, setSection] = useState('grant');
   useEffect(() => { if (prefill) setSection('routing'); }, [prefill]);
 
@@ -3260,7 +3496,7 @@ function AdminSettingsTab({ policies, routing, blackouts, admins, roster, onChan
     section === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers }),
     section === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged }),
     section === 'admins' && h(AdminAdminsListTab, { admins, roster, onChanged }),
-    section === 'routing' && h(AdminRoutingTab, { routing, roster, onChanged, staffAssignments, prefill }),
+    section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
   );
 }
 
@@ -4548,6 +4784,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   const [balances, setBalances] = useState([]);
   const [requests, setRequests] = useState([]);
   const [routing, setRouting] = useState([]);
+  const [tempCoverage, setTempCoverage] = useState([]);
   const [blackouts, setBlackouts] = useState([]);
   const [admins, setAdmins] = useState([]);
   const [eligibleRoster, setEligibleRoster] = useState([]);
@@ -4612,9 +4849,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         }
       }
       setMe(myProfile);
-      const [adminRows, pol, bal, reqs, route, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links, tiers] = await Promise.all([
+      const [adminRows, pol, bal, reqs, route, tempCov, black, profRows, lzRoster, lzContact, assignRows, status, dism, balChanges, orgEmails, links, tiers] = await Promise.all([
         loadTimeOffAdmins(), loadTimeOffPolicies(), loadTimeOffBalances({ year: YEAR() }), loadTimeOffRequests({}),
-        loadTimeOffApprovalRouting(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
+        loadTimeOffApprovalRouting(), loadTimeOffTempCoverage(), loadTimeOffBlackoutDates(), loadTimeOffEligibleProfiles(),
         loadLifelenzEmployeeRoster(), loadLifelenzEmployeeContact(), loadStaffAssignments(),
         loadTimeOffAccountStatus(), loadTimeOffExceptionDismissals(), loadBalanceChangeRequests({}), loadOrgEmailDirectory(),
         loadTimeOffIdentityLinks(), loadTimeOffBenefitTiers(),
@@ -4625,6 +4862,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       setBalances(bal);
       setRequests(reqs);
       setRouting(route);
+      setTempCoverage(tempCov);
       setBlackouts(black);
       setProfiles(profRows);
       setAccountStatus(status);
@@ -4823,7 +5061,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       'Browsing every tab is safe; an action button (Approve/Deny/etc.) still calls the real backend and will fail harmlessly against these fake ids, so prefer looking over clicking during a demo.')),
     div({ style: { padding: '10px 14px 0' } }, h(UnderlineTabs, { tabs: TABS, value: tab, onChange: setTab })),
     div({ style: { flex: 1, overflowY: 'auto', padding: 16 } },
-      tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
+      tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
       tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
         await decideTimeOffRequest({ id, status, comment }); await loadAll();
@@ -4839,7 +5077,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
-      tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, blackouts, admins, roster: eligibleRoster, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers }),
+      tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers }),
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
