@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.005', date:'2026-12-08', changes:[
+export default {version:'6.005', date:'2026-12-09', changes:[
   'Bulk Import: the Step 2 review table (role/store/access edits for every parsed CSV row) now ' +
   'autosaves to the browser as you edit it, and restores automatically -- with a dismissible ' +
   '"nothing was lost" banner -- if the app reloads or you get signed back out mid-review, before ' +
