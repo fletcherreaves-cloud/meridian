@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite } from '../lib/supabase.js';
+import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin } from '../lib/supabase.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
 import {
   PERMISSION_GROUPS, DEFAULT_ROLES,
@@ -12,7 +12,8 @@ import {
 import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, DEF_SETTINGS } from '../constants.js';
+import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle } from '../components/PersonBadge.js';
+import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
 import {
   loadStaffAssignments, saveStaffAssignment, deleteStaffAssignment, setPrimaryStaffAssignment,
@@ -274,21 +275,17 @@ function UsersTab({ orgRoles }) {
   const [users, setUsers]             = useState([]);
   const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteSent, setInviteSent]   = useState(false);
-  const [inviteLoading, setInviteLoading] = useState(false);
-  // Role + Store scope (owner ask, 2026-12-08: "is it possible to build the profile, then send
-  // the invite... I don't want them waiting on me to be at console" / "once I hit send... the
-  // race is on"). This form previously sent a completely vanilla invite -- role='manager',
-  // accessible_locs=null (unrestricted, every store) by DB default -- with no way to set either
-  // up front. Staged via stagePendingInvite() BEFORE signInWithOtp, applied ATOMICALLY by
-  // handle_new_user()'s trigger (schema.sql) the instant the profile row is created -- no polling,
-  // no post-send race. Same mechanism/pattern as Time Off's own invite surfaces
-  // (AddUserManuallyModal/RosterInviteModal/AdminSyncTab) -- see stagePendingInvite's own header
-  // comment in supabase.js for the full why.
-  const [inviteRole, setInviteRole] = useState('manager');
-  const [inviteLocValue, setInviteLocValue] = useState({ level: 'all', id: null });
-  const [invitePositionTag, setInvitePositionTag] = useState('');
+  // Invite wizard (owner ask, 2026-12-08, this pass: "do me one more solid pass on setting up a
+  // new user... find a way to make it as simple as humanly possible. Maybe a stepped approach so
+  // it is super clear that all settings are correct prior to inviting"). Replaces the single flat
+  // "Invite a new user" card (role/store/tag all in one form, easy to tab past without really
+  // looking) with InviteUserWizard below -- a real gated sequence where Send Invite is not even
+  // reachable until Review & Confirm. The underlying mechanism is UNCHANGED: stagePendingInvite()
+  // BEFORE signInWithOtp, applied ATOMICALLY by handle_new_user()'s trigger the instant the
+  // profile row is created -- no polling, no post-send race. Same primitive Time Off's own invite
+  // surfaces (AddUserManuallyModal/RosterInviteModal/AdminSyncTab) and Bulk Import already use;
+  // see stagePendingInvite's own header comment in supabase.js for the full why.
+  const [inviteWizardOpen, setInviteWizardOpen] = useState(false);
   // Owner request 2026-11-09: "I think I'd like to see the option to be able to assign
   // locations to the user... maybe we can incorporate new... control... if I had a GM and I
   // wanted to give them... access to a whole patch." Replaces the old raw comma-separated
@@ -352,38 +349,6 @@ function UsersTab({ orgRoles }) {
     setEditingPerson(prev => { const n = { ...prev }; delete n[userId]; return n; });
   };
 
-  const sendInvite = async (e) => {
-    e.preventDefault();
-    if (!inviteEmail.trim()) return;
-    setInviteLoading(true);
-    const emailTrim = inviteEmail.trim();
-    const accessLocs = inviteLocValue.level === 'all' ? null : locationSelectorLocs(inviteLocValue, ALL_LOCS_TREE);
-
-    const stageRes = await stagePendingInvite({
-      email: emailTrim, role: inviteRole, accessibleLocs: accessLocs, positionTag: invitePositionTag.trim() || null,
-    });
-    if (stageRes?.error) {
-      setInviteLoading(false);
-      alert(`Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.`);
-      return;
-    }
-
-    const redirectTo = window.location.origin +
-      (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
-    const { error: err } = await supabase.auth.signInWithOtp({
-      email: emailTrim, options: { emailRedirectTo: redirectTo },
-    });
-    setInviteLoading(false);
-    if (err) { alert('Could not send invite: ' + err.message); return; }
-    setInviteSent(true);
-    setInviteEmail('');
-    setInviteRole('manager');
-    setInviteLocValue({ level: 'all', id: null });
-    setInvitePositionTag('');
-    setTimeout(() => setInviteSent(false), 6000);
-    setTimeout(loadUsers, 2500);
-  };
-
   const sortedRoles = [...orgRoles].sort((a,b)=>a.level-b.level);
   const usersGridCols = PANEL_OVERRIDES_UI_ENABLED ? '1fr 110px 1fr 1fr 150px' : '1fr 110px 1fr 1fr';
   const usersGridMinWidth = PANEL_OVERRIDES_UI_ENABLED ? 860 : 720;
@@ -396,49 +361,23 @@ function UsersTab({ orgRoles }) {
 
   return div({style:{display:'flex',flexDirection:'column',gap:20}},
 
-    // Invite
-    div({style:{background:S2,borderRadius:R,border:`1px solid ${BDR}`,padding:16}},
-      div({style:{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:4}},
-        div(null,
-          div({style:{fontWeight:600,fontSize:13,color:TEXT}},'Invite a new user'),
-        ),
+    // Invite -- a stepped wizard (InviteUserWizard, below) replaces the old single flat form.
+    // Owner ask, 2026-12-08 ("one more solid pass... make it as simple as humanly possible...
+    // a stepped approach so it is super clear that all settings are correct prior to inviting").
+    // Nothing here holds state of its own anymore -- just the trigger + the modal mount point.
+    div({style:{background:S2,borderRadius:R,border:`1px solid ${BDR}`,padding:16,
+      display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}},
+      div(null,
+        div({style:{fontWeight:600,fontSize:13,color:TEXT}},'Add a new user'),
+        div({style:{fontSize:11,color:TEXT3,marginTop:3,lineHeight:1.5}},
+          'A short, gated sequence -- Basic Info → Role → Stores → Account Access → Review -- so every setting is checked before the invite can be sent. Onboarding several people at once? Use Bulk Import instead.')),
+      div({style:{display:'flex',gap:8,flexShrink:0}},
+        btn({onClick:()=>setInviteWizardOpen(true),type:'button',
+          style:{padding:'8px 16px',background:AMBER,color:'#000',border:'none',borderRadius:R,cursor:'pointer',fontWeight:700,fontSize:12,whiteSpace:'nowrap'}},
+          '+ Invite a new user'),
         btn({onClick:()=>setBulkImportOpen(true),type:'button',
-          style:{padding:'7px 12px',borderRadius:R,border:`1px solid ${BDR}`,background:'transparent',color:TEXT,cursor:'pointer',fontWeight:700,fontSize:11.5,whiteSpace:'nowrap'}},
-          '📥 Bulk Import')),
-      div({style:{fontSize:11,color:TEXT3,lineHeight:1.6,marginBottom:12}},
-        'Role, store and position tag are locked in BEFORE the sign-in link is sent -- applied automatically the instant their account is created, no window where they’re unrestricted. Onboarding several people at once? Use Bulk Import above instead.'),
-      h('form',{onSubmit:sendInvite,style:{display:'flex',flexDirection:'column',gap:10}},
-        div({style:{display:'flex',gap:16,flexWrap:'wrap'}},
-          div({style:{flex:'1 1 220px'}},
-            div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Email'),
-            inp({type:'email',placeholder:'colleague@email.com',value:inviteEmail,
-              onChange:e=>setInviteEmail(e.target.value),required:true,
-              style:{...inputStyle,width:'100%'}})),
-          div({style:{flex:'1 1 180px'}},
-            div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Role'),
-            sel({value:inviteRole,onChange:e=>setInviteRole(e.target.value),style:{...inputStyle,width:'100%'}},
-              DEFAULT_ROLES.map(r=>opt({key:r.id,value:r.id},r.label)))),
-          div({style:{flex:'1 1 180px'}},
-            div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Position tag (optional)'),
-            inp({type:'text',list:'admin-invite-position-tag-options',placeholder:'e.g. GM, AM, Office Staff',value:invitePositionTag,
-              onChange:e=>setInvitePositionTag(e.target.value),style:{...inputStyle,width:'100%'}}),
-            h('datalist',{id:'admin-invite-position-tag-options'},['GM','AM','SM','Shift Lead','AS','OM','DO','VP','Office Staff','Owner'].map(t=>h('option',{key:t,value:t})))),
-        ),
-        div(null,
-          div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Accessible Stores (blank = all)'),
-          h(LocationSelector,{stores:ALL_LOCS.map(l=>({loc:l})),invOrgCoords:INV_ORG_COORDS,storeNames:STORE_NAMES,mode:'full',variant:'dropdown',multi:true,value:inviteLocValue,onChange:setInviteLocValue})),
-        div({style:{display:'flex',gap:8,alignItems:'center'}},
-          btn({type:'submit',disabled:inviteLoading||!inviteEmail.trim(),
-            style:{padding:'7px 14px',background:AMBER,color:'#000',border:'none',
-              borderRadius:R,fontSize:12,fontWeight:700,flexShrink:0,
-              cursor:inviteLoading||!inviteEmail.trim()?'not-allowed':'pointer',
-              opacity:inviteLoading||!inviteEmail.trim()?0.6:1}},
-            inviteLoading ? 'Sending…' : 'Send Invite'))
-      ),
-      inviteSent && div({style:{marginTop:10,padding:'6px 10px',
-        background:'rgba(34,197,94,.1)',border:'1px solid rgba(34,197,94,.3)',
-        borderRadius:R,fontSize:11,color:'#22c55e'}},
-        '✓ Sign-in link sent — role/store/tag already locked in, no further action needed.')
+          style:{padding:'8px 12px',borderRadius:R,border:`1px solid ${BDR}`,background:'transparent',color:TEXT,cursor:'pointer',fontWeight:700,fontSize:11.5,whiteSpace:'nowrap'}},
+          '📥 Bulk Import'))
     ),
 
     // Role legend
@@ -557,8 +496,290 @@ function UsersTab({ orgRoles }) {
     }),
     bulkImportOpen && h(BulkImportTool, {
       profiles: users, onChanged: loadUsers, onClose: () => setBulkImportOpen(false),
+    }),
+    inviteWizardOpen && h(InviteUserWizard, {
+      orgRoles: sortedRoles, onClose: () => setInviteWizardOpen(false), onInvited: loadUsers,
     })
   );
+}
+
+// ── Invite User Wizard ────────────────────────────────────────────────────────
+// Owner ask, 2026-12-08, this pass: "do me one more solid pass on setting up a new user...
+// review method and find a way to make it as simple as humanly possible. Maybe a stepped
+// approach so it is super clear that all settings are correct prior to inviting." The underlying
+// WRITE is unchanged from the flat form this replaces (stagePendingInvite() before
+// signInWithOtp, same atomic handle_new_user() trigger -- see that function's own header comment
+// in supabase.js) -- what changes is that an admin now walks a real gated sequence instead of a
+// single form where a field is easy to tab past without really looking at it. Send Invite is
+// not rendered at all until the final Review & Confirm step; every earlier step's Continue is
+// disabled until that step's own requirement is met.
+//
+// Step 4 (Account Access) folds in the SAME Time Off only / Time Off Admin / Super Admin axis
+// Time Off's own AddUserManuallyModal already exposes at invite time (buildTimeOffOnlyOverrideRows/
+// grantTimeOffAdmin) -- previously an admin had to go to a SECOND screen (Time Off > Users > Add
+// a user manually) to set those up front; this closes that parity gap rather than leaving two
+// invite surfaces with two different capability sets for the same pending_invites row. It is the
+// one step genuinely optional end-to-end -- defaults to "Full Meridian access" / no Time Off
+// Admin, and a normal invite can Continue through it untouched.
+const WIZARD_STEPS = [
+  { id: 1, label: 'Basic Info' },
+  { id: 2, label: 'Role' },
+  { id: 3, label: 'Stores' },
+  { id: 4, label: 'Account Access' },
+  { id: 5, label: 'Review' },
+];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function WizardProgress({ step }) {
+  return div({ style: { display: 'flex', alignItems: 'flex-start', marginBottom: 6 } },
+    ...WIZARD_STEPS.flatMap((s, i) => {
+      const state = s.id < step ? 'done' : s.id === step ? 'active' : 'pending';
+      const circle = div({ key: 'c' + s.id, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, flexShrink: 0, width: 72 } },
+        h(StepCircle, { n: s.id, state, size: 26 }),
+        span({ style: { fontSize: 9.5, fontWeight: 700, color: state === 'pending' ? TEXT3 : TEXT2, textAlign: 'center', lineHeight: 1.2 } }, s.label));
+      if (i === WIZARD_STEPS.length - 1) return [circle];
+      const line = div({ key: 'l' + s.id, style: { flex: 1, height: 2, marginTop: 12, background: s.id < step ? AMBER : BDR } });
+      return [circle, line];
+    }));
+}
+
+// Role picker for Step 2 -- the existing role legend already shows level+color; this reuses that
+// same DEFAULT_ROLES/orgRoles data (never a second hand-maintained copy) as a clickable card list
+// instead of a bare <select>, so the admin sees what they're granting (level, store scope shape)
+// at the moment they pick it, not just a label.
+function RolePicker({ roles, value, onChange }) {
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+    ...roles.map(r => {
+      const active = r.id === value;
+      return div({
+        key: r.id, onClick: () => onChange(r.id),
+        style: {
+          display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', borderRadius: 8, cursor: 'pointer',
+          border: active ? `1.5px solid ${r.color}` : `.5px solid ${BDR}`,
+          background: active ? 'var(--surf2)' : 'transparent',
+        },
+      },
+        h(RoleDot, { color: r.color, size: 10 }),
+        div({ style: { flex: 1, minWidth: 0 } },
+          div({ style: { fontSize: 12.5, fontWeight: 700, color: TEXT } }, r.label),
+          div({ style: { fontSize: 10.5, color: TEXT3 } }, 'Level ' + r.level + (r.level <= 1 ? ' — full access, bypasses all permission checks' : '')),
+        ),
+        active && span({ style: { fontSize: 13, color: r.color } }, '✓'));
+    }));
+}
+
+function InviteUserWizard({ orgRoles, onClose, onInvited }) {
+  const [step, setStep] = useState(1);
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [role, setRole] = useState('manager');
+  const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const [positionTag, setPositionTag] = useState('');
+  const [accessType, setAccessType] = useState('full');
+  const [grantAdmin, setGrantAdmin] = useState(false);
+  const [superAdmin, setSuperAdmin] = useState(false);
+  useEffect(() => { if (!grantAdmin) setSuperAdmin(false); }, [grantAdmin]);
+  const [saving, setSaving] = useState(false);
+  const [sendError, setSendError] = useState('');
+  const [sentTo, setSentTo] = useState(null); // null until a real invite has gone out
+  const [applyNote, setApplyNote] = useState('');
+
+  const roleObj = orgRoles.find(r => r.id === role);
+  const emailValid = EMAIL_RE.test(email.trim());
+  const canContinue = step === 1 ? emailValid : true;
+
+  const goNext = () => { if (canContinue) setStep(s => Math.min(5, s + 1)); };
+  const goBack = () => setStep(s => Math.max(1, s - 1));
+
+  async function send() {
+    if (!emailValid) { setStep(1); return; }
+    setSaving(true); setSendError('');
+    const emailTrim = email.trim();
+    const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, ALL_LOCS_TREE);
+
+    const stageRes = await stagePendingInvite({
+      email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
+      accessType, grantAdmin, superAdmin,
+    });
+    if (stageRes?.error) {
+      setSaving(false);
+      setSendError(`Could not stage role/store (${stageRes.error}) — invite NOT sent, to avoid them landing unrestricted.`);
+      return;
+    }
+
+    const redirectTo = window.location.origin +
+      (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
+    const { error: err } = await supabase.auth.signInWithOtp({
+      email: emailTrim, options: { emailRedirectTo: redirectTo, data: name.trim() ? { name: name.trim() } : undefined },
+    });
+    if (err) { setSaving(false); setSendError('Could not send invite: ' + err.message); return; }
+
+    // Role/store/tag are already locked in atomically (handle_new_user()'s trigger). Time Off
+    // only / Time Off Admin / Super Admin are NOT trigger-applied (panel-id/table knowledge lives
+    // in JS, not SQL -- see buildTimeOffOnlyOverrideRows' own header comment) -- same short
+    // post-send poll-then-write Time Off's own AddUserManuallyModal already uses.
+    let note = 'Role, store and position tag are locked in — no further action needed.';
+    if (accessType === 'timeoff_only' || grantAdmin) {
+      await new Promise(r => setTimeout(r, 1500));
+      const { data: prof } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
+      if (!prof?.id) {
+        note += ' Their account hasn’t shown up here yet — apply ' +
+          (accessType === 'timeoff_only' && grantAdmin ? '"Time Off only" and Time Off Admin ' : accessType === 'timeoff_only' ? '"Time Off only" ' : 'Time Off Admin ') +
+          'from their Users row once it appears.';
+      } else {
+        if (accessType === 'timeoff_only') {
+          const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Admin > Users invite wizard, Time Off only' });
+          const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+          note += overrideErr
+            ? ` Time Off only lockdown could not be saved (${overrideErr}) — apply it from their Users row (🧩 Panel Access).`
+            : ` Time Off only lockdown applied (${rows.length} panel rules).`;
+        }
+        if (grantAdmin) {
+          const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          note += grantErr
+            ? ` Time Off Admin could not be granted automatically (${grantErr}).`
+            : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+        }
+      }
+    }
+    setSaving(false);
+    setApplyNote(note);
+    setSentTo(emailTrim);
+    onInvited?.();
+  }
+
+  const accessLocsPreview = locValue.level === 'all' ? null : locationSelectorLocs(locValue, ALL_LOCS_TREE);
+  const storesSummary = accessLocsPreview == null ? 'All stores'
+    : accessLocsPreview.length === 1 ? (STORE_NAMES[accessLocsPreview[0]] || accessLocsPreview[0])
+    : accessLocsPreview.length + ' stores';
+
+  function resetForAnother() {
+    setStep(1); setName(''); setEmail(''); setRole('manager'); setLocValue({ level: 'all', id: null });
+    setPositionTag(''); setAccessType('full'); setGrantAdmin(false); setSuperAdmin(false);
+    setSendError(''); setSentTo(null); setApplyNote('');
+  }
+
+  // ── Sent confirmation (terminal state -- replaces the stepper entirely) ───────────────────
+  if (sentTo) {
+    return h(ModalShell, { title: 'Invite sent', subtitle: sentTo, onClose, maxWidth: 520 },
+      div({ style: { padding: 18, display: 'flex', flexDirection: 'column', gap: 14 } },
+        div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
+          h(Avatar, { name: name || sentTo, color: roleObj?.color, size: 36 }),
+          div(null,
+            div({ style: { fontWeight: 700, fontSize: 13.5, color: TEXT } }, '✓ Sign-in link sent'),
+            div({ style: { fontSize: 11, color: TEXT3 } }, sentTo))),
+        div({ style: { fontSize: 11.5, color: TEXT2, lineHeight: 1.6 } }, applyNote),
+        div({ style: { display: 'flex', gap: 8, justifyContent: 'flex-end' } },
+          btn({ onClick: resetForAnother, type: 'button',
+            style: { padding: '8px 14px', borderRadius: R, border: `1px solid ${BDR}`, background: 'transparent', color: TEXT, cursor: 'pointer', fontWeight: 700, fontSize: 12 } },
+            '+ Invite another'),
+          btn({ onClick: onClose, type: 'button',
+            style: { padding: '8px 14px', borderRadius: R, border: 'none', background: AMBER, color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12 } },
+            'Done'))));
+  }
+
+  const footer = div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' } },
+    step > 1
+      ? btn({ onClick: goBack, type: 'button', disabled: saving,
+          style: { padding: '8px 14px', borderRadius: R, border: `1px solid ${BDR}`, background: 'transparent', color: TEXT, cursor: 'pointer', fontWeight: 700, fontSize: 12 } },
+          '← Back')
+      : div(),
+    step < 5
+      ? btn({ onClick: goNext, disabled: !canContinue, type: 'button',
+          style: { padding: '8px 16px', borderRadius: R, border: 'none', background: canContinue ? AMBER : S2, color: canContinue ? '#000' : TEXT3,
+            cursor: canContinue ? 'pointer' : 'not-allowed', fontWeight: 700, fontSize: 12 } },
+          'Continue →')
+      : btn({ onClick: send, disabled: saving, type: 'button',
+          style: { padding: '9px 18px', borderRadius: R, border: 'none', background: AMBER, color: '#000', cursor: saving ? 'not-allowed' : 'pointer', fontWeight: 700, fontSize: 13, opacity: saving ? .6 : 1 } },
+          saving ? 'Sending…' : 'Send Invite'));
+
+  return h(ModalShell, {
+    title: 'Invite a new user', subtitle: `Step ${step} of 5`, onClose, maxWidth: 560, scroll: true, footer,
+  },
+    div({ style: { padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 16 } },
+      h(WizardProgress, { step }),
+
+      // ── Step 1: Basic Info ──────────────────────────────────────────────────
+      step === 1 && div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        h(Eyebrow, null, 'Step 1 of 5'),
+        h(PageTitle, null, 'Basic info'),
+        div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Who this is, and where their sign-in link goes.'),
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Full name (optional)'),
+          inp({ type: 'text', placeholder: 'Dana Lee', value: name, onChange: e => setName(e.target.value), style: { ...inputStyle, width: '100%' } })),
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Email'),
+          inp({ type: 'email', placeholder: 'colleague@email.com', value: email, autoFocus: true,
+            onChange: e => setEmail(e.target.value), style: { ...inputStyle, width: '100%' } }),
+          email.trim() && !emailValid && div({ style: { fontSize: 10.5, color: 'var(--crit)', marginTop: 4 } }, 'Doesn’t look like a valid email address yet.')),
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional)'),
+          inp({ type: 'text', list: 'wizard-position-tag-options', placeholder: 'e.g. GM, AM, Office Staff', value: positionTag,
+            onChange: e => setPositionTag(e.target.value), style: { ...inputStyle, width: '100%' } }),
+          h('datalist', { id: 'wizard-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t }))))),
+
+      // ── Step 2: Role ─────────────────────────────────────────────────────────
+      step === 2 && div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        h(Eyebrow, null, 'Step 2 of 5'),
+        h(PageTitle, null, 'Role'),
+        div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Sets their permission template — which panels and actions they can reach.'),
+        h(RolePicker, { roles: orgRoles, value: role, onChange: setRole })),
+
+      // ── Step 3: Store / Location Scope ──────────────────────────────────────
+      step === 3 && div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        h(Eyebrow, null, 'Step 3 of 5'),
+        h(PageTitle, null, 'Store scope'),
+        (role === 'admin' || role === 'owner')
+          ? div({ style: { fontSize: 11.5, color: TEXT3, lineHeight: 1.6, background: S2, borderRadius: R, padding: 10, border: `1px solid ${BDR}` } },
+              `${roleObj?.label || role} always sees every store, regardless of this setting — level-1 roles bypass store scoping entirely. Leave this blank unless you want it on record for later.`)
+          : div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Which stores’ data this person can see. Leave blank for every store — pick specific stores, or a whole patch at once, to restrict it.'),
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Accessible Stores (blank = all)'),
+          h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue }))),
+
+      // ── Step 4: Account Access (optional) ───────────────────────────────────
+      step === 4 && div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        h(Eyebrow, null, 'Step 4 of 5 — optional'),
+        h(PageTitle, null, 'Account access'),
+        div({ style: { fontSize: 11.5, color: TEXT3, lineHeight: 1.6 } },
+          'Most invites don’t need anything here — leave "Full Meridian access" selected and Continue. Only change this for a Time-Off-only account (e.g. a business owner/operator who should see nothing else).'),
+        h(SegmentedPills, { value: accessType, onChange: setAccessType, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
+        accessType === 'timeoff_only' && div({ style: { fontSize: 11, color: TEXT2, lineHeight: 1.5, background: S2, borderRadius: R, padding: 10, border: `1px solid ${BDR}` } },
+          '"Time Off only" writes an explicit Deny for every other panel plus a guaranteed Allow for Time Off — independent of Role above, holds even if the role is changed later. A panel added to the app after this is applied needs the lockdown re-applied (Admin > Users > 🧩 Panel Access).'),
+        div({ style: { marginTop: 4 } },
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 6 } }, 'Time Off Admin'),
+          h(SegmentedPills, { value: grantAdmin ? 'admin' : 'user', onChange: v => setGrantAdmin(v === 'admin'), options: [{ id: 'user', label: 'Regular user' }, { id: 'admin', label: 'Time Off Admin' }] }),
+          grantAdmin && div({ style: { marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 } },
+            h('input', { type: 'checkbox', id: 'wizard-super-admin', checked: superAdmin, onChange: e => setSuperAdmin(e.target.checked), style: { width: 15, height: 15, cursor: 'pointer' } }),
+            h('label', { htmlFor: 'wizard-super-admin', style: { fontSize: 11, color: TEXT2, cursor: 'pointer' } }, 'Super Admin — no restrictions within Time Off')))),
+
+      // ── Step 5: Review & Confirm ─────────────────────────────────────────────
+      step === 5 && div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+        h(Eyebrow, null, 'Step 5 of 5'),
+        h(PageTitle, null, 'Review & confirm'),
+        div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Nothing is sent until you click Send Invite below. Everything here is locked in before their sign-in link goes out.'),
+        div({ style: { background: S2, border: `1px solid ${BDR}`, borderRadius: R, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
+          div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
+            h(Avatar, { name: name || email, color: roleObj?.color, size: 34 }),
+            div({ style: { minWidth: 0 } },
+              div({ style: { fontWeight: 700, fontSize: 13, color: TEXT, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, name || email || '—'),
+              name && div({ style: { fontSize: 10.5, color: TEXT3 } }, email))),
+          div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+            h(StatusPill, { label: roleObj?.label || role, tone: 'muted' }),
+            h(StatusPill, { label: storesSummary, tone: accessLocsPreview ? 'warn' : 'muted' }),
+            positionTag.trim() && h(StatusPill, { label: positionTag.trim(), tone: 'muted' }),
+            accessType === 'timeoff_only' && h(StatusPill, { label: 'Time Off only', tone: 'crit' }),
+            grantAdmin && h(StatusPill, { label: superAdmin ? 'Time Off Super Admin' : 'Time Off Admin', tone: 'good' })),
+          div({ style: { display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, color: TEXT2, borderTop: `1px solid ${BDR}`, paddingTop: 10 } },
+            div(null, '✓ Role: ', h('b', null, roleObj?.label || role)),
+            div(null, '✓ Store access: ', h('b', null, storesSummary)),
+            div(null, '✓ Position tag: ', h('b', null, positionTag.trim() || '— none —')),
+            div(null, '✓ Account access: ', h('b', null, accessType === 'timeoff_only' ? 'Time Off only' : 'Full Meridian access')),
+            grantAdmin && div(null, '✓ Time Off: ', h('b', null, superAdmin ? 'Super Admin' : 'Admin')))),
+        sendError && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, sendError),
+        div({ style: { fontSize: 10.5, color: TEXT3, lineHeight: 1.5 } },
+          'Role, store scope and position tag are applied atomically the instant their account is created — no window where they land unrestricted.')),
+    ));
 }
 
 // Grouped store picker + "add a whole patch" shortcut for profiles.accessible_locs (owner
