@@ -1,9 +1,11 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, setNotificationConsent } from '../lib/supabase.js';
+import { supabase, logAppAccess, setNotificationConsent, loadPanelAccessOverrides, clearForceRelogin, writeTimeOffAuditLog } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush } from '../lib/push-subscribe.js';
 import { TOUR_PENDING_FLAG_KEY } from './OnboardingTour.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
+import { canSeePanel, getOrgRoles, getGloballyDisabledPanels } from '../engine/permissions.js';
+import { isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
 
 const { useState, useEffect } = React;
 const h = React.createElement;
@@ -97,6 +99,104 @@ function LinkBtn({ children, onClick }) {
 // `friendlyAuthError` from AuthGate.js (this file's own screens below, any test) keeps working
 // unchanged.
 export { friendlyAuthError };
+
+// ── Session security (owner ask, live, 2026-12-08) ──────────────────────────────────────────────
+// Background: Supabase sessions persist indefinitely everywhere (persistSession:true, lib/
+// supabase.js's createClient, deliberate) and that is NOT changing here — a global
+// persistSession:false would also strip it from every full-access user, which is explicitly not
+// wanted. Instead this gates at the app layer, in this file, where session restoration already
+// happens.
+//
+// Two independent triggers for the SAME underlying action ("don't silently restore this
+// persisted session — require a real fresh sign-in this page load"):
+//   1. ALWAYS-ON for Time-Off-only accounts (access_type:'timeoff_only',
+//      panel_access_overrides-locked). These accounts hold personal PTO data and are often used
+//      on shared/handoff devices — owner's own framing. Detected with the SAME mechanism
+//      src/app/App.js already uses to decide whether to render MinimalTimeOffShell
+//      (isRestrictedToTimeOffOnly(sees), fed by the real canSeePanel/panel_access_overrides
+//      pipeline) rather than a second, parallel way of answering "is this profile Time-Off-only"
+//      — see that function's own header for the full reasoning. No new column for this half.
+//   2. ONE-SHOT, admin-triggerable, for ANY profile (`profiles.force_relogin_at`,
+//      schema-force-relogin-2026-12-08.sql) — the real-intent mapping of the owner's "force
+//      password reset on primary login" fail-safe ask onto an app that has no passwords at all.
+//      An admin sets it (adminForceRelogin, src/views/time-off.js's Users tab); it is cleared the
+//      moment that person completes a real fresh sign-in (onFreshSignIn below), so it never
+//      becomes a standing restriction for a full-access user — one forced reset, not an ongoing
+//      one. Kept on its own column, checked independently of #1, so clearing one never touches
+//      the other.
+//
+// The distinguishing signal for "is this a restored session, or a fresh sign-in that just
+// happened on this exact page load" is the onAuthStateChange EVENT TYPE, not getSession() (which
+// returns the same shape either way) — 'INITIAL_SESSION' fires for a session that already
+// existed before this listener attached (a persisted refresh token from localStorage);
+// 'SIGNED_IN' fires for a genuine credential-based sign-in (magic link, OTP code, or password)
+// completing just now, including a magic-link redirect landing cold on this very page load. This
+// file already relies on exactly this distinction for app_access_log login-logging (see the
+// listener below) — reusing it here, not inventing a second way to tell the two apart.
+// Exported (like friendlyAuthError above) purely so the test suite can exercise this logic
+// directly against a mocked '../lib/supabase.js', the house style for this file
+// (src/__tests__/dispatch-session-security-2026-12-08.test.js) — not meant to be imported for
+// any other reason.
+export const FRESH_LOGIN_KEY = 'mf_fresh_login_v1'; // sessionStorage — per-tab, clears on tab/browser close
+
+export function writeFreshLoginProof(userId) {
+  try { sessionStorage.setItem(FRESH_LOGIN_KEY, JSON.stringify({ userId, at: Date.now() })); } catch {}
+}
+export function hasFreshLoginProof(userId) {
+  try {
+    const raw = sessionStorage.getItem(FRESH_LOGIN_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return parsed && parsed.userId === userId;
+  } catch { return false; }
+}
+
+// Checks BOTH triggers for a RESTORED session (see header above). Never throws — any failure
+// (network, missing table/RPC on a pre-migration database) resolves to {mustReauth:false} so a
+// transient error never locks someone out of an app they already have a valid session for; the
+// two things this gates are both additive security tightening, not availability-critical reads.
+export async function resolveSessionSecurityGate(userId) {
+  if (!supabase || !userId) return { mustReauth: false };
+  try {
+    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at').eq('id', userId).maybeSingle();
+    if (!prof) return { mustReauth: false };
+
+    // #2 — one-shot admin flag always wins outright; it's cleared the instant a fresh sign-in
+    // happens (onFreshSignIn below), so by definition reaching here with it still set means no
+    // fresh sign-in has occurred since the admin requested one.
+    if (prof.force_relogin_at) return { mustReauth: true, reason: 'admin_force_relogin' };
+
+    // #1 — Time-Off-only lockdown, same canSeePanel/panel_access_overrides pipeline App.js's
+    // own timeOffOnlyRestricted uses (roles/overrides/globalList — see that pipeline's own
+    // comments for why each piece is sourced this way).
+    const roles = getOrgRoles();
+    const roleIds = roles.map(r => r.id);
+    const overrides = await loadPanelAccessOverrides(supabase, { userId, roleIds });
+    const globalList = getGloballyDisabledPanels();
+    const sees = (panel) => canSeePanel(panel, { roleId: prof.role, userId, roles, overrides, globalList });
+    if (isRestrictedToTimeOffOnly(sees) && !hasFreshLoginProof(userId)) {
+      return { mustReauth: true, reason: 'timeoff_only' };
+    }
+    return { mustReauth: false };
+  } catch (e) {
+    console.warn('[session-security] gate check failed, allowing through:', e?.message || e);
+    return { mustReauth: false };
+  }
+}
+
+// Called once per genuine fresh sign-in (SIGNED_IN, never INITIAL_SESSION/TOKEN_REFRESHED).
+// Records per-tab proof for #1 above and clears #2's one-shot flag if it was set — both best-
+// effort; neither ever blocks entry into the app that was just successfully signed into.
+export async function onFreshSignIn(userId) {
+  if (!userId) return;
+  writeFreshLoginProof(userId);
+  try {
+    const { cleared } = await clearForceRelogin();
+    if (cleared) {
+      await writeTimeOffAuditLog({ action: 'profile.force_relogin_cleared', targetType: 'profiles', targetId: userId });
+    }
+  } catch {}
+}
 
 // ── Screen A: Email + password login ───────────────────────────────────────────
 function LoginScreen({ onForgot }) {
@@ -390,25 +490,47 @@ export function AuthGate({ children }) {
     if (!supabase) { setLoading(false); return; }
     if (window.location.hostname === 'localhost') { setLoading(false); return; }
 
+    let cancelled = false;
+
     // Supabase default client already uses localStorage with persistSession:true and
     // autoRefreshToken:true — sessions survive app relaunches and token refreshes happen
-    // silently in the background. No extra config needed.
-    supabase.auth.getSession().then(({ data: { session: s } }) => {
-      setSession(s);
-      setLoading(false);
-    });
-
+    // silently in the background. That is unchanged and deliberate for full-access accounts.
+    //
+    // Session-security gate (owner ask, live, 2026-12-08 — see this file's own header comment
+    // above, just before friendlyAuthError's export, for the full design): driven entirely off
+    // the onAuthStateChange event TYPE now, not a separate getSession() call racing against it —
+    // 'INITIAL_SESSION' (a restored session) gets checked against resolveSessionSecurityGate
+    // BEFORE it is ever exposed to `children`; 'SIGNED_IN' (a genuine fresh sign-in completing
+    // this page load) runs onFreshSignIn's bookkeeping instead and is never itself gated — it IS
+    // the fresh sign-in the gate exists to require.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
-      // If sign-out happens while pendingPwSet/pendingConsent, clear those too
-      if (!s) { setPendingPwSet(false); setPendingConsent(false); setScreen('login'); }
-      // Owner request 2026-10-17 (app_access_log) — log only a REAL credential-based sign-in,
-      // never INITIAL_SESSION (an already-persisted session restored on page load/refresh) or
-      // TOKEN_REFRESHED (a silent background renewal). Best-effort, never blocks auth.
-      if (_event === 'SIGNED_IN') logAppAccess('login').catch(() => {});
+      (async () => {
+        if (_event === 'INITIAL_SESSION' && s) {
+          const gate = await resolveSessionSecurityGate(s.user.id);
+          if (cancelled) return;
+          if (gate.mustReauth) {
+            await supabase.auth.signOut().catch(() => {});
+            if (cancelled) return;
+            setSession(null);
+            setLoading(false);
+            return;
+          }
+        } else if (_event === 'SIGNED_IN' && s) {
+          onFreshSignIn(s.user.id);
+        }
+        if (cancelled) return;
+        setSession(s);
+        setLoading(false);
+        // If sign-out happens while pendingPwSet/pendingConsent, clear those too
+        if (!s) { setPendingPwSet(false); setPendingConsent(false); setScreen('login'); }
+        // Owner request 2026-10-17 (app_access_log) — log only a REAL credential-based sign-in,
+        // never INITIAL_SESSION (an already-persisted session restored on page load/refresh) or
+        // TOKEN_REFRESHED (a silent background renewal). Best-effort, never blocks auth.
+        if (_event === 'SIGNED_IN') logAppAccess('login').catch(() => {});
+      })();
     });
 
-    return () => subscription.unsubscribe();
+    return () => { cancelled = true; subscription.unsubscribe(); };
   }, []);
 
   // Local-only mode / localhost bypass

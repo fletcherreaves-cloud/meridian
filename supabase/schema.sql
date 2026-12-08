@@ -67,6 +67,18 @@ create table if not exists public.profiles (
   -- engine/departure.js and eligibility logic -- confirmed via live query that every existing
   -- profile has job_title_code = null, so repurposing it would have broken that consumer).
   position_tag     text,
+  -- timeoff_pin_hash/timeoff_pin_fail_count/timeoff_pin_locked_until + force_relogin_at: owner
+  -- ask 2026-12-08 (session-security design, confirmed live). The real ALTER TABLEs live in
+  -- schema-time-off-pin-2026-12-08.sql and schema-force-relogin-2026-12-08.sql, same "live-table
+  -- touch in its own file, declared here for the schema-drift test" convention as every column
+  -- just above. See those migrations' own headers for the full why (PIN step-up in front of the
+  -- Time Off panel for full-access accounts; a one-shot admin "force fresh login" fail-safe for
+  -- any profile, alongside the always-on Time-Off-only forced-fresh-login gate in AuthGate.js,
+  -- which uses no new column at all).
+  timeoff_pin_hash          text,
+  timeoff_pin_fail_count    int not null default 0,
+  timeoff_pin_locked_until  timestamptz,
+  force_relogin_at          timestamptz,
   created_at       timestamptz default now()
 );
 

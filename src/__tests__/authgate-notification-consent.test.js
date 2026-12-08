@@ -19,8 +19,13 @@ const { setConsentMock, detectCapabilityMock, subscribeMock, mockSupabase, getAu
   const mockSupabase = {
     auth: {
       getSession: vi.fn(async () => ({ data: { session: null } })),
+      signOut: vi.fn().mockResolvedValue({ error: null }),
       onAuthStateChange: vi.fn((cb) => {
         authStateCallback = cb;
+        // Mirrors real supabase-js's initial INITIAL_SESSION dispatch (AuthGate.js's boot state
+        // is now driven off this instead of a separate getSession() call) -- no persisted
+        // session in these tests, so this is a no-op resolution.
+        cb('INITIAL_SESSION', null);
         return { data: { subscription: { unsubscribe: vi.fn() } } };
       }),
       updateUser: vi.fn().mockResolvedValue({ error: null }),

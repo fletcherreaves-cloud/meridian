@@ -37,6 +37,7 @@ import {
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
   saveFeatureRequest, stagePendingInvite,
+  hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -2245,6 +2246,23 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // person's OWN row spots a LifeLenz-only candidate that's actually them (same underlying
   // action as Sync Exceptions' "Match to existing user", just started from the other side).
   const [linkFromPerson, setLinkFromPerson] = useState(null);
+  // "Force fresh login" (owner ask, live, 2026-12-08, same session-security PR as the Time Off
+  // PIN gate + the Time-Off-only forced-fresh-login work in AuthGate.js) -- the real-intent
+  // mapping of "force password reset on primary login" onto an app with no passwords at all:
+  // sets profiles.force_relogin_at via the admin_force_relogin() RPC, which AuthGate.js checks
+  // at boot and clears automatically the instant that person completes a real fresh sign-in. One
+  // key per row, so a busy/message state on one person's row never bleeds into another's.
+  const [forceReloginBusy, setForceReloginBusy] = useState(null);
+  const [forceReloginMsg, setForceReloginMsg] = useState({});
+  async function forceRelogin(row) {
+    if (!row.personId) return;
+    if (typeof window !== 'undefined' && window.confirm &&
+        !window.confirm(`Require ${row.name} to sign in fresh the next time the app loads? Their current session will be rejected on next load -- this is a one-time nudge, not an ongoing restriction.`)) return;
+    setForceReloginBusy(row.key); setForceReloginMsg(m => ({ ...m, [row.key]: '' }));
+    const { error } = await adminForceRelogin(row.personId);
+    setForceReloginBusy(null);
+    setForceReloginMsg(m => ({ ...m, [row.key]: error ? `Could not force: ${error}` : 'Will require fresh sign-in on next load.' }));
+  }
   const year = YEAR();
 
   // Role filter pills only show roles actually present in the roster -- never a dead filter for
@@ -2554,6 +2572,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                 style: { marginTop: 4, marginLeft: 42, fontSize: 11, fontWeight: 700, color: 'var(--text2)', background: 'none', border: 'none', padding: 0, cursor: 'pointer' } },
                 `${isOpen ? '▾' : '▸'} Direct reports (${reports.length})`),
               inviteMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: inviteMsg[row.key].startsWith('Sign-in') ? 'var(--good)' : 'var(--crit)' } }, inviteMsg[row.key]),
+              forceReloginMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: forceReloginMsg[row.key].startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, forceReloginMsg[row.key]),
             ),
             div(null,
               h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
@@ -2586,6 +2605,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   mySuperAdmin && row.personId && btn({ onClick: () => setRoleStoresTarget(row), title: 'Set app Role and Accessible Stores -- the same fields the main Admin app\'s Users tab edits',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
                     'Role & Stores'),
+                  mySuperAdmin && row.personId && btn({ onClick: () => forceRelogin(row), disabled: forceReloginBusy === row.key,
+                    title: 'Reject their current session and require a fresh sign-in next time the app loads -- a one-time nudge, not an ongoing restriction',
+                    style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap', opacity: forceReloginBusy === row.key ? .6 : 1 } },
+                    forceReloginBusy === row.key ? 'Forcing…' : 'Force fresh login'),
                   // Task 2 (2026-12-07): "move to user" -- spotting the mismatch from THIS
                   // person's own row rather than from the Sync Exceptions candidate list.
                   row.personId && btn({ onClick: () => setLinkFromPerson(row), title: 'Pick a LifeLenz-only candidate that is actually this person',
@@ -5449,6 +5472,132 @@ export function TimeOffHelpModal({ me, onClose }) {
             style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
             saving ? 'Sending…' : 'Send'),
         ));
+}
+
+// ── Time Off PIN step-up gate (owner ask, live, 2026-12-08) ─────────────────────────────────────
+// Wraps TimeOffPanel for FULL-ACCESS users only -- src/app/App.js only reaches this render path
+// (routePanel==='time-off', the RoutePanelShell branch) for a user who is NOT
+// timeOffOnlyRestricted; that branch returns early into MinimalTimeOffShell instead, which
+// renders TimeOffPanel directly, with no gate, per the owner's own split (Time-Off-only accounts
+// get a forced-fresh-login requirement instead -- see src/components/AuthGate.js -- not a second,
+// stacked PIN on top of that).
+//
+// Storage/compare is entirely server-side (has_timeoff_pin/set_timeoff_pin/verify_timeoff_pin
+// RPCs, schema-time-off-pin-2026-12-08.sql) -- this component never sees a hash, only ok/locked/
+// no_pin booleans back from verifyTimeOffPin().
+//
+// Unlock duration (judgment call, stated here + in the PR): "until the tab closes" --
+// sessionStorage, same per-tab lifetime as the Time-Off-only forced-login proof in AuthGate.js,
+// rather than a fixed N-hour window. Reasoning: this is explicitly a shared/handoff-device
+// concern (owner's own framing), and a tab close is the one event that reliably correlates with
+// "someone else might pick this device up next" in a way a timer doesn't -- an N-hour window
+// either nags someone who's been in one tab all day, or leaves the gate "open" for hours after
+// they've actually walked away but left the tab up. Simple to change to a timestamp+duration
+// check later if the owner prefers a fixed window instead.
+export function TimeOffPinGate({ children }) {
+  const UNLOCK_KEY = 'mf_timeoff_pin_unlocked_v1';
+  const [state, setState] = useState('checking'); // checking | setup | entry | unlocked
+  const [pin, setPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      let already = false;
+      try { already = sessionStorage.getItem(UNLOCK_KEY) === '1'; } catch {}
+      if (already) { if (live) setState('unlocked'); return; }
+      const has = await hasTimeOffPin();
+      if (!live) return;
+      setState(has ? 'entry' : 'setup');
+    })();
+    return () => { live = false; };
+  }, []);
+
+  function unlock() {
+    try { sessionStorage.setItem(UNLOCK_KEY, '1'); } catch {}
+    setPin(''); setConfirmPin(''); setErr('');
+    setState('unlocked');
+  }
+
+  async function submitSetup(e) {
+    e.preventDefault();
+    if (!/^[0-9]{4}$/.test(pin)) { setErr('PIN must be exactly 4 digits.'); return; }
+    if (pin !== confirmPin) { setErr('PINs do not match.'); return; }
+    setBusy(true); setErr('');
+    const { error } = await setTimeOffPin(pin);
+    setBusy(false);
+    if (error) { setErr('Could not set PIN -- ' + error); return; }
+    unlock();
+  }
+
+  // Skippable ONCE (judgment call, stated here + in the PR): a hard first-open requirement felt
+  // like unnecessary friction for a feature that's brand new to every existing full-access
+  // user at once -- "set this up later" just re-prompts setup (not entry) next time, since
+  // hasTimeOffPin() is still false, so skipping never leaves someone stuck mid-setup either.
+  function skipSetup() { unlock(); }
+
+  async function submitEntry(e) {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    const res = await verifyTimeOffPin(pin);
+    setBusy(false);
+    if (res.noPin) { setState('setup'); setPin(''); return; } // PIN was reset/cleared elsewhere
+    if (res.locked) { setErr('Too many attempts -- try again in a few minutes.'); setPin(''); return; }
+    if (!res.ok) { setErr('Incorrect PIN.'); setPin(''); return; }
+    unlock();
+  }
+
+  // Recovery (judgment call, stated here + in the PR): resetting the PIN needs no second
+  // magic-link round trip. Reaching this screen at all REQUIRES an already-valid, already-
+  // signed-in main-app session (TimeOffPinGate only ever mounts inside the signed-in app) --
+  // that login already is this person's identity proof, the same one every other screen in the
+  // app already trusts. Routing "Forgot PIN?" through setTimeOffPin() (just a normal self-scoped
+  // RPC call) rather than demanding a fresh magic-link/OTP re-proof of a fact this session
+  // already established adds a friction step without adding any real security -- the one thing
+  // that WOULD help (someone else at the keyboard, Time Off session already unlocked from an
+  // earlier tab) is exactly the risk the sessionStorage-scoped unlock + per-tab close already
+  // bounds, not something a second identity check here would catch either.
+  function startRecovery() { setState('setup'); setPin(''); setConfirmPin(''); setErr(''); }
+
+  if (state === 'checking') return null;
+  if (state === 'unlocked') return children;
+
+  const isSetup = state === 'setup';
+  return div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 360, padding: 24 } },
+    div({ style: { width: '100%', maxWidth: 340, display: 'flex', flexDirection: 'column', gap: 14 } },
+      div({ style: { fontSize: 16, fontWeight: 700, color: 'var(--text)' } }, isSetup ? 'Set a Time Off PIN' : 'Enter your Time Off PIN'),
+      div({ style: { fontSize: 12, color: 'var(--text2)', lineHeight: 1.5 } },
+        isSetup
+          ? 'Time Off holds personal data -- PTO requests and balances. Set a 4-digit PIN so re-entering this panel later this session needs it too.'
+          : 'This panel needs your 4-digit PIN.'),
+      h('form', { onSubmit: isSetup ? submitSetup : submitEntry, style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+        h('input', {
+          type: 'password', inputMode: 'numeric', maxLength: 4, value: pin, autoFocus: true,
+          onChange: e => setPin(e.target.value.replace(/\D/g, '').slice(0, 4)),
+          placeholder: '••••',
+          style: { padding: '10px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontSize: 18, textAlign: 'center', letterSpacing: 6 },
+        }),
+        isSetup && h('input', {
+          type: 'password', inputMode: 'numeric', maxLength: 4, value: confirmPin,
+          onChange: e => setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4)),
+          placeholder: 'Confirm PIN',
+          style: { padding: '10px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontSize: 18, textAlign: 'center', letterSpacing: 6 },
+        }),
+        err && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, err),
+        btn({
+          type: 'submit', disabled: busy || pin.length !== 4,
+          style: { padding: '10px 0', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 13, cursor: 'pointer', opacity: busy ? .7 : 1 },
+        }, busy ? 'Working…' : isSetup ? 'Set PIN' : 'Unlock'),
+      ),
+      isSetup
+        ? div({ style: { textAlign: 'center' } },
+            btn({ type: 'button', onClick: skipSetup, style: { background: 'none', border: 'none', color: 'var(--text3)', fontSize: 11.5, cursor: 'pointer' } }, 'Set this up later'))
+        : div({ style: { textAlign: 'center' } },
+            btn({ type: 'button', onClick: startRecovery, style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontSize: 11.5, cursor: 'pointer', textDecoration: 'underline' } }, 'Forgot PIN?')),
+    )
+  );
 }
 
 export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsRole = null, viewAsScope = null }) {
