@@ -1774,7 +1774,7 @@ const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.map(r => r.id === 'owner' ? { ...r, la
 // enum) so it never needs a schema migration for a new title; these are just the common ones
 // surfaced for convenience. Deliberately separate from DEFAULT_ROLES' own labels -- role drives
 // permission templates, this is purely descriptive, for later batch panel-access decisions.
-const POSITION_TAG_SUGGESTIONS = ['GM', 'AM', 'SM', 'Shift Lead', 'AS', 'OM', 'DO', 'VP', 'Office Staff', 'Owner'];
+const POSITION_TAG_SUGGESTIONS = ['GM', 'AM', 'SM', 'Shift Lead', 'AS', 'OM', 'DO', 'VP', 'Office Staff', 'Company Maintenance', 'IT/Technology', 'Owner'];
 
 export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdBy = null }) {
   const [name, setName] = useState('');
