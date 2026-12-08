@@ -319,6 +319,7 @@ beforeEach(() => {
   profilesUpdateMock.mockClear(); profilesUpdateMock.mockResolvedValue({ error: null });
   profilesMaybeSingleMock.mockClear(); profilesMaybeSingleMock.mockResolvedValue({ data: null });
   fromMock.mockClear();
+  localStorage.clear(); // the new crash-survival draft (DRAFT_KEY) would otherwise leak between tests
 });
 
 async function parseIn(container, csv) {
@@ -404,5 +405,42 @@ describe('BulkImportTool', () => {
     expect(signInWithOtp.mock.calls[0][0].email).toBe('ready@example.com');
     expect(savePanelAccessOverridesBatch).toHaveBeenCalledTimes(1);
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  // Owner report, 2026-12-08: the first real bulk upload (40 rows) got wiped by an app logout
+  // mid-review, before Stage All was ever clicked -- Step 2 was pure in-memory React state with
+  // no recovery path. This covers the localStorage draft added to fix that.
+  describe('crash-survival draft', () => {
+    it('persists the review table to localStorage as rows are parsed/edited', async () => {
+      const { container } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+      await parseIn(container, 'Name,Email,Role,Store(s)\nNew Hire,new@example.com,gm,Ardmore-Broadway');
+      const draft = JSON.parse(localStorage.getItem('mf_bulk_import_draft_v1'));
+      expect(draft.rows).toHaveLength(1);
+      expect(draft.rows[0].email).toBe('new@example.com');
+    });
+
+    it('a fresh mount (simulating a reload mid-review) restores the draft with a dismissible notice, not an empty Step 1', async () => {
+      const { container: c1 } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+      await parseIn(c1, 'Name,Email,Role,Store(s)\nNew Hire,new@example.com,gm,Ardmore-Broadway');
+
+      const { container: c2 } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+      expect(c2.textContent).toContain('Restored your in-progress review');
+      expect(c2.textContent).toContain('Review 1 person');
+      expect(c2.querySelector('input[type="email"]').value).toBe('new@example.com');
+    });
+
+    it('Start over clears the draft so the next mount shows a clean Step 1', async () => {
+      const { container } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+      await parseIn(container, 'Name,Email,Role,Store(s)\nNew Hire,new@example.com,gm,Ardmore-Broadway');
+      expect(localStorage.getItem('mf_bulk_import_draft_v1')).not.toBeNull();
+
+      const startOverBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Start over');
+      await act(async () => { click(startOverBtn); });
+      expect(localStorage.getItem('mf_bulk_import_draft_v1')).toBeNull();
+
+      const { container: c2 } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+      expect(c2.textContent).toContain('Upload or paste a CSV');
+      expect(c2.textContent).not.toContain('Restored your in-progress review');
+    });
   });
 });
