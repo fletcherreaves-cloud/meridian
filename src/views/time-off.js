@@ -56,7 +56,7 @@ import {
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -64,6 +64,7 @@ import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
 import { thisWeek, dKey } from '../utils/date.js';
+import { BulkImportTool } from './bulk-import.js';
 
 // Shared location hierarchy for this panel's two NEW location controls (Users & Balances' "All
 // Stores" filter, Reports' scope selector) -- same buildLocationHierarchy() every other
@@ -283,6 +284,12 @@ function DenyReasonModal({ request, who, busy, onCancel, onConfirm }) {
           style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } }, busy ? 'Denying…' : 'Deny request')),
   ));
 }
+
+// Owner ask, live, 2026-12-08: the vacation-lockdown contact-your-supervisor message is now
+// admin-editable (AdminGrantCarryoverTab's `policies.vacationLockedMessage`) -- this is the
+// fallback shown whenever that field is blank/never set, so clearing the field in settings never
+// leaves employees with no message at all.
+const VACATION_LOCKED_DEFAULT_MESSAGE = 'Vacation days are committed ahead of the year and can no longer be requested in the app. Contact your supervisor for any changes -- they\'ll be added to your record by an admin.';
 
 // ============================================================================
 // My Time Off
@@ -519,8 +526,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
             div({ style: { fontSize: 28, fontWeight: 900, marginTop: 2 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies) : '—')),
           span({ style: { fontSize: 13, color: 'var(--text3)', textAlign: 'right' } }, `${displayUnitLabel(policies)} available`),
         ),
-        Banner({ tone: 'warn' },
-          'Vacation days are committed ahead of the year and can no longer be requested in the app. Contact your supervisor for any changes -- they\'ll be added to your record by an admin.'),
+        Banner({ tone: 'warn' }, policies?.vacationLockedMessage || VACATION_LOCKED_DEFAULT_MESSAGE),
         msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
       ] : [
         div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
@@ -1774,7 +1780,11 @@ const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.map(r => r.id === 'owner' ? { ...r, la
 // enum) so it never needs a schema migration for a new title; these are just the common ones
 // surfaced for convenience. Deliberately separate from DEFAULT_ROLES' own labels -- role drives
 // permission templates, this is purely descriptive, for later batch panel-access decisions.
-const POSITION_TAG_SUGGESTIONS = ['GM', 'AM', 'SM', 'Shift Lead', 'AS', 'OM', 'DO', 'VP', 'Office Staff', 'Company Maintenance', 'IT/Technology', 'Owner'];
+// Moved to constants.js (2026-12-08) and re-exported here so every existing import site in this
+// file keeps working unchanged -- see that file's own comment on why it lives there now (lets
+// src/views/bulk-import.js, which is opened FROM this file's AdminUsersTab, reuse the same list
+// without a circular view-to-view import).
+export { POSITION_TAG_SUGGESTIONS };
 
 export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdBy = null }) {
   const [name, setName] = useState('');
@@ -2241,6 +2251,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [rosterInviteOpen, setRosterInviteOpen] = useState(false);
   const [addUserOpen, setAddUserOpen] = useState(false);
+  // Bulk Import (owner ask, live, 2026-12-08): a standalone tool for onboarding many people at
+  // once -- see src/views/bulk-import.js's own header comment for the full design. `profiles`
+  // (this component's own prop, loadTimeOffEligibleProfiles()'s raw rows) is reused directly for
+  // duplicate detection -- no second profiles query.
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   // Task 2 (2026-12-07) -- the "move to user" entry point: an admin looking at an existing
   // person's OWN row spots a LifeLenz-only candidate that's actually them (same underlying
   // action as Sync Exceptions' "Match to existing user", just started from the other side).
@@ -2470,7 +2485,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' })),
         btn({ onClick: () => setAddUserOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '+ Add User Manually')),
+          '+ Add User Manually'),
+        btn({ onClick: () => setBulkImportOpen(true),
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '📥 Bulk Import')),
     ),
     autoMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, autoMsg),
     exceptionCount > 0 && div({ style: {
@@ -2579,7 +2597,6 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                     title: (row.preferredEmail || row.email) ? `Send a sign-in link to ${row.preferredEmail || row.email}` : 'No email on file -- use "Invite from Employee Roster" to add one, or "+ Add User Manually"',
                     style: { padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', opacity: inviteBusy === row.key ? .6 : 1 } },
                     inviteBusy === row.key ? 'Sending…' : 'Invite'),
-                  row.personId && btn({ onClick: () => openEdit(row), style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Adjust'),
                   row.personId && btn({ onClick: () => toggleAdmin(row),
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: isAdmin ? 'var(--surf2)' : 'transparent', color: isAdmin ? 'var(--good)' : 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
                     isAdmin ? '✓ Admin' : 'Make admin'),
@@ -2593,11 +2610,18 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                     'Link LifeLenz identity…')),
             // Vacation/PTO -- secondary, glance-style now: smaller/lighter than the account
             // actions above, never removed or hidden (same Adjust editor, same GrantSourceBadge).
+            // "Adjust" moved here (owner ask, live, 2026-12-08: "move Adjust button over to the
+            // Vacation and PTO columns") -- it edits both fields together in one isEditing pass
+            // (see the PTO cell's own input just below), so one trigger sitting with the balance
+            // it opens reads more naturally than a same-named button off in the Actions cluster.
             isEditing
               ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div(null,
-                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies) : '—'),
+                  div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies) : '—'),
+                    row.personId && btn({ onClick: () => openEdit(row), title: 'Adjust Vacation/PTO',
+                      style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust')),
                   h(GrantSourceBadge, { grantSource: vac?.grantSource })),
             isEditing
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
@@ -2630,6 +2654,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     )),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
+    bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
     roleStoresTarget && h(RoleStoresEditModal, {
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
@@ -2681,7 +2706,12 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
           DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Accessible Stores (blank = all)'),
-        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue })),
+        // Owner ask, live, 2026-12-08: "change the location picker to the one i like please" --
+        // this is the exact picker (Users & Balances' "Role & Stores" modal) the owner flagged
+        // by screenshot, a plain native <select multiple> listbox under variant:'dropdown'.
+        // 'checklist' (new in PanelControls.js) replaces it with a per-store row + selection
+        // circle, keeping the same quick-add-group/All/Clear toolbar.
+        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Position tag (optional)'),
         h('input', { type: 'text', list: 'position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
@@ -3651,6 +3681,20 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [] 
         h(ToggleSwitch, { on: !!form.vacationSelfServiceLocked, label: 'Vacation self-service lockdown',
           onChange: v => setForm({ ...form, vacationSelfServiceLocked: v }) }),
       ),
+      // Custom message (owner ask, live, 2026-12-08: "love this by the way!, let's make the
+      // message custom editable in that same settings panel please" -- referring to the
+      // contact-your-supervisor banner RequestTab shows below, which was hardcoded until now).
+      // Only shown while the lockdown itself is on -- editing it when the setting is off has no
+      // visible effect anywhere, so hiding the field avoids an admin wondering why their edit
+      // "didn't do anything."
+      form.vacationSelfServiceLocked && div({ style: { marginTop: 4 } },
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Message shown to employees'),
+        h('textarea', {
+          value: form.vacationLockedMessage ?? '', rows: 3, placeholder: VACATION_LOCKED_DEFAULT_MESSAGE,
+          onChange: e => setForm({ ...form, vacationLockedMessage: e.target.value }),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5, fontFamily: 'inherit', resize: 'vertical' },
+        }),
+        div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Leave blank to use the default message.')),
     )),
     // Per-title benefit guide (owner report, live, 2026-12-07: "need the grant and carryover
     // screen to be more intuitive... front load time off awards based on job title and
@@ -5431,7 +5475,7 @@ export function TimeOffHelpModal({ me, onClose }) {
     setSent(true);
   }
 
-  return h(ModalShell, { title: 'Help & Support', subtitle: 'Bugs, questions, access issues, or an idea -- goes to Molly', onClose },
+  return h(ModalShell, { title: 'Help & Support', subtitle: 'Bugs, questions, access issues, or an idea', onClose },
     sent
       ? div({ style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' } },
           div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--good)' } }, 'Sent -- thanks.'),

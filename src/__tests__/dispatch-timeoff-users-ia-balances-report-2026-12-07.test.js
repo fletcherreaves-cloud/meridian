@@ -103,6 +103,21 @@ describe('AdminUsersTab -- IA pass: "Users" label + account-actions-first row la
     expect(rowButtons).toContain('Invite');
   });
 
+  // Owner ask, live, 2026-12-08: "move Adjust button over to the Vacation and PTO columns" --
+  // it used to sit in the Actions cluster alongside Make admin/Role & Stores; it now sits right
+  // next to the Vacation balance figure it opens the editor for, not with the account actions.
+  it('"Adjust" sits with the Vacation balance, not the Make admin/Role & Stores actions cluster', async () => {
+    const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances, me: { role: 'admin' } }));
+    const row = container.querySelector('[data-roster-row="gm"]');
+    const adjustBtn = [...row.querySelectorAll('button')].find(b => b.textContent === 'Adjust');
+    expect(adjustBtn).toBeTruthy();
+    // Make admin is the actions-cluster's own anchor -- Adjust must NOT share its parent.
+    const makeAdminBtn = [...row.querySelectorAll('button')].find(b => b.textContent === 'Make admin');
+    expect(adjustBtn.parentElement).not.toBe(makeAdminBtn.parentElement);
+    // Adjust's own container carries the vacation balance text it sits beside.
+    expect(adjustBtn.parentElement.textContent).toContain('8.0 days');
+  });
+
   it('clicking "Adjust" still opens the inline Vacation/PTO number inputs and Save/Cancel', async () => {
     const { container } = await mount(h(AdminUsersTab, { ...baseProps, roster, balances }));
     const row = container.querySelector('[data-roster-row="gm"]');

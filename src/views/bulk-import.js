@@ -1,0 +1,394 @@
+// @ts-nocheck
+// ── Bulk Import — onboarding editor (owner ask, live, 2026-12-08) ──────────────────────────────
+// "Full bulk-import/editor feature to replace one-at-a-time invites" ahead of inviting dozens of
+// real users over the next few weeks. Builds entirely on top of the SAME pending_invites staging
+// primitive this same-day session shipped (stagePendingInvite/handle_new_user() — see
+// supabase.js's and schema-pending-invites-2026-12-08.sql's own header comments) and the SAME
+// Role/Store-scope/Position-tag UI pattern RosterInviteModal/AdminSyncTab/admin.js's quick-invite
+// already use (time-off.js) — this is a new, standalone surface, not a rebuild of any of those.
+//
+// Three steps, matching the spec exactly:
+//   1. CSV upload or paste -> parseInviteCsv (engine/bulk-onboarding.js)
+//   2. Review table -- one editable row per person, with duplicate detection against BOTH
+//      existing `profiles` rows and existing un-consumed `pending_invites` rows. A match renders
+//      as "Existing -- N changes" with the real field-level diff, and a changed row must be
+//      explicitly acknowledged before Stage All will touch it -- the one hard rule in this
+//      feature's spec: never silently re-stage/overwrite an existing person.
+//   3. Stage All (zero emails sent) + Send in waves (a durable, reusable "who's staged-not-sent
+//      vs already-sent" view -- see loadPendingInvites()'s own header comment on why
+//      `consumed_at` alone is enough to tell the two apart, no new column needed).
+//
+// A real EXISTING PROFILE match (the person already has a signed-in account) is a special case
+// worth flagging explicitly: stagePendingInvite only writes to pending_invites, which
+// handle_new_user() consumes on a NEW auth.users insert -- a row that already has a profile will
+// never trigger that again, so staging a pending_invites row for them would be a silent no-op,
+// not a real update. For an acknowledged change against an EXISTING PROFILE, this tool instead
+// writes directly to `profiles` (role/accessible_locs/position_tag) -- the same write
+// admin.js's updateRole()/saveLocs()/savePerson() already make -- so "Stage All" actually applies
+// what the admin just acknowledged rather than quietly doing nothing. Each row's result pill says
+// "Staged" vs "Updated" so this distinction is visible, never hidden. This is a judgment call
+// beyond the spec's literal wording (which says "calls stagePendingInvite for every... row") and
+// is called out in this PR's description for the owner's own review.
+import * as React from 'react';
+import {
+  supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
+} from '../lib/supabase.js';
+import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
+import {
+  parseInviteCsv, classifySeedRow, buildProfileEmailMap, buildPendingEmailMap,
+  liveDiffForRow, desiredLocsFor,
+} from '../engine/bulk-onboarding.js';
+import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills } from '../components/PersonBadge.js';
+import { ModalShell } from '../components/ModalShell.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+
+const h = React.createElement;
+const div = (p, ...c) => h('div', p, ...c);
+const span = (p, ...c) => h('span', p, ...c);
+const btn = (p, ...c) => h('button', p, ...c);
+const { useState, useEffect, useMemo, useCallback, useRef } = React;
+
+const ALL_LOCS = Object.keys(STORE_NAMES);
+const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
+
+function roleColor(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.color || '#64748b'; }
+function roleLabel(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.label || roleId || '—'; }
+function storeLabel(locs) {
+  if (locs == null || !locs.length) return 'All stores';
+  // Falls back to the leading-zero-stripped key too -- a pending_invites row staged by a
+  // DIFFERENT invite surface (e.g. a LifeLenz-roster invite) can carry a zero-padded loc even
+  // though STORE_NAMES' own keys are unpadded (see engine/bulk-onboarding.js's normLoc comment).
+  if (locs.length === 1) { const l = locs[0]; return STORE_NAMES[l] || STORE_NAMES[String(l).replace(/^0+/, '')] || l; }
+  return `${locs.length} stores`;
+}
+// Byte-identical to time-off.js's own _inviteRedirectTo()/admin.js's sendInvite() computation
+// (not extracted for a 2-line expression, per that file's own comment -- getting this wrong sends
+// a real invite email with a dead link, so it's kept visible here rather than guessed at).
+function _redirectTo() {
+  return window.location.origin + (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
+}
+const fieldLabel = {
+  fontSize: 9.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 3,
+};
+const smallInput = {
+  width: '100%', padding: '6px 8px', borderRadius: 6, border: '.5px solid var(--bdr)',
+  background: 'var(--surf)', color: 'var(--text)', fontSize: 12,
+};
+
+// Shared status rule — used by both the per-row card below AND BulkImportTool's own Stage-All
+// loop/counts, so the two can never disagree about which rows are ready (one source of truth for
+// "blocked" (no email, or a 'custom' scope with nothing picked) / "noop" (existing match, nothing
+// would change) / "needs_ack" (existing match, real changes, not yet checked) / "ready".
+function rowEligibility(row) {
+  const diffs = liveDiffForRow(row, STORE_NAMES);
+  const storeUnset = row.storeScope === 'custom' && (!row.locs || !row.locs.length);
+  if (!row.email || storeUnset) return { status: 'blocked', diffs, storeUnset };
+  if (row.existing && diffs.length === 0) return { status: 'noop', diffs, storeUnset };
+  if (row.existing && diffs.length > 0 && !row.acknowledged) return { status: 'needs_ack', diffs, storeUnset };
+  return { status: 'ready', diffs, storeUnset };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// One row's editor card
+// ═══════════════════════════════════════════════════════════════════════════════
+function ImportRow({ row, onEdit }) {
+  const { status, diffs, storeUnset } = useMemo(() => rowEligibility(row), [row]);
+  const noEmail = !row.email;
+  const needsAck = status === 'needs_ack';
+  const readyToStage = status === 'ready';
+
+  const scopeOptions = [];
+  if (row.locs && row.locs.length === 1) scopeOptions.push({ id: 'own', label: storeLabel(row.locs) });
+  scopeOptions.push({ id: 'all', label: 'All stores' });
+  scopeOptions.push({ id: 'custom', label: 'Specific…' });
+
+  const setField = (patch) => onEdit({ ...row, ...patch });
+
+  return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 10, padding: 12, background: 'var(--surf2)', display: 'flex', flexDirection: 'column', gap: 10 } },
+    // Identity row
+    div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+      h(Avatar, { name: row.name || row.email, color: roleColor(row.role), size: 28 }),
+      div({ style: { flex: '1 1 220px', minWidth: 0 } },
+        h('input', { type: 'text', value: row.name, placeholder: 'Full name', onChange: e => setField({ name: e.target.value }),
+          style: { ...smallInput, fontWeight: 700, border: 'none', background: 'transparent', padding: '2px 0', fontSize: 13 } }),
+        h('input', { type: 'email', value: row.email, placeholder: 'email@example.com', onChange: e => setField({ email: e.target.value.trim().toLowerCase() }),
+          style: { ...smallInput, border: 'none', background: 'transparent', padding: '2px 0', color: 'var(--text3)', fontSize: 11 } })),
+      row.matchType === 'profile' ? h(StatusPill, { label: diffs.length ? `Existing user — ${diffs.length} change${diffs.length === 1 ? '' : 's'}` : 'Existing user — up to date', tone: diffs.length ? 'warn' : 'muted' })
+        : row.matchType === 'pending' ? h(StatusPill, { label: diffs.length ? `Already staged — ${diffs.length} change${diffs.length === 1 ? '' : 's'}` : 'Already staged — no changes', tone: diffs.length ? 'warn' : 'muted' })
+        : h(StatusPill, { label: 'New', tone: 'good' }),
+      row.stageStatus === 'staged' && h(StatusPill, { label: '✓ Staged', tone: 'good' }),
+      row.stageStatus === 'updated' && h(StatusPill, { label: '✓ Updated', tone: 'good' }),
+      row.stageStatus === 'skipped' && h(StatusPill, { label: 'No changes — skipped', tone: 'muted' }),
+      row.stageStatus === 'error' && h(StatusPill, { label: 'Error', tone: 'crit' }),
+    ),
+    noEmail && div({ style: { fontSize: 11, color: 'var(--crit)' } }, 'No email on file — add one above before staging.'),
+
+    // Diff + acknowledgment (only when an existing match has real changes)
+    diffs.length > 0 && div({ style: { background: 'var(--surf)', border: '.5px solid var(--warn)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 } },
+      ...diffs.map(d => div({ key: d.field, style: { fontSize: 11.5, color: 'var(--text2)' } },
+        h('b', null, d.label + ': '), d.from, ' → ', h('b', null, d.to))),
+      h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 11.5, color: 'var(--text)', fontWeight: 700 } },
+        h('input', { type: 'checkbox', checked: !!row.acknowledged, onChange: e => setField({ acknowledged: e.target.checked }), style: { width: 15, height: 15, cursor: 'pointer' } }),
+        'Apply this change')),
+
+    // Editable fields
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 } },
+      div(null, div({ style: fieldLabel }, 'Role'),
+        h('select', { value: row.role, onChange: e => setField({ role: e.target.value }), style: smallInput },
+          DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
+      div(null, div({ style: fieldLabel }, 'Position tag'),
+        h('input', { type: 'text', list: `bulk-tag-opts-${row.key}`, value: row.positionTag, placeholder: 'e.g. GM, AM',
+          onChange: e => setField({ positionTag: e.target.value }), style: smallInput }),
+        h('datalist', { id: `bulk-tag-opts-${row.key}` }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
+      div(null, div({ style: fieldLabel }, 'Account access'),
+        h(SegmentedPills, { value: row.accessType, onChange: v => setField({ accessType: v }), options: [{ id: 'full', label: 'Full access' }, { id: 'timeoff_only', label: 'Time Off only' }] })),
+    ),
+    div(null,
+      div({ style: fieldLabel }, 'Store scope'),
+      h(SegmentedPills, { value: row.storeScope, onChange: v => setField({ storeScope: v }), options: scopeOptions }),
+      row.storeScope === 'custom' && div({ style: { marginTop: 6 } },
+        h(LocationSelector, {
+          stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+          mode: 'full', variant: 'dropdown', multi: true, value: { level: 'multi', ids: row.locs || [] },
+          // The inner picker's own "All" pill switches this ROW to scope:'all' outright (same
+          // meaning, no giant explicit loc list carried under 'custom') rather than being treated
+          // as just another multi-select value.
+          onChange: v => v.level === 'all' ? setField({ storeScope: 'all', locs: [] }) : setField({ locs: locationSelectorLocs(v, _locTree) }),
+        })),
+      storeUnset && div({ style: { fontSize: 10.5, color: 'var(--warn)', marginTop: 4 } }, 'Pick at least one store, or choose “All stores” — required before staging.'),
+      row.unresolvedStoreTokens && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
+        `Could not match from the file: ${row.unresolvedStoreTokens.join(', ')} — pick manually above.`),
+    ),
+    row.stageError && div({ style: { fontSize: 11, color: 'var(--crit)' } }, row.stageError),
+    (row.stageStatus === 'idle' && (readyToStage || needsAck)) && div({ style: { fontSize: 10.5, color: readyToStage ? 'var(--good)' : 'var(--warn)' } },
+      readyToStage ? 'Ready to stage.' : 'Needs “Apply this change” checked above before Stage All will touch it.'),
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Main tool
+// ═══════════════════════════════════════════════════════════════════════════════
+export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = null }) {
+  const [csvText, setCsvText] = useState('');
+  const [parseErr, setParseErr] = useState('');
+  const [duplicateEmails, setDuplicateEmails] = useState([]);
+  const [rows, setRows] = useState([]); // null until first parse
+  const [parsed, setParsed] = useState(false);
+  const [staging, setStaging] = useState(false);
+  const [stageSummary, setStageSummary] = useState('');
+  const [pendingInvites, setPendingInvites] = useState([]);
+  const [orgDirectory, setOrgDirectory] = useState([]);
+  const [loadingCtx, setLoadingCtx] = useState(true);
+  const [selectedSend, setSelectedSend] = useState(() => new Set());
+  const [sendBusy, setSendBusy] = useState(false);
+  const [sendMsg, setSendMsg] = useState({});
+  const fileRef = useRef(null);
+
+  const loadCtx = useCallback(async () => {
+    setLoadingCtx(true);
+    const [pend, dir] = await Promise.all([loadPendingInvites(), loadOrgEmailDirectory()]);
+    setPendingInvites(pend);
+    setOrgDirectory(dir);
+    setLoadingCtx(false);
+  }, []);
+  useEffect(() => { loadCtx(); }, [loadCtx]);
+
+  const profilesByEmail = useMemo(() => buildProfileEmailMap(profiles), [profiles]);
+  const pendingByEmail = useMemo(() => buildPendingEmailMap(pendingInvites), [pendingInvites]);
+  const orgDirectoryByEmail = useMemo(() => {
+    const m = new Map();
+    for (const d of orgDirectory) if (d.email) m.set(d.email.toLowerCase(), d);
+    return m;
+  }, [orgDirectory]);
+
+  function doParse(text) {
+    setParseErr('');
+    const { rows: parsedRows, duplicateEmails: dupes } = parseInviteCsv(text);
+    if (!parsedRows.length) { setParseErr('No rows found — check the file has a Name or Email column with at least one person below it.'); return; }
+    const seeded = parsedRows.map((r, i) => {
+      const seed = classifySeedRow(r, { profilesByEmail, pendingByEmail, orgDirectoryByEmail, storeNames: STORE_NAMES });
+      return { ...seed, key: seed.email || `row-${i}`, acknowledged: false, stageStatus: 'idle', stageError: null };
+    });
+    setRows(seeded);
+    setDuplicateEmails(dupes);
+    setParsed(true);
+    setStageSummary('');
+  }
+
+  function handleFile(e) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => { setCsvText(String(reader.result || '')); doParse(String(reader.result || '')); };
+    reader.readAsText(f);
+  }
+
+  function updateRow(idx, next) {
+    setRows(prev => prev.map((r, i) => i === idx ? next : r));
+  }
+
+  const counts = useMemo(() => {
+    if (!rows.length) return { ready: 0, blocked: 0, needsAck: 0, noop: 0 };
+    const out = { ready: 0, blocked: 0, needsAck: 0, noop: 0 };
+    for (const r of rows) {
+      const { status } = rowEligibility(r);
+      if (status === 'ready') out.ready++; else if (status === 'blocked') out.blocked++;
+      else if (status === 'needs_ack') out.needsAck++; else out.noop++;
+    }
+    return out;
+  }, [rows]);
+
+  // Stage All -- see this file's own header comment for the profile-vs-pending split.
+  async function stageAll() {
+    setStaging(true);
+    let staged = 0, updated = 0, skipped = 0, failed = 0;
+    const next = [...rows];
+    for (let i = 0; i < next.length; i++) {
+      const row = next[i];
+      const { status } = rowEligibility(row);
+      if (status === 'blocked' || status === 'needs_ack') continue;
+      if (status === 'noop') { next[i] = { ...row, stageStatus: 'skipped', stageError: null }; skipped++; continue; }
+      const accessibleLocs = desiredLocsFor(row.storeScope, row.locs);
+      if (row.matchType === 'profile') {
+        const { error } = await supabase.from('profiles').update({
+          role: row.role, accessible_locs: accessibleLocs, position_tag: row.positionTag || null,
+        }).eq('id', row.existing.id);
+        next[i] = error ? { ...row, stageStatus: 'error', stageError: error.message } : { ...row, stageStatus: 'updated', stageError: null };
+        error ? failed++ : updated++;
+      } else {
+        const res = await stagePendingInvite({
+          email: row.email, role: row.role, accessibleLocs, positionTag: row.positionTag || null,
+          accessType: row.accessType, createdBy,
+        });
+        next[i] = res?.error ? { ...row, stageStatus: 'error', stageError: res.error } : { ...row, stageStatus: 'staged', stageError: null };
+        res?.error ? failed++ : staged++;
+      }
+    }
+    setRows(next);
+    setStaging(false);
+    setStageSummary(`${staged} staged, ${updated} existing user${updated === 1 ? '' : 's'} updated directly, ${skipped} already up to date (skipped), ${failed} failed.`);
+    await loadCtx();
+    onChanged?.();
+  }
+
+  // ── Send in waves ──────────────────────────────────────────────────────────
+  const readyToSend = useMemo(() => pendingInvites.filter(p => !p.consumedAt), [pendingInvites]);
+  const alreadySent = useMemo(() => pendingInvites.filter(p => p.consumedAt), [pendingInvites]);
+
+  function toggleSend(email) {
+    setSelectedSend(prev => { const n = new Set(prev); n.has(email) ? n.delete(email) : n.add(email); return n; });
+  }
+
+  async function sendSelected() {
+    if (!selectedSend.size) return;
+    setSendBusy(true);
+    const msgs = {};
+    for (const email of selectedSend) {
+      const pend = readyToSend.find(p => p.email === email);
+      const nameMatch = rows.find(r => r.email === email)?.name;
+      const { error } = await supabase.auth.signInWithOtp({
+        email, options: { emailRedirectTo: _redirectTo(), data: nameMatch ? { name: nameMatch } : undefined },
+      });
+      if (error) { msgs[email] = 'Could not send: ' + error.message; continue; }
+      msgs[email] = 'Sign-in link sent.';
+      if (pend?.accessType === 'timeoff_only') {
+        await new Promise(r => setTimeout(r, 1500));
+        const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
+        if (prof?.id) {
+          const overrideRows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited via Bulk Import, Time Off only' });
+          const { error: ovErr } = await savePanelAccessOverridesBatch(supabase, overrideRows);
+          msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.';
+        } else {
+          msgs[email] += ' Their account hasn’t shown up here yet — apply “Time Off only” from their Users row once it appears.';
+        }
+      }
+    }
+    setSendMsg(m => ({ ...m, ...msgs }));
+    setSelectedSend(new Set());
+    setSendBusy(false);
+    await loadCtx();
+    onChanged?.();
+  }
+
+  return h(ModalShell, {
+    title: 'Bulk Import', subtitle: 'Onboard many people at once — review everything before anything is sent', onClose, maxWidth: 920, scroll: true,
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 18 } },
+
+      // ── Step 1: Input ──────────────────────────────────────────────────────
+      !parsed && div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+        h(Eyebrow, null, 'Step 1'),
+        h(PageTitle, null, 'Upload or paste a CSV'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+          'Expected columns, loosely: Name, Email, and optionally Role / Position Tag / Store(s). A missing optional column just leaves that field blank — it never fails the import.'),
+        div({ style: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } },
+          btn({ onClick: () => fileRef.current?.click(), type: 'button',
+            style: { padding: '9px 16px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } },
+            '📁 Upload CSV'),
+          h('input', { ref: fileRef, type: 'file', accept: '.csv,text/csv', onChange: handleFile, style: { display: 'none' } }),
+          span({ style: { fontSize: 11, color: 'var(--text3)' } }, 'or paste below'),
+        ),
+        h('textarea', {
+          value: csvText, onChange: e => setCsvText(e.target.value),
+          placeholder: 'Name,Email,Role,Position Tag,Store(s)\nDana Lee,dana@example.com,gm,GM,Ardmore',
+          rows: 6, style: { ...smallInput, fontFamily: 'monospace', fontSize: 11.5, resize: 'vertical' },
+        }),
+        parseErr && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, parseErr),
+        btn({ onClick: () => doParse(csvText), disabled: !csvText.trim(), type: 'button',
+          style: { alignSelf: 'flex-start', padding: '8px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12, cursor: csvText.trim() ? 'pointer' : 'not-allowed', opacity: csvText.trim() ? 1 : .5 } },
+          'Parse & Review'),
+      ),
+
+      // ── Step 2: Review table ────────────────────────────────────────────────
+      parsed && div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+        div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+          div(null, h(Eyebrow, null, 'Step 2'), h(PageTitle, null, `Review ${rows.length} ${rows.length === 1 ? 'person' : 'people'}`)),
+          btn({ onClick: () => { setParsed(false); setRows([]); setCsvText(''); setStageSummary(''); }, type: 'button',
+            style: { padding: '7px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11.5, cursor: 'pointer' } },
+            'Start over')),
+        duplicateEmails.length > 0 && div({ style: { fontSize: 11, color: 'var(--warn)' } },
+          `${duplicateEmails.length} duplicate email${duplicateEmails.length === 1 ? '' : 's'} in the file — kept the last occurrence of each.`),
+        loadingCtx && div({ style: { fontSize: 11, color: 'var(--text3)' } }, 'Checking against existing users and staged invites…'),
+        div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+          rows.map((row, i) => h(ImportRow, { key: row.key, row, onEdit: next => updateRow(i, next) }))),
+        div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+          div({ style: { fontSize: 11, color: 'var(--text3)' } },
+            `${counts.ready} ready · ${counts.needsAck} need acknowledgment · ${counts.noop} already up to date · ${counts.blocked} need a store or email`),
+          btn({ onClick: stageAll, disabled: staging || !counts.ready, type: 'button',
+            style: { padding: '9px 18px', borderRadius: 8, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 13, cursor: (staging || !counts.ready) ? 'not-allowed' : 'pointer', opacity: (staging || !counts.ready) ? .6 : 1 } },
+            staging ? 'Staging…' : `Stage All (${counts.ready})`)),
+        stageSummary && div({ style: { fontSize: 11.5, color: 'var(--good)' } }, stageSummary),
+      ),
+
+      // ── Step 3: Send in waves ───────────────────────────────────────────────
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 10, borderTop: '.5px solid var(--bdr)', paddingTop: 14 } },
+        h(Eyebrow, null, 'Step 3'),
+        h(PageTitle, null, 'Send in waves'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+          'Everyone staged from here — or from any other invite screen — and not yet sent. Send a few today and the rest later; nobody is emailed until you check them and click Send.'),
+        div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
+          h(StatusPill, { label: `${readyToSend.length} staged, not sent`, tone: readyToSend.length ? 'warn' : 'muted' }),
+          btn({ onClick: sendSelected, disabled: sendBusy || !selectedSend.size, type: 'button',
+            style: { padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 12, cursor: (sendBusy || !selectedSend.size) ? 'not-allowed' : 'pointer', opacity: (sendBusy || !selectedSend.size) ? .6 : 1 } },
+            sendBusy ? 'Sending…' : `Send Selected (${selectedSend.size})`)),
+        !readyToSend.length ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Nothing staged right now.')
+          : div({ style: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 260, overflowY: 'auto' } },
+              readyToSend.map(p => div({ key: p.email, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, background: 'var(--surf2)' } },
+                h('input', { type: 'checkbox', checked: selectedSend.has(p.email), onChange: () => toggleSend(p.email), style: { width: 15, height: 15, cursor: 'pointer' } }),
+                div({ style: { flex: 1, minWidth: 0 } },
+                  div({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.email),
+                  div({ style: { fontSize: 10.5, color: 'var(--text3)' } },
+                    `${roleLabel(p.role)} · ${storeLabel(p.accessibleLocs)}${p.positionTag ? ' · ' + p.positionTag : ''}${p.accessType === 'timeoff_only' ? ' · Time Off only' : ''}`),
+                  sendMsg[p.email] && div({ style: { fontSize: 10.5, color: sendMsg[p.email].startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, sendMsg[p.email])),
+              ))),
+        alreadySent.length > 0 && div({ style: { marginTop: 4 } },
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 6 } },
+            `Already sent (${alreadySent.length})`),
+          div({ style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 140, overflowY: 'auto' } },
+            alreadySent.slice(0, 50).map(p => div({ key: p.email, style: { display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text3)', padding: '3px 8px' } },
+              span(null, p.email), h(StatusPill, { label: 'Sent', tone: 'good' }))))),
+      ),
+    ),
+  );
+}

@@ -1,9 +1,35 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import { writeFileSync } from 'fs'
+import { resolve } from 'path'
+
+// One id per `vite build` process, baked into the entry chunk via `define` below AND written to
+// dist/version.json by the plugin below. An already-open tab's JS carries whatever id was baked
+// in when IT was built; src/lib/update-check.js polls /version.json fresh (no-store) and compares
+// against that baked-in value to tell a stale tab a new build has shipped (update-notification
+// banner, owner ask 2026-12-08). Deliberately a build-time constant, not a git sha lookup here --
+// no extra child_process/complexity, and uniqueness per build is all this needs.
+const BUILD_ID = String(Date.now())
+
+// Writes dist/version.json after the bundle is on disk -- a separate static file (never baked
+// into any JS chunk) is the whole point: an OLD tab's already-loaded JS can't self-report a NEW
+// build exists, so it has to ask the server for something fresh instead.
+function versionFilePlugin() {
+  return {
+    name: 'meridian-version-file',
+    writeBundle(options: any) {
+      const dir = options.dir || resolve(process.cwd(), 'dist')
+      writeFileSync(resolve(dir, 'version.json'), JSON.stringify({ buildId: BUILD_ID }))
+    },
+  }
+}
 
 export default defineConfig({
   base: '/',
-  plugins: [react()],
+  define: {
+    __MERIDIAN_BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
+  plugins: [react(), versionFilePlugin()],
   server: {
     port: 5173,
     strictPort: false, // fall back to next available if 5173 is taken
