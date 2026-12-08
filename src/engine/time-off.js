@@ -1443,7 +1443,7 @@ const _AUDIT_ACTION_LABEL = {
   'request.award': 'Time off awarded',
   'balance.adjust': 'Balance adjusted', 'balance.auto_grant': 'Balance auto-granted',
   'balance_change.propose': 'Balance change proposed', 'balance_change.approve': 'Balance change approved', 'balance_change.deny': 'Balance change denied',
-  'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked',
+  'admin.grant': 'Admin access granted', 'admin.revoke': 'Admin access revoked', 'admin.force_relogin': 'Forced fresh sign-in',
   'account.mark_transfer': 'Marked as store transfer', 'account.deactivate': 'Account deactivated', 'account.reactivate': 'Account reactivated',
   'exception.dismiss': 'Sync exception dismissed', 'exception.dismiss_undo': 'Sync exception un-dismissed',
   'routing.edit': 'Approval routing edited', 'routing.mass_edit': 'Approval routing mass-edited',
@@ -1539,6 +1539,12 @@ export function timeOffAuditEntrySummary(entry, { nameOf = String, storeLabelOf 
       return `Granted ${nameOf(targetId)} Time Off Admin access` + (_fld(after, 'superAdmin') ? ' (Super Admin)' : '');
     case 'admin.revoke':
       return `Revoked ${nameOf(targetId)}'s Time Off Admin access`;
+    // Genuine coverage gap found 2026-12-08 (owner ask: rework "What Changed" to plain English) --
+    // admin_force_relogin() (lib/supabase.js) writes this with no before/after payload at all, so
+    // it fell straight through to the "(no change data recorded)" compact fallback: accurate, but
+    // useless -- it didn't even say who. targetId IS the person, so this needs no payload at all.
+    case 'admin.force_relogin':
+      return `Required ${nameOf(targetId)} to sign in fresh on next load`;
     case 'account.mark_transfer':
       return `Marked ${_fld(after, 'name') || nameOf(targetId)} as a store transfer`;
     case 'account.deactivate':

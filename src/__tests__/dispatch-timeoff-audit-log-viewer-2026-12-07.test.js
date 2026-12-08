@@ -78,6 +78,17 @@ describe('timeOffAuditEntrySummary -- plain-English one-liners for the real acti
       .toBe("Revoked Alice's Time Off Admin access");
   });
 
+  // Real coverage gap found 2026-12-08 (owner ask, re-reviewing the Audit Log viewer: "rework the
+  // description facing the user to easy to understand plain english"). lib/supabase.js's
+  // admin_force_relogin() writes this action with NO before/after payload at all -- it fell
+  // through to timeOffAuditCompactChange's "(no change data recorded)" fallback, which is
+  // technically accurate but names nobody. targetId IS the affected person, so no payload is
+  // needed to produce a real sentence.
+  it('admin.force_relogin names who was required to sign in fresh, with no before/after payload at all', () => {
+    expect(timeOffAuditEntrySummary({ action: 'admin.force_relogin', targetType: 'profiles', targetId: 'p1' }, { nameOf, storeLabelOf, fmtDate }))
+      .toBe('Required Alice to sign in fresh on next load');
+  });
+
   it('account.mark_transfer prefers the name on the payload over nameOf', () => {
     const e = { action: 'account.mark_transfer', targetId: 'p1', after: { loc: '3708', name: 'Alice Smith' } };
     expect(timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate })).toBe('Marked Alice Smith as a store transfer');
@@ -116,6 +127,7 @@ describe('auditActionLabel', () => {
   it('known actions get a house label', () => {
     expect(auditActionLabel('request.submit')).toBe('Request submitted');
     expect(auditActionLabel('admin.grant')).toBe('Admin access granted');
+    expect(auditActionLabel('admin.force_relogin')).toBe('Forced fresh sign-in');
   });
   it('an unknown action is prettified generically, never left as a raw dotted string', () => {
     expect(auditActionLabel('widget.frobnicate')).toBe('Widget frobnicate');
