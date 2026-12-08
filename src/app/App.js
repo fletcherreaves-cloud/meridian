@@ -1456,6 +1456,11 @@ function App() {
       // Merge operators — add any new ones from DEF_SETTINGS not in saved
       merged.operators={...DEF_SETTINGS.operators,...(saved.operators||{})};
       merged.supervisorGroups={...DEF_SETTINGS.supervisorGroups,...(saved.supervisorGroups||{})};
+      // Same treatment for doGroups/omGroups (owner seeded real OM data into DEF_SETTINGS
+      // 2026-12-08) -- without this, a `saved.omGroups` of `{}` persisted from before that date
+      // would shallow-overwrite the real seed and silently resurrect the empty scaffold.
+      merged.doGroups={...DEF_SETTINGS.doGroups,...(saved.doGroups||{})};
+      merged.omGroups={...DEF_SETTINGS.omGroups,...(saved.omGroups||{})};
       // Auto-apply stored calibrations silently on every startup — fixes 0/27 on open.
       // mf_dialed_in is cloud-persisted now (issue #118) under a {data,savedAt} wrapper —
       // _normalizeDialedIn also reads the OLD bare-flat-map shape (pre-#118 localStorage,
@@ -2335,6 +2340,10 @@ function App() {
           const merged={...DEF_SETTINGS,...cur,...remote};
           merged.operators={...DEF_SETTINGS.operators,...(cur.operators||{}),...(remote.operators||{})};
           merged.supervisorGroups={...DEF_SETTINGS.supervisorGroups,...(cur.supervisorGroups||{}),...(remote.supervisorGroups||{})};
+          // Same treatment as operators/supervisorGroups above -- a cloud-persisted omGroups:{}
+          // (saved before the 2026-12-08 real-data seed) would otherwise shallow-overwrite it.
+          merged.doGroups={...DEF_SETTINGS.doGroups,...(cur.doGroups||{}),...(remote.doGroups||{})};
+          merged.omGroups={...DEF_SETTINGS.omGroups,...(cur.omGroups||{}),...(remote.omGroups||{})};
           try{localStorage.setItem('mf_settings',JSON.stringify(merged));}catch{}
           return merged;
         });

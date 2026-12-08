@@ -289,10 +289,19 @@ describe('RequestTab -- PTO is never affected by the vacation lockdown', () => {
 });
 
 // ── 2a. Help form renders and submits, for an admin-shaped and a plain-employee-shaped `me` ─────
+// Owner ask 2026-12-09 ("Time off users should see relevant help topics...") made Help Topics
+// the default tab on open (self-serve first); the contact-form assertions below now click into
+// the "✉️ Contact Us" tab first, matching the real UX, rather than testing stale default state.
+function openContactTab(container) {
+  const tabBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Contact Us'));
+  tabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+}
+
 describe('TimeOffHelpModal -- "simple request form only" (owner scope decision)', () => {
   it('renders the 4 categories and a description field, and submits to feature_requests tagged "Time Off · <category>" for an admin', async () => {
     const admin = { id: 'admin1', name: 'Molly McGill', role: 'admin', email: 'molly@example.test' };
     const { container } = await mount(h(TimeOffHelpModal, { me: admin, onClose: () => {} }));
+    await act(async () => { openContactTab(container); });
     for (const label of ['Bug', 'Question', 'Feature idea', 'Access issue']) expect(container.textContent).toContain(label);
     const featureBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Feature idea');
     await act(async () => { featureBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -313,6 +322,7 @@ describe('TimeOffHelpModal -- "simple request form only" (owner scope decision)'
   it('renders and submits identically for a plain Time-Off-only-locked employee with no admin access', async () => {
     const employee = { id: 'emp1', name: 'Dana Shift', role: 'manager', email: 'dana@example.test' };
     const { container } = await mount(h(TimeOffHelpModal, { me: employee, onClose: () => {} }));
+    await act(async () => { openContactTab(container); });
     for (const label of ['Bug', 'Question', 'Feature idea', 'Access issue']) expect(container.textContent).toContain(label);
     const textarea = container.querySelector('textarea');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
@@ -325,10 +335,54 @@ describe('TimeOffHelpModal -- "simple request form only" (owner scope decision)'
 
   it('will not submit an empty description', async () => {
     const { container } = await mount(h(TimeOffHelpModal, { me: { id: 'u', name: 'U' }, onClose: () => {} }));
+    await act(async () => { openContactTab(container); });
     const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Send');
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(saveFeatureRequest).not.toHaveBeenCalled();
     expect(container.textContent).toContain('Describe what you need help with');
+  });
+});
+
+// ── 2c. Self-serve Help Topics (owner ask, 2026-12-09: "Time off users should see relevant
+// help topics for time off and any other general app only help that may exist") -- real,
+// fresh content, deliberately NOT a route into the real kb/troubleshoot panels (those stay
+// denied by buildTimeOffOnlyOverrideRows -- see TIME_OFF_HELP_SECTIONS's own header comment in
+// src/views/time-off.js for why routing there would break isRestrictedToTimeOffOnly's own
+// detection), self-contained inside this same modal instead, same precedent as the contact form.
+describe('TimeOffHelpModal -- self-serve Help Topics (2026-12-09)', () => {
+  it('opens on the Help Topics tab by default, with real Time Off + general-app content, no click needed', async () => {
+    const { container } = await mount(h(TimeOffHelpModal, { me: { id: 'u', name: 'U' }, onClose: () => {} }));
+    expect(container.textContent).toContain('How do I request time off?');
+    expect(container.textContent).toContain('Why do I have to sign in again every time?');
+    // The contact-form categories are NOT shown until the Contact Us tab is picked.
+    expect(container.textContent).not.toContain('Feature idea');
+  });
+
+  it('search filters the topics to matching questions/answers only', async () => {
+    const { container } = await mount(h(TimeOffHelpModal, { me: { id: 'u', name: 'U' }, onClose: () => {} }));
+    const search = container.querySelector('input[placeholder="Search help topics…"]');
+    expect(search).toBeTruthy();
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(search, 'blackout'); search.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(container.textContent).toContain('blackout period');
+    expect(container.textContent).not.toContain('Why do I have to sign in again every time?');
+  });
+
+  it('a search with no matches shows a clear empty state instead of a blank panel', async () => {
+    const { container } = await mount(h(TimeOffHelpModal, { me: { id: 'u', name: 'U' }, onClose: () => {} }));
+    const search = container.querySelector('input[placeholder="Search help topics…"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(search, 'zzz-nothing-matches'); search.dispatchEvent(new Event('input', { bubbles: true })); });
+    expect(container.textContent).toContain('No matches for');
+  });
+
+  it('switching to Contact Us and back to Help Topics preserves both sets of content', async () => {
+    const { container } = await mount(h(TimeOffHelpModal, { me: { id: 'u', name: 'U' }, onClose: () => {} }));
+    await act(async () => { openContactTab(container); });
+    expect(container.textContent).toContain('Feature idea');
+    const topicsTabBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Help Topics'));
+    await act(async () => { topicsTabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(container.textContent).toContain('How do I request time off?');
   });
 });
 
@@ -363,6 +417,12 @@ describe('Help entry point survives the real "Time Off only" lockdown', () => {
     expect(helpBtn).toBeTruthy();
     await act(async () => { helpBtn.click(); });
     expect(document.body.textContent).toContain('Help & Support');
+    // Self-serve Help Topics is the default tab now (owner ask, 2026-12-09) -- real content, not
+    // the contact-form categories, confirming the self-serve surface itself survives this exact
+    // lockdown path too, not just the contact form Dispatch D originally covered.
+    expect(document.body.textContent).toContain('Requesting time off');
+    const contactTabBtn = [...document.body.querySelectorAll('button')].find(b => b.textContent.includes('Contact Us'));
+    await act(async () => { contactTabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(document.body.textContent).toContain('Bug');
   });
 });

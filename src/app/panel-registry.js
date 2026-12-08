@@ -61,6 +61,12 @@ export const PANELS = [
   // ("Org Summary is a report," "Rankings can go under reports also") named Above-Store One-
   // Pager/My Reports/Store One-Pager for the same move; that half sat unactioned in the backlog
   // until now. Moves with above-store/my-reports/one-pager below, all three in the same pass.
+  // 'my-reports' (Reports Hub) moved to FIRST declaration position among section:'reports' entries
+  // (Rowan's 2026-12-08 structure pitch, Finding 4) -- panelsForSection() renders in array order,
+  // and the Hub is the documented aggregator for several of its own 28-panel section's siblings;
+  // it was previously declared after 19 of them (line ~499), burying the section's own front door
+  // among 22 jargon-named reports. Position change only -- no behavior, perm, or id change.
+  { id:'my-reports', label:'Reports Hub', icon:'🗂', perm:'analytics.dashboard', kind:'nav', section:'reports', route:true },
   { id:'above-store', label:'Above-Store One-Pager', icon:'📄', perm:'analytics.district', kind:'nav', section:'reports', route:true },
   { id:'aiscan', label:'Anomaly Scan', icon:'🔍', perm:'analytics.ai', kind:'optional', section:'intelligence' },
   { id:'attention', label:'Needs Attention', icon:'🔴', perm:null, kind:'nav', section:'daily', route:true },
@@ -340,7 +346,10 @@ export const PANELS = [
   // deep link). Job B's Inventory & Food Cost section gives it a real one for the first time --
   // the owner's own list explicitly named it ("plus Inventory and Product Mix").
   { id:'inventory', label:'Inventory', icon:'📦', perm:'analytics.store', kind:'nav', section:'inventory-food-cost', route:true },
-  { id:'kb', label:'Knowledge Base', icon:'📖', perm:null, kind:'nav', section:'admin' },
+  // Moved from section:'admin' to 'help' (Rowan's 2026-12-08 structure pitch, Finding 3) -- the
+  // richest help-content source in the app was sitting next to Settings/Panel Manager instead of
+  // beside Workflow/Troubleshooting/What You Can Do, where a new user actually looks for help.
+  { id:'kb', label:'Knowledge Base', icon:'📖', perm:null, kind:'nav', section:'help' },
   { id:'labor-allocation', label:'Labor Allocation', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
   { id:'labor-analysis', label:'Labor Analysis', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
   { id:'labor-analytics', label:'Labor Analytics', icon:'', perm:'analytics.labor', kind:'hub-tab', section:'scheduling' },
@@ -484,16 +493,16 @@ export const PANELS = [
   // PR's own body for why this ships as its own panel rather than replacing the Command/Home
   // view outright.
   { id:'curated-home', label:'Curated Home', icon:'🧭', perm:'analytics.brief', kind:'nav', section:'daily', route:true },
-  // section:'reports' -- see above-store's own comment above; same 2026-09-25 move.
-  // Relabeled 'My Reports' -> 'Reports Hub' (Phase 3, 2026-10-16): this id now opens the
-  // categorized Reports Hub (reports-hub.js), which embeds the old My Reports picker as its own
-  // tab rather than being that picker itself -- id/perm/route unchanged, so no legacy-redirect
+  // 'my-reports' (Reports Hub) moved up to declare FIRST among section:'reports' entries --
+  // see that entry's own comment near 'above-store' above (Rowan's 2026-12-08 structure pitch,
+  // Finding 4). Relabeled 'My Reports' -> 'Reports Hub' (Phase 3, 2026-10-16): this id now opens
+  // the categorized Reports Hub (reports-hub.js), which embeds the old My Reports picker as its
+  // own tab rather than being that picker itself -- id/perm/route unchanged, so no legacy-redirect
   // needed. NOT labeled bare 'Reports' -- that string is already this panel's own SECTION
   // header (SECTIONS below), so the two would render as two adjacent, identical-looking "Reports"
   // text nodes in the sidebar (and a permission denial that hides only the nav item would be
   // invisible in the rendered text, since the section header's "Reports" stays either way --
   // caught by shell-nav-snapshot.test.js's HIDDEN_WHEN_DENIED check before this shipped).
-  { id:'my-reports', label:'Reports Hub', icon:'🗂', perm:'analytics.dashboard', kind:'nav', section:'reports', route:true },
   { id:'one-pager', label:'Store One-Pager', icon:'📄', perm:'analytics.store', kind:'nav', section:'reports', route:true },
   // Opportunity $ v1 (memory/design-opportunity-dollars.md) -- flagship "every performance gap
   // becomes recoverable dollars" panel. kind:'test-kitchen' with its real eventual section:

@@ -4,7 +4,7 @@
 // current by App.js from Supabase org_config. Before this fix there were THREE independent
 // loc->supervisor literals living outside constants.js -- morning-brief.js's SUPERVISOR_PATCHES
 // (which had gone stale: several locs disagreed with the live org, e.g. '43701' sat under
-// 'Podroza' there but under 'Brad Denley' in DEF_SETTINGS.supervisorGroups) and per-loc `sup:`/
+// 'Podraza' there but under 'Brad Denley' in DEF_SETTINGS.supervisorGroups) and per-loc `sup:`/
 // `supEmail:` string literals baked into both morning-brief.js's STORE_STAFF and read directly
 // off constants.js's own INV_ORG_COORDS snapshot in inventory.js -- none of which moved when a
 // patch was reassigned through Management. All three were removed/routed through whoRan.
@@ -66,9 +66,9 @@ describe('#363 pipeline sup/supEmail resolve live via whoRan', () => {
     // name, so the example below follows the SAME supervisor the current seed assigns.
     const before = whoRan('3708', new Date('2026-01-01'));
     expect(before).toBe('Zukarr Eaves');
-    const reassigned = [...orgAssignments(), { loc: '3708', supervisor: 'Ashley Podroza', start: '2026-06-01' }];
+    const reassigned = [...orgAssignments(), { loc: '3708', supervisor: 'Ashley Podraza', start: '2026-06-01' }];
     expect(whoRan('3708', new Date('2026-01-01'), reassigned)).toBe('Zukarr Eaves');     // before the change: unaffected
-    expect(whoRan('3708', new Date('2026-08-01'), reassigned)).toBe('Ashley Podroza');   // after: new supervisor
+    expect(whoRan('3708', new Date('2026-08-01'), reassigned)).toBe('Ashley Podraza');   // after: new supervisor
   });
 
   it('supervisorGroups() (today) reflects the same seed the guard test above checked', () => {
