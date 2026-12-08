@@ -152,6 +152,9 @@ export const PULL_CATALOG = Object.freeze([
   S({ workflowFile: 'time-off-escalate.yml', label: 'Time Off escalation timers', category: 'notifications',
     description: "Moves a Time Off request to its next approver once the current approver's escalate-after-hours window runs out -- each step's own window (set in Time Off > Admin > Routing) decides what's due, so only pause applies here.",
     cronTickMinutes: 60, defaultCadenceMinutes: 60, selfGated: true }),
+  S({ workflowFile: 'time-off-holiday-reminders.yml', label: 'Time Off holiday reminders', category: 'notifications',
+    description: "Reminds anyone with an unused holiday day (Memorial Day/Thanksgiving/Christmas, GM/Area Supervisor tier) to use it before the month ends -- the engine itself no-ops outside May/November/December, so only pause/cadence (not an hour-of-day gate) applies here.",
+    cronTickMinutes: 10080, defaultCadenceMinutes: 10080, selfGated: false }),
 
   // ── External content ───────────────────────────────────────────────────────
   S({ workflowFile: 'news-rss-pull.yml', label: 'Local news RSS sync', category: 'content',

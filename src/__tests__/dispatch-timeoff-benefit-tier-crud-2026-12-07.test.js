@@ -49,9 +49,11 @@ describe('jobCodeTableFromTiers', () => {
     expect(table['00010'].ptoDaysPerYear).toBe(7);
   });
 
-  it('is shaped identically to GRANT_TABLE_BY_JOB_CODE entries (label/vacationSchedule/ptoDaysPerYear)', () => {
+  it('is shaped identically to GRANT_TABLE_BY_JOB_CODE entries (label/vacationSchedule/ptoDaysPerYear/holidaysPerYear)', () => {
     const table = jobCodeTableFromTiers(tiers);
-    expect(table['00900']).toEqual({ label: 'Shift Lead', vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 2 });
+    // holidaysPerYear (2026-12-08) defaults to 0 when a tier row carries no such field --
+    // Shift Lead isn't GM/Area Supervisor, so 0 is the real, correct answer here, not a stub.
+    expect(table['00900']).toEqual({ label: 'Shift Lead', vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 2, holidaysPerYear: 0 });
   });
 
   it('is empty-safe', () => {

@@ -50,6 +50,7 @@ import {
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
+  holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, scheduleTextOf,
@@ -137,7 +138,7 @@ function fmtDate(iso) {
 function fmtLastLogin(iso) {
   return iso ? fmtDate(String(iso).slice(0, 10)) : 'Never';
 }
-const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
+const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' };
 // Hoisted to module scope (2026-12-06, Team Calendar pass) -- was a local const inside RequestTab
 // only; ApprovalsTab/TeamCalendarTab/PersonDrilldownModal all render the same status pill and must
 // agree on its color, same "don't let two call sites drift" reasoning as everywhere else in this file.
@@ -323,10 +324,23 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   const myBalances = useMemo(() => sortBuckets(balances.filter(b => b.personId === me?.id && b.year === myYear && b.bucket !== 'unpaid')), [balances, me?.id, myYear]);
   const vacBal = myBalances.find(b => b.bucket === 'vacation');
   const ptoBal = myBalances.find(b => b.bucket === 'pto');
+  const holBal = myBalances.find(b => b.bucket === 'holiday');
   const myRequests = useMemo(() => requests.filter(r => r.personId === me?.id)
     .slice().sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || b.startDate.localeCompare(a.startDate)), [requests, me?.id]);
   const nDays = daysRequested(startDate, endDate);
   const conflicts = blackoutConflicts({ startDate, endDate, loc, blackoutRows: blackouts.map(b => ({ loc: b.loc, startDate: b.startDate, endDate: b.endDate })) });
+
+  // Holiday bucket (owner ask, 2026-12-08) -- 1 day at a time, only in its own named month, one
+  // per named holiday per year, never adjacent to a vacation/PTO request. All three checks mirror
+  // what the DB itself now enforces (schema-time-off-holiday-2026-12-08.sql's CHECK constraints/
+  // partial unique index/trigger) -- this is a pre-submit warning so the requester sees WHY before
+  // hitting the DB's own rejection, not a substitute for it.
+  const holidayMonth = bucket === 'holiday' && startDate ? holidayMonthInfo(startDate) : null;
+  const holidayAlreadyUsed = bucket === 'holiday' && startDate
+    ? holidayMonthAlreadyUsed({ personId: me?.id, startDate, otherRequests: requests }) : null;
+  const holidayAdjacent = bucket === 'holiday' && startDate
+    ? holidayAdjacencyConflict({ personId: me?.id, startDate, otherRequests: requests }) : null;
+  const holidayBlocked = bucket === 'holiday' && startDate && (!holidayMonth.valid || !!holidayAlreadyUsed || !!holidayAdjacent);
 
   const currentBal = myBalances.find(b => b.bucket === bucket) || (bucket === 'vacation' ? vacBal : ptoBal);
   const currentAvail = currentBal ? availableDays(currentBal) : null;
@@ -442,12 +456,22 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     return () => { cancelled = true; };
   }, [startDate, endDate, loc]);
 
+  // Holiday is "an extra day off", never a range (schema's own time_off_requests_holiday_one_day_
+  // check) -- keep End pinned to Start automatically rather than exposing an End picker that can
+  // only ever produce a rejected request.
+  useEffect(() => {
+    if (bucket === 'holiday' && startDate && endDate !== startDate) setEndDate(startDate);
+  }, [bucket, startDate, endDate]);
+
   async function submit() {
     // Defense in depth -- the UI below never renders a submit button while vacationLocked, but
     // this guards the function itself against a stale draft-resume or any other path that could
     // still call submit() with bucket==='vacation' while the setting is on.
     if (vacationLocked) { setMsg('Vacation requests are locked -- contact your supervisor for any changes.'); return; }
     if (!me?.id || !startDate || !endDate || nDays <= 0) { setMsg('Pick a valid start and end date.'); return; }
+    // Same defense-in-depth posture as the vacationLocked guard above -- the UI never renders a
+    // live submit button while holidayBlocked, but this guards submit() itself.
+    if (holidayBlocked) { setMsg('This holiday request can’t be submitted as-is -- see the message above.'); return; }
     // Owner-reported 2026-12-06: a request was accepted with zero available balance for that
     // bucket. `afterApproval` was already computed and shown in red when negative, but nothing
     // actually stopped the submit -- the preview was decorative. `unpaid` is excluded (never
@@ -513,6 +537,11 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
         options: [
           { id: 'vacation', label: 'Vacation', sub: vacBal ? `${fmtDaysAmount(availableDays(vacBal), policies)} available` : '— available' },
           { id: 'pto', label: 'PTO', sub: ptoBal ? `${fmtDaysAmount(availableDays(ptoBal), policies)} available` : '— available' },
+          // Holiday pill only shown to someone the benefit guide actually eligible-granted it to
+          // (a real holBal row exists) -- otherwise this would offer a submission path that can
+          // only ever fail the DB's own "No holiday balance on file" check, with no clearer
+          // reason given than everyone else's generic "not enough balance" message.
+          ...(holBal ? [{ id: 'holiday', label: 'Holiday', sub: `${fmtDaysAmount(availableDays(holBal), policies)} available` }] : []),
         ],
       }),
       // Locked vacation: replace the whole submission UI (dates/note/approval-chain preview/
@@ -533,14 +562,22 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
         Banner({ tone: 'warn' }, policies?.vacationLockedMessage || VACATION_LOCKED_DEFAULT_MESSAGE),
         msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
       ] : [
-        div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
-          div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
-            h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
-              style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
-          div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
-            h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
-              style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
-        ),
+        // Holiday is always exactly 1 day -- the End picker is replaced with a plain note rather
+        // than left editable-but-ignored (endDate is force-synced to startDate by its own effect
+        // above regardless, but showing a live End field next to that would read as a bug).
+        bucket === 'holiday'
+          ? div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Day'),
+              h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
+                style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+              div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Holidays are always a single day -- any day within the holiday\'s own month (Memorial Day → May, Thanksgiving → November, Christmas → December).'))
+          : div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
+              div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
+                h('input', { type: 'date', value: startDate, onChange: e => setStartDate(e.target.value),
+                  style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+              div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
+                h('input', { type: 'date', value: endDate, onChange: e => setEndDate(e.target.value),
+                  style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+            ),
         nDays > 0 && div({ style: {
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
           borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)',
@@ -557,6 +594,12 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
         ),
         overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
         conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
+        holidayMonth && !holidayMonth.valid && Banner({ tone: 'crit' },
+          `That date isn't in a holiday month -- holidays can only be used in May (Memorial Day), November (Thanksgiving), or December (Christmas).`),
+        holidayAlreadyUsed && Banner({ tone: 'crit' },
+          `You've already used your ${holidayMonth?.label || 'holiday'} day this month (${fmtDate(holidayAlreadyUsed.startDate)}, ${holidayAlreadyUsed.status}) -- holidays don't carry over, so only one per named holiday per year.`),
+        holidayAdjacent && Banner({ tone: 'crit' },
+          `Holidays can't be used adjacent to a vacation or PTO day -- you have one on ${fmtDate(holidayAdjacent.startDate)}.`),
         h('textarea', { value: note, onChange: e => setNote(e.target.value), placeholder: 'Note (optional)', rows: 2,
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } }),
 
@@ -577,11 +620,11 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
         ),
 
         msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-        (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; return btn({
-          onClick: submit, disabled: saving || !startDate || !endDate || overBalance,
-          title: overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
-          style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: overBalance ? 'not-allowed' : 'pointer', opacity: saving || overBalance ? .6 : 1 } },
-          saving ? 'Submitting…' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
+        (() => { const overBalance = bucket !== 'unpaid' && afterApproval != null && afterApproval < 0; const disabled = saving || !startDate || !endDate || overBalance || holidayBlocked; return btn({
+          onClick: submit, disabled,
+          title: holidayBlocked ? 'This holiday request can’t be submitted as-is -- see the message above' : overBalance ? `Not enough ${BUCKET_LABEL[bucket] || bucket} balance for these dates` : undefined,
+          style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? .6 : 1 } },
+          saving ? 'Submitting…' : holidayBlocked ? 'Can’t submit' : overBalance ? 'Not enough balance' : 'Submit request'); })(),
       ]),
   );
 
@@ -824,11 +867,28 @@ export function ApprovalsTab({
 
   const blackoutInfo = r => blackoutOverrideInfo({ request: r, blackouts, requests, profilesById, myLevel });
 
-  async function decide(id, status, comment) {
+  async function decide(id, status, comment, overrideBucket) {
     setBusyId(id);
-    if (!demoMode) await decideTimeOffRequest({ id, status, comment });
+    if (!demoMode) await decideTimeOffRequest({ id, status, comment, overrideBucket });
     setBusyId(null);
     onDecided(id, status);
+  }
+
+  // Vacation-in-lieu-of-PTO (owner ask, 2026-12-08: "be able to use vacation time in lieu of pto
+  // when pto balance is zero at admin level") -- per-request override (user's explicit answer
+  // over a blanket auto-substitute policy): only offered when the requester's PTO balance for
+  // the request's own year genuinely can't cover it, and only when vacation can. Mirrors the
+  // blackout-override section's own shape (a warning banner + an explicit secondary button) so
+  // this reads as the same "approve needs a deliberate second step" pattern already on this tab.
+  function vacationInLieuInfo(r) {
+    if (r.bucket !== 'pto') return null;
+    const yr = Number(String(r.startDate).slice(0, 4));
+    const pto = balances.find(b => b.personId === r.personId && b.bucket === 'pto' && b.year === yr);
+    const ptoAvail = pto ? availableDays(pto) : 0;
+    if (ptoAvail >= r.daysRequested) return null;
+    const vac = balances.find(b => b.personId === r.personId && b.bucket === 'vacation' && b.year === yr);
+    const vacAvail = vac ? availableDays(vac) : 0;
+    return { ptoAvail, vacAvail, canCover: vacAvail >= r.daysRequested };
   }
 
   // Deny-reason prompt state -- holds the request waiting on a reason, not just a boolean, so
@@ -897,6 +957,7 @@ export function ApprovalsTab({
     div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pending.map(r => {
       const who = profilesById[r.personId];
       const bl = blackoutInfo(r);
+      const vil = vacationInLieuInfo(r);
       const isHighlighted = !!highlightRequestId && r.id === highlightRequestId;
       return card(div({
         ref: isHighlighted ? highlightRef : undefined,
@@ -932,6 +993,12 @@ export function ApprovalsTab({
                 style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Override & Approve')
             : div({ style: { fontSize: 11, color: 'var(--text3)' } },
                 bl.conflicts.some(c => c.requiresLevel == null) ? 'No override is allowed for this window.' : 'Your role isn’t senior enough to override this window.')),
+        vil && Banner({ tone: 'warn' },
+          `PTO balance is insufficient: ${fmtDaysAmount(vil.ptoAvail, policies)} available, ${fmtDaysCount(r.daysRequested, policies)} requested.` +
+          (vil.canCover ? ` Vacation balance can cover it (${fmtDaysAmount(vil.vacAvail, policies)} available).` : ` Vacation balance can’t cover it either (${fmtDaysAmount(vil.vacAvail, policies)} available) -- approving will fail until a balance is adjusted.`)),
+        vil && vil.canCover && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
+          btn({ onClick: () => decide(r.id, 'approved', null, 'vacation'), disabled: busyId === r.id,
+              style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Approve w/ Vacation in lieu')),
       ), { key: r.id });
     })),
     denyTarget && h(DenyReasonModal, {
@@ -1437,7 +1504,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // the real gap a one-click invite used to leave open (every roster-matched invite landed with
 // full, every-store data access until an admin separately fixed it). The richer RosterInviteModal
 // still lets an admin widen this (a DO/OM-tier invite isn't store-scoped) before sending.
-export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly = false, grantAdmin = false, superAdmin = false, createdBy } = {}) {
+export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly = false, grantAdmin = false, superAdmin = false, createdBy, stagedGrant } = {}) {
   const email = manualEmail || row?.preferredEmail || row?.email;
   if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
   if (manualEmail) {
@@ -1447,7 +1514,7 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   const locsToStage = accessibleLocs !== undefined ? accessibleLocs : (row.loc ? [row.loc] : null);
   const stageRes = await stagePendingInvite({
     email, role: role || null, accessibleLocs: locsToStage, positionTag: positionTag || null,
-    accessType: timeOffOnly ? 'timeoff_only' : 'full', grantAdmin, superAdmin, createdBy,
+    accessType: timeOffOnly ? 'timeoff_only' : 'full', grantAdmin, superAdmin, createdBy, stagedGrant,
   });
   if (stageRes?.error) return { ok: false, msg: `Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.` };
 
@@ -1487,7 +1554,7 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
 // of account status, with the control itself telling the two cases apart (an already-invited
 // person gets a disabled, differently-worded pill instead of an active "Invite" button) -- a
 // person is never simply missing from this list once they qualify as manager-level+.
-export function RosterInviteModal({ roster, onChanged, onClose }) {
+export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable }) {
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
@@ -1534,9 +1601,24 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
     const accessibleLocs = storeScope === 'own' ? undefined
       : storeScope === 'all' ? null
       : locationSelectorLocs(customLocValue, _locTree);
+    // Front-loaded grant (owner ask, 2026-12-08: "why can't we front load grants prior to them
+    // logging in") -- compute the SAME auto-grant entitlement "Apply Auto Grants" already
+    // computes post-login, but stage it now so it lands atomically the instant this person's
+    // first-login trigger creates their profiles row (see stagePendingInvite/handle_new_user).
+    // Only staged when hireDateByKey/jobCodeTable were actually passed in (both optional props,
+    // so an older/partial caller of this modal still gets plain invites, not a crash) and the row
+    // is eligible under the benefit guide -- an ineligible row stages nothing, same as
+    // applyAutoGrantsTo's own no-op for `!auto.eligible`.
+    let stagedGrant;
+    if (hireDateByKey && jobCodeTable) {
+      const auto = autoGrantForRosterRow(row, { hireDateByKey, profileDatesByPersonId, asOfYear: YEAR(), jobCodeTable });
+      if (auto.eligible) {
+        stagedGrant = { loc: row.loc, year: YEAR(), vacationDays: auto.vacationDays, ptoDays: auto.ptoDaysPerYear, holidayDays: auto.holidaysPerYear };
+      }
+    }
     const res = await sendRosterInvite(row, manualEmail, {
       role, accessibleLocs, positionTag: positionTag.trim() || null,
-      timeOffOnly: access === 'timeoff_only', grantAdmin, superAdmin,
+      timeOffOnly: access === 'timeoff_only', grantAdmin, superAdmin, stagedGrant,
     });
     setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
@@ -2249,7 +2331,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [expanded, setExpanded] = useState(() => new Set());
   const [inviteMsg, setInviteMsg] = useState({});
   const [inviteBusy, setInviteBusy] = useState(null);
-  const [form, setForm] = useState({ vacation: '', pto: '' });
+  const [form, setForm] = useState({ vacation: '', pto: '', year: YEAR() });
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
@@ -2405,18 +2487,33 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     if (res.ok) onChanged();
   }
 
+  // Retroactive grants (owner ask, 2026-12-08: "retroactive pto grant... need to be built in as
+  // admin level") -- `form.year` is now editable, not hardcoded to the current calendar year, so
+  // an admin correcting a prior year's balance (a missed grant, a mid-year hire's first partial
+  // year) can target that year directly. Re-opening Adjust re-reads whichever year is currently
+  // selected in `form.year` so switching years mid-edit re-populates the right numbers instead of
+  // showing stale ones from the year previously open.
+  function balancesForYear(row, y) {
+    const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === y);
+    const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === y);
+    return { vacation: vac ? String(vac.grantedDays) : '10', pto: pto ? String(pto.grantedDays) : '5' };
+  }
+
   function openEdit(row) {
-    const vac = balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year);
-    const pto = balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year);
-    setForm({ vacation: vac ? String(vac.grantedDays) : '10', pto: pto ? String(pto.grantedDays) : '5' });
+    setForm({ ...balancesForYear(row, year), year });
     setEditing(row.key);
+  }
+
+  function retargetEditYear(row, newYear) {
+    setForm({ ...balancesForYear(row, newYear), year: newYear });
   }
 
   async function save(row) {
     if (!row.personId) { setEditing(null); return; }
+    const y = form.year || year;
     await Promise.all([
-      saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'vacation', year, grantedDays: Number(form.vacation) || 0 }),
-      saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'pto', year, grantedDays: Number(form.pto) || 0 }),
+      saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'vacation', year: y, grantedDays: Number(form.vacation) || 0 }),
+      saveTimeOffBalance({ personId: row.personId, loc: row.loc, bucket: 'pto', year: y, grantedDays: Number(form.pto) || 0 }),
     ]);
     setEditing(null);
     onChanged();
@@ -2467,6 +2564,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     const results = await Promise.all([
       applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'vacation', year, grantedDays: auto.vacationDays }),
       applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'pto', year, grantedDays: auto.ptoDaysPerYear }),
+      // Holiday (owner ask, 2026-12-08) -- only for a tier the benefit guide actually names
+      // (auto.holidaysPerYear > 0, GM/Area Supervisor today); never written as a 0-day grant for
+      // every other tier, which would just be noise next to a real "ineligible" absence of a row.
+      ...(auto.holidaysPerYear > 0 ? [applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'holiday', year, grantedDays: auto.holidaysPerYear })] : []),
     ]);
     return { applied: results.filter(r => r.applied).length, errors: results.filter(r => r.error).map(r => r.error) };
   }
@@ -2675,8 +2776,16 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
             // (see the PTO cell's own input just below), so one trigger sitting with the balance
             // it opens reads more naturally than a same-named button off in the Actions cluster.
             isEditing
-              ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
-                  style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
+              ? div({ style: { display: 'flex', flexDirection: 'column', gap: 3 } },
+                  // Retroactive-grant year picker (owner ask, 2026-12-08) -- defaults to the
+                  // current year on open; switching it re-reads that year's existing balance via
+                  // retargetEditYear so an admin correcting last year's missed grant sees last
+                  // year's real number, not a blank/default.
+                  h('select', { value: form.year, onChange: e => retargetEditYear(row, Number(e.target.value)), title: 'Grant year',
+                      style: { fontSize: 10, padding: '2px 4px', borderRadius: 4, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text3)' } },
+                    [year - 2, year - 1, year, year + 1].map(y => h('option', { key: y, value: y }, String(y)))),
+                  h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
+                      style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))
               : div(null,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
                     div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies) : '—'),
@@ -2712,7 +2821,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           ));
         }))),
     )),
-    rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
+    rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
@@ -3670,7 +3779,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
 // A blank benefit-tier edit form -- one vacation-schedule step by default (most tiers have one;
 // "+ Add vacation step" grows it for a stepped tier like Salaried Assistant Manager's 1wk/1yr,
 // then 2wk/5yr).
-function _emptyTierForm() { return { label: '', jtcText: '', vacationSchedule: [{ afterYears: '1', weeks: '1' }], ptoDaysPerYear: '0' }; }
+function _emptyTierForm() { return { label: '', jtcText: '', vacationSchedule: [{ afterYears: '1', weeks: '1' }], ptoDaysPerYear: '0', holidayDaysPerYear: '0' }; }
 
 // `readOnly` (added 2026-12-08, approver settings-visibility dispatch -- see
 // memory/finding-approver-settings-visibility-2026-12-08.md) -- same posture as
@@ -3712,7 +3821,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
     const prorationText = p.prorationMethod === 'prorated_by_month' ? 'Prorated by month'
       : p.prorationMethod === 'prorated_by_day' ? 'Prorated by day'
       : 'Full grant on day one';
-    const RBC = '1.6fr 1fr .8fr';
+    const RBC = '1.6fr 1fr .8fr .8fr';
     return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
       div(null, h(Eyebrow, null, 'Org-wide'), h(PageTitle, null, 'Grant & Carryover')),
       card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
@@ -3726,16 +3835,17 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'Per-title benefit guide'),
         div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'The real accrual policy, by job title.'),
         div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto' } },
-          div({ style: { display: 'grid', gridTemplateColumns: RBC, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 420 } },
-            span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr')),
+          div({ style: { display: 'grid', gridTemplateColumns: RBC, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 480 } },
+            span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr'), span(null, 'Holiday / yr')),
           benefitRows.map((g, idx) => div({ key: g.id || g.label, style: {
-            display: 'grid', gridTemplateColumns: RBC, gap: 10, alignItems: 'center', padding: '8px 4px', fontSize: 12.5, minWidth: 420,
+            display: 'grid', gridTemplateColumns: RBC, gap: 10, alignItems: 'center', padding: '8px 4px', fontSize: 12.5, minWidth: 480,
             borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none',
             background: idx % 2 ? 'var(--surf2)' : 'transparent',
           } },
             div(null, div({ style: { fontWeight: 700 } }, g.label), div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
             span({ style: { color: 'var(--text2)' } }, g.scheduleText),
             span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear),
+            span({ style: { fontWeight: 700, color: g.holidaysPerYear > 0 ? 'var(--text)' : 'var(--text3)' } }, g.holidaysPerYear || '—'),
           )),
         ),
       )),
@@ -3767,6 +3877,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
       vacationSchedule: (g.vacationSchedule && g.vacationSchedule.length ? g.vacationSchedule : [{ afterYears: 1, weeks: 1 }])
         .map(t => ({ afterYears: String(t.afterYears), weeks: String(t.weeks) })),
       ptoDaysPerYear: String(g.ptoDaysPerYear ?? 0),
+      holidayDaysPerYear: String(g.holidaysPerYear ?? 0),
     });
     setTierMsg('');
   }
@@ -3790,6 +3901,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
     const { error } = await saveTimeOffBenefitTier({
       id: editingTierId || undefined, label, jobTitleCodes, vacationSchedule,
       ptoDaysPerYear: Number(tierForm.ptoDaysPerYear) || 0,
+      holidayDaysPerYear: Number(tierForm.holidayDaysPerYear) || 0,
     });
     setTierSaving(false);
     if (error) { setTierMsg('Could not save: ' + error); return; }
@@ -3806,7 +3918,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
     onChanged();
   }
 
-  const BENEFIT_COLS = '1.6fr 1fr .8fr 150px';
+  const BENEFIT_COLS = '1.6fr 1fr .8fr .8fr 150px';
   const inputStyle = { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' };
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
@@ -3864,10 +3976,10 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
         'The real policy, by job title -- not an org-wide flat number. Applied automatically via ' +
         '"Apply Auto Grants" in Users (never overwrites a value an admin already set by hand).'),
       div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto' } },
-        div({ style: { display: 'grid', gridTemplateColumns: BENEFIT_COLS, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 560 } },
-          span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr'), span(null, '')),
+        div({ style: { display: 'grid', gridTemplateColumns: BENEFIT_COLS, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 620 } },
+          span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr'), span(null, 'Holiday / yr'), span(null, '')),
         benefitRows.map((g, idx) => div({ key: g.id || g.label, style: {
-          display: 'grid', gridTemplateColumns: BENEFIT_COLS, gap: 10, alignItems: 'center', padding: '8px 4px', fontSize: 12.5, minWidth: 560,
+          display: 'grid', gridTemplateColumns: BENEFIT_COLS, gap: 10, alignItems: 'center', padding: '8px 4px', fontSize: 12.5, minWidth: 620,
           borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none',
           background: editingTierId && editingTierId === g.id ? 'rgba(245,188,0,.08)' : idx % 2 ? 'var(--surf2)' : 'transparent',
         } },
@@ -3876,6 +3988,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
             div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
           span({ style: { color: 'var(--text2)' } }, g.scheduleText),
           span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear),
+          span({ style: { fontWeight: 700, color: g.holidaysPerYear > 0 ? 'var(--text)' : 'var(--text3)' } }, g.holidaysPerYear || '—'),
           div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
             btn({ onClick: () => startEditTier(g), style: { fontSize: 11, padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Edit'),
             btn({ onClick: () => removeTier(g.id), disabled: !g.id, title: g.id ? '' : 'Not saved yet -- edit and save first',
@@ -3910,8 +4023,13 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
           )),
           btn({ onClick: addScheduleStep, style: { alignSelf: 'flex-start', fontSize: 11.5, fontWeight: 700, color: 'var(--text2)', background: 'none', border: 'none', cursor: 'pointer', padding: '2px 0' } }, '+ Add vacation step (e.g. a raise at year 5)'),
         )),
-      div({ style: { maxWidth: 220 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'PTO days / year'),
-        h('input', { type: 'number', min: 0, value: tierForm.ptoDaysPerYear, onChange: e => setTierForm({ ...tierForm, ptoDaysPerYear: e.target.value }), style: inputStyle })),
+      div({ style: { display: 'flex', gap: 12 } },
+        div({ style: { maxWidth: 220 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'PTO days / year'),
+          h('input', { type: 'number', min: 0, value: tierForm.ptoDaysPerYear, onChange: e => setTierForm({ ...tierForm, ptoDaysPerYear: e.target.value }), style: inputStyle })),
+        div({ style: { maxWidth: 220 } }, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Holiday days / year'),
+          h('input', { type: 'number', min: 0, value: tierForm.holidayDaysPerYear, onChange: e => setTierForm({ ...tierForm, holidayDaysPerYear: e.target.value }), style: inputStyle }),
+          div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Per the benefit guide, only GM/Area Supervisor gets this today (3) -- most titles should stay 0.')),
+      ),
       tierMsg && div({ style: { fontSize: 12, color: tierMsg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, tierMsg),
       div({ style: { display: 'flex', gap: 8 } },
         btn({ onClick: saveTier, disabled: tierSaving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: tierSaving ? .6 : 1 } },
@@ -5322,6 +5440,9 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
       const results = await Promise.all([
         applyAutoGrant({ personId: item.row.personId, loc: item.row.loc, bucket: 'vacation', year, grantedDays: item.auto.vacationDays }),
         applyAutoGrant({ personId: item.row.personId, loc: item.row.loc, bucket: 'pto', year, grantedDays: item.auto.ptoDaysPerYear }),
+        // Holiday (owner ask, 2026-12-08) -- same guard as AdminUsersTab's own applyAutoGrantsTo:
+        // only for a tier the benefit guide actually names (holidaysPerYear > 0).
+        ...(item.auto.holidaysPerYear > 0 ? [applyAutoGrant({ personId: item.row.personId, loc: item.row.loc, bucket: 'holiday', year, grantedDays: item.auto.holidaysPerYear })] : []),
       ]);
       if (results.some(r => r.applied)) applied++; else skipped++;
     }

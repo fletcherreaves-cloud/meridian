@@ -17,6 +17,8 @@ import { currentHolderOfTarget, directTargetsOf, whoOversees, AssignmentCycleErr
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
 import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
+import { HOLIDAY_MONTH_SET, holidayLabelForMonth } from './time-off-grants.js';
+import { addD, dKey } from '../utils/date.js';
 
 const _key = s => String(s == null ? '' : s).trim();
 const _normName = s => _key(s).toLowerCase().replace(/\s+/g, ' ');
@@ -827,6 +829,88 @@ export function daysRequested(startDate, endDate) {
   return Math.round((e - s) / 86400000) + 1;
 }
 
+// ── Holiday bucket (owner ask, 2026-12-08, against the real 2027 MCDOK Manager Benefit Guide's
+// Holiday policy page -- see HOLIDAY_MONTHS' own header in time-off-grants.js for the full
+// citation). Three guidelines enforced here, pure/testable; the request-submission UI (RequestTab)
+// and a DB-layer backstop (supabase/schema-time-off-holiday-2026-12-08.sql) both call into these
+// same functions/constants so the rule is stated once. ────────────────────────────────────────────
+
+// Guideline 3+5: "an extra day off within the month of the holiday... must be used in the month in
+// which they occur and may not be carried over." A holiday request's start_date month must be one
+// of the 3 fixed holiday months (May/Memorial Day, Nov/Thanksgiving, Dec/Christmas) -- the actual
+// calendar holiday date is never checked, only the month. Returns the holiday name for a valid
+// month, or null for an invalid one (no further distinction needed -- a single reason to reject).
+export function holidayMonthInfo(startDate) {
+  if (!startDate) return { valid: false, label: null, month: null };
+  const d = new Date(startDate + 'T00:00:00Z');
+  if (isNaN(+d)) return { valid: false, label: null, month: null };
+  const month = d.getUTCMonth() + 1;
+  const label = holidayLabelForMonth(month);
+  return { valid: HOLIDAY_MONTH_SET.has(month), label, month };
+}
+
+// Guideline 5 (one allowance per named holiday per year -- not a fungible 3-day pool usable
+// however/whenever): a person may have at most one pending-or-approved holiday request per
+// (year, month). Returns the conflicting request, or null if this slot is still open.
+export function holidayMonthAlreadyUsed({ personId, startDate, otherRequests = [] }) {
+  const info = holidayMonthInfo(startDate);
+  if (!info.valid || !personId) return null;
+  const year = Number(String(startDate).slice(0, 4));
+  return otherRequests.find(r => r.personId === personId && r.bucket === 'holiday'
+    && (r.status === 'pending' || r.status === 'approved')
+    && Number(String(r.startDate).slice(0, 4)) === year
+    && holidayMonthInfo(r.startDate).month === info.month) || null;
+}
+
+// Guideline 7 (verbatim): "Holidays cannot be used in adjacent to Vacation or PTO days." Checks the
+// single day immediately before AND immediately after the holiday request's one day against this
+// same person's OTHER pending-or-approved vacation/pto requests. Returns the conflicting request,
+// or null if there's no adjacency conflict.
+export function holidayAdjacencyConflict({ personId, startDate, otherRequests = [] }) {
+  if (!personId || !startDate) return null;
+  const dayBefore = dKey(addD(startDate, -1));
+  const dayAfter = dKey(addD(startDate, 1));
+  return otherRequests.find(r => r.personId === personId && (r.bucket === 'vacation' || r.bucket === 'pto')
+    && (r.status === 'pending' || r.status === 'approved')
+    && r.startDate <= dayAfter && r.endDate >= dayBefore) || null;
+}
+
+// Holiday-month reminders (owner ask, 2026-12-08: "ability to send reminders to users tho use
+// them in holiday month") -- pure candidate selection, no I/O. Called by
+// scripts/time-off-holiday-reminders.mjs (same "engine computes, script only does I/O" split as
+// planEscalations()/time-off-escalate.mjs). Gates on `today`'s own month being a real holiday
+// month (HOLIDAY_MONTH_SET) -- outside May/November/December this always returns [], so the
+// script is a safe no-op the other 9 months of the year rather than needing its own calendar
+// logic. A candidate is anyone with: a holiday balance for the CURRENT year, days still
+// available (not already used/exhausted), and no pending/approved holiday request already on
+// file for this exact month -- the same "don't nag someone who's already handled it" check
+// holidayMonthAlreadyUsed() makes at submit time, just evaluated against "this month" rather
+// than a specific candidate startDate. One row per person (first qualifying balance wins --
+// there should only ever be one holiday balance per person per year, `person_id,bucket,year`
+// is a real unique constraint).
+export function holidayReminderCandidates({ balances = [], requests = [], today = new Date() } = {}) {
+  const d = today instanceof Date ? today : new Date(today);
+  if (isNaN(+d)) return [];
+  const month = d.getUTCMonth() + 1;
+  const year = d.getUTCFullYear();
+  const label = holidayLabelForMonth(month);
+  if (!label) return [];
+  const seen = new Set();
+  const out = [];
+  for (const b of balances) {
+    if (b.bucket !== 'holiday' || b.year !== year || !b.personId || seen.has(b.personId)) continue;
+    if (availableDays(b) <= 0) continue;
+    const alreadyThisMonth = requests.some(r => r.personId === b.personId && r.bucket === 'holiday'
+      && (r.status === 'pending' || r.status === 'approved')
+      && Number(String(r.startDate).slice(0, 4)) === year
+      && holidayMonthInfo(r.startDate).month === month);
+    if (alreadyThisMonth) continue;
+    seen.add(b.personId);
+    out.push({ personId: b.personId, loc: b.loc, year, month, label });
+  }
+  return out;
+}
+
 // ── Display-unit formatting (owner ask, 2026-12-07: admin-settable hours-vs-days toggle) ───────
 // Storage is ALWAYS days -- time_off_requests.days_requested, time_off_balances' granted/carried/
 // adjusted/used columns, and every admin grant/policy-editing input in src/views/time-off.js all
@@ -1458,7 +1542,7 @@ export function auditActionLabel(action) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : '(unknown action)';
 }
 
-const _AUDIT_BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid' };
+const _AUDIT_BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' };
 // First present key wins -- these payloads mix raw snake_case DB rows (inserted/selected
 // verbatim) and hand-built camelCase objects depending on which write path logged them; see this
 // file's own `_fld` convention nowhere else needed because every OTHER report here only ever

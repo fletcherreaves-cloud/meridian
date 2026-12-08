@@ -88,6 +88,7 @@ on:
       - Spot-Check Ruler Weekly Digest
       - Squadle Checklist Pull
       - Time Off Escalation Timers
+      - Time Off Holiday Reminders
       - Weekly Cycle Digest Send (roll-up email)
       - YouTube Mentions Pull
     types: [completed]
