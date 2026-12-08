@@ -9395,14 +9395,28 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
 export async function loadPendingInvites() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('pending_invites')
-    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at')
+    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at, invited_at')
     .order('created_at', { ascending: false });
   if (error) { console.warn('[pending_invites] load error:', error.message); return []; }
   return (data || []).map(r => ({
     email: r.email, role: r.role, accessibleLocs: r.accessible_locs, positionTag: r.position_tag,
     accessType: r.access_type, grantAdmin: r.grant_admin, superAdmin: r.super_admin,
-    createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at,
+    createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at, invitedAt: r.invited_at,
   }));
+}
+
+// Marks a pending_invites row as actually emailed -- see schema-pending-invites-invited-at-
+// 2026-12-08.sql's header for why this can't be a trigger (no server-side signal exists for "an
+// invite email was sent," only the client's own signInWithOtp() response). Best-effort: never
+// blocks the caller or surfaces its own error -- a failure here just means the "Invited Xh ago"
+// badge doesn't show next time, not that anything was lost (the real send already happened).
+export async function markPendingInviteSent(email) {
+  if (!supabase || !email) return;
+  try {
+    await supabase.from('pending_invites').update({ invited_at: new Date().toISOString() }).eq('email', email.trim().toLowerCase());
+  } catch (e) {
+    console.warn('[pending_invites] markPendingInviteSent failed:', e?.message || e);
+  }
 }
 
 // The guarded write: computes nothing itself (the caller passes the already-computed

@@ -271,6 +271,7 @@ const stagePendingInvite = vi.fn().mockResolvedValue({ ok: true });
 const loadPendingInvites = vi.fn().mockResolvedValue([]);
 const loadOrgEmailDirectory = vi.fn().mockResolvedValue([]);
 const savePanelAccessOverridesBatch = vi.fn().mockResolvedValue({ error: null, rows: [] });
+const markPendingInviteSent = vi.fn().mockResolvedValue(undefined);
 const profilesUpdateMock = vi.fn().mockResolvedValue({ error: null });
 const profilesMaybeSingleMock = vi.fn().mockResolvedValue({ data: null });
 
@@ -290,6 +291,7 @@ vi.mock('../lib/supabase.js', () => ({
   loadPendingInvites: (...a) => loadPendingInvites(...a),
   loadOrgEmailDirectory: (...a) => loadOrgEmailDirectory(...a),
   savePanelAccessOverridesBatch: (...a) => savePanelAccessOverridesBatch(...a),
+  markPendingInviteSent: (...a) => markPendingInviteSent(...a),
 }));
 
 import { BulkImportTool } from '../views/bulk-import.js';
@@ -316,6 +318,7 @@ beforeEach(() => {
   loadPendingInvites.mockClear(); loadPendingInvites.mockResolvedValue([]);
   loadOrgEmailDirectory.mockClear(); loadOrgEmailDirectory.mockResolvedValue([]);
   savePanelAccessOverridesBatch.mockClear();
+  markPendingInviteSent.mockClear(); markPendingInviteSent.mockResolvedValue(undefined);
   profilesUpdateMock.mockClear(); profilesUpdateMock.mockResolvedValue({ error: null });
   profilesMaybeSingleMock.mockClear(); profilesMaybeSingleMock.mockResolvedValue({ data: null });
   fromMock.mockClear();
@@ -405,6 +408,32 @@ describe('BulkImportTool', () => {
     expect(signInWithOtp.mock.calls[0][0].email).toBe('ready@example.com');
     expect(savePanelAccessOverridesBatch).toHaveBeenCalledTimes(1);
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  // Bulk Import scale audit, 2026-12-08: consumed_at alone (set only by a REAL first sign-in)
+  // can't tell "never sent" apart from "sent, but nobody has signed in yet" -- a reload between
+  // waves of a real multi-wave batch left an admin with no way to tell which rows had already
+  // been emailed. pending_invites.invited_at (schema-pending-invites-invited-at-2026-12-08.sql)
+  // closes that gap.
+  it('marks a row invited_at on a successful send, and a reload shows it as "Invited ... ago" rather than looking never-sent', async () => {
+    loadPendingInvites.mockResolvedValue([
+      { email: 'ready@example.com', role: 'manager', accessibleLocs: null, positionTag: '', accessType: 'full', consumedAt: null, invitedAt: null },
+    ]);
+    const { container } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+    const checkbox = container.querySelector('input[type="checkbox"]');
+    await act(async () => { checkbox.click(); });
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.startsWith('Send Selected'));
+    await act(async () => { click(sendBtn); });
+    expect(markPendingInviteSent).toHaveBeenCalledWith('ready@example.com');
+
+    // Simulate the reload this whole gap was about: a fresh mount, same email, now carrying
+    // invitedAt from the DB (as markPendingInviteSent's real write would produce).
+    loadPendingInvites.mockResolvedValue([
+      { email: 'ready@example.com', role: 'manager', accessibleLocs: null, positionTag: '', accessType: 'full', consumedAt: null, invitedAt: new Date().toISOString() },
+    ]);
+    const { container: c2 } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+    expect(c2.textContent).toContain('Invited');
+    expect(c2.textContent).toContain('resend?');
   });
 
   // Owner report, 2026-12-08: the first real bulk upload (40 rows) got wiped by an app logout

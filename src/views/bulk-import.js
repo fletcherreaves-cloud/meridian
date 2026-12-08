@@ -15,8 +15,12 @@
 //      explicitly acknowledged before Stage All will touch it -- the one hard rule in this
 //      feature's spec: never silently re-stage/overwrite an existing person.
 //   3. Stage All (zero emails sent) + Send in waves (a durable, reusable "who's staged-not-sent
-//      vs already-sent" view -- see loadPendingInvites()'s own header comment on why
-//      `consumed_at` alone is enough to tell the two apart, no new column needed).
+//      vs already-sent" view). `consumed_at` alone used to be treated as enough to tell those two
+//      apart, but that was wrong: it is only set by a REAL first sign-in, never by a successful
+//      send, so a reload between sending wave 1 and wave 2 of a real batch left an admin with no
+//      way to tell who had already been emailed. `pending_invites.invited_at` (schema-pending-
+//      invites-invited-at-2026-12-08.sql) closes that gap -- see markPendingInviteSent()'s own
+//      header in supabase.js.
 //
 // A real EXISTING PROFILE match (the person already has a signed-in account) is a special case
 // worth flagging explicitly: stagePendingInvite only writes to pending_invites, which
@@ -32,6 +36,7 @@
 import * as React from 'react';
 import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
+  markPendingInviteSent,
 } from '../lib/supabase.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
@@ -87,6 +92,21 @@ const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG
 // not a valid selector") -- sanitize once here rather than require every future id/list pairing
 // built from row.key to remember to escape it.
 function safeIdPart(key) { return String(key || '').replace(/[^a-zA-Z0-9_-]/g, '_'); }
+
+// "2h ago" / "3d ago" -- just enough precision for "was this already sent" at a glance, never a
+// precise timestamp (that's what hovering the row/exporting would be for, neither of which exists
+// here yet).
+function fmtAgo(iso) {
+  if (!iso) return null;
+  const ms = Date.now() - new Date(iso).getTime();
+  if (ms < 0) return 'just now';
+  const mins = Math.floor(ms / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
 
 function roleColor(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.color || '#64748b'; }
 function roleLabel(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.label || roleId || '—'; }
@@ -347,6 +367,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       });
       if (error) { msgs[email] = 'Could not send: ' + error.message; continue; }
       msgs[email] = 'Sign-in link sent.';
+      await markPendingInviteSent(email); // so a reload mid-batch can't make this look un-sent
       if (pend?.accessType === 'timeoff_only') {
         await new Promise(r => setTimeout(r, 1500));
         const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
@@ -439,7 +460,9 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
               readyToSend.map(p => div({ key: p.email, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, background: 'var(--surf2)' } },
                 h('input', { type: 'checkbox', checked: selectedSend.has(p.email), onChange: () => toggleSend(p.email), style: { width: 15, height: 15, cursor: 'pointer' } }),
                 div({ style: { flex: 1, minWidth: 0 } },
-                  div({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.email),
+                  div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    div({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.email),
+                    p.invitedAt && h(StatusPill, { label: `Invited ${fmtAgo(p.invitedAt)} — resend?`, tone: 'warn' })),
                   div({ style: { fontSize: 10.5, color: 'var(--text3)' } },
                     `${roleLabel(p.role)} · ${storeLabel(p.accessibleLocs)}${p.positionTag ? ' · ' + p.positionTag : ''}${p.accessType === 'timeoff_only' ? ' · Time Off only' : ''}`),
                   sendMsg[p.email] && div({ style: { fontSize: 10.5, color: sendMsg[p.email].startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, sendMsg[p.email])),
