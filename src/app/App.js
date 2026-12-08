@@ -1392,6 +1392,17 @@ function App() {
     return readDefaultLandingPanel();
   });
   const goRoute = (id) => { pushRoute(id); setRoutePanel(id); };
+  // Crash reporting (owner ask 2026-12-08, memory/finding-crash-reporting-2026-12-08.md) — a
+  // plain window global, same convention as window.__MERIDIAN_VERSION__ (changelog-latest.js)
+  // just above in this file's own imports -- ErrorBoundary (features/session.js) and the two
+  // global handlers (lib/global-error-handlers.js) both need "what screen was this on" and
+  // neither has React context/hook access (a plain lazyPanel()-wrapped class component for the
+  // former, a module-level window listener installed before App even mounts for the latter), so
+  // a window global is simpler and more reliable here than threading a prop through ~80 call
+  // sites or a context provider only one of the two readers could use anyway.
+  React.useEffect(() => {
+    try { window.__MERIDIAN_CURRENT_VIEW__ = routePanel || view || null; } catch {}
+  }, [view, routePanel]);
   React.useEffect(() => onRouteChange((id) => {
     // Same legacy-redirect check as the initializer above, for browser back/forward (or a
     // pasted URL while the app is already mounted) landing on the old param — onRouteChange's

@@ -4449,67 +4449,81 @@ export async function updateTask(id, updates) {
   if (error) console.warn('[supabase] updateTask:', error.message);
 }
 
-// ── Runtime Error Telemetry (error-telemetry prep, memory/plan-error-telemetry-auto-fix-
-// 2026-11-06.md, task #103, Phase 1) ────────────────────────────────────────────────────────────
-// Called fire-and-forget from ErrorBoundary.componentDidCatch (src/features/session.js) on every
-// real panel crash. Dedup upsert by fingerprint (computeErrorFingerprint, engine/error-
-// telemetry.js) — the SAME bug bumps occurrence_count/last_seen_at on its existing row instead of
-// growing a new one per occurrence (plan doc §2: "never insert one row per occurrence"). No RPC/
-// DB function needed for the increment — a plain client-side upsert can't express
-// `occurrence_count = occurrence_count + 1` server-side, so this does a select-then-write, with a
-// retry-as-update on a 23505 unique-violation (two near-simultaneous crashes of the same bug both
-// finding "no existing row" and racing to insert first).
+// ── Runtime Error Telemetry (Phase 1: memory/plan-error-telemetry-auto-fix-2026-11-06.md, task
+// #103 — live since v5.653. Round 2: memory/finding-crash-reporting-2026-12-08.md, owner ask
+// 2026-12-08 "need to build in error handling... that works with everyone") ─────────────────────
+// Called fire-and-forget from ErrorBoundary.componentDidCatch (src/features/session.js, every
+// real render-path crash) AND from src/lib/global-error-handlers.js (window 'error' /
+// 'unhandledrejection' — the two JS-level failure classes a React boundary never sees).
+//
+// Writes through the report_client_error() SQL function (schema-client-error-reports-2026-12-08.sql),
+// NOT a direct table insert/update — that migration's own header explains why: the table's SELECT
+// is admin/owner-only (round-2 RLS tightening), so a plain client-side "select existing row, then
+// insert-or-update" (Phase 1's original approach, kept below only as the historical shape this
+// replaced) cannot work for a non-admin user — the SELECT half would be blocked by RLS, every
+// occurrence after the first would silently fail to dedup. The SQL function is SECURITY DEFINER
+// and does the whole dedup upsert (`insert ... on conflict (tenant_id,fingerprint) do update`) in
+// one atomic round trip server-side, which is also strictly better than Phase 1's old select→
+// insert→retry-on-23505 dance (no race window at all, not just a retry around one).
 // MUST NEVER THROW — a telemetry failure is not something a user should ever see as a second,
-// unrelated error on top of the one that already crashed their panel. Self-heals (silent no-op,
-// not a console.error) if the table hasn't been migrated yet — same `_isMissingTable` check
-// (42P01/PGRST205/"relation ... does not exist") every other schema-gated loader in this file
-// already uses; the owner runs supabase/schema-runtime-error-reports.sql once, and this starts
+// unrelated error on top of the one that already crashed. Self-heals (silent no-op, not a
+// console.error) if the function hasn't been migrated yet (PGRST202/"could not find the
+// function", same class of check loadQsrMenuItemActivitySummary() above already uses for a
+// missing RPC) — the owner runs schema-client-error-reports-2026-12-08.sql once, and this starts
 // writing with no code change needed.
-// No PII: message/stack/panel ONLY, per the plan doc's explicit "no user id, no accessible_locs,
-// no request payload" rule — never add a caller/tenant identity column here.
-async function _upsertRuntimeErrorReport(fingerprint, message, stack, panel) {
-  const nowIso = new Date().toISOString();
-  const { data: existing, error: selErr } = await supabase
-    .from('runtime_error_reports').select('id,occurrence_count').eq('fingerprint', fingerprint).maybeSingle();
-  if (selErr) {
-    if (_isMissingTable(selErr)) return; // not migrated yet -- silent no-op, no console noise
-    console.warn('[supabase] reportRuntimeError (select):', selErr.message);
-    return;
-  }
-  if (existing) {
-    const { error } = await supabase.from('runtime_error_reports')
-      .update({ occurrence_count: (existing.occurrence_count || 1) + 1, last_seen_at: nowIso })
-      .eq('id', existing.id);
-    if (error) console.warn('[supabase] reportRuntimeError (update):', error.message);
-    return;
-  }
-  const { error: insErr } = await supabase.from('runtime_error_reports').insert({
-    fingerprint, message: String(message || '').slice(0, 2000),
-    stack: stack ? String(stack).slice(0, 4000) : null, panel: panel || null,
-    occurrence_count: 1, first_seen_at: nowIso, last_seen_at: nowIso,
-  });
-  if (!insErr) return;
-  if (insErr.code === '23505') { // lost the race -- someone else's insert landed first; bump theirs
-    const { data: winner } = await supabase.from('runtime_error_reports')
-      .select('id,occurrence_count').eq('fingerprint', fingerprint).maybeSingle();
-    if (winner) {
-      const { error } = await supabase.from('runtime_error_reports')
-        .update({ occurrence_count: (winner.occurrence_count || 1) + 1, last_seen_at: nowIso })
-        .eq('id', winner.id);
-      if (error) console.warn('[supabase] reportRuntimeError (race-retry):', error.message);
-    }
-    return;
-  }
-  if (!_isMissingTable(insErr)) console.warn('[supabase] reportRuntimeError (insert):', insErr.message);
+// `message`/`stack` are truncated client-side too (not just by the SQL function's own `left()`)
+// so an enormous stack never goes over the wire at all.
+// context: { view, buildId, kind } — all optional. `kind` defaults to 'render' (a
+// componentDidCatch call); the two global handlers pass 'window-error'/'unhandledrejection'
+// explicitly. `view`/`buildId` are read by the CALLER from window.__MERIDIAN_CURRENT_VIEW__ (set
+// by App.js) and currentBuildId() (src/lib/update-check.js) respectively — this function takes
+// them as plain strings rather than reading either source itself, so it stays test-mockable
+// without touching `window` or that module.
+function _isMissingFunction(error) {
+  return !!error && /could not find the function|PGRST202|does not exist/i.test(error.message || '');
 }
-export async function reportRuntimeError(message, stack, panel) {
+export async function reportRuntimeError(message, stack, panel, context = {}) {
   if (!supabase) return;
   try {
+    const { view = null, buildId = null, kind = 'render' } = context || {};
     const fingerprint = computeErrorFingerprint({ message, stack, panel });
-    await _upsertRuntimeErrorReport(fingerprint, message, stack, panel);
+    const { error } = await supabase.rpc('report_client_error', {
+      p_fingerprint: fingerprint,
+      p_message: String(message || '').slice(0, 2000),
+      p_stack: stack ? String(stack).slice(0, 4000) : null,
+      p_panel: panel || null,
+      p_view: view || null,
+      p_build_id: buildId || null,
+      p_kind: kind || 'render',
+    });
+    if (error) {
+      if (_isMissingFunction(error)) return; // not migrated yet -- silent no-op, no console noise
+      console.warn('[supabase] reportRuntimeError:', error.message);
+    }
   } catch (e) {
     console.warn('[supabase] reportRuntimeError:', e?.message || e); // never rethrow -- see header
   }
+}
+
+// Admin/owner-only viewer (src/views/management.js DevDashboard "Crash Reports" card, round 2,
+// 2026-12-08). A plain SELECT * works here (no need for a dedicated RPC the way the write path
+// needed one) because the admin/owner RLS policy on runtime_error_reports already permits this
+// exact read for exactly this caller — unlike the write path, there's no non-admin case to route
+// around. Returns [] (not throwing) on any error, including the table not existing yet, same
+// self-heal posture as every other loader in this file; the DevDashboard card shows an explicit
+// "not set up yet" state for that case rather than a blank table (see its own code).
+export async function loadRuntimeErrorReports({ limit = 200 } = {}) {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('runtime_error_reports')
+    .select('id,fingerprint,message,stack,panel,view,build_id,kind,occurrence_count,first_seen_at,last_seen_at,status,last_user_email')
+    .order('last_seen_at', { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (!_isMissingTable(error)) console.warn('[supabase] loadRuntimeErrorReports:', error.message);
+    return [];
+  }
+  return data || [];
 }
 
 // ── New Store Launch Planner (memory/project-new-store-launch-planner.md, 2026-11-06) ──────────

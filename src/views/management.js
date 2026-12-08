@@ -3,7 +3,7 @@ import * as React from 'react';
 import { DEF_SETTINGS, sName, sNameC, STORE_NAMES, groupsAt, seedAssignmentsFromGroups, latestEffective } from '../constants.js';
 import { businessDate } from '../utils/date.js';
 import { PANELS } from '../app/panel-registry.js';
-import { logOrgAssignmentChange, logAppAccess } from '../lib/supabase.js';
+import { logOrgAssignmentChange, logAppAccess, loadRuntimeErrorReports } from '../lib/supabase.js';
 import { DEFAULT_ROLES, getRoleById } from '../engine/permissions.js';
 import { InfoIcon, calibrateWeather } from '../engine/forecast.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
@@ -210,9 +210,109 @@ function DevDashboard({settings, onUpdate}) {
       )
     ),
 
+    // ── Crash Reports (owner ask 2026-12-08, memory/finding-crash-reporting-2026-12-08.md) --
+    // admin/owner-only viewer for runtime_error_reports (RLS-enforced: a non-admin's own direct
+    // query would get zero rows back even if they somehow reached this card). One row per
+    // distinct bug (deduped by fingerprint), newest-occurrence-first by default.
+    card(h(CrashReportsCard)),
+
     // ── Version / build info
     div({style:{fontSize:9,color:'var(--text3)',textAlign:'center',paddingTop:4}},
       'Meridian · Built on Vite + React · Supabase · Netlify')
+  );
+}
+
+// ── Crash Reports card (owner ask 2026-12-08) ───────────────────────────────────────────────────
+// Deliberately simple per the brief ("a sortable/filterable table is plenty, this doesn't need
+// to be fancy") -- a text filter, two clickable sort columns, click-to-expand for the stack. No
+// pagination (loadRuntimeErrorReports caps at 200 rows -- one row per distinct bug, not per
+// occurrence, so this repo would need ~200 DISTINCT unfixed bugs before that cap is ever the
+// real limiter, not row volume).
+const CRASH_KIND_LABEL = { render: 'Render', 'window-error': 'Window', unhandledrejection: 'Promise' };
+function CrashReportsCard() {
+  const [rows, setRows] = useState(null); // null = loading
+  const [filter, setFilter] = useState('');
+  const [sortKey, setSortKey] = useState('last_seen_at');
+  const [sortDir, setSortDir] = useState('desc');
+  const [expandedId, setExpandedId] = useState(null);
+
+  useEffect(() => {
+    loadRuntimeErrorReports({ limit: 200 }).then(setRows).catch(() => setRows([]));
+  }, []);
+
+  const sectionHead = (label) => div({style:{fontSize:'9px',fontWeight:700,letterSpacing:'.7px',
+    textTransform:'uppercase',color:'var(--text3)',marginBottom:8}}, label);
+
+  const toggleSort = (key) => {
+    if (sortKey === key) setSortDir(d => d === 'desc' ? 'asc' : 'desc');
+    else { setSortKey(key); setSortDir('desc'); }
+  };
+
+  const filtered = useMemo(() => {
+    const list = rows || [];
+    const f = filter.trim().toLowerCase();
+    const matched = !f ? list : list.filter(r =>
+      (r.message || '').toLowerCase().includes(f) ||
+      (r.panel || '').toLowerCase().includes(f) ||
+      (r.view || '').toLowerCase().includes(f) ||
+      (r.last_user_email || '').toLowerCase().includes(f));
+    const sorted = [...matched].sort((a, b) => {
+      const av = a[sortKey], bv = b[sortKey];
+      const cmp = typeof av === 'number' ? av - bv : String(av || '').localeCompare(String(bv || ''));
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return sorted;
+  }, [rows, filter, sortKey, sortDir]);
+
+  const th = (label, key) => h('th', {
+    onClick: key ? () => toggleSort(key) : undefined,
+    style: { textAlign:'left', padding:'6px 8px', fontSize:9, fontWeight:700, letterSpacing:'.4px',
+      textTransform:'uppercase', color:'var(--text3)', cursor: key ? 'pointer' : 'default', whiteSpace:'nowrap' },
+  }, label + (key && sortKey === key ? (sortDir === 'desc' ? ' ▼' : ' ▲') : ''));
+
+  return div(null,
+    sectionHead('Crash Reports'),
+    div({style:{fontSize:10,color:'var(--text3)',marginBottom:8}},
+      'One row per distinct bug (deduplicated), newest occurrence first. Click a row for the full stack.'),
+    inp({
+      value: filter, onChange: e => setFilter(e.target.value),
+      placeholder: 'Filter by message, panel, view, or user…',
+      style: { width:'100%', boxSizing:'border-box', marginBottom:8, padding:'6px 10px',
+        background:'var(--surf)', border:'.5px solid var(--bdr)', borderRadius:4, fontSize:11, color:'var(--text)' },
+    }),
+    rows === null ? div({style:{fontSize:11,color:'var(--text3)',padding:'8px 0'}}, 'Loading…')
+    : filtered.length === 0 ? div({style:{fontSize:11,color:'var(--text3)',padding:'8px 0'}},
+        rows.length === 0 ? 'No crash reports on file.' : 'No reports match that filter.')
+    : div({style:{overflowX:'auto'}},
+        h('table',{style:{width:'max-content',minWidth:'100%',borderCollapse:'collapse',fontSize:11}},
+          h('thead',null,h('tr',null,
+            th('Last Seen','last_seen_at'), th('Message'), th('View'), th('Build','build_id'),
+            th('Kind'), th('User'), th('Count','occurrence_count'))),
+          h('tbody',null,
+            ...filtered.map(r => {
+              const expanded = expandedId === r.id;
+              return [
+                h('tr',{
+                  key: r.id, onClick: () => setExpandedId(expanded ? null : r.id),
+                  style:{ borderTop:'.5px solid var(--bdr)', cursor:'pointer' },
+                },
+                  h('td',{style:{padding:'6px 8px',whiteSpace:'nowrap',color:'var(--text2)'}},
+                    r.last_seen_at ? new Date(r.last_seen_at).toLocaleString() : '—'),
+                  h('td',{style:{padding:'6px 8px',maxWidth:320,overflow:'hidden',textOverflow:'ellipsis',color:'var(--crit)'}}, r.message || '—'),
+                  h('td',{style:{padding:'6px 8px',color:'var(--text2)'}}, r.view || r.panel || '—'),
+                  h('td',{style:{padding:'6px 8px',color:'var(--text3)'}}, r.build_id || '—'),
+                  h('td',{style:{padding:'6px 8px',color:'var(--text3)'}}, CRASH_KIND_LABEL[r.kind] || r.kind || '—'),
+                  h('td',{style:{padding:'6px 8px',color:'var(--text3)'}}, r.last_user_email || '—'),
+                  h('td',{style:{padding:'6px 8px',textAlign:'right',fontWeight:700,color:'var(--text)'}}, r.occurrence_count ?? 1),
+                ),
+                expanded && h('tr',{key: r.id+'-detail'},
+                  h('td',{colSpan:7,style:{padding:'8px 10px',background:'var(--surf2)'}},
+                    div({style:{fontSize:10,color:'var(--text3)',marginBottom:4}}, 'Error ID: '+r.fingerprint+' · first seen '+(r.first_seen_at?new Date(r.first_seen_at).toLocaleString():'—')),
+                    r.panel && div({style:{fontSize:10,color:'var(--text3)',marginBottom:4}}, 'Panel: '+r.panel),
+                    h('pre',{style:{fontSize:10,color:'var(--text2)',whiteSpace:'pre-wrap',margin:0,maxHeight:260,overflow:'auto'}}, r.stack || '(no stack captured)'))),
+              ];
+            }).flat().filter(Boolean),
+          ))),
   );
 }
 
@@ -973,3 +1073,8 @@ function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClea
 }
 
 export { Settings };
+// CrashReportsCard: exported purely so src/__tests__/dispatch-crash-reporting-2026-12-08.test.js
+// can render it directly, same convention App.js's computeCuratedHomeReady export uses -- the
+// real DevDashboard card, not a reimplementation, with no need to mount the whole Settings tree
+// (role gating, every other tab) just to reach it.
+export { CrashReportsCard };
