@@ -5677,7 +5677,7 @@ function App() {
         canOwnProjections,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
-        dataReady:cloudStreamsReady,
+        dataReady:cloudStreamsReady, userId,
         onClose:()=>{setPerfReviewsEntry(null);goRoute(null);}}),
       routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores,ds,settings,initialMode:eomInitialMode,
         initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,

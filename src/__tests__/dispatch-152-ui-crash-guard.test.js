@@ -54,6 +54,7 @@ describe('dispatch #152 UI crash guard — create + open a review through the re
   it('creating a new review, then opening it, does not throw', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }], ds: { loaded: true }, settings: {},
         onClose: () => {}, userRole: 'admin',
       }));

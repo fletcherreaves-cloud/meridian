@@ -69,6 +69,7 @@ describe('dispatch #157 — flat/common case (hasTransitions:false) renders NO s
   it('a review with no staff_assignments rows shows the regular period scores, no segment section', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }], ds: { loaded: true }, settings: {},
         onClose: () => {}, userRole: 'admin',
       }));
@@ -113,6 +114,7 @@ describe('dispatch #157 — segmented review (mid-year transfer + promotion) ren
   it('renders each segment with its own role/store/scores, plus the provisional rollup framing text', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '200', name: 'Store 200' }], ds: { loaded: true, assignmentRows },
         settings: {}, onClose: () => {}, userRole: 'admin',
       }));
@@ -143,6 +145,7 @@ describe('dispatch #157 — segmented review (mid-year transfer + promotion) ren
   it('reviewer commentary on the rollup is entered, saved via onSave/upsertReview, and reloaded correctly', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '200', name: 'Store 200' }], ds: { loaded: true, assignmentRows },
         settings: {}, onClose: () => {}, userRole: 'admin',
       }));

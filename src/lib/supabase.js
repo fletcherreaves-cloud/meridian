@@ -10172,3 +10172,44 @@ export async function loadLifelenzRosterStatusChanges() {
     effectiveDate: r.effective_date, detectedAt: r.detected_at, matchedBy: r.matched_by || null,
   }));
 }
+
+// ── GM Monthly Recap (owner ask, 2026-12-08) -- src/engine/gm-monthly-recap.js owns the scoring
+// logic; this is the plain I/O half (load/save the manual_inputs jsonb blob for one store/month,
+// schema-gm-monthly-recap-2026-12-08.sql). ──────────────────────────────────────────────────────
+export async function loadGmMonthlyRecap({ loc, year, month }) {
+  if (!supabase || !loc || !year || !month) return null;
+  const { data, error } = await supabase.from('gm_monthly_recaps')
+    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .eq('loc', String(loc).replace(/^0+/, '') || String(loc)).eq('year', year).eq('month', month).maybeSingle();
+  if (error) { console.warn('[gm_monthly_recaps] load error:', error.message); return null; }
+  if (!data) return null;
+  return { id: data.id, loc: data.loc, year: data.year, month: data.month, manualInputs: data.manual_inputs || {}, updatedAt: data.updated_at, updatedBy: data.updated_by };
+}
+
+// Bulk loader for a list of stores over a year -- the Monthly Recap list/roll-up view (seeing
+// every store's current-month progress at once) needs this instead of one request per store.
+export async function loadGmMonthlyRecapsForLocs(locs, year) {
+  if (!supabase || !locs?.length || !year) return [];
+  const stripped = locs.map(l => String(l).replace(/^0+/, '') || String(l));
+  const { data, error } = await supabase.from('gm_monthly_recaps')
+    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .in('loc', stripped).eq('year', year);
+  if (error) { console.warn('[gm_monthly_recaps] bulk load error:', error.message); return []; }
+  return (data || []).map(r => ({ id: r.id, loc: r.loc, year: r.year, month: r.month, manualInputs: r.manual_inputs || {}, updatedAt: r.updated_at, updatedBy: r.updated_by }));
+}
+
+// Merge-upsert -- writes ONLY the keys passed in `manualInputs`, merged onto whatever is already
+// saved (never a blind overwrite of the whole jsonb blob), so "ongoing tracking throughout the
+// month" (owner ask) works: a GM enters crew-account reds on the 10th, a supervisor enters the
+// clean-walk result on the 20th, and neither overwrites the other's earlier entry.
+export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs, updatedBy }) {
+  if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
+  const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
+  const { data: existing } = await supabase.from('gm_monthly_recaps')
+    .select('manual_inputs').eq('loc', strippedLoc).eq('year', year).eq('month', month).maybeSingle();
+  const merged = { ...(existing?.manual_inputs || {}), ...(manualInputs || {}) };
+  const { error } = await supabase.from('gm_monthly_recaps')
+    .upsert({ loc: strippedLoc, year, month, manual_inputs: merged, updated_at: new Date().toISOString(), updated_by: updatedBy || null }, { onConflict: 'loc,year,month' });
+  if (error) return { error: error.message };
+  return { ok: true, manualInputs: merged };
+}
