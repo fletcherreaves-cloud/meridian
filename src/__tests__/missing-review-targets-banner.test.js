@@ -61,6 +61,7 @@ describe('ReviewEditor missing-targets banner', () => {
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true }, settings: {}, onClose: () => {}, userRole: 'admin',
       }));
@@ -80,6 +81,7 @@ describe('ReviewEditor missing-targets banner', () => {
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true }, settings: {}, onClose: () => {}, userRole: 'admin',
       }));
@@ -108,6 +110,7 @@ describe('ReviewEditor missing-targets banner', () => {
     upsertReview(review);
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true }, settings: {}, onClose: () => {}, userRole: 'admin',
       }));

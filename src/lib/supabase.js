@@ -9350,7 +9350,17 @@ export async function loadProfileRosterDates() {
 // drift-prone duplication this codebase's standing rules warn against); callers still apply those
 // via the existing deferred poll-then-write pattern, which is fine for a UI-visibility concern
 // (not an RLS-governed data-scope one like accessible_locs).
-export async function stagePendingInvite({ email, role, accessibleLocs, positionTag, accessType = 'full', grantAdmin = false, superAdmin = false, createdBy } = {}) {
+// `stagedGrant` (owner ask, 2026-12-08: "why can't we front load grants prior to them logging
+// in") -- optional {loc, year, vacationDays, ptoDays, holidayDays}, computed ONCE by the caller at
+// stage time (reusing autoGrantForRosterRow/computeAutoGrantEntitlement, the exact same engine
+// Apply Auto Grants already calls) from whatever job title/hire date is already resolvable for
+// this person. handle_new_user()'s trigger (schema-pending-invites-staged-grants-2026-12-08.sql)
+// writes these as real time_off_balances rows atomically, in the SAME transaction that creates
+// the profile -- so a routine new-hire invite never needs a separate "run Apply Auto Grants"
+// step afterward. Omit it (the default) and nothing changes from before: the account is created
+// with no balances staged, same as today, and Apply Auto Grants after they log in is still the
+// normal path for anyone whose entitlement couldn't be resolved yet at invite time.
+export async function stagePendingInvite({ email, role, accessibleLocs, positionTag, accessType = 'full', grantAdmin = false, superAdmin = false, createdBy, stagedGrant = null } = {}) {
   if (!supabase || !email) return { error: 'No email given.' };
   const row = {
     email: email.trim().toLowerCase(),
@@ -9362,6 +9372,11 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
     super_admin: !!superAdmin,
     created_by: createdBy || null,
     consumed_at: null,
+    staged_loc: stagedGrant?.loc ? String(stagedGrant.loc).replace(/^0+/, '') || String(stagedGrant.loc) : null,
+    staged_grant_year: stagedGrant?.year ?? null,
+    staged_vacation_days: stagedGrant?.vacationDays ?? null,
+    staged_pto_days: stagedGrant?.ptoDays ?? null,
+    staged_holiday_days: stagedGrant?.holidayDays ?? null,
   };
   const { error } = await supabase.from('pending_invites').upsert(row, { onConflict: 'email' });
   if (error) return { error: error.message };
@@ -9576,20 +9591,34 @@ export async function notifyTimeOffEvent({ userId, title, detail, loc, requestId
   }
 }
 
-export async function decideTimeOffRequest({ id, status, comment }) {
+// `overrideBucket` (owner ask, 2026-12-08: "be able to use vacation time in lieu of pto when pto
+// balance is zero at admin level") -- a PER-REQUEST admin override (the user's explicit choice
+// over a blanket policy toggle), applied only at the moment of approval. Changing `bucket` in the
+// SAME update statement that flips `status` to 'approved' matters: enforce_time_off_balance()'s
+// trigger (schema-time-off.sql) reads NEW.bucket when it books the days-used draw-down, so
+// switching the bucket here makes the floor-check and draw-down run against the vacation balance
+// instead of the (zero) pto one -- no separate SQL re-derivation of that logic needed. Only valid
+// going INTO 'approved' -- an override on a deny/reopen is meaningless (nothing is being drawn
+// against) and is silently ignored rather than erroring, so a caller never has to special-case it.
+export async function decideTimeOffRequest({ id, status, comment, overrideBucket }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const { data: before } = await supabase.from('time_off_requests').select('status, person_id, loc, bucket, start_date, end_date').eq('id', id).maybeSingle();
+  const patch = { status, decided_at: new Date().toISOString() };
+  if (overrideBucket && status === 'approved' && overrideBucket !== before?.bucket) patch.bucket = overrideBucket;
   const { error } = await supabase.from('time_off_requests')
-    .update({ status, decided_at: new Date().toISOString() }).eq('id', id);
+    .update(patch).eq('id', id);
   if (error) return { error: error.message };
   // A reopen (status 'pending' coming FROM 'denied' -- see undoTimeOffDenial() below, the
   // Denied Requests report's "Undo" action, 2026-12-06) is a real, distinct event, not an
   // approve/deny -- label and notify it as its own thing rather than letting the ternary below
   // silently mislabel it as a deny (status !== 'approved' would otherwise catch it).
   const reopening = status === 'pending' && before?.status === 'denied';
-  const action = status === 'approved' ? 'request.approve' : reopening ? 'request.reopen' : status === 'denied' ? 'request.deny' : `request.${status}`;
+  const bucketOverridden = !!patch.bucket;
+  const action = bucketOverridden ? 'request.approve_bucket_override'
+    : status === 'approved' ? 'request.approve' : reopening ? 'request.reopen' : status === 'denied' ? 'request.deny' : `request.${status}`;
   await writeTimeOffAuditLog({
-    action, targetType: 'time_off_requests', targetId: id, before: before || null, after: { status, comment: comment || null },
+    action, targetType: 'time_off_requests', targetId: id, before: before || null,
+    after: { status, comment: comment || null, ...(bucketOverridden ? { bucket: patch.bucket } : {}) },
   });
   // Tell the requester -- the one person this event is actually about. before.person_id is read
   // from the row itself (never trusts a caller-supplied personId), so this fires correctly no
@@ -9601,9 +9630,11 @@ export async function decideTimeOffRequest({ id, status, comment }) {
     const title = status === 'approved' ? 'Time off request approved'
       : status === 'denied' ? 'Time off request denied'
       : 'Time off request reopened for review';
+    const _bucketLabel = b => ({ vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' })[b] || b;
+    const bucketNote = bucketOverridden ? `Approved as ${_bucketLabel(patch.bucket)} in lieu of ${_bucketLabel(before.bucket)} (PTO balance was insufficient).` : null;
     await notifyTimeOffEvent({
       userId: before.person_id, loc: before.loc, title,
-      detail: [when, comment].filter(Boolean).join(' · ') || null,
+      detail: [when, bucketNote, comment].filter(Boolean).join(' · ') || null,
     });
   }
   return { error: null };
@@ -9822,19 +9853,21 @@ export async function deleteTimeOffBlackoutDate(id) {
 export async function loadTimeOffBenefitTiers() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('time_off_benefit_tiers')
-    .select('id, label, job_title_codes, vacation_schedule, pto_days_per_year').order('label', { ascending: true });
+    .select('id, label, job_title_codes, vacation_schedule, pto_days_per_year, holiday_days_per_year').order('label', { ascending: true });
   if (error) { console.warn('[time_off_benefit_tiers] load error:', error.message); return []; }
   return (data || []).map(r => ({
     id: r.id, label: r.label, jobTitleCodes: r.job_title_codes || [],
     vacationSchedule: r.vacation_schedule || [], ptoDaysPerYear: Number(r.pto_days_per_year) || 0,
+    holidaysPerYear: Number(r.holiday_days_per_year) || 0,
   }));
 }
 
-export async function saveTimeOffBenefitTier({ id, label, jobTitleCodes, vacationSchedule, ptoDaysPerYear }) {
+export async function saveTimeOffBenefitTier({ id, label, jobTitleCodes, vacationSchedule, ptoDaysPerYear, holidayDaysPerYear }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const row = {
     label, job_title_codes: jobTitleCodes || [], vacation_schedule: vacationSchedule || [],
-    pto_days_per_year: Number(ptoDaysPerYear) || 0, updated_at: new Date().toISOString(),
+    pto_days_per_year: Number(ptoDaysPerYear) || 0, holiday_days_per_year: Number(holidayDaysPerYear) || 0,
+    updated_at: new Date().toISOString(),
   };
   if (id) row.id = id;
   const { error } = await supabase.from('time_off_benefit_tiers').upsert(row, { onConflict: 'id' });
@@ -10138,4 +10171,45 @@ export async function loadLifelenzRosterStatusChanges() {
     changeType: r.change_type, priorStatus: r.prior_status, newStatus: r.new_status,
     effectiveDate: r.effective_date, detectedAt: r.detected_at, matchedBy: r.matched_by || null,
   }));
+}
+
+// ── GM Monthly Recap (owner ask, 2026-12-08) -- src/engine/gm-monthly-recap.js owns the scoring
+// logic; this is the plain I/O half (load/save the manual_inputs jsonb blob for one store/month,
+// schema-gm-monthly-recap-2026-12-08.sql). ──────────────────────────────────────────────────────
+export async function loadGmMonthlyRecap({ loc, year, month }) {
+  if (!supabase || !loc || !year || !month) return null;
+  const { data, error } = await supabase.from('gm_monthly_recaps')
+    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .eq('loc', String(loc).replace(/^0+/, '') || String(loc)).eq('year', year).eq('month', month).maybeSingle();
+  if (error) { console.warn('[gm_monthly_recaps] load error:', error.message); return null; }
+  if (!data) return null;
+  return { id: data.id, loc: data.loc, year: data.year, month: data.month, manualInputs: data.manual_inputs || {}, updatedAt: data.updated_at, updatedBy: data.updated_by };
+}
+
+// Bulk loader for a list of stores over a year -- the Monthly Recap list/roll-up view (seeing
+// every store's current-month progress at once) needs this instead of one request per store.
+export async function loadGmMonthlyRecapsForLocs(locs, year) {
+  if (!supabase || !locs?.length || !year) return [];
+  const stripped = locs.map(l => String(l).replace(/^0+/, '') || String(l));
+  const { data, error } = await supabase.from('gm_monthly_recaps')
+    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .in('loc', stripped).eq('year', year);
+  if (error) { console.warn('[gm_monthly_recaps] bulk load error:', error.message); return []; }
+  return (data || []).map(r => ({ id: r.id, loc: r.loc, year: r.year, month: r.month, manualInputs: r.manual_inputs || {}, updatedAt: r.updated_at, updatedBy: r.updated_by }));
+}
+
+// Merge-upsert -- writes ONLY the keys passed in `manualInputs`, merged onto whatever is already
+// saved (never a blind overwrite of the whole jsonb blob), so "ongoing tracking throughout the
+// month" (owner ask) works: a GM enters crew-account reds on the 10th, a supervisor enters the
+// clean-walk result on the 20th, and neither overwrites the other's earlier entry.
+export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs, updatedBy }) {
+  if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
+  const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
+  const { data: existing } = await supabase.from('gm_monthly_recaps')
+    .select('manual_inputs').eq('loc', strippedLoc).eq('year', year).eq('month', month).maybeSingle();
+  const merged = { ...(existing?.manual_inputs || {}), ...(manualInputs || {}) };
+  const { error } = await supabase.from('gm_monthly_recaps')
+    .upsert({ loc: strippedLoc, year, month, manual_inputs: merged, updated_at: new Date().toISOString(), updated_by: updatedBy || null }, { onConflict: 'loc,year,month' });
+  if (error) return { error: error.message };
+  return { ok: true, manualInputs: merged };
 }

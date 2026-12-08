@@ -48,26 +48,75 @@
 // measured fact, and is called out in the PR body as an assumption to sanity-check.
 export const VACATION_DAYS_PER_WEEK = 5;
 
+// ── Holiday benefit (owner ask, 2026-12-08, confirmed against the real 2027 MCDOK Manager Benefit
+// Guide PDF -- "Holiday policy" page, verbatim) ───────────────────────────────────────────────────
+// "SOMRG, LLC Restaurants recognizes up to 3 holidays for its regular, full-time, benefits-eligible
+// employees. Those holidays are Memorial Day, Thanksgiving Day, and Christmas Day. General
+// Managers, Supervisors and other designated salary employees are eligible for 3 holidays."
+// The per-tier benefit breakdown earlier in the SAME document only ever names ONE tier alongside
+// this benefit -- "General Managers (JTC 045, 541, 641) & Area Supervisors** (Dept. 30)" -- the
+// exact same JTC set already coded below for vacation/PTO. Certified Shift Manager, Hourly
+// Assistant/Dept Manager, and Salaried Assistant Manager each have their own explicit benefit
+// bullet list in the same document and NONE of them mention holidays. So `holidaysPerYear: 3` is
+// added ONLY to the three JTCs already sharing the "GM / Area Supervisor (Dept 30)" label; every
+// other tier is left with holidaysPerYear:0 (the default when the field is omitted).
+// ⚠️ OM/DO/VP are NOT independently named anywhere in this document -- "other designated salary
+// employees" is the vaguest possible phrase and never resolves to a distinct JTC/tier bullet the
+// way every other group does. Stated plainly rather than guessed: this engine does NOT grant
+// holidays to OM/DO/VP. If they should also be covered, that's a real policy question for the
+// owner to confirm, not something to infer from this phrase.
+// ⚠️ Judgment call, flagged rather than silently assumed: the document never states a tenure
+// requirement for the holiday benefit specifically (vacation/PTO each explicitly say "after 1
+// year of service"; the holiday section doesn't repeat that phrase). This engine nonetheless
+// gates holidaysPerYear behind the SAME yearsOfService>=1 check vacation/PTO already use (the
+// no_hire_date/not_yet_eligible early-return branches below return holidaysPerYear:0 too) --
+// because the holiday section opens with "for its regular, full-time, BENEFITS-ELIGIBLE
+// employees," and this document ties "benefits-eligible" to that same 1-year construction
+// everywhere else it defines the term. If a first-year GM should get holidays immediately
+// regardless, that's a real correction to make here, not something to have guessed either way.
+// Guideline 3 (verbatim): "This policy allows all eligible employees may take an extra day off
+// within in the month of the holiday" -- the actual calendar holiday date is never blocked off;
+// only the MONTH matters. Guideline 5: "Holidays must be used in the month in which they occur
+// and may not be carried over to the next month, year or accumulated. If they are not used, they
+// are forfeited." Guideline 7: "Holidays cannot be used in adjacent to Vacation or PTO days."
+// These three guidelines are enforced in src/engine/time-off.js (HOLIDAY_MONTHS, the 1-day/
+// month-gate request validation, and holidayAdjacencyConflict()) and at the DB layer
+// (supabase/schema-time-off-holiday-2026-12-08.sql), not here -- this file only computes the
+// ENTITLEMENT amount (3/year for the eligible tier), same split as vacation/PTO above.
 export const GRANT_TABLE_BY_JOB_CODE = {
   '00647': { label: 'Certified Shift Manager',
-    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 2 },
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 2, holidaysPerYear: 0 },
   '10001': { label: 'Hourly Assistant/Dept Manager',
-    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 3 },
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 3, holidaysPerYear: 0 },
   '10002': { label: 'Hourly Assistant/Dept Manager',
-    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 3 },
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }], ptoDaysPerYear: 3, holidaysPerYear: 0 },
   '00845': { label: 'Salaried Assistant Manager (FT/Open Availability)',
-    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3, unconfirmedLive: true },
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3, holidaysPerYear: 0, unconfirmedLive: true },
   '00846': { label: 'Salaried Assistant Manager (FT/Open Availability)',
-    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3 },
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3, holidaysPerYear: 0 },
   '00847': { label: 'Salaried Assistant Manager (FT/Open Availability)',
-    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3, unconfirmedLive: true },
+    vacationSchedule: [{ afterYears: 1, weeks: 1 }, { afterYears: 5, weeks: 2 }], ptoDaysPerYear: 3, holidaysPerYear: 0, unconfirmedLive: true },
   '00045': { label: 'GM / Area Supervisor (Dept 30)',
-    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5 },
+    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5, holidaysPerYear: 3 },
   '00541': { label: 'GM / Area Supervisor (Dept 30)',
-    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5, unconfirmedLive: true },
+    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5, holidaysPerYear: 3, unconfirmedLive: true },
   '00641': { label: 'GM / Area Supervisor (Dept 30)',
-    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5 },
+    vacationSchedule: [{ afterYears: 1, weeks: 2 }], ptoDaysPerYear: 5, holidaysPerYear: 3 },
 };
+
+// Named holidays this benefit covers, each pinned to its fixed calendar MONTH (1-12) -- these are
+// the only 3 the real policy names, and all 3 land in the same month every year (no moving-holiday
+// date math needed): Memorial Day = May, Thanksgiving = November, Christmas = December. Shared by
+// the request-validation helpers in time-off.js and by the holiday-month reminder job.
+export const HOLIDAY_MONTHS = [
+  { month: 5, label: 'Memorial Day' },
+  { month: 11, label: 'Thanksgiving' },
+  { month: 12, label: 'Christmas' },
+];
+export const HOLIDAY_MONTH_SET = new Set(HOLIDAY_MONTHS.map(h => h.month));
+export function holidayLabelForMonth(month) {
+  return HOLIDAY_MONTHS.find(h => h.month === Number(month))?.label || null;
+}
 
 // Human-readable rendering of a vacationSchedule array (e.g. "1 wk after 1 yr, then 2 wks after
 // 5 yrs") -- shared by grantTableSummary() below (the hardcoded-constant grouping) and
@@ -96,8 +145,8 @@ export function scheduleTextOf(vacationSchedule) {
 export function grantTableSummary() {
   const byKey = new Map();
   for (const [code, t] of Object.entries(GRANT_TABLE_BY_JOB_CODE)) {
-    const key = `${t.label}::${JSON.stringify(t.vacationSchedule)}::${t.ptoDaysPerYear}`;
-    const cur = byKey.get(key) || { label: t.label, vacationSchedule: t.vacationSchedule, ptoDaysPerYear: t.ptoDaysPerYear, jobTitleCodes: [], anyUnconfirmed: false };
+    const key = `${t.label}::${JSON.stringify(t.vacationSchedule)}::${t.ptoDaysPerYear}::${t.holidaysPerYear || 0}`;
+    const cur = byKey.get(key) || { label: t.label, vacationSchedule: t.vacationSchedule, ptoDaysPerYear: t.ptoDaysPerYear, holidaysPerYear: t.holidaysPerYear || 0, jobTitleCodes: [], anyUnconfirmed: false };
     cur.jobTitleCodes.push(code);
     if (t.unconfirmedLive) cur.anyUnconfirmed = true;
     byKey.set(key, cur);
@@ -131,7 +180,7 @@ export function jobCodeTableFromTiers(tiers) {
   for (const t of tiers || []) {
     for (const code of t.jobTitleCodes || []) {
       const c = String(code).trim();
-      if (c) table[c] = { label: t.label, vacationSchedule: t.vacationSchedule || [], ptoDaysPerYear: Number(t.ptoDaysPerYear) || 0 };
+      if (c) table[c] = { label: t.label, vacationSchedule: t.vacationSchedule || [], ptoDaysPerYear: Number(t.ptoDaysPerYear) || 0, holidaysPerYear: Number(t.holidaysPerYear) || 0 };
     }
   }
   return table;
@@ -195,13 +244,13 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, 
     return {
       matched: false, eligible: hasFallback, usedFallback: hasFallback, reason: 'unmapped_job_code',
       yearsOfService: null, label: null, jobTitleCode: code, vacationWeeks: null,
-      vacationDays: fbVacation, ptoDaysPerYear: fbPto,
+      vacationDays: fbVacation, ptoDaysPerYear: fbPto, holidaysPerYear: 0,
     };
   }
 
   const hireYear = _yearOf(hireDate);
   if (hireYear == null) {
-    return { matched: true, eligible: false, usedFallback: false, reason: 'no_hire_date', yearsOfService: null, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+    return { matched: true, eligible: false, usedFallback: false, reason: 'no_hire_date', yearsOfService: null, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0, holidaysPerYear: 0 };
   }
 
   // "Eligible the following year of hire/promotion" -- hired 2024, eligible 2025: yearsOfService
@@ -210,7 +259,7 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, 
   // never a fraction of one (no proration -- see header).
   const yearsOfService = year - hireYear;
   if (yearsOfService < 1) {
-    return { matched: true, eligible: false, usedFallback: false, reason: 'not_yet_eligible', yearsOfService, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0 };
+    return { matched: true, eligible: false, usedFallback: false, reason: 'not_yet_eligible', yearsOfService, label: table.label, jobTitleCode: code, vacationWeeks: 0, vacationDays: 0, ptoDaysPerYear: 0, holidaysPerYear: 0 };
   }
 
   let weeks = 0;
@@ -219,7 +268,7 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, 
   return {
     matched: true, eligible: true, usedFallback: false, reason: null, yearsOfService, label: table.label, jobTitleCode: code,
     vacationWeeks: weeks, vacationDays: weeks * VACATION_DAYS_PER_WEEK,
-    ptoDaysPerYear: table.ptoDaysPerYear,
+    ptoDaysPerYear: table.ptoDaysPerYear, holidaysPerYear: table.holidaysPerYear || 0,
   };
 }
 

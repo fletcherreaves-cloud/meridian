@@ -173,9 +173,11 @@ describe('TeamCalendarTab render', () => {
       }));
       expect(container.textContent).toContain('Approved');
       expect(container.textContent).toContain('Pending');
-      // calendarPillName() abbreviates to "First L." -- not the full name.
-      const approvedPill = [...container.querySelectorAll('span')].find(s => s.textContent === 'Alex R.');
-      const pendingPill = [...container.querySelectorAll('span')].find(s => s.textContent === 'Jordan C.');
+      // calendarPillName() abbreviates to "First L." -- not the full name. The pill text now also
+      // carries " · <store>" (owner ask, 2026-12-08) when the request has a loc, so match by
+      // prefix rather than full equality.
+      const approvedPill = [...container.querySelectorAll('span')].find(s => s.textContent.startsWith('Alex R.'));
+      const pendingPill = [...container.querySelectorAll('span')].find(s => s.textContent.startsWith('Jordan C.'));
       expect(approvedPill).toBeTruthy();
       expect(pendingPill).toBeTruthy();
       expect(approvedPill.style.border).toContain('none');

@@ -94,6 +94,7 @@ describe('Performance Reviews Auto-Fill widens a stale ds window instead of read
   it('a review whose ds only covers the last ~2 weeks still gets April\'s sales filled via the widened fetch', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: LOC, name: 'Test Store' }],
         // Deliberately narrow — the exact live bug shape: qsrActSummaryRows only reaches back
         // ~2 weeks from "today", nowhere near April.
@@ -149,6 +150,7 @@ describe('Performance Reviews Auto-Fill widens a stale ds window instead of read
     }
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: LOC, name: 'Test Store' }],
         ds: { loaded: true, opsRows: [], qsrActSummaryRows: fullYearRows, glimpseRows: [], opsServiceRows: [] },
         settings: {}, onClose: () => {}, userRole: 'admin',

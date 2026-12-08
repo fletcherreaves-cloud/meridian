@@ -73,6 +73,7 @@ describe('SegmentedReviewSection location-attribution split (backlog: "AI recomm
     ];
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '200', name: 'Store 200' }], ds: { loaded: true, assignmentRows },
         settings: {}, onClose: () => {}, userRole: 'admin',
       }));
@@ -98,6 +99,7 @@ describe('SegmentedReviewSection location-attribution split (backlog: "AI recomm
     ];
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '400', name: 'Store 400' }], ds: { loaded: true, assignmentRows },
         settings: {}, onClose: () => {}, userRole: 'admin',
       }));
@@ -117,6 +119,7 @@ describe('SegmentedReviewSection location-attribution split (backlog: "AI recomm
     const NAME = 'Attribution Split Flat Case';
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }], ds: { loaded: true }, settings: {},
         onClose: () => {}, userRole: 'admin',
       }));

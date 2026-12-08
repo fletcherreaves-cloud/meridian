@@ -70,6 +70,7 @@ describe('dispatch #157 — Submit->Approve transition regression (the 3-vs-4-ar
   it('Submit -> Approve on H1 changes review.periods.h1.status while h2 stays draft', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: STORES, ds: { loaded: true }, settings: {}, onClose: () => {}, userRole: 'admin',
       }));
     });
@@ -125,6 +126,7 @@ describe('dispatch #157 — real period selector (Q1-Q4/H1/H2/Year), fixes the s
   it('switching between H1 and H2 shows the correct months (H1=Jan-Jun, H2=Jul-Dec)', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: STORES, ds: { loaded: true }, settings: {}, onClose: () => {}, userRole: 'admin',
       }));
     });

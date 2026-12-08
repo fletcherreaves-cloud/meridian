@@ -38,6 +38,7 @@ import { TargetsEditorSection } from './targets-editor.js';
 // for the scoring-divergence and RBAC notes).
 import { PerformanceCalculatorSection } from './performance-calculator.js';
 import { loadQsrActSummary, loadGlimpse, loadOpsServiceStats } from '../lib/supabase.js';
+import { GmMonthlyRecapPanel } from './gm-monthly-recap.js';
 
 const h   = React.createElement;
 const div = (p,...c) => h('div',p,...c);
@@ -3300,8 +3301,11 @@ function NewReviewForm({stores, cfg, shiftManagerRows, onCancel, onCreate}) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // MAIN PANEL
 // ═══════════════════════════════════════════════════════════════════════════════
-export function PerformanceReviewsPanel({stores, ds, settings, onClose, userRole='admin', orgRoles, initialTab, initialCustomizeSection, dataReady=true}) {
-  const [tab, setTab]       = useState(initialTab || 'reviews');
+export function PerformanceReviewsPanel({stores, ds, settings, onClose, userRole='admin', orgRoles, initialTab, initialCustomizeSection, dataReady=true, userId}) {
+  // 'recap' (GM Monthly Recap) is the PRIMARY tab now (owner ask, 2026-12-08: "make this primary,
+  // with other in a library of options or similar") -- the pre-existing semi-annual Reviews/
+  // Customize tabs are completely unchanged, just no longer the default landing tab.
+  const [tab, setTab]       = useState(initialTab || 'recap');
   const [cfg, setCfg]       = useState(() => getReviewConfig());
   const [reviews, setReviews] = useState(() => getReviews());
   const [editing, setEditing] = useState(null);
@@ -3366,6 +3370,7 @@ export function PerformanceReviewsPanel({stores, ds, settings, onClose, userRole
 
   const canCustomize = hasPermission(userRole, 'reviews.customize', orgRoles || getOrgRoles());
   const tabs = [
+    {key:'recap', label:'Monthly Recap'},
     {key:'reviews', label:`Reviews (${Object.keys(reviews).length})`},
     ...(canCustomize ? [{key:'customize', label:'Customize'}] : []),
   ];
@@ -3378,6 +3383,8 @@ export function PerformanceReviewsPanel({stores, ds, settings, onClose, userRole
   },
     TabBar({tabs, active:tab, onSelect:(k)=>{setTab(k);if(k!=='reviews')setEditing(null);}}),
     showHelp && h(HelpGuideModal, {onClose:()=>setShowHelp(false), zIndex:Z.nested}),
+    tab==='recap' && div({style:{flex:1,overflow:'auto',padding:16}},
+      h(GmMonthlyRecapPanel,{ds, userId})),
     tab==='reviews' && (
       editing
         ? h(ReviewEditor,{review:editing, cfg, ds, stores,

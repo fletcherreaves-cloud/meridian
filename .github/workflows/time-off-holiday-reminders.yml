@@ -1,0 +1,43 @@
+name: Time Off Holiday Reminders
+
+on:
+  schedule:
+    # Weekly, Monday 14:23 UTC (off the top-of-hour crush, same reasoning as Time Off Escalation
+    # Timers' own :17 offset). The engine itself (holidayReminderCandidates) gates on whether
+    # today's month is actually a holiday month, so a run outside May/November/December is a
+    # clean no-op -- no month-aware cron expression needed.
+    - cron: '23 14 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Compute candidates and print only, write nothing (1 = on)'
+        required: false
+        default: '0'
+      debug:
+        description: 'Verbose logging (1 = on)'
+        required: false
+        default: '0'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Time Off holiday reminders
+        run: node scripts/time-off-holiday-reminders.mjs
+        env:
+          VITE_SUPABASE_URL:                    ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY:             ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TIME_OFF_HOLIDAY_REMINDERS_DRY_RUN:    ${{ github.event.inputs.dry_run || '0' }}
+          TIME_OFF_HOLIDAY_REMINDERS_DEBUG:      ${{ github.event.inputs.debug || '0' }}

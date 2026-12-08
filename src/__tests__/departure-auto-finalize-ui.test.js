@@ -66,6 +66,7 @@ describe('dispatch #162 — departure auto-finalize sweep + distinguishable UI s
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true, tenureRows: terminatedTenureRows },
         settings: {}, onClose: () => {}, userRole: 'admin',
@@ -86,6 +87,7 @@ describe('dispatch #162 — departure auto-finalize sweep + distinguishable UI s
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true, tenureRows: terminatedTenureRows },
         settings: {}, onClose: () => {}, userRole: 'admin',
@@ -109,6 +111,7 @@ describe('dispatch #162 — departure auto-finalize sweep + distinguishable UI s
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true, tenureRows: terminatedTenureRows },
         settings: {}, onClose: () => {}, userRole: 'gm',
@@ -125,6 +128,7 @@ describe('dispatch #162 — departure auto-finalize sweep + distinguishable UI s
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true, tenureRows: terminatedTenureRows },
         settings: {}, onClose: () => {}, userRole: 'area_supervisor',
@@ -140,6 +144,7 @@ describe('dispatch #162 — departure auto-finalize sweep + distinguishable UI s
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true, tenureRows: terminatedTenureRows },
         settings: {}, onClose: () => {}, userRole: 'admin',
@@ -155,6 +160,7 @@ describe('dispatch #162 — departure auto-finalize sweep + distinguishable UI s
     seedReview();
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true, tenureRows: terminatedTenureRows },
         settings: {}, onClose: () => {}, userRole: 'area_supervisor',
@@ -197,6 +203,7 @@ describe('dispatch #162 — departure auto-finalize sweep + distinguishable UI s
     }];
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true, tenureRows: activeTenureRows },
         settings: {}, onClose: () => {}, userRole: 'admin',

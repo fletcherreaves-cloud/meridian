@@ -94,6 +94,7 @@ describe('ReviewList YoY trend strip (Performance Reviews Phase 2 punch list)', 
   const renderPanel = async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '3708', name: 'Test Store' }],
         ds: { loaded: true }, settings: {}, onClose: () => {}, userRole: 'admin',
       }));

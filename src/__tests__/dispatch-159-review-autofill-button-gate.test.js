@@ -70,6 +70,7 @@ describe('dispatch #159 — Auto-fill button waits for the real cloud streams, n
   it('dataReady=false (T1 still in flight): ds.loaded alone is NOT enough — button stays disabled with a "still loading" hint', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '5985', name: 'Test Store' }],
         ds: { loaded: true, opsRows: [] }, // ds.loaded true — same state as right after IDB restore
         settings: {}, onClose: () => {}, userRole: 'admin',
@@ -88,6 +89,7 @@ describe('dispatch #159 — Auto-fill button waits for the real cloud streams, n
   it('dataReady=true (T1 landed): the same ds.loaded state now enables the button, no stale warning', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '5985', name: 'Test Store' }],
         ds: { loaded: true, opsRows: [] },
         settings: {}, onClose: () => {}, userRole: 'admin',
@@ -106,6 +108,7 @@ describe('dispatch #159 — Auto-fill button waits for the real cloud streams, n
   it('dataReady omitted (existing callers, e.g. other render paths / tests not yet wired to the signal): defaults to ready, matching pre-dispatch behavior', async () => {
     await act(async () => {
       root.render(React.createElement(PerformanceReviewsPanel, {
+        initialTab: 'reviews',
         stores: [{ loc: '5985', name: 'Test Store' }],
         ds: { loaded: true, opsRows: [] },
         settings: {}, onClose: () => {}, userRole: 'admin',
