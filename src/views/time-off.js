@@ -3473,7 +3473,16 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
 // approval -- the picker shows role LABELS but stores the LEVEL int, since several roles share a
 // level and the gate is level-based, not role-id-based (src/engine/permissions.js's own ladder).
 // ============================================================================
-export function AdminBlackoutsTab({ blackouts, onChanged }) {
+// `readOnly` (added 2026-12-08, approver settings-visibility dispatch -- see
+// memory/finding-approver-settings-visibility-2026-12-08.md) -- a non-admin approver
+// (iOversee && !isAdmin) needs to SEE blackout windows before deciding a request, but must not
+// gain an edit surface they have no authority over. Rather than threading `readOnly` through
+// every input/button below (a much larger diff touching code that's exercised today), every hook
+// this component owns is still called unconditionally first (rules-of-hooks), then a single early
+// return renders a plain list-only view and skips the add/edit form and row actions entirely --
+// byte-identical admin behavior when `readOnly` is omitted/false, since nothing below this point
+// changes for that path.
+export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
   const [scope, setScope] = useState('org');
   const [loc, setLoc] = useState(STORE_OPTIONS[0] || '');
   const [startDate, setStartDate] = useState('');
@@ -3488,6 +3497,33 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
   // delete-and-re-add, which also throws away the row's `id` and its audit-log history under a
   // fresh one. `editingId` is that existing row's id while editing, null while adding a new one.
   const [editingId, setEditingId] = useState(null);
+
+  if (readOnly) {
+    const ROC = '1.8fr 1.1fr 1.6fr 1.6fr';
+    return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+      card(div(null,
+        div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Blackout dates · ${blackouts.length}`),
+        !blackouts.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No blackout windows on file.')
+          : div({ style: { overflowX: 'auto' } },
+            div({ style: { display: 'grid', gridTemplateColumns: ROC, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
+              fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 520 } },
+              span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires')),
+            blackouts.map((b, idx) => div({ key: b.id, style: {
+              display: 'grid', gridTemplateColumns: ROC, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 520,
+              borderBottom: idx < blackouts.length - 1 ? '.5px solid var(--bdr)' : 'none',
+              background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            } },
+              span({ style: { fontSize: 12.5, fontWeight: 700 } }, `${fmtDate(b.startDate)} – ${fmtDate(b.endDate)}`),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.loc ? sName(unpadLoc(b.loc)) : 'Org-wide'),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, b.reason || '—'),
+              b.requiresLevel != null
+                ? h(StatusPill, { label: `${(OVERRIDE_LEVELS.find(o => o.level === b.requiresLevel)?.label) || 'level ' + b.requiresLevel} +`, tone: 'warn' })
+                : h(StatusPill, { label: 'No override', tone: 'crit' }),
+            )),
+          ),
+      )),
+    );
+  }
 
   function resetForm() {
     setEditingId(null); setScope('org'); setLoc(STORE_OPTIONS[0] || '');
@@ -3601,7 +3637,13 @@ export function AdminBlackoutsTab({ blackouts, onChanged }) {
 // then 2wk/5yr).
 function _emptyTierForm() { return { label: '', jtcText: '', vacationSchedule: [{ afterYears: '1', weeks: '1' }], ptoDaysPerYear: '0' }; }
 
-export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [] }) {
+// `readOnly` (added 2026-12-08, approver settings-visibility dispatch -- see
+// memory/finding-approver-settings-visibility-2026-12-08.md) -- same posture as
+// AdminBlackoutsTab's own `readOnly` above: every hook this component owns is still called
+// unconditionally (rules-of-hooks), then a single early return (placed right after the LAST hook
+// call, before any handler is even defined) renders a plain summary and skips every editable
+// field and Save button. Admin behavior is byte-identical when `readOnly` is omitted/false.
+export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [], readOnly = false }) {
   const [form, setForm] = useState(policies || {});
   const [saving, setSaving] = useState(false);
   useEffect(() => { setForm(policies || {}); }, [policies]);
@@ -3625,6 +3667,56 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [] 
   const [editingTierId, setEditingTierId] = useState(null);
   const [tierSaving, setTierSaving] = useState(false);
   const [tierMsg, setTierMsg] = useState('');
+
+  if (readOnly) {
+    const p = policies || {};
+    const lockMsg = p.vacationLockedMessage || VACATION_LOCKED_DEFAULT_MESSAGE;
+    const carryoverText = p.carryoverRule === 'unlimited_carryover' ? 'Unlimited carryover'
+      : p.carryoverRule === 'capped_carryover' ? `Capped carryover -- up to ${p.carryoverCapDays ?? '—'} day${p.carryoverCapDays === 1 ? '' : 's'}`
+      : 'Use it or lose it';
+    const prorationText = p.prorationMethod === 'prorated_by_month' ? 'Prorated by month'
+      : p.prorationMethod === 'prorated_by_day' ? 'Prorated by day'
+      : 'Full grant on day one';
+    const RBC = '1.6fr 1fr .8fr';
+    return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+      div(null, h(Eyebrow, null, 'Org-wide'), h(PageTitle, null, 'Grant & Carryover')),
+      card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+        div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+          div({ style: { fontWeight: 700, fontSize: 13 } }, 'Vacation requests'),
+          h(StatusPill, { label: p.vacationSelfServiceLocked ? 'Admin-managed (locked)' : 'Self-service (open)', tone: p.vacationSelfServiceLocked ? 'warn' : 'good' })),
+        p.vacationSelfServiceLocked && div({ style: { fontSize: 12, color: 'var(--text2)', background: 'var(--surf2)', borderRadius: 8, padding: 10, lineHeight: 1.5 } }, lockMsg),
+        !p.vacationSelfServiceLocked && div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Employees can submit vacation requests normally.'),
+      )),
+      card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Per-title benefit guide'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'The real accrual policy, by job title.'),
+        div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto' } },
+          div({ style: { display: 'grid', gridTemplateColumns: RBC, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 420 } },
+            span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr')),
+          benefitRows.map((g, idx) => div({ key: g.id || g.label, style: {
+            display: 'grid', gridTemplateColumns: RBC, gap: 10, alignItems: 'center', padding: '8px 4px', fontSize: 12.5, minWidth: 420,
+            borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none',
+            background: idx % 2 ? 'var(--surf2)' : 'transparent',
+          } },
+            div(null, div({ style: { fontWeight: 700 } }, g.label), div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
+            span({ style: { color: 'var(--text2)' } }, g.scheduleText),
+            span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear),
+          )),
+        ),
+      )),
+      card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Org-wide default (unmapped job titles only)'),
+        div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, `Vacation: ${p.vacationDaysPerYear ?? '—'} day(s)/yr · PTO: ${p.ptoDaysPerYear ?? '—'} day(s)/yr`),
+        div({ style: { fontSize: 12, color: 'var(--text3)' } }, `Annual grant date: ${MONTH_NAMES[(p.grantMonth || 1) - 1] || 'January'} ${p.grantDay || 1}`),
+      )),
+      card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Carryover & proration'),
+        div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, carryoverText),
+        div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, prorationText),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `Display units: ${(p.displayUnit || 'days') === 'hours' ? `Hours (${p.hoursPerDay ?? 8}/day)` : 'Days'}`),
+      )),
+    );
+  }
 
   function resetTierForm() { setEditingTierId(null); setTierForm(_emptyTierForm()); setTierMsg(''); }
 
@@ -3927,17 +4019,34 @@ const SETTINGS_SECTIONS = [
   { id: 'routing', label: 'Teams' },
 ];
 
-function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [] }) {
+// A non-admin approver only gets the two policy-reference sections -- never Time Off Admins
+// (who holds the admin grant is purely administrative, no bearing on judging a request) or Teams
+// (approval routing/temp-coverage config; letting an approver edit their OWN routing chain would
+// be a real conflict-of-interest risk, not just noise). See
+// memory/finding-approver-settings-visibility-2026-12-08.md for the full reasoning.
+const APPROVER_SETTINGS_SECTIONS = SETTINGS_SECTIONS.filter(s => s.id === 'grant' || s.id === 'blackouts');
+
+// `readOnly` (added 2026-12-08, approver settings-visibility dispatch) -- true for a non-admin
+// approver (iOversee && !isAdmin). Restricts the sub-nav to the two policy-reference sections and
+// renders both of them through their own `readOnly` prop (above); `admins`/`routing` are not just
+// hidden from the tab bar here but never rendered at all for this viewer, even if `section` state
+// somehow held one of those ids (defensive -- the sub-nav itself never offers them). Admin
+// behavior (readOnly omitted/false) is unchanged: same sections, same editable tabs as before.
+function AdminSettingsTab({ policies, routing, tempCoverage = [], blackouts, admins, roster, profiles = [], onChanged, staffAssignments, prefill, benefitTiers = [], readOnly = false }) {
   const [section, setSection] = useState('grant');
-  useEffect(() => { if (prefill) setSection('routing'); }, [prefill]);
+  useEffect(() => { if (prefill && !readOnly) setSection('routing'); }, [prefill, readOnly]);
+  const sections = readOnly ? APPROVER_SETTINGS_SECTIONS : SETTINGS_SECTIONS;
+  const activeSection = readOnly && section !== 'grant' && section !== 'blackouts' ? 'grant' : section;
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
-    div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Settings')),
-    h(UnderlineTabs, { tabs: SETTINGS_SECTIONS, value: section, onChange: setSection }),
-    section === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers }),
-    section === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged }),
-    section === 'admins' && h(AdminAdminsListTab, { admins, roster, onChanged }),
-    section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
+    div(null, h(Eyebrow, null, readOnly ? 'Approver · View only' : 'Admin'), h(PageTitle, null, 'Settings')),
+    readOnly && Banner({ tone: 'info' },
+      'Read-only -- shown so you can check policy before deciding a request. Only a Time Off Admin can make changes here.'),
+    h(UnderlineTabs, { tabs: sections, value: activeSection, onChange: setSection }),
+    activeSection === 'grant' && h(AdminGrantCarryoverTab, { policies, onChanged, benefitTiers, readOnly }),
+    activeSection === 'blackouts' && h(AdminBlackoutsTab, { blackouts, onChanged, readOnly }),
+    !readOnly && section === 'admins' && h(AdminAdminsListTab, { admins, roster, onChanged }),
+    !readOnly && section === 'routing' && h(AdminRoutingTab, { routing, tempCoverage, roster, profiles, onChanged, staffAssignments, prefill }),
   );
 }
 
@@ -5550,6 +5659,12 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
 // weight "my people only" view they can also use. Not folded into the existing Approvals tab
 // either: that tab is about TIME OFF REQUEST decisions; the propose step here is a different
 // action with no decision for the proposer to make, by a different population of viewer.
+// `(isAdmin || iOversee) && settings` (changed 2026-12-08, approver settings-visibility
+// dispatch -- memory/finding-approver-settings-visibility-2026-12-08.md) -- a non-admin approver
+// now gets a Settings tab too, but AdminSettingsTab itself renders it in `readOnly` mode and
+// restricted to the Grant & Carryover / Blackout Dates sections for that viewer (see that
+// component and the main panel's own call site below). Users/Reports stay isAdmin-only,
+// unchanged -- an approver has no business case for either.
 export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false }) {
   return [
     { id: 'request', label: 'My Time Off' },
@@ -5558,7 +5673,7 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     isAdmin && { id: 'users', label: 'Users' },
     isAdmin && { id: 'reports', label: 'Reports' },
-    isAdmin && { id: 'settings', label: 'Settings' },
+    (isAdmin || iOversee) && { id: 'settings', label: 'Settings' },
   ].filter(Boolean);
 }
 
@@ -6237,7 +6352,12 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
-      tab === 'settings' && effectiveAdmin && h(AdminSettingsTab, { policies, routing, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers }),
+      // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
+      // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'
+      // own comment and AdminSettingsTab's `readOnly` prop above. `onChanged` is intentionally
+      // still `loadAll` even for a read-only viewer: nothing in that render path ever calls it
+      // (no Save button exists there), so it's a no-op prop, not a live write path.
+      tab === 'settings' && (effectiveAdmin || iOversee) && h(AdminSettingsTab, { policies, routing, tempCoverage, blackouts, admins, roster: eligibleRoster, profiles, onChanged: loadAll, staffAssignments, prefill: routingPrefill, benefitTiers, readOnly: !effectiveAdmin }),
     ),
     personModal && h(PersonDrilldownModal, {
       person: personModal, me: meView, isAdmin: effectiveAdmin, balances, requests, accountStatus, statusChanges, staffAssignments, policies,
