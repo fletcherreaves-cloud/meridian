@@ -16,6 +16,7 @@ vi.mock('../lib/supabase.js', () => {
   const ok = () => vi.fn().mockResolvedValue({ error: null });
   return {
     supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: vi.fn() },
+    stagePendingInvite: ok(),
     dismissTimeOffException: (...a) => dismissTimeOffException(...a),
     saveTimeOffApprovalRoutingRow: (...a) => saveTimeOffApprovalRoutingRow(...a),
     deleteTimeOffApprovalRoutingRow: ok(), saveTimeOffBalance: ok(), grantTimeOffAdmin: ok(), revokeTimeOffAdmin: ok(),

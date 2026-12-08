@@ -26,9 +26,11 @@ const dismissTimeOffException = vi.fn().mockResolvedValue({ error: null });
 const savePanelAccessOverridesBatch = vi.fn().mockResolvedValue({ error: null, rows: [] });
 const grantTimeOffAdmin = vi.fn().mockResolvedValue({ error: null });
 const saveOrgEmailDirectoryEntry = vi.fn().mockResolvedValue({ error: null });
+const stagePendingInvite = vi.fn().mockResolvedValue({ ok: true });
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
+  stagePendingInvite: (...a) => stagePendingInvite(...a),
   savePanelAccessOverridesBatch: (...a) => savePanelAccessOverridesBatch(...a),
   grantTimeOffAdmin: (...a) => grantTimeOffAdmin(...a),
   dismissTimeOffException: (...a) => dismissTimeOffException(...a),

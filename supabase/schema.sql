@@ -59,6 +59,14 @@ create table if not exists public.profiles (
   hire_date              date,
   job_title_code         text,
   job_title_started_at   date,
+  -- position_tag: owner ask 2026-12-08 (invite-race-closing work). The real ALTER TABLE lives in
+  -- schema-pending-invites-2026-12-08.sql, same "live-table touch in its own file, declared here
+  -- for the schema-drift test" convention as the columns just above. Admin-set free-form label
+  -- (GM/AM/Office Staff/etc.) -- deliberately independent of role (drives permissions) and of
+  -- job_title_code (LifeLenz-roster-driven, hourly-employee-scoped, consumed by
+  -- engine/departure.js and eligibility logic -- confirmed via live query that every existing
+  -- profile has job_title_code = null, so repurposing it would have broken that consumer).
+  position_tag     text,
   created_at       timestamptz default now()
 );
 
