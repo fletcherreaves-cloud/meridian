@@ -22,10 +22,10 @@ import {
 describe('buildPatchByLoc (pure)', () => {
   it('maps every loc in every patch to that patch\'s id', () => {
     const patches = [
-      { id: 'Ashley Podroza', label: 'Ashley Podroza', locs: ['3708', '5183'] },
+      { id: 'Ashley Podraza', label: 'Ashley Podraza', locs: ['3708', '5183'] },
       { id: 'Brad Denley', label: 'Brad Denley', locs: ['1001'] },
     ];
-    expect(buildPatchByLoc(patches)).toEqual({ '3708': 'Ashley Podroza', '5183': 'Ashley Podroza', '1001': 'Brad Denley' });
+    expect(buildPatchByLoc(patches)).toEqual({ '3708': 'Ashley Podraza', '5183': 'Ashley Podraza', '1001': 'Brad Denley' });
   });
 
   it('returns {} for no patches, never throws', () => {
@@ -35,13 +35,13 @@ describe('buildPatchByLoc (pure)', () => {
 });
 
 describe('resolveApprovalChain -- patch scope (Teams build)', () => {
-  const patchByLoc = { '3708': 'Ashley Podroza', '5183': 'Ashley Podroza' };
+  const patchByLoc = { '3708': 'Ashley Podraza', '5183': 'Ashley Podraza' };
 
   it('a patch override wins over the org default when no person or store override exists', () => {
     const routingRows = [
       { loc: null, personId: null, patch: null, stepOrder: 1, approverPersonId: 'org-default-1', escalateAfterHours: null },
-      { loc: null, personId: null, patch: 'Ashley Podroza', stepOrder: 1, approverPersonId: 'patch-primary', escalateAfterHours: null },
-      { loc: null, personId: null, patch: 'Ashley Podroza', stepOrder: 2, approverPersonId: 'patch-secondary', escalateAfterHours: null },
+      { loc: null, personId: null, patch: 'Ashley Podraza', stepOrder: 1, approverPersonId: 'patch-primary', escalateAfterHours: null },
+      { loc: null, personId: null, patch: 'Ashley Podraza', stepOrder: 2, approverPersonId: 'patch-secondary', escalateAfterHours: null },
     ];
     const chain = resolveApprovalChain({ personId: 'u2', loc: '3708', routingRows, patchByLoc });
     expect(chain.map(s => s.approverPersonId)).toEqual(['patch-primary', 'patch-secondary']);
@@ -50,7 +50,7 @@ describe('resolveApprovalChain -- patch scope (Teams build)', () => {
   it('a store override still wins over a patch override for the same store', () => {
     const routingRows = [
       { loc: '3708', personId: null, patch: null, stepOrder: 1, approverPersonId: 'store-approver', escalateAfterHours: null },
-      { loc: null, personId: null, patch: 'Ashley Podroza', stepOrder: 1, approverPersonId: 'patch-approver', escalateAfterHours: null },
+      { loc: null, personId: null, patch: 'Ashley Podraza', stepOrder: 1, approverPersonId: 'patch-approver', escalateAfterHours: null },
     ];
     const chain = resolveApprovalChain({ personId: 'u2', loc: '3708', routingRows, patchByLoc });
     expect(chain.map(s => s.approverPersonId)).toEqual(['store-approver']);
@@ -59,7 +59,7 @@ describe('resolveApprovalChain -- patch scope (Teams build)', () => {
   it('a person override still wins over a patch override', () => {
     const routingRows = [
       { loc: null, personId: 'u1', patch: null, stepOrder: 1, approverPersonId: 'personal-override', escalateAfterHours: null },
-      { loc: null, personId: null, patch: 'Ashley Podroza', stepOrder: 1, approverPersonId: 'patch-approver', escalateAfterHours: null },
+      { loc: null, personId: null, patch: 'Ashley Podraza', stepOrder: 1, approverPersonId: 'patch-approver', escalateAfterHours: null },
     ];
     const chain = resolveApprovalChain({ personId: 'u1', loc: '3708', routingRows, patchByLoc });
     expect(chain.map(s => s.approverPersonId)).toEqual(['personal-override']);
@@ -68,7 +68,7 @@ describe('resolveApprovalChain -- patch scope (Teams build)', () => {
   it('a store with no patch mapping (patchByLoc omitted) simply skips the patch tier, landing on org default', () => {
     const routingRows = [
       { loc: null, personId: null, patch: null, stepOrder: 1, approverPersonId: 'org-default-1', escalateAfterHours: null },
-      { loc: null, personId: null, patch: 'Ashley Podroza', stepOrder: 1, approverPersonId: 'patch-approver', escalateAfterHours: null },
+      { loc: null, personId: null, patch: 'Ashley Podraza', stepOrder: 1, approverPersonId: 'patch-approver', escalateAfterHours: null },
     ];
     const chain = resolveApprovalChain({ personId: 'u2', loc: '3708', routingRows }); // no patchByLoc passed
     expect(chain.map(s => s.approverPersonId)).toEqual(['org-default-1']);
@@ -124,27 +124,27 @@ describe('activeTempCoverage (pure) -- scope precedence person > store > patch',
   const tempCoverageRows = [
     { id: 't-person', scopeType: 'person', personId: 'u1', coveringPersonId: 'covering-person', startDate: '2026-12-01', endDate: '2026-12-31' },
     { id: 't-store', scopeType: 'store', loc: '3708', coveringPersonId: 'covering-store', startDate: '2026-12-01', endDate: '2026-12-31' },
-    { id: 't-patch', scopeType: 'patch', patch: 'Ashley Podroza', coveringPersonId: 'covering-patch', startDate: '2026-12-01', endDate: '2026-12-31' },
+    { id: 't-patch', scopeType: 'patch', patch: 'Ashley Podraza', coveringPersonId: 'covering-patch', startDate: '2026-12-01', endDate: '2026-12-31' },
   ];
 
   it('a person-scope temp coverage row wins over a store or patch one, when the requester matches', () => {
-    const hit = activeTempCoverage({ personId: 'u1', loc: '3708', patch: 'Ashley Podroza', tempCoverageRows, asOfDate: '2026-12-15' });
+    const hit = activeTempCoverage({ personId: 'u1', loc: '3708', patch: 'Ashley Podraza', tempCoverageRows, asOfDate: '2026-12-15' });
     expect(hit.coveringPersonId).toBe('covering-person');
   });
 
   it('falls to the store-scope row when no person-scope row matches', () => {
-    const hit = activeTempCoverage({ personId: 'u2', loc: '3708', patch: 'Ashley Podroza', tempCoverageRows, asOfDate: '2026-12-15' });
+    const hit = activeTempCoverage({ personId: 'u2', loc: '3708', patch: 'Ashley Podraza', tempCoverageRows, asOfDate: '2026-12-15' });
     expect(hit.coveringPersonId).toBe('covering-store');
   });
 
   it('falls to the patch-scope row when no person or store row matches', () => {
-    const hit = activeTempCoverage({ personId: 'u2', loc: '9999', patch: 'Ashley Podroza', tempCoverageRows, asOfDate: '2026-12-15' });
+    const hit = activeTempCoverage({ personId: 'u2', loc: '9999', patch: 'Ashley Podraza', tempCoverageRows, asOfDate: '2026-12-15' });
     expect(hit.coveringPersonId).toBe('covering-patch');
   });
 
   it('returns null when nothing matches, or when the only match is outside its date window', () => {
     expect(activeTempCoverage({ personId: 'u9', loc: '9999', patch: null, tempCoverageRows, asOfDate: '2026-12-15' })).toBeNull();
-    expect(activeTempCoverage({ personId: 'u1', loc: '3708', patch: 'Ashley Podroza', tempCoverageRows, asOfDate: '2027-01-15' })).toBeNull();
+    expect(activeTempCoverage({ personId: 'u1', loc: '3708', patch: 'Ashley Podraza', tempCoverageRows, asOfDate: '2027-01-15' })).toBeNull();
   });
 
   it('resolveApprovalChain lets an active temp-coverage row win over EVERY permanent row, at its own scope', () => {

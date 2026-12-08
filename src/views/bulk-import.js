@@ -36,12 +36,13 @@ import {
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
   parseInviteCsv, classifySeedRow, buildProfileEmailMap, buildPendingEmailMap,
-  liveDiffForRow, desiredLocsFor,
+  liveDiffForRow, desiredLocsFor, buildInviteCsvTemplateRows,
 } from '../engine/bulk-onboarding.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { exportReportCSV } from '../utils/report-export.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -216,6 +217,15 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     setStageSummary('');
   }
 
+  // Downloadable CSV template (owner ask, 2026-12-09) -- the exact headers/column order
+  // detectColumns already recognizes, plus two filled-in example rows (one Full access, one Time
+  // Off only) so re-uploading the file unedited round-trips to the identical two people. Guarantees
+  // correct formatting by construction rather than a separate hand-maintained instructions doc.
+  function downloadTemplate() {
+    const { headers, rows } = buildInviteCsvTemplateRows();
+    exportReportCSV({ filename: 'bulk-import-template', headers, rows });
+  }
+
   function handleFile(e) {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -321,17 +331,20 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
         h(Eyebrow, null, 'Step 1'),
         h(PageTitle, null, 'Upload or paste a CSV'),
         div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
-          'Expected columns, loosely: Name, Email, and optionally Role / Position Tag / Store(s). A missing optional column just leaves that field blank — it never fails the import.'),
+          'Expected columns, loosely: Name, Email, and optionally Role / Position Tag / Store(s) / Account Access. A missing optional column just leaves that field blank — it never fails the import. Not sure of the exact format? Download the template below and fill it in.'),
         div({ style: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } },
           btn({ onClick: () => fileRef.current?.click(), type: 'button',
             style: { padding: '9px 16px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } },
             '📁 Upload CSV'),
           h('input', { ref: fileRef, type: 'file', accept: '.csv,text/csv', onChange: handleFile, style: { display: 'none' } }),
+          btn({ onClick: downloadTemplate, type: 'button', title: 'A ready-to-fill CSV with the exact columns this tool expects, plus two filled-in examples',
+            style: { padding: '9px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } },
+            '⬇ Download CSV template'),
           span({ style: { fontSize: 11, color: 'var(--text3)' } }, 'or paste below'),
         ),
         h('textarea', {
           value: csvText, onChange: e => setCsvText(e.target.value),
-          placeholder: 'Name,Email,Role,Position Tag,Store(s)\nDana Lee,dana@example.com,gm,GM,Ardmore',
+          placeholder: 'Name,Email,Role,Position Tag,Store(s),Account Access\nDana Lee,dana@example.com,gm,GM,Ardmore,Full access',
           rows: 6, style: { ...smallInput, fontFamily: 'monospace', fontSize: 11.5, resize: 'vertical' },
         }),
         parseErr && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, parseErr),

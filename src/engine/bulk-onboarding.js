@@ -52,6 +52,13 @@ const HEADER_ALIASES = {
   role: ['role', 'access role', 'permission role'],
   positionTag: ['position tag', 'position', 'title', 'job title', 'tag', 'positiontag'],
   store: ['store', 'stores', 'location', 'locations', 'accessible stores', 'store s', 'accessible locs'],
+  // Added for the CSV template download (owner ask, 2026-12-09) -- lets a mixed bulk import
+  // (some new full-access managers alongside some Time-Off-only office/maintenance staff, the
+  // exact mix this tool was originally built for) set each row's access type from the file
+  // instead of every row defaulting to the same value and needing a manual per-row toggle after
+  // upload. Deliberately does NOT cover Time Off Admin/Super Admin -- see resolveAccessType's own
+  // comment for why that stays a post-upload UI-only action.
+  accessType: ['account access', 'access type', 'access'],
 };
 
 function normHeader(s) {
@@ -74,6 +81,7 @@ export function detectColumns(headerRow) {
     role: find(HEADER_ALIASES.role),
     positionTag: find(HEADER_ALIASES.positionTag),
     store: find(HEADER_ALIASES.store),
+    accessType: find(HEADER_ALIASES.accessType),
   };
 }
 
@@ -90,6 +98,23 @@ export function resolveRoleId(raw, roles = DEFAULT_ROLES) {
   if (byLabel) return byLabel.id;
   const loose = roles.filter(r => r.label.toLowerCase().includes(v) || v.includes(r.label.toLowerCase()));
   return loose.length === 1 ? loose[0].id : null;
+}
+
+// Matches a free-text "Account Access" cell to one of the two values classifySeedRow's own
+// `accessType` already supports in the per-row UI editor (SegmentedPills in bulk-import.js) --
+// 'full' or 'timeoff_only'. Returns null (not a guessed default) for blank/unrecognized text, so
+// the caller's own existing default behavior is unchanged when the column is absent or empty --
+// same "never guess, fall back to the caller's baseline" discipline as resolveRoleId above.
+// Deliberately does NOT resolve a Time Off Admin/Super Admin grant from the CSV at all (no such
+// column exists) -- bulk-granting admin rights from a spreadsheet cell nobody double-checks
+// row-by-row is a real privilege-escalation risk this tool should not invite; that stays a
+// deliberate, visible, one-person-at-a-time action in the Users tab after the invite lands.
+export function resolveAccessType(raw) {
+  const v = String(raw || '').trim().toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ');
+  if (!v) return null;
+  if (/^(full|full access|standard|standard access|normal|regular)$/.test(v)) return 'full';
+  if (/^(time ?off only|pto only)$/.test(v)) return 'timeoff_only';
+  return null;
 }
 
 // Parses the full CSV text into onboarding candidate rows (raw strings — role/store resolution
@@ -121,6 +146,7 @@ export function parseInviteCsv(text) {
       roleRaw: hasHeader ? get(cells, cols.role) : '',
       positionTagRaw: hasHeader ? get(cells, cols.positionTag) : '',
       storeRaw: hasHeader ? get(cells, cols.store) : '',
+      accessTypeRaw: hasHeader ? get(cells, cols.accessType) : '',
     };
     if (email) {
       if (byEmail.has(email)) { if (!duplicateEmails.includes(email)) duplicateEmails.push(email); }
@@ -336,10 +362,16 @@ export function classifySeedRow(csvRow, { profilesByEmail, pendingByEmail, orgDi
     locs = storeMatch.locs;
   }
 
+  // 'timeoff_only' stays the default when the CSV carries no recognizable Account Access value
+  // (blank column, or unrecognized text) -- unchanged behavior from before the CSV template added
+  // this column, since this tool was built for exactly that audience (Time-Off-only office/
+  // maintenance/IT onboarding). A real 'full'/'timeoff_only' CSV value now overrides it per row.
+  const accessType = resolveAccessType(csvRow.accessTypeRaw) || 'timeoff_only';
+
   return {
     name: csvRow.name || '', email,
     role, positionTag, storeScope, locs: locs || [],
-    accessType: 'timeoff_only',
+    accessType,
     matchType, existing,
     unresolvedStoreTokens: storeMatch.unresolvedTokens || null,
   };
@@ -351,4 +383,23 @@ export function liveDiffForRow(row, storeNames) {
   if (!row.existing) return [];
   const desired = { role: row.role, accessibleLocs: desiredLocsFor(row.storeScope, row.locs), positionTag: row.positionTag };
   return diffAgainstExisting(desired, row.existing, { storeNames });
+}
+
+// ── Downloadable CSV template (owner ask, 2026-12-09: "ensures uploaded data is formatted
+// right") ───────────────────────────────────────────────────────────────────────────────────
+// A plain {headers, rows} shape so the caller (bulk-import.js) can hand it straight to the same
+// exportReportCSV() every other CSV download in this app already uses -- no new blob-download
+// code needed. Header names are the exact canonical labels detectColumns/HEADER_ALIASES already
+// recognize (the "Store(s)"/"Account Access" spelling matches an alias each), so a file downloaded
+// here and re-uploaded unedited parses back to the identical two example rows -- this guarantees
+// the format is right by construction, not by a separate hand-maintained doc describing it.
+// Two example rows on purpose, not one: a 'full' access row and a 'timeoff_only' row, so the new
+// Account Access column's two real values are both demonstrated rather than left to guess at.
+export function buildInviteCsvTemplateRows() {
+  const headers = ['Name', 'Email', 'Role', 'Position Tag', 'Store(s)', 'Account Access'];
+  const rows = [
+    ['Dana Lee', 'dana@example.com', 'gm', 'GM', 'Ardmore', 'Full access'],
+    ['Jamie Rivera', 'jamie@example.com', 'manager', 'Office Staff', 'All', 'Time Off only'],
+  ];
+  return { headers, rows };
 }

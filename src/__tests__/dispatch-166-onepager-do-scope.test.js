@@ -95,10 +95,18 @@ describe("dispatch #166 -- Leadership One-Pager's DO/OM scope tiers", () => {
     expect(onPills.length).toBe(OK_IDS.length);
   });
 
-  it('does NOT render an OM dropdown when omGroups is empty (the shared empty-guard)', async () => {
+  // omGroups was an empty scaffold when this test was written (the OM dropdown's shared guard
+  // skips rendering it while empty, same as the DO/Operator dropdowns would). Seeded with real
+  // OM data 2026-12-08 from the owner's updated org structure file -- the guard now has
+  // something to render, same shape as the DO dropdown test above.
+  it('renders an OM dropdown listing Ashley Podraza, Hugh Bonner, and Brad Denley', async () => {
     await renderPanel(root);
     const omSelect = [...container.querySelectorAll('select')]
       .find(s => [...s.options].some(o => o.textContent === 'OM…'));
-    expect(omSelect).toBeFalsy();
+    expect(omSelect, 'OM dropdown not found').toBeTruthy();
+    const optionLabels = [...omSelect.options].map(o => o.textContent);
+    expect(optionLabels).toContain('Ashley Podraza');
+    expect(optionLabels).toContain('Hugh Bonner');
+    expect(optionLabels).toContain('Brad Denley');
   });
 });

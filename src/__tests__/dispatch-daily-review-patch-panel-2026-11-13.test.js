@@ -16,7 +16,7 @@ const { DailyReviewPanel } = await import('../views/daily-review.js');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 // Two real stores from the same real patch (constants.js DEF_SETTINGS.supervisorGroups —
-// 'Ashley Podroza': ['5985','10422','33109']) so patchesWithin() finds a real group.
+// 'Ashley Podraza': ['5985','10422','33109']) so patchesWithin() finds a real group.
 const STORES = [{ loc: '5985' }, { loc: '10422' }];
 const ds = {
   loaded: true,

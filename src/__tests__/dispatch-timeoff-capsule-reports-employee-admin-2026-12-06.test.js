@@ -154,12 +154,14 @@ describe('viewerOwnLocationScope (pure)', () => {
   // own header comment on operatorGroups() for why. DO/OM resolve from doGroups()/omGroups() the
   // same way, via best-overlap against the viewer's own accessible_locs.
   it('resolves operator/do/om by best overlap against the real live-or-seed group maps', () => {
-    // 3708 (Ardmore-Broadway, OK) is Ryan Thorley's operator territory and Hugh Bonner's DO
-    // territory in the real DEF_SETTINGS seed (constants.js) -- no live override set in this test.
+    // 3708 (Ardmore-Broadway, OK) is Ryan Thorley's operator territory, Hugh Bonner's DO
+    // territory, and Ashley Podraza's OM territory in the real DEF_SETTINGS seed (constants.js,
+    // omGroups seeded 2026-12-08 from the owner's updated org structure file) -- no live
+    // override set in this test.
     const scope = viewerOwnLocationScope({ accessible_locs: ['0003708'] }, tree);
     expect(scope.operator).toBe('Ryan Thorley');
     expect(scope.do).toBe('Hugh Bonner');
-    expect(scope.om).toBeNull(); // DEF_SETTINGS.omGroups is an empty scaffold -- no OM data seeded
+    expect(scope.om).toBe('Ashley Podraza');
   });
 });
 
@@ -261,13 +263,14 @@ describe('AdminReportsTab -- capsule tier row', () => {
     expect(container.textContent).toContain('DO: Hugh Bonner');
   });
 
-  // omGroups() is an empty scaffold in the real seed (no OM territory assigned anywhere yet) --
-  // the OM tier must degrade honestly (no instance, no crash), not fabricate a name.
-  it('clicking OM with an empty omGroups() shows no OM instance, honestly, and never crashes', async () => {
+  // omGroups() was an empty scaffold when this test was written -- seeded with real OM data
+  // 2026-12-08 from the owner's updated org structure file. 3708 (the fixture's `me` store) is
+  // Ashley Podraza's real OM territory in that seed.
+  it('clicking OM defaults to the viewer\'s own real OM (omGroups)', async () => {
     const { container } = await mount(h(AdminReportsTab, { balances, policies, roster, me }));
     const omBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'OM');
     await act(async () => { omBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('OM: (none assigned yet)');
+    expect(container.textContent).toContain('OM: Ashley Podraza');
   });
 
   // Scope structure card (owner ask, 2026-12-06: "can we list out the structure once one is

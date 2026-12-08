@@ -40,7 +40,7 @@ export const CONTACTS = {
   supervisors: {
     'Robert Spencer': { email: 'Robert@mcdok.com' },
     'Krystiana Langford': { email: 'Krystiana@mcdok.com' },
-    'Ashley Podroza': { email: 'Ashley@mcdok.com' },
+    'Ashley Podraza': { email: 'Ashley@mcdok.com' },
     'Steven Vaughn': { email: 'Steven@mcdok.com' },
     'Amanda Estrada': { email: 'Amanda@mcdok.com' },
     'Brad Denley': { email: 'Brad@emeraldarches.com' },
