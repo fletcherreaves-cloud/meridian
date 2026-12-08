@@ -68,6 +68,7 @@ import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from '../utils/fmt.js';
 import { thisWeek, dKey } from '../utils/date.js';
 import { BulkImportTool } from './bulk-import.js';
+import { InfoIcon } from '../engine/forecast.js';
 
 // Shared location hierarchy for this panel's two NEW location controls (Users & Balances' "All
 // Stores" filter, Reports' scope selector) -- same buildLocationHierarchy() every other
@@ -2522,10 +2523,16 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         // Guide table) and writes ONLY where nobody has manually set a value yet (applyAutoGrant's
         // own grant_source guard) -- never a bulk overwrite. Title says so explicitly so this
         // isn't mistaken for a reset-everything action.
-        btn({ onClick: applyAutoGrantsBulk, disabled: autoBusyKey === 'bulk',
-          title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand',
-          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoBusyKey === 'bulk' ? .6 : 1 } },
-          autoBusyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
+        div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
+          btn({ onClick: applyAutoGrantsBulk, disabled: autoBusyKey === 'bulk',
+            title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand',
+            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoBusyKey === 'bulk' ? .6 : 1 } },
+            autoBusyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
+          // Owner ask, 2026-12-08: a reachable how-to for the onboarding sequence itself (stage
+          // vs invite vs logged-in, and when Apply Auto Grants actually takes effect) --
+          // KB_ARTICLES' 'timeoff_onboarding_guide' (src/engine/forecast.js), same InfoIcon every
+          // other panel already uses, not a new help mechanism.
+          h(InfoIcon, { articleKey: 'timeoff_onboarding_guide' })),
         div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
           btn({ onClick: () => setRosterInviteOpen(true),
             style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },

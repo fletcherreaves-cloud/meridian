@@ -1200,6 +1200,43 @@ const KB_ARTICLES = {
     detail: '**What it offers:** A role-aware checklist broken into three cadences — **DAILY** (load fresh data, check Home/At A Glance, review Priority Brief, spot-check a store), **WEEKLY** (lock the week\'s projection, run Proj vs Actuals, check DI Calibration, review Food Cost, generate Intelligence Briefs), and **MONTHLY** (lock the month\'s projection, calibrate all forecast models, review channel mix, revenue review, operator roll-up briefs) — plus a **Key Features** quick-reference section explaining Store KB, Shift Analysis, Why Engine, and other cross-cutting tools in one place. Each step names the exact panel/button to use, not just the general idea.\n\n**How the data is obtained:** This is static guide content (`WORKFLOW_GUIDE_SECTIONS` in `App.js`) — it doesn\'t read any live data itself. The WEEKLY and MONTHLY sections are hidden for roles at level 5+ (AS/GM/SM-AM-DM) since those are district-wide lock/calibration cadences a single-store role doesn\'t run; DAILY and Key Features show for every role.\n\n**What it represents:** A deliberately opinionated, current-state answer to "what do I actually do, and where" — written to match the real current location of each step\'s panel, which moves over time as panels get promoted, renamed, or merged (e.g. Projections/Proj vs Actuals/DI Calibration moved out of Test Kitchen into the real sidebar in v5.685; this guide\'s own copy is kept in sync with moves like that, not just written once).\n\n**How to read and use it:** New to the app, or unsure what to do today vs. this week vs. this month? Start here rather than guessing from the sidebar. Each step is short by design — if a step\'s own panel needs more depth, that panel has its own Panel Guide article (follow the InfoIcon ⓘ on that panel) rather than this guide trying to explain everything inline.',
   },
 
+  // Owner ask, 2026-12-08: in-app version of the step-by-step Time Off onboarding process --
+  // memory/project-timeoff-onboarding-guide.md's own content, adapted to KB_ARTICLES' markdown
+  // subset (mdToNodes supports #/##/### headers, -/* bullets, **bold**, --- rules -- no tables,
+  // so the three-state reference table there becomes a plain bullet breakdown here). Verified
+  // against the same real code paths that memory doc cites (AddUserManuallyModal/
+  // RosterInviteModal/BulkImportTool/applyAutoGrant in src/views/time-off.js and
+  // src/lib/supabase.js), not re-derived from memory.
+  timeoff_onboarding_guide: {
+    title: 'Onboarding a new employee into Time Off',
+    category: 'App Guide',
+    summary: 'The simplified, correct process for adding someone to Time Off -- why Apply Auto Grants always skips anyone who hasn\'t logged in yet, and how to stage people without sending invites.',
+    detail: '**The one rule everything else follows:** a `profiles` row (and therefore a `personId`) cannot exist until Supabase\'s `auth.users` table has a real row for that person, which only happens the instant they click their magic-link email and sign in for the first time. `handle_new_user()`\'s database trigger then creates their `profiles` row automatically, pulling in whatever role/store/position-tag was staged for them.\n\n' +
+      '**Three distinct states, not two:**\n' +
+      '- **Staged** -- a `pending_invites` row only, no email sent yet. Not on the Users list yet, or still shows "NO LOGIN YET." Apply Auto Grants skips them -- no `personId` exists.\n' +
+      '- **Invited** -- same as above, PLUS a sign-in email has gone out. Still shows "NO LOGIN YET." Apply Auto Grants still skips them.\n' +
+      '- **Logged in** -- a real `profiles` row exists, created the moment they first signed in. Shows their actual status. Apply Auto Grants works.\n\n' +
+      'The "NO LOGIN YET" pill on the Users screen is literally telling you this: the invite may already be sent, but nothing in `time_off_balances` can be written against that person until they complete their first sign-in.\n\n' +
+      '### Onboarding one person\n' +
+      '1. **Add them** -- Invite from Employee Roster (picks them up from LifeLenz automatically) or + Add User Manually (for anyone not on a roster). Both support Time Off only access and granting Time Off Admin/Super Admin at the same moment. **Neither one stages without inviting** -- both send the sign-in email immediately in the same action that locks in role/store.\n' +
+      '2. **Wait for them to actually sign in.** No further step needed -- the instant they click the link, their account and role/store/position-tag apply atomically and "NO LOGIN YET" clears.\n' +
+      '3. **Apply Auto Grants** -- Users tab (bulk, over whoever is currently visible under your filters), the Eligibility Worksheet, or the per-row Adjust action. Computes vacation + PTO from job title + hire/promotion date against the Manager Benefit Guide table (or your own custom benefit tiers, if set), and writes it as an auto grant.\n' +
+      '4. Done -- their balance shows under Vacation/PTO on their row and in their own My Time Off tab.\n\n' +
+      '### Onboarding a batch of people, staged first\n' +
+      'The only tool built for "stage everyone now, send invites later/in waves":\n' +
+      '1. **Admin → Users → Bulk Import** (or Time Off → Users → Bulk Import -- same tool).\n' +
+      '2. **Upload a CSV** (or download the template first). Columns: Name, Email, and optionally Role / Position Tag / Store(s) / Account Access.\n' +
+      '3. **Review the table** -- a real match against an existing profile or pending invite shows the field-level diff and must be explicitly acknowledged before Stage All will touch it. Nothing is silently overwritten.\n' +
+      '4. **Stage All** -- writes to `pending_invites` (or updates an existing profile directly, for a real match) with **zero emails sent.** Everyone staged this way is in the "Staged" state above.\n' +
+      '5. **Send in waves, whenever ready** -- a separate list shows everyone staged-but-unsent; select however many and send. This is the step that actually emails the sign-in link.\n' +
+      '6. From here it\'s identical to the single-person flow -- wait for each to sign in, then Apply Auto Grants picks them up.\n\n' +
+      '### If a grant comes out wrong\n' +
+      '- Apply Auto Grants **never overwrites a value an admin has set by hand** (`grant_source: \'manual\'`) -- always safe to re-run.\n' +
+      '- To correct a specific person, edit their balance directly (Adjust, or Grant & Carryover). That edit both fixes the number immediately and marks it `manual`, permanently protected from a future bulk run.\n' +
+      '- Every auto-grant is logged in the Time Off audit log (`balance.auto_grant`) with who/what/when, even though there\'s no single "undo all" button.\n\n' +
+      '**Work-domain emails (separate, optional):** a work email from the Organization Structure workbook (Operator/Supervisor/GM columns or its broader contact sheet) is matched by normalized full name against the roster and shown as the preferred invite address. It has no bearing on whether Apply Auto Grants can run for someone -- it only affects which address an invite goes to.',
+  },
+
   // MODEL HEALTH
   model_health: {
     title: 'Model Health Score',
