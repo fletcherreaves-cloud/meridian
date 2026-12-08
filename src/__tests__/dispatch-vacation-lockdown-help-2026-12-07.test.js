@@ -169,6 +169,32 @@ describe('AdminGrantCarryoverTab -- vacation self-service lockdown toggle', () =
     const { container } = await mountTab(null);
     expect(container.textContent).toContain('Vacation requests are admin-managed');
   });
+
+  // Custom message (owner ask, live, 2026-12-08: "love this by the way!, let's make the message
+  // custom editable in that same settings panel please").
+  it('the message field only appears while the lockdown toggle is on', async () => {
+    const { container } = await mountTab({ vacationDaysPerYear: 10, ptoDaysPerYear: 5, vacationSelfServiceLocked: false });
+    expect(container.querySelector('textarea')).toBeNull();
+  });
+
+  it('shows the field once the toggle is on, pre-filled from policies.vacationLockedMessage, and saves edits', async () => {
+    const { container } = await mountTab({ vacationDaysPerYear: 10, ptoDaysPerYear: 5, vacationSelfServiceLocked: true, vacationLockedMessage: 'Talk to Rick directly.' });
+    const textarea = container.querySelector('textarea');
+    expect(textarea).toBeTruthy();
+    expect(textarea.value).toBe('Talk to Rick directly.');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    await act(async () => { setter.call(textarea, 'New message text.'); textarea.dispatchEvent(new Event('input', { bubbles: true })); });
+    const saveBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Save defaults');
+    await act(async () => { saveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(saveTimeOffPolicies).toHaveBeenCalledWith(expect.objectContaining({ vacationLockedMessage: 'New message text.' }));
+  });
+
+  it('an empty field shows the real default copy as a placeholder, not as the value', async () => {
+    const { container } = await mountTab({ vacationDaysPerYear: 10, ptoDaysPerYear: 5, vacationSelfServiceLocked: true });
+    const textarea = container.querySelector('textarea');
+    expect(textarea.value).toBe('');
+    expect(textarea.placeholder).toContain('committed ahead of the year');
+  });
 });
 
 // real loadTimeOffPolicies/saveTimeOffPolicies column mapping is exercised directly against the
@@ -197,6 +223,20 @@ describe('RequestTab -- vacation self-service lockdown (bucket-scoped)', () => {
     expect(document.body.textContent).toContain('Contact your supervisor');
     expect(document.querySelectorAll('input[type="date"]').length).toBe(0);
     expect([...document.querySelectorAll('button')].some(b => b.textContent === 'Submit request')).toBe(false);
+  });
+
+  it('shows the real default message when policies.vacationLockedMessage is unset', async () => {
+    const { container } = await mount(h(RequestTab, { me, balances, policies: lockedPolicies, requests: [], blackouts: [], routing: [], profilesById: {}, staffAssignments: [], roster: [], onSubmitted: () => {} }));
+    await openRequestModal(container);
+    expect(document.body.textContent).toContain('Vacation days are committed ahead of the year');
+  });
+
+  it('shows the admin-customized message instead, when policies.vacationLockedMessage is set', async () => {
+    const customPolicies = { ...lockedPolicies, vacationLockedMessage: 'Please talk to your GM before the 15th.' };
+    const { container } = await mount(h(RequestTab, { me, balances, policies: customPolicies, requests: [], blackouts: [], routing: [], profilesById: {}, staffAssignments: [], roster: [], onSubmitted: () => {} }));
+    await openRequestModal(container);
+    expect(document.body.textContent).toContain('Please talk to your GM before the 15th.');
+    expect(document.body.textContent).not.toContain('Vacation days are committed ahead of the year');
   });
 
   it('calling submit() directly (defense in depth, bypassing the UI) still refuses and never calls submitTimeOffRequest', async () => {

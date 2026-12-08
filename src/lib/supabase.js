@@ -9075,6 +9075,13 @@ export async function loadTimeOffPolicies() {
     // showing the balance; `pto` is unaffected regardless of this value. Added as a setting "for
     // future use" per the owner's own wording -- defaults false (today's unchanged behavior).
     vacationSelfServiceLocked: !!data.vacation_self_service_locked,
+    // Owner ask, live, 2026-12-08: "love this by the way!, let's make the message custom
+    // editable in that same settings panel" -- the contact-your-supervisor copy RequestTab
+    // shows in place of the vacation submit UI was hardcoded; null/blank (never configured, or
+    // deliberately cleared) falls back to the existing default string client-side -- see
+    // RequestTab's own fallback in time-off.js, never a DB-side default so the fallback copy can
+    // be improved later without a migration.
+    vacationLockedMessage: data.vacation_locked_message || null,
   };
 }
 
@@ -9091,6 +9098,7 @@ export async function saveTimeOffPolicies(patch) {
   if (patch.displayUnit != null) row.display_unit = patch.displayUnit;
   if (patch.hoursPerDay != null) row.hours_per_day = patch.hoursPerDay;
   if (patch.vacationSelfServiceLocked != null) row.vacation_self_service_locked = !!patch.vacationSelfServiceLocked;
+  if (patch.vacationLockedMessage !== undefined) row.vacation_locked_message = patch.vacationLockedMessage?.trim() || null;
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'policy.edit', targetType: 'time_off_policies', targetId: '1', after: patch });
@@ -9326,6 +9334,28 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
   const { error } = await supabase.from('pending_invites').upsert(row, { onConflict: 'email' });
   if (error) return { error: error.message };
   return { ok: true };
+}
+
+// Lists every pending_invites row — both not-yet-consumed (staged, ready to send) AND already-
+// consumed (sent; the recipient now has a real profiles row) ones. `consumed_at` IS the durable
+// "have I already sent this" marker (see stagePendingInvite's own header comment on
+// handle_new_user() consuming a row the instant signInWithOtp creates the auth user, not when the
+// recipient clicks the link) — no separate "sent" flag needed. Built for the Bulk Import tool's
+// "Send in waves" view (src/views/bulk-import.js) and for duplicate-detection against an already-
+// staged-but-unsent row from ANY invite surface, not just this one (RosterInviteModal/
+// AdminSyncTab/Admin>Users' quick invite all write to this same table). RLS already scopes this
+// to admin/owner (schema-pending-invites-2026-12-08.sql's own policy) — no extra client filter.
+export async function loadPendingInvites() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('pending_invites')
+    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at')
+    .order('created_at', { ascending: false });
+  if (error) { console.warn('[pending_invites] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    email: r.email, role: r.role, accessibleLocs: r.accessible_locs, positionTag: r.position_tag,
+    accessType: r.access_type, grantAdmin: r.grant_admin, superAdmin: r.super_admin,
+    createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at,
+  }));
 }
 
 // The guarded write: computes nothing itself (the caller passes the already-computed

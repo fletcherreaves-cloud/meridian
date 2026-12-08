@@ -9,6 +9,7 @@ import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, 
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
+import { useUpdateAvailable } from '../lib/update-check.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -231,7 +232,7 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       background:active?'var(--adim)':'transparent',
       color:active?'var(--amber)':'var(--text3)',
       transition:'all .15s',justifyContent:navCollapsed?'center':'flex-start',
-      position:'relative',fontSize:'11px',fontWeight:active?600:400,
+      position:'relative',fontSize:'12.5px',fontWeight:active?600:400,
       borderLeft:navCollapsed?'none':'1.5px solid var(--bdr)'},
       onClick:(...a)=>{onClick(...a);closeMobile();}, title:navCollapsed?label:undefined,
       onMouseEnter:e=>{e.currentTarget.style.background=active?'var(--adim)':'var(--surf2)';},
@@ -250,7 +251,7 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       color:disabled?'var(--text3)':(active?'var(--amber)':'var(--text2)'),
       opacity:disabled?0.45:1,
       transition:'all .15s',justifyContent:navCollapsed?'center':'flex-start',
-      position:'relative',fontSize:'12px',fontWeight:active?600:400},
+      position:'relative',fontSize:'13.5px',fontWeight:active?600:400},
       // Stable hook for OnboardingTour.js's spotlight steps -- matched by exact label text, same
       // coupling this file already accepts for the collapse-toggle's `title` string (matched by
       // tests). Only 'Home' carries a hook here; every other nav item's `data-tour` prop is
@@ -264,7 +265,7 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       title:disabled?'Select a store first':label,
       onMouseEnter:disabled?undefined:e=>{e.currentTarget.style.background=active?'var(--adim)':'var(--surf2)';},
       onMouseLeave:disabled?undefined:e=>{e.currentTarget.style.background=active?'var(--adim)':'transparent';}},
-      span({style:{fontSize:14,flexShrink:0}},icon),
+      span({style:{fontSize:15,flexShrink:0}},icon),
       !navCollapsed&&span({style:{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},label),
       !navCollapsed&&badge>0&&span({style:{marginLeft:'auto',background:'rgba(239,68,68,.15)',
         color:'#ef4444',border:'.5px solid rgba(239,68,68,.25)',borderRadius:10,
@@ -1202,6 +1203,39 @@ function ViewAsBanner({ viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeO
   );
 }
 
+// Update-available banner (owner ask, 2026-12-08: "not force updates constantly, but somehow
+// users have to update from time to time"). Deliberately dismissible and never auto-reloads --
+// src/lib/update-check.js's useUpdateAvailable() does the actual polling; this just renders the
+// result, same convention as DataErrorBanner/ViewAsBanner above (a neutral/informational tone,
+// not the red DataErrorBanner uses, since this isn't an error).
+function UpdateAvailableBanner() {
+  const { available, latestBuildId, refresh } = useUpdateAvailable();
+  // Tracks WHICH build id was dismissed, not just a boolean -- if a later poll finds a second,
+  // even-newer build after this one was dismissed, the banner reappears for that one rather than
+  // staying silenced forever.
+  const [dismissedBuildId, setDismissedBuildId] = React.useState(null);
+  if (!available || latestBuildId === dismissedBuildId) return null;
+  return div({
+    style: {
+      display: 'flex', alignItems: 'center', gap: 10, padding: '5px 12px',
+      background: 'rgba(59,130,246,.14)', borderBottom: '.5px solid rgba(59,130,246,.45)',
+      fontSize: 11, color: '#93c5fd', fontFamily: 'var(--mono)',
+    },
+  },
+    span({ style: { fontWeight: 700, flexShrink: 0 } }, '⬆ UPDATE AVAILABLE'),
+    span({ style: { flex: '1 1 240px', minWidth: 0 } }, 'A newer version of Meridian has shipped. Refresh when convenient to pick it up.'),
+    h('button', {
+      onClick: refresh,
+      style: { background: 'none', border: '.5px solid #93c5fd', borderRadius: 4, color: '#93c5fd', cursor: 'pointer', fontSize: 10, fontWeight: 700, padding: '2px 8px' },
+    }, 'Refresh now'),
+    h('button', {
+      onClick: () => setDismissedBuildId(latestBuildId),
+      style: { background: 'none', border: 'none', color: '#93c5fd', cursor: 'pointer', fontSize: 13, lineHeight: 1 },
+      title: 'Dismiss (you\'ll be asked again next time a newer version is seen)',
+    }, '✕')
+  );
+}
+
 function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
                     onOpenModal, onLoadFiles, onSaveSession, onRestoreSession, loadMsg, setView,
                     sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
@@ -1234,6 +1268,7 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
 
   return h(React.Fragment, null,
     h(DataErrorBanner),
+    h(UpdateAvailableBanner),
     canViewAsRole && h(ViewAsBanner, { viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, onExit: () => onChangeViewAsRole && onChangeViewAsRole(null) }),
     div({style:{height:44,background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
     display:'flex',alignItems:'center',padding:'0 8px',gap:isMb?4:12,flexShrink:0}},
