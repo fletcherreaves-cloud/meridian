@@ -18,19 +18,19 @@ import { AssignmentCycleError } from '../engine/assignment-graph.js';
 
 describe('viewAsAllowedLocs() -- dual-role scope resolution (2026-11-13)', () => {
   it('a person with ZERO assignmentRows resolves EXACTLY as before (flat-map fallback, unchanged)', () => {
-    const withoutRows = viewAsAllowedLocs('patch', 'Ashley Podroza');
-    const withEmptyRows = viewAsAllowedLocs('patch', 'Ashley Podroza', []);
-    // Ashley Podroza's real supervisorGroups() patch: ['5985','10422','33109'].
+    const withoutRows = viewAsAllowedLocs('patch', 'Ashley Podraza');
+    const withEmptyRows = viewAsAllowedLocs('patch', 'Ashley Podraza', []);
+    // Ashley Podraza's real supervisorGroups() patch: ['5985','10422','33109'].
     expect([...withoutRows].sort()).toEqual(['10422', '33109', '5985']);
     expect([...withEmptyRows].sort()).toEqual(['10422', '33109', '5985']);
   });
 
   it('a person with assignment rows resolves through the graph, not the flat map', () => {
     const rows = [
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01' },
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '10422', start: '2026-01-01' },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01' },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '10422', start: '2026-01-01' },
     ];
-    const allowed = viewAsAllowedLocs('patch', 'Ashley Podroza', rows);
+    const allowed = viewAsAllowedLocs('patch', 'Ashley Podraza', rows);
     // Only the 2 stores named in the graph -- NOT her 3-store flat-map patch (33109 excluded) --
     // proving the graph is consulted first, not blended with the flat map.
     expect([...allowed].sort()).toEqual(['10422', '5985']);
@@ -40,14 +40,14 @@ describe('viewAsAllowedLocs() -- dual-role scope resolution (2026-11-13)', () =>
     // Ashley holds her own AS row (3 stores) AND an OM row overseeing another AS ("Steven
     // Vaughn") whose own patch is 3 different stores -- the exact shape of the owner's report.
     const rows = [
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01' },
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '10422', start: '2026-01-01' },
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '33109', start: '2026-01-01' },
-      { person: 'Ashley Podroza', role: 'om', target_type: 'person', target: 'Steven Vaughn', start: '2026-01-01' },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01' },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '10422', start: '2026-01-01' },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '33109', start: '2026-01-01' },
+      { person: 'Ashley Podraza', role: 'om', target_type: 'person', target: 'Steven Vaughn', start: '2026-01-01' },
       { person: 'Steven Vaughn', role: 'area_supervisor', target_type: 'store', target: '10915', start: '2026-01-01' },
       { person: 'Steven Vaughn', role: 'area_supervisor', target_type: 'store', target: '33704', start: '2026-01-01' },
     ];
-    const allowed = viewAsAllowedLocs('patch', 'Ashley Podroza', rows);
+    const allowed = viewAsAllowedLocs('patch', 'Ashley Podraza', rows);
     // All 5 stores: her own 3 PLUS Steven Vaughn's 2 she oversees as OM -- the bug report's
     // "only shows her supervisor patch" would have stopped at 3.
     expect([...allowed].sort()).toEqual(['10422', '10915', '33109', '33704', '5985']);
@@ -127,15 +127,15 @@ describe('AssignmentsTab (Roles & Assignments editor, 2026-11-13)', () => {
     loadMock.mockResolvedValue([]);
     ({ container, root } = await mount());
     // Real names from constants.js's supervisorGroups()/doGroups.
-    expect(container.textContent).toContain('Ashley Podroza');
+    expect(container.textContent).toContain('Ashley Podraza');
     expect(container.textContent).toContain('Brad Denley');
     expect(container.textContent).toContain('No assignments yet');
   });
 
   it('shows a person\'s existing rows and marks the primary one', async () => {
     loadMock.mockResolvedValue([
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01', end: null, isPrimary: true },
-      { person: 'Ashley Podroza', role: 'om', target_type: 'person', target: 'Steven Vaughn', start: '2026-02-01', end: null, isPrimary: false },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01', end: null, isPrimary: true },
+      { person: 'Ashley Podraza', role: 'om', target_type: 'person', target: 'Steven Vaughn', start: '2026-02-01', end: null, isPrimary: false },
     ]);
     ({ container, root } = await mount());
     expect(container.textContent).toContain('area_supervisor');
@@ -149,14 +149,14 @@ describe('AssignmentsTab (Roles & Assignments editor, 2026-11-13)', () => {
 
   it('clicking "Make primary" calls setPrimaryStaffAssignment with that exact row', async () => {
     loadMock.mockResolvedValue([
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01', end: null, isPrimary: false },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01', end: null, isPrimary: false },
     ]);
     ({ container, root } = await mount());
     const makePrimaryBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Make primary');
     expect(makePrimaryBtn).toBeTruthy();
     await act(async () => { makePrimaryBtn.click(); });
     expect(setPrimaryMock).toHaveBeenCalledWith(expect.objectContaining({
-      person: 'Ashley Podroza', role: 'area_supervisor', target: '5985',
+      person: 'Ashley Podraza', role: 'area_supervisor', target: '5985',
     }));
   });
 
@@ -166,12 +166,12 @@ describe('AssignmentsTab (Roles & Assignments editor, 2026-11-13)', () => {
     const origConfirm = window.confirm;
     window.confirm = vi.fn(() => true);
     loadMock.mockResolvedValue([
-      { person: 'Ashley Podroza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01', end: null, isPrimary: false },
+      { person: 'Ashley Podraza', role: 'area_supervisor', target_type: 'store', target: '5985', start: '2026-01-01', end: null, isPrimary: false },
     ]);
     ({ container, root } = await mount());
     const removeBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Remove');
     await act(async () => { removeBtn.click(); });
-    expect(deleteMock).toHaveBeenCalledWith(expect.objectContaining({ person: 'Ashley Podroza', target: '5985' }));
+    expect(deleteMock).toHaveBeenCalledWith(expect.objectContaining({ person: 'Ashley Podraza', target: '5985' }));
     window.confirm = origConfirm;
   });
 
@@ -213,16 +213,16 @@ describe('AssignmentsTab (Roles & Assignments editor, 2026-11-13)', () => {
   it('the "oversees person" dropdown excludes the person whose own row is being added (no self-reference)', async () => {
     loadMock.mockResolvedValue([]);
     ({ container, root } = await mount());
-    // Find the name label rendered as EXACTLY 'Ashley Podroza' (not a startsWith/contains match,
+    // Find the name label rendered as EXACTLY 'Ashley Podraza' (not a startsWith/contains match,
     // which would false-match an ancestor wrapper whose full textContent happens to begin the
     // same way) and click the "+ Add role" button in that same header row.
-    const nameDiv = [...container.querySelectorAll('div')].find(d => d.textContent === 'Ashley Podroza');
+    const nameDiv = [...container.querySelectorAll('div')].find(d => d.textContent === 'Ashley Podraza');
     expect(nameDiv).toBeTruthy();
     const ashleyAddBtn = nameDiv.parentElement.querySelector('button');
     expect(ashleyAddBtn?.textContent).toBe('+ Add role');
     await act(async () => { ashleyAddBtn.click(); });
     const targetSelect = [...container.querySelectorAll('select')]
       .find(s => [...s.options].some(o => o.text === 'Select who they oversee…'));
-    expect([...targetSelect.options].some(o => o.value === 'Ashley Podroza')).toBe(false);
+    expect([...targetSelect.options].some(o => o.value === 'Ashley Podraza')).toBe(false);
   });
 });

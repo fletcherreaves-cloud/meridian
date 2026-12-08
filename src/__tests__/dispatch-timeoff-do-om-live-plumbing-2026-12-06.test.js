@@ -12,17 +12,15 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { DEF_SETTINGS, doGroups, omGroups, setLiveDoGroups, setLiveOmGroups } from '../constants.js';
 
 afterEach(() => {
-  // Reset doGroups to the seed so later tests in this file see DEF_SETTINGS.doGroups again --
-  // setLiveDoGroups() only overrides when handed a non-empty object, so passing the (non-empty)
-  // seed genuinely clears any prior test's live override rather than leaving it in place.
+  // Reset doGroups/omGroups to their seeds so later tests in this file see DEF_SETTINGS again --
+  // setLiveDoGroups()/setLiveOmGroups() only override when handed a non-empty object, so passing
+  // the (non-empty) seed genuinely clears any prior test's live override rather than leaving it
+  // in place. omGroups' seed was an empty `{}` scaffold when this file was first written (so
+  // setLiveOmGroups({}) was a no-op and there was no way to reset it), but the owner's updated
+  // Organization_Structure.xlsx seeded real OM data on 2026-12-08 (see constants.js' omGroups
+  // comment) -- the seed is non-empty now, so the same reset pattern as doGroups works for it too.
   setLiveDoGroups(DEF_SETTINGS.doGroups);
-  // omGroups has NO equivalent reset: its own seed is `{}`, and setLiveOmGroups({}) is
-  // deliberately a no-op (same guard every live-singleton in this app shares) -- there is no way
-  // to force _liveOmGroups back to "unset" from outside constants.js. This is a real, pre-existing
-  // limitation of the live-singleton pattern itself (shared with operatorGroups/supervisorGroups),
-  // not something introduced here. Worked around by ordering: every test in this file that sets a
-  // live omGroups override runs in the LAST describe block, after the "seed default" assertions
-  // that need the real empty state -- do not reorder those blocks.
+  setLiveOmGroups(DEF_SETTINGS.omGroups);
 });
 
 describe('doGroups() -- seed default', () => {
@@ -57,24 +55,27 @@ describe('setLiveDoGroups() -- live override', () => {
   });
 });
 
-describe('omGroups() -- seed default (empty scaffold)', () => {
-  it('returns DEF_SETTINGS.omGroups ({}) before any live value is set -- an honest empty scope, not a fabricated name', () => {
+describe('omGroups() -- seed default (real data, seeded 2026-12-08)', () => {
+  it('returns DEF_SETTINGS.omGroups before any live value is set', () => {
     setLiveOmGroups(null);
     expect(omGroups()).toBe(DEF_SETTINGS.omGroups);
-    expect(omGroups()).toEqual({});
+  });
+
+  it('the seed has Ashley Podraza + Hugh Bonner (OK, 21 stores total) and Brad Denley (FL, 7 stores)', () => {
+    const groups = DEF_SETTINGS.omGroups;
+    expect(Object.keys(groups).sort()).toEqual(['Ashley Podraza', 'Brad Denley', 'Hugh Bonner']);
+    expect(groups['Ashley Podraza'].length + groups['Hugh Bonner'].length).toBe(21);
+    expect(groups['Brad Denley'].length).toBe(7);
   });
 });
 
-describe('setLiveOmGroups() -- live override (e.g. once the owner populates it via Settings)', () => {
-  it('a live value replaces the empty seed once the owner adds real OM data', () => {
-    setLiveOmGroups({ 'Ashley Podroza': ['6972', '13113'] });
-    expect(omGroups()).toEqual({ 'Ashley Podroza': ['6972', '13113'] });
+describe('setLiveOmGroups() -- live override (e.g. once the owner edits it via Settings)', () => {
+  it('a live value replaces the seed entirely', () => {
+    setLiveOmGroups({ 'Ashley Podraza': ['6972', '13113'] });
+    expect(omGroups()).toEqual({ 'Ashley Podraza': ['6972', '13113'] });
   });
 
-  // Self-contained (sets its own precondition) rather than relying on cross-test reset -- there is
-  // no way to reset _liveOmGroups back to "unset" once any test sets it (see this file's own
-  // afterEach comment on why omGroups' empty seed makes that impossible), so this test must not
-  // assume what the previous test left behind.
+  // Self-contained (sets its own precondition) rather than relying on cross-test reset ordering.
   it('an empty object does NOT override an existing live value', () => {
     setLiveOmGroups({ 'Someone': ['1'] });
     setLiveOmGroups({});

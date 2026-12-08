@@ -10,7 +10,7 @@ import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../l
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
-import { isLoadTraceEnabled, getQuietSummary, onQuietTrace } from '../utils/load-trace.js';
+import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -161,6 +161,17 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
   // This mark answers which, directly, instead of guessing further.
   const _rt0 = performance.now();
   React.useLayoutEffect(() => { _traceRender('AppSidebar', 'render+commit', performance.now() - _rt0); });
+  // Site-health dot for every user (owner ask, 2026-12-09 morning review of the topbar audit's
+  // "normal users should see this too" gap) -- the Developer Strip's red/yellow/green "Startup
+  // load" tile stayed admin-only/opt-in; this reuses the SAME measurement (load-trace.js now
+  // always installs it, not just behind ?trace=1) and the SAME classifyLoadHealth() thresholds,
+  // so the two surfaces can never silently disagree on what counts as slow.
+  const [healthTrace, setHealthTrace] = useState(() => getQuietSummary());
+  useEffect(() => {
+    const unsub = onQuietTrace(s => setHealthTrace(s));
+    const id = setInterval(() => setHealthTrace(getQuietSummary()), 4000);
+    return () => { unsub(); clearInterval(id); };
+  }, []);
   // Owner request 2026-11-03: sidebar defaulted to collapsed (48px, icon-only) on load.
   // Owner reversed 2026-11-05: defaults to EXPANDED (full labeled nav) on load instead -- the
   // icon-only rail read as confusing on first open, not a convenience. Still session-local only,
@@ -759,25 +770,45 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
     ),
 
     // ── Footer status ───────────────────────────────────────────
-    !fullyHidden&&div({style:{borderTop:'.5px solid var(--bdr)',padding:navCollapsed?'10px 0':'10px 12px',
-      flexShrink:0,display:'flex',alignItems:'center',gap:8,justifyContent:navCollapsed?'center':'flex-start'}},
-      // Data live indicator
-      div({style:{width:7,height:7,borderRadius:'50%',flexShrink:0,
-        background:ds&&ds.loaded?'#10b981':'#64748b',
-        boxShadow:ds&&ds.loaded?'0 0 6px rgba(16,185,129,.5)':'none',
-        animation:ds&&ds.loaded?'pulse 2s infinite':'none'}}),
-      // Store/row count RELOCATED into the admin/owner-only Developer Strip (topbar audit,
-      // 2026-12-08), with an honest relabel — it was always measuring `ds.laborRows` (the
-      // legacy MANUAL-upload table), never live cloud data, and the old "N stores · MK rows"
-      // text never said so. Everyone keeps the version number and this one "Data loaded" dot;
-      // see DeveloperStrip (below) for the relocated, relabeled figure.
-      !navCollapsed&&div({style:{fontSize:'9px',color:'var(--text3)',overflow:'hidden'}},
-        div({style:{color:'var(--text2)',fontWeight:600,fontSize:'10px',whiteSpace:'nowrap'}},
-          ds&&ds.loaded?'Data loaded':'No data'),
-        div({style:{whiteSpace:'nowrap',opacity:.75}},
-          'v'+(typeof window!=='undefined'&&window.__MERIDIAN_VERSION__||'—'))
-      )
-    )
+    (() => {
+      // Site-health dot, all users (owner ask 2026-12-09): red/yellow/green on top of the plain
+      // loaded/not-loaded signal this dot has always shown. While loaded but not yet past this
+      // session's first quiet period, default the health read to 'good' (classifyLoadHealth(0))
+      // rather than the helper's 'unknown' gray -- that gray is reserved for "no data at all", and
+      // showing it for a split second right after a successful login reads as a false alarm.
+      const dataLoaded = !!(ds && ds.loaded);
+      const health = dataLoaded ? classifyLoadHealth(healthTrace ? healthTrace.wall : 0) : null;
+      const label = !dataLoaded ? 'No data'
+        : health.state === 'bad' ? 'Very slow load'
+        : health.state === 'slow' ? 'Slow load'
+        : 'Data loaded';
+      const dotColor = dataLoaded ? health.color : '#64748b';
+      const title = !dataLoaded ? 'No data loaded yet'
+        : healthTrace
+        ? 'Startup load ' + (healthTrace.wall >= 1000 ? (healthTrace.wall / 1000).toFixed(1) + 's' : healthTrace.wall + 'ms') + ' · thresholds: ≤5s green / ≤15s yellow / >15s red'
+        : 'Data loaded · measuring startup speed…';
+      return !fullyHidden&&div({style:{borderTop:'.5px solid var(--bdr)',padding:navCollapsed?'10px 0':'10px 12px',
+        flexShrink:0,display:'flex',alignItems:'center',gap:8,justifyContent:navCollapsed?'center':'flex-start'},
+        title},
+        // Data live + health indicator
+        div({style:{width:7,height:7,borderRadius:'50%',flexShrink:0,
+          background:dotColor,
+          boxShadow:dataLoaded?'0 0 6px '+dotColor:'none',
+          animation:dataLoaded?'pulse 2s infinite':'none'}}),
+        // Store/row count RELOCATED into the admin/owner-only Developer Strip (topbar audit,
+        // 2026-12-08), with an honest relabel — it was always measuring `ds.laborRows` (the
+        // legacy MANUAL-upload table), never live cloud data, and the old "N stores · MK rows"
+        // text never said so. Every role keeps this dot + version; it now carries the same
+        // red/yellow/green startup-speed read the Developer Strip's own tile does, not just
+        // admin/owner/opt-in users.
+        !navCollapsed&&div({style:{fontSize:'9px',color:'var(--text3)',overflow:'hidden'}},
+          div({style:{color:'var(--text2)',fontWeight:600,fontSize:'10px',whiteSpace:'nowrap'}},
+            label),
+          div({style:{whiteSpace:'nowrap',opacity:.75}},
+            'v'+(typeof window!=='undefined'&&window.__MERIDIAN_VERSION__||'—'))
+        )
+      );
+    })()
   ));
 }
 
@@ -1402,7 +1433,7 @@ function DeveloperStrip({ ds, sessionBanner, onClearSession }) {
   }, []);
 
   const sbColor = sb.status === 'ok' ? '#34d399' : sb.status === 'error' ? '#f87171' : '#94a3b8';
-  const traceColor = !trace ? '#94a3b8' : trace.wall <= 5000 ? '#34d399' : trace.wall <= 15000 ? 'var(--warn)' : '#f87171';
+  const traceColor = classifyLoadHealth(trace ? trace.wall : null).color;
 
   const manualStores = ds && ds.storeIds ? ds.storeIds.length : null;
   const manualRows = ds && ds.laborRows && ds.laborRows.length > 0 ? Math.floor(ds.laborRows.length / 1000) + 'K' : '0';

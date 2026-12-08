@@ -41,10 +41,10 @@ describe('buildEligibleRoster', () => {
   it('a district/patch-tier holder (target_type person) is listed with loc=null, not crashed on', () => {
     const staffAssignments = [
       { person: 'geid-7', role: 'gm', target_type: 'store', target: '0006972', start: '2026-01-01' },
-      { person: 'Ashley Podroza', role: 'om', target_type: 'person', target: 'geid-7', start: '2026-01-01' },
+      { person: 'Ashley Podraza', role: 'om', target_type: 'person', target: 'geid-7', start: '2026-01-01' },
     ];
     const roster = buildEligibleRoster({ staffAssignments, asOfDate: '2026-06-01' });
-    const om = roster.find(r => r.personKey === 'Ashley Podroza');
+    const om = roster.find(r => r.personKey === 'Ashley Podraza');
     expect(om).toMatchObject({ loc: null, provenance: 'staff_assignment' });
   });
 
@@ -144,9 +144,9 @@ describe('resolveApprovalChain', () => {
   });
 
   it('a district/patch-tier requester (no single store) with no person override falls back to the reports-to graph, not the org default', () => {
-    const staffAssignments = [{ person: 'Hugh Bonner', role: 'vp', target_type: 'person', target: 'Ashley Podroza', start: '2026-01-01' }];
+    const staffAssignments = [{ person: 'Hugh Bonner', role: 'vp', target_type: 'person', target: 'Ashley Podraza', start: '2026-01-01' }];
     const chain = resolveApprovalChain({
-      personId: 'u-ashley', loc: null, routingRows, personKey: 'Ashley Podroza', staffAssignments, asOfDate: '2026-06-01',
+      personId: 'u-ashley', loc: null, routingRows, personKey: 'Ashley Podraza', staffAssignments, asOfDate: '2026-06-01',
     });
     expect(chain).toEqual([{ stepOrder: 1, approverPersonId: null, approverPersonKey: 'Hugh Bonner', escalateAfterHours: null }]);
   });
@@ -159,12 +159,12 @@ describe('resolveApprovalChain', () => {
   });
 
   it('a district/patch-tier requester with no graph overseer and no org default returns [] rather than throwing', () => {
-    const chain = resolveApprovalChain({ personId: 'u-nobody', loc: null, routingRows: [], personKey: 'Ashley Podroza', staffAssignments: [] });
+    const chain = resolveApprovalChain({ personId: 'u-nobody', loc: null, routingRows: [], personKey: 'Ashley Podraza', staffAssignments: [] });
     expect(chain).toEqual([]);
   });
 
   it('a district/patch-tier requester with no graph overseer DOES fall through to the org default when one exists', () => {
-    const chain = resolveApprovalChain({ personId: 'u-nobody', loc: null, routingRows, personKey: 'Ashley Podroza', staffAssignments: [] });
+    const chain = resolveApprovalChain({ personId: 'u-nobody', loc: null, routingRows, personKey: 'Ashley Podraza', staffAssignments: [] });
     expect(chain.map(s => s.approverPersonId)).toEqual(['org-default-1']);
   });
 
@@ -179,12 +179,12 @@ describe('resolveApprovalChain', () => {
 
 describe('nextOverseerOf', () => {
   it('returns the current holder of a district/patch person target, as-of the given date', () => {
-    const staffAssignments = [{ person: 'Hugh Bonner', role: 'vp', target_type: 'person', target: 'Ashley Podroza', start: '2026-01-01' }];
-    expect(nextOverseerOf({ personKey: 'Ashley Podroza', asOfDate: '2026-06-01', staffAssignments })).toBe('Hugh Bonner');
+    const staffAssignments = [{ person: 'Hugh Bonner', role: 'vp', target_type: 'person', target: 'Ashley Podraza', start: '2026-01-01' }];
+    expect(nextOverseerOf({ personKey: 'Ashley Podraza', asOfDate: '2026-06-01', staffAssignments })).toBe('Hugh Bonner');
   });
 
   it('returns null when nobody oversees that person (e.g. omGroups seeded empty -- a real, pre-existing gap)', () => {
-    expect(nextOverseerOf({ personKey: 'Ashley Podroza', asOfDate: '2026-06-01', staffAssignments: [] })).toBeNull();
+    expect(nextOverseerOf({ personKey: 'Ashley Podraza', asOfDate: '2026-06-01', staffAssignments: [] })).toBeNull();
   });
 
   it('returns null for a falsy personKey without throwing', () => {

@@ -50,10 +50,10 @@ function findButton(container, text) {
 
 beforeEach(() => { vi.clearAllMocks(); });
 
-// An org-assignment candidate (provenance !== 'lifelenz', no personId) -- exactly Ashley Podroza's
+// An org-assignment candidate (provenance !== 'lifelenz', no personId) -- exactly Ashley Podraza's
 // and Hugh Bonner's real shape: assigned in the org roster, no Time Off account yet.
 const roster = [{
-  key: 'ash1', name: 'Ashley Podroza', loc: '6972', personKey: 'org-ash1',
+  key: 'ash1', name: 'Ashley Podraza', loc: '6972', personKey: 'org-ash1',
   provenance: 'staff_assignment', preferredEmail: 'Ashley@mcdok.com',
 }];
 
@@ -63,7 +63,7 @@ describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in l
     const { container } = await mount(React.createElement(AdminSyncTab, {
       roster, accountStatus: [], dismissals: [], statusChanges: null, onChanged,
     }));
-    expect(container.textContent).toContain('Ashley Podroza');
+    expect(container.textContent).toContain('Ashley Podraza');
     await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('Ashley@mcdok.com');

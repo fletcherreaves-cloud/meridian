@@ -32,7 +32,7 @@ const REAL_ROWS = [
   ['Location Profile'],
   HEADER,
   [3708, 'Ryan Thorley', 'Ryan@mcdok.com', null, 'MCDOK', 'Robert Spencer', null, 'Robert@mcdok.com', 'Cinthya Armedariz', 'Cinthya@mcdok.com', 'mcdok.com'],
-  [5985, 'Rick/Kathy Thorley', 'rick@mcdok.com', 'kathy@mcdok.com', 'MCDOK', 'Ashley Podroza', null, 'Ashley@mcdok.com', 'Stacey Hyatt', 'Stacey@mcdok.com', 'mcdok.com'],
+  [5985, 'Rick/Kathy Thorley', 'rick@mcdok.com', 'kathy@mcdok.com', 'MCDOK', 'Ashley Podraza', null, 'Ashley@mcdok.com', 'Stacey Hyatt', 'Stacey@mcdok.com', 'mcdok.com'],
   [6972, 'Ryan Thorley', 'Ryan@mcdok.com', null, 'MCDOK', 'Robert Spencer', null, 'Robert@mcdok.com', 'Nick Rice', 'Nick@mcdok.com', 'mcdok.com'], // Robert Spencer repeats -- same supervisor, 2nd store
   ['Above Store', 'Hugh Bonner', 'Hugh@mcdok.com', null, 'MCDOK', null, null, null, null, null, 'mcdok.com'], // not a real store -- excluded (same STORE_NAMES gate as count-days/tax-rates)
   [6178, 'Jacob Thorley', 'Jacob@emeraldarches.com', null, 'Emerald Arches', 'Mary Ratliff', null, 'Mary@emeraldarches.com', 'Janet Jeter', 'Janet@emeraldarches.com', 'emeraldarches.com'],

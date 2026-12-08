@@ -1,23 +1,16 @@
 // @ts-nocheck
-export default {version:'5.994', date:'2026-12-08', changes:[
-  'Time Off: a non-admin approver (anyone who oversees at least one pending request, but holds ' +
-  'no Time Off Admin grant) now gets a read-only Settings tab -- Grant & Carryover (accrual ' +
-  'rules, carryover caps, the vacation self-service lockdown state + its employee-facing ' +
-  'message) and Blackout Dates, the two things an approver actually needs to judge a request ' +
-  'against. Time Off Admins and Teams (approval routing) stay admin-only and are never rendered ' +
-  'for this viewer, even as tab labels -- the first is purely administrative, the second is a ' +
-  'real conflict-of-interest risk if an approver could edit their own routing chain.',
-  'Measured first: ApprovalsTab\'s existing blackoutOverrideInfo() only ever surfaced a conflict ' +
-  'for the ONE request being decided, never the general policy list -- this is a real, ' +
-  'previously-missing surface, not a duplicate of something that already existed.',
-  'AdminGrantCarryoverTab and AdminBlackoutsTab each take a new `readOnly` prop (default false) ' +
-  '-- every hook still runs unconditionally (rules-of-hooks), then a single early return renders ' +
-  'a plain summary/list with zero inputs and zero Save/Add/Edit/Remove controls. Admin behavior ' +
-  'is unchanged when the prop is omitted. visibleTimeOffTabs() now shows `settings` for ' +
-  '`isAdmin || iOversee`; the real admin\'s own View As Role sandbox ("View as GM") correctly ' +
-  'shows/hides it exactly as a real GM in that scope would see it, so the owner can verify this ' +
-  'himself. 11 new tests (dispatch-approver-settings-visibility-2026-12-08.test.js), 1 existing ' +
-  'expectation updated to match the new, intentional tab-bar behavior. Full reasoning and the ' +
-  'judgment calls (Teams excluded as a conflict-of-interest risk; the per-title benefit guide ' +
-  'included under "accrual rules") in memory/finding-approver-settings-visibility-2026-12-08.md.',
+export default {version:'5.994', date:'2026-12-09', changes:[
+  'Real OM (Operations Manager) org data, seeded from the owner\'s updated ' +
+  'Organization_Structure.xlsx (new DO/OM columns on the Locations sheet). ' +
+  'DEF_SETTINGS.omGroups was an empty scaffold since it was first added -- "no OM names ' +
+  'seeded yet" -- now holds the real assignment (Ashley Podraza + Hugh Bonner covering the 21 ' +
+  'Oklahoma stores, Brad Denley all 7 Florida stores; several stores show the DO also as OM, ' +
+  'which is the real org chart where that seat is vacant, not a data error). doGroups was ' +
+  're-checked against the same file and already matched exactly (Hugh Bonner 21 / Brad Denley ' +
+  '7) -- no change needed there. Time Off\'s org-tier reports (omGroups()) pick this up with ' +
+  'no further change via the existing live-singleton fallback. App.js\'s settings merge (both ' +
+  'the localStorage-seed path and the Supabase app_settings hydration path) now also merges ' +
+  'doGroups/omGroups the same way operators/supervisorGroups already were, so a previously ' +
+  'persisted empty omGroups:{} can\'t shallow-overwrite the new seed for the panels that read ' +
+  'settings.omGroups directly (One-Pager scope picker, Settings org-chart dropdown, nav).',
 ]}
