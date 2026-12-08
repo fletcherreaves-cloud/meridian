@@ -238,6 +238,13 @@ const NewsPanel = lazyPanel(() => import('../views/news-panel.js').then(m => ({ 
 const SecurityPanel = lazyPanel(() => import('../views/security-panel.js').then(m => ({ default: m.SecurityPanel })), 'security');
 const AccessLogPanel = lazyPanel(() => import('../views/access-log.js').then(m => ({ default: m.AccessLogPanel })), 'access-log');
 const TimeOffPanel = lazyPanel(() => import('../views/time-off.js').then(m => ({ default: m.TimeOffPanel })), 'time-off');
+// Session-security (owner ask, live, 2026-12-08) -- PIN step-up gate for full-access accounts
+// ONLY. Wraps TimeOffPanel at the regular route render below; the MinimalTimeOffShell branch
+// above it (timeOffOnlyRestricted accounts) renders TimeOffPanel directly, with no PIN gate --
+// those accounts get a forced-fresh-login requirement instead (src/components/AuthGate.js), not
+// a second, stacked check. Same lazy chunk as TimeOffPanel (both come from time-off.js), so this
+// costs nothing extra in the entry bundle.
+const TimeOffPinGate = lazyPanel(() => import('../views/time-off.js').then(m => ({ default: m.TimeOffPinGate })), 'time-off-pin-gate');
 const StreamHealthPanel = lazyPanel(() => import('../views/stream-health.js').then(m => ({ default: m.StreamHealthPanel })), 'stream-health');
 const CompositeIndicesPanel = lazyPanel(() => import('../views/composite-indices.js').then(m => ({ default: m.CompositeIndicesPanel })), 'composite-indices');
 // ForecastExceptionsPanel — Forecasting Command Center Phase 2 (memory/plan-forecasting-command-
@@ -5715,7 +5722,7 @@ function App() {
         subtitle:'Vacation & PTO',
         onBack:()=>goRoute(null),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(TimeOffPanel,{onClose:()=>goRoute(null),initialApprovalRequestId:timeOffReqId,viewAsRole,viewAsScope})),
+      }, h(TimeOffPinGate, null, h(TimeOffPanel,{onClose:()=>goRoute(null),initialApprovalRequestId:timeOffReqId,viewAsRole,viewAsScope}))),
       routePanel==='stream-health'&&h(RoutePanelShell,{
         title:'📡 Stream Health',
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',

@@ -1,21 +1,32 @@
 // @ts-nocheck
 export default {version:'5.989', date:'2026-12-08', changes:[
-  'Crash reporting, round 2 (owner ask: "need to build in error handling... that works with ' +
-  'everyone"). Two new `window` listeners (`error`/`unhandledrejection`, src/lib/' +
-  'global-error-handlers.js) catch what a React ErrorBoundary structurally cannot -- an ' +
-  'exception thrown in an event handler/async callback, or an unhandled Promise rejection -- ' +
-  'and report through the same pipeline the ErrorBoundary already used (live since v5.653). ' +
-  'The top-level (whole-app) crash screen is friendlier now: "Something went wrong" + a Reload ' +
-  'button + a small Error ID/timestamp, with the raw message/stack moved behind a "Show ' +
-  'technical details" toggle instead of always on screen. Captures now include which screen ' +
-  '(view), which build (currentBuildId()), and who (resolved server-side from auth.uid(), never ' +
-  'trusted from the client) -- `runtime_error_reports`\' RLS is tightened to admin/owner-only ' +
-  'SELECT, and the write path moved to a SECURITY DEFINER RPC (report_client_error) so that ' +
-  'tightened read access can\'t silently break the existing dedup-by-fingerprint design for a ' +
-  'non-admin user. New admin-only "Crash Reports" card in Admin > 🛠 Dev: newest-first, ' +
-  'filterable, click a row for the full stack. Per-panel crash containment (lazyPanel\'s compact ' +
-  'ErrorBoundary) already existed (dispatch #79) and needed no changes. Scope note: this (and ' +
-  'any in-page code) can never catch a true browser-process crash (OOM, "Aw, Snap!") -- only a ' +
-  'JS-level exception. supabase/schema-client-error-reports-2026-12-08.sql still needs the ' +
-  'owner to run it once. See memory/finding-crash-reporting-2026-12-08.md.',
+  'Session security: Time-Off-only accounts now force a fresh sign-in every new tab/browser ' +
+  'session instead of silently restoring the persisted Supabase session -- these accounts hold ' +
+  'personal PTO data and live on shared/handoff devices (a store computer, a passed-around ' +
+  'phone), owner\'s own framing. Detected via the SAME isRestrictedToTimeOffOnly/' +
+  'panel_access_overrides pipeline App.js already uses for MinimalTimeOffShell, not a second ' +
+  'detection mechanism; enforced via a per-tab sessionStorage proof (clears on tab/browser ' +
+  'close) set the moment a real fresh sign-in completes. Full-access accounts are completely ' +
+  'unaffected -- they keep the app-wide persisted session they already had.',
+  'Session security: a new PIN step-up gate in front of the Time Off panel, for full-access ' +
+  'accounts only (Time-Off-only accounts get the forced-fresh-login treatment above instead, ' +
+  'not a second, stacked check). 4-digit PIN, hashed/compared entirely server-side via pgcrypto ' +
+  '(crypt()/gen_salt(\'bf\')) inside three new SECURITY DEFINER RPCs -- a PIN is never stored, ' +
+  'compared, or even selectable in plaintext from the client. Skippable once on first setup; ' +
+  'unlocks for the rest of the browser tab\'s life once entered; 5 wrong attempts locks out for ' +
+  '5 minutes; "Forgot PIN?" resets via the person\'s own already-valid, already-signed-in app ' +
+  'session (no second magic-link round trip -- that login already is the identity proof).',
+  'Session security: a new admin-triggerable "Force fresh login" action (Time Off > Users, same ' +
+  'row-action convention as Make Admin/Role & Stores, same mySuperAdmin gate) -- the real-intent ' +
+  'mapping of the owner\'s "force password reset on primary login" fail-safe ask onto an app ' +
+  'that has no passwords at all. Reuses the exact same "reject the persisted session, require a ' +
+  'fresh sign-in next load" mechanism as the Time-Off-only case above, but as a ONE-SHOT flag ' +
+  '(profiles.force_relogin_at) for ANY profile, cleared automatically the instant that person ' +
+  'completes a real fresh sign-in -- never a standing restriction for a full-access user.',
+  'New migrations: schema-time-off-pin-2026-12-08.sql (timeoff_pin_hash/_fail_count/' +
+  '_locked_until + has_timeoff_pin()/set_timeoff_pin()/verify_timeoff_pin() RPCs), ' +
+  'schema-force-relogin-2026-12-08.sql (force_relogin_at + admin_force_relogin()/' +
+  'clear_force_relogin() RPCs). Verified live against the real Supabase project. 34 new tests ' +
+  '(dispatch-session-security-2026-12-08.test.js, dispatch-force-fresh-login-2026-12-08.test.js). ' +
+  'Full design + judgment calls: memory/finding-timeoff-pin-session-2026-12-08.md.',
 ]}
