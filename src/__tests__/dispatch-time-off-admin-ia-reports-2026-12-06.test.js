@@ -153,9 +153,14 @@ describe('visibleTimeOffTabs (pure)', () => {
     expect(tabs.map(t => t.id)).toEqual(['request', 'calendar']);
   });
 
-  it('a non-admin who oversees a pending request sees Approvals, nothing else admin-only', () => {
+  // Changed 2026-12-08 (approver settings-visibility dispatch, see
+  // memory/finding-approver-settings-visibility-2026-12-08.md): a non-admin overseer now also
+  // gets a Settings tab -- AdminSettingsTab renders it read-only and restricted to Grant &
+  // Carryover / Blackout Dates for this viewer (see dispatch-approver-settings-visibility-
+  // 2026-12-08.test.js). Still nothing from Users/Reports, which stay isAdmin-only.
+  it('a non-admin who oversees a pending request sees Approvals and a (read-only) Settings, nothing else admin-only', () => {
     const tabs = visibleTimeOffTabs({ isAdmin: false, iOversee: true });
-    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals']);
+    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'settings']);
   });
 
   it('an admin sees every flat peer tab, Approvals included, even with nothing pending (the documented judgment call)', () => {
