@@ -5479,7 +5479,7 @@ export function TimeOffHelpModal({ me, onClose }) {
     sent
       ? div({ style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' } },
           div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--good)' } }, 'Sent -- thanks.'),
-          div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'Molly will follow up if there\'s anything to respond to.'),
+          div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'We\'ll follow up if there\'s anything to respond to.'),
           btn({ onClick: () => setSent(false), style: { fontSize: 12, fontWeight: 700, color: 'var(--text2)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 } }, 'Send another'),
         )
       : div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
