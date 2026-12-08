@@ -1,7 +1,15 @@
 // @ts-nocheck
 // ── Meridian First-Run Tutorial / Walkthrough ────────────────────────────────
-// Triggered automatically on first launch (localStorage 'mf_tutorial_v1' unset).
-// Re-launchable from the Help panel at any time.
+// Manual-replay only since the onboarding-tour collision fix (2026-12-08,
+// memory/finding-onboarding-tour-collision-fix-2026-12-08.md). This used to also fire
+// automatically on first launch (bare localStorage 'mf_tutorial_v1' check, no role/anchor
+// awareness) -- that collided with src/components/OnboardingTour.js's own independent
+// first-sign-in tour, and its 9 steps name specific panels (Priority Brief, Food Cost, Guest
+// Voice, ...) some roles can't open. OnboardingTour is now the only tour that fires on its own;
+// this component only opens via App.js's "Start Tour" button (WorkflowGuidePanel's
+// onStartTour), which calls resetTutorial() + shows it explicitly. shouldShowTutorial() below
+// is kept only as a read-back of the legacy flag -- App.js's showTutorial state no longer calls
+// it to decide whether to auto-show.
 import * as React from 'react';
 
 const h = React.createElement;

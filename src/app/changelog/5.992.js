@@ -1,32 +1,32 @@
 // @ts-nocheck
 export default {version:'5.992', date:'2026-12-08', changes:[
-  'Time Off > Admin > Reports: new "PTO Summary" tab -- the comprehensive scoped PTO report ' +
-  'from the long-pending backlog item (no surviving written spec beyond its one-line title). ' +
-  'Re-measured first against everything the 2026-12-06/07 Reports push already shipped ' +
-  '(Balances Report, Detail, Snapshot, Eligibility, Denied Requests, Audit Log, all already ' +
-  'scoped via the same Organization/Operator/DO/OM/Patch/Location/Individual/Custom tier ' +
-  'picker) -- real gap found: nothing rolled current balances + YTD usage + upcoming/scheduled ' +
-  'time off + denial history + carryover/forfeiture risk into ONE screen/export for a scope, ' +
-  'so answering "where do we stand on PTO across my patch" took four separate tabs.',
-  'New engine function timeOffComprehensiveReport() (src/engine/time-off.js) re-uses ' +
-  'timeOffUtilizationReport (balances/usage/at-risk) and timeOffDetailReport (requests) rather ' +
-  'than re-deriving any balance or accrual math -- its only job is the per-person union of both ' +
-  '(including anyone with an upcoming/denied request but no balance row yet) plus a plain ' +
-  'status+date filter for "upcoming" (approved, not yet fully in the past) and "denied" (year-' +
-  'independent). New timeOffComprehensiveReportRows() for the CSV/PDF export -- same ' +
-  '{headers,rows} shape and exportReportCSV/exportReportPDF utilities every other Reports tab ' +
-  'already uses. New AdminComprehensiveReportTab (views/time-off.js): KPI tiles (people, days ' +
-  'granted, days used YTD, utilization %, upcoming, denied, at-risk of forfeiture), a one-line ' +
-  'action banner (voice-by-role standing rule), and a per-person table -- reuses the existing ' +
-  'shared scope card/tier picker, no new scoping logic.',
-  '13 new tests (dispatch-pto-comprehensive-report-2026-12-08.test.js): engine-level coverage ' +
-  'of the union case, the in-progress-vs-already-ended upcoming cutoff, scope narrowing, ' +
-  'carryover-rule sensitivity, and the CSV row shape; render-level coverage that the new tab ' +
-  'wires into AdminReportsTab, shows every KPI, offers CSV/PDF export, and narrows with the ' +
-  'shared scope card. One pre-existing test (deny-reason-2026-12-06) had a too-broad "container ' +
-  'never contains the bare substring PTO" assertion that the new sub-nav label legitimately ' +
-  'tripped -- narrowed to the exact row text it was really checking for, same behavior covered. ' +
-  'Full suite green, build clean. See ' +
-  'memory/finding-pto-comprehensive-report-2026-12-08.md for the full inventory this was built ' +
-  'from.',
+  'Onboarding-tour collision fix (overnight follow-on, implementing Finding 1 of ' +
+  'memory/plan-help-docs-ux-structure-2026-12-08.md). App.js mounted TWO unrelated first-run ' +
+  'tour components unconditionally: OnboardingTour.js (narrow 4-step spotlight on shell ' +
+  'landmarks -- sidebar, Home, scope filter, bell -- anchor-skip-safe, fires via a sessionStorage ' +
+  'flag on the real first-sign-in path) and tutorial.js\'s TutorialOverlay (older 9-step ' +
+  'full-screen modal naming specific panels by label, fired automatically via a bare ' +
+  '`shouldShowTutorial()` localStorage check with no role or anchor awareness). Both could show ' +
+  'at once for a brand-new user\'s first sign-in -- nobody designed this as a sequence.',
+  'Fix: TutorialOverlay no longer auto-fires. `showTutorial`\'s initial state is now a hardcoded ' +
+  '`false` instead of `shouldShowTutorial()`; the import is removed from App.js. TutorialOverlay ' +
+  'itself is NOT deleted -- WorkflowGuidePanel\'s "Start Tour" button (Workflow panel) is a real, ' +
+  'pre-existing manual replay entry point and still works (resetTutorial() + setShowTutorial(true), ' +
+  'the one remaining call site). OnboardingTour is now the sole tour that can fire on its own.',
+  'OnboardingTour needed no new canSeePanel/seesPanel gating: its 4 spotlight anchors ' +
+  '(sidebar/home/scope-filter/bell) are shell chrome, not permission-gated panel-registry ' +
+  'entries -- confirmed none of the four IDs exist in PANEL_BY_ID -- so there is no panel-access ' +
+  'step for any role to be denied. Its existing anchor-skip-safe behavior (silently advancing ' +
+  'past a missing DOM anchor) already covers the real remaining case.',
+  'A Time-Off-only restricted user (dispatch 2026-12-06\'s panel_access_overrides lockdown) was ' +
+  'already structurally excluded from BOTH tours before this fix, not just TutorialOverlay: ' +
+  'App.js\'s `timeOffOnlyRestricted` early return (MinimalTimeOffShell) happens before either ' +
+  'tour\'s render call in source order, so neither is ever mounted for that user. Documented and ' +
+  'pinned by a new source-order test rather than left as an unverified assumption.',
+  '9 new tests (dispatch-onboarding-tour-collision-fix-2026-12-08.test.js): the auto-fire removal, ' +
+  'the one remaining manual-replay call site, the pre-fix collision precondition still holding at ' +
+  'the shouldShowTutorial() level (proving this wasn\'t already a dead scenario), the early-return- ' +
+  'before-both-tours source ordering, isRestrictedToTimeOffOnly false for every real role template ' +
+  'today and true for a real narrow override set, and the anchor/panel-registry disjointness check. ' +
+  'Full suite green, build clean. See memory/finding-onboarding-tour-collision-fix-2026-12-08.md.',
 ]}
