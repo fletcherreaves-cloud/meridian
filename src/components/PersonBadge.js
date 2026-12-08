@@ -137,7 +137,12 @@ export function UnderlineTabs({ tabs, value, onChange }) {
   // tab's border no longer lines up under its own label once a sibling wraps below it), so this
   // is the fix, not a narrower one. `overflowX:'auto'`, not `hidden`, per the panel contract's
   // existing mobile-scroll convention for wide content.
-  return div({ style: { display: 'flex', gap: 4, flexWrap: 'nowrap', overflowX: 'auto', WebkitOverflowScrolling: 'touch', borderBottom: '.5px solid var(--bdr)' } },
+  // overflowY pinned to 'hidden' explicitly (owner report, 2026-12-08: "remove the vertical
+  // scroll altogether" on exactly this component) -- per the CSS overflow spec, leaving
+  // overflow-y unset while overflow-x is a scrolling value computes it to 'auto' on that axis
+  // too, so this row could still show an unwanted vertical scrollbar the moment it's a pixel
+  // taller than its box. Pinning it removes that axis entirely.
+  return div({ style: { display: 'flex', gap: 4, flexWrap: 'nowrap', overflowX: 'auto', overflowY: 'hidden', WebkitOverflowScrolling: 'touch', borderBottom: '.5px solid var(--bdr)' } },
     (tabs || []).map(t => h('button', {
       key: t.id, type: 'button', onClick: () => onChange(t.id),
       style: {
@@ -175,9 +180,10 @@ export function CapsuleToggle({ options, value, onChange }) {
   // Same mobile-scroll fix as UnderlineTabs above (owner report, 2026-12-07) -- a wrapped capsule
   // (e.g. the Reports "Scope" tier picker, which can run to 7 options) used to stack onto a
   // second row on a narrow screen; this keeps it one line and scrollable instead.
+  // overflowY:'hidden' pinned explicitly, same reasoning as UnderlineTabs above.
   return div({ style: {
     display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--surf2)',
-    borderRadius: 11, padding: 4, flexWrap: 'nowrap', overflowX: 'auto', WebkitOverflowScrolling: 'touch', maxWidth: '100%',
+    borderRadius: 11, padding: 4, flexWrap: 'nowrap', overflowX: 'auto', overflowY: 'hidden', WebkitOverflowScrolling: 'touch', maxWidth: '100%',
   }, role: 'group' },
     (options || []).map(opt => {
       const active = opt.id === value;

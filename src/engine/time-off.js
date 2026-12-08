@@ -829,6 +829,24 @@ export function daysRequested(startDate, endDate) {
   return Math.round((e - s) / 86400000) + 1;
 }
 
+// ── Admin-entered partial (fractional) day amounts (owner ask, 2026-12-08) ───────────────────────
+// Self-service RequestTab stays whole-day-only (daysRequested() above, unchanged) -- this is the
+// one path an admin can use to log a real, already-approved time_off_requests row for a
+// fractional amount (e.g. 0.5, 1.25), via the Users tab's "Log Partial Day" action. Quarter-day
+// increments only (owner-confirmed, 2026-12-08: "I am good with .25 increments") -- never an
+// arbitrary float like 0.33, which would silently misreport in every day-count display across
+// the app. `time_off_requests.days_requested` is `numeric` with no integer CHECK (confirmed
+// against the live schema before this was built), so no DB change was needed -- this is the one
+// new validation gate on the admin-entry path, not a schema change.
+export function isValidPartialDays(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return false;
+  // Multiply by 4 and compare to the nearest integer, with a small epsilon for float rounding
+  // (0.1 + 0.2-style binary floating-point error, not a real quarter-day violation).
+  const quarters = v * 4;
+  return Math.abs(quarters - Math.round(quarters)) < 1e-9;
+}
+
 // ── Holiday bucket (owner ask, 2026-12-08, against the real 2027 MCDOK Manager Benefit Guide's
 // Holiday policy page -- see HOLIDAY_MONTHS' own header in time-off-grants.js for the full
 // citation). Three guidelines enforced here, pure/testable; the request-submission UI (RequestTab)

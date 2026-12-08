@@ -43,7 +43,7 @@ import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
 import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
-  daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
+  daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange,
@@ -605,7 +605,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
 
         div(null,
           div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 8 } }, 'Who will review this'),
-          div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', paddingBottom: 4 } },
+          div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', overflowY: 'hidden', paddingBottom: 4 } },
             [{ name: me?.name || me?.email || 'You', role: me?.role, you: true }, ...previewChain].map((s, i, arr) => ([
               i > 0 && div({ key: 'line' + i, style: { height: 2, background: 'var(--bdr2)', flex: '1 0 20px', marginTop: 14, minWidth: 20 } }),
               div({ key: 'step' + i, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, width: 84, flexShrink: 0 } },
@@ -2288,6 +2288,67 @@ export function TimeOffProfileScreen({ me, onBack }) {
   );
 }
 
+// ── Log Partial Day (owner ask, 2026-12-08) ──────────────────────────────────────────────────────
+// Admin-only. Creates a REAL, already-approved time_off_requests row for a fractional amount of
+// days -- not a raw balance edit (that's what the "Adjust" button next to it already does; see
+// its own comment above AdminUsersTab for why that one stays a balance-only tool). Reuses
+// submitTimeOffRequest/decideTimeOffRequest verbatim, the SAME two functions the self-service
+// RequestTab and Approvals already call -- so this entry is indistinguishable downstream (Team
+// Calendar, reports, the balance-deduction trigger) from a normal employee-submitted, admin-
+// approved request. Self-service itself is untouched and stays whole-day-only.
+// Holiday bucket is deliberately NOT offered here (owner-confirmed, 2026-12-08) -- it's already
+// hard-locked to exactly 1 whole day by its own CHECK constraint
+// (schema-time-off-holiday-2026-12-08.sql), a separate schema decision from this feature.
+function LogPartialDayModal({ row, onClose, onSaved, me }) {
+  const [bucket, setBucket] = useState('vacation');
+  const [date, setDate] = useState(dKey(new Date()));
+  const [daysStr, setDaysStr] = useState('0.5');
+  const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const days = Number(daysStr);
+  const valid = isValidPartialDays(days);
+
+  async function submit() {
+    if (!valid) { setMsg('Enter a positive number of days in 0.25-day increments (e.g. 0.5, 0.75, 1.25).'); return; }
+    setSaving(true); setMsg('');
+    const { error, id } = await submitTimeOffRequest({
+      personId: row.personId, loc: row.loc, bucket, startDate: date, endDate: date, daysRequested: days,
+      note: note || `Logged by admin (${me?.name || me?.email || 'admin'})`,
+    });
+    if (error) { setSaving(false); setMsg('Could not log: ' + error); return; }
+    const dec = await decideTimeOffRequest({ id, status: 'approved' });
+    setSaving(false);
+    if (dec.error) { setMsg('Entry created, but could not auto-approve: ' + dec.error); return; }
+    onSaved();
+    onClose();
+  }
+
+  return h(ModalShell, { title: `Log Partial Day — ${row.name}`, subtitle: 'Creates a real, already-approved time off entry for a fractional amount of days', onClose },
+    div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+      div(null,
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, display: 'block', marginBottom: 4 } }, 'Bucket'),
+        h('select', { value: bucket, onChange: e => setBucket(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          h('option', { value: 'vacation' }, 'Vacation'), h('option', { value: 'pto' }, 'PTO'))),
+      div(null,
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, display: 'block', marginBottom: 4 } }, 'Date'),
+        h('input', { type: 'date', value: date, onChange: e => setDate(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      div(null,
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', fontWeight: 700, display: 'block', marginBottom: 4 } }, 'Days (0.25 increments)'),
+        h('input', { type: 'number', step: '0.25', min: '0.25', value: daysStr, onChange: e => setDaysStr(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      h('textarea', { value: note, onChange: e => setNote(e.target.value), placeholder: 'Note (optional)', rows: 2,
+        style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', resize: 'vertical' } }),
+      msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
+      btn({ onClick: submit, disabled: saving || !valid,
+        style: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: (saving || !valid) ? .6 : 1, alignSelf: 'flex-start' } },
+        saving ? 'Logging…' : 'Log entry'),
+    ));
+}
+
 const _TIER_COLOR = {
   'General Manager': 'var(--accent,#f5bc00)', 'Shift Manager': 'var(--good)', 'Department Manager': 'var(--text2)',
   Supervisor: 'var(--warn)', OM: 'var(--warn)', DO: 'var(--crit)', VP: 'var(--crit)', Unclassified: 'var(--text3)',
@@ -2354,6 +2415,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // key per row, so a busy/message state on one person's row never bleeds into another's.
   const [forceReloginBusy, setForceReloginBusy] = useState(null);
   const [forceReloginMsg, setForceReloginMsg] = useState({});
+  // "Log Partial Day" (owner ask, 2026-12-08) -- row currently open in the fractional-day modal.
+  const [partialDayTarget, setPartialDayTarget] = useState(null);
   async function forceRelogin(row) {
     if (!row.personId) return;
     if (typeof window !== 'undefined' && window.confirm &&
@@ -2669,7 +2732,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         options: [{ id: 'name', label: 'Name A–Z' }, { id: 'tier', label: 'Group by tier' }],
       }),
     ),
-    card(div({ style: { overflowX: 'auto' } },
+    card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
       div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
         ...['name', 'status'].map(col =>
@@ -2790,7 +2853,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
                     div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies) : '—'),
                     row.personId && btn({ onClick: () => openEdit(row), title: 'Adjust Vacation/PTO',
-                      style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust')),
+                      style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust'),
+                    // "Log Partial Day" (owner ask, 2026-12-08) -- distinct from "Adjust" just to
+                    // its left: Adjust edits the raw balance total with no date or audit trail;
+                    // this creates a real, dated, already-approved request for a fractional
+                    // amount, visible on the Team Calendar like any other entry.
+                    row.personId && btn({ onClick: () => setPartialDayTarget(row), title: 'Log a dated, fractional-day time off entry (e.g. half a day)',
+                      style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, '½ Day')),
                   h(GrantSourceBadge, { grantSource: vac?.grantSource })),
             isEditing
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
@@ -2827,6 +2896,9 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
     roleStoresTarget && h(RoleStoresEditModal, {
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
+    }),
+    partialDayTarget && h(LogPartialDayModal, {
+      row: partialDayTarget, me, onSaved: onChanged, onClose: () => setPartialDayTarget(null),
     }),
   );
 }
@@ -3071,7 +3143,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'New or possibly eligible'),
         h(StatusPill, { label: String(newOrEligible.length), tone: newOrEligible.length ? 'warn' : 'muted' })),
       !newOrEligible.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
-        : div({ style: { overflowX: 'auto' } }, _syncTableHeader(), newOrEligible.map((row, idx) => syncRow(row, idx, newOrEligible.length, row => [
+        : div({ style: { overflowX: 'auto', overflowY: 'hidden' } }, _syncTableHeader(), newOrEligible.map((row, idx) => syncRow(row, idx, newOrEligible.length, row => [
             // Task 2 (2026-12-07): most useful on exactly the rows Task 1 couldn't auto-resolve
             // (a name mismatch, e.g. married/maiden name) -- but offered on every row here, since
             // an admin can spot the SAME person under any "possibly eligible" reason, not only a
@@ -3089,7 +3161,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'Flagged inactive'),
         h(StatusPill, { label: String(flaggedInactive.length), tone: flaggedInactive.length ? 'crit' : 'muted' })),
       !flaggedInactive.length ? div({ style: { padding: '0 14px 14px', fontSize: 12, color: 'var(--text3)' } }, 'Nothing to review.')
-        : div({ style: { overflowX: 'auto' } }, _syncTableHeader(), flaggedInactive.map((row, idx) => syncRow(row, idx, flaggedInactive.length, row => [
+        : div({ style: { overflowX: 'auto', overflowY: 'hidden' } }, _syncTableHeader(), flaggedInactive.map((row, idx) => syncRow(row, idx, flaggedInactive.length, row => [
             btn({ key: 't', onClick: () => markTransfer(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer' } }, 'Mark as transfer'),
             btn({ key: 'x', onClick: () => deactivate(row), style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--crit)', color: '#fff', cursor: 'pointer' } }, 'Deactivate'),
           ]))),
@@ -3302,7 +3374,7 @@ export function AdminRoutingTab({ routing, tempCoverage = [], roster, profiles =
     const storesInScope = storesInScopeFor(chainType, chain.key);
     return card(div({ style: { padding: 16 }, key: heading + ':' + chain.key },
       div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 10 } }, heading),
-      div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', paddingBottom: 4 } },
+      div({ style: { display: 'flex', alignItems: 'flex-start', overflowX: 'auto', overflowY: 'hidden', paddingBottom: 4 } },
         chain.steps.map((r, i) => {
           const gap = approverAccessGap({ approverPersonId: r.approverPersonId, storesInScope, accessibleLocsById });
           return ([
@@ -3573,7 +3645,7 @@ function AdminTempCoverageSection({ tempCoverage, roster, onChanged, accessibleL
     card(div(null,
       div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Temporary coverage · ${sorted.length}`),
       !sorted.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No temporary coverage on file.')
-        : div({ style: { overflowX: 'auto' } },
+        : div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
           div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
             fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 640 } },
             span(null, 'Scope'), span(null, 'Covering'), span(null, 'Dates'), span(null, 'Status'), span(null, '')),
@@ -3648,7 +3720,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
       card(div(null,
         div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Blackout dates · ${blackouts.length}`),
         !blackouts.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No blackout windows on file.')
-          : div({ style: { overflowX: 'auto' } },
+          : div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
             div({ style: { display: 'grid', gridTemplateColumns: ROC, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
               fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 520 } },
               span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires')),
@@ -3750,7 +3822,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
   card(div(null,
     div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Blackout dates · ${blackouts.length}`),
     !blackouts.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No blackout windows on file.')
-      : div({ style: { overflowX: 'auto' } },
+      : div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
         div({ style: { display: 'grid', gridTemplateColumns: BLACKOUT_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)',
           fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', minWidth: 620 } },
           span(null, 'Dates'), span(null, 'Scope'), span(null, 'Reason'), span(null, 'Requires'), span(null, '')),
@@ -3834,7 +3906,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
       card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'Per-title benefit guide'),
         div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'The real accrual policy, by job title.'),
-        div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto' } },
+        div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto', overflowY: 'hidden' } },
           div({ style: { display: 'grid', gridTemplateColumns: RBC, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 480 } },
             span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr'), span(null, 'Holiday / yr')),
           benefitRows.map((g, idx) => div({ key: g.id || g.label, style: {
@@ -3975,7 +4047,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
       div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
         'The real policy, by job title -- not an org-wide flat number. Applied automatically via ' +
         '"Apply Auto Grants" in Users (never overwrites a value an admin already set by hand).'),
-      div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto' } },
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 0, marginTop: 4, overflowX: 'auto', overflowY: 'hidden' } },
         div({ style: { display: 'grid', gridTemplateColumns: BENEFIT_COLS, gap: 10, padding: '6px 4px', fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', borderBottom: '.5px solid var(--bdr)', minWidth: 620 } },
           span(null, 'Job title'), span(null, 'Vacation'), span(null, 'PTO / yr'), span(null, 'Holiday / yr'), span(null, '')),
         benefitRows.map((g, idx) => div({ key: g.id || g.label, style: {
@@ -4814,7 +4886,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
         // uses for the Balance Detail export, so the screen and the downloaded file always agree.
         // A per-store SUBTOTAL row pair follows each store's people, but only when the scope
         // actually spans more than one store (showStoreSubtotals) -- nothing to subtotal otherwise.
-        : div({ style: { overflowX: 'auto' } },
+        : div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
           div({ style: {
             display: 'grid', gridTemplateColumns: BAL_DETAIL_COLS, gap: 10, padding: '8px 14px',
             borderBottom: '.5px solid var(--bdr)', minWidth: 760, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
@@ -5293,7 +5365,7 @@ function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel,
     span(null, 'At risk'), span(null, 'Upcoming'), span(null, 'Next scheduled'), span(null, 'Denied'));
   const peopleTableBody = !sortedPeople.length
     ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Nobody matches this scope.')
-    : div({ style: { overflowX: 'auto' } }, peopleHeaderRow, ...peopleRows);
+    : div({ style: { overflowX: 'auto', overflowY: 'hidden' } }, peopleHeaderRow, ...peopleRows);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -5494,7 +5566,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
       : groups.map(g => cardKeyed(g.loc === undefined ? 'all' : (g.loc || '__district__'), div(null,
           groupByLoc && div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 12.5, borderBottom: '.5px solid var(--bdr)', background: 'var(--surf2)' } },
             (g.loc ? sName(g.loc) : 'District/patch') + ` (${g.items.length})`),
-          div({ style: { overflowX: 'auto' } },
+          div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
             div({
               style: {
                 display: 'grid', gridTemplateColumns: '2fr 1.3fr 1fr .9fr .8fr .8fr auto', gap: 10, padding: '8px 14px',
@@ -5751,7 +5823,7 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
     loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading audit log…')
       : !rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
           anyFilterActive ? 'No audit entries match these filters.' : 'No audit entries on file yet.')
-      : card(div({ style: { overflowX: 'auto' } },
+      : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
           div({ style: { display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1.3fr 3fr', gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 760,
             fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
             span(null, 'When'), span(null, 'Who'), span(null, 'Action'), span(null, 'What changed')),
