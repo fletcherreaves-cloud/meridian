@@ -61,6 +61,14 @@ export const PERMISSION_GROUPS = [
       // disabledPanels entry can't express this; this key gates just the Scanner / Signal Lab /
       // Graveyard tabs inside SignalsPanel. District altitude and up (om/do/vp + level-1).
       { key: 'analytics.signalsLab',  label: 'Signals analyst tabs (Scanner, Signal Lab)' },
+      // Topbar/status-strip audit (2026-12-08, owner-approved live) -- SAGE had
+      // perm:null (panel-registry.js) from day one, i.e. zero role gate, plus a dedicated
+      // always-visible topbar button with no permission guard of its own (App.js's modal
+      // router). Owner approved gating it to admin/owner only. Named 'sageBeta' (not plain
+      // 'analytics.sage') because this is an access-control trim on a shipped tool, not a new
+      // capability grant -- the key name says what it actually does today (admin/owner-only
+      // preview), not what it might become once a broader rollout decision is made.
+      { key: 'analytics.sageBeta', label: 'SAGE AI advisor' },
     ],
   },
   {
@@ -152,6 +160,7 @@ const SUPERVISOR_PERMS = {
   'analytics.ai':           true,
   'analytics.integrity':    false,
   'analytics.signalsLab':   false,  // Patch -- §2: Scanner/Signal Lab are Store/Patch-excluded
+  'analytics.sageBeta':     false, // admin/owner only -- see that key's own comment
   'data.upload':            true,
   // Patch altitude -- recommended OUT of the sync-trigger surface (RBAC audit §4.4/§2); OM_PERMS
   // below overrides this back to true at District altitude, where the panels' content actually
@@ -183,6 +192,7 @@ const MANAGER_PERMS = {
   'analytics.ai':           false,
   'analytics.integrity':    false,
   'analytics.signalsLab':   false,
+  'analytics.sageBeta':     false, // admin/owner only -- see that key's own comment
   'data.upload':            false,
   'data.opsVisibility':     false,
   'settings.view':          false,
@@ -236,6 +246,7 @@ const VP_PERMS = {
   'analytics.ai':           true,
   'analytics.integrity':    true,
   'analytics.signalsLab':   true,   // Executive -- inherited by DO_PERMS' spread
+  'analytics.sageBeta':     false, // admin/owner only -- see that key's own comment
   'data.upload':            true,
   // District/Executive altitude -- the tier Data Manager/Stream Health's content actually
   // matches (RBAC audit §4.4/§2). Inherited by DO_PERMS' spread below with no override needed.
@@ -293,6 +304,7 @@ const GM_PERMS = {
   'analytics.ai':           false,
   'analytics.integrity':    false,
   'analytics.signalsLab':   false,
+  'analytics.sageBeta':     false, // admin/owner only -- see that key's own comment
   'data.upload':            true,
   'data.opsVisibility':     false,
   'settings.view':          false,
@@ -321,6 +333,7 @@ const SM_AM_DM_PERMS = {
   'analytics.ai':           false,
   'analytics.integrity':    false,
   'analytics.signalsLab':   false,
+  'analytics.sageBeta':     false, // admin/owner only -- see that key's own comment
   'data.upload':            false,
   'data.opsVisibility':     false,
   'settings.view':          false,

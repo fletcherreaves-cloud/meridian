@@ -41,6 +41,13 @@
 //            Omitted (falsy) = an INTERRUPTION — an ordinary modal, no URL footprint. Only the
 //            four panels the plan specifically flagged as misclassified destinations carry this
 //            today; adding it to a panel is a real routing change (see routing.js), not a label.
+//   aliases  Optional array of vendor/industry abbreviations or other common search terms a
+//            user might type that don't appear in `label` itself (topbar audit, 2026-12-08) --
+//            shell.js's nav search/command palette matches these at the same trust tier as the
+//            label (exact/prefix/substring), so e.g. typing "OEPE" or "TPPH" finds the right
+//            panel even when the full label spells it differently or not at all. Omit when the
+//            label already contains the abbreviation (substring matching already finds it) or
+//            when a panel has no real industry shorthand.
 export const PANELS = [
   { id:'about', label:'About', icon:'ℹ️', perm:null, kind:'nav', section:'admin' },
   // Owner request 2026-10-17 (app_access_log, "usage logs/reports for auditing") -- new,
@@ -167,7 +174,7 @@ export const PANELS = [
   // kind:'test-kitchen' with its real eventual section:'operations' set from day one (same
   // tier as Visit Readiness, which this sits beside) -- standing promotion rule (dispatch #61).
   { id:'daily-review', label:'Daily Review', icon:'🧭', perm:'analytics.store', kind:'test-kitchen', section:'operations', route:true, tkOrder:20 },
-  { id:'dar-daypart', label:'DAR Analysis', icon:'⏱', perm:'analytics.store', kind:'optional', section:'analytics' },
+  { id:'dar-daypart', label:'DAR Analysis', icon:'⏱', perm:'analytics.store', kind:'optional', section:'analytics', aliases:['DAR'] },
   // perm 'data.opsVisibility', not 'data.upload' (RBAC audit §4.4, task #88, 2026-12-06) -- this
   // panel's real content is cross-stream pull health + org-wide GitHub Actions sync triggers,
   // not "upload your own store's file," which is what data.upload actually gates elsewhere.
@@ -432,14 +439,14 @@ export const PANELS = [
   // following periods for each location: MTD, LM, Last 30 Days, Last 45 Days, Last 90 days and
   // YTD." See engine/dt-oepe-report.js's header -- METRIC_SOURCES.oepe already IS the w/o-parked
   // formula, only the 6 period windows needed building.
-  { id:'dt-oepe-report', label:'DT OEPE w/o Parked', icon:'⏱️', perm:'analytics.store', kind:'nav', section:'reports', route:true },
+  { id:'dt-oepe-report', label:'DT OEPE w/o Parked', icon:'⏱️', perm:'analytics.store', kind:'nav', section:'reports', route:true, aliases:['OEPE'] },
   // Owner request 2026-11-18, explicitly "separate from previous work" (the whole-day DT OEPE
   // w/o Parked report above): same w/o-parked formula, broken out by daypart. First ask was
   // nights only (4pm-close/5pm-7pm/7pm-close); same-day follow-up ("adding multiple dayparts
   // would be helpful, even a start/end time selector") widened it to Breakfast/Lunch/Dinner
   // too, plus an arbitrary custom hour-of-day range -- renamed from 'night-oepe-report'
   // accordingly. See engine/daypart-oepe-report.js's header for the hour_slot mapping.
-  { id:'daypart-oepe-report', label:'OEPE w/o Parked by Daypart', icon:'🕐', perm:'analytics.store', kind:'nav', section:'reports', route:true },
+  { id:'daypart-oepe-report', label:'OEPE w/o Parked by Daypart', icon:'🕐', perm:'analytics.store', kind:'nav', section:'reports', route:true, aliases:['OEPE'] },
   // Owner request 2026-11-17: "That's the Spot-Check Ruler — Thank you, can we add that to
   // reports?" The worksheet (task #129) already existed but only opened reactively from Count
   // Cycle/Curated Home; this gives it an always-available, store-pickable Reports entry. See
@@ -542,16 +549,29 @@ export const PANELS = [
   // promotion would have dropped Projections into the Planning section's owner-approved four
   // links (#516) instead of Forecasting and Labor Projections where it belongs.
   { id:'proj', label:'Projections', icon:'▦', perm:'analytics.forecasting', kind:'nav', section:'forecasting', route:true },
-  { id:'proj-brief', label:'Proj Brief', icon:'', perm:'analytics.forecasting', kind:'internal', section:'daily' },
+  // 'proj-brief' RETIRED (topbar/status-strip audit, 2026-12-08, owner-approved live) -- it was
+  // the standalone "📋 Pre-Brief" topbar shortcut's own registry entry, with no other caller:
+  // its sole opener (AppTopbar's dedicated button) is removed in the same pass, which left
+  // App.js's showProjBriefSA state, its anyModalOpen entry, both onOpenModal handlers and its
+  // render block genuinely dead (verified by grep -- nothing else referenced any of it), so all
+  // of it is deleted together rather than left as an orphan. `PreForecastBrief` itself
+  // (src/features/projections.js) is UNCHANGED and stays fully reachable via Projections' own
+  // embedded "📋 Brief & Refresh" button -- that flow uses its own separate `showPFBrief` local
+  // state inside ProjectionWorkflow and never touched this id at all.
   { id:'promo-roi', label:'Promo / Discount ROI', icon:'🎟️', perm:'analytics.store', kind:'nav', section:'operations', route:true },
   { id:'pvsa', label:'Proj vs Actuals', icon:'◑', perm:'analytics.forecasting', kind:'nav', section:'forecasting' },
   // Quick-Capture Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §1, task #101) -- the
   // "‼ Log something" top-bar button (AppTopbar, shell.js), same topbar-button-not-sidebar-link
-  // treatment as 'sage' below, including its perm:null + section:'analytics' pairing (every
-  // Operations-section nav panel is permission-gated by convention -- see panel-registry.test.js
-  // -- but 'sage' already establishes perm:null is fine in 'analytics'). Logging an event about
-  // your own store's day is a self-service action every signed-in user should have, not a gated
-  // analytics panel.
+  // treatment as 'sage' above. perm:null is deliberate and UNCHANGED by the 2026-12-08 topbar
+  // audit -- logging an event about your own store's day is a self-service action every
+  // signed-in user should have, not a gated analytics panel (unlike 'sage' above, which lost
+  // its perm:null in that same audit). What that audit DID fix here: this panel was already
+  // reachable through the systemwide kill switch generically (Panel Manager's "Core panels" ->
+  // Analytics section -> 🔒 Everyone, same as any other kind:'nav' panel), but AppTopbar's own
+  // dedicated button and both onOpenModal('quick-capture') handlers in App.js bypassed it
+  // entirely -- an admin flipping the kill switch off still left a live, working topbar button.
+  // Both now check seesPanel(PANEL_BY_ID['quick-capture']) before rendering/opening, same as the
+  // sidebar nav entry already did.
   { id:'quick-capture', label:'Log Something', icon:'‼', perm:null, kind:'nav', section:'analytics' },
   // 'ranking' -- dispatch #203 merged Record Days and Top/Bottom Performers into this panel as
   // modes (store-dash.js's LeaderboardPanel); relabeled Rankings -> Leaderboards to reflect the
@@ -567,8 +587,16 @@ export const PANELS = [
   { id:'record-day', label:'Record Days', icon:'🏆', perm:'analytics.store', kind:'internal', section:'analytics' },
   { id:'report', label:'Date-Range Report', icon:'📅', perm:null, kind:'nav', section:'daily', route:true },
   { id:'revintel', label:'Revenue', icon:'◈', perm:'analytics.store', kind:'optional', section:'analytics' },
-  { id:'sage', label:'SAGE', icon:'🧠', perm:null, kind:'nav', section:'analytics' },
-  { id:'sched-hub', label:'Scheduling', icon:'🗓', perm:'analytics.store', kind:'nav', section:'scheduling', route:true },
+  // perm 'analytics.sageBeta' as of 2026-12-08 (topbar/status-strip audit, owner-approved live)
+  // -- was perm:null since day one, i.e. zero role gate on both the sidebar nav entry AND the
+  // dedicated always-visible topbar button (App.js's modal router had no guard of its own
+  // either). See permissions.js's own comment on this key for why it's admin/owner only.
+  { id:'sage', label:'SAGE', icon:'🧠', perm:'analytics.sageBeta', kind:'nav', section:'analytics' },
+  // aliases:['TPPH'] (topbar audit, 2026-12-08) -- Transactions Per [Paid/Productive] Hour is
+  // computed and shown inside this hub's Labor Analysis tab (kind:'hub-tab', not independently
+  // searchable -- see panelsForSection()'s own nav-only scope), so the hub itself is the
+  // reachable destination a "TPPH" search should land on.
+  { id:'sched-hub', label:'Scheduling', icon:'🗓', perm:'analytics.store', kind:'nav', section:'scheduling', route:true, aliases:['TPPH'] },
   // Schedule Retention Report (dispatch #134) -- permanent, per-location report: pick a store +
   // a period, see every LifeLenz business week in it side by side (same rollup() metrics
   // Schedule Summary already computes), to check whether a store retained training from a

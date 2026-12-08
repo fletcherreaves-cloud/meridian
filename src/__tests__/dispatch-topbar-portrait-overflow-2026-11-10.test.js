@@ -5,7 +5,10 @@
 // (src/app/shell.js) had flexShrink:0 and no overflowX, and the outer bar itself has no
 // overflowX either -- so on a narrow viewport the combined width of Search/SAGE/Log something/
 // scope pills/DatePicker/NotificationBell/Settings/ProfileMenu simply ran past the right edge
-// with nothing to scroll it into view. Same shape and same established fix as the hub tab bars
+// with nothing to scroll it into view. (The standalone "🔍 Search" button named above was
+// retired in the 2026-12-08 topbar audit -- Ctrl/⌘K is now the sole trigger -- so this test
+// anchors on the SAGE button instead; the group's own scroll mechanics are unchanged either
+// way.) Same shape and same established fix as the hub tab bars
 // (dispatch-hub-tabbar-scroll-2026-11-10.test.js) and PanelChrome.js's own Inventory Control
 // pilot: minWidth:0 + overflowX:'auto' (+ overflowY:'visible', since NotificationBell/ProfileMenu
 // render their own dropdowns as descendants of this div via position:'absolute').
@@ -40,11 +43,14 @@ function mount(overrides = {}) {
 }
 
 describe('AppTopbar right-actions group scrolls instead of overflowing (dispatch 2026-11-10)', () => {
-  it('the wrapper around Search/SAGE/.../ProfileMenu has overflowX:auto + minWidth:0, no flexShrink:0', () => {
+  it('the wrapper around SAGE/Log something/.../ProfileMenu has overflowX:auto + minWidth:0, no flexShrink:0', () => {
     mount();
-    const searchBtn = container.querySelector('button[title="Search panels (Ctrl/⌘K)"]');
-    expect(searchBtn, 'top bar search button not found').toBeTruthy();
-    const group = searchBtn.parentElement;
+    // Anchor is the SAGE button, not the old standalone "🔍 Search" button (retired 2026-12-08,
+    // topbar/status-strip audit -- Ctrl/⌘K is now the sole trigger) -- same scrollable group,
+    // same verification.
+    const sageBtn = container.querySelector('button[title="Open SAGE — AI analytics advisor"]');
+    expect(sageBtn, 'top bar SAGE button not found').toBeTruthy();
+    const group = sageBtn.parentElement;
     expect(group.style.overflowX).toBe('auto');
     expect(group.style.overflowY).toBe('visible');
     expect(group.style.minWidth).toBe('0');
@@ -55,8 +61,8 @@ describe('AppTopbar right-actions group scrolls instead of overflowing (dispatch
     mount();
     const accountBtn = container.querySelector('button[title="Account"]');
     expect(accountBtn, 'Account button not found').toBeTruthy();
-    const searchBtn = container.querySelector('button[title="Search panels (Ctrl/⌘K)"]');
-    const group = searchBtn.parentElement;
+    const sageBtn = container.querySelector('button[title="Open SAGE — AI analytics advisor"]');
+    const group = sageBtn.parentElement;
     expect(group.contains(accountBtn), 'Account button is not inside the scrollable right-actions group').toBe(true);
   });
 });

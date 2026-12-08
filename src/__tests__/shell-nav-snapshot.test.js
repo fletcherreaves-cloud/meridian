@@ -467,6 +467,10 @@ const HIDDEN_WHEN_DENIED = {
   // removes every '🧩' text node from the sidebar (Custom Report Builder still renders) --
   // same "icon has another owner" convention this file applies everywhere else.
   'settings.view': ['Panel Manager', 'Settings', '⚙'],
+  // 2026-12-08 (topbar/status-strip audit): 'SAGE' gated for the first time -- new perm key
+  // 'analytics.sageBeta' (admin/owner only, see permissions.js's own comment on it). '🧠' has
+  // no other owner.
+  'analytics.sageBeta': ['SAGE', '🧠'],
 };
 
 describe('AppSidebar permission gates survive the Job B section-driven render', () => {
