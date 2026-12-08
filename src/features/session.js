@@ -6,27 +6,56 @@ import { analyzeRegisterAudit } from '../utils/register-audit.js';
 import { DEF_SETTINGS } from '../constants.js';
 import { loadUserSetting, reportRuntimeError } from '../lib/supabase.js';
 import { normalizeDialedIn as _normalizeDialedIn } from '../lib/blob-sync.js';
+import { computeErrorFingerprint } from '../engine/error-telemetry.js';
+// currentBuildId() -- src/lib/update-check.js, shipped the SAME day as this dispatch (v5.986,
+// "Add update-available banner"). Reads __MERIDIAN_BUILD_ID__, a vite.config.ts `define` baked
+// into this tab's JS at build time -- a finer-grained, per-deploy id than MERIDIAN_VERSION
+// (multiple deploys can share one changelog version between bumps), and the exact signal the
+// update-available banner already uses to tell "this tab is on an old build." Falls back to
+// 'dev' outside a real vite build (local dev, a plain test run) -- never throws.
+import { currentBuildId } from '../lib/update-check.js';
+
+// Read the window global App.js maintains for "what screen is this" (set on every nav change) --
+// see global-error-handlers.js's identical helper for why this is a plain window global rather
+// than a prop/context (this class has no reliable prop path; meridian.js's own top-level usage
+// renders it with no other props at all).
+function _currentView() { try { return (typeof window !== 'undefined' && window.__MERIDIAN_CURRENT_VIEW__) || null; } catch { return null; } }
 
 // ErrorBoundary React class component
 class ErrorBoundary extends React.Component {
-  constructor(p){super(p);this.state={err:null};}
-  static getDerivedStateFromError(e){return{err:e};}
+  constructor(p){super(p);this.state={err:null,caughtAt:null,showDetails:false};}
+  // caughtAt: a plain Date, display-only (the "Error ID"/timestamp line below) -- never read for
+  // any logic, so using render-time Date.now() here doesn't risk the usual "side effect during
+  // render" problem getDerivedStateFromError warns against elsewhere.
+  static getDerivedStateFromError(e){return{err:e,caughtAt:new Date()};}
   // panelName (error-telemetry prep, memory/plan-error-telemetry-auto-fix-2026-11-06.md, task
   // #102) -- threaded in by lazyPanel() (App.js) as a prop, one per panel, so a crash log says
   // WHICH panel broke instead of just that something did. meridian.js's own top-level boundary
   // (the whole-app fallback) passes no panelName, so this stays undefined there exactly as before.
-  // reportRuntimeError() (task #103, lib/supabase.js) is fire-and-forget: `.catch(()=>{})` so a
+  // reportRuntimeError() (task #103, lib/supabase.js; round 2 2026-12-08,
+  // memory/finding-crash-reporting-2026-12-08.md) is fire-and-forget: `.catch(()=>{})` so a
   // telemetry failure can never surface as a SECOND, unrelated error on top of the one that just
   // crashed this panel, and it's never awaited so it can't delay this synchronous console.error
-  // or the fallback render below.
+  // or the fallback render below. view/buildId are read from the window globals above, not props
+  // -- this class has no reliable way to receive them as props (meridian.js's own top-level usage
+  // renders this with no other props at all).
   componentDidCatch(e,i){
     console.error('Meridian error:',this.props.panelName?`[${this.props.panelName}]`:'',e,e?.cause||'',i);
-    reportRuntimeError(e?.message, e?.stack, this.props.panelName).catch(()=>{});
+    reportRuntimeError(e?.message, e?.stack, this.props.panelName,
+      { view: _currentView(), buildId: currentBuildId(), kind: 'render' }).catch(()=>{});
   }
   render(){
     if(this.state.err){
       const e=this.state.err;
       const cause=e?.cause;
+      // "Error ID" shown to the user -- the SAME fingerprint reportRuntimeError() just computed
+      // and sent (computeErrorFingerprint is pure/sync, safe to call again here rather than
+      // stashing its result in state). Lets the owner match a screenshot/phone call ("Error ID
+      // a5c7a46c") straight to one row in the admin viewer (DevDashboard's Crash Reports card)
+      // without reading the stack trace over the phone.
+      const errId = computeErrorFingerprint({ message: e?.message, stack: e?.stack, panel: this.props.panelName });
+      const when = this.state.caughtAt instanceof Date ? this.state.caughtAt.toLocaleString() : '';
+      const reload = () => { try { location.reload(); } catch {} };
       // Dispatch #79 -- lazyPanel() now gives every panel its own ErrorBoundary (previously only
       // the whole app had one, in meridian.js). Reusing the full 100vh "the app crashed" look
       // inside a single panel's own overlay would itself look broken -- the dispatch brief flags
@@ -52,18 +81,38 @@ class ErrorBoundary extends React.Component {
             h('div',{style:{color:'var(--text2)',fontSize:11,marginBottom:10}},'Nothing else is affected -- you\'re still logged in, and the rest of the app still works.'),
             h('div',{style:{color:'var(--crit)',fontSize:12,marginBottom:8}},e.message),
             cause&&h('div',{style:{color:'#fb923c',fontSize:11,marginBottom:10}},'Caused by: '+(cause.message||String(cause))),
+            // Error ID / timestamp (owner ask 2026-12-08) -- useful for the owner to reference on
+            // a call ("Error ID a5c7a46c"), not scary for a normal user (it's just a short code
+            // and a time, no stack trace here).
+            h('div',{style:{color:'var(--text3)',fontSize:10,marginBottom:14}},`Error ID: ${errId}${when?' · '+when:''}`),
             h('div',{style:{display:'flex',gap:8,marginTop:6,flexWrap:'wrap'}},
               h('button',{onClick:()=>this.setState({err:null}),style:{padding:'6px 14px',background:'#f59e0b',border:'none',borderRadius:6,cursor:'pointer',fontWeight:600,fontSize:12}},'Try to recover'),
+              h('button',{onClick:reload,style:{padding:'6px 14px',background:'transparent',color:'#e2e8f0',border:'1px solid #475569',borderRadius:6,cursor:'pointer',fontWeight:600,fontSize:12}},'Reload page'),
               this.props.onClose&&h('button',{onClick:this.props.onClose,style:{padding:'6px 14px',background:'transparent',color:'#e2e8f0',border:'1px solid #475569',borderRadius:6,cursor:'pointer',fontWeight:600,fontSize:12}},'Close panel'),
               h('button',{onClick:()=>{try{window.dispatchEvent(new CustomEvent('mf:error-go-home'));}catch{}},style:{padding:'6px 14px',background:'transparent',color:'#e2e8f0',border:'1px solid #475569',borderRadius:6,cursor:'pointer',fontWeight:600,fontSize:12}},'← Back to Home')),
           ));
       }
-      return h('div',{style:{padding:40,fontFamily:'monospace',background:'#090e18',color:'#e2e8f0',minHeight:'100vh'}},
-        h('div',{style:{color:'#f59e0b',fontSize:20,fontWeight:700,marginBottom:16}},'⚠ Meridian — Runtime Error'),
-        h('div',{style:{color:'var(--crit)',fontSize:13,marginBottom:8}},e.message),
-        cause&&h('div',{style:{color:'#fb923c',fontSize:12,marginBottom:12}},'Caused by: '+(cause.message||String(cause))),
-        h('pre',{style:{color:'#64748b',fontSize:11,marginBottom:20,whiteSpace:'pre-wrap'}},e.stack||''),
-        h('button',{onClick:()=>this.setState({err:null}),style:{padding:'8px 16px',background:'#f59e0b',border:'none',borderRadius:6,cursor:'pointer',fontWeight:600}},'Try to recover'),
+      // Top-level (whole-app) fallback -- meridian.js's single outer ErrorBoundary, and the
+      // EOM-share/Equipment-survey public routes. Rewritten 2026-12-08 (owner ask: "a clear
+      // 'Something went wrong' message, a Reload button, and... a small Error ID or timestamp
+      // they could reference if they call it in") -- the OLD version here led with the raw
+      // exception message and a full always-visible stack trace, which is exactly the "scary for
+      // a normal user" look the ask explicitly warned against. The stack is still here, for the
+      // owner, just behind a details toggle instead of on by default.
+      return h('div',{style:{padding:'48px 24px',fontFamily:'ui-sans-serif,system-ui,sans-serif',background:'#090e18',color:'#e2e8f0',minHeight:'100vh',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',textAlign:'center'}},
+        h('div',{style:{fontSize:34,marginBottom:14}},'⚠️'),
+        h('div',{style:{color:'#f5bc00',fontSize:20,fontWeight:700,marginBottom:10}},'Something went wrong'),
+        h('div',{style:{color:'#94a3b8',fontSize:13,marginBottom:22,maxWidth:420,lineHeight:1.5}},
+          'Meridian hit an unexpected error and couldn\'t continue. Reloading the page usually fixes it — your data is saved in the cloud, not just this tab.'),
+        h('button',{onClick:reload,style:{padding:'10px 28px',background:'#f5bc00',color:'#0f1117',border:'none',borderRadius:8,cursor:'pointer',fontWeight:700,fontSize:14,marginBottom:10}},'Reload'),
+        h('button',{onClick:()=>this.setState({err:null}),style:{padding:'6px 14px',background:'transparent',color:'#94a3b8',border:'1px solid #334155',borderRadius:6,cursor:'pointer',fontWeight:600,fontSize:12,marginBottom:22}},'Try without reloading'),
+        h('div',{style:{color:'#64748b',fontSize:10,marginBottom:4}},`Error ID: ${errId}${when?' · '+when:''}`),
+        h('button',{onClick:()=>this.setState(s=>({showDetails:!s.showDetails})),style:{background:'none',border:'none',color:'#64748b',fontSize:10,textDecoration:'underline',cursor:'pointer',padding:4}},
+          this.state.showDetails?'Hide technical details':'Show technical details (for troubleshooting)'),
+        this.state.showDetails&&h('div',{style:{maxWidth:640,width:'100%',textAlign:'left',marginTop:10}},
+          h('div',{style:{color:'var(--crit)',fontSize:12,marginBottom:8,fontFamily:'monospace'}},e.message),
+          cause&&h('div',{style:{color:'#fb923c',fontSize:12,marginBottom:12,fontFamily:'monospace'}},'Caused by: '+(cause.message||String(cause))),
+          h('pre',{style:{color:'#64748b',fontSize:11,whiteSpace:'pre-wrap',fontFamily:'monospace',textAlign:'left',maxHeight:280,overflow:'auto'}},e.stack||'')),
       );
     }
     return this.props.children;

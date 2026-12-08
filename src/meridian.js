@@ -10,10 +10,16 @@ import App from './app/App.js';
 import { AuthGate } from './components/AuthGate.js';
 import { EomShareView } from './views/eom-share-view.js';
 import { EquipmentSurveyView } from './views/equipment-survey-view.js';
+import { installGlobalErrorHandlers } from './lib/global-error-handlers.js';
 
 // Startup load tracer (?trace=1). No-op unless enabled; must run before any module fetches.
 initLoadTrace();
 initClickTrace();
+// Crash reporting (owner ask 2026-12-08, memory/finding-crash-reporting-2026-12-08.md) — catches
+// what ErrorBoundary below structurally cannot: an exception thrown in an event handler/async
+// callback, and an unhandled Promise rejection. Installed as early as possible so it's live
+// before App/AuthGate even start mounting.
+installGlobalErrorHandlers();
 
 window._cdnError = function(name) {
   var msg = '<div style="padding:30px;font-family:monospace;background:#090e18;color:#e2e8f0;min-height:100vh">'
