@@ -45,6 +45,7 @@ import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
+  timeOffComprehensiveReport, timeOffComprehensiveReportRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
@@ -4210,6 +4211,11 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     // report, pullable for any scope) -- the section id/state key stays 'utilization' (nothing
     // else in this file keyed off the label text), only the tab label and on-screen title changed.
     { id: 'utilization', label: 'Balances Report' },
+    // PTO Summary (backlog item, re-measured + built 2026-12-08 -- see
+    // memory/finding-pto-comprehensive-report-2026-12-08.md). The one screen that rolls balances
+    // + YTD usage + upcoming + denials + at-risk-of-forfeiture together for the current scope;
+    // every other number here is still computed by Balances Report/Detail's own engine functions.
+    { id: 'comprehensive', label: 'PTO Summary' },
     { id: 'detail', label: 'Detail' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
@@ -4258,6 +4264,15 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   const report = useMemo(() => timeOffUtilizationReport({
     balances, policies, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
   }), [balances, policies, year, scopeLocs, individualPersonId]);
+
+  // PTO Summary report (backlog item, built 2026-12-08 -- see
+  // memory/finding-pto-comprehensive-report-2026-12-08.md). Needs no audit log (upcoming/denied
+  // are a plain status+date filter over `requests`, same as Detail's own join does when no log
+  // has loaded yet), so unlike detailReport below it's cheap to compute unconditionally rather
+  // than gating on `section === 'comprehensive'`.
+  const comprehensiveReport = useMemo(() => timeOffComprehensiveReport({
+    balances, policies, requests, year, scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
+  }), [balances, policies, requests, year, scopeLocs, individualPersonId]);
 
   // Detail report (owner ask, 2026-12-07: per-individual, per-request detail with requested/
   // decided dates and who decided/cancelled) -- audit log loaded only once the Detail tab is
@@ -4358,6 +4373,8 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // "N of what" phrase, since Utilization counts people and Detail counts requests.
   const scopeCountLabel = section === 'detail'
     ? `${detailReport.count} request${detailReport.count === 1 ? '' : 's'}`
+    : section === 'comprehensive'
+    ? `${comprehensiveReport.peopleCount} ${comprehensiveReport.peopleCount === 1 ? 'person' : 'people'} · FY${year}`
     : section === 'eligibility'
     ? `${roster.filter(r => individualPersonId ? r.personId === individualPersonId : (scopeLocs == null || (r.loc && scopeLocs.includes(unpadLoc(r.loc))))).length} on roster`
     : `${report.peopleCount} ${report.peopleCount === 1 ? 'person' : 'people'} · FY${year}`;
@@ -4422,8 +4439,8 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
     h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility') && scopeCard,
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility') && scopeStructureCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive') && scopeCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
       requests, balances, policies, roster,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
@@ -4433,6 +4450,9 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       roster, balances, policies, hireDates, profileRosterDates, onChanged, benefitTiers,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
+    }),
+    section === 'comprehensive' && h(AdminComprehensiveReportTab, {
+      report: comprehensiveReport, nameOf, storeLabelOf, scopeLabel, year, carryoverNote, onOpenPerson,
     }),
     section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -4918,6 +4938,135 @@ function AdminSnapshotTab({ requests, balances, policies, roster, scopeLocs, sco
           span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--text2)', textAlign: 'right', whiteSpace: 'nowrap' } },
             g.utilizationPct == null ? '—' : `${(g.utilizationPct * 100).toFixed(0)}% · ${g.peopleCount} ${g.peopleCount === 1 ? 'person' : 'people'}`),
         ))),
+    )),
+  );
+}
+
+// ============================================================================
+// PTO Summary report (backlog item -- "Build comprehensive scoped PTO report," no surviving
+// written spec beyond that one line -- built 2026-12-08 after re-measuring everything the
+// 2026-12-06/07 Reports push already shipped; see memory/finding-pto-comprehensive-report-
+// 2026-12-08.md for the full inventory). The one screen that answers "where do we stand on PTO
+// across my patch/store/district" without opening Balances Report + Detail (twice, filtered two
+// different ways) + the at-risk banner separately: current balances, YTD usage, upcoming/
+// scheduled time off, denial history, and carryover/forfeiture risk, together, scoped the SAME
+// way every other Reports tab is (the shared scope card above), exportable as one CSV/PDF.
+// `report` is timeOffComprehensiveReport()'s own result, computed once in AdminReportsTab
+// (same convention `report`/`detailReport` already use) -- this component is presentation only,
+// no new math.
+function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel, year, carryoverNote, onOpenPerson }) {
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  const generatedOn = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const fileBase = `time-off-pto-summary_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+
+  function doExportCsv() {
+    const { headers, rows } = timeOffComprehensiveReportRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = timeOffComprehensiveReportRows(report, { nameOf, storeLabelOf, generatedAt });
+      await exportReportPDF({
+        filename: fileBase, title: 'PTO Summary',
+        subtitle: `${scopeLabel} · FY${year} · Generated ${generatedAt}`, headers, rows,
+      });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
+  // Voice-by-role one-liner (CLAUDE.md standing rule: say the number AND the decision) -- the
+  // supporting KPI tiles below stay exact and visible, this is additive framing on top, not a
+  // replacement for them.
+  const actionLine = !report.atRiskCount && !report.deniedCount
+    ? `No one in ${scopeLabel} is at risk of losing days or has a denial on file this year.`
+    : [
+        report.atRiskCount ? `${report.atRiskCount} ${report.atRiskCount === 1 ? 'person is' : 'people are'} at risk of losing unused days` : null,
+        report.deniedCount ? `${report.deniedCount} denial${report.deniedCount === 1 ? '' : 's'} on file this year` : null,
+      ].filter(Boolean).join(' · ') + ' -- review before days are forfeited or a pattern needs addressing.';
+
+  const COLS = '1.5fr 1.1fr .7fr .7fr .8fr .9fr 1.2fr .7fr';
+  const sortedPeople = report.byPerson || [];
+  const rowStyle = idx => ({
+    display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 820,
+    padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+    borderBottom: idx < sortedPeople.length - 1 ? '.5px solid var(--bdr)' : 'none',
+    cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+  });
+  const peopleRows = sortedPeople.map((p, idx) => {
+    const cells = [
+      span({ key: 'name', style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
+      span({ key: 'store', style: { fontSize: 11.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
+      span({ key: 'vac', style: { fontSize: 12, color: 'var(--text2)' } }, `${p.vacationAvailable.toFixed(1)} avail`),
+      span({ key: 'pto', style: { fontSize: 12, color: 'var(--text2)' } }, `${p.ptoAvailable.toFixed(1)} avail`),
+      span({ key: 'risk', style: { fontSize: 12, fontWeight: p.atRiskDays > 0 ? 700 : 400, color: p.atRiskDays > 0 ? 'var(--warn)' : 'var(--text3)' } },
+        p.atRiskDays > 0 ? `${p.atRiskDays.toFixed(1)}d` : '—'),
+      span({ key: 'up', style: { fontSize: 12, color: 'var(--text2)' } }, p.upcoming.length || '—'),
+      span({ key: 'next', style: { fontSize: 11.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+        p.nextUpcoming ? `${fmtDate(p.nextUpcoming.startDate)} – ${fmtDate(p.nextUpcoming.endDate)}` : '—'),
+      span({ key: 'den', style: { fontSize: 12, fontWeight: p.deniedCount > 0 ? 700 : 400, color: p.deniedCount > 0 ? 'var(--crit)' : 'var(--text3)' } },
+        p.deniedCount || '—'),
+    ];
+    return h(
+      'button',
+      { key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button', style: rowStyle(idx) },
+      ...cells,
+    );
+  });
+  const peopleHeaderRow = div({
+    style: {
+      display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px',
+      borderBottom: '.5px solid var(--bdr)', minWidth: 820, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
+      textTransform: 'uppercase', letterSpacing: '.04em',
+    },
+  },
+    span(null, 'Name'), span(null, 'Store'), span(null, 'Vacation'), span(null, 'PTO'),
+    span(null, 'At risk'), span(null, 'Upcoming'), span(null, 'Next scheduled'), span(null, 'Denied'));
+  const peopleTableBody = !sortedPeople.length
+    ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Nobody matches this scope.')
+    : div({ style: { overflowX: 'auto' } }, peopleHeaderRow, ...peopleRows);
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Balances · usage · upcoming · denials · risk -- one screen'), h(PageTitle, null, 'PTO Summary'),
+        div({ style: { fontSize: 12, color: 'var(--text3)', marginTop: 2 } }, `${scopeLabel} · FY${year} · As of ${generatedOn}`)),
+      div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    Banner({ tone: (report.atRiskCount || report.deniedCount) ? 'warn' : 'info' }, actionLine),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 12 } },
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'People'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, report.peopleCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Days granted'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, report.totalGrantedDays.toFixed(1)))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Days used (YTD)'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, report.totalUsedDays.toFixed(1)))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Utilization %'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, report.utilizationPct == null ? '—' : (report.utilizationPct * 100).toFixed(1) + '%'))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Upcoming (scheduled)'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.upcomingCount ? 'var(--accent,#f5bc00)' : 'var(--text)' } }, report.upcomingCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Denied (YTD)'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.deniedCount ? 'var(--crit)' : 'var(--text)' } }, report.deniedCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'At risk of forfeiture'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, report.atRiskCount))),
+    ),
+    carryoverNote && div({ style: { fontSize: 11.5, color: 'var(--text3)', padding: '0 2px' } }, carryoverNote),
+    card(div(null,
+      div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, `Per person · ${sortedPeople.length}`),
+      peopleTableBody,
     )),
   );
 }

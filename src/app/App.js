@@ -435,7 +435,9 @@ import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
 import { detectType, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, parseLifeLenzLabor, parseMbiLaborAnalysisWb, parsePeopleSkillsWb, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, opsReportIsDaily, locFromFilename, lastDateFromFilename, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, parseTaxDetails, parseDeliveryTransactions, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, parseLifelenzEmployeeRosterManual, ensureParsersXLSXReady } from '../parsers/index.js';
 import { ensureInventoryXLSXReady } from '../parsers/inventory-parse.js';
-import { TutorialOverlay, shouldShowTutorial, resetTutorial } from '../views/tutorial.js';
+// shouldShowTutorial is deliberately NOT imported here any more (onboarding-tour collision fix,
+// 2026-12-08) -- see the showTutorial declaration below for why.
+import { TutorialOverlay, resetTutorial } from '../views/tutorial.js';
 import { QuickUploadView } from '../views/quick-upload-view.js';
 // #232 Finding 3: store-dash.js (145 KB raw, plus the chart.js/auto runtime it imports at module
 // scope) used to be statically imported here for 47 exports. Investigation found only 3 were ever
@@ -1712,7 +1714,20 @@ function App() {
   // showDICompare — Dispatch27: replaced by routePanel==='dicompare' (see routePanel above).
   const [showWorkflow,     setShowWorkflow]    = useState(false);
   const [showTroubleshoot, setShowTroubleshoot] = useState(false); // dispatch #196 — new Troubleshooting panel
-  const [showTutorial, setShowTutorial] = useState(() => shouldShowTutorial());
+  // Onboarding-tour collision fix (2026-12-08, memory/finding-onboarding-tour-collision-fix-
+  // 2026-12-08.md, implementing memory/plan-help-docs-ux-structure-2026-12-08.md's Finding 1):
+  // TutorialOverlay used to auto-fire here via `shouldShowTutorial()` (a bare localStorage
+  // check, no role/anchor awareness) on EVERY first launch -- simultaneously with
+  // OnboardingTour below, which fires independently off its own sessionStorage flag on the
+  // real first-sign-in path. Both could show at once, and TutorialOverlay's 9 steps name
+  // specific panels (Priority Brief, Food Cost, Guest Voice, ...) some roles can't even open.
+  // OnboardingTour is the one kept as the standing first-run experience (anchor-skip-safe,
+  // shell-landmark-only, so it never points at a panel a role can't reach). TutorialOverlay
+  // itself is NOT deleted -- WorkflowGuidePanel's "Start Tour" button (onStartTour below) is a
+  // real, intentional manual replay entry point -- but it can no longer trigger itself
+  // automatically: this always starts false, and only setShowTutorial(true) (that one manual
+  // call site) ever flips it.
+  const [showTutorial, setShowTutorial] = useState(false);
   const [briefScope,   setBriefScope]  = useState({scope:'district',label:'District'});
   const [lockedProjections, setLockedProjections] = useState(()=>{
     try{return JSON.parse(localStorage.getItem('mf_locked_projections')||'{}');}catch{return {};}
@@ -5157,6 +5172,11 @@ function App() {
   // above, and panel-registry.js's isRestrictedToTimeOffOnly) — this branch is inert until a
   // real restriction row exists; src/__tests__/dispatch-minimal-timeoff-shell-2026-12-06.test.js
   // proves that against every real DEFAULT_ROLES template, not just by inspection.
+  // This early return is also what keeps BOTH first-run tours (OnboardingTour's h() call and
+  // TutorialOverlay's showTutorial&&h() call, both further down in the normal render below)
+  // unreachable for a Time-Off-only restricted user -- neither is mounted yet at this point in
+  // the function, so a locked-down user never gets steered toward a panel they can't open; see
+  // the onboarding-tour collision fix (2026-12-08) at showTutorial's declaration above.
   if (timeOffOnlyRestricted) {
     // onOpenProfile: deliberately omitted. A parallel, still-in-flight dispatch is building a
     // dedicated Profile/Settings screen inside src/views/time-off.js (routing-chain card,
