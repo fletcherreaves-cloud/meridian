@@ -56,6 +56,7 @@
 // (60%) rather than guessed, flagged here and in the UI for the owner to confirm.
 import { metricRate, metricSeries } from './metric-source.js';
 import { DEFAULT_TARGETS } from '../constants.js';
+import { QUARTER_MONTHS, H1_MONTHS, H2_MONTHS } from './review-engine.js';
 
 export const RECAP_TOTAL_POINTS = 100;
 
@@ -275,4 +276,70 @@ export function computeMonthlyRecap({ ds, loc, year, month, manualInputs = {}, s
   const scorePct = Math.max(0, earned / RECAP_TOTAL_POINTS);
   const unresolvedCount = lines.filter(l => l.points == null).length;
   return { lines, earnedPoints: earned, scorePct, ratePct: rateForScore(scorePct), unresolvedCount, year, month, loc };
+}
+
+// ── Year rollups: Quarterly / Half-Year / Full-Year, across Store / Patch / OM / DM / Operator ──
+// (owner ask, same conversation as the base build, 2026-12-08) -- aggregates the SAME per-store,
+// per-month computeMonthlyRecap() results this file already produces into longer windows, and
+// across the store-grouping dimensions the rest of this app already maintains live
+// (src/constants.js's supervisorGroups()/omGroups()/doGroups()/operatorGroups() -- "DM" in the
+// owner's own words maps to doGroups()/the `do` role id, District Ops per CLAUDE.md's RBAC table;
+// "patch" maps to supervisorGroups()/area_supervisor).
+//
+// Correct-math note (CLAUDE.md's standing "never average averages, dollar-weight aggregates"
+// rule): a period's score is (sum of each included month's earned points) / (RECAP_TOTAL_POINTS
+// * months included), never the average of each month's own percentage -- summing numerators and
+// denominators once avoids the distortion of averaging percentages computed over different bases.
+// A group's score is the same sum-then-divide over its member stores' own earned/possible totals,
+// never an average of each store's percentage -- every store-month counts equally (this is a GM
+// evaluation/payout scale, not a sales metric, so there is no dollar-weighting basis here).
+export const RECAP_PERIODS = [
+  { key: 'q1', label: 'Q1', months: QUARTER_MONTHS.q1 },
+  { key: 'q2', label: 'Q2', months: QUARTER_MONTHS.q2 },
+  { key: 'q3', label: 'Q3', months: QUARTER_MONTHS.q3 },
+  { key: 'q4', label: 'Q4', months: QUARTER_MONTHS.q4 },
+  { key: 'h1', label: 'H1', months: H1_MONTHS },
+  { key: 'h2', label: 'H2', months: H2_MONTHS },
+  { key: 'year', label: 'Full Year', months: [...H1_MONTHS, ...H2_MONTHS] },
+];
+export function recapPeriodByKey(key) {
+  return RECAP_PERIODS.find(p => p.key === key) || RECAP_PERIODS[RECAP_PERIODS.length - 1];
+}
+
+// One store's rollup over a period's months. `monthRecapsByMonth` is a {month: computeMonthlyRecap()
+// result} map the caller already built (one real compute per month -- this function loads nothing
+// itself, same "pure engine, caller owns I/O" split every function above follows). `asOfYear`/
+// `asOfMonth`, when given, exclude months that haven't happened yet -- a future month has no data
+// by definition, and counting it as an earned-0 month would unfairly drag the period's score down
+// rather than simply leaving it (correctly) incomplete.
+export function rollupStorePeriod(monthRecapsByMonth, months, { year, asOfYear, asOfMonth } = {}) {
+  const list = months || [];
+  const eligible = list.filter(m => {
+    if (asOfYear == null || year == null) return true;
+    if (year < asOfYear) return true;
+    if (year > asOfYear) return false;
+    return m <= asOfMonth;
+  });
+  const included = eligible.filter(m => monthRecapsByMonth && monthRecapsByMonth[m] != null);
+  let earned = 0, unresolved = 0;
+  for (const m of included) { earned += monthRecapsByMonth[m].earnedPoints; unresolved += monthRecapsByMonth[m].unresolvedCount; }
+  const possible = RECAP_TOTAL_POINTS * included.length;
+  const scorePct = included.length ? Math.max(0, earned / possible) : null;
+  return {
+    scorePct, ratePct: rateForScore(scorePct), earnedPoints: earned, possiblePoints: possible,
+    monthsIncluded: included.length, monthsEligible: eligible.length, monthsTotal: list.length, unresolvedCount: unresolved,
+  };
+}
+
+// A group (patch/OM/DM/operator) of stores' rollup for the same period -- sums each store's own
+// earned/possible totals (never averages each store's percentage; see the header note above).
+export function rollupGroupPeriod(storeRollups) {
+  const withData = (storeRollups || []).filter(r => r && r.monthsIncluded > 0);
+  let earned = 0, possible = 0, unresolved = 0;
+  for (const r of withData) { earned += r.earnedPoints; possible += r.possiblePoints; unresolved += r.unresolvedCount; }
+  const scorePct = possible > 0 ? Math.max(0, earned / possible) : null;
+  return {
+    scorePct, ratePct: rateForScore(scorePct), earnedPoints: earned, possiblePoints: possible,
+    storesIncluded: withData.length, storesTotal: (storeRollups || []).length, unresolvedCount: unresolved,
+  };
 }

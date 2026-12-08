@@ -4,7 +4,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   RECAP_LINE_ITEMS, RECAP_TOTAL_POINTS, rateForScore, autoTargetFor, districtSmgAverage,
-  mostRecentVisit, computeMonthlyRecap,
+  mostRecentVisit, computeMonthlyRecap, RECAP_PERIODS, recapPeriodByKey,
+  rollupStorePeriod, rollupGroupPeriod,
 } from '../engine/gm-monthly-recap.js';
 
 describe('RECAP_LINE_ITEMS', () => {
@@ -149,6 +150,96 @@ describe('computeMonthlyRecap', () => {
     expect(out.unresolvedCount).toBeGreaterThan(0);
     // An unresolved line contributes 0, not a crash, to earnedPoints.
     expect(Number.isFinite(out.earnedPoints)).toBe(true);
+  });
+});
+
+describe('RECAP_PERIODS / recapPeriodByKey', () => {
+  it('covers Q1-Q4, H1, H2, and Full Year, with Q1+Q2=H1 and Q3+Q4=H2', () => {
+    const byKey = Object.fromEntries(RECAP_PERIODS.map(p => [p.key, p]));
+    expect(byKey.h1.months).toEqual([...byKey.q1.months, ...byKey.q2.months]);
+    expect(byKey.h2.months).toEqual([...byKey.q3.months, ...byKey.q4.months]);
+    expect(byKey.year.months).toEqual([...byKey.h1.months, ...byKey.h2.months]);
+    expect(byKey.year.months).toHaveLength(12);
+  });
+  it('recapPeriodByKey falls back to Full Year for an unknown key, never throws', () => {
+    expect(recapPeriodByKey('bogus').key).toBe('year');
+  });
+});
+
+describe('rollupStorePeriod (correct-math: sum earned/possible across months, never average percentages)', () => {
+  const monthRecaps = {
+    1: { earnedPoints: 90, unresolvedCount: 0 },  // 90%
+    2: { earnedPoints: 50, unresolvedCount: 1 },  // 50%
+    3: { earnedPoints: 70, unresolvedCount: 0 },  // 70%
+  };
+  it('sums earned/possible over the months, not the average of each month\'s own percentage', () => {
+    const out = rollupStorePeriod(monthRecaps, [1, 2, 3]);
+    // (90+50+70) / 300 = 0.70 -- identical here to a naive average of [.9,.5,.7], which is
+    // itself 0.70, so this case alone can't distinguish the two methods; the distinguishing
+    // case is the unequal-weight one below.
+    expect(out.scorePct).toBeCloseTo(0.70, 5);
+    expect(out.earnedPoints).toBe(210);
+    expect(out.possiblePoints).toBe(300);
+    expect(out.monthsIncluded).toBe(3);
+    expect(out.unresolvedCount).toBe(1);
+    expect(out.ratePct).toBe(0.04);
+  });
+
+  it('a month missing from monthRecapsByMonth is excluded from the denominator, not treated as 0', () => {
+    const partial = { 1: { earnedPoints: 90, unresolvedCount: 0 } }; // months 2,3 never computed
+    const out = rollupStorePeriod(partial, [1, 2, 3]);
+    expect(out.monthsIncluded).toBe(1);
+    expect(out.possiblePoints).toBe(100);
+    expect(out.scorePct).toBeCloseTo(0.90, 5); // NOT 90/300 -- an absent month isn't a 0
+  });
+
+  it('excludes months after asOfYear/asOfMonth -- a future month is never counted as an earned-0 month', () => {
+    const full = { 1: { earnedPoints: 90, unresolvedCount: 0 }, 2: { earnedPoints: 50, unresolvedCount: 0 }, 3: { earnedPoints: 70, unresolvedCount: 0 } };
+    const out = rollupStorePeriod(full, [1, 2, 3], { year: 2026, asOfYear: 2026, asOfMonth: 2 });
+    expect(out.monthsEligible).toBe(2);
+    expect(out.monthsIncluded).toBe(2);
+    expect(out.scorePct).toBeCloseTo((90 + 50) / 200, 5);
+  });
+
+  it('a future year is excluded entirely; a past year is always eligible', () => {
+    const data = { 1: { earnedPoints: 80, unresolvedCount: 0 } };
+    expect(rollupStorePeriod(data, [1], { year: 2027, asOfYear: 2026, asOfMonth: 6 }).monthsEligible).toBe(0);
+    expect(rollupStorePeriod(data, [1], { year: 2025, asOfYear: 2026, asOfMonth: 6 }).monthsEligible).toBe(1);
+  });
+
+  it('no months included at all returns a null scorePct/ratePct, never NaN or 0 by default', () => {
+    const out = rollupStorePeriod({}, [1, 2, 3]);
+    expect(out.scorePct).toBe(null);
+    expect(out.ratePct).toBe(null);
+    expect(out.monthsIncluded).toBe(0);
+  });
+});
+
+describe('rollupGroupPeriod (correct-math: sums each store\'s own earned/possible, never averages store percentages)', () => {
+  it('a store with more included months contributes proportionally more, not an equal 1/N vote', () => {
+    // Store A: 1 month at 100%. Store B: 2 months at 0%. A naive average-of-percentages would
+    // give (100%+0%)/2 = 50%; the correct sum-of-points gives 100/300 = 33.3%.
+    const storeA = { earnedPoints: 100, possiblePoints: 100, monthsIncluded: 1, unresolvedCount: 0 };
+    const storeB = { earnedPoints: 0, possiblePoints: 200, monthsIncluded: 2, unresolvedCount: 0 };
+    const out = rollupGroupPeriod([storeA, storeB]);
+    expect(out.scorePct).toBeCloseTo(100 / 300, 5);
+    expect(out.scorePct).not.toBeCloseTo(0.5, 2);
+    expect(out.storesIncluded).toBe(2);
+  });
+
+  it('a store with zero months included (no data at all) is excluded from storesIncluded but kept in storesTotal', () => {
+    const storeA = { earnedPoints: 90, possiblePoints: 100, monthsIncluded: 1, unresolvedCount: 0 };
+    const storeNoData = { earnedPoints: 0, possiblePoints: 0, monthsIncluded: 0, unresolvedCount: 0 };
+    const out = rollupGroupPeriod([storeA, storeNoData]);
+    expect(out.storesIncluded).toBe(1);
+    expect(out.storesTotal).toBe(2);
+    expect(out.scorePct).toBeCloseTo(0.90, 5);
+  });
+
+  it('an empty group returns a null scorePct, never a divide-by-zero NaN', () => {
+    const out = rollupGroupPeriod([]);
+    expect(out.scorePct).toBe(null);
+    expect(Number.isNaN(out.scorePct)).toBe(false);
   });
 });
 
