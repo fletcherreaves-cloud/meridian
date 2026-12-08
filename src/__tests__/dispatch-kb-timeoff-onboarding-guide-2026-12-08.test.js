@@ -61,4 +61,23 @@ describe('Knowledge Base -- new timeoff_onboarding_guide article (owner ask, 202
     expect(container.textContent).toContain("grant_source: 'manual'");
     expect(container.textContent).toContain('balance.auto_grant');
   });
+
+  // Owner ask, 2026-12-08: "let's make sure we are capturing all of these questions/answers and
+  // adding to help/kb" -- the invite-email Q&A from that same conversation (branding/SMTP, the
+  // 7-day link validity bump, the resend protocol for a lapsed link, and the Bulk Import
+  // crash-survival draft) folded into this same article rather than a new, harder-to-find one.
+  it('explains the shared invite email template, its 7-day validity, and the lapsed-link resend protocol', () => {
+    mount();
+    openArticle('why Apply Auto Grants always skips anyone');
+    expect(container.textContent).toContain('notify.meridianbi.app');
+    expect(container.textContent).toContain('7 days');
+    expect(container.textContent).toContain('no special resend procedure');
+  });
+
+  it('explains the Bulk Import crash-survival draft so "did not save" is answered here too', () => {
+    mount();
+    openArticle('why Apply Auto Grants always skips anyone');
+    expect(container.textContent).toContain('autosaves');
+    expect(container.textContent).toContain('nothing was lost');
+  });
 });
