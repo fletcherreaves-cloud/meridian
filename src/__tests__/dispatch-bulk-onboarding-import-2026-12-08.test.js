@@ -422,6 +422,7 @@ describe('BulkImportTool', () => {
     it('a fresh mount (simulating a reload mid-review) restores the draft with a dismissible notice, not an empty Step 1', async () => {
       const { container: c1 } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
       await parseIn(c1, 'Name,Email,Role,Store(s)\nNew Hire,new@example.com,gm,Ardmore-Broadway');
+      c1.remove(); // a real reload tears down the old DOM entirely -- don't leave it coexisting with c2
 
       const { container: c2 } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
       expect(c2.textContent).toContain('Restored your in-progress review');

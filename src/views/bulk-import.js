@@ -79,6 +79,15 @@ function clearDraft() {
 const ALL_LOCS = Object.keys(STORE_NAMES);
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 
+// row.key is usually a raw email address ("new@example.com") -- fine as a React `key` or an HTML
+// `id` attribute value (the HTML spec allows almost any character there), but NOT fine as the tail
+// of a CSS id-selector, which `@`/`.` make invalid without escaping. Something in the render/test
+// path resolves <input list="..."> against its <datalist id="..."> via an unescaped selector
+// lookup and throws on exactly that (CI, 2026-12-08: "datalist#bulk-tag-opts-new@example.com is
+// not a valid selector") -- sanitize once here rather than require every future id/list pairing
+// built from row.key to remember to escape it.
+function safeIdPart(key) { return String(key || '').replace(/[^a-zA-Z0-9_-]/g, '_'); }
+
 function roleColor(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.color || '#64748b'; }
 function roleLabel(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.label || roleId || '—'; }
 function storeLabel(locs) {
@@ -165,9 +174,9 @@ function ImportRow({ row, onEdit }) {
         h('select', { value: row.role, onChange: e => setField({ role: e.target.value }), style: smallInput },
           DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
       div(null, div({ style: fieldLabel }, 'Position tag'),
-        h('input', { type: 'text', list: `bulk-tag-opts-${row.key}`, value: row.positionTag, placeholder: 'e.g. GM, AM',
+        h('input', { type: 'text', list: `bulk-tag-opts-${safeIdPart(row.key)}`, value: row.positionTag, placeholder: 'e.g. GM, AM',
           onChange: e => setField({ positionTag: e.target.value }), style: smallInput }),
-        h('datalist', { id: `bulk-tag-opts-${row.key}` }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
+        h('datalist', { id: `bulk-tag-opts-${safeIdPart(row.key)}` }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
       div(null, div({ style: fieldLabel }, 'Account access'),
         h(SegmentedPills, { value: row.accessType, onChange: v => setField({ accessType: v }), options: [{ id: 'full', label: 'Full access' }, { id: 'timeoff_only', label: 'Time Off only' }] })),
     ),
