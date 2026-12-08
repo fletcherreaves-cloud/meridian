@@ -9270,6 +9270,28 @@ export async function stagePendingInvite({ email, role, accessibleLocs, position
   return { ok: true };
 }
 
+// Lists every pending_invites row — both not-yet-consumed (staged, ready to send) AND already-
+// consumed (sent; the recipient now has a real profiles row) ones. `consumed_at` IS the durable
+// "have I already sent this" marker (see stagePendingInvite's own header comment on
+// handle_new_user() consuming a row the instant signInWithOtp creates the auth user, not when the
+// recipient clicks the link) — no separate "sent" flag needed. Built for the Bulk Import tool's
+// "Send in waves" view (src/views/bulk-import.js) and for duplicate-detection against an already-
+// staged-but-unsent row from ANY invite surface, not just this one (RosterInviteModal/
+// AdminSyncTab/Admin>Users' quick invite all write to this same table). RLS already scopes this
+// to admin/owner (schema-pending-invites-2026-12-08.sql's own policy) — no extra client filter.
+export async function loadPendingInvites() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('pending_invites')
+    .select('email, role, accessible_locs, position_tag, access_type, grant_admin, super_admin, created_by, created_at, consumed_at')
+    .order('created_at', { ascending: false });
+  if (error) { console.warn('[pending_invites] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    email: r.email, role: r.role, accessibleLocs: r.accessible_locs, positionTag: r.position_tag,
+    accessType: r.access_type, grantAdmin: r.grant_admin, superAdmin: r.super_admin,
+    createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at,
+  }));
+}
+
 // The guarded write: computes nothing itself (the caller passes the already-computed
 // `grantedDays`, from computeAutoGrantEntitlement) and only ever writes when there is no existing
 // row OR the existing row is still grant_source:'auto' -- a 'manual' row is read and left

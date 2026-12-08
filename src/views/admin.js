@@ -18,6 +18,7 @@ import {
   loadStaffAssignments, saveStaffAssignment, deleteStaffAssignment, setPrimaryStaffAssignment,
 } from '../lib/supabase.js';
 import { resolveScope, AssignmentCycleError } from '../engine/assignment-graph.js';
+import { BulkImportTool } from './bulk-import.js';
 
 const h    = React.createElement;
 const div  = (p,...c) => h('div',p,...c);
@@ -306,6 +307,10 @@ function UsersTab({ orgRoles }) {
   // following the EXACT same inline-edit pattern as accessible_locs below, per dispatch-151.md.
   const [editingPerson, setEditingPerson] = useState({});
   const [savingPerson,  setSavingPerson]  = useState({});
+  // Bulk Import (owner ask, live, 2026-12-08) -- see src/views/bulk-import.js's own header
+  // comment for the full design. `users` (this component's own state, already a raw `profiles.*`
+  // read) is reused directly for duplicate detection -- no second query.
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
 
   const loadUsers = useCallback(async () => {
     if (!supabase) { setLoading(false); return; }
@@ -393,9 +398,15 @@ function UsersTab({ orgRoles }) {
 
     // Invite
     div({style:{background:S2,borderRadius:R,border:`1px solid ${BDR}`,padding:16}},
-      div({style:{fontWeight:600,fontSize:13,color:TEXT,marginBottom:4}},'Invite a new user'),
+      div({style:{display:'flex',alignItems:'flex-start',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:4}},
+        div(null,
+          div({style:{fontWeight:600,fontSize:13,color:TEXT}},'Invite a new user'),
+        ),
+        btn({onClick:()=>setBulkImportOpen(true),type:'button',
+          style:{padding:'7px 12px',borderRadius:R,border:`1px solid ${BDR}`,background:'transparent',color:TEXT,cursor:'pointer',fontWeight:700,fontSize:11.5,whiteSpace:'nowrap'}},
+          '📥 Bulk Import')),
       div({style:{fontSize:11,color:TEXT3,lineHeight:1.6,marginBottom:12}},
-        'Role, store and position tag are locked in BEFORE the sign-in link is sent -- applied automatically the instant their account is created, no window where they’re unrestricted.'),
+        'Role, store and position tag are locked in BEFORE the sign-in link is sent -- applied automatically the instant their account is created, no window where they’re unrestricted. Onboarding several people at once? Use Bulk Import above instead.'),
       h('form',{onSubmit:sendInvite,style:{display:'flex',flexDirection:'column',gap:10}},
         div({style:{display:'flex',gap:16,flexWrap:'wrap'}},
           div({style:{flex:'1 1 220px'}},
@@ -543,6 +554,9 @@ function UsersTab({ orgRoles }) {
     panelAccessUser && h(UserPanelAccessModal, {
       user: panelAccessUser,
       onClose: () => setPanelAccessUser(null),
+    }),
+    bulkImportOpen && h(BulkImportTool, {
+      profiles: users, onChanged: loadUsers, onClose: () => setBulkImportOpen(false),
     })
   );
 }

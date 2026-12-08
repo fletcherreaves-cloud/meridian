@@ -56,7 +56,7 @@ import {
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -64,6 +64,7 @@ import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
 import { thisWeek, dKey } from '../utils/date.js';
+import { BulkImportTool } from './bulk-import.js';
 
 // Shared location hierarchy for this panel's two NEW location controls (Users & Balances' "All
 // Stores" filter, Reports' scope selector) -- same buildLocationHierarchy() every other
@@ -1779,7 +1780,11 @@ const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.map(r => r.id === 'owner' ? { ...r, la
 // enum) so it never needs a schema migration for a new title; these are just the common ones
 // surfaced for convenience. Deliberately separate from DEFAULT_ROLES' own labels -- role drives
 // permission templates, this is purely descriptive, for later batch panel-access decisions.
-const POSITION_TAG_SUGGESTIONS = ['GM', 'AM', 'SM', 'Shift Lead', 'AS', 'OM', 'DO', 'VP', 'Office Staff', 'Company Maintenance', 'IT/Technology', 'Owner'];
+// Moved to constants.js (2026-12-08) and re-exported here so every existing import site in this
+// file keeps working unchanged -- see that file's own comment on why it lives there now (lets
+// src/views/bulk-import.js, which is opened FROM this file's AdminUsersTab, reuse the same list
+// without a circular view-to-view import).
+export { POSITION_TAG_SUGGESTIONS };
 
 export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdBy = null }) {
   const [name, setName] = useState('');
@@ -2246,6 +2251,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
   const [rosterInviteOpen, setRosterInviteOpen] = useState(false);
   const [addUserOpen, setAddUserOpen] = useState(false);
+  // Bulk Import (owner ask, live, 2026-12-08): a standalone tool for onboarding many people at
+  // once -- see src/views/bulk-import.js's own header comment for the full design. `profiles`
+  // (this component's own prop, loadTimeOffEligibleProfiles()'s raw rows) is reused directly for
+  // duplicate detection -- no second profiles query.
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   // Task 2 (2026-12-07) -- the "move to user" entry point: an admin looking at an existing
   // person's OWN row spots a LifeLenz-only candidate that's actually them (same underlying
   // action as Sync Exceptions' "Match to existing user", just started from the other side).
@@ -2475,7 +2485,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           h(InfoDot, { title: 'Sourced from LifeLenz’s roster + Meridian’s own org assignments + the Organization Structure workbook’s Operator/Supervisor/GM email columns. LifeLenz refreshes daily via the automated pull; the org structure file and assignments update whenever the owner re-uploads/edits them.' })),
         btn({ onClick: () => setAddUserOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '+ Add User Manually')),
+          '+ Add User Manually'),
+        btn({ onClick: () => setBulkImportOpen(true),
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '📥 Bulk Import')),
     ),
     autoMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, autoMsg),
     exceptionCount > 0 && div({ style: {
@@ -2641,6 +2654,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     )),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
+    bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
     roleStoresTarget && h(RoleStoresEditModal, {
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
