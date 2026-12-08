@@ -421,7 +421,7 @@ import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAuto
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
-import { detectType, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, parseLifeLenzLabor, parseMbiLaborAnalysisWb, parsePeopleSkillsWb, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, opsReportIsDaily, locFromFilename, lastDateFromFilename, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, parseTaxDetails, parseDeliveryTransactions, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, parseLifelenzEmployeeRosterManual, ensureParsersXLSXReady } from '../parsers/index.js';
+import { detectType, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, parseLifeLenzLabor, parseMbiLaborAnalysisWb, parsePeopleSkillsWb, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, opsReportIsDaily, locFromFilename, lastDateFromFilename, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, parseTaxDetails, parseDeliveryTransactions, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, parseLifelenzEmployeeRosterManual, ensureParsersXLSXReady } from '../parsers/index.js';
 import { ensureInventoryXLSXReady } from '../parsers/inventory-parse.js';
 import { TutorialOverlay, shouldShowTutorial, resetTutorial } from '../views/tutorial.js';
 import { QuickUploadView } from '../views/quick-upload-view.js';
@@ -4586,8 +4586,21 @@ function App() {
               }catch(e){ console.warn('[org-structure] saveOrgEmailDirectory threw:',e); }
             }
             console.log(`[Meridian] Organization Structure: ${emailsSaved} work-domain emails saved — from ${file.name}`);
-            _retentionImport={marked,skippedFuture,skippedExisting,noDate,saveErrors,markedStores,total:orgRows.length,countDaysSaved,taxRatesSaved,emailsSaved};
-            loaded.push({name:file.name,type:{...type,label:`Organization Structure — ${marked} marked, ${skippedFuture} skipped (future), ${skippedExisting} already marked, ${countDaysSaved} count-day overrides, ${taxRatesSaved} tax rates saved, ${emailsSaved} work emails saved`}});
+            // Owner-added 2026-12-08: the broader "mcdok_all_unique_contacts" directory sheet —
+            // same org_email_directory table as the OperatorEmail/SupEmail/GMEmail block just
+            // above, same single-upsert-call pattern, just a different (optional) source sheet.
+            let contactsSaved=0;
+            const contactRows=parseOrgStructureContacts(wb);
+            if(contactRows.length){
+              try{
+                const res=await saveOrgEmailDirectory(contactRows);
+                if(res&&res.saved) contactsSaved=res.count??0;
+                else console.warn('[org-structure] saveOrgEmailDirectory (contacts) failed:',res&&res.error);
+              }catch(e){ console.warn('[org-structure] saveOrgEmailDirectory (contacts) threw:',e); }
+            }
+            console.log(`[Meridian] Organization Structure: ${contactsSaved} directory contacts saved — from ${file.name}`);
+            _retentionImport={marked,skippedFuture,skippedExisting,noDate,saveErrors,markedStores,total:orgRows.length,countDaysSaved,taxRatesSaved,emailsSaved,contactsSaved};
+            loaded.push({name:file.name,type:{...type,label:`Organization Structure — ${marked} marked, ${skippedFuture} skipped (future), ${skippedExisting} already marked, ${countDaysSaved} count-day overrides, ${taxRatesSaved} tax rates saved, ${emailsSaved} work emails saved, ${contactsSaved} directory contacts saved`}});
           } else {
             // Guard: refuse a period-summary Operations Report (no per-day date
             // column). Daily rows are the source of truth — a period total
