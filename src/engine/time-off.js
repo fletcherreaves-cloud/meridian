@@ -1303,6 +1303,120 @@ export function timeOffDetailReportCsvRows(report, { nameOf = (id) => id, storeL
 }
 
 // ============================================================================
+// PTO Summary report (backlog item, no surviving written spec beyond its one-line title --
+// "Build comprehensive scoped PTO report" -- re-measured 2026-12-08 against everything the
+// 2026-12-06/07 Reports push already shipped before writing this: Balances Report
+// (timeOffUtilizationReport, above) covers current balances + YTD usage + at-risk/forfeiture;
+// the Detail report (timeOffDetailReport, above) covers every individual request including
+// denials and future-dated approved ones, filterable by status; Snapshot gives a quick
+// current-week/current-month glance. None of the three puts all five pieces the backlog item's
+// own wording names -- current balances, YTD usage, upcoming/scheduled time off, denial history,
+// carryover/forfeiture risk -- on ONE screen/export for a given scope; today that's four tabs
+// (Balances Report + Detail filtered to approved/future + Detail or Denied filtered to denied +
+// the at-risk banner) to answer one question a DO/Operator actually asks ("where do we stand on
+// PTO across my patch"). See memory/finding-pto-comprehensive-report-2026-12-08.md for the full
+// inventory this was built from.
+//
+// Deliberately NOT a fourth parallel aggregation -- every number here is read straight off
+// timeOffUtilizationReport (balances/usage/at-risk) and timeOffDetailReport (requests, scoped and
+// joined the same way Detail already does), so this can never disagree with either report; this
+// function's only real job is the one-screen ROLL-UP (per-person union of both, plus
+// upcoming/denied derived by a plain status+date filter over timeOffDetailReport's own rows) and
+// its own {headers,rows} shape for export. `asOfDate` is injectable (YYYY-MM-DD) purely for
+// deterministic testing of the "upcoming" cutoff -- real callers omit it and get today.
+export function timeOffComprehensiveReport({
+  balances = [], policies = null, requests = [], year = new Date().getFullYear(),
+  scopeLocs = null, scopePersonId = null, asOfDate = null,
+} = {}) {
+  const util = timeOffUtilizationReport({ balances, policies, scopeLocs, scopePersonId, year });
+  const detail = timeOffDetailReport({ requests, scopeLocs, scopePersonId });
+  const today = asOfDate || new Date().toISOString().slice(0, 10);
+
+  // "Upcoming/scheduled" = approved and not yet fully in the past (an occurrence spanning today
+  // still counts as upcoming -- someone currently out is exactly what "where do we stand" needs
+  // to surface, not just strictly-future ones). "Denial history" = every denied request in scope,
+  // year-independent (denials don't reset Jan 1 the way a balance does, and a denial from last
+  // month is still live context for "why does this person keep getting denied").
+  const upcoming = detail.rows
+    .filter(r => r.status === 'approved' && r.endDate >= today)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const denied = detail.rows.filter(r => r.status === 'denied');
+
+  // Per-person union: starts from util.byPerson (every person with a balance row in scope) and
+  // adds anyone who shows up in upcoming/denied requests but has no balance on file yet (e.g. a
+  // brand-new hire awaiting their first grant) -- never silently dropped from the roll-up just
+  // because Balances Report alone would have nothing to show them under.
+  const byPerson = new Map();
+  for (const p of util.byPerson) {
+    byPerson.set(p.personId, {
+      personId: p.personId, loc: p.loc,
+      vacationAvailable: p.vacationAvailable, vacationUsed: p.vacationUsed,
+      ptoAvailable: p.ptoAvailable, ptoUsed: p.ptoUsed,
+      atRiskDays: 0, upcoming: [], nextUpcoming: null, deniedCount: 0,
+    });
+  }
+  const ensure = (personId, loc) => {
+    let cur = byPerson.get(personId);
+    if (!cur) {
+      cur = {
+        personId, loc, vacationAvailable: 0, vacationUsed: 0, ptoAvailable: 0, ptoUsed: 0,
+        atRiskDays: 0, upcoming: [], nextUpcoming: null, deniedCount: 0,
+      };
+      byPerson.set(personId, cur);
+    }
+    return cur;
+  };
+  for (const p of util.atRisk) ensure(p.personId, p.loc).atRiskDays = p.atRiskDays;
+  for (const r of upcoming) {
+    const cur = ensure(r.personId, r.loc);
+    cur.upcoming.push(r);
+    if (!cur.nextUpcoming || r.startDate < cur.nextUpcoming.startDate) cur.nextUpcoming = r;
+  }
+  for (const r of denied) ensure(r.personId, r.loc).deniedCount += 1;
+
+  const totalAtRiskDays = util.atRisk.reduce((s, p) => s + p.atRiskDays, 0);
+  const byPersonSorted = [...byPerson.values()].sort((a, b) =>
+    b.atRiskDays - a.atRiskDays || b.upcoming.length - a.upcoming.length || b.deniedCount - a.deniedCount);
+
+  return {
+    year, asOf: today, peopleCount: byPerson.size,
+    totalGrantedDays: util.totalGrantedDays, totalUsedDays: util.totalUsedDays, utilizationPct: util.utilizationPct,
+    vacationGrantedDays: util.vacationGrantedDays, vacationUsedDays: util.vacationUsedDays,
+    ptoGrantedDays: util.ptoGrantedDays, ptoUsedDays: util.ptoUsedDays,
+    carryoverRule: util.carryoverRule, carryoverCapDays: util.carryoverCapDays,
+    atRiskCount: util.atRiskCount, atRisk: util.atRisk, totalAtRiskDays,
+    upcomingCount: upcoming.length, upcoming,
+    deniedCount: denied.length, denied,
+    byPerson: byPersonSorted, byStore: util.byStore,
+  };
+}
+
+// Pure: a timeOffComprehensiveReport() result -> {headers, rows}, same flat shape every other
+// exporter in this file produces. One row per person in the scope (balances report's own
+// store-then-name sort), with their current availability, at-risk days, upcoming count + next
+// scheduled window, and YTD denial count all on the SAME row -- the single-screen roll-up the
+// backlog item asked for, not a re-derivation of any of those numbers.
+export function timeOffComprehensiveReportRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
+  const headers = ['Name', 'Store', 'Vacation Avail', 'Vacation Used YTD', 'PTO Avail', 'PTO Used YTD', 'At-Risk Days', 'Upcoming (count)', 'Next Scheduled', 'Denied YTD'];
+  const n1 = (x) => Number((x || 0).toFixed(1));
+  const sorted = (report?.byPerson || []).slice().sort((a, b) =>
+    (a.loc ? storeLabelOf(a.loc) : '￿').localeCompare(b.loc ? storeLabelOf(b.loc) : '￿') || nameOf(a.personId).localeCompare(nameOf(b.personId)));
+  const rows = sorted.map(p => [
+    nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
+    n1(p.vacationAvailable), n1(p.vacationUsed), n1(p.ptoAvailable), n1(p.ptoUsed),
+    n1(p.atRiskDays), p.upcoming.length,
+    p.nextUpcoming ? `${p.nextUpcoming.startDate} – ${p.nextUpcoming.endDate}` : '',
+    p.deniedCount,
+  ]);
+  rows.push(['TOTAL', '', '', '', '', '', n1(report?.totalAtRiskDays), report?.upcomingCount ?? 0, '', report?.deniedCount ?? 0]);
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
+  }
+  return { headers, rows };
+}
+
+// ============================================================================
 // Audit Log report (owner ask, 2026-12-07: a real, standalone "who changed what, when" screen --
 // time_off_audit_log was only ever consumed as a side input to AdminDenialsTab/the Detail report
 // above, never browsable on its own). Schema measured live against the real Supabase table

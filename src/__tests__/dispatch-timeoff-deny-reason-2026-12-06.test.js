@@ -237,7 +237,12 @@ describe('AdminReportsTab -- Denied Requests report', () => {
     await act(async () => { tabBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(container.textContent).toContain('No reason was given.');
-    expect(container.textContent).not.toContain('PTO'); // r4 (approved) never rendered here
+    // r4 (approved, bucket 'pto') never rendered here -- checked by the exact row text this
+    // report would print for it ('Jamie Lee · PTO'), not a bare 'PTO' substring: the Reports
+    // sub-nav's own "PTO Summary" tab label (added 2026-12-08, see
+    // memory/finding-pto-comprehensive-report-2026-12-08.md) legitimately contains that
+    // substring everywhere in this panel, regardless of which section is active.
+    expect(container.textContent).not.toContain('Jamie Lee · PTO');
   });
 
   it('"Undo (reopen)" asks for confirmation, then calls undoTimeOffDenial and onChanged', async () => {
