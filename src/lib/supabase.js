@@ -9075,6 +9075,13 @@ export async function loadTimeOffPolicies() {
     // showing the balance; `pto` is unaffected regardless of this value. Added as a setting "for
     // future use" per the owner's own wording -- defaults false (today's unchanged behavior).
     vacationSelfServiceLocked: !!data.vacation_self_service_locked,
+    // Owner ask, live, 2026-12-08: "love this by the way!, let's make the message custom
+    // editable in that same settings panel" -- the contact-your-supervisor copy RequestTab
+    // shows in place of the vacation submit UI was hardcoded; null/blank (never configured, or
+    // deliberately cleared) falls back to the existing default string client-side -- see
+    // RequestTab's own fallback in time-off.js, never a DB-side default so the fallback copy can
+    // be improved later without a migration.
+    vacationLockedMessage: data.vacation_locked_message || null,
   };
 }
 
@@ -9091,6 +9098,7 @@ export async function saveTimeOffPolicies(patch) {
   if (patch.displayUnit != null) row.display_unit = patch.displayUnit;
   if (patch.hoursPerDay != null) row.hours_per_day = patch.hoursPerDay;
   if (patch.vacationSelfServiceLocked != null) row.vacation_self_service_locked = !!patch.vacationSelfServiceLocked;
+  if (patch.vacationLockedMessage !== undefined) row.vacation_locked_message = patch.vacationLockedMessage?.trim() || null;
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'policy.edit', targetType: 'time_off_policies', targetId: '1', after: patch });

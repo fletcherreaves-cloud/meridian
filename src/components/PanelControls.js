@@ -282,6 +282,71 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
       onChange?.({ level: 'multi', ids: next });
     };
 
+    // 'checklist' (owner ask, live, 2026-12-08: "change the location picker to the one i like
+    // please" -- a per-store row with a selection CIRCLE next to it, replacing the plain native
+    // <select multiple> listbox the 'dropdown' variant falls back to for an individual-store
+    // picker). Keeps the SAME quick-add group select + All/Clear/count toolbar the 'dropdown'
+    // variant already has (that part was never the complaint) -- only the per-store list itself
+    // changes from a native listbox to a clickable row with a round indicator, filled when
+    // selected. `mode==='store'` renders a flat list; `mode==='full'` groups rows by state (same
+    // grouping the dropdown variant's <optgroup>s already use).
+    if (variant === 'checklist') {
+      const quickAdd = (e) => {
+        const raw = e.target.value;
+        e.target.value = '';
+        if (!raw) return;
+        const i = raw.indexOf(':');
+        const level = raw.slice(0, i), id = raw.slice(i + 1);
+        const group = level === 'state' ? tree.states.find((s) => s.id === id)
+          : level === 'patch' ? tree.patches.find((p) => p.id === id)
+          : (tree.groups || []).find((g) => g.id === id);
+        if (group) toggleLocs(group.locs);
+      };
+      const row = (l) => {
+        const on = ids.includes(l);
+        return div({
+          key: l, onClick: () => toggleLocs([l]), role: 'checkbox', 'aria-checked': on,
+          style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12.5, color: 'var(--text)' },
+          onMouseEnter: e => { e.currentTarget.style.background = 'var(--surf2)'; },
+          onMouseLeave: e => { e.currentTarget.style.background = 'transparent'; },
+        },
+          span({ style: {
+            width: 16, height: 16, borderRadius: '50%', flexShrink: 0, boxSizing: 'border-box',
+            border: '1.5px solid ' + (on ? 'var(--accent,#f5bc00)' : 'var(--bdr2)'),
+            background: on ? 'var(--accent,#f5bc00)' : 'transparent',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          } }, on ? span({ style: { width: 6, height: 6, borderRadius: '50%', background: '#000' } }) : null),
+          span(null, tree.storeLabel(l)),
+        );
+      };
+      return div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+        div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+          mode !== 'store' && (tree.states.length || tree.patches.length || tree.groups?.length)
+            ? h('select', { value: '', onChange: quickAdd, title: 'Add/remove a whole group at once', style: _selectStyle },
+                h('option', { value: '' }, '+ Add group…'),
+                tree.states.length ? h('optgroup', { label: 'By State' },
+                  ...tree.states.map((s) => h('option', { key: 'qst-' + s.id, value: `state:${s.id}` }, s.label))) : null,
+                tree.patches.length ? h('optgroup', { label: 'By Patch' },
+                  ...tree.patches.map((p) => h('option', { key: 'qpt-' + p.id, value: `patch:${p.id}` }, p.label))) : null,
+                tree.groups?.length ? h('optgroup', { label: 'Groups' },
+                  ...tree.groups.map((g) => h('option', { key: 'qgr-' + g.id, value: `group:${g.id}` }, '🔧 ' + g.label))) : null,
+              )
+            : null,
+          btn({ style: _pillStyle(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All'),
+          btn({ style: _pillStyle(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'Clear'),
+          span({ style: { fontSize: 10, color: 'var(--text3)' } }, isAll ? 'All stores' : `${ids.length} selected`),
+        ),
+        div({ style: { maxHeight: 220, overflowY: 'auto', border: '.5px solid var(--bdr)', borderRadius: 8, padding: 4 } },
+          mode === 'store'
+            ? tree.locs.map(row)
+            : tree.states.map((s) => div({ key: 'g-' + s.id },
+                div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', padding: '4px 8px' } }, s.label),
+                s.locs.map(row),
+              )),
+        ),
+      );
+    }
+
     if (variant === 'dropdown') {
       // A "quick add" <select> alongside the store checklist -- the dropdown variant exists for
       // compactness, so losing the one-click whole-state/whole-patch pick that the single-select
