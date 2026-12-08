@@ -19,10 +19,13 @@ const lbl = (p, ...c) => h('label', p, ...c);
 function card(children, style) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 10, background: 'var(--surf)', ...style } }, ...[].concat(children));
 }
-import { STORE_NAMES, sName } from '../constants.js';
-import { loadGmMonthlyRecap, saveGmMonthlyRecapInputs } from '../lib/supabase.js';
+import {
+  STORE_NAMES, sName, supervisorGroups, omGroups, doGroups, operatorGroups,
+} from '../constants.js';
+import { loadGmMonthlyRecap, saveGmMonthlyRecapInputs, loadGmMonthlyRecapsForLocs } from '../lib/supabase.js';
 import {
   RECAP_LINE_ITEMS, RECAP_TOTAL_POINTS, computeMonthlyRecap,
+  RECAP_PERIODS, rollupStorePeriod, rollupGroupPeriod,
 } from '../engine/gm-monthly-recap.js';
 
 const ALL_LOCS = Object.keys(STORE_NAMES).sort((a, b) => sName(a).localeCompare(sName(b)));
@@ -65,7 +68,7 @@ function resultEditor(line, onChange) {
   }
 }
 
-export function GmMonthlyRecapPanel({ ds, userId }) {
+function MonthlyEntryTab({ ds, userId }) {
   const today = new Date();
   const [loc, setLoc] = useState(ALL_LOCS[0] || '');
   const [year, setYear] = useState(today.getFullYear());
@@ -176,5 +179,215 @@ export function GmMonthlyRecapPanel({ ds, userId }) {
 
     div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' } },
       'PAC % typically arrives 2-3 weeks after month-end and is paid out to managers ~3 weeks after month-end -- a recap staying "in progress" for most of that window is expected, not a problem.'),
+  );
+}
+
+// ── Year Tracking: Quarterly/Half-Year/Full-Year rollups across Store/Patch/OM/DM/Operator ──
+// (owner follow-up ask, 2026-12-08: "lets create store tracking for the year, broken into
+// quarterly, half year, and end of year. need to have patch, om and dm roll up as well. might as
+// well do operator too"). Reuses the SAME per-store/month computeMonthlyRecap() the Monthly Entry
+// tab above already computes -- never a second scoring path -- and the SAME live grouping maps
+// every other panel in this app already reads (src/constants.js's supervisorGroups()="patch",
+// omGroups(), doGroups()="DM"/District per CLAUDE.md's RBAC table, operatorGroups()). All rollup
+// math lives in src/engine/gm-monthly-recap.js's rollupStorePeriod/rollupGroupPeriod -- see that
+// file's own header for the correct-math rationale (sums earned/possible points, never averages
+// each month's/store's own percentage).
+const GROUP_DIMENSIONS = [
+  { key: 'store', label: 'Store' },
+  { key: 'patch', label: 'Patch' },
+  { key: 'om', label: 'OM' },
+  { key: 'dm', label: 'DM (District)' },
+  { key: 'operator', label: 'Operator' },
+];
+function groupMapForDimension(dim) {
+  if (dim === 'patch') return supervisorGroups();
+  if (dim === 'om') return omGroups();
+  if (dim === 'dm') return doGroups();
+  if (dim === 'operator') return operatorGroups();
+  return null;
+}
+function pctCell(v) { return v == null ? '—' : `${(v * 100).toFixed(1)}%`; }
+
+function pillBar(options, value, onChange) {
+  return div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+    options.map(o => btn({
+      key: o.key, onClick: () => onChange(o.key),
+      style: {
+        padding: '6px 12px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
+        border: `.5px solid ${value === o.key ? 'var(--accent,#f5bc00)' : 'var(--bdr)'}`,
+        background: value === o.key ? 'var(--accent,#f5bc00)' : 'var(--surf)',
+        color: value === o.key ? '#fff' : 'var(--text2)',
+      },
+    }, o.label)));
+}
+
+function YearTrackingTab({ ds }) {
+  const today = new Date();
+  const [year, setYear] = useState(today.getFullYear());
+  const [periodKey, setPeriodKey] = useState('year');
+  const [dim, setDim] = useState('store');
+  const [storeLoc, setStoreLoc] = useState(ALL_LOCS[0] || '');
+  const [expandedGroup, setExpandedGroup] = useState(null);
+  const [savedByLoc, setSavedByLoc] = useState({}); // {loc: {month: manualInputs}}
+
+  const groupMap = dim === 'store' ? null : groupMapForDimension(dim);
+  const groupsAvailable = groupMap && Object.keys(groupMap).length > 0;
+
+  // Which stores need loading/computing for the current scope -- every store in every group for
+  // a group dimension (so every group's roll-up is ready at once without re-fetching per click),
+  // or just the one picked store for the Store scope.
+  const locsInScope = useMemo(() => {
+    if (dim === 'store') return storeLoc ? [storeLoc] : [];
+    if (!groupMap) return [];
+    const set = new Set();
+    for (const locs of Object.values(groupMap)) for (const l of (locs || [])) set.add(String(parseInt(l, 10)));
+    return [...set].filter(l => STORE_NAMES[l]);
+  }, [dim, storeLoc, groupMap]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!locsInScope.length) { setSavedByLoc({}); return; }
+    loadGmMonthlyRecapsForLocs(locsInScope, year).then(rows => {
+      if (cancelled) return;
+      const byLoc = {};
+      for (const r of rows) { (byLoc[r.loc] ||= {})[r.month] = r.manualInputs || {}; }
+      setSavedByLoc(byLoc);
+    });
+    return () => { cancelled = true; };
+  }, [locsInScope.join(','), year]);
+
+  const period = RECAP_PERIODS.find(p => p.key === periodKey) || RECAP_PERIODS[RECAP_PERIODS.length - 1];
+  const smgRows = ds?.smgRows || [];
+  const gradedVisits = ds?.gradedVisits || ds?.graded_visits || [];
+
+  // One computeMonthlyRecap() per store per calendar month (all 12, not just the selected
+  // period's months) -- cheap to over-compute and lets switching periods/scope re-slice without
+  // re-fetching; memoized on the real inputs that change its output.
+  const monthlyByLocMonth = useMemo(() => {
+    const out = {};
+    for (const loc of locsInScope) {
+      out[loc] = {};
+      for (let m = 1; m <= 12; m++) {
+        out[loc][m] = computeMonthlyRecap({
+          ds, loc, year, month: m, manualInputs: savedByLoc[loc]?.[m] || {}, smgRows, gradedVisits,
+        });
+      }
+    }
+    return out;
+  }, [ds, year, locsInScope.join(','), savedByLoc, smgRows, gradedVisits]);
+
+  const asOf = { year, asOfYear: today.getFullYear(), asOfMonth: today.getMonth() + 1 };
+  const storeRollup = loc => rollupStorePeriod(monthlyByLocMonth[loc] || {}, period.months, asOf);
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' } },
+      div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
+        lbl({ style: { fontSize: 11.5, color: 'var(--text2)', fontWeight: 700 } }, 'Year'),
+        numInput(year, v => setYear(v || today.getFullYear()), 70)),
+      pillBar(RECAP_PERIODS.map(p => ({ key: p.key, label: p.label })), periodKey, setPeriodKey),
+      pillBar(GROUP_DIMENSIONS, dim, k => { setDim(k); setExpandedGroup(null); }),
+    ),
+
+    dim === 'store'
+      ? div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
+          lbl({ style: { fontSize: 11.5, color: 'var(--text2)', fontWeight: 700 } }, 'Store'),
+          h('select', { value: storeLoc, onChange: e => setStoreLoc(e.target.value),
+            style: { padding: 8, borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontWeight: 700 } },
+            ALL_LOCS.map(l => h('option', { key: l, value: l }, sName(l)))))
+      : null,
+
+    dim === 'store'
+      ? renderStorePeriodDetail(monthlyByLocMonth[storeLoc] || {}, period, storeRollup(storeLoc))
+      : groupsAvailable
+        ? renderGroupTable(dim, groupMap, storeRollup, expandedGroup, setExpandedGroup)
+        : div({ style: { fontSize: 12, color: 'var(--text3)', padding: '20px 0', textAlign: 'center' } },
+            `No ${GROUP_DIMENSIONS.find(g => g.key === dim)?.label} groups are configured yet -- set them up under Settings > Org Chart.`),
+  );
+}
+
+function renderStorePeriodDetail(monthRecapsByMonth, period, rollup) {
+  return card(div({ style: { padding: 0 } },
+    div({ style: { display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr 1fr 1fr', gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } },
+      span(null, 'Month'), span(null, 'Earned'), span(null, 'Score %'), span(null, 'Rate %'), span(null, 'Unresolved')),
+    period.months.map((m, idx) => {
+      const r = monthRecapsByMonth[m];
+      const label = new Date(2000, m - 1, 1).toLocaleDateString('en-US', { month: 'short' });
+      return div({ key: m, style: {
+        display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr 1fr 1fr', gap: 10, alignItems: 'center',
+        padding: '8px 14px', borderBottom: idx < period.months.length - 1 ? '.5px solid var(--bdr)' : 'none',
+        background: idx % 2 ? 'var(--surf2)' : 'transparent',
+      } },
+        span({ style: { fontWeight: 700, fontSize: 12 } }, label),
+        span({ style: { fontSize: 12 } }, r ? r.earnedPoints.toFixed(0) : '—'),
+        span({ style: { fontSize: 12 } }, r ? pctCell(r.scorePct) : '—'),
+        span({ style: { fontSize: 12 } }, r && r.ratePct != null ? pctCell(r.ratePct) : '—'),
+        span({ style: { fontSize: 12, color: r?.unresolvedCount ? 'var(--warn)' : 'var(--text3)' } }, r ? r.unresolvedCount : '—'),
+      );
+    }),
+    div({ style: { display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr 1fr 1fr', gap: 10, alignItems: 'center', padding: '12px 14px', borderTop: '1.5px solid var(--bdr)', background: 'var(--surf2)' } },
+      span({ style: { fontWeight: 800, fontSize: 12.5 } }, `${period.label} total`),
+      span({ style: { fontSize: 13, fontWeight: 800 } }, `${rollup.earnedPoints.toFixed(0)} / ${rollup.possiblePoints}`),
+      span({ style: { fontSize: 13, fontWeight: 800 } }, pctCell(rollup.scorePct)),
+      span({ style: { fontSize: 13, fontWeight: 800, color: rollup.ratePct > 0 ? 'var(--good)' : 'var(--text)' } }, rollup.ratePct == null ? '—' : pctCell(rollup.ratePct)),
+      span({ style: { fontSize: 11, color: 'var(--text3)' } }, `${rollup.monthsIncluded}/${rollup.monthsEligible} mo.`),
+    ),
+  ));
+}
+
+function renderGroupTable(dim, groupMap, storeRollup, expandedGroup, setExpandedGroup) {
+  const groups = Object.entries(groupMap)
+    .map(([name, locs]) => {
+      const locList = (locs || []).map(l => String(parseInt(l, 10))).filter(l => STORE_NAMES[l]);
+      const rollups = locList.map(l => storeRollup(l));
+      return { name, locList, group: rollupGroupPeriod(rollups), rollups };
+    })
+    .filter(g => g.locList.length)
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return card(div({ style: { padding: 0 } },
+    div({ style: { display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr 1fr 1fr', gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } },
+      span(null, GROUP_DIMENSIONS.find(g => g.key === dim)?.label || 'Group'), span(null, 'Stores'), span(null, 'Earned'), span(null, 'Score %'), span(null, 'Rate %')),
+    groups.map((g, idx) => {
+      const expanded = expandedGroup === g.name;
+      return div({ key: g.name },
+        div({ onClick: () => setExpandedGroup(expanded ? null : g.name), style: {
+          display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr 1fr 1fr', gap: 10, alignItems: 'center', cursor: 'pointer',
+          padding: '10px 14px', borderBottom: '.5px solid var(--bdr)',
+          background: idx % 2 ? 'var(--surf2)' : 'transparent',
+        } },
+          span({ style: { fontWeight: 700, fontSize: 12.5 } }, (expanded ? '▾ ' : '▸ ') + g.name),
+          span({ style: { fontSize: 12 } }, `${g.group.storesIncluded}/${g.group.storesTotal}`),
+          span({ style: { fontSize: 12 } }, `${g.group.earnedPoints.toFixed(0)} / ${g.group.possiblePoints}`),
+          span({ style: { fontSize: 13, fontWeight: 800 } }, pctCell(g.group.scorePct)),
+          span({ style: { fontSize: 13, fontWeight: 800, color: g.group.ratePct > 0 ? 'var(--good)' : 'var(--text)' } }, g.group.ratePct == null ? '—' : pctCell(g.group.ratePct)),
+        ),
+        expanded && div({ style: { padding: '4px 14px 10px 32px', background: 'var(--surf2)' } },
+          g.locList.map((loc, i) => {
+            const r = g.rollups[i];
+            return div({ key: loc, style: { display: 'grid', gridTemplateColumns: '1.6fr 1fr 1fr 1fr 1fr', gap: 10, padding: '4px 0', fontSize: 11.5 } },
+              span(null, sName(loc)),
+              span(null, `${r.monthsIncluded}/${r.monthsEligible} mo.`),
+              span(null, `${r.earnedPoints.toFixed(0)} / ${r.possiblePoints}`),
+              span({ style: { fontWeight: 700 } }, pctCell(r.scorePct)),
+              span(null, r.ratePct == null ? '—' : pctCell(r.ratePct)),
+            );
+          })),
+      );
+    }),
+  ));
+}
+
+export function GmMonthlyRecapPanel({ ds, userId }) {
+  const [tab, setTab] = useState('entry');
+  const tabBtnStyle = active => ({
+    padding: '8px 16px', borderRadius: 8, fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
+    border: `.5px solid ${active ? 'var(--accent,#f5bc00)' : 'var(--bdr)'}`,
+    background: active ? 'var(--accent,#f5bc00)' : 'var(--surf)', color: active ? '#fff' : 'var(--text2)',
+  });
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', gap: 8 } },
+      btn({ onClick: () => setTab('entry'), style: tabBtnStyle(tab === 'entry') }, 'Monthly Entry'),
+      btn({ onClick: () => setTab('year'), style: tabBtnStyle(tab === 'year') }, 'Year Tracking')),
+    tab === 'entry' ? h(MonthlyEntryTab, { ds, userId }) : h(YearTrackingTab, { ds }),
   );
 }
