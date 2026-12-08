@@ -50,8 +50,43 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 const { useState, useEffect, useMemo, useCallback, useRef } = React;
 
+// ── Crash-survival draft (owner report, live, 2026-12-08: a 40-row Step-2 review got wiped out by
+// an app logout mid-session, before "Stage All" was ever clicked -- nothing in this tool's Step 2
+// writes anything to Supabase, so the entire review was pure in-memory React state with no
+// recovery path). localStorage (not sessionStorage) so the draft survives the exact failure mode
+// that caused this -- a forced reload/re-auth, which can land the admin back here in a NEW tab,
+// not just a refreshed one. Mirrors the house pattern for a lost-session-proof draft
+// (time_off_request_drafts' client-side autosave -- see time-off.js's RequestTab) but local-only:
+// this is scratch review state the admin is actively editing, not a record anyone else needs to
+// see, so it doesn't need a Supabase round trip the way that one does.
+const DRAFT_KEY = 'mf_bulk_import_draft_v1';
+
+function loadDraft() {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    return (d && Array.isArray(d.rows) && d.rows.length) ? d : null;
+  } catch { return null; }
+}
+function saveDraft(d) {
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch {} // quota/privacy-mode -- best effort only
+}
+function clearDraft() {
+  try { localStorage.removeItem(DRAFT_KEY); } catch {}
+}
+
 const ALL_LOCS = Object.keys(STORE_NAMES);
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
+
+// row.key is usually a raw email address ("new@example.com") -- fine as a React `key` or an HTML
+// `id` attribute value (the HTML spec allows almost any character there), but NOT fine as the tail
+// of a CSS id-selector, which `@`/`.` make invalid without escaping. Something in the render/test
+// path resolves <input list="..."> against its <datalist id="..."> via an unescaped selector
+// lookup and throws on exactly that (CI, 2026-12-08: "datalist#bulk-tag-opts-new@example.com is
+// not a valid selector") -- sanitize once here rather than require every future id/list pairing
+// built from row.key to remember to escape it.
+function safeIdPart(key) { return String(key || '').replace(/[^a-zA-Z0-9_-]/g, '_'); }
 
 function roleColor(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.color || '#64748b'; }
 function roleLabel(roleId) { return DEFAULT_ROLES.find(r => r.id === roleId)?.label || roleId || '—'; }
@@ -139,9 +174,9 @@ function ImportRow({ row, onEdit }) {
         h('select', { value: row.role, onChange: e => setField({ role: e.target.value }), style: smallInput },
           DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
       div(null, div({ style: fieldLabel }, 'Position tag'),
-        h('input', { type: 'text', list: `bulk-tag-opts-${row.key}`, value: row.positionTag, placeholder: 'e.g. GM, AM',
+        h('input', { type: 'text', list: `bulk-tag-opts-${safeIdPart(row.key)}`, value: row.positionTag, placeholder: 'e.g. GM, AM',
           onChange: e => setField({ positionTag: e.target.value }), style: smallInput }),
-        h('datalist', { id: `bulk-tag-opts-${row.key}` }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
+        h('datalist', { id: `bulk-tag-opts-${safeIdPart(row.key)}` }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
       div(null, div({ style: fieldLabel }, 'Account access'),
         h(SegmentedPills, { value: row.accessType, onChange: v => setField({ accessType: v }), options: [{ id: 'full', label: 'Full access' }, { id: 'timeoff_only', label: 'Time Off only' }] })),
     ),
@@ -171,11 +206,15 @@ function ImportRow({ row, onEdit }) {
 // Main tool
 // ═══════════════════════════════════════════════════════════════════════════════
 export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = null }) {
-  const [csvText, setCsvText] = useState('');
+  // Restored synchronously on first mount (not in an effect) so a reload that lands back on this
+  // screen never shows an empty Step 1 for even one render -- see DRAFT_KEY's header comment.
+  const _draft = useMemo(() => loadDraft(), []);
+  const [csvText, setCsvText] = useState(_draft?.csvText || '');
   const [parseErr, setParseErr] = useState('');
-  const [duplicateEmails, setDuplicateEmails] = useState([]);
-  const [rows, setRows] = useState([]); // null until first parse
-  const [parsed, setParsed] = useState(false);
+  const [duplicateEmails, setDuplicateEmails] = useState(_draft?.duplicateEmails || []);
+  const [rows, setRows] = useState(_draft?.rows || []); // null until first parse
+  const [parsed, setParsed] = useState(!!_draft);
+  const [restoredNotice, setRestoredNotice] = useState(!!_draft);
   const [staging, setStaging] = useState(false);
   const [stageSummary, setStageSummary] = useState('');
   const [pendingInvites, setPendingInvites] = useState([]);
@@ -185,6 +224,12 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
   const [sendBusy, setSendBusy] = useState(false);
   const [sendMsg, setSendMsg] = useState({});
   const fileRef = useRef(null);
+
+  // Keep the draft current with every edit -- the whole point is surviving an involuntary reload
+  // (session kick, dead-chunk reload, tab crash) that can land mid-edit, not just between steps.
+  useEffect(() => {
+    if (parsed && rows.length) saveDraft({ csvText, duplicateEmails, rows });
+  }, [parsed, csvText, duplicateEmails, rows]);
 
   const loadCtx = useCallback(async () => {
     setLoadingCtx(true);
@@ -357,9 +402,13 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       parsed && div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
         div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
           div(null, h(Eyebrow, null, 'Step 2'), h(PageTitle, null, `Review ${rows.length} ${rows.length === 1 ? 'person' : 'people'}`)),
-          btn({ onClick: () => { setParsed(false); setRows([]); setCsvText(''); setStageSummary(''); }, type: 'button',
+          btn({ onClick: () => { clearDraft(); setParsed(false); setRows([]); setCsvText(''); setStageSummary(''); setRestoredNotice(false); }, type: 'button',
             style: { padding: '7px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 11.5, cursor: 'pointer' } },
             'Start over')),
+        restoredNotice && div({ style: { fontSize: 11, color: 'var(--good)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 8, padding: '8px 10px' } },
+          span(null, '↺ Restored your in-progress review from before the app reloaded — nothing was lost.'),
+          btn({ onClick: () => setRestoredNotice(false), type: 'button',
+            style: { border: 'none', background: 'transparent', color: 'var(--text3)', cursor: 'pointer', fontSize: 11, fontWeight: 700 } }, 'Dismiss')),
         duplicateEmails.length > 0 && div({ style: { fontSize: 11, color: 'var(--warn)' } },
           `${duplicateEmails.length} duplicate email${duplicateEmails.length === 1 ? '' : 's'} in the file — kept the last occurrence of each.`),
         loadingCtx && div({ style: { fontSize: 11, color: 'var(--text3)' } }, 'Checking against existing users and staged invites…'),
