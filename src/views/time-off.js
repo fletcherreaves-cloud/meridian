@@ -56,7 +56,7 @@ import {
   GRANT_TABLE_BY_JOB_CODE,
 } from '../engine/time-off-grants.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
-import { resolveJobTitleByCode } from '../engine/lifelenz-shift-jobs.js';
+import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
@@ -2289,7 +2289,31 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     for (const r of roster) if (r.role) s.add(r.role);
     return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'om', 'do', 'vp'].filter(id => s.has(id));
   }, [roster]);
-  const roleLabel = id => DEFAULT_ROLES.find(r => r.id === id)?.label || id;
+  // Tier pills (owner ask, 2026-12-08: "need to add sort pill for department manager/assistant
+  // manager and one for shift manager (cert. swing manager)") -- these are NOT the Meridian
+  // `role` pills above. The real DM/SM population is almost entirely LifeLenz-only roster rows
+  // (active employees who've never logged into Meridian, buildEligibleRoster's branch 3) that
+  // carry `role: null` -- a 'manager'/'sm_am_dm' role pill can never surface them, no matter how
+  // many real Department Managers or Shift Managers are in the roster, because that field is
+  // simply unset for this population. The real signal is the LifeLenz job-title code
+  // (rosterTierOf()/JOB_TIER, lifelenz-shift-jobs.js -- already the exact GM/SM/DM tiering the
+  // Group-by-tier view and each row's tier label already use), so these pills filter on tier,
+  // not role. GM already has a role pill (gm) covering the profile/staff-assignment population;
+  // a GM tier pill here would be redundant, so only DM and SM are added. Same "never a dead
+  // filter" rule as the role pills: only shown when the roster actually has someone in that tier.
+  const TIER_PILLS = [
+    { id: '__tier_dm__', tier: JOB_TIER.DM, label: 'Dept. Mgr / Asst. Mgr' },
+    { id: '__tier_sm__', tier: JOB_TIER.SM, label: 'Shift Mgr (Cert. Swing Mgr)' },
+  ];
+  const presentTierPills = useMemo(() => {
+    const present = new Set(roster.map(rosterTierOf));
+    return TIER_PILLS.filter(tp => present.has(tp.tier));
+  }, [roster]);
+  const roleLabel = id => {
+    const tp = TIER_PILLS.find(t => t.id === id);
+    if (tp) return tp.label;
+    return DEFAULT_ROLES.find(r => r.id === id)?.label || id;
+  };
 
   // "All Stores" location-scope filter -- the SAME shared LocationSelector every other admin
   // panel in this app already uses for exactly this job (composite-indices.js,
@@ -2300,7 +2324,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const scopeLocs = useMemo(() => locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree), [locValue]);
 
   const filtered = useMemo(() => roster.filter(r => {
-    if (roleFilter !== 'all' && r.role !== roleFilter) return false;
+    if (roleFilter !== 'all') {
+      const tp = TIER_PILLS.find(t => t.id === roleFilter);
+      if (tp) { if (rosterTierOf(r) !== tp.tier) return false; }
+      else if (r.role !== roleFilter) return false;
+    }
     if (search && !r.name.toLowerCase().includes(search.toLowerCase())) return false;
     if (scopeLocs && (!r.loc || !scopeLocs.includes(unpadLoc(r.loc)))) return false;
     return true;
@@ -2523,7 +2551,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
       h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-        ['all', ...presentRoles].map(id => btn({
+        ['all', ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
           key: id, onClick: () => setRoleFilter(id),
           style: { padding: '6px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', cursor: 'pointer', fontSize: 11.5, fontWeight: 700,
             background: roleFilter === id ? 'var(--surf2)' : 'transparent', color: roleFilter === id ? 'var(--text)' : 'var(--text2)' },
