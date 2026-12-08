@@ -1258,7 +1258,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
                     border: pending ? `1.5px dashed ${bucketColor}` : 'none',
                     borderRadius: 4, padding: pending ? '1px 4px' : '2px 5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   },
-                }, calendarPillName(me, r.personId, profilesById[r.personId]));
+                }, `${calendarPillName(me, r.personId, profilesById[r.personId])}${r.loc ? ' · ' + sName(unpadLoc(r.loc)) : ''}`);
               }),
               uniqPeople.length > 3 && span({ style: { fontSize: 9.5, color: 'var(--text3)', fontWeight: 700 } }, `+${uniqPeople.length - 3} more`)),
           );
@@ -4944,12 +4944,14 @@ const _DETAIL_VIEW_MODES = [
 function _escHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
-function _calendarGridHTML(month, monthLabel, nameOf) {
+function _calendarGridHTML(month, monthLabel, nameOf, storeLabelOf) {
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const cellsHtml = [];
   for (let i = 0; i < month.firstDOW; i++) cellsHtml.push('<td style="border:1px solid #ddd;padding:6px"></td>');
   for (const cell of month.cells) {
-    const names = cell.people.map(p => _escHtml(nameOf(p.personId))).join(', ');
+    // Store listed alongside each name (owner ask, 2026-12-08) -- same reasoning as the on-screen
+    // calendar cell just above: a multi-store scope needs to say WHICH store, in print too.
+    const names = cell.people.map(p => _escHtml(`${nameOf(p.personId)}${p.loc && storeLabelOf ? ' (' + storeLabelOf(p.loc) + ')' : ''}`)).join(', ');
     cellsHtml.push(`<td style="border:1px solid #ddd;padding:6px;vertical-align:top;${cell.people.length ? 'background:#fff6da' : ''}">` +
       `<div style="font-weight:700">${cell.day}</div>` +
       (cell.people.length ? `<div style="font-size:9.5px;color:#946200;margin-top:2px">${_escHtml(names)}</div>` : '') +
@@ -5021,7 +5023,7 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
       printReportHTML({ title: 'Time Off Detail', subtitle, headers, rows });
       return;
     }
-    const calHtml = _calendarGridHTML(calMonth, calMonthLabel, nameOf);
+    const calHtml = _calendarGridHTML(calMonth, calMonthLabel, nameOf, storeLabelOf);
     let bodyHtml = `<h1 style="font-size:18px;margin:0 0 4px">Time Off Detail</h1><p style="color:#666;font-size:10px;margin:0 0 10px">${_escHtml(subtitle)}</p>${calHtml}`;
     if (viewMode === 'combo') {
       const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt });
@@ -5071,7 +5073,10 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 4 } },
       ...Array.from({ length: calMonth.firstDOW }, (_, i) => div({ key: 'lead' + i })),
       ...calMonth.cells.map(cell => {
-        const names = cell.people.map(p => nameOf(p.personId));
+        // Store listed alongside each name (owner ask, 2026-12-08) -- a scope spanning more than
+        // one store (patch/district) otherwise has no way to tell WHICH store a day-off entry
+        // belongs to from the calendar alone.
+        const names = cell.people.map(p => `${nameOf(p.personId)}${p.loc ? ' (' + storeLabelOf(p.loc) + ')' : ''}`);
         return div({
           key: cell.dk, title: names.length ? names.join(', ') : 'Nobody off',
           style: {
