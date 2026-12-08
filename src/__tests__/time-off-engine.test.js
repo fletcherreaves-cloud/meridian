@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   buildEligibleRoster, resolveApprovalChain, nextOverseerOf, availableDays, blackoutConflicts, daysRequested,
-  planEscalations, stepActiveSince,
+  planEscalations, stepActiveSince, isValidPartialDays,
 } from '../engine/time-off.js';
 
 describe('buildEligibleRoster', () => {
@@ -242,6 +242,30 @@ describe('daysRequested', () => {
   it('missing dates return 0', () => {
     expect(daysRequested(null, '2026-12-22')).toBe(0);
     expect(daysRequested('2026-12-22', null)).toBe(0);
+  });
+});
+
+// isValidPartialDays -- the admin-only "Log Partial Day" entry's one validation gate (owner ask,
+// 2026-12-08: "I am good with .25 increments"). self-service daysRequested() above is untouched.
+describe('isValidPartialDays', () => {
+  it('accepts whole numbers and clean quarter-day increments', () => {
+    for (const v of [0.25, 0.5, 0.75, 1, 1.25, 2, 4.75]) expect(isValidPartialDays(v)).toBe(true);
+  });
+  it('rejects anything not on a quarter-day boundary', () => {
+    for (const v of [0.1, 0.3, 0.33, 1.1, 1.333]) expect(isValidPartialDays(v)).toBe(false);
+  });
+  it('rejects zero and negative values', () => {
+    expect(isValidPartialDays(0)).toBe(false);
+    expect(isValidPartialDays(-0.5)).toBe(false);
+  });
+  it('rejects non-numeric input, never throws', () => {
+    expect(isValidPartialDays(null)).toBe(false);
+    expect(isValidPartialDays(undefined)).toBe(false);
+    expect(isValidPartialDays('abc')).toBe(false);
+    expect(isValidPartialDays(NaN)).toBe(false);
+  });
+  it('tolerates ordinary floating-point rounding noise (0.1+0.2-style error)', () => {
+    expect(isValidPartialDays(0.1 + 0.4)).toBe(true); // 0.5 with float noise
   });
 });
 
