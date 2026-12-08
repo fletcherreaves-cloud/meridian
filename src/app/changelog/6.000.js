@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.000', date:'2026-12-08', changes:[
+export default {version:'6.000', date:'2026-12-09', changes:[
   'Knowledge Base: added "Onboarding a new employee into Time Off" -- the step-by-step ' +
   'stage/invite/logged-in sequence (why Apply Auto Grants always skips anyone who hasn\'t ' +
   'signed in yet, since a profiles row can\'t exist before auth.users does), Bulk Import\'s ' +
