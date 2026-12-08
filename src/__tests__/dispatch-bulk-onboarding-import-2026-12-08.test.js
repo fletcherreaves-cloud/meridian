@@ -14,7 +14,7 @@ import { act } from 'react';
 import {
   parseCsvLines, detectColumns, resolveRoleId, parseInviteCsv, resolveStoreTokens, desiredLocsFor,
   positionTagHintFromRoleHint, buildProfileEmailMap, buildPendingEmailMap, diffAgainstExisting,
-  classifySeedRow, liveDiffForRow,
+  classifySeedRow, liveDiffForRow, resolveAccessType, buildInviteCsvTemplateRows,
 } from '../engine/bulk-onboarding.js';
 import { STORE_NAMES } from '../constants.js';
 
@@ -39,11 +39,43 @@ describe('parseCsvLines', () => {
 
 describe('detectColumns', () => {
   it('matches common header aliases case-insensitively', () => {
-    expect(detectColumns(['Name', 'Email Address', 'Role', 'Position Tag', 'Store(s)']))
-      .toEqual({ name: 0, email: 1, role: 2, positionTag: 3, store: 4 });
+    expect(detectColumns(['Name', 'Email Address', 'Role', 'Position Tag', 'Store(s)', 'Account Access']))
+      .toEqual({ name: 0, email: 1, role: 2, positionTag: 3, store: 4, accessType: 5 });
   });
   it('returns -1 for a column not present', () => {
-    expect(detectColumns(['Full Name', 'E-Mail'])).toMatchObject({ role: -1, positionTag: -1, store: -1 });
+    expect(detectColumns(['Full Name', 'E-Mail'])).toMatchObject({ role: -1, positionTag: -1, store: -1, accessType: -1 });
+  });
+});
+
+describe('resolveAccessType', () => {
+  it('matches "Full access" (and common variants) to full', () => {
+    expect(resolveAccessType('Full access')).toBe('full');
+    expect(resolveAccessType('full')).toBe('full');
+    expect(resolveAccessType('Standard')).toBe('full');
+  });
+  it('matches "Time Off only" (and common variants) to timeoff_only', () => {
+    expect(resolveAccessType('Time Off only')).toBe('timeoff_only');
+    expect(resolveAccessType('time-off only')).toBe('timeoff_only');
+    expect(resolveAccessType('PTO only')).toBe('timeoff_only');
+  });
+  it('returns null (never a guess) for blank or unrecognized text', () => {
+    expect(resolveAccessType('')).toBeNull();
+    expect(resolveAccessType(null)).toBeNull();
+    expect(resolveAccessType('Admin')).toBeNull();
+  });
+});
+
+describe('buildInviteCsvTemplateRows', () => {
+  it('returns headers detectColumns itself recognizes, and example rows parseInviteCsv round-trips correctly', () => {
+    const { headers, rows } = buildInviteCsvTemplateRows();
+    const cols = detectColumns(headers);
+    expect(Object.values(cols).every(i => i >= 0)).toBe(true);
+    const csvText = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const { rows: parsed } = parseInviteCsv(csvText);
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].roleRaw).toBe('gm');
+    expect(parsed[0].accessTypeRaw).toBe('Full access');
+    expect(parsed[1].accessTypeRaw).toBe('Time Off only');
   });
 });
 
@@ -168,6 +200,17 @@ describe('classifySeedRow -- the "never noisy for an untouched field" rule', () 
     expect(seed.locs).toEqual([]);
   });
 
+  it('a CSV-specified Account Access value overrides the timeoff_only default', () => {
+    const full = classifySeedRow({ name: 'New Hire', email: 'new2@example.com', roleRaw: '', positionTagRaw: '', storeRaw: '', accessTypeRaw: 'Full access' }, { profilesByEmail, pendingByEmail, storeNames: STORE_NAMES });
+    expect(full.accessType).toBe('full');
+    const timeOffOnly = classifySeedRow({ name: 'New Hire', email: 'new3@example.com', roleRaw: '', positionTagRaw: '', storeRaw: '', accessTypeRaw: 'Time Off only' }, { profilesByEmail, pendingByEmail, storeNames: STORE_NAMES });
+    expect(timeOffOnly.accessType).toBe('timeoff_only');
+  });
+  it('an unrecognized Account Access value falls back to the same timeoff_only default, not a guess', () => {
+    const seed = classifySeedRow({ name: 'New Hire', email: 'new4@example.com', roleRaw: '', positionTagRaw: '', storeRaw: '', accessTypeRaw: 'gibberish' }, { profilesByEmail, pendingByEmail, storeNames: STORE_NAMES });
+    expect(seed.accessType).toBe('timeoff_only');
+  });
+
   it('an EXISTING match with a blank CSV seeds from the existing values -- zero diff, no noise', () => {
     const seed = classifySeedRow({ name: '', email: 'dana@example.com', roleRaw: '', positionTagRaw: '', storeRaw: '' }, { profilesByEmail, pendingByEmail, storeNames: STORE_NAMES });
     expect(seed.matchType).toBe('profile');
@@ -195,13 +238,13 @@ describe('classifySeedRow -- the "never noisy for an untouched field" rule', () 
 
 describe('parseInviteCsv', () => {
   it('parses a full CSV with a header row', () => {
-    const { rows, hasHeader } = parseInviteCsv('Name,Email,Role,Position Tag,Store(s)\nDana Lee,dana@example.com,gm,GM,Ardmore-Broadway\n');
+    const { rows, hasHeader } = parseInviteCsv('Name,Email,Role,Position Tag,Store(s),Account Access\nDana Lee,dana@example.com,gm,GM,Ardmore-Broadway,Full access\n');
     expect(hasHeader).toBe(true);
-    expect(rows).toEqual([{ name: 'Dana Lee', email: 'dana@example.com', roleRaw: 'gm', positionTagRaw: 'GM', storeRaw: 'Ardmore-Broadway' }]);
+    expect(rows).toEqual([{ name: 'Dana Lee', email: 'dana@example.com', roleRaw: 'gm', positionTagRaw: 'GM', storeRaw: 'Ardmore-Broadway', accessTypeRaw: 'Full access' }]);
   });
   it('a missing optional column leaves that field blank, never a hard failure', () => {
     const { rows } = parseInviteCsv('Name,Email\nDana Lee,dana@example.com');
-    expect(rows[0]).toMatchObject({ roleRaw: '', positionTagRaw: '', storeRaw: '' });
+    expect(rows[0]).toMatchObject({ roleRaw: '', positionTagRaw: '', storeRaw: '', accessTypeRaw: '' });
   });
   it('collapses duplicate emails to the LAST occurrence and reports them', () => {
     const { rows, duplicateEmails } = parseInviteCsv('Name,Email,Role\nDana,dana@example.com,manager\nDana Lee,DANA@example.com,gm');
