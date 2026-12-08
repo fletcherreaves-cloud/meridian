@@ -30,6 +30,10 @@ import { act } from 'react';
 const signInWithOtp = vi.fn().mockResolvedValue({ error: null });
 const fromMock = vi.fn();
 const dismissTimeOffException = vi.fn().mockResolvedValue({ error: null });
+// pending_invites staging (2026-12-08 follow-on) -- role/accessible_locs/position_tag are now
+// staged BEFORE signInWithOtp, applied atomically by handle_new_user()'s trigger; see
+// stagePendingInvite's own header comment in supabase.js for the full why.
+const stagePendingInvite = vi.fn().mockResolvedValue({ ok: true });
 // savePanelAccessOverridesBatch replaced the single-row savePanelAccessOverride call here
 // (follow-on dispatch, 2026-12-06 -- "Time Off only" now writes a real DENY-every-other-panel
 // lockdown, not just one ALLOW row for time-off; see engine/permissions.js's
@@ -47,6 +51,7 @@ const saveOrgEmailDirectoryEntry = vi.fn().mockResolvedValue({ error: null });
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
+  stagePendingInvite: (...a) => stagePendingInvite(...a),
   savePanelAccessOverridesBatch: (...a) => savePanelAccessOverridesBatch(...a),
   loadTimeOffPolicies: vi.fn().mockResolvedValue(null),
   saveTimeOffPolicies: vi.fn().mockResolvedValue({ error: null }),
@@ -126,6 +131,8 @@ async function mount(el) {
 
 beforeEach(() => {
   signInWithOtp.mockClear();
+  stagePendingInvite.mockClear();
+  stagePendingInvite.mockResolvedValue({ ok: true });
   dismissTimeOffException.mockClear();
   saveOrgEmailDirectoryEntry.mockClear();
   savePanelAccessOverridesBatch.mockClear();
@@ -582,35 +589,49 @@ describe('AddUserManuallyModal -- roster-match hint (owner ask, 2026-12-07: auto
 });
 
 describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring', () => {
-  it('sends signInWithOtp with the name as user metadata, and reports when the new profile could not be found yet', async () => {
-    vi.useFakeTimers();
-    try {
-      fromMock.mockImplementation((table) => {
-        if (table === 'profiles') {
-          return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: null, error: null }) }) }) };
-        }
-        throw new Error('unexpected table ' + table);
-      });
-      const onChanged = vi.fn();
-      const { container } = await mount(h(AddUserManuallyModal, { onChanged, onClose: () => {} }));
-      const nameInput = container.querySelector('input[type="text"]');
-      const emailInput = container.querySelector('input[type="email"]');
-      await act(async () => { setNativeValue(nameInput, 'New Manager'); });
-      await act(async () => { setNativeValue(emailInput, 'newmgr@example.com'); });
-      const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
-      await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-      // The component waits ~1.5s (best-effort) before looking the new profile up by email --
-      // advance fake time past that under the same act() so the resulting state update is flushed.
-      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
-      expect(signInWithOtp).toHaveBeenCalledTimes(1);
-      expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
-      expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });
-      expect(container.textContent).toContain('Invite sent to newmgr@example.com');
-      expect(container.textContent).toContain('hasn’t shown up here yet');
-      expect(onChanged).toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
+  // 2026-12-08 follow-on: role/accessible_locs/position_tag are now staged via
+  // stagePendingInvite() BEFORE signInWithOtp, applied atomically by handle_new_user()'s trigger
+  // -- no more poll-then-UPDATE for these fields, so a plain "Full Meridian access" invite (no
+  // Time Off lockdown, no admin grant) never looks the new profile up at all anymore. The
+  // deferred profiles lookup is now reserved for the lockdown/admin-grant apply steps only (see
+  // the next test).
+  it('sends signInWithOtp with the name as user metadata, stages role/store first, and never looks up the profile when there is no lockdown/admin grant to apply', async () => {
+    fromMock.mockImplementation((table) => { throw new Error('unexpected table ' + table); });
+    const onChanged = vi.fn();
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged, onClose: () => {}, createdBy: 'me-1' }));
+    const nameInput = container.querySelector('input[type="text"]');
+    const emailInput = container.querySelector('input[type="email"]');
+    await act(async () => { setNativeValue(nameInput, 'New Manager'); });
+    await act(async () => { setNativeValue(emailInput, 'newmgr@example.com'); });
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+    await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(stagePendingInvite).toHaveBeenCalledTimes(1);
+    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({
+      email: 'newmgr@example.com', role: 'manager', accessibleLocs: null, positionTag: null,
+      accessType: 'full', grantAdmin: false, superAdmin: false, createdBy: 'me-1',
+    });
+    expect(signInWithOtp).toHaveBeenCalledTimes(1);
+    expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
+    expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });
+    expect(fromMock).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Invite sent to newmgr@example.com');
+    expect(container.textContent).toContain('locked in -- applied automatically the instant their account is created');
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('does NOT send the invite when staging role/store fails, so nobody lands unrestricted', async () => {
+    stagePendingInvite.mockResolvedValueOnce({ error: 'db unreachable' });
+    const onChanged = vi.fn();
+    const { container } = await mount(h(AddUserManuallyModal, { onChanged, onClose: () => {} }));
+    const nameInput = container.querySelector('input[type="text"]');
+    const emailInput = container.querySelector('input[type="email"]');
+    await act(async () => { setNativeValue(nameInput, 'New Manager'); });
+    await act(async () => { setNativeValue(emailInput, 'newmgr@example.com'); });
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Invite'));
+    await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(signInWithOtp).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('invite NOT sent');
+    expect(onChanged).not.toHaveBeenCalled();
   });
 
   it('requires both name and email before sending', async () => {

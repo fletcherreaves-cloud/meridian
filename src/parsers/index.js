@@ -2603,6 +2603,53 @@ function parseOrgStructureEmails(wb) {
   return out;
 }
 
+// ── Organization Structure — "mcdok_all_unique_contacts" broader email directory (owner ask,
+// live, 2026-12-08: "I added 2 sheets full of email addresses. Let's utilize them somehow to our
+// benefit") ──────────────────────────────────────────────────────────────────────────────────
+// A second, much broader sheet the owner added to the SAME Organization Structure workbook (the
+// pre-existing "Locations" sheet above only carries the 3 named Operator/Supervisor/GM roles per
+// store). This one is a deduplicated directory of every @mcdok.com/@emeraldarches.com contact
+// across several source distribution-list exports ("Batches Seen"), most of them staff who are
+// NOT one of those 3 roles -- office/maintenance/IT/supervisory people with no per-store column
+// of their own. Feeds the SAME org_email_directory table as parseOrgStructureEmails, with a
+// distinct roleHint ('directory_contact' vs 'operator'/'supervisor'/'gm') so a consumer can tell
+// "this came from the narrower 3-role sheet" from "this came from the broader contact list."
+// Rows with no name at all (the sheet's own "No display name provided" note) are skipped --
+// org_email_directory is keyed by normalized NAME, so an email with no name has nothing to key
+// on. A person appearing under two emails (the sheet's own "Multiple emails for person" note,
+// e.g. Matt Timperley) emits one row per email under the same name -- saveOrgEmailDirectory's
+// one-row-per-normalized-name upsert means the LAST row for a given name wins; acceptable here
+// since the sheet already flags which of a person's multiple emails is the one still in use via
+// its own Notes column, and this is a fallback contact lookup, not a system of record.
+// Does NOT attempt current-vs-terminated classification -- that needs real roster ground truth
+// the sheet alone doesn't carry (measured live, 2026-12-08: this hourly LifeLenz roster has zero
+// row for several names the owner identified by hand as terminated, e.g. Darryl Johnson/Lynsey
+// Yahola, because it only covers HOURLY crew job codes, not office/maintenance/IT/management
+// staff at all -- absence from it is not itself proof of departure). Status review stays a
+// manual, owner-reviewed step; this parser only widens the email-lookup pool.
+function parseOrgStructureContacts(wb) {
+  const ws = wb.Sheets['mcdok_all_unique_contacts'];
+  if (!ws) return []; // optional sheet -- most Organization Structure uploads won't carry it
+  const raw = XLSX.utils.sheet_to_json(ws, { header: 1, defval: null, raw: true });
+  const h = raw[0] || [];
+  const C = { full: fc(h, 'Full Name'), first: fc(h, 'First Name'), last: fc(h, 'Last Name'), email: fc(h, 'Email') };
+  if (C.email < 0) { console.warn('[parseOrgStructureContacts] "Email" column not found on mcdok_all_unique_contacts.'); return []; }
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const isEmail = v => typeof v === 'string' && EMAIL_RE.test(v.trim());
+  const out = [];
+  for (let i = 1; i < raw.length; i++) {
+    const row = raw[i];
+    if (!row || !isEmail(row[C.email])) continue;
+    const full = C.full >= 0 && row[C.full] ? String(row[C.full]).trim() : '';
+    const first = C.first >= 0 && row[C.first] ? String(row[C.first]).trim() : '';
+    const last = C.last >= 0 && row[C.last] ? String(row[C.last]).trim() : '';
+    const name = full || (first && last ? `${first} ${last}` : '');
+    if (!name) continue; // no display name -- nothing to key the directory on
+    out.push({ name, email: row[C.email].trim(), roleHint: 'directory_contact' });
+  }
+  return out;
+}
+
 // ── QSRSoft delivery reconciliation sources (owner request, 2026-12-03) ──────────────────────
 // Two real QSRSoft exports, both one sheet, one header row (unlike the Organization Structure
 // workbook above -- these are standalone downloads, not a sheet within that workbook).
@@ -3271,6 +3318,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
+export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';

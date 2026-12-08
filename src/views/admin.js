@@ -1,6 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride } from '../lib/supabase.js';
+import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite } from '../lib/supabase.js';
+import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
 import {
   PERMISSION_GROUPS, DEFAULT_ROLES,
   getOrgRoles, saveOrgRoles, pushOrgRolesToSupabase,
@@ -40,6 +41,11 @@ const inputStyle = {
   padding:'7px 10px', background:SURF, border:`1px solid ${BDR}`,
   borderRadius:R, color:TEXT, fontSize:12, outline:'none',
 };
+
+// Module-level, computed once -- same convention time-off.js's own ALL_LOCS/_locTree use, for the
+// same LocationSelector/locationSelectorLocs pairing (Invite form's Store scope field below).
+const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS_TREE = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 
 // Panels a per-user/per-role override list can cover -- same filter RolesTab's own panel-access
 // toggles already use (independently-navigable kinds only, excluding hub-tab/internal/orphan).
@@ -270,6 +276,18 @@ function UsersTab({ orgRoles }) {
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteSent, setInviteSent]   = useState(false);
   const [inviteLoading, setInviteLoading] = useState(false);
+  // Role + Store scope (owner ask, 2026-12-08: "is it possible to build the profile, then send
+  // the invite... I don't want them waiting on me to be at console" / "once I hit send... the
+  // race is on"). This form previously sent a completely vanilla invite -- role='manager',
+  // accessible_locs=null (unrestricted, every store) by DB default -- with no way to set either
+  // up front. Staged via stagePendingInvite() BEFORE signInWithOtp, applied ATOMICALLY by
+  // handle_new_user()'s trigger (schema.sql) the instant the profile row is created -- no polling,
+  // no post-send race. Same mechanism/pattern as Time Off's own invite surfaces
+  // (AddUserManuallyModal/RosterInviteModal/AdminSyncTab) -- see stagePendingInvite's own header
+  // comment in supabase.js for the full why.
+  const [inviteRole, setInviteRole] = useState('manager');
+  const [inviteLocValue, setInviteLocValue] = useState({ level: 'all', id: null });
+  const [invitePositionTag, setInvitePositionTag] = useState('');
   // Owner request 2026-11-09: "I think I'd like to see the option to be able to assign
   // locations to the user... maybe we can incorporate new... control... if I had a GM and I
   // wanted to give them... access to a whole patch." Replaces the old raw comma-separated
@@ -333,15 +351,30 @@ function UsersTab({ orgRoles }) {
     e.preventDefault();
     if (!inviteEmail.trim()) return;
     setInviteLoading(true);
+    const emailTrim = inviteEmail.trim();
+    const accessLocs = inviteLocValue.level === 'all' ? null : locationSelectorLocs(inviteLocValue, ALL_LOCS_TREE);
+
+    const stageRes = await stagePendingInvite({
+      email: emailTrim, role: inviteRole, accessibleLocs: accessLocs, positionTag: invitePositionTag.trim() || null,
+    });
+    if (stageRes?.error) {
+      setInviteLoading(false);
+      alert(`Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.`);
+      return;
+    }
+
     const redirectTo = window.location.origin +
       (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
     const { error: err } = await supabase.auth.signInWithOtp({
-      email: inviteEmail.trim(), options: { emailRedirectTo: redirectTo },
+      email: emailTrim, options: { emailRedirectTo: redirectTo },
     });
     setInviteLoading(false);
     if (err) { alert('Could not send invite: ' + err.message); return; }
     setInviteSent(true);
     setInviteEmail('');
+    setInviteRole('manager');
+    setInviteLocValue({ level: 'all', id: null });
+    setInvitePositionTag('');
     setTimeout(() => setInviteSent(false), 6000);
     setTimeout(loadUsers, 2500);
   };
@@ -360,15 +393,30 @@ function UsersTab({ orgRoles }) {
 
     // Invite
     div({style:{background:S2,borderRadius:R,border:`1px solid ${BDR}`,padding:16}},
-      div({style:{display:'flex',alignItems:'flex-start',gap:16,flexWrap:'wrap'}},
-        div({style:{flex:1,minWidth:240}},
-          div({style:{fontWeight:600,fontSize:13,color:TEXT,marginBottom:4}},'Invite a new user'),
-          div({style:{fontSize:11,color:TEXT3,lineHeight:1.6}},
-            'A sign-in link is sent to their email. Set their role below once they log in.')),
-        h('form',{onSubmit:sendInvite,style:{display:'flex',gap:8,alignItems:'flex-start',flexShrink:0}},
-          inp({type:'email',placeholder:'colleague@email.com',value:inviteEmail,
-            onChange:e=>setInviteEmail(e.target.value),required:true,
-            style:{...inputStyle,width:220}}),
+      div({style:{fontWeight:600,fontSize:13,color:TEXT,marginBottom:4}},'Invite a new user'),
+      div({style:{fontSize:11,color:TEXT3,lineHeight:1.6,marginBottom:12}},
+        'Role, store and position tag are locked in BEFORE the sign-in link is sent -- applied automatically the instant their account is created, no window where they’re unrestricted.'),
+      h('form',{onSubmit:sendInvite,style:{display:'flex',flexDirection:'column',gap:10}},
+        div({style:{display:'flex',gap:16,flexWrap:'wrap'}},
+          div({style:{flex:'1 1 220px'}},
+            div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Email'),
+            inp({type:'email',placeholder:'colleague@email.com',value:inviteEmail,
+              onChange:e=>setInviteEmail(e.target.value),required:true,
+              style:{...inputStyle,width:'100%'}})),
+          div({style:{flex:'1 1 180px'}},
+            div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Role'),
+            sel({value:inviteRole,onChange:e=>setInviteRole(e.target.value),style:{...inputStyle,width:'100%'}},
+              DEFAULT_ROLES.map(r=>opt({key:r.id,value:r.id},r.label)))),
+          div({style:{flex:'1 1 180px'}},
+            div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Position tag (optional)'),
+            inp({type:'text',list:'admin-invite-position-tag-options',placeholder:'e.g. GM, AM, Office Staff',value:invitePositionTag,
+              onChange:e=>setInvitePositionTag(e.target.value),style:{...inputStyle,width:'100%'}}),
+            h('datalist',{id:'admin-invite-position-tag-options'},['GM','AM','SM','Shift Lead','AS','OM','DO','VP','Office Staff','Owner'].map(t=>h('option',{key:t,value:t})))),
+        ),
+        div(null,
+          div({style:{fontSize:10.5,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.03em',marginBottom:4}},'Accessible Stores (blank = all)'),
+          h(LocationSelector,{stores:ALL_LOCS.map(l=>({loc:l})),invOrgCoords:INV_ORG_COORDS,storeNames:STORE_NAMES,mode:'full',variant:'dropdown',multi:true,value:inviteLocValue,onChange:setInviteLocValue})),
+        div({style:{display:'flex',gap:8,alignItems:'center'}},
           btn({type:'submit',disabled:inviteLoading||!inviteEmail.trim(),
             style:{padding:'7px 14px',background:AMBER,color:'#000',border:'none',
               borderRadius:R,fontSize:12,fontWeight:700,flexShrink:0,
@@ -379,7 +427,7 @@ function UsersTab({ orgRoles }) {
       inviteSent && div({style:{marginTop:10,padding:'6px 10px',
         background:'rgba(34,197,94,.1)',border:'1px solid rgba(34,197,94,.3)',
         borderRadius:R,fontSize:11,color:'#22c55e'}},
-        '✓ Sign-in link sent — once they log in, set their role below.')
+        '✓ Sign-in link sent — role/store/tag already locked in, no further action needed.')
     ),
 
     // Role legend

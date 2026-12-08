@@ -9227,6 +9227,41 @@ export async function loadProfileRosterDates() {
   }));
 }
 
+// ── pending_invites: stage role/accessible_locs/position_tag BEFORE sending an invite ──────────
+// (owner ask, 2026-12-07: "is it possible to build the profile, then send the invite... I don't
+// want them waiting on me to be at console to setup prior to them being able to use the app.")
+// profiles.id is a foreign key to auth.users.id, so a profile row literally cannot exist before
+// the recipient's auth user does -- that part can't change. What CAN change is the window between
+// "the recipient's auth user is created" and "their role/accessible_locs are correctly set": this
+// used to be a best-effort client-side write AFTER signInWithOtp (poll for the new profile row,
+// then UPDATE it -- see AddUserManuallyModal's/sendRosterInvite's own prior approach), which was a
+// real, if narrow, best-effort race. Staging here FIRST and having handle_new_user()'s trigger
+// (schema.sql) consume a matching row ATOMICALLY in the same transaction that creates the profile
+// closes that window completely -- no polling, no timing dependency, no partial-failure mode.
+// Caller flow: stagePendingInvite(...) THEN supabase.auth.signInWithOtp(...). access_type/
+// grant_admin/super_admin are NOT applied by the trigger (panel_access_overrides' panel ids live
+// in panel-registry.js, not SQL -- replicating that list in a trigger would be exactly the kind of
+// drift-prone duplication this codebase's standing rules warn against); callers still apply those
+// via the existing deferred poll-then-write pattern, which is fine for a UI-visibility concern
+// (not an RLS-governed data-scope one like accessible_locs).
+export async function stagePendingInvite({ email, role, accessibleLocs, positionTag, accessType = 'full', grantAdmin = false, superAdmin = false, createdBy } = {}) {
+  if (!supabase || !email) return { error: 'No email given.' };
+  const row = {
+    email: email.trim().toLowerCase(),
+    role: role || null,
+    accessible_locs: accessibleLocs && accessibleLocs.length ? accessibleLocs : null,
+    position_tag: positionTag || null,
+    access_type: accessType,
+    grant_admin: !!grantAdmin,
+    super_admin: !!superAdmin,
+    created_by: createdBy || null,
+    consumed_at: null,
+  };
+  const { error } = await supabase.from('pending_invites').upsert(row, { onConflict: 'email' });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
 // The guarded write: computes nothing itself (the caller passes the already-computed
 // `grantedDays`, from computeAutoGrantEntitlement) and only ever writes when there is no existing
 // row OR the existing row is still grant_source:'auto' -- a 'manual' row is read and left
@@ -9814,7 +9849,7 @@ export async function undoTimeOffIdentityLink(id) {
 // not a bug in this loader; see that engine function's own header comment.
 export async function loadTimeOffEligibleProfiles() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person');
+  const { data, error } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person, position_tag');
   if (error) { console.warn('[profiles] load error (time off eligible roster):', error.message); return []; }
   return data || [];
 }

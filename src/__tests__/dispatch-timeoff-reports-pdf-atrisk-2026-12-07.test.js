@@ -86,9 +86,16 @@ describe('AdminReportsTab -- PDF export (owner ask, 2026-12-07: "follow up on pd
     const csvCall = exportReportCSV.mock.calls[0][0];
     const pdfCall = exportReportPDF.mock.calls[0][0];
 
+    // Each export builds its own "Generated: <now>" row independently via two separate
+    // new Date() calls a few ms apart -- normalize that one cell before the full-row compare so
+    // this can't flake on a real-wall-clock second boundary between the two clicks (observed in
+    // CI: "Generated: 12/8/2026, 12:29:12 AM" vs "...:13 AM"). Everything else must still match
+    // exactly -- only the live-timestamp cell itself is exempted.
+    const stripGenerated = rows => rows.map(r => (typeof r[0] === 'string' && r[0].startsWith('Generated:')) ? ['Generated: <now>', ...r.slice(1)] : r);
+
     // Same underlying data -- the two exports can never silently disagree.
     expect(pdfCall.headers).toEqual(csvCall.headers);
-    expect(pdfCall.rows).toEqual(csvCall.rows);
+    expect(stripGenerated(pdfCall.rows)).toEqual(stripGenerated(csvCall.rows));
     expect(pdfCall.filename).toBe(csvCall.filename);
     // PDF-specific fields the CSV export doesn't carry.
     expect(pdfCall.title).toBe('Time Off Utilization');

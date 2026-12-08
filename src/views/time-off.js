@@ -36,7 +36,7 @@ import {
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
-  saveFeatureRequest,
+  saveFeatureRequest, stagePendingInvite,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { friendlyAuthError } from '../lib/auth-errors.js';
@@ -1418,17 +1418,33 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // Same 1.5s-then-look-up-the-new-profile timing as that modal's own send(), for the same reason
 // (schema.sql's handle_new_user() trigger creates the profiles row asynchronously off the OTP
 // request, not synchronously).
-export async function sendRosterInvite(row, manualEmail, { timeOffOnly = false, grantAdmin = false, superAdmin = false } = {}) {
+// `accessibleLocs`/`role`/`positionTag` (owner ask, 2026-12-08: see this file's `stagePendingInvite`
+// header comment for the full why) -- staged in pending_invites BEFORE signInWithOtp, so they're
+// applied atomically by handle_new_user()'s trigger, never a best-effort post-send patch. When a
+// caller doesn't pass `accessibleLocs` explicitly (the one-click per-row "Invite" quick action,
+// which has no form to collect a scope in), this defaults to the CANDIDATE'S OWN STORE
+// (row.loc ? [row.loc] : null) rather than leaving accessible_locs null/unrestricted -- closing
+// the real gap a one-click invite used to leave open (every roster-matched invite landed with
+// full, every-store data access until an admin separately fixed it). The richer RosterInviteModal
+// still lets an admin widen this (a DO/OM-tier invite isn't store-scoped) before sending.
+export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly = false, grantAdmin = false, superAdmin = false, createdBy } = {}) {
   const email = manualEmail || row?.preferredEmail || row?.email;
   if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
   if (manualEmail) {
     const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
     if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
   }
+  const locsToStage = accessibleLocs !== undefined ? accessibleLocs : (row.loc ? [row.loc] : null);
+  const stageRes = await stagePendingInvite({
+    email, role: role || null, accessibleLocs: locsToStage, positionTag: positionTag || null,
+    accessType: timeOffOnly ? 'timeoff_only' : 'full', grantAdmin, superAdmin, createdBy,
+  });
+  if (stageRes?.error) return { ok: false, msg: `Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.` };
+
   const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: `Sign-in link sent to ${email}.` };
+  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: `Sign-in link sent to ${email}. Role/store locked in.` };
 
   await new Promise(r => setTimeout(r, 1500));
   const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
@@ -1484,6 +1500,20 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
   const [grantAdmin, setGrantAdmin] = useState(false);
   const [superAdmin, setSuperAdmin] = useState(false);
   useEffect(() => { if (!grantAdmin) setSuperAdmin(false); }, [grantAdmin]);
+  // Role + Store scope (owner ask, 2026-12-08: close the real gap where a roster-matched invite
+  // landed with role='manager'/accessible_locs=null -- unrestricted, every store -- until an
+  // admin separately fixed it). Shared, "applies to whoever you invite next" controls, same
+  // pattern as Account Access Type above -- this is a picklist of many different candidates in
+  // one sitting, not a single-person form, so a single LocationSelector value can't represent
+  // "each person's own store" directly. storeScope: 'own' (default/recommended -- each invited
+  // candidate is scoped to their own row.loc, via sendRosterInvite's own default when
+  // accessibleLocs is left undefined), 'all' (explicit, for a DO/OM/VP-tier invite that
+  // legitimately needs district-wide access), 'custom' (an explicit LocationSelector value applied
+  // to whoever's invited next -- a patch, or an arbitrary multi-store combination).
+  const [role, setRole] = useState('manager');
+  const [storeScope, setStoreScope] = useState('own');
+  const [customLocValue, setCustomLocValue] = useState({ level: 'all', id: null });
+  const [positionTag, setPositionTag] = useState('');
   const candidates = useMemo(() => roster
     .filter(isManagerCandidate)
     .filter(r => !search || r.name.toLowerCase().includes(search.toLowerCase()))
@@ -1491,7 +1521,13 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
 
   async function invite(row, manualEmail) {
     setBusyKey(row.key);
-    const res = await sendRosterInvite(row, manualEmail, { timeOffOnly: access === 'timeoff_only', grantAdmin, superAdmin });
+    const accessibleLocs = storeScope === 'own' ? undefined
+      : storeScope === 'all' ? null
+      : locationSelectorLocs(customLocValue, _locTree);
+    const res = await sendRosterInvite(row, manualEmail, {
+      role, accessibleLocs, positionTag: positionTag.trim() || null,
+      timeOffOnly: access === 'timeoff_only', grantAdmin, superAdmin,
+    });
     setMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setBusyKey(null);
     if (res.ok) { setEmailPromptKey(null); setEmailDraft(''); onChanged(); }
@@ -1503,6 +1539,25 @@ export function RosterInviteModal({ roster, onChanged, onClose }) {
   },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { background: 'var(--surf2)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role -- applies to whoever you invite below'),
+          h('select', { value: role, onChange: e => setRole(e.target.value),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+            DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope -- applies to whoever you invite below'),
+          h(SegmentedPills, { value: storeScope, onChange: setStoreScope, options: [
+            { id: 'own', label: 'Their own store' }, { id: 'all', label: 'All stores' }, { id: 'custom', label: 'Specific stores…' },
+          ] }),
+          storeScope === 'own' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Recommended -- each person is scoped to the store on their roster record, not the whole district.'),
+          storeScope === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)', marginTop: 4 } }, 'Unrestricted -- every store\'s data. Only for a DO/OM/VP-tier invite that genuinely needs it.'),
+          storeScope === 'custom' && div({ style: { marginTop: 6 } },
+            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: customLocValue, onChange: setCustomLocValue }))),
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
+          h('input', { type: 'text', list: 'roster-invite-position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+          h('datalist', { id: 'roster-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you invite below'),
           h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
@@ -1715,11 +1770,18 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
 // label shown in this one dropdown changes.
 const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.map(r => r.id === 'owner' ? { ...r, label: 'Owner / Operator' } : r);
 
-export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
+// Position tag suggestions (owner ask, 2026-12-08) -- a free-text field (datalist, not a hard
+// enum) so it never needs a schema migration for a new title; these are just the common ones
+// surfaced for convenience. Deliberately separate from DEFAULT_ROLES' own labels -- role drives
+// permission templates, this is purely descriptive, for later batch panel-access decisions.
+const POSITION_TAG_SUGGESTIONS = ['GM', 'AM', 'SM', 'Shift Lead', 'AS', 'OM', 'DO', 'VP', 'Office Staff', 'Company Maintenance', 'IT/Technology', 'Owner'];
+
+export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdBy = null }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('manager');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const [positionTag, setPositionTag] = useState('');
   const [access, setAccess] = useState('full');
   // Roster-match hint (owner ask, 2026-12-07: "add eligible employees by searching and importing
   // rather than manual entry, or use manual entry and auto match somehow to full roster") -- most
@@ -1765,49 +1827,65 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
   // "sane default" assumption, not a real requirement, and it was blocking exactly this
   // legitimate request (an admin-tier Time Off Super Admin who should see only Time Off).
 
+  // Stage-then-send (owner ask, 2026-12-08: "is it possible to build the profile, then send the
+  // invite... I don't want them waiting on me to be at console"). profiles.id is a foreign key to
+  // auth.users.id, so the profile literally cannot exist before signInWithOtp creates the auth
+  // user -- but role/accessible_locs/position_tag can be staged in pending_invites FIRST, and
+  // handle_new_user()'s trigger (schema.sql) consumes a matching row ATOMICALLY in the same
+  // transaction that creates the profile. That closes the window completely: no poll-then-UPDATE
+  // race, no best-effort failure mode for the RLS-governed fields. Only the panel_access_overrides
+  // lockdown and the time_off_admins grant still need the real profile id (they're app-level
+  // writes whose panel-id/table knowledge lives in JS, not SQL -- replicating panel-registry.js's
+  // panel list in a trigger would be exactly the kind of drift this codebase's standing rules
+  // warn against), so those two stay a short post-send poll, same as before -- but that's a
+  // UI-visibility concern, not a cross-store DATA-scope one, so the stakes are lower.
   async function send() {
     if (!name.trim() || !email.trim()) { setMsg('Full name and email are both required.'); return; }
     setSaving(true); setMsg('');
+    const emailTrim = email.trim();
+    const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree);
+
+    const stageRes = await stagePendingInvite({
+      email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
+      accessType: access, grantAdmin, superAdmin, createdBy,
+    });
+    if (stageRes?.error) {
+      setMsg(`Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted. Try again.`);
+      setSaving(false);
+      return;
+    }
+
     const { error: inviteErr } = await supabase.auth.signInWithOtp({
-      email: email.trim(), options: { emailRedirectTo: _inviteRedirectTo(), data: { name: name.trim() } },
+      email: emailTrim, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: name.trim() } },
     });
     if (inviteErr) { setMsg('Could not send invite: ' + inviteErr.message); setSaving(false); return; }
 
-    const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree);
-    // Best-effort only -- see this function's own header comment on why this can legitimately fail.
-    await new Promise(r => setTimeout(r, 1500));
-    const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', email.trim()).maybeSingle();
-    let applyNote;
-    if (findErr || !prof?.id) {
-      applyNote = 'Their account hasn’t shown up here yet -- set their role and store on their Users row once it appears (usually within a few seconds)' +
-        (grantAdmin ? ', and grant Time Off Admin there too.' : '.');
-    } else {
-      const { error: updErr } = await supabase.from('profiles').update({ role, accessible_locs: accessLocs }).eq('id', prof.id);
-      applyNote = updErr
-        ? `Role/store could not be set automatically (${updErr.message}). An Owner/Admin will need to set them on the Users row.`
-        : 'Role and store were set.';
-      // The real lockdown (see this file's header comment) -- DENY every other registered panel
-      // + ALLOW time-off, one batch write -- only attempted once the real profile id is known,
-      // and only for the "Time Off only" path (a "Full Meridian access" invite writes no override
-      // rows at all).
-      if (access === 'timeoff_only') {
-        const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users, Time Off only' });
-        const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
-        applyNote += overrideErr
-          ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they may see more than Time Off until an admin re-applies it (Admin > Users > 🧩 Panel Access > Apply Time Off only lockdown).`
-          : ` Time Off only lockdown applied (${rows.length} panel rules).`;
-      }
-      // Time Off Admin grant -- a separate, real, independent write (see this component's own
-      // state comment on grantAdmin for why it's not the same axis as the lockdown above).
-      if (grantAdmin) {
-        const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
-        applyNote += grantErr
-          ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
-          : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+    let applyNote = 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.';
+    if (access === 'timeoff_only' || grantAdmin) {
+      await new Promise(r => setTimeout(r, 1500));
+      const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
+      if (findErr || !prof?.id) {
+        applyNote += ' Their account hasn’t shown up here yet -- apply ' +
+          (access === 'timeoff_only' && grantAdmin ? '"Time Off only" and Time Off Admin ' : access === 'timeoff_only' ? '"Time Off only" ' : 'Time Off Admin ') +
+          'from their Users row once it appears.';
+      } else {
+        if (access === 'timeoff_only') {
+          const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users, Time Off only' });
+          const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+          applyNote += overrideErr
+            ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they may see more than Time Off until an admin re-applies it (Admin > Users > 🧩 Panel Access > Apply Time Off only lockdown).`
+            : ` Time Off only lockdown applied (${rows.length} panel rules).`;
+        }
+        if (grantAdmin) {
+          const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          applyNote += grantErr
+            ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
+            : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+        }
       }
     }
     setSaving(false);
-    setMsg(`Invite sent to ${email.trim()}. ${applyNote}`);
+    setMsg(`Invite sent to ${emailTrim}. ${applyNote}`);
     onChanged();
   }
 
@@ -1836,6 +1914,10 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [] }) {
         // State/Patch at once as a shortcut, never a constraint -- any store can still be added or
         // dropped on its own regardless of which groups it belongs to.
         h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Position tag (optional)'),
+        h('input', { type: 'text', list: 'position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+        h('datalist', { id: 'position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
       div(null,
         // Renamed from "App access" (owner ask, 2026-12-06) -- unchanged underneath, still the
         // same real panel-access-lockdown toggle described in this component's own header comment.
@@ -2547,7 +2629,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         }))),
     )),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false) }),
-    addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster }),
+    addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
     roleStoresTarget && h(RoleStoresEditModal, {
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),
@@ -2569,6 +2651,11 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
   const [locValue, setLocValue] = useState(
     currentLocs && currentLocs.length ? { level: 'multi', ids: currentLocs.map(unpadLoc) } : { level: 'all', id: null }
   );
+  // Position tag (owner ask, 2026-12-08) -- independent of `role` (which drives permission
+  // templates) and of profiles.job_title_code (LifeLenz-roster-driven, hourly-employee scoped,
+  // auto-synced -- see that column's own comment). Purely an admin-set label for later batch
+  // panel-access decisions ("turn on Labor Tools for everyone tagged GM") without touching role.
+  const [positionTag, setPositionTag] = useState(current?.position_tag || row.positionTag || '');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
@@ -2577,14 +2664,15 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
     const accessLocs = locValue.level === 'all' ? null
       : locValue.level === 'multi' ? (locValue.ids.length ? locValue.ids : null)
       : locationSelectorLocs(locValue, _locTree);
-    const { error } = await supabase.from('profiles').update({ role, accessible_locs: accessLocs }).eq('id', row.personId);
+    const { error } = await supabase.from('profiles')
+      .update({ role, accessible_locs: accessLocs, position_tag: positionTag.trim() || null }).eq('id', row.personId);
     setSaving(false);
     if (error) { setMsg('Could not save -- ' + error.message); return; }
     setMsg('Saved.');
     onChanged?.();
   }
 
-  return h(ModalShell, { title: `Role & Stores -- ${row.name}`, subtitle: 'Sets profiles.role and profiles.accessible_locs -- the same fields the main Admin app\'s Users tab edits', onClose },
+  return h(ModalShell, { title: `Role & Stores -- ${row.name}`, subtitle: 'Sets profiles.role, profiles.accessible_locs and profiles.position_tag -- the same fields the main Admin app\'s Users tab edits', onClose },
     div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 14 } },
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Role'),
@@ -2594,6 +2682,12 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Accessible Stores (blank = all)'),
         h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue })),
+      div(null,
+        lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Position tag (optional)'),
+        h('input', { type: 'text', list: 'position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+        h('datalist', { id: 'position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t }))),
+        div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Not the same as Role -- a free-form label for batch panel-access decisions later, independent of what this person can currently see or do.')),
       msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
       div({ style: { display: 'flex', gap: 8 } },
         btn({ onClick: save, disabled: saving, style: { padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
@@ -2656,6 +2750,14 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   const [inviteGrantAdmin, setInviteGrantAdmin] = useState(false);
   const [inviteSuperAdmin, setInviteSuperAdmin] = useState(false);
   useEffect(() => { if (!inviteGrantAdmin) setInviteSuperAdmin(false); }, [inviteGrantAdmin]);
+  // Role + Store scope + Position tag (owner ask, 2026-12-08) -- same shared "applies to whoever
+  // you invite next" pattern as Account Access Type above, same reasoning as RosterInviteModal's
+  // own identical controls (see that component's header comment): this screen's invite() was the
+  // exact one found missing a Role/store step while onboarding Molly/Ashley/Hugh.
+  const [inviteRole, setInviteRole] = useState('manager');
+  const [inviteStoreScope, setInviteStoreScope] = useState('own');
+  const [inviteCustomLocValue, setInviteCustomLocValue] = useState({ level: 'all', id: null });
+  const [invitePositionTag, setInvitePositionTag] = useState('');
   const [inviteBusyKey, setInviteBusyKey] = useState(null);
   const [inviteMsgByKey, setInviteMsgByKey] = useState({});
   const nameOfPerson = pid => roster.find(r => r.personId === pid)?.name || pid;
@@ -2679,7 +2781,13 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   // once the send succeeds, so this never double-dismisses.
   async function invite(row) {
     setInviteBusyKey(row.key);
-    const res = await sendRosterInvite(row, undefined, { timeOffOnly: inviteAccess === 'timeoff_only', grantAdmin: inviteGrantAdmin, superAdmin: inviteSuperAdmin });
+    const accessibleLocs = inviteStoreScope === 'own' ? undefined
+      : inviteStoreScope === 'all' ? null
+      : locationSelectorLocs(inviteCustomLocValue, _locTree);
+    const res = await sendRosterInvite(row, undefined, {
+      role: inviteRole, accessibleLocs, positionTag: invitePositionTag.trim() || null,
+      timeOffOnly: inviteAccess === 'timeoff_only', grantAdmin: inviteGrantAdmin, superAdmin: inviteSuperAdmin,
+    });
     setInviteMsgByKey(m => ({ ...m, [row.key]: res.msg }));
     setInviteBusyKey(null);
     if (res.ok) onChanged();
@@ -2727,6 +2835,25 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
       : baselineCount > 0 && div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
         `Comparing against LifeLenz’s day-over-day change history. ${baselineCount} other LifeLenz ${baselineCount === 1 ? 'person was' : 'people were'} already on the roster before change tracking began and ${baselineCount === 1 ? 'is' : 'are'} not listed as new. Invite them from Users if needed.`),
     newOrEligible.length > 0 && card(div({ style: { padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
+      div(null,
+        div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role -- set BEFORE inviting, applies to whoever you invite below'),
+        h('select', { value: inviteRole, onChange: e => setInviteRole(e.target.value),
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+          DEFAULT_ROLES.map(r => h('option', { key: r.id, value: r.id }, r.label)))),
+      div(null,
+        div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope -- set BEFORE inviting, applies to whoever you invite below'),
+        h(SegmentedPills, { value: inviteStoreScope, onChange: setInviteStoreScope, options: [
+          { id: 'own', label: 'Their own store' }, { id: 'all', label: 'All stores' }, { id: 'custom', label: 'Specific stores…' },
+        ] }),
+        inviteStoreScope === 'own' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Recommended -- each person is scoped to the store on their roster record, not the whole district.'),
+        inviteStoreScope === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)', marginTop: 4 } }, 'Unrestricted -- every store\'s data. Only for a DO/OM/VP-tier invite that genuinely needs it.'),
+        inviteStoreScope === 'custom' && div({ style: { marginTop: 6 } },
+          h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: inviteCustomLocValue, onChange: setInviteCustomLocValue }))),
+      div(null,
+        div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
+        h('input', { type: 'text', list: 'sync-invite-position-tag-options', value: invitePositionTag, onChange: e => setInvitePositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
+        h('datalist', { id: 'sync-invite-position-tag-options' }, POSITION_TAG_SUGGESTIONS.map(t => h('option', { key: t, value: t })))),
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- set BEFORE inviting, applies to whoever you invite below'),
         h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
