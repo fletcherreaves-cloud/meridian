@@ -1816,7 +1816,7 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
                 borderRadius:'var(--r)',color:'var(--text2)',padding:'3px 8px',
                 cursor:canOwnProjections?'pointer':'default',marginLeft:4,opacity:canOwnProjections?1:.5}},
               h('option',{value:''},'🔒 Lock by Patch...'),
-              ...['Langford','Spencer','Podroza','Vaughn','Estrada','Denley'].map(p=>
+              ...['Langford','Spencer','Podraza','Vaughn','Estrada','Denley'].map(p=>
                 h('option',{key:p,value:p},p)
               )
             )

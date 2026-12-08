@@ -69,7 +69,7 @@ assumes nesting will double-count or drop his three Florida stores.
 
 **One live defect found while checking:** the comment at `constants.js:149` reads
 `MCDOK — Oklahoma (Ryan + FL stores 10034, 37566, 43380, 43701)`, listing **43380 as Florida**.
-43380 is Tishomingo, Oklahoma (`constants.js:92` names it; it sits in Ashley Podroza's Oklahoma
+43380 is Tishomingo, Oklahoma (`constants.js:92` names it; it sits in Ashley Podraza's Oklahoma
 patch at `:142`). The *data* is correct — only the comment misattributes it.
 
 ## Not yet extracted

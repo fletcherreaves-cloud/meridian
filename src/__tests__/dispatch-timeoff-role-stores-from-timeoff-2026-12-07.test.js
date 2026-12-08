@@ -125,7 +125,7 @@ describe('AdminUsersTab -- "Role & Stores" action (Time Off Super Admin only)', 
 
 describe('RoleStoresEditModal -- pre-fills from the real profile row', () => {
   it('pre-selects the row\'s current role in the dropdown', async () => {
-    const row = { personId: 'ashley-id', name: 'Ashley Podroza', role: 'om' };
+    const row = { personId: 'ashley-id', name: 'Ashley Podraza', role: 'om' };
     const profiles = [{ id: 'ashley-id', role: 'om', accessible_locs: ['0003708'] }];
     const { container } = await mount(h(RoleStoresEditModal, { row, profiles, onChanged: vi.fn(), onClose: vi.fn() }));
     const roleSelect = container.querySelector('select');

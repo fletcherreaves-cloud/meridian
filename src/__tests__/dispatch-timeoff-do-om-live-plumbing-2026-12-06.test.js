@@ -67,8 +67,8 @@ describe('omGroups() -- seed default (empty scaffold)', () => {
 
 describe('setLiveOmGroups() -- live override (e.g. once the owner populates it via Settings)', () => {
   it('a live value replaces the empty seed once the owner adds real OM data', () => {
-    setLiveOmGroups({ 'Ashley Podroza': ['6972', '13113'] });
-    expect(omGroups()).toEqual({ 'Ashley Podroza': ['6972', '13113'] });
+    setLiveOmGroups({ 'Ashley Podraza': ['6972', '13113'] });
+    expect(omGroups()).toEqual({ 'Ashley Podraza': ['6972', '13113'] });
   });
 
   // Self-contained (sets its own precondition) rather than relying on cross-test reset -- there is
