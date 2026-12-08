@@ -138,8 +138,13 @@ function _scheduleQuietPrint() {
   try {
     clearTimeout(_quietTimer);
     _quietTimer = setTimeout(() => {
-      console.log('%c[mfTrace] startup settled — waterfall below', 'color:#f5bc00');
-      printTrace();
+      // Verbose waterfall stays opt-in (?trace=1) -- the quiet-listener notification below
+      // does NOT, since the all-user sidebar health dot (shell.js's AppSidebar footer) depends
+      // on it firing for every session, traced-verbose or not.
+      if (isLoadTraceEnabled()) {
+        console.log('%c[mfTrace] startup settled — waterfall below', 'color:#f5bc00');
+        printTrace();
+      }
       try {
         const s = _summarize(_entries);
         for (const l of _quietListeners) { try { l(s); } catch { /* one bad listener must not break the rest */ } }
@@ -179,6 +184,21 @@ export function getQuietSummary() {
   return _entries.length ? _summarize(_entries) : null;
 }
 
+/**
+ * Classify a wall-clock startup-load measurement into the same red/yellow/green bands the
+ * Developer Strip's "Startup load" tile has used since the 2026-12-08 topbar audit (≤5s green,
+ * ≤15s yellow, >15s red), as a shared pure helper so the admin-only tile and the all-user
+ * sidebar footer dot (shell.js's AppSidebar) never drift onto two different threshold sets.
+ * `wallMs` is `getQuietSummary()?.wall`, or null/undefined before the first quiet period has
+ * fired this session.
+ */
+export function classifyLoadHealth(wallMs) {
+  if (wallMs == null) return { state: 'unknown', color: '#94a3b8' };
+  if (wallMs <= 5000) return { state: 'good', color: '#34d399' };
+  if (wallMs <= 15000) return { state: 'slow', color: 'var(--warn)' };
+  return { state: 'bad', color: '#f87171' };
+}
+
 let _quietListeners = [];
 
 /** Subscribe to the "startup settled" event (fires once per quiet period, same trigger as the
@@ -194,13 +214,20 @@ export function onQuietTrace(cb) {
 }
 
 /**
- * Install the tracer. No-op unless enabled. Call as early as possible — before any
- * module has a chance to fetch.
+ * Install the tracer. Call as early as possible — before any module has a chance to fetch.
+ *
+ * Always installs the fetch-layer measurement now (2026-12-08, site-health-for-all-users ask):
+ * every session's sidebar footer dot (shell.js's AppSidebar) needs a real `getQuietSummary()`
+ * number to classify red/yellow/green, not just the admin-only, opt-in Developer Strip. This
+ * is still the same safety contract as before -- headers only, never reads a response body,
+ * wrapped so a bug here can never break a real request. `_enabled()`'s ?trace=1/?trace=0
+ * resolution now controls only the VERBOSE console waterfall + `window.mfTrace`, not whether
+ * the measurement itself runs.
  */
 export function initLoadTrace() {
   try {
     if (_installed || typeof window === 'undefined' || !window.fetch) return false;
-    if (!_enabled()) return false;
+    _enabled(); // still resolves ?trace=1/?trace=0 into localStorage for isLoadTraceEnabled()
 
     _installed = true;
     _t0 = performance.now();
@@ -239,16 +266,17 @@ export function initLoadTrace() {
       });
     };
 
-    window.mfTrace = printTrace;
-    window.mfTrace.entries = () => _entries;
-    window.mfTrace.reset = () => { _entries = []; _t0 = performance.now(); };
-    window.mfTrace.off = () => {
-      try { localStorage.removeItem(KEY); } catch { /* ignore */ }
-      console.log('[mfTrace] disabled — reload to remove the fetch hook');
-    };
-
-    console.log('%c[mfTrace] tracing Supabase requests — call mfTrace() for the waterfall, mfTrace.off() to disable',
-      'color:#f5bc00;font-weight:700');
+    if (isLoadTraceEnabled()) {
+      window.mfTrace = printTrace;
+      window.mfTrace.entries = () => _entries;
+      window.mfTrace.reset = () => { _entries = []; _t0 = performance.now(); };
+      window.mfTrace.off = () => {
+        try { localStorage.removeItem(KEY); } catch { /* ignore */ }
+        console.log('[mfTrace] verbose console output disabled (the sidebar health dot keeps measuring regardless) — reload to pick this up everywhere');
+      };
+      console.log('%c[mfTrace] tracing Supabase requests — call mfTrace() for the waterfall, mfTrace.off() to disable',
+        'color:#f5bc00;font-weight:700');
+    }
     return true;
   } catch (err) {
     console.warn('[mfTrace] init failed (app unaffected):', err);

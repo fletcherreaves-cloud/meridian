@@ -64,6 +64,7 @@ import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
+import { withAlpha } from '../utils/fmt.js';
 import { thisWeek, dKey } from '../utils/date.js';
 import { BulkImportTool } from './bulk-import.js';
 
@@ -5474,7 +5475,76 @@ const HELP_CATEGORIES = [
   { id: 'access', label: 'Access issue' },
 ];
 
+// ── Self-serve Help Topics (owner ask, 2026-12-09) — "Time off users should see relevant help
+// topics for time off and any other general app only help that may exist." A Time-Off-only
+// locked-down account's `panel_access_overrides` deny EVERY other registered panel by design
+// (buildTimeOffOnlyOverrideRows, engine/permissions.js) — including the real Knowledge Base
+// (kb) and Troubleshooting (troubleshoot) panels — so routing to either would be invisible to
+// exactly the audience that needs it most (the same reason TimeOffHelpModal's contact form
+// lives here instead of a route, see that section's own header comment above). Rather than
+// punching a hole in the deny-everything mechanism (which would also break
+// isRestrictedToTimeOffOnly's own "only time-off is visible" detection, since that predicate
+// IS what selects MinimalTimeOffShell over the real app shell), this content is self-contained
+// and written fresh for this specific, narrower audience — NOT a filtered re-use of
+// forecast.js's KB_ARTICLES/'App Guide' category, which is written for power users and leans on
+// panels (Data Manager, Metric Lineage, Admin → Users) a Time-Off-only account can never open.
+// Same {heading,color,items:[{q,a}]} shape as troubleshooting.js's END_USER_SECTIONS, so it
+// reads as the same house style, grounded in how THIS app's real Time Off system actually works
+// (routing/escalation, carryover rules, the forced-fresh-login security design) rather than
+// generic placeholder text.
+const TIME_OFF_HELP_SECTIONS = [
+  { heading: 'Requesting time off', color: '#3b82f6', items: [
+    { q: 'How do I request time off?', a: 'Open the My Time Off tab, pick the date range and the type of time off (vacation, PTO, etc.), add a note if you want, and submit. Your request shows as Pending until an approver acts on it.' },
+    { q: 'How does my balance work?', a: 'Your available balance by type (vacation, PTO) is shown on the My Time Off tab. How unused days carry into the new year (use-it-or-lose-it, a capped carryover, or unlimited) is set org-wide by an admin — the same tab shows which rule applies to you and how many days, if any, are at risk.' },
+    { q: 'Can I request a date that falls in a blackout period?', a: 'Blackout dates are periods the org has restricted (often a seasonal high-volume stretch). The app will flag a request that overlaps one — it may still go through with an admin override, but expect it to take longer or need a conversation with your approver first.' },
+  ]},
+  { heading: 'Approvals & what happens next', color: '#f59e0b', items: [
+    { q: 'Who approves my request, and how long does it take?', a: 'Each location has its own approval routing — usually your direct manager first. If that approver doesn\'t act within the configured window, the request automatically escalates to a backup approver so it never silently sits forever.' },
+    { q: 'Why was my request denied?', a: 'An approver can leave a short reason when denying a request — it shows directly on that request in your My Time Off tab. If it isn\'t clear, ask your approver directly; a denial isn\'t final in every case and can often be resubmitted for different dates.' },
+    { q: 'Will I be notified when something changes?', a: 'Yes — approvals, denials, and escalations all trigger a notification (the bell icon, plus push/email where you\'ve enabled it) so you don\'t have to keep checking back.' },
+  ]},
+  { heading: 'Signing in & getting help', color: '#10b981', items: [
+    { q: 'Why do I have to sign in again every time?', a: 'Time-Off-only accounts don\'t keep a persisted sign-in on purpose — it\'s a deliberate security choice for this kind of restricted access, not a bug. Each time you open the app you\'ll get a fresh magic-link email to sign in with; there\'s no password to remember or reset.' },
+    { q: 'Something looks wrong, or I have an idea for a change', a: 'Use the Contact Us tab right here in this Help window — it goes straight into the same queue the team already triages, whether it\'s a bug, a question, an access issue, or a feature idea.' },
+  ]},
+];
+
+function TimeOffHelpTopics() {
+  const [q, setQ] = useState('');
+  const filtered = React.useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    if (!needle) return TIME_OFF_HELP_SECTIONS;
+    return TIME_OFF_HELP_SECTIONS
+      .map(sec => ({ ...sec, items: sec.items.filter(it => (it.q + ' ' + it.a).toLowerCase().includes(needle)) }))
+      .filter(sec => sec.items.length);
+  }, [q]);
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+    h('input', {
+      value: q, onChange: e => setQ(e.target.value), placeholder: 'Search help topics…',
+      style: { width: '100%', boxSizing: 'border-box', fontSize: 11, padding: '7px 10px',
+        background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 6,
+        color: 'var(--text)', marginBottom: 10, fontFamily: 'inherit' },
+    }),
+    filtered.length === 0
+      ? div({ style: { color: 'var(--text3)', fontSize: 11, padding: '20px 0', textAlign: 'center' } }, 'No matches for "' + q + '".')
+      : filtered.map((sec, si) => div({ key: si, style: { marginBottom: 16 } },
+          div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8,
+            padding: '6px 10px', background: withAlpha(sec.color, '1a'), borderRadius: 8,
+            borderLeft: '3px solid ' + sec.color } },
+            div({ style: { fontWeight: 800, fontSize: 12, color: sec.color } }, sec.heading)),
+          div({ style: { paddingLeft: 10 } },
+            ...sec.items.map((it, ii) => div({ key: ii, style: { marginBottom: 10 } },
+              div({ style: { fontWeight: 700, fontSize: 11, color: 'var(--text)', marginBottom: 3 } }, it.q),
+              div({ style: { color: 'var(--text2)', fontSize: 10, lineHeight: 1.6 } }, it.a),
+            )),
+          ),
+        )),
+  );
+}
+
 export function TimeOffHelpModal({ me, onClose }) {
+  const [helpTab, setHelpTab] = useState('topics');
   const [cat, setCat] = useState('question');
   const [desc, setDesc] = useState('');
   const [saving, setSaving] = useState(false);
@@ -5498,8 +5568,16 @@ export function TimeOffHelpModal({ me, onClose }) {
     setSent(true);
   }
 
-  return h(ModalShell, { title: 'Help & Support', subtitle: 'Bugs, questions, access issues, or an idea', onClose },
-    sent
+  return h(ModalShell, { title: 'Help & Support', subtitle: 'Browse help topics, or send a question straight to the team', onClose, maxWidth: 640 },
+    // Self-serve first (topics tab default) — a self-serve answer beats waiting on a reply,
+    // and this is the ONE help surface a Time-Off-only locked-down account can ever reach.
+    h(SegmentedPills, { fill: true, value: helpTab, onChange: setHelpTab, options: [
+      { id: 'topics', label: '📖 Help Topics' },
+      { id: 'contact', label: '✉️ Contact Us' },
+    ] }),
+    div({ style: { marginTop: 14 } },
+      helpTab === 'topics' ? h(TimeOffHelpTopics, null)
+      : sent
       ? div({ style: { display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'flex-start' } },
           div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--good)' } }, 'Sent -- thanks.'),
           div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'We\'ll follow up if there\'s anything to respond to.'),
@@ -5515,7 +5593,7 @@ export function TimeOffHelpModal({ me, onClose }) {
           btn({ onClick: submit, disabled: saving,
             style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
             saving ? 'Sending…' : 'Send'),
-        ));
+        )));
 }
 
 // ── Time Off PIN step-up gate (owner ask, live, 2026-12-08) ─────────────────────────────────────
