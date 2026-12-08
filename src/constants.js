@@ -233,7 +233,20 @@ const DEF_SETTINGS={
     // same 7 (see supervisorGroups above) — intentional dual role, not a bug to reconcile.
     'Brad Denley':  ['6178','6838','10034','35242','37566','38609','43701']
   },
-  omGroups:{}, // scaffold only — no OM names seeded yet; populate via Settings when ready
+  omGroups:{
+    // Seeded 2026-12-08 from the owner's updated Organization_Structure.xlsx (Locations sheet
+    // gained real "DO"/"OM" columns, both per-store, same file doGroups/supervisorGroups above
+    // are hand-maintained from). Previously an empty scaffold ({}) — no OM names had been
+    // captured anywhere. Where OM is vacant for a store, the DO covers it in the source file
+    // (e.g. Hugh Bonner appears as both DO and OM for several stores below) — that is the real,
+    // current org chart, not a placeholder; do not "fix" it by removing the DO's own OM rows.
+    // OK total (21) + FL total (7) = 28, matching doGroups' own 21+7 split exactly.
+    'Ashley Podraza':['3708','5985','6972','10422','13113','24471','32525','33109','35064','43380'],
+    'Hugh Bonner':    ['5183','10915','11657','18213','20475','29760','31357','33222','33704','34222','44689'],
+    // Emerald Arches — Florida. Brad Denley is ALSO the DO for all 7 of these same stores (see
+    // doGroups above) — vacant-OM-covered-by-DO, same pattern as the OK stores above.
+    'Brad Denley':    ['6178','6838','10034','35242','37566','38609','43701']
+  },
   // storeLifecycle (dispatch 2026-10-14, Lindsay 18213 -> 44689 relocation) -- {loc: 'YYYY-MM-DD'}
   // map of a store's LAST DAY OF OPERATION. Exact dates for this transition were not final when
   // this shipped ("I won't have exact dates until likely week of" -- owner), so this is deliberately
