@@ -69,8 +69,10 @@ describe('ErrorBoundary -> reportRuntimeError wiring (task #103)', () => {
     });
     expect(renderError).toBeNull();
     // The fallback UI still rendered -- the crash was still caught and shown, telemetry failing
-    // didn't prevent that.
-    expect(container.textContent).toContain('simulated panel crash');
+    // didn't prevent that. (2026-12-08 rewrite: the top-level fallback no longer shows the raw
+    // message by default -- see dispatch-crash-reporting-2026-12-08.test.js for that contract --
+    // so this just checks the fallback itself rendered, not the specific wording.)
+    expect(container.textContent).toContain('Something went wrong');
   });
 
   it('still logs to console.error alongside reporting -- the existing behavior is preserved, not replaced', async () => {
