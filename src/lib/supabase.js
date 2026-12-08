@@ -23,6 +23,24 @@ if (!URL || !KEY) {
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
 export const supabase = (URL && KEY) ? createClient(URL, KEY) : null;
 
+// ── Developer Strip connectivity check (topbar/status-strip audit, 2026-12-08) ──────────────
+// Generalizes the same technique src/views/management.js's DevDashboard.checkSupabase already
+// uses (a plain fetch to `${url}/rest/v1/` with just the apikey header -- 200/400/401 all mean
+// "the host answered, auth aside"; anything else or a thrown error means it didn't), pointed at
+// the app's REAL configured env vars instead of that panel's own optional, localStorage-only
+// "dev links" (which most sessions never fill in). Not a redeploy or a new check — same
+// reachability question, asked against the client this app actually runs on.
+export async function checkSupabaseConnectivity() {
+  if (!URL) return { ok: false, status: null, message: 'VITE_SUPABASE_URL not set' };
+  try {
+    const res = await fetch(URL + '/rest/v1/', { headers: { apikey: KEY || '' }, signal: AbortSignal.timeout(5000) });
+    if (res.ok || res.status === 400 || res.status === 401) return { ok: true, status: res.status, message: 'Reachable (' + res.status + ')' };
+    return { ok: false, status: res.status, message: 'HTTP ' + res.status };
+  } catch (e) {
+    return { ok: false, status: null, message: e?.message || 'fetch failed' };
+  }
+}
+
 // Paginate through all rows — Supabase caps at 1000 by default.
 // Pass a builder fn that receives (from, to) and returns a Supabase query.
 // PARALLEL pagination: count the rows, then fire every page at once (Promise.allSettled)

@@ -44,9 +44,10 @@ import { analyzeRegisterAudit } from '../utils/register-audit.js';
 // parsed at startup. See the lazyPanel note below for why each gets its own Suspense boundary.
 // loadLockedProjections/saveLockedProjections/getLockedAmount/lockProjectionWeek were imported
 // here and never called — lockedProjections state (below) has its own useState initializer and
-// its own local saveLockedProjections callback that shadowed this one. ProjectionWorkflow and
-// PreForecastBrief are lazy-loaded below (#232) since both were the only real reason projections.js
-// (and, through it, analytics.js's ForecastAudit/CurrentMonthPaceSection) was statically bundled.
+// its own local saveLockedProjections callback that shadowed this one. ProjectionWorkflow is
+// lazy-loaded below (#232, see that binding's own updated comment for the 2026-12-08 retirement
+// of its PreForecastBrief sibling binding) since it was the real reason projections.js (and,
+// through it, analytics.js's ForecastAudit/CurrentMonthPaceSection) was statically bundled.
 // ShiftAnalysisTab / ModelComparisonPanel / RegisterAuditTab / StoreRecordsTab were imported here
 // and never rendered — dead imports that pulled all 161 KB of store-analytics.js into the entry
 // chunk for nothing. They are still exported and used inside store-analytics.js itself.
@@ -207,14 +208,18 @@ const StoreOnePager             = lazyPanel(() => _analytics().then(m => ({ defa
 const MonthlyProjectionsPanel   = lazyPanel(() => _analytics().then(m => ({ default: m.MonthlyProjectionsPanel })), 'monthly-projections-panel');
 const StoreVlhConfigPanel       = lazyPanel(() => _analytics().then(m => ({ default: m.StoreVlhConfigPanel })), 'store-vlh-config-panel');
 
-// #232: projections.js's only two live exports in App.js (ProjectionWorkflow/PreForecastBrief,
-// gated behind routePanel==='proj' (Dispatch27)/showProjBriefSA) — its loadLockedProjections/saveLockedProjections/
+// #232: projections.js's only live export App.js itself renders (ProjectionWorkflow, gated
+// behind routePanel==='proj', Dispatch27) — its loadLockedProjections/saveLockedProjections/
 // getLockedAmount/lockProjectionWeek exports were dead imports here. Lazy-loading this closes the
 // other static path into analytics.js (ForecastAudit/CurrentMonthPaceSection), which a static
 // projections.js import would otherwise have kept pinning in place no matter what App.js itself did.
+// PreForecastBrief (also exported by this same module) used to ALSO have its own standalone lazy
+// binding here, for a second, topbar-triggered render site (`showProjBriefSA`) — retired in the
+// 2026-12-08 topbar audit, see that state's own comment below. The real, load-bearing
+// PreForecastBrief render is ProjectionWorkflow's own internal one (its `showPFBrief` local
+// state), which imports it directly inside projections.js and never went through this binding.
 const _projections = () => import('../features/projections.js');
 const ProjectionWorkflow = lazyPanel(() => _projections().then(m => ({ default: m.ProjectionWorkflow })), 'projection-workflow');
-const PreForecastBrief   = lazyPanel(() => _projections().then(m => ({ default: m.PreForecastBrief })), 'pre-forecast-brief');
 
 // #232 Finding 3: the 7 store-dash.js panels App.js actually renders, all gated behind view/show
 // state already — see the comment on monthly-targets-v2.js's import above for what stayed static.
@@ -1662,7 +1667,13 @@ function App() {
   const [showAIScan, setShowAIScan]    = useState(false);
   const [showDialedIn, setShowDialedIn]= useState(false);
   // showReport/showProj — Dispatch27: replaced by routePanel==='report'/'proj' (see routePanel above).
-  const [showProjBriefSA, setShowProjBriefSA] = useState(false); // standalone Pre-Forecast Brief
+  // showProjBriefSA — RETIRED (topbar/status-strip audit, 2026-12-08): was the standalone
+  // Pre-Forecast Brief topbar shortcut's own modal state ("📋 Pre-Brief" button, shell.js).
+  // That button is removed in the same pass and nothing else ever set this true (verified by
+  // grep), so the state, its anyModalOpen entry, both onOpenModal handlers and its render block
+  // are all deleted together rather than left as a dead orphan. PreForecastBrief itself is
+  // UNCHANGED and stays reachable via Projections' own embedded "📋 Brief & Refresh" button
+  // (ProjectionWorkflow's separate `showPFBrief` local state, never touched by this).
   const [sessionBanner,   setSessionBanner]   = useState(null);  // IDB restore prompt
   const [showAudit,    setShowAudit]   = useState(false);
   // showBrief — dispatch #205: replaced by routePanel==='brief' (see routePanel above).
@@ -1780,6 +1791,13 @@ function App() {
   const [projOwnerGrants,      setProjOwnerGrants]      = useState([]);
   const [betaMode,            setBetaMode]            = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_beta_mode')||'false');}catch{return false;}});
   const toggleBetaMode = React.useCallback(()=>setBetaMode(v=>{const nv=!v;try{localStorage.setItem('mf_beta_mode',JSON.stringify(nv));}catch{}return nv;}),[]);
+  // Developer Strip toggle (topbar/status-strip audit, 2026-12-08) -- same per-device,
+  // "convenience not data" persistence tier as betaMode just above (localStorage only, no
+  // cloud mirror). Admin/owner-only in practice: AppTopbar only ever renders the Strip when
+  // canViewAsRole is ALSO true, so a stale `true` surviving a role change/shared device never
+  // shows it to a lesser role on its own.
+  const [devStripOn,         setDevStripOn]          = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_dev_strip_v1')||'false');}catch{return false;}});
+  const toggleDevStrip = React.useCallback(()=>setDevStripOn(v=>{const nv=!v;try{localStorage.setItem('mf_dev_strip_v1',JSON.stringify(nv));}catch{}return nv;}),[]);
   // Role-view sandbox (task #97, owner-approved "Yes, definitely!") — lets a level-1 user
   // (admin/owner) preview what the nav/panels look like for another role, without actually
   // changing their own account. Deliberately NOT persisted anywhere (no localStorage, no
@@ -4993,7 +5011,7 @@ function App() {
     showGMBrief||showWorkflow||showTroubleshoot||showKB||showEmailDigests||showLaborAnalytics||
     showModelAssign||
     showPMix||showPVSA||showPace||showYearly||showSchedSum||
-    showPriorityBrief||showProjBriefSA||
+    showPriorityBrief||
     showRevIntel||showOpportunity||showSettings||showStoreKB||
     showTargets||showUnifiedTargets||showWhyEngine||showAdminPanel||showScheduling||showMonthlyProj||showFormsReviews||showSage||showSmartTargetsV2||showLaborAnalysis||showSkillsMatrix||showPanelManager||showQuickCapture;
 
@@ -5025,7 +5043,7 @@ function App() {
       setShowLaborAnalytics(false);
       setShowModelAssign(false);
       setShowPMix(false);setShowPVSA(false);
-      setShowPriorityBrief(false);setShowProjBriefSA(false);
+      setShowPriorityBrief(false);
       setShowRevIntel(false);setShowOpportunity(false);setShowSettings(false);
       // setShowPricingEngine(false) — retired 2026-09-01 with the showPricingEngine state itself
       // (see the comment at its old declaration site above); routePanel!==null already handles
@@ -5233,7 +5251,6 @@ function App() {
         if(modal==='panel-manager')  perm('settings.view')&&setShowPanelManager(true);
         if(modal==='perf-reviews')   perm('reviews.view')&&goRoute('perf-reviews');
         if(modal==='proj')           perm('analytics.forecasting')&&goRoute('proj');
-        if(modal==='proj-brief')     perm('analytics.forecasting')&&setShowProjBriefSA(true);
         if(modal==='dialedin')       perm('analytics.forecasting')&&setShowDialedIn(true);
         if(modal==='pvsa')           perm('analytics.forecasting')&&setShowPVSA(true);
         if(modal==='pace-target')    perm('analytics.store')&&(setPlanningTab('pace'),goRoute('planning'));
@@ -5372,8 +5389,18 @@ function App() {
         if(modal==='labor-analysis')  perm('analytics.store')&&(setSchedTab('analysis'),goRoute('sched-hub'));
         if(modal==='labor-allocation') perm('analytics.store')&&(setSchedTab('allocation'),goRoute('sched-hub'));
         if(modal==='skills-matrix')   perm('analytics.store')&&(setSchedTab('skills'),goRoute('sched-hub'));
-        if(modal==='sage')              {setShowSage(true);setSageMin(false);}
-        if(modal==='quick-capture')     setShowQuickCapture(true);
+        // 'sage' gated 2026-12-08 (topbar/status-strip audit) -- was perm:null since day one,
+        // zero role gate on either the sidebar nav entry or this dispatch handler. Now
+        // admin/owner only (perm 'analytics.sageBeta', panel-registry.js). seesPanel (not a bare
+        // perm() check) so the systemwide kill switch and any future panel_access_overrides row
+        // apply here too, the same composed check the sidebar nav entry already goes through.
+        if(modal==='sage')              seesPanel(PANEL_BY_ID['sage'])&&(setShowSage(true),setSageMin(false));
+        // 'quick-capture' gated the same way, same dispatch -- NOT a new restriction (perm stays
+        // null, every signed-in role keeps access); this dispatch handler used to bypass the
+        // systemwide kill switch entirely (an admin disabling 'quick-capture' in Panel Manager's
+        // Core panels list still left this handler working). seesPanel(...) already composes
+        // that check, matching the sidebar nav entry's own gate.
+        if(modal==='quick-capture')     seesPanel(PANEL_BY_ID['quick-capture'])&&setShowQuickCapture(true);
         // dispatch #194: Feature Requests retired into Task Queue -- redirect into the merged
         // panel, pre-filtered. Dispatch #206: Task Queue became route:true -- see routing.js's
         // LEGACY_PANEL_REDIRECTS comment for why this id stays a plain onOpenModal branch.
@@ -5440,13 +5467,21 @@ function App() {
         onOpenAdmin: (perm('users.manage.all')||perm('users.manage.lower')) ? () => setShowAdminPanel(true) : null,
         betaMode,
         onToggleBeta: perm('users.manage.all') ? toggleBetaMode : null,
+        // Developer Strip (topbar/status-strip audit, 2026-12-08) -- devStripOn is passed
+        // through unconditionally (AppTopbar itself re-gates on canViewAsRole before rendering
+        // anything), but the TOGGLE action is only ever handed to an admin/owner, same
+        // "unreachable if you can't see it" shape onToggleBeta just above already uses.
+        devStripOn,
+        onToggleDevStrip: canViewAsRole ? toggleDevStrip : null,
         onOpenModal: (modal) => {
           if(modal==='settings')     setShowSettings(true);
           if(modal==='workflow')     setShowWorkflow(true);
           if(modal==='troubleshoot') setShowTroubleshoot(true);
-          if(modal==='proj-brief')   setShowProjBriefSA(true);
-          if(modal==='sage')         {setShowSage(true);setSageMin(false);}
-          if(modal==='quick-capture') setShowQuickCapture(true);
+          // 'sage'/'quick-capture' gated via seesPanel (topbar/status-strip audit, 2026-12-08)
+          // -- see the matching gate on the main sidebar onOpenModal below for the full reasoning
+          // (SAGE is now admin/owner only; quick-capture now honors the systemwide kill switch).
+          if(modal==='sage')         seesPanel(PANEL_BY_ID['sage'])&&(setShowSage(true),setSageMin(false));
+          if(modal==='quick-capture') seesPanel(PANEL_BY_ID['quick-capture'])&&setShowQuickCapture(true);
           // dispatch #209 — the notification bell (NotificationBell, inside AppTopbar) deep-
           // links a fired notification into that store's Scoreboard entry. Same colon-arg +
           // perm gate as the sidebar's own 'eom-dashboard:' handler above (AppSidebar's
@@ -6020,14 +6055,8 @@ function App() {
             return next;
           });}})
     ),
-    // ── Standalone Pre-Forecast Brief (from topbar shortcut or nav) ──────
-    showProjBriefSA&&h(PreForecastBrief,{
-      stores,ds,settings,userEvents,
-      weekStart:(()=>{const d=new Date();const wsd=settings.weekStartDay!=null?settings.weekStartDay:3;const diff=(wsd-d.getDay()+7)%7||7;const w=new Date(d);w.setDate(d.getDate()+diff);return dKey(w);})(),
-      projPeriod:'week',lockedProjections,
-      onRun:()=>{setShowProjBriefSA(false);goRoute('proj');},
-      onClose:()=>setShowProjBriefSA(false)
-    }),
+    // Standalone Pre-Forecast Brief render (topbar shortcut) RETIRED (topbar/status-strip
+    // audit, 2026-12-08) -- see showProjBriefSA's own comment above for the full reasoning.
     showPVSA&&h(ModalShell,{
       title:'📊 Projection vs Actuals Report',
       subtitle:h('span',null,'AI forecast accuracy vs actual results — click any cell to expand daily detail',h(InfoIcon,{articleKey:'pvsa'})),

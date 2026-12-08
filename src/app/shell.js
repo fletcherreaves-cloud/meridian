@@ -5,11 +5,12 @@ import { sName, OPTIONAL_PANELS } from '../constants.js';
 import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
 import { SignOutBtn, ChangePasswordBtn } from '../components/AuthGate.js';
-import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification } from '../lib/supabase.js';
+import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
+import { isLoadTraceEnabled, getQuietSummary, onQuietTrace } from '../utils/load-trace.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -92,6 +93,62 @@ function DatePicker({value, onChange}) {
       )
     )
   );
+}
+
+// ── Nav search matching (topbar/status-strip audit, 2026-12-08) ─────────────────────────────
+// Scores one navIndex item against a query, highest-trust tier first: exact label/alias match >
+// prefix match > substring match (checked against label, then `aliases` -- panel-registry.js's
+// vendor/industry-abbreviation field -- then groupLabel) > a short, typo-tolerant edit-distance
+// fallback against the label or any alias. Returns 0 (no match) when nothing qualifies. Exported
+// so it's directly testable as a pure function, independent of React/DOM.
+export function scoreNavMatch(query, item) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return 0;
+  const label = String(item?.label || '').toLowerCase();
+  const aliases = (item?.aliases || []).map(a => String(a).toLowerCase());
+  const group = String(item?.groupLabel || '').toLowerCase();
+
+  if (label === q || aliases.includes(q)) return 1000;
+  if (label.startsWith(q)) return 900 - (label.length - q.length);
+  const aliasPrefix = aliases.find(a => a.startsWith(q));
+  if (aliasPrefix) return 850 - (aliasPrefix.length - q.length);
+  const labelIdx = label.indexOf(q);
+  if (labelIdx >= 0) return 700 - labelIdx;
+  const aliasHit = aliases.find(a => a.includes(q));
+  if (aliasHit) return 650 - aliasHit.indexOf(q);
+  if (group.includes(q)) return 400;
+
+  // Typo-tolerant fallback -- "did they mistype it", not a general spell-checker, so the allowed
+  // distance is small and scales down for short queries (a 1-character slip on a 4-letter query
+  // is already a third of it wrong; the same 1-character slip on a 12-letter query is not).
+  const maxDist = Math.min(2, Math.max(1, Math.floor(q.length / 4)));
+  let best = Infinity;
+  for (const cand of [label, ...aliases]) {
+    const d = _boundedLevenshtein(q, cand, maxDist);
+    if (d < best) best = d;
+  }
+  return best <= maxDist ? 300 - best * 60 : 0;
+}
+
+// Levenshtein distance, early-exiting once it's already past `max` -- it never needs to be exact
+// beyond that point, and this runs over the whole nav index on every keystroke.
+function _boundedLevenshtein(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = new Array(b.length + 1);
+  let cur = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    cur[0] = i;
+    let rowMin = cur[0];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (cur[j] < rowMin) rowMin = cur[j];
+    }
+    if (rowMin > max) return max + 1;
+    [prev, cur] = [cur, prev];
+  }
+  return prev[b.length];
 }
 
 function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, initialCollapsed=false}) {
@@ -461,30 +518,56 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       for (const p of panelsForSection(s.id, sees)) {
         if (seen.has(p.id) || (betaMode && BETA_HIDDEN_EXTRAS.has(p.id))) continue;
         seen.add(p.id);
-        items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: s.label });
+        items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: s.label, aliases: p.aliases });
       }
     }
     if (!betaMode) {
       for (const p of testKitchenPanels(sees)) {
         if (seen.has(p.id)) continue;
         seen.add(p.id);
-        items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: 'Test Kitchen' });
+        items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: 'Test Kitchen', aliases: p.aliases });
       }
     }
     for (const p of OPTIONAL_PANELS) {
       if (seen.has(p.id) || !(panelVis && panelVis[p.id]) || !sees(p)) continue;
       seen.add(p.id);
-      items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: 'Deep Dive' });
+      items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: 'Deep Dive', aliases: p.aliases });
     }
     return items;
   }, [sees, betaMode, panelVis]);
+  // Scored + ranked (topbar audit, 2026-12-08) -- was a bare `.includes()` substring filter with
+  // a hard slice(0,8). scoreNavMatch ranks exact/prefix matches (and alias hits -- OEPE/TPPH/DAR
+  // etc, panel-registry.js's `aliases` field) above a mid-string substring, and adds a small
+  // typo-tolerant fallback so a one-character slip still finds the right panel. No result cap any
+  // more: both render surfaces below already scroll (maxHeight + overflowY:'auto'), and the whole
+  // registry is well under 100 panels, so a broad query costs a scroll, not a frozen tab — and
+  // ranking already puts the best matches at the top of that scroll.
   const navResults = useMemo(() => {
-    const q = navQuery.trim().toLowerCase();
-    if (!q) return [];
-    return navIndex.filter(p => p.label.toLowerCase().includes(q) || p.groupLabel.toLowerCase().includes(q)).slice(0, 8);
+    if (!navQuery.trim()) return [];
+    return navIndex
+      .map(p => ({ p, score: scoreNavMatch(navQuery, p) }))
+      .filter(x => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map(x => x.p);
   }, [navIndex, navQuery]);
+  // Arrow-key navigation (topbar audit, 2026-12-08) -- was Enter/Escape only. Shared between the
+  // inline sidebar box and the command palette below (only one is ever open at a time), reset to
+  // the top result whenever the query (or the result set it produces) changes.
+  const [navSelIdx, setNavSelIdx] = useState(0);
+  useEffect(() => { setNavSelIdx(0); }, [navQuery]);
+  const moveNavSel = (delta) => setNavSelIdx(i => {
+    if (!navResults.length) return 0;
+    return Math.max(0, Math.min(navResults.length - 1, i + delta));
+  });
   const goNavResult = (id) => {
     onOpenModal(id); setNavQuery(''); setNavSearchOpen(false); setPaletteOpen(false); closeMobile();
+  };
+  const navResultKeyDown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); moveNavSel(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); moveNavSel(-1); }
+    else if (e.key === 'Enter' && navResults[navSelIdx]) goNavResult(navResults[navSelIdx].id);
+    else return false;
+    return true;
   };
   const navSearchBox = navCollapsed ? null : div({ ref: navSearchRef, style: { position: 'relative', padding: '8px 10px', borderBottom: '.5px solid var(--bdr)', flexShrink: 0 } },
     inp({
@@ -493,8 +576,8 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       onChange: e => { setNavQuery(e.target.value); setNavSearchOpen(true); },
       onFocus: () => setNavSearchOpen(true),
       onKeyDown: e => {
-        if (e.key === 'Enter' && navResults[0]) goNavResult(navResults[0].id);
-        else if (e.key === 'Escape') { setNavQuery(''); setNavSearchOpen(false); }
+        if (navResultKeyDown(e)) return;
+        if (e.key === 'Escape') { setNavQuery(''); setNavSearchOpen(false); }
       },
       style: { width: '100%', boxSizing: 'border-box', fontSize: 11, padding: '6px 8px',
         borderRadius: 'var(--r)', border: '.5px solid var(--bdr2)', background: 'var(--surf2)', color: 'var(--text)' },
@@ -505,11 +588,10 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
         boxShadow: '0 8px 24px rgba(0,0,0,.35)', maxHeight: 320, overflowY: 'auto' },
     },
       navResults.length
-        ? navResults.map(p => div({
-            key: p.id, onClick: () => goNavResult(p.id),
-            style: { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', cursor: 'pointer' },
-            onMouseEnter: e => { e.currentTarget.style.background = 'var(--surf2)'; },
-            onMouseLeave: e => { e.currentTarget.style.background = 'transparent'; },
+        ? navResults.map((p, i) => div({
+            key: p.id, onClick: () => goNavResult(p.id), onMouseEnter: () => setNavSelIdx(i),
+            style: { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', cursor: 'pointer',
+              background: i === navSelIdx ? 'var(--surf2)' : 'transparent' },
           },
             span({ style: { fontSize: 14, flexShrink: 0 } }, p.icon),
             div({ style: { flex: 1, minWidth: 0 } },
@@ -533,18 +615,17 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       inp({ref:paletteInputRef,type:'text',autoComplete:'off',placeholder:'🔍 Search panels…',value:navQuery,
         onChange:e=>{setNavQuery(e.target.value);},
         onKeyDown:e=>{
-          if(e.key==='Enter'&&navResults[0]) goNavResult(navResults[0].id);
-          else if(e.key==='Escape') setPaletteOpen(false);
+          if(navResultKeyDown(e)) return;
+          if(e.key==='Escape') setPaletteOpen(false);
         },
         style:{width:'100%',boxSizing:'border-box',fontSize:14,padding:'14px 16px',border:'none',
           borderBottom:'.5px solid var(--bdr)',background:'transparent',color:'var(--text)',outline:'none'}}),
       div({style:{maxHeight:360,overflowY:'auto'}},
         navQuery.trim()
           ? (navResults.length
-              ? navResults.map(p=>div({key:p.id,onClick:()=>goNavResult(p.id),
-                  style:{display:'flex',alignItems:'center',gap:10,padding:'10px 16px',cursor:'pointer'},
-                  onMouseEnter:e=>{e.currentTarget.style.background='var(--surf2)';},
-                  onMouseLeave:e=>{e.currentTarget.style.background='transparent';}},
+              ? navResults.map((p,i)=>div({key:p.id,onClick:()=>goNavResult(p.id),onMouseEnter:()=>setNavSelIdx(i),
+                  style:{display:'flex',alignItems:'center',gap:10,padding:'10px 16px',cursor:'pointer',
+                    background:i===navSelIdx?'var(--surf2)':'transparent'}},
                   span({style:{fontSize:16,flexShrink:0}},p.icon),
                   div({style:{flex:1,minWidth:0}},
                     div({style:{fontSize:13,fontWeight:600,color:'var(--text)'}},p.label),
@@ -553,7 +634,7 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
           : div({style:{padding:'16px',fontSize:11,color:'var(--text3)'}},'Type to search, or press Esc to close.')),
       div({style:{padding:'8px 16px',borderTop:'.5px solid var(--bdr)',fontSize:10,color:'var(--text3)',
         display:'flex',gap:10}},
-        span(null,'↵ open'),span(null,'Esc close'))));
+        span(null,'↑↓ select'),span(null,'↵ open'),span(null,'Esc close'))));
 
   return h(React.Fragment,null,
     paletteOverlay,
@@ -685,14 +766,16 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
         background:ds&&ds.loaded?'#10b981':'#64748b',
         boxShadow:ds&&ds.loaded?'0 0 6px rgba(16,185,129,.5)':'none',
         animation:ds&&ds.loaded?'pulse 2s infinite':'none'}}),
+      // Store/row count RELOCATED into the admin/owner-only Developer Strip (topbar audit,
+      // 2026-12-08), with an honest relabel — it was always measuring `ds.laborRows` (the
+      // legacy MANUAL-upload table), never live cloud data, and the old "N stores · MK rows"
+      // text never said so. Everyone keeps the version number and this one "Data loaded" dot;
+      // see DeveloperStrip (below) for the relocated, relabeled figure.
       !navCollapsed&&div({style:{fontSize:'9px',color:'var(--text3)',overflow:'hidden'}},
         div({style:{color:'var(--text2)',fontWeight:600,fontSize:'10px',whiteSpace:'nowrap'}},
           ds&&ds.loaded?'Data loaded':'No data'),
         div({style:{whiteSpace:'nowrap',opacity:.75}},
-          'v'+(typeof window!=='undefined'&&window.__MERIDIAN_VERSION__||'—')),
-        ds&&ds.storeIds&&div({style:{whiteSpace:'nowrap'}},
-          ds.storeIds.length+' stores · '+
-          (ds.laborRows&&ds.laborRows.length>0?Math.floor(ds.laborRows.length/1000)+'K rows':'no data'))
+          'v'+(typeof window!=='undefined'&&window.__MERIDIAN_VERSION__||'—'))
       )
     )
   ));
@@ -1026,7 +1109,8 @@ function NotificationBell({ onOpenModal, seesPanel }) {
 // Test Kitchen toggle, change password, sign out. Standard SaaS profile-menu pattern.
 function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestoreSession, onOpenAdmin, onToggleBeta, betaMode, onLoadFiles, perm,
                        realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
-                       viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel }) {
+                       viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel,
+                       devStripOn, onToggleDevStrip }) {
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState('');
   // Dispatch 2026-11-10 -- same root cause and same fix as NotificationBell's own comment just
@@ -1123,6 +1207,10 @@ function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestore
         onOpenModal && item('?', 'Troubleshooting', ()=>onOpenModal('troubleshoot')),
         // User management moved into Settings → Users (Notes 54) — still reachable via the ⚙ gear.
         onToggleBeta && item('⚗', betaMode ? 'Show Test Kitchen' : 'Hide Test Kitchen', onToggleBeta),
+        // Developer Strip toggle (topbar/status-strip audit, 2026-12-08) -- same admin/owner
+        // gate idiom as the "View as role" sandbox just above (`canViewAsRole`), per this
+        // dispatch's own instruction not to invent a different gate for the same tier of access.
+        canViewAsRole && onToggleDevStrip && item('🛠', devStripOn ? 'Hide Developer Strip' : 'Show Developer Strip', onToggleDevStrip),
         div({ style:{ borderTop:'.5px solid var(--bdr)', margin:'4px 0' } }),
         div({ style:{ padding:'2px 8px' } }, h(ChangePasswordBtn, { style:{ width:'100%', justifyContent:'flex-start', fontSize:'10px', padding:'6px 6px' } })),
         div({ style:{ padding:'2px 8px 6px' } }, h(SignOutBtn, { style:{ width:'100%', justifyContent:'flex-start', fontSize:'10px', padding:'6px 6px' } }))
@@ -1236,10 +1324,144 @@ function UpdateAvailableBanner() {
   );
 }
 
+// One small stat in the Developer Strip below — label on top, value, optional sub-line.
+function DevStripTile({ label, value, sub, color, title }) {
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 1, padding: '2px 12px',
+    borderRight: '.5px solid rgba(148,163,184,.25)', minWidth: 0, flexShrink: 0 }, title },
+    span({ style: { fontSize: 8, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.4px',
+      color: 'rgba(148,163,184,.85)', whiteSpace: 'nowrap' } }, label),
+    span({ style: { fontSize: 11, fontWeight: 700, color: color || '#cbd5e1', whiteSpace: 'nowrap' } }, value),
+    sub ? span({ style: { fontSize: 8, color: 'rgba(148,163,184,.65)', whiteSpace: 'nowrap' } }, sub) : null
+  );
+}
+
+// ── Developer Strip (topbar/status-strip audit, 2026-12-08, owner-approved live) ────────────
+// A collapsible, admin/owner-only diagnostic row — toggled from ProfileMenu, persisted per
+// device (App.js's `devStripOn`, localStorage key `mf_dev_strip_v1`, same "convenience, not
+// data" tier as `betaMode`). Visually matches the banner family it renders alongside
+// (DataErrorBanner/ViewAsBanner/UpdateAvailableBanner above) — same full-width thin row, same
+// mono font, same neutral-slate tone — rather than a fourth visual language, just laid out as a
+// row of small tiles instead of one line of prose.
+//
+// Every tile below is built from data this app already has — nothing speculative, per this
+// dispatch's own instruction:
+//  - Version — trivial, `window.__MERIDIAN_VERSION__`.
+//  - Supabase — generalizes management.js's DevDashboard.checkSupabase (same fetch-the-REST-
+//    root technique; see lib/supabase.js's checkSupabaseConnectivity), pointed at this app's
+//    real configured env vars instead of that panel's own optional, localStorage-only dev links.
+//  - Data stream / Session cache — the topbar's old "LIVE" pill + session-age chip, MOVED IN
+//    as-is (same render, same onClearSession action), not rebuilt. ⚠ Real access change: every
+//    role used to see this in the topbar; now only admin/owner, inside this Strip, can — see
+//    memory/finding-topbar-implementation-2026-12-08.md for the explicit call-out.
+//  - Last sign-in — generalizes loadTimeOffLastLogins()'s CALL SITE, not the Edge Function
+//    (already gates on admin/owner OR time_off_admins — any admin/owner who can see this Strip
+//    already passes it). Shows the single most recent sign-in across every user, not a per-
+//    person roster (the function returns per-profile-id timestamps with no name attached, and
+//    building a names roster here would be real scope creep for a first tile). Labeled "Last
+//    sign-in," never "active now" — this app has no live-presence tracking.
+//  - Startup load — promotes src/utils/load-trace.js's console-only "wall clock to quiet"
+//    number; that tracer is UNCHANGED (still off unless `?trace=1` has been used on this
+//    browser) — this is a small lift on an existing measurement, not new instrumentation.
+//    Thresholds (this dispatch's own call, recorded in the finding doc): green ≤5s, yellow
+//    ≤15s, red >15s — the original problem this tracer exists for was "2-3 minutes," so
+//    anything under 5s is good, double-digit seconds is a warning, and anything approaching the
+//    original complaint is red.
+//  - Manual upload — the sidebar footer's old store/row count, relocated with an HONEST
+//    relabel: it was always `ds.laborRows` (the legacy manual-upload table), never live cloud
+//    data, and the old "N stores · MK rows" text never said so.
+// Explicitly deferred (per this dispatch's instructions, not built here): error/crash rate (a
+// separate dispatch is building crash reporting this same session — wire it in once that
+// lands) and any "active users right now" concept (not a real signal today).
+function DeveloperStrip({ ds, sessionBanner, onClearSession }) {
+  const [sb, setSb] = useState({ status: 'checking', message: '' });
+  useEffect(() => {
+    let live = true;
+    checkSupabaseConnectivity().then(r => { if (live) setSb({ status: r.ok ? 'ok' : 'error', message: r.message }); });
+    return () => { live = false; };
+  }, []);
+
+  const [lastSignIn, setLastSignIn] = useState({ loading: true, iso: null, error: false });
+  useEffect(() => {
+    let live = true;
+    loadTimeOffLastLogins().then(map => {
+      if (!live) return;
+      const times = Object.values(map || {}).filter(Boolean).map(t => new Date(t).getTime()).filter(n => !isNaN(n));
+      setLastSignIn({ loading: false, iso: times.length ? new Date(Math.max(...times)).toISOString() : null, error: false });
+    }).catch(() => { if (live) setLastSignIn({ loading: false, iso: null, error: true }); });
+    return () => { live = false; };
+  }, []);
+
+  const [trace, setTrace] = useState(() => getQuietSummary());
+  useEffect(() => {
+    const unsub = onQuietTrace(s => setTrace(s));
+    // Covers the common case where "quiet" already fired before this tile ever mounted (it
+    // fires ~3s after the last Supabase request — almost always well before a human opens this
+    // toggle) without needing a push from load-trace.js for every poll.
+    const id = setInterval(() => setTrace(getQuietSummary()), 4000);
+    return () => { unsub(); clearInterval(id); };
+  }, []);
+
+  const sbColor = sb.status === 'ok' ? '#34d399' : sb.status === 'error' ? '#f87171' : '#94a3b8';
+  const traceColor = !trace ? '#94a3b8' : trace.wall <= 5000 ? '#34d399' : trace.wall <= 15000 ? 'var(--warn)' : '#f87171';
+
+  const manualStores = ds && ds.storeIds ? ds.storeIds.length : null;
+  const manualRows = ds && ds.laborRows && ds.laborRows.length > 0 ? Math.floor(ds.laborRows.length / 1000) + 'K' : '0';
+
+  const sessionTile = (() => {
+    const ageDays = sessionBanner?.savedAt
+      ? Math.floor((Date.now() - new Date(sessionBanner.savedAt)) / 86400000)
+      : ds?.loaded ? 0 : null;
+    if (ageDays === null && !ds?.loaded) return null;
+    const col = ageDays === 0 ? '#34d399' : ageDays <= 3 ? 'var(--warn)' : '#f87171';
+    const label = ageDays === 0 ? 'Auto-saved today' : ageDays === 1 ? '1d old' : ageDays + 'd old';
+    return div({
+      onClick: onClearSession, style: { cursor: 'pointer' },
+      title: (ageDays > 3 ? 'Session data may be stale — ' : 'Session data is current — ') + 'click to clear the auto-saved session',
+    }, h(DevStripTile, { label: 'Session cache', value: label, color: col }));
+  })();
+
+  return div({
+    style: {
+      display: 'flex', alignItems: 'stretch', flexWrap: 'wrap', padding: '3px 12px',
+      background: 'rgba(100,116,139,.14)', borderBottom: '.5px solid rgba(100,116,139,.4)',
+      fontSize: 11, color: '#cbd5e1', fontFamily: 'var(--mono)',
+    },
+  },
+    span({ style: { fontWeight: 700, flexShrink: 0, alignSelf: 'center', marginRight: 10,
+      color: '#94a3b8', letterSpacing: '.3px' } }, '🛠 DEV'),
+    h(DevStripTile, { label: 'Version', value: 'v' + (typeof window !== 'undefined' && window.__MERIDIAN_VERSION__ || '—') }),
+    h(DevStripTile, {
+      label: 'Supabase',
+      value: sb.status === 'checking' ? 'checking…' : (sb.status === 'ok' ? 'reachable' : 'unreachable'),
+      color: sbColor, title: sb.message,
+    }),
+    ds && ds.loaded && h(DevStripTile, { label: 'Data stream', value: 'LIVE', color: '#34d399' }),
+    sessionTile,
+    h(DevStripTile, {
+      label: 'Last sign-in',
+      value: lastSignIn.loading ? '…' : lastSignIn.error ? 'n/a' : (lastSignIn.iso ? timeAgoShort(lastSignIn.iso) : 'none recorded'),
+      title: 'Most recent sign-in across every user — never "active now"; this app has no live-presence tracking.',
+    }),
+    h(DevStripTile, {
+      label: 'Startup load',
+      value: trace ? (trace.wall >= 1000 ? (trace.wall / 1000).toFixed(1) + 's' : trace.wall + 'ms') : (isLoadTraceEnabled() ? 'measuring…' : 'off'),
+      color: traceColor,
+      title: trace
+        ? trace.n + ' Supabase requests · ' + trace.busy + 'ms in-flight · ' + trace.idle + 'ms idle · thresholds: ≤5s green / ≤15s yellow / >15s red'
+        : 'Add ?trace=1 to the URL once on this device to start measuring its startup waterfall',
+    }),
+    h(DevStripTile, {
+      label: 'Manual upload',
+      value: manualStores != null ? manualStores + ' stores, ' + manualRows + ' rows' : 'no data',
+      title: 'labor_rows — the legacy manual-upload table, never live cloud data (relabeled from the sidebar footer, 2026-12-08).',
+    }),
+  );
+}
+
 function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
                     onOpenModal, onLoadFiles, onSaveSession, onRestoreSession, loadMsg, setView,
                     sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
-                    betaMode, onToggleBeta,
+                    betaMode, onToggleBeta, devStripOn, onToggleDevStrip,
                     realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
                     viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel}) {
   const today = new Date();
@@ -1270,6 +1492,11 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
     h(DataErrorBanner),
     h(UpdateAvailableBanner),
     canViewAsRole && h(ViewAsBanner, { viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, onExit: () => onChangeViewAsRole && onChangeViewAsRole(null) }),
+    // Developer Strip (topbar/status-strip audit, 2026-12-08) -- admin/owner-only, so gated on
+    // BOTH canViewAsRole (the same admin/owner idiom ProfileMenu's own "View as role" sandbox
+    // already uses) and the per-device toggle, never the toggle alone -- a stale localStorage
+    // value from a prior admin session on a shared device must never show this to a lesser role.
+    canViewAsRole && devStripOn && h(DeveloperStrip, { ds, sessionBanner, onClearSession }),
     div({style:{height:44,background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
     display:'flex',alignItems:'center',padding:'0 8px',gap:isMb?4:12,flexShrink:0}},
 
@@ -1285,33 +1512,11 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
       !isMb&&div({style:{fontSize:'10px',color:'var(--text3)',fontFamily:'var(--mono)',
         whiteSpace:'nowrap'}},
         'Week of '+wStart.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})
-      ),
-      !isMb&&ds&&ds.loaded&&div({style:{display:'flex',alignItems:'center',gap:4,
-        background:'rgba(16,185,129,.08)',border:'.5px solid rgba(16,185,129,.2)',
-        borderRadius:10,padding:'1px 7px'}},
-        div({style:{width:5,height:5,borderRadius:'50%',background:'#10b981',
-          animation:'pulse 2s infinite'}}),
-        span({style:{fontSize:'8px',color:'#10b981',fontWeight:600,fontFamily:'var(--mono)'}},'LIVE')
-      ),
-      // Session age indicator — shows how fresh the auto-saved data is
-      !isMb&&(()=>{
-        // Read the IDB session age from sessionBanner if available, else check last file load
-        const ageDays = sessionBanner?.savedAt
-          ? Math.floor((Date.now()-new Date(sessionBanner.savedAt))/86400000)
-          : ds?.loaded ? 0 : null;
-        if(ageDays===null&&!ds?.loaded) return null;
-        const col = ageDays===0?'#34d399':ageDays<=3?'var(--warn)':'var(--crit)';
-        const label = ageDays===0?'Auto-saved today':ageDays===1?'Session: 1d old':'Session: '+ageDays+'d old';
-        const tip = ageDays>3?'Consider loading a fresh Operations Report — session data may be stale':'Session data is current';
-        return div({style:{display:'flex',alignItems:'center',gap:3,
-          background:'var(--surf2)',border:'.5px solid var(--bdr)',
-          borderRadius:10,padding:'1px 8px',cursor:'pointer'},
-          title:tip,
-          onClick:onClearSession},
-          span({style:{fontSize:'7px',color:col,fontWeight:600,fontFamily:'var(--mono)'}},label),
-          ageDays>3&&span({style:{fontSize:'8px',color:'var(--crit)'}},' ⚠')
-        );
-      })()
+      )
+      // "LIVE" pill + session-cache age indicator RELOCATED into the admin/owner-only
+      // Developer Strip above (topbar/status-strip audit, 2026-12-08) -- see DeveloperStrip's
+      // own header comment for the real access-change note this carries for non-admin users.
+      // Every role keeps the simpler "Data loaded" dot + version in the sidebar footer.
     ),
 
     // Right: actions
@@ -1328,32 +1533,40 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
     // same regression #1596 fixed for PanelChrome's band 3), clipping those dropdowns into a tiny
     // box instead of letting them overlay the page below the bar.
     div({style:{display:'flex',alignItems:'center',gap:2,minWidth:0,overflowX:'auto',overflowY:'visible',WebkitOverflowScrolling:'touch'}},
-      // Command palette (2026-10-07) — reaches the SAME search the sidebar already has, from
-      // anywhere, including mobile where the sidebar (and its inline search box) start closed.
-      // Dispatches mf:openPalette rather than holding palette state here, same decoupling
-      // AppTopbar's hamburger already uses for mf:toggleNav (AppSidebar owns both).
-      btn({className:'btn btn-sm',style:{fontSize:'9px',marginRight:4},
-        title:'Search panels (Ctrl/⌘K)',
-        onClick:()=>window.dispatchEvent(new CustomEvent('mf:openPalette'))},isMb?'🔍':'🔍 Search'),
-      // SAGE quick-access — persistent so it's always one tap away, regardless of view
-      btn({className:'btn btn-sm',
+      // Standalone "🔍 Search" topbar button RETIRED (topbar/status-strip audit, 2026-12-08) --
+      // Ctrl/⌘K (AppSidebar's own global keydown listener, unaffected by this removal) is now
+      // the SOLE remaining trigger for the command palette. The one real gap this creates: with
+      // the sidebar collapsed to its icon-only rail or fully hidden (hamburger-only), there is no
+      // longer any VISIBLE affordance to open search without knowing the shortcut -- the inline
+      // sidebar search box is also unavailable in both of those states (navSearchBox returns
+      // null when navCollapsed). Documented here and in this dispatch's finding doc rather than
+      // silently dropped.
+      // SAGE quick-access — persistent so it's always one tap away, regardless of view. Gated
+      // (same audit) -- SAGE is now admin/owner only (perm 'analytics.sageBeta',
+      // panel-registry.js); hide the button entirely rather than leave a dead one a denied role
+      // could still click. seesPanel omitted (e.g. a test harness that doesn't pass it) fails
+      // OPEN, the same convention NotificationBell's own canSeeEom already uses above.
+      (!seesPanel||seesPanel(PANEL_BY_ID['sage']))&&btn({className:'btn btn-sm',
         style:{fontSize:'9px',color:'#a78bfa',borderColor:'rgba(167,139,250,.35)',
           background:'rgba(167,139,250,.08)',marginRight:4,fontWeight:700},
         title:'Open SAGE — AI analytics advisor',
         onClick:()=>onOpenModal&&onOpenModal('sage')},isMb?'🧠':'🧠 SAGE'),
       // Quick-Capture Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §1, task #101) —
       // same "always reachable, one tap away" placement as SAGE above, not buried in a store tab.
-      btn({className:'btn btn-sm',
+      // Gated the same way (same audit) -- NOT a new restriction (perm stays null, every
+      // signed-in role keeps access); this button used to bypass the systemwide kill switch
+      // entirely (an admin disabling 'quick-capture' in Panel Manager's Core panels list still
+      // left this button live and working). seesPanel(...) already composes that check.
+      (!seesPanel||seesPanel(PANEL_BY_ID['quick-capture']))&&btn({className:'btn btn-sm',
         style:{fontSize:'9px',color:'var(--amber,var(--gold))',borderColor:'rgba(245,188,0,.4)',
           background:'rgba(245,188,0,.08)',marginRight:4,fontWeight:700},
         title:'Log something — a call-out, outage, local event, anything worth recording',
         onClick:()=>onOpenModal&&onOpenModal('quick-capture')},isMb?'‼':'‼ Log something'),
-      // Pre-Forecast Brief quick-access
-      !isMb&&ds&&ds.loaded&&btn({className:'btn btn-sm',
-        style:{fontSize:'9px',color:'var(--gold)',borderColor:'rgba(245,188,0,.3)',
-          background:'rgba(245,188,0,.06)',marginRight:4},
-        title:'Open Pre-Forecast Brief — analysis of the upcoming projection period',
-        onClick:()=>onOpenModal&&onOpenModal('proj-brief')},'📋 Pre-Brief'),
+      // Standalone "📋 Pre-Brief" topbar shortcut RETIRED (same audit) -- PreForecastBrief
+      // itself (src/features/projections.js) and its embedded "📋 Brief & Refresh" button
+      // inside Projections are UNCHANGED and remain the real, load-bearing way to run it; this
+      // was only the standalone shortcut's own button + its now-deleted modal plumbing (see
+      // panel-registry.js's comment on the retired 'proj-brief' id).
       // Scope filter — OK / FL / All (now visible on mobile too — Notes 24 #1). 'data-tour'
       // hook for OnboardingTour.js (task #107) — a persistent topbar control, present regardless
       // of which panel is open, unlike the panel-embedded LocationSelector.
@@ -1378,17 +1591,27 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
           zIndex:50}},loadMsg)
       ),
       // Count-completion notification bell (dispatch #209) — glanceable from anywhere, same
-      // "persistent, always one tap away" placement as SAGE/Pre-Brief above.
+      // "persistent, always one tap away" placement as SAGE above (Pre-Brief, formerly
+      // mentioned here too, was retired in the 2026-12-08 topbar audit).
       h(NotificationBell, {onOpenModal, seesPanel}),
-      // Settings stays in the bar (frequent, one tap); everything else moved into the profile menu
-      (!perm||perm('settings.view'))&&btn({className:'btn btn-sm',style:{fontSize:'10px'},
+      // Settings stays in the bar (frequent, one tap); everything else moved into the profile
+      // menu. Restyled (topbar/status-strip audit, 2026-12-08) to match NotificationBell's/
+      // ProfileMenu's own 26x26 circular toggle exactly, instead of the generic '.btn.btn-sm'
+      // rectangular button it had before -- the gear's glyph is sized a touch larger than the
+      // bell's (15px vs the bell's 12px) at the same box size, since '⚙' reads visually lighter
+      // than '🔔' and needs the extra size to look equally weighted next to it.
+      (!perm||perm('settings.view'))&&btn({
         title:'Settings',
+        style:{width:26,height:26,borderRadius:'50%',border:'.5px solid var(--bdr)',
+          background:'var(--surf2)',color:'var(--text2)',fontSize:'15px',cursor:'pointer',
+          display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0},
         onClick:()=>onOpenModal('settings')},'⚙'),
       // Profile menu — consolidates Load, theme, save/restore session, help, user mgmt, Test
       // Kitchen, change password, sign out (previously crowded the top bar / unreachable on mobile)
       h(ProfileMenu, {userRole, settings, onOpenModal, onSaveSession, onRestoreSession, onOpenAdmin, onToggleBeta, betaMode, onLoadFiles, perm,
         realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
-        viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel})
+        viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel,
+        devStripOn, onToggleDevStrip})
     )
   ));
 }

@@ -130,7 +130,12 @@ describe('buildTimeOffOnlyOverrideRows + canSeePanel — isRestrictedToTimeOffOn
     expect(sees(PANEL_BY_ID['time-off'])).toBe(true);
     expect(isRestrictedToTimeOffOnly(sees)).toBe(false); // manager still sees other perm:null panels
     expect(sees(PANEL_BY_ID['about'])).toBe(true);
-    expect(sees(PANEL_BY_ID['sage'])).toBe(true);
+    // 'quick-capture', not 'sage' -- the 2026-12-08 topbar audit gated 'sage' to admin/owner
+    // only (perm 'analytics.sageBeta'), so it no longer demonstrates this contrast case for
+    // 'manager' (manager's own template now explicitly denies that key). 'quick-capture' is
+    // still perm:null by design (see panel-registry.js's own comment on that id) and still
+    // makes the same point.
+    expect(sees(PANEL_BY_ID['quick-capture'])).toBe(true);
   });
 });
 

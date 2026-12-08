@@ -106,7 +106,10 @@ const STORE_OUT = [
   'dicompare', 'fcst-accuracy', 'fcst-ref', 'forecast-audit', 'forecast-exceptions', 'lfz-gap',
   'lifelenz-bridge', 'proj', 'pvsa', 'launch-planner', 'labor-allocation', 'promo-roi',
   'pricing-engine', 'store-kb', 'metric-lineage', 'panel-manager', 'settings', 'access-log',
-  'proj-brief', 'priority-brief', 'revintel', 'gm-brief', 'delivery-reconciliation',
+  // 'proj-brief' removed 2026-12-08 -- the registry id itself was retired (topbar audit; see
+  // panel-registry.js's own comment on that id), so it is no longer a real panel-registry id
+  // for this transcription-integrity test to find.
+  'priority-brief', 'revintel', 'gm-brief', 'delivery-reconciliation',
 ];
 
 // ── Patch (area_supervisor) ─────────────────────────────────────────────────────────────────────

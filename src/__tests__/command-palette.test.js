@@ -3,9 +3,12 @@
 // Command palette (2026-10-07) — a reachable-from-anywhere presentation of the SAME navIndex/
 // navResults/goNavResult dispatch-nav-search.test.js already proves correct for the inline
 // sidebar search box. This file exercises the NEW surface only: the global ⌘K/Ctrl+K shortcut,
-// the mf:openPalette event AppTopbar's visible button dispatches (decoupled the same way
-// mf:toggleNav already is), Escape/backdrop dismissal, and that picking a result still reaches
-// onOpenModal — not a second, independent search implementation to drift from the first.
+// the mf:openPalette event (decoupled the same way mf:toggleNav already is; AppTopbar's own
+// dedicated "🔍 Search" button that used to dispatch this was retired in the 2026-12-08 topbar
+// audit — Ctrl/⌘K is now the sole trigger — this file still exercises the event path directly,
+// which is what actually opens the palette either way), Escape/backdrop dismissal, and that
+// picking a result still reaches onOpenModal — not a second, independent search implementation
+// to drift from the first.
 import { describe, it, expect, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -60,7 +63,7 @@ describe('command palette', () => {
     expect(paletteInput(container)).toBeTruthy();
   });
 
-  it('the mf:openPalette event (AppTopbar\'s visible search button) opens it too, decoupled the same way mf:toggleNav already is', () => {
+  it('the mf:openPalette event opens it too, decoupled the same way mf:toggleNav already is', () => {
     const { container } = mountSidebar();
     act(() => { window.dispatchEvent(new CustomEvent('mf:openPalette')); });
     expect(paletteInput(container)).toBeTruthy();

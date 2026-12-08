@@ -140,6 +140,10 @@ function _scheduleQuietPrint() {
     _quietTimer = setTimeout(() => {
       console.log('%c[mfTrace] startup settled — waterfall below', 'color:#f5bc00');
       printTrace();
+      try {
+        const s = _summarize(_entries);
+        for (const l of _quietListeners) { try { l(s); } catch { /* one bad listener must not break the rest */ } }
+      } catch { /* non-fatal -- console trace above already happened */ }
     }, QUIET_MS);
   } catch { /* non-fatal */ }
 }
@@ -151,6 +155,42 @@ function _enabled() {
     if (q === '0') { localStorage.removeItem(KEY); return false; }
     return localStorage.getItem(KEY) === '1';
   } catch { return false; }
+}
+
+// ── Developer Strip surface (topbar/status-strip audit, 2026-12-08) ─────────────────────────
+// Three small, read-only accessors so a UI tile can promote a summary of what this file already
+// measures, without rebuilding any instrumentation. No side effects, safe to call whether or not
+// tracing is installed/enabled.
+
+/** Whether the tracer is currently enabled for this browser (persisted `?trace=1`), WITHOUT the
+ * URL-param side effect `_enabled()` has (which can write/clear localStorage as a side effect of
+ * being called -- fine once, at startup, wrong to repeat on every tile render). */
+export function isLoadTraceEnabled() {
+  try { return localStorage.getItem(KEY) === '1'; } catch { return false; }
+}
+
+/** The current summary (wall/busy/idle/ratio/n), or null if tracing has recorded nothing yet
+ * (not enabled this session, or enabled but no Supabase request has happened). Safe to call at
+ * any time, including before `_scheduleQuietPrint`'s own quiet timer has fired -- a caller that
+ * wants the STABLE post-quiet number should prefer `onQuietTrace` below, or simply call this
+ * again a few seconds later; `_entries` only grows (or resets via `mfTrace.reset()`), so this
+ * never goes stale in a way that under-reports. */
+export function getQuietSummary() {
+  return _entries.length ? _summarize(_entries) : null;
+}
+
+let _quietListeners = [];
+
+/** Subscribe to the "startup settled" event (fires once per quiet period, same trigger as the
+ * console auto-print above). Returns an unsubscribe function. A tile that mounts after quiet has
+ * already fired (the common case -- quiet is ~3s after the last Supabase request, almost always
+ * well before a human opens a settings panel) should call `getQuietSummary()` once on mount for
+ * the immediate value, and use this only to catch a LATER quiet period (e.g. a background refetch
+ * started after the tile mounted). */
+export function onQuietTrace(cb) {
+  if (typeof cb !== 'function') return () => {};
+  _quietListeners.push(cb);
+  return () => { _quietListeners = _quietListeners.filter(l => l !== cb); };
 }
 
 /**
