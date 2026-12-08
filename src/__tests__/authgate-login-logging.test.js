@@ -20,8 +20,14 @@ const { logAppAccessMock, mockSupabase, getAuthStateCallback } = vi.hoisted(() =
   const mockSupabase = {
     auth: {
       getSession: vi.fn(async () => ({ data: { session: null } })),
+      signOut: vi.fn().mockResolvedValue({ error: null }),
       onAuthStateChange: vi.fn((cb) => {
         authStateCallback = cb;
+        // Mirrors real supabase-js: onAuthStateChange fires an initial INITIAL_SESSION event
+        // right after subscribing (AuthGate.js now drives its boot state off this instead of a
+        // separate getSession() call -- see that file's own comment). No persisted session in
+        // these tests, so this is a no-op resolution, same as the old getSession()-null path.
+        cb('INITIAL_SESSION', null);
         return { data: { subscription: { unsubscribe: vi.fn() } } };
       }),
     },

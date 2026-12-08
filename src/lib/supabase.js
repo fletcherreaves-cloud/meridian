@@ -9151,6 +9151,72 @@ export async function loadTimeOffLastLogins() {
   }
 }
 
+// ── Session security (owner ask, live, 2026-12-08) ──────────────────────────────────────────────
+// Two independent mechanisms, see schema-time-off-pin-2026-12-08.sql / schema-force-relogin-
+// 2026-12-08.sql for the full design writeup:
+//   1. A PIN step-up gate in front of the Time Off panel, for full-access accounts
+//      (hasTimeOffPin/setTimeOffPin/verifyTimeOffPin -- src/views/time-off.js's TimeOffPinGate).
+//   2. An admin one-shot "force fresh login" fail-safe for any profile (adminForceRelogin,
+//      called from a Time Off Users-tab row action), cleared the moment that person completes a
+//      real fresh sign-in (clearForceRelogin, called from AuthGate.js). Independent of #1 and of
+//      the always-on Time-Off-only forced-fresh-login gate (which uses no RPC/column at all --
+//      see AuthGate.js's own comment).
+// All five RPCs are SECURITY DEFINER and scoped server-side to the caller's own row (or, for
+// admin_force_relogin, gated on get_my_role() inside the function) -- never a plaintext PIN
+// compare in JS, never a direct `.select()`/`.update()` of timeoff_pin_hash from the client. Same
+// never-throws/fail-soft shape as every other function in this file.
+
+export async function hasTimeOffPin() {
+  if (!supabase) return false;
+  const { data, error } = await supabase.rpc('has_timeoff_pin');
+  if (error) { console.warn('[timeoff_pin] has_timeoff_pin error:', error.message); return false; }
+  return !!data;
+}
+
+export async function setTimeOffPin(pin) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const { error } = await supabase.rpc('set_timeoff_pin', { new_pin: pin });
+  if (error) return { error: error.message };
+  return { error: null };
+}
+
+// Returns {ok, locked, noPin, retryAt} -- see verify_timeoff_pin()'s own comment in
+// schema-time-off-pin-2026-12-08.sql for exactly what each field means. Never throws; a network/
+// RPC error itself surfaces as {ok:false, locked:false, error} rather than a thrown exception, so
+// a caller can always safely read `.ok`.
+export async function verifyTimeOffPin(pin) {
+  if (!supabase) return { ok: false, locked: false, noPin: false };
+  const { data, error } = await supabase.rpc('verify_timeoff_pin', { pin });
+  if (error) { console.warn('[timeoff_pin] verify_timeoff_pin error:', error.message); return { ok: false, locked: false, noPin: false, error: error.message }; }
+  return { ok: !!data?.ok, locked: !!data?.locked, noPin: !!data?.no_pin, retryAt: data?.retry_at || null };
+}
+
+// Admin action -- see admin_force_relogin()'s own comment for the explicit admin/owner check
+// done server-side (never trust a client-side role check alone for this). Writes a
+// time_off_audit_log entry for traceability, same convention grantTimeOffAdmin/revokeTimeOffAdmin
+// already follow just above -- this isn't strictly a Time Off action, but it's the one audit
+// trail this app has, and "who forced whose session to re-authenticate, and when" is exactly the
+// kind of thing that trail exists to answer.
+export async function adminForceRelogin(targetUserId) {
+  if (!supabase || !targetUserId) return { error: 'missing target user' };
+  const { error } = await supabase.rpc('admin_force_relogin', { target_user_id: targetUserId });
+  if (error) return { error: error.message };
+  await writeTimeOffAuditLog({ action: 'admin.force_relogin', targetType: 'profiles', targetId: targetUserId });
+  return { error: null };
+}
+
+// Self-clear -- called from AuthGate.js the moment a real fresh sign-in completes. Returns
+// {cleared} so the caller can log an audit entry only when a pending flag genuinely existed, not
+// on every ordinary login (every fresh sign-in calls this; most of the time there's nothing to
+// clear). Fails soft -- a network hiccup here just means the flag (if any) stays set and is
+// re-evaluated/cleared on the next sign-in, never a reason to block entry into the app.
+export async function clearForceRelogin() {
+  if (!supabase) return { error: 'Supabase not configured', cleared: false };
+  const { data, error } = await supabase.rpc('clear_force_relogin');
+  if (error) return { error: error.message, cleared: false };
+  return { error: null, cleared: !!data };
+}
+
 // `grant_source` ('auto' | 'manual') added 2026-12-06 for the auto grant-calculation engine
 // (src/engine/time-off-grants.js) -- see schema-time-off-auto-grants-2026-12-06.sql's header for
 // the full why. `.select` lists it explicitly rather than `select('*')` so a pre-migration
