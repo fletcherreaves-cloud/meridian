@@ -34,7 +34,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Time Off (`src/views/time-off.js`) | ✅ done | Origin of the pattern — every component above was extracted from this panel's redesign. |
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
-| **At A Glance (`src/views/at-a-glance.js`)** | **done (3rd pass, real mockup spec)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"). 3rd pass (below) pulled the real mockup spec from its source markup and went further: `StatusPill` icon prop, one real hero-number restyle (`VisitReadinessTile`), and a documented review of every remaining front-door tile, list-row pattern, and `DateChip` candidate. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** |
+| **At A Glance (`src/views/at-a-glance.js`)** | **done (4th pass, remaining 6 front-door tiles)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`). 4th pass (below) went back through the other 6 front-door tiles the 3rd pass correctly left alone at the TILE level, and found 3 genuine smaller `StatusPill` conversions within them. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | Everything else (~90 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
@@ -358,3 +358,100 @@ AAG further toward the mockup, the natural next slice is either (a) another real
 one of the always-on tiles (`EOMScoreboardTile`/`OpportunityTile`/`ItemsRecountedTile`/
 `CountFobPulseTile`) using the same "does this tile's content actually have one dominant number"
 test this pass used, or (b) the border-radius product decision named in point 5.
+
+## At A Glance, 4th pass — the other 6 front-door tiles, checked below the hero-number level (2026-12-09, v6.025)
+
+Owner, after seeing the 3rd pass land: **"keep going on the remaining 6 tiles."** The 3rd pass's
+"left alone" verdict on `NeedsYouTodayTile`, `TrackingToPlanTile`, `CoachingLoopTile`,
+`SageRunsTile`, `ToleranceRollupTile`, `ManualPullTriggersTile` was about the HERO-NUMBER shape
+specifically (none of the 6 has one dominant stat to feature) — correct, and not revisited here.
+This pass's real question was narrower and different: within each of those 6 tiles, is there a
+smaller element that already matches an existing Daybreak component (`StatusPill` with tone+icon,
+`Eyebrow`, a thin row separator, `DateChip`) but is still hand-rolled? Each tile's full function
+body was re-read before touching anything, and the real attention-feed item shape
+(`src/engine/attention-feed.js`'s item builders) was checked directly rather than assumed, to
+settle the `DateChip` question for `NeedsYouTodayTile` with a measurement instead of a guess.
+
+**Converted (3 of 6 tiles):**
+
+- **`ToleranceRollupTile`'s metric-row badges.** The per-metric-row `m.red + ' red'` /
+  `m.yellow + ' yellow'` fragments were plain bold text colored via `TOL_STATUS_COLOR` — no pill
+  shape, no background, no padding — duplicating exactly the tone concept `StatusPill` exists for.
+  Now `h(StatusPill, {label: m.red + ' red', tone: 'crit'})` / `{tone: 'warn'}` for the yellow
+  count. The headline split (`rollup.totalRed`/`totalYellow`, the big 20px numbers right below the
+  tile header) stays exactly as the 3rd pass left it — that's a colored STAT NUMBER + a plain
+  muted unit label, the same idiom `TrackingToPlanTile`'s `cell()` uses, not a pill; forcing it
+  into `StatusPill` would just be the hero-number mistake one level down. Checked directly against
+  `src/__tests__/dispatch-94-phase2-rollup.test.js`'s `toMatch(/1 red/)` assertion before
+  converting — `StatusPill`'s rendered text is still exactly `label` with no icon (icon omitted
+  here), so the text content is unchanged; the test still passes against the real conversion, not
+  despite it.
+- **`SageRunsTile`'s per-run status dot.** `r.ok ? '#10b981' : '#ef4444'` was a hardcoded-hex
+  6px color dot with no label at all. Now `h(StatusPill, {label: r.ok ? 'OK' : 'Failed', tone: r.ok
+  ? 'good' : 'crit', icon: r.ok ? 'check' : 'x'})` — the mockup's own check/x icon pairing, and a
+  real label instead of a color-only cue. The row's existing failure detail text ("⚠ failed: …")
+  underneath is untouched; the pill replaces the dot as the at-a-glance state cue, it doesn't
+  duplicate what the detail line already says.
+- **`CoachingLoopTile`'s verdict word.** `verdictMeta` used to carry `{word, color}` with
+  hardcoded hex per verdict (`#10b981`/`#ef4444`/`#d97706`), rendered as plain bold colored text.
+  Now `{word, tone, icon}` (good/check, crit/x, warn/clock) rendered as
+  `h(StatusPill, {label: verdictMeta.word, tone: verdictMeta.tone, icon: verdictMeta.icon})`, with
+  `since {date}` kept as a separate plain trailing `<span>` next to the pill rather than folded
+  into its label. The baseline→result pct pair just above (the actual before/after TRANSITION the
+  3rd pass correctly said is this tile's real content, not a hero number) now colors its result
+  number from the SAME token map the pill uses (`{good:'var(--good)', crit:'var(--crit)',
+  warn:'var(--warn)'}`) instead of a second hardcoded hex — so the number and the pill can never
+  disagree on color, which the old two-hardcoded-hex-constants version could have drifted into.
+  Checked against `src/__tests__/home-did-it-work.test.js`'s `toContain('Improved')` /
+  `toContain('Worse')` assertions first — both check for the word as plain text content, which
+  `StatusPill` still renders (just inside a pill), so these pass unchanged.
+
+**Checked, deliberately NOT converted (3 of 6 tiles), reason recorded in a comment at each tile's
+own function definition in the code, not just here:**
+
+- **`ManualPullTriggersTile`.** The headline red/yellow split is the same stat-number idiom as
+  `ToleranceRollupTile`'s headline and correctly stays alone for the same reason. The real
+  difference from `ToleranceRollupTile`: this tile's per-trigger ROWS carry no text badge at all —
+  severity is a plain 6px color dot next to the title, with no "red"/"yellow" word anywhere in the
+  row to swap for a pill. Converting the dot to `StatusPill` would mean inventing a label that
+  isn't in the markup today, which is a different thing from converting a hand-rolled badge that
+  already exists — the brief's own "do not force a pattern that doesn't genuinely fit" line. Left
+  as a dot.
+- **`NeedsYouTodayTile`.** `item.severity` only colors the per-item dollar figure via `sevColor` —
+  the same colored-stat-number idiom used throughout this file, not a text badge; there is no
+  separate severity TAG rendered in the row to convert. For the `DateChip` question, the real item
+  shape was checked directly (not assumed): every item builder in `src/engine/attention-feed.js`
+  constructs `{id, severity, category, icon, title, detail, dollars, loc, nav, kind}` (confirmed by
+  grep across every `icon:`-bearing object literal in that file) — no date field at all, on any
+  item type. There is nothing structured for `DateChip` to attach to; the only way to add one would
+  be inventing a date the data model doesn't carry, which is out of scope for a presentation-only
+  pass.
+- **`TrackingToPlanTile`.** No badges anywhere — each cell's `%` is colored by `paceColor` the same
+  stat-number way every other number in the file is colored. The 5 cells are side-by-side COLUMNS
+  in one row (not a vertical list), separated by `borderRight:'.5px solid var(--bdr)'` — correctly
+  a different separator axis from the front-door tiles' vertical list rows above it, not an
+  inconsistency to fix. The 3rd pass's "no hero number" call (5 deliberately co-equal paces) is
+  unchanged and was not revisited.
+
+**All 6 tiles' row/cell separators were independently re-checked, not just the 3 that got a
+`StatusPill` conversion** — every one already uses the same thin-line idiom the 3rd pass confirmed
+matches the mockup (`borderBottom:'.5px solid var(--bdr)'` for vertical list rows,
+`borderRight:'.5px solid var(--bdr)'` for `TrackingToPlanTile`'s side-by-side columns, which is the
+structurally correct variant for a row of columns rather than a mismatch).
+
+**Verification:** `npm run build` clean; eager-payload budget **786.55 KB of 850 KB**, unchanged
+from the end of the 3rd pass — these conversions reuse a component (`StatusPill`) already loaded
+by the entry chunk, so they add effectively zero weight. Full `npx vitest run` green, **1090 test
+files / 10343 tests** (including the two tests checked by hand above,
+`dispatch-94-phase2-rollup.test.js` and `home-did-it-work.test.js`, both still passing against the
+real converted markup, not just unaffected by it).
+
+**Net effect (4th pass):** 3 of the 6 remaining front-door tiles had a genuine, previously-missed
+`StatusPill` conversion inside them (a hand-rolled badge/dot/colored-text status indicator, never a
+forced hero-number restyle); the other 3 were checked at the same sub-tile level and genuinely have
+nothing to convert — recorded with the specific reason in the code at each one's own definition.
+No new visual idiom was introduced; no hero number was invented; no `DateChip` was forced onto a
+tile whose data model doesn't carry a date. All 7 front-door tiles (the 1 from the 3rd pass + these
+6) have now been checked at both the hero-number level and the smaller-component level — this
+punch list's "At A Glance" row above is marked done on that basis, not just the one tile the 3rd
+pass restyled.
