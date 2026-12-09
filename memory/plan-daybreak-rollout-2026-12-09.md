@@ -34,7 +34,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Time Off (`src/views/time-off.js`) | ✅ done | Origin of the pattern — every component above was extracted from this panel's redesign. |
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
-| **At A Glance (`src/views/at-a-glance.js`)** | **done (real redesign, 2nd pass)** | First panel outside the Time Off cluster. First pass (below) was a narrow 1:1 swap the owner correctly called invisible on a live screenshot ("not really seeing anything different on aag"); told that a real fix meant extending `PageTitle` and redesigning the tile headers' structure, the owner said **"i want to do this."** Second write-up below is the actual visible redesign. |
+| **At A Glance (`src/views/at-a-glance.js`)** | **done (3rd pass, real mockup spec)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"). 3rd pass (below) pulled the real mockup spec from its source markup and went further: `StatusPill` icon prop, one real hero-number restyle (`VisitReadinessTile`), and a documented review of every remaining front-door tile, list-row pattern, and `DateChip` candidate. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | Everything else (~90 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
@@ -221,3 +221,140 @@ and in the code itself.
 left alone with documented reasons they don't fit the shape; one real structural conversion (tabs)
 found and shipped, five other structural candidates checked and declined with reasons. Presentation
 only — no data-fetching, status-transition logic, or business rules touched.
+
+## At A Glance, 3rd pass — the real mockup spec, StatusPill icons, and the front-door tiles (2026-12-09, v6.024)
+
+Owner, after seeing the 2nd pass live: **"still much more to do on aag to match mockup though. i
+really want to do this."** This pass started from the real mockup markup (claude.ai Design
+artifact, `project/Main.dc.html`, the Time Off "Employee — Home" screen) rather than a remembered
+impression of it, and read the whole file again before touching anything.
+
+**1. `StatusPill` extended with an optional `icon` prop (`src/components/PersonBadge.js`).**
+`icon: 'check'|'clock'|'x'|null`, default `null`. `check`/`x` are single inline-SVG paths, read
+directly off the mockup's own glyphs; `clock` is a real `<circle>` + hour/minute-hand `<path>`
+(not a single-path approximation of a circle, which SVG arc commands render unreliably at a
+start==end angle) — matching the mockup's own icon+pill pairing (checkmark/clock/x for
+good/pending/denied). All strokes use `currentColor`, so the glyph always matches whatever tone
+color the pill already renders — zero extra color plumbing. Backward-compatible: every existing
+call site (`time-off.js`, `task-queue.js`, `admin.js`, `bulk-import.js`, and this file's own 2
+pre-existing calls) passes no `icon` and renders the exact same bare `<span>label</span>` as
+before — verified by reading every call site before changing the component, not assumed. The
+root stays a `<span>` even with an icon (now `display:inline-flex` instead of default `inline`)
+specifically because `admin.js`'s mobile Status-cell fix selects `.to-status-cell > span`
+directly — a wrapper `<div>` would have broken that selector silently.
+
+Wired into 2 real spots, both in `at-a-glance.js` (no other file's `StatusPill` calls were
+touched — adding icons there was out of this dispatch's scope):
+- `VisitReadinessTile`'s band pill — `good`→check, `watch`→clock, `at-risk`→x, mirroring
+  `bandColor`'s own tone logic exactly.
+- `EOMScoreboardTile`'s "N ready" pill — `clock`, since "N ready" is a pending-action count, the
+  same semantic the mockup's own clock icon carries on a `warn`-toned pill. (This tile is not one
+  of the 7 front-door tiles below — it's always-on, not in the configurable `DEF_SECS` list —
+  but it already called `StatusPill`, so wiring the new prop in cost one line and is a second
+  real usage, not a speculative one.)
+
+**2. The 7 front-door "stat card" tiles — exact set confirmed, not guessed.** The dispatch brief
+named a few by example and asked to confirm the full set by reading the file. It is exactly the
+7 ids in `at-a-glance.js`'s own `DEF_SECS` "front door" section (owner, 2026-10-08: *"the front
+door leads with 'find the store that needs me today'"*) — `attention` (`NeedsYouTodayTile`),
+`visit-readiness-today` (`VisitReadinessTile`), `tracking-to-plan` (`TrackingToPlanTile`),
+`coaching-loop` (`CoachingLoopTile`), `sage` (`SageRunsTile`), `tolerance`
+(`ToleranceRollupTile`), `manual-pulls` (`ManualPullTriggersTile`). (`EOMScoreboardTile`,
+`OpportunityTile`, `ItemsRecountedTile`, `CountFobPulseTile` share the same card/head visual
+pattern but are NOT in this configurable list — always-on, not "front door" in the sense the
+dispatch meant — so they were out of scope for the hero-number review below.)
+
+Checked each of the 7 against the mockup's "balance card" shape (one dominant number, a label, a
+band/unit sub-stat) — honestly, not forcing a fit:
+
+- **`VisitReadinessTile` — real fit, restyled.** Its content already *is* one dominant number
+  (readiness/100). Changes, each via real theme tokens, never the mockup's literal hex:
+  - Added `h(Eyebrow, null, 'VISIT READINESS')` above the store name — the mockup's own small
+    uppercase line above a hero number's context, a clean fit for the existing `Eyebrow`
+    component, not a new idiom.
+  - Hero number **36px/800 → 52px/900**, letter-spacing **`-0.03em`** added — the mockup's own
+    56px/900 treatment, read down slightly (52 not 56) to fit this tile's real ~380px grid-cell
+    width rather than the mockup's full-width card.
+  - Unit label **"/100 band:" at 11px → "/100" at 16px/600** — the mockup's exact beside-the-
+    number unit-label size/weight, with "band:" dropped since the `StatusPill` right below it now
+    carries that meaning on its own.
+  - Progress bars **6px tall / 3px radius → 8px tall / 5px radius** — the mockup's exact thin-bar
+    spec, read directly off its CSS (`height:8px;border-radius:5px`).
+  - `StatusPill` call gained `icon` (see above).
+  - Body padding **14/16px → 20/20/18px** — closer to the mockup's 26-28px, balanced down for
+    this tile's real width in a dense multi-tile grid rather than the mockup's full card.
+  - **Card radius 12px → 18px, LOCALLY on this one tile.** This is the dispatch's flagged
+    decision (see "Border-radius" below) — a deliberate local inconsistency with the shared
+    `radius:8`/`12` convention the rest of the app, including the other 6 front-door tiles right
+    beside it in the same grid, still uses.
+- **`NeedsYouTodayTile` — checked, left alone.** It IS the list tile (up to 5 ranked findings,
+  each with its own dollar figure); there is no single district-wide number to feature without
+  inventing one.
+- **`ToleranceRollupTile` / `ManualPullTriggersTile` — checked, left alone.** Both headline a
+  red-count-and-yellow-count SPLIT, not one number; featuring either would hide the other, a real
+  information loss, not a tidy-up.
+- **`TrackingToPlanTile` — checked, left alone.** 5 deliberately CO-EQUAL paces (hourly/daily/
+  weekly/monthly/YTD) — the owner's own 2026-10-08 ask was for all of them side by side, not one
+  "the" number; featuring one would misrepresent which window the tile is "about."
+- **`CoachingLoopTile` — checked, left alone.** Its real content is a baseline→result
+  TRANSITION (two numbers + an arrow), which is the entire point of a "did it work?" tile; a
+  single hero number would drop the baseline and lose the comparison.
+- **`SageRunsTile` — checked, left alone.** A list of recent prompt runs, no number at all.
+
+Net: 1 of 7 genuinely fit and was restyled; 6 of 7 checked and left alone, each with the specific
+reason recorded in a comment at that tile's own definition in `at-a-glance.js` (not just here).
+
+**3. Full-card-per-row lists vs. the mockup's thin `border-top` row separator.** Grepped every
+list-row render in the file (not just the front-door tiles) for a per-row card/border pattern.
+Two real candidates found, both declined, both with the reason recorded in the code at the exact
+spot:
+- **Store Leaderboard's `StoreRow`** (top-3/bottom-3 under the Leaderboard tile) — each row is
+  its own bordered card with a green or red background tint. That tint IS the "top performer vs.
+  bottom performer" grouping cue, on top of the medal/arrow glyph already doing that job.
+  Converting to a thin top-border-only row would need that same grouping signal to live
+  somewhere else (a left accent bar, a separate badge) — not a drop-in restyle.
+- **Action Checklist** (`allActiveItems`) — same reasoning: red/amber/plain background tint per
+  row IS the priority signal (high/medium/low), not decoration.
+
+Everywhere else that already looked like a candidate turned out to already match the mockup's own
+idiom: the 7 front-door tiles' own item rows (`NeedsYouTodayTile`, `SageRunsTile`,
+`ToleranceRollupTile`, `ManualPullTriggersTile`) and the Service/Controls metric-list rows all
+already use a plain `borderBottom:'.5px solid var(--bdr)'` separator with no per-row card — that
+IS the mockup's thin-row-separator shape. Nothing to convert there; it was already there.
+
+**4. `DateChip` — no genuine fit found.** Checked every date-bearing row in the file. The closest
+candidate is the "Lock Deadlines" strip (Weekly/Monthly/Yearly lock dates, each a real dated
+event — "lock by Wed Dec 10") — but it renders as one dense horizontal strip on a single line,
+not vertical rows. Dropping a 40px two-line chip into it would force the strip onto multiple
+lines on narrower widths, which is the exact mobile-density regression the panel contract's own
+mobile-scroll/no-wrap rules exist to prevent. Left as plain text, with the reasoning recorded in
+the code at that spot rather than inventing a row that isn't there to justify using the component.
+
+**5. Border-radius — flagged, not changed app-wide.** Meridian's cards are `radius:8` (the shared
+`--r` token) nearly everywhere, including `--rl:12px` as the existing "large" variant the
+front-door tiles already use; the mockup's cards are `18px`. This dispatch did **not** touch
+either shared token — that's a bigger, app-wide product decision explicitly out of scope here.
+It DID round up corners on the one tile it genuinely restyled (`VisitReadinessTile`, 12px → 18px,
+hardcoded locally, not a new token), which means that tile now reads slightly rounder than the 6
+front-door tiles sitting directly beside it in the same grid — **a real, visible local
+inconsistency, created deliberately and named here so it isn't mistaken for an oversight.** If a
+future pass restyles more tiles toward the mockup, the honest options are: (a) keep rolling this
+same local 18px value tile-by-tile as each one gets a real redesign (what this pass did), which
+means a visibly mixed grid for a while, or (b) the owner decides to change the shared `--r`/
+`--rl` tokens app-wide, which is a product call for him to make, not something to default into
+from inside a single-panel dispatch.
+
+**Verification:** `npm run build` clean; eager-payload budget **786.55 KB of 850 KB** (was
+786.29 KB at the end of the 2nd pass — effectively flat, the new icon SVGs/comments add
+negligible weight); full `npx vitest run` green, **1090 test files / 10343 tests**.
+
+**Net effect (3rd pass):** `StatusPill` can now carry an icon and does, in 2 real places; exactly
+1 of the 7 front-door tiles was a genuine hero-number fit and got the real mockup treatment
+(Eyebrow, 52px/900 number, mockup-spec progress bars, locally-rounder card, flagged); the other 6
+were checked and declined with recorded reasons; two full-card-per-row lists were checked against
+the thinner mockup row style and declined with recorded reasons (the tint carries real
+information); no genuine `DateChip` fit was found or forced. If the owner wants to keep pushing
+AAG further toward the mockup, the natural next slice is either (a) another real redesign pass on
+one of the always-on tiles (`EOMScoreboardTile`/`OpportunityTile`/`ItemsRecountedTile`/
+`CountFobPulseTile`) using the same "does this tile's content actually have one dominant number"
+test this pass used, or (b) the border-radius product decision named in point 5.

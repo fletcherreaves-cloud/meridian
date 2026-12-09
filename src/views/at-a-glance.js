@@ -50,8 +50,10 @@ import { ModalShell, Z } from '../components/ModalShell.js';
 // and has no per-person/per-GM rows at all (everything here is per-store), so Avatar has nothing
 // to attach to. StatusPill is the one real, non-forced match: two spots below were genuine
 // tone-carrying badges (crit/warn/good) hand-rolled with their own hardcoded colors rather than
-// this shared component.
-import { StatusPill } from '../components/PersonBadge.js';
+// this shared component. Eyebrow added in the 3rd pass for VisitReadinessTile's hero-number
+// restyle (the one front-door tile whose content is a genuine single-dominant-stat "balance
+// card" shape, per the mockup's own VACATION/"12.5 days left" card).
+import { StatusPill, Eyebrow } from '../components/PersonBadge.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ the chart.js/auto
 // runtime it pulls in) that AtAGlance -- App.js's default landing view, statically imported via
@@ -254,6 +256,9 @@ function quickLinkHref(link, stores) {
   return link.url + (link.url.includes('?') ? '&' : '?') + 'location=' + code;
 }
 
+// Daybreak 3rd pass (2026-12-09): checked against the mockup's hero-number "balance card" shape
+// and left alone -- this tile's content is a LIST (recent prompt runs), not a single dominant
+// stat. There is no one number here to scale up without inventing one that isn't there.
 function SageRunsTile() {
   const [runs, setRuns] = React.useState(null);
   React.useEffect(() => { let live = true; loadSagePromptRuns(6).then(r => { if (live) setRuns(r || []); }).catch(() => { if (live) setRuns([]); }); return () => { live = false; }; }, []);
@@ -284,6 +289,12 @@ function SageRunsTile() {
 // store×rollup-metric combination that is currently yellow/red against its last-4-weeks
 // trailing value, broken out by metric (which checks miss most often, district-wide) and by
 // store (which stores need attention), following the SageRunsTile card pattern above it.
+//
+// Daybreak 3rd pass (2026-12-09): checked against the hero-number shape and left alone -- its
+// headline is a SPLIT, red-count-and-yellow-count side by side (both real, neither is "the"
+// number), plus a metric-rows list underneath. Picking one of the two counts to blow up to 52px
+// would hide the other, a real regression (losing which of red/yellow actually dominates), not a
+// tidy-up.
 function ToleranceRollupTile({ ds, stores, settings }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
   const rollup = React.useMemo(() => {
@@ -355,6 +366,9 @@ function ToleranceRollupTile({ ds, stores, settings }) {
 // never a second computation. Part of the QSRSoft compliance triage (paused eBOS/Security
 // Events/Forms pulls, memory/finding-qsrsoft-security-notice-2026-11-16.md) — this is where the
 // owner actually sees "go pull X for store Y" instead of it staying buried in Data Manager.
+//
+// Daybreak 3rd pass (2026-12-09): same reasoning as ToleranceRollupTile above -- red/yellow
+// count split + a flag list, no single dominant number to scale up. Left alone.
 function ManualPullTriggersTile({ ds, stores }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
   const triggers = React.useMemo(() => {
@@ -416,6 +430,11 @@ function ManualPullTriggersTile({ ds, stores }) {
 // always real context, never a guess at a tab that doesn't exist.
 const NEEDS_TODAY_NAV_TAB = { fob: 'foodcost', 'forecast-audit': 'forecast' };
 
+// Daybreak 3rd pass (2026-12-09): checked against the hero-number shape and left alone -- this
+// IS the list tile, up to 5 ranked findings with their own per-item dollar figures; there is no
+// single district-wide number this tile is "about" the way VisitReadinessTile is about one
+// readiness score. Forcing a hero number here would mean inventing one (a count? the top item's
+// dollar amount?) that isn't what the tile is already built to show.
 function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
   const feed = useAttentionFeed({ ds, stores, dateRange, max: 20 });
   const [acks, setAcks] = React.useState({});
@@ -513,7 +532,15 @@ function VisitReadinessTile({ ds, stores, onNav }) {
   }, [result, allLocs]);
   const soloStore = allLocs.length === 1;
 
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
+  // Daybreak 3rd pass (2026-12-09): this is the one front-door tile whose content is actually
+  // the mockup's "balance card" shape -- a single dominant number (readiness/100) with a label
+  // and a band sub-stat, same as the mockup's "12.5 days left / VACATION" card. Card radius
+  // upsized 12 -> 18 to match the mockup's rounder cards LOCALLY, on this one tile -- this is a
+  // deliberate, flagged local inconsistency, not a sweep: the rest of the app (including the
+  // other 6 front-door tiles right next to this one) stays on the shared radius:8/12 convention
+  // until/unless the owner decides to change that shared token. See
+  // memory/plan-daybreak-rollout-2026-12-09.md's 3rd-pass write-up.
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 18, overflow: 'hidden' } }, ...kids);
   const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
     h('span', { style: { fontSize: 15 } }, '🛡️'),
     h('div', { style: { flex: 1 } },
@@ -526,24 +553,35 @@ function VisitReadinessTile({ ds, stores, onNav }) {
   if (!weakest) return card(head, div({ style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'No store has enough data to score yet.'));
 
   const bandColor = weakest.band === 'at-risk' ? '#ef4444' : weakest.band === 'watch' ? '#d97706' : '#10b981';
+  const bandIcon = weakest.band === 'at-risk' ? 'x' : weakest.band === 'watch' ? 'clock' : 'check';
   const segColor = s => s == null ? 'var(--bdr)' : s >= 0.85 ? '#10b981' : s >= 0.7 ? '#d97706' : '#ef4444';
   const subs = weakest.subs || {};
   return card(head,
-    div({ style: { padding: '14px 16px' } },
-      div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, (sName ? sName(weakest.loc) : weakest.loc)),
-      div({ style: { display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 8 } },
-        // Bolder hero-number treatment (owner-directed 2026-11-09, "Today vs Bolder" study) —
-        // 22px -> 36px: this is the one figure the whole tile exists to show, same "give the
-        // number that matters the scale to match" pattern as the mockup's Weather-app reference.
-        h('span', { style: { fontSize: 36, fontWeight: 800, fontFamily: 'var(--mono)', color: bandColor, lineHeight: 1 } }, Math.round(weakest.readiness)),
-        h('span', { style: { fontSize: 11, color: 'var(--text3)' } }, '/100 band:'),
+    // Padding upsized from the other front-door tiles' 14/16px to something closer to the
+    // mockup's own 26-28px (24/20/18 here balances that against this tile's real width inside a
+    // dense multi-tile grid, not the mockup's full-width card).
+    div({ style: { padding: '20px 20px 18px' } },
+      // Eyebrow label above the store name (mockup: small uppercase line above the hero number's
+      // own context) -- real fit for Eyebrow's existing shape, not a new one.
+      h(Eyebrow, null, 'VISIT READINESS'),
+      div({ style: { fontSize: 14, fontWeight: 700, color: 'var(--text)', marginTop: 3 } }, (sName ? sName(weakest.loc) : weakest.loc)),
+      div({ style: { display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 10 } },
+        // Hero number scaled up again, 36px -> 52px/900, letterSpacing -0.03em -- the mockup's
+        // own 56px/900 treatment for a card's single most important stat, read down slightly to
+        // fit this tile's real grid width (min 380px) rather than the mockup's full card width.
+        h('span', { style: { fontSize: 52, fontWeight: 900, letterSpacing: '-0.03em', fontFamily: 'var(--mono)', color: bandColor, lineHeight: 1 } }, Math.round(weakest.readiness)),
+        // Smaller unit label beside it on the baseline, mockup-exact weight/size (16px/600).
+        h('span', { style: { fontSize: 16, fontWeight: 600, color: 'var(--text3)' } }, '/100')),
+      div({ style: { marginTop: 8 } },
         // Daybreak: was a plain inline string with its own band->color map duplicating bandColor's
         // tone concept above -- a real tone-carrying badge (crit/warn/good), hand-rolled rather than
-        // StatusPill. tone mapping mirrors bandColor's own crit/watch=warn/good logic exactly.
+        // StatusPill. tone mapping mirrors bandColor's own crit/watch=warn/good logic exactly; icon
+        // mirrors it the same way (good=check, watch=clock/pending, at-risk=x), the mockup's own
+        // icon+pill pairing.
         h(StatusPill, { label: weakest.band === 'at-risk' ? 'At-Risk' : weakest.band === 'watch' ? 'Watch' : 'Ready',
-          tone: weakest.band === 'at-risk' ? 'crit' : weakest.band === 'watch' ? 'warn' : 'good' })),
-      div({ style: { display: 'flex', gap: 3, marginTop: 10 } },
-        ...['speed', 'accuracy', 'quality', 'leadership'].map(k => h('div', { key: k, style: { flex: 1, height: 6, borderRadius: 3, background: segColor(subs[k]?.score) } }))),
+          tone: weakest.band === 'at-risk' ? 'crit' : weakest.band === 'watch' ? 'warn' : 'good', icon: bandIcon })),
+      div({ style: { display: 'flex', gap: 3, marginTop: 12 } },
+        ...['speed', 'accuracy', 'quality', 'leadership'].map(k => h('div', { key: k, style: { flex: 1, height: 8, borderRadius: 5, background: segColor(subs[k]?.score) } }))),
       div({ style: { fontSize: 9, color: 'var(--text3)', marginTop: 4 } }, 'Speed · Accuracy · Quality · Leadership'),
       div({ style: { fontSize: 12, color: 'var(--text2,#cbd5e1)', fontWeight: 600, marginTop: 10, lineHeight: 1.4, cursor: 'pointer' }, onClick: () => onNav && onNav('visit-readiness') },
         (weakest.verdict || 'Open Visit Readiness →') + ' →')));
@@ -556,6 +594,12 @@ function VisitReadinessTile({ ds, stores, onNav }) {
 // from each store's own official monthly $ target (periodPace, same file) since no separately
 // uploaded weekly/YTD budget exists — `method` names that derivation so it is never read as a
 // real uploaded figure.
+//
+// Daybreak 3rd pass (2026-12-09): checked against the hero-number shape and left alone -- this
+// tile's whole point is 5 CO-EQUAL paces (hourly/daily/weekly/monthly/YTD), deliberately none
+// bigger than the others (the owner's own 2026-10-08 ask was "I would like to see 4 metrics…
+// maybe even ytd", not "show me the one that matters most"). Picking one to blow up to 52px
+// would misrepresent which window is "the" answer when the real point is comparing all 5.
 function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
   const todayStr = React.useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, []);
@@ -600,6 +644,11 @@ function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
 // app-wide (App.js) exactly like monthlyTargets/targets -- no new fetch. Shows whichever
 // verdict is real (improved/worse/no change), never only the wins -- the whole point is a
 // measured answer, not a reassuring one.
+//
+// Daybreak 3rd pass (2026-12-09): checked against the hero-number shape and left alone -- its
+// real content is a before→after TRANSITION (baseline, an arrow, result), which is the entire
+// point of a "did it work?" tile. Scaling only the result number up and dropping the baseline
+// would throw away the comparison the tile exists to show; it isn't a single-stat card.
 function CoachingLoopTile({ ds, onNav }) {
   const latest = React.useMemo(() => {
     const done = (ds?.coachingCycles || []).filter(c => c && c.result != null && c.verdict != null);
@@ -739,8 +788,10 @@ function EOMScoreboardTile({ ds, onOpenModal }) {
     // bold label, ~pill borderRadius, '2px 8px' padding -- already matched StatusPill almost
     // exactly). tone:'warn' is the closest StatusPill tone to the original amber/accent "needs
     // your attention" framing; the card's own amber-tinted border (readyN>0 above) still carries
-    // the original urgency, so this loses none of the signal.
-    readyN > 0 ? h(StatusPill, { label: readyN + ' ready', tone: 'warn' }) : null);
+    // the original urgency, so this loses none of the signal. icon:'clock' added in the 3rd pass
+    // (StatusPill's new icon prop) -- "N ready" is a pending-action count, the same semantic the
+    // mockup's own clock icon carries on a 'warn'-toned pill.
+    readyN > 0 ? h(StatusPill, { label: readyN + ' ready', tone: 'warn', icon: 'clock' }) : null);
   if (rows === null) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   if (!rows.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Counts populate as stores work through the last-3-day window (On-Hand exports parse in through the day).'));
   return card(head, h('div', { style: { padding: '10px 14px', display: 'flex', gap: 6, flexWrap: 'wrap' } },
@@ -2819,6 +2870,13 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           onClick:()=>setShowSecCfg(!showSecCfg)},'Sections ☰')
       ),
 
+      // Daybreak 3rd pass (2026-12-09): checked against the mockup's thin border-top row
+      // separator and left as a full bordered/tinted card per row, deliberately -- the
+      // background tint (red for high priority, amber for medium, plain surf2 for low) IS the
+      // priority signal here, not decoration. A thin top-border-only row would need that same
+      // information to live somewhere else (a left accent bar, a separate badge); swapping the
+      // row shape without replacing what the tint communicates would be a real information loss,
+      // not a tidy-up.
       allActiveItems.length>0&&div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
         padding:'10px 24px'}},
         div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)',marginBottom:6}},
@@ -3234,6 +3292,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           const label=d=>d<=0?'OVERDUE':d===1?'Tomorrow':d+'d';
           const urgent=deadlines.some(d=>d.days<=3);
           if(!urgent&&deadlines.every(d=>d.days>10)) return null; // hide when all comfortable
+          // Daybreak 3rd pass (2026-12-09) — closest candidate found anywhere in this file for
+          // DateChip (each deadline really is a dated event, "lock by Wed Dec 10"), and declined:
+          // this renders as one dense horizontal strip, not vertical rows, so there's no row to
+          // drop a 40px two-line box into without either wrapping the strip onto multiple lines
+          // (the exact mobile-density regression the panel-contract mobile rule warns against)
+          // or shrinking the chip below its own readable minimum. Stays plain text.
           return div({style:{
             background:urgent?'rgba(249,115,22,.06)':'rgba(52,211,153,.04)',
             border:'.5px solid '+(urgent?'rgba(249,115,22,.25)':'rgba(52,211,153,.18)'),
@@ -3736,6 +3800,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               const {data,avg,fmt,label,higherBetter}=lbData;
               const top3=data.slice(0,3),bot3=data.slice(-3).reverse();
               const maxV=Math.max(...data.map(s=>s.value));
+              // Daybreak 3rd pass (2026-12-09): checked against the mockup's thin border-top row
+              // separator and left as its own bordered/tinted card per row -- same reasoning as
+              // the Action Checklist above: the green/red background wash is what visually groups
+              // "top 3" vs "bottom 3" at a glance, on top of the medal/arrow glyph already doing
+              // that job. Removing the per-row card in favor of a plain top-border would strip
+              // that grouping cue, not just restyle it.
               const StoreRow=({s,rank,isTop})=>{
                 const medal=['🥇','🥈','🥉'];
                 const vsAvg=avg&&avg>0?((s.value-avg)/avg*100):null;
