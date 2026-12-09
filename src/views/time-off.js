@@ -867,10 +867,21 @@ export function ApprovalsTab({
 
   const blackoutInfo = r => blackoutOverrideInfo({ request: r, blackouts, requests, profilesById, myLevel });
 
+  // Owner's own balance-floor rule ("No, they can not [go negative]. The balance is the
+  // balance.") is enforced by a DB trigger (enforce_time_off_balance(), schema-time-off.sql) that
+  // RAISEs when a decision would overdraw -- e.g. two overlapping requests for the same person
+  // approved back-to-back, the second now failing a floor check that passed when it was first
+  // reviewed. Until this fix, that error (decideTimeOffRequest's {error}) was silently discarded
+  // here -- the approver saw the busy spinner clear and the request reappear in their pending
+  // list (onDecided -> loadAll re-fetches real state) with ZERO indication why, and no sign the
+  // click did nothing. Same `alert(res.error)` house style decideBalance() (above) already uses
+  // for its own decide path.
   async function decide(id, status, comment, overrideBucket) {
     setBusyId(id);
-    if (!demoMode) await decideTimeOffRequest({ id, status, comment, overrideBucket });
+    let res = { error: null };
+    if (!demoMode) res = await decideTimeOffRequest({ id, status, comment, overrideBucket });
     setBusyId(null);
+    if (res?.error) alert(res.error);
     onDecided(id, status);
   }
 
@@ -898,7 +909,11 @@ export function ApprovalsTab({
   async function overrideApprove(r) {
     setBusyId(r.id);
     if (!demoMode) {
-      await decideTimeOffRequest({ id: r.id, status: 'approved' });
+      const res = await decideTimeOffRequest({ id: r.id, status: 'approved' });
+      // Same silent-failure trap as decide() above -- the blackout override only bypasses the
+      // blackout check; the balance floor is still a DB trigger and can still legitimately
+      // reject this. Skip the audit entry (nothing was actually overridden) and surface it.
+      if (res?.error) { alert(res.error); setBusyId(null); onDecided(r.id, 'approved'); return; }
       await writeTimeOffAuditLog({
         action: 'request.override_approve', targetType: 'time_off_requests', targetId: r.id,
         after: { loc: r.loc, startDate: r.startDate, endDate: r.endDate, overriddenBy: me?.id },
@@ -6572,7 +6587,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'request' && h(RequestTab, { me, balances, policies, requests, blackouts, routing, tempCoverage, profilesById, staffAssignments, roster: eligibleRoster, onSubmitted: loadAll, onOpenPerson: openPerson }),
       tab === 'calendar' && h(TeamCalendarTab, { me: meView, requests: simRequests, blackouts, policies, profilesById, onOpenPerson: openPerson, onDecided: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
-        await decideTimeOffRequest({ id, status, comment }); await loadAll();
+        // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
+        // the full why) -- a balance-floor trigger rejection must not pass as a quiet no-op here.
+        const res = await decideTimeOffRequest({ id, status, comment }); await loadAll();
+        if (res?.error) alert(res.error);
       } }),
       tab === 'approvals' && h(ApprovalsTab, { me: meView, requests: simRequests, profilesById, blackouts, demoMode,
         onDecided: (id, status) => { if (demoMode) { applyDemoDecision(id, status); return; } return loadAll(); }, onOpenPerson: openPerson,
@@ -6597,7 +6615,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       onClose: () => setPersonModal(null),
       onDecide: async (id, status, comment) => {
         if (demoMode) { applyDemoDecision(id, status); return; }
-        await decideTimeOffRequest({ id, status, comment }); await loadAll();
+        // Same silent-failure trap as ApprovalsTab's decide() (that function's own comment has
+        // the full why) -- a balance-floor trigger rejection must not pass as a quiet no-op here.
+        const res = await decideTimeOffRequest({ id, status, comment }); await loadAll();
+        if (res?.error) alert(res.error);
       },
     }),
     helpOpen && h(TimeOffHelpModal, { me, onClose: () => setHelpOpen(false) }),
