@@ -5,7 +5,7 @@
 // requiring its own personal Anthropic API key. callSageStream itself is a straight
 // extraction (behavior-preserving) — these tests cover the SSE parsing contract it
 // depends on, plus the new callSageOnce convenience wrapper.
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.mock('../lib/supabase.js', () => ({
   supabase: { auth: { getSession: vi.fn() } },
@@ -30,16 +30,22 @@ function sseBody(events) {
 }
 
 describe('callSageStream', () => {
-  let originalEnv;
+  // Direct `import.meta.env.X = ...` mutation (as this file used to do, with no afterEach)
+  // leaks across test files: vitest reuses a worker across files, and import.meta.env is
+  // shared process-wide state, not reset between files by vitest's own module isolation.
+  // vi.stubEnv + vi.unstubAllEnvs is the repo's established pattern (40+ other test files
+  // already use it) and actually restores the prior value once this file's tests finish.
   beforeEach(() => {
     vi.restoreAllMocks();
     supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'tok-123' } } });
-    originalEnv = import.meta.env.VITE_SUPABASE_URL;
-    import.meta.env.VITE_SUPABASE_URL = 'https://test.supabase.co';
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://test.supabase.co');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('throws if VITE_SUPABASE_URL is not set', async () => {
-    import.meta.env.VITE_SUPABASE_URL = '';
+    vi.stubEnv('VITE_SUPABASE_URL', '');
     await expect(callSageStream([], '', () => {})).rejects.toThrow(/VITE_SUPABASE_URL/);
   });
 
@@ -101,7 +107,10 @@ describe('callSageOnce', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'tok-123' } } });
-    import.meta.env.VITE_SUPABASE_URL = 'https://test.supabase.co';
+    vi.stubEnv('VITE_SUPABASE_URL', 'https://test.supabase.co');
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it('concatenates streamed chunks into one final string', async () => {
