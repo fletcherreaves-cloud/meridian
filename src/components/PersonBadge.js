@@ -32,11 +32,36 @@ export function Avatar({ name, color, size = 32 }) {
 
 const STATUS_PILL_COLORS = { good: 'var(--good)', warn: 'var(--warn)', crit: 'var(--crit)', muted: 'var(--text3)' };
 
-export function StatusPill({ label, tone = 'muted' }) {
+// Inline glyphs matching the mockup's own icon+pill pattern exactly (checkmark/clock/x), read
+// directly off its real markup rather than guessed -- no new dependency, same `currentColor`
+// trick the rest of this file's icon-ish glyphs (StepCircle's checkmark, IconButton) already use
+// so the glyph always matches the pill's own tone color with zero extra color plumbing.
+const PILL_ICON_PATHS = { check: 'M20 6 9 17l-5-5', x: 'M18 6 6 18M6 6l12 12' };
+function PillIcon({ icon }) {
+  const svgProps = { width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 3, strokeLinecap: 'round', strokeLinejoin: 'round', flexShrink: 0 };
+  // Clock is a real circle + hands, same as the mockup's own pending-icon, not a single path --
+  // drawn as its own two-element case rather than forced into PILL_ICON_PATHS' one-path shape.
+  if (icon === 'clock') return h('svg', svgProps, h('circle', { cx: 12, cy: 12, r: 9 }), h('path', { d: 'M12 7v5l4 2' }));
+  const d = PILL_ICON_PATHS[icon];
+  if (!d) return null;
+  return h('svg', svgProps, h('path', { d }));
+}
+
+// `icon` (Daybreak 3rd pass, 2026-12-09, memory/plan-daybreak-rollout-2026-12-09.md) -- optional,
+// `null`/omitted by default, so every existing call site across time-off.js/task-queue.js/
+// admin.js/bulk-import.js and this file's own at-a-glance.js calls (none of which pass it) keeps
+// rendering the exact same bare `<span>label</span>` as before -- verified by reading every call
+// site before adding this, not assumed. One of `'check'|'clock'|'x'`; an unrecognized or omitted
+// value renders nothing extra, same as today. Stays a `<span>` root even with an icon (now
+// `display:inline-flex` instead of the default inline) -- `admin.js`'s mobile Status-cell fix
+// depends on `.to-status-cell > span` selecting StatusPill's own root tag directly, not a wrapper.
+export function StatusPill({ label, tone = 'muted', icon = null }) {
+  const hasIcon = icon === 'clock' || !!PILL_ICON_PATHS[icon];
   return span({ style: {
     fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: 'var(--surf3)',
     color: STATUS_PILL_COLORS[tone] || STATUS_PILL_COLORS.muted, textTransform: 'uppercase', letterSpacing: '.03em', whiteSpace: 'nowrap',
-  } }, label);
+    display: hasIcon ? 'inline-flex' : undefined, alignItems: hasIcon ? 'center' : undefined, gap: hasIcon ? 4 : undefined,
+  } }, hasIcon && h(PillIcon, { icon }), label);
 }
 
 // A panel-header pattern the mockup uses repeatedly: a small uppercase eyebrow line (scope/
