@@ -124,13 +124,13 @@ after the run). Full verification detail in that memory file's "RESOLVED" sectio
 
 **⚠️ CORRECTED 2026-09-16 (RBAC audit) — this table used to document an 8-tier ladder
 (Developer/Admin/Owner/VP/DO/Supervisor/GM/Office Staff) that does not exist in the live app.**
-`profiles.role`'s DB CHECK constraint (`supabase/schema.sql`) allows **exactly** these 9 ids —
+`profiles.role`'s DB CHECK constraint (`supabase/schema.sql`) allows **exactly** these 10 ids —
 `src/engine/permissions.js`'s `DEFAULT_ROLES` is the real source of truth, agrees with the DB:
 
 | Role id | Label | Level | Scope |
 |---|---|---|---|
 | `admin` | Admin | 1 | Full access, level-1 bypasses all permission checks |
-| `owner` | Owner / Developer | 1 | Same top tier as `admin` — **not** a separate "Developer" role; there is no `developer` id anywhere in the system |
+| `owner` | Owner / Operator | 1 | Same top tier as `admin`. **Relabeled 2026-12-09** (was "Owner / Developer") — in this app's RBAC sense `owner` is the tier a real business owner/operator (Ryan, Gary, etc.) holds, not a synonym for "the developer." The `id`/`level`/`permissions` are unchanged — zero RLS/schema impact, since every RLS policy and permission check keys off the `id`, never the label. Genuine engineering/developer-only capability is its own separate mechanism — see `is_developer` below, not a role id. |
 | `vp` | VP | 2 | Multi-district |
 | `do` | DO (District Ops) | 3 | District-level |
 | `om` | OM (Ops Manager) | 4 | — |
@@ -138,15 +138,33 @@ after the run). Full verification detail in that memory file's "RESOLVED" sectio
 | `gm` | GM (General Manager) | 6 | Own store only |
 | `sm_am_dm` | SM / AM / DM | 7 | — |
 | `manager` | Manager | 3 | Pre-existing/default role — **new signups default here** (`profiles.role default 'manager'`), not to the top tier |
+| `office_staff` | Office Staff | 7 | **Added live 2026-12-06** (owner ask) — this line used to say no such id existed; it now does, confirmed directly against both `DEFAULT_ROLES` and the live DB CHECK constraint. Re-measure before trusting either claim if this doc goes stale again. |
 
-**There is no `office_staff` id and no literal `'developer'` role value — code that checks either
-string is checking something that can never be true.** This was a real, live bug, not just doc
-drift: `management.js`'s "🛠 Dev" tab (`userRole==='developer'`) could never render for anyone,
-including the real owner's own account; `task-queue.js`'s `isDev` read a `settings.role` field
-that was never populated, silently disabling Feature-Request dev-notes editing for every user;
-`security-panel.js` and `sage-chat/index.ts` both checked the pre-dispatch-#148 string
-`'supervisor'` instead of the real `'area_supervisor'`. All fixed in the same pass that corrected
-this table — see `memory/finding-rbac-role-ladder-2026-09-16.md` for the full audit.
+**There is no literal `'developer'` role value — code that checks for it is checking something
+that can never be true.** This was a real, live bug, not just doc drift: `management.js`'s "🛠 Dev"
+tab (`userRole==='developer'`) could never render for anyone, including the real owner's own
+account; `task-queue.js`'s `isDev` read a `settings.role` field that was never populated, silently
+disabling Feature-Request dev-notes editing for every user; `security-panel.js` and
+`sage-chat/index.ts` both checked the pre-dispatch-#148 string `'supervisor'` instead of the real
+`'area_supervisor'`. All fixed in the same pass that corrected this table — see
+`memory/finding-rbac-role-ladder-2026-09-16.md` for the full audit.
+
+**A third, independent mechanism exists alongside `role`: `profiles.is_developer`** (boolean,
+additive, default `false`, owner go-ahead 2026-12-09). NOT a new `profiles.role` value — the
+`role` CHECK constraint and the 10 ids above are unchanged. Gates exactly three genuinely
+engineering-only capabilities, independent of role: the Panel Manager's systemwide "disable for
+everyone" kill switch (`App.js`'s `PanelManagerPanel`, `isDeveloper` prop), Settings' "🛠 Dev" tab
+(`management.js`), and Feature Requests' `dev_notes` edit field (`task-queue.js`'s `isDev`). A
+business owner/operator (`role:'owner'` or `'admin'`, `is_developer:false`) keeps every other
+admin/owner-tier capability (payroll views, Security, SAGE's prompt library, Time Off admin,
+etc.) — losing ONLY these three. This is additive rather than a new role because 24+ live
+Supabase RLS policies hardcode literal `role in ('admin','owner')`-style arrays directly (not
+through any central function) — a new role VALUE would need every one of those policies updated
+individually, which is exactly the near-miss a same-session attempt at a `'developer'` role value
+caught and reverted before it shipped. See
+`memory/finding-rbac-owner-operator-is-developer-2026-12-09.md` for the full boundary and what
+was deliberately left alone (multi-role assignment, explicitly out of scope and deferred to its
+own RBAC pass for the same reason).
 
 Roles are enforced two ways, both real: (1) `src/engine/permissions.js`'s `hasPermission(roleId,
 permKey)` gates nav items and panels via `panel-registry.js`'s `perm:` field (fails closed — an
