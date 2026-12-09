@@ -156,22 +156,22 @@ STORE_NAMES = {
  '37566':'Mossy Head','38609':'Freeport','43701':'Ponce de Leon-Hwy 81/I-10',
 }
 # Supervisor/patch assignments updated 2026-11-23 per the owner's Organization Structure table
-# (screenshot, 27 rows) -- a real territory restructure, not a typo fix: Zukaar Eaves is a new OK
+# (screenshot, 27 rows) -- a real territory restructure, not a typo fix: Zükarr Eaves is a new OK
 # supervisor (split off Robert Spencer's/Ashley Podroza's old patch), and Mary Ratliff is a new FL
 # supervisor (took over most of what was all Brad Denley before; he keeps Cottondale/Freeport/
 # Ponce de Leon). Tuple stays (org, sup, op) -- sup -> Supervisor/Patch column, op -> Owner/Operator.
 ORG_INFO = {
- '3708':('OK','Zukaar Eaves','Ryan Thorley'),'5183':('OK','Krystiana Langford','Gary Mornhinweg'),
+ '3708':('OK','Zükarr Eaves','Ryan Thorley'),'5183':('OK','Krystiana Langford','Gary Mornhinweg'),
  '5985':('OK','Ashley Podroza','Rick/Kathy Thorley'),'6972':('OK','Robert Spencer','Ryan Thorley'),
  '10422':('OK','Ashley Podroza','Rick/Kathy Thorley'),'10915':('OK','Steven Vaughn','Ryan Thorley'),
  '11657':('OK','Amanda Estrada','Gary Mornhinweg'),'13113':('OK','Robert Spencer','Rick/Kathy Thorley'),
  '18213':('OK','Krystiana Langford','Gary Mornhinweg'),'44689':('OK','Krystiana Langford','Gary Mornhinweg'),
- '20475':('OK','Amanda Estrada','Gary Mornhinweg'),'24471':('OK','Zukaar Eaves','Ryan Thorley'),
+ '20475':('OK','Amanda Estrada','Gary Mornhinweg'),'24471':('OK','Zükarr Eaves','Ryan Thorley'),
  '29760':('OK','Krystiana Langford','Ryan Thorley'),'31357':('OK','Amanda Estrada','Ryan Thorley'),
  '32525':('OK','Robert Spencer','Ryan Thorley'),'33109':('OK','Ashley Podroza','Rick/Kathy Thorley'),
  '33222':('OK','Krystiana Langford','Ryan Thorley'),'33704':('OK','Steven Vaughn','Gary Mornhinweg'),
  '34222':('OK','Steven Vaughn','Gary Mornhinweg'),'35064':('OK','Robert Spencer','Rick/Kathy Thorley'),
- '43380':('OK','Zukaar Eaves','Ryan Thorley'),
+ '43380':('OK','Zükarr Eaves','Ryan Thorley'),
  '6178':('FL','Mary Ratliff','Jacob Thorley'),'6838':('FL','Mary Ratliff','Jacob Thorley'),
  '10034':('FL','Mary Ratliff','Ryan Thorley'),'35242':('FL','Brad Denley','Jacob Thorley'),
  '37566':('FL','Mary Ratliff','Ryan Thorley'),'38609':('FL','Brad Denley','Jacob Thorley'),
