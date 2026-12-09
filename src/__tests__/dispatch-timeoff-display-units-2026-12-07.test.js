@@ -72,24 +72,42 @@ describe('AdminGrantCarryoverTab -- display-units Settings control', () => {
     return { container, root, saveTimeOffPolicies };
   }
 
-  it('defaults to "Days" selected and hides the hours-per-day input', async () => {
+  // 2026-12-09: the single flat "Display units" control was widened to one independent block
+  // per bucket (Vacation/PTO/Holiday) -- see dispatch-timeoff-per-bucket-display-units-2026-12-09
+  // .test.js for the per-bucket coverage. These two tests are updated in place (not deleted) to
+  // match the new three-block UI, since they're exercising the same screen.
+  it('defaults every bucket block to "Days" selected and hides the hours-per-day input', async () => {
     const { container } = await mount({ vacationDaysPerYear: 10, ptoDaysPerYear: 5, displayUnit: 'days', hoursPerDay: 8 });
     expect(container.textContent).toContain('Display units');
-    expect(container.textContent).toContain('Days');
-    expect(container.textContent).toContain('Hours');
+    expect(container.textContent).toContain('Vacation display units');
+    expect(container.textContent).toContain('PTO display units');
+    expect(container.textContent).toContain('Holiday display units');
     expect(container.textContent).not.toContain('Hours per day');
   });
 
-  it('switching to Hours reveals the "Hours per day" input, and Save persists both fields', async () => {
+  it('switching PTO alone to Hours reveals ITS "Hours per day" input and Save persists only a PTO override, leaving Vacation/Holiday untouched', async () => {
     const { container, saveTimeOffPolicies } = await mount({ vacationDaysPerYear: 10, ptoDaysPerYear: 5, displayUnit: 'days', hoursPerDay: 8 });
-    const hoursPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'Hours');
+    // querySelectorAll('div') is document (pre-)order, so the per-bucket BLOCK div (containing
+    // the "PTO display units" heading as its first child, then its own Days/Hours pills) is
+    // itself the first match whose textContent starts with that string -- not its parent (the
+    // whole "Display units" section wrapper, which would also match and would wrongly scope the
+    // lookup to all three blocks' buttons at once).
+    const ptoBlock = [...container.querySelectorAll('div')].find(d => d.textContent.startsWith('PTO display units'));
+    const hoursPill = [...ptoBlock.querySelectorAll('button')].find(b => b.textContent === 'Hours');
     expect(hoursPill).toBeTruthy();
     await act(async () => { hoursPill.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Hours per day');
 
     const saveBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Save defaults');
     await act(async () => { saveBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(saveTimeOffPolicies).toHaveBeenCalledWith(expect.objectContaining({ displayUnit: 'hours', hoursPerDay: 8 }));
+    expect(saveTimeOffPolicies).toHaveBeenCalledWith(expect.objectContaining({
+      unitsByBucket: { pto: { displayUnit: 'hours', hoursPerDay: 8 } },
+    }));
+    // The flat org-wide fields are untouched by this -- only the per-bucket map changed.
+    const savedArg = saveTimeOffPolicies.mock.calls[0][0];
+    expect(savedArg.displayUnit).toBe('days');
+    expect(savedArg.unitsByBucket.vacation).toBeUndefined();
+    expect(savedArg.unitsByBucket.holiday).toBeUndefined();
   });
 
   it('a null policies prop (never loaded yet) still renders without crashing, defaulting to days', async () => {

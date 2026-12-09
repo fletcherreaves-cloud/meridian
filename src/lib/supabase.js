@@ -9099,6 +9099,18 @@ export async function loadTimeOffPolicies() {
     // controls how a day figure is FORMATTED for a human to read. See engine/time-off.js's
     // fmtDaysAmount/fmtDaysCount, the two formatters every display call site routes through.
     displayUnit: data.display_unit || 'days', hoursPerDay: Number(data.hours_per_day ?? 8),
+    // Per-bucket display-unit overrides (owner ask, 2026-12-09: "make it for each time off type
+    // (vacation, PTO and holiday)... want flexibility to do so on any"). Stored as one JSONB
+    // column (`units_by_bucket`) rather than six new flat columns -- see
+    // supabase/schema-time-off-units-by-bucket-2026-12-09.sql's header for why, and NOTE that
+    // migration has NOT been run against the live DB yet (flagged in this dispatch's report).
+    // A bucket missing from this map (including every bucket, before that migration runs or for
+    // an org that hasn't visited the new per-bucket Settings UI) is not an error -- every
+    // formatter in engine/time-off.js falls back to the flat displayUnit/hoursPerDay above for
+    // exactly that bucket, so nothing regresses. `data.units_by_bucket` is already a JS object
+    // when the column exists and is non-null (PostgREST decodes JSONB for us); default to {} so
+    // `policies.unitsByBucket.pto` etc. is always safe to read without an extra null check.
+    unitsByBucket: data.units_by_bucket || {},
     // Vacation self-service lockdown (owner ask, 2026-12-07) -- "the eligible employees are
     // required to commit to their vacations prior to the year beginning... lock down the
     // ability to a user to actually use this app to request a vacation day, rather notify them
@@ -9129,6 +9141,10 @@ export async function saveTimeOffPolicies(patch) {
   if (patch.prorationMethod != null) row.proration_method = patch.prorationMethod;
   if (patch.displayUnit != null) row.display_unit = patch.displayUnit;
   if (patch.hoursPerDay != null) row.hours_per_day = patch.hoursPerDay;
+  // Per-bucket overrides (2026-12-09) -- see loadTimeOffPolicies' matching comment. Written
+  // whole (not merged server-side) since the admin UI always edits the full map client-side and
+  // sends the whole `form` object back through this same patch on every Save.
+  if (patch.unitsByBucket !== undefined) row.units_by_bucket = patch.unitsByBucket || {};
   if (patch.vacationSelfServiceLocked != null) row.vacation_self_service_locked = !!patch.vacationSelfServiceLocked;
   if (patch.vacationLockedMessage !== undefined) row.vacation_locked_message = patch.vacationLockedMessage?.trim() || null;
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
