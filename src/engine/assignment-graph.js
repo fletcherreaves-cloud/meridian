@@ -117,6 +117,31 @@ export function resolveScope(person, date, rows, _path = []) {
   return [...stores];
 }
 
+// Shared walk-up loop behind whoOversees()/whoOverseesPerson() below: starting at ANY
+// (targetType, target) pair, repeatedly find the current holder and then walk up to "who holds
+// the PERSON that just-found holder is" -- i.e. the reports-to chain in increasing seniority.
+// Pulled out as its own function (dispatch: force-relogin hierarchy widening, 2026-12-09) so a
+// walk can start from a 'person' target directly (whoOverseesPerson, for a district/patch-level
+// target with no single store of their own -- an AS/OM/DO/VP) without a second copy of this loop
+// or of its cycle-detection. whoOversees() itself is unchanged behavior -- this is a pure
+// extraction, not a rewrite (same existing tests cover it unchanged).
+function _walkUp(targetType, target, date, rows) {
+  const chain = [];
+  const seen = new Set();
+  let curType = targetType, cur = target;
+  for (;;) {
+    const holder = currentHolderOfTarget(curType, cur, date, rows);
+    if (!holder) break;
+    const personKey = _key(holder.person);
+    if (seen.has(personKey)) throw new AssignmentCycleError([...chain.map(c => _key(c.person)), personKey]);
+    seen.add(personKey);
+    chain.push(holder);
+    curType = 'person';
+    cur = holder.person;
+  }
+  return chain;
+}
+
 // The INVERSE of resolveScope(): every person responsible for store `loc` as-of `date`, walking
 // UP the reports-to chain -- e.g. [GM row, AS row, OM row, DO row], each the winning
 // currentHolderOfTarget() at that rung. Needed for review ROUTING (store -> who reviews/oversees
@@ -124,20 +149,24 @@ export function resolveScope(person, date, rows, _path = []) {
 // Returns [] if nobody is currently assigned to the store at all. Throws AssignmentCycleError on
 // a cycle, same as resolveScope().
 export function whoOversees(loc, date, rows) {
-  const chain = [];
-  const seen = new Set();
-  let targetType = 'store', target = unpadLoc(loc);
-  for (;;) {
-    const holder = currentHolderOfTarget(targetType, target, date, rows);
-    if (!holder) break;
-    const personKey = _key(holder.person);
-    if (seen.has(personKey)) throw new AssignmentCycleError([...chain.map(c => _key(c.person)), personKey]);
-    seen.add(personKey);
-    chain.push(holder);
-    targetType = 'person';
-    target = holder.person;
-  }
-  return chain;
+  return _walkUp('store', unpadLoc(loc), date, rows);
+}
+
+// The sibling of whoOversees() that starts the SAME walk-up from a PERSON target directly,
+// instead of a store (dispatch: force-relogin hierarchy widening, 2026-12-09). Needed because a
+// district/patch-level person (AS/OM/DO/VP) has no single store of their own to start
+// whoOversees() from -- e.g. force-relogin's "does the caller oversee THIS target" check has to
+// cover a target who IS themselves a mid-ladder supervisor, not just a store-level employee.
+// `personKey` is the SAME identity space whoOversees()'s chain entries use for `.person`
+// (a geid for a roster-sourced person, a plain supervisor name string for AS/OM/DO -- see this
+// file's header comment) -- callers pass a roster row's own `personKey`/`person` field, never a
+// profiles.id. Returns [] if nobody is currently assigned to oversee that person at all (e.g.
+// they are the top of their own chain, or have no assignment row naming them as a target).
+// Throws AssignmentCycleError on a cycle, same as whoOversees().
+export function whoOverseesPerson(personKey, date, rows) {
+  const p = _key(personKey);
+  if (!p) return [];
+  return _walkUp('person', p, date, rows);
 }
 
 // Dispatch #151 (Performance Review continuity, Phase 3b) — thin client-side wrapper around
@@ -162,6 +191,22 @@ export function personOversees(person, loc, date, rows) {
   if (!want) return false;
   try {
     return whoOversees(loc, date, rows).some(r => _key(r.person) === want);
+  } catch (e) {
+    if (e instanceof AssignmentCycleError) return false;
+    throw e;
+  }
+}
+
+// The whoOverseesPerson() sibling of personOversees() above -- same UI-gating shape (catches
+// AssignmentCycleError -> false rather than throwing, safe on a malformed/unknown person), but
+// for "does `person` oversee THIS OTHER PERSON" rather than "does `person` oversee THIS STORE".
+// Used by the force-relogin hierarchy check (AdminUsersTab) for a target who is themselves a
+// district/patch-level supervisor with no single store (see whoOverseesPerson()'s own comment).
+export function personOverseesPerson(person, targetPersonKey, date, rows) {
+  const want = _key(person);
+  if (!want) return false;
+  try {
+    return whoOverseesPerson(targetPersonKey, date, rows).some(r => _key(r.person) === want);
   } catch (e) {
     if (e instanceof AssignmentCycleError) return false;
     throw e;

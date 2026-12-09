@@ -9239,8 +9239,11 @@ export async function verifyTimeOffPin(pin) {
   return { ok: !!data?.ok, locked: !!data?.locked, noPin: !!data?.no_pin, retryAt: data?.retry_at || null };
 }
 
-// Admin action -- see admin_force_relogin()'s own comment for the explicit admin/owner check
-// done server-side (never trust a client-side role check alone for this). Writes a
+// Admin/approver action -- see admin_force_relogin()'s own comment (schema-force-relogin-
+// hierarchy-2026-12-09.sql) for the real server-side check: admin/owner unconditionally, OR the
+// caller's own staff_assignments hierarchy reaching the target, never a client-side role check
+// alone (the client's own gating in AdminUsersTab's iOverseeRow() only decides whether the button
+// renders -- this RPC's own check is the actual boundary). Writes a
 // time_off_audit_log entry for traceability, same convention grantTimeOffAdmin/revokeTimeOffAdmin
 // already follow just above -- this isn't strictly a Time Off action, but it's the one audit
 // trail this app has, and "who forced whose session to re-authenticate, and when" is exactly the

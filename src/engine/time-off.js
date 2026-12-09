@@ -13,7 +13,7 @@
 //      disagree" caution).
 import { unpadLoc } from '../constants.js';
 import { DEFAULT_ROLES } from './permissions.js';
-import { currentHolderOfTarget, directTargetsOf, whoOversees, AssignmentCycleError } from './assignment-graph.js';
+import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
 import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
@@ -800,6 +800,49 @@ export function nextOverseerOf({ personKey, asOfDate, staffAssignments = [] }) {
   // starts from a store).
   const holder = currentHolderOfTarget('person', personKey, asOfDate, staffAssignments);
   return holder ? holder.person : null;
+}
+
+// ── Force-relogin hierarchy check (owner ask, live, 2026-12-08/09) — pure, exported so it is
+// directly testable without rendering AdminUsersTab. "Any approver... whether they are primary
+// approver or not. If the team is under their hierarchy, then they should be able to reset." --
+// deliberately NOT the routing table's primary/secondary step_order (a different concept, see
+// this function's call site in src/views/time-off.js for the full rationale); this is the SAME
+// staff_assignments reports-to graph whoOversees()/PersonDrilldownModal's "Reports to:" line
+// already walk. `callerPerson` is the CALLER's own profiles.person (the identity space
+// staff_assignments/`roster[].personKey` share), never a profiles.id. `targetRow` is one row from
+// buildEligibleRoster()'s output -- only `.loc` (store-scoped target) and `.personKey`
+// (district/patch-scoped target, or any target with a resolvable identity) are read. Mirrored
+// server-side by admin_force_relogin()/person_oversees_target()
+// (schema-force-relogin-hierarchy-2026-12-09.sql) -- that RPC's own check is the real security
+// boundary; this is only what decides whether the button renders at all.
+export function callerOverseesForTarget({ callerPerson, targetRow, staffAssignments = [], asOfDate = new Date() }) {
+  if (!callerPerson || !targetRow) return false;
+  if (targetRow.loc && personOversees(callerPerson, targetRow.loc, asOfDate, staffAssignments)) return true;
+  if (targetRow.personKey && personOverseesPerson(callerPerson, targetRow.personKey, asOfDate, staffAssignments)) return true;
+  return false;
+}
+
+// ── "My People" (owner ask, live, 2026-12-09 follow-up) — every roster row this caller's own
+// hierarchy reaches, for a dedicated view+reset-login-only surface (src/views/time-off.js's
+// MyPeopleTab) given to a non-admin approver. Owner's exact words: "Approvers will need to be
+// able to manage and see their team... I just want them to see their people and be able to reset
+// login if needed. No add or remove abilities for them." Reuses callerOverseesForTarget() above
+// -- the SAME predicate the force-relogin button's own gate uses -- so "who shows up in this
+// list" and "who the button actually works on" are structurally the same population, never two
+// definitions that could drift apart.
+//
+// Self-excluded by personKey: a store-scoped self-check would otherwise trivially include the
+// caller's OWN row too (whoOversees(loc) includes that store's own direct holder -- e.g. a GM
+// checked against their own store -- as its first rung, by design, for the button's own use case
+// of "does this OTHER row's store fall under me"). "My People" showing the viewer their own row
+// isn't what "see your team" means, so it's dropped here -- the same explicit self-exclusion
+// buildDirectReports() already applies for its own "My Team" population, just expressed against
+// the full-hierarchy predicate instead of the one-level one.
+export function rosterUnderHierarchy({ callerPerson, roster = [], staffAssignments = [], asOfDate = new Date() }) {
+  if (!callerPerson) return [];
+  const self = _key(callerPerson);
+  return roster.filter(row => _key(row.personKey) !== self
+    && callerOverseesForTarget({ callerPerson, targetRow: row, staffAssignments, asOfDate }));
 }
 
 // ============================================================================

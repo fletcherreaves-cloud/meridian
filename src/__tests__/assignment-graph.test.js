@@ -13,6 +13,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   currentHolderOfTarget, directTargetsOf, resolveScope, whoOversees, personOversees,
+  whoOverseesPerson, personOverseesPerson,
   AssignmentCycleError,
 } from '../engine/assignment-graph.js';
 
@@ -216,5 +217,78 @@ describe('personOversees — client-side UI-gating wrapper around whoOversees()'
     expect(personOversees('New', '3708', '2026-07-21', reassign)).toBe(false);
     expect(personOversees('New', '3708', '2026-07-22', reassign)).toBe(true);
     expect(personOversees('Old', '3708', '2026-07-22', reassign)).toBe(false);
+  });
+});
+
+// ── whoOverseesPerson / personOverseesPerson — the force-relogin hierarchy widening's
+// person-starting siblings of whoOversees()/personOversees() (dispatch, 2026-12-09). Needed for a
+// TARGET who is themselves a district/patch-level supervisor (AS/OM/DO/VP) with no single store
+// of their own to start a whoOversees()-style walk from. Same mixedLevelGraph fixture.
+describe('whoOverseesPerson — walks the SAME chain as whoOversees(), starting from a person target instead of a store', () => {
+  const rows = mixedLevelGraph();
+
+  it('walking up from AS2 directly gives the same chain whoOversees(104) gives, minus AS2 itself', () => {
+    const viaStore = whoOversees('104', '2026-08-01', rows).map(r => r.person);
+    const viaPerson = whoOverseesPerson('AS2', '2026-08-01', rows).map(r => r.person);
+    expect(viaStore).toEqual(['AS2', 'OM1', 'DO1']);
+    expect(viaPerson).toEqual(['OM1', 'DO1']);
+  });
+
+  it('walking up from a standalone AS (AS3) reaches the DO directly, no OM in between', () => {
+    expect(whoOverseesPerson('AS3', '2026-08-01', rows).map(r => r.person)).toEqual(['DO1']);
+  });
+
+  it('a person nobody is assigned over (the top of their own chain) resolves to an empty chain, not an error', () => {
+    expect(whoOverseesPerson('DO1', '2026-08-01', rows)).toEqual([]);
+  });
+
+  it('an unknown/empty person key resolves to an empty chain', () => {
+    expect(whoOverseesPerson('Nobody', '2026-08-01', rows)).toEqual([]);
+    expect(whoOverseesPerson('', '2026-08-01', rows)).toEqual([]);
+    expect(whoOverseesPerson(null, '2026-08-01', rows)).toEqual([]);
+  });
+
+  it('throws on a cycle, same as whoOversees()', () => {
+    const cyclic = [
+      { person: 'A', role: 'om', target_type: 'person', target: 'B', start: '' },
+      { person: 'B', role: 'om', target_type: 'person', target: 'A', start: '' },
+    ];
+    expect(() => whoOverseesPerson('B', '2026-08-01', cyclic)).toThrow(AssignmentCycleError);
+  });
+});
+
+describe('personOverseesPerson — UI-gating wrapper around whoOverseesPerson(), mirroring personOversees()', () => {
+  const rows = mixedLevelGraph();
+
+  it('an OM oversees the AS reporting to it', () => {
+    expect(personOverseesPerson('OM1', 'AS2', '2026-08-01', rows)).toBe(true);
+    expect(personOverseesPerson('OM1', 'AS1', '2026-08-01', rows)).toBe(true);
+  });
+
+  it('a DO oversees a person reached through EITHER branch of a mixed-level assignment', () => {
+    expect(personOverseesPerson('DO1', 'AS2', '2026-08-01', rows)).toBe(true); // via OM1
+    expect(personOverseesPerson('DO1', 'AS3', '2026-08-01', rows)).toBe(true); // standalone
+  });
+
+  it('a peer AS does not oversee another AS\'s own identity', () => {
+    expect(personOverseesPerson('AS3', 'AS1', '2026-08-01', rows)).toBe(false);
+  });
+
+  it('a person does not oversee themselves (the walk starts ONE rung above the target, unlike whoOversees() which includes the store\'s own direct holder)', () => {
+    expect(personOverseesPerson('AS1', 'AS1', '2026-08-01', rows)).toBe(false);
+  });
+
+  it('unknown/empty caller or target returns false, not an error', () => {
+    expect(personOverseesPerson('', 'AS1', '2026-08-01', rows)).toBe(false);
+    expect(personOverseesPerson('OM1', '', '2026-08-01', rows)).toBe(false);
+    expect(personOverseesPerson('Nobody', 'AS1', '2026-08-01', rows)).toBe(false);
+  });
+
+  it('returns false (not a throw) on a cyclic graph', () => {
+    const cyclic = [
+      { person: 'A', role: 'om', target_type: 'person', target: 'B', start: '' },
+      { person: 'B', role: 'om', target_type: 'person', target: 'A', start: '' },
+    ];
+    expect(personOverseesPerson('C', 'B', '2026-08-01', cyclic)).toBe(false);
   });
 });
