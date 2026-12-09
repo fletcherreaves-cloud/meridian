@@ -3941,6 +3941,18 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
       console.log(`[Meridian] qsr act summary via rollup TABLE — ${out.length} rows, ${Math.ceil(rows.length / PAGE)} request(s)`);
       return _finalizeQsrAct(out);
     }
+    // Zero rows after a DELTA fetch (`since` set) is the normal, expected shape of "nothing
+    // has refreshed since last sync" — the probe above already proved the table has real data
+    // for this window, just none of it newer than `since`. Measured live 2026-12-09: this was
+    // being treated as "table unavailable" and triggering the full ~40-request hourly-pagination
+    // fallback on every call where the delta happened to be empty (the common case, not the
+    // exception) — a real ~10+ second serial-request tail on an otherwise-healthy load, visible
+    // in the startup trace waterfall. A genuinely empty NON-delta window (no `since`) still falls
+    // through below, since that really can indicate the table has nothing for this range.
+    if (since) {
+      console.log('[Meridian] qsr act summary via rollup TABLE — 0 new rows since last sync (normal)');
+      return _finalizeQsrAct([]);
+    }
     // Table exists but empty for this window — fall through rather than report an
     // empty period as fact.
   }
