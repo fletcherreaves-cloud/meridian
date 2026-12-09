@@ -1,0 +1,104 @@
+# Guest Voice: SMG → Qualtrics migration plan (2026-12-09)
+
+## The ask (owner, verbatim)
+
+"12/30/26 (as early as 12/28/26) we migrate to Qualtrics for all customer survey and feedback
+reporting (surveys, replacing SMG, 800 contacts and Google reviews, which are new and expected as
+we discussed a while back) so let's come up with a name that fits for that arsenal please and
+update references throughout. You and I will dig into specifics as the new platform comes online,
+I already have access, but no data yet. The metrics, OSAT, B2B, EAD etc at unchanged from what I
+know at the moment."
+
+Reading this precisely:
+- **Timing**: officially 2026-12-30, possibly as early as 2026-12-28.
+- **What's replaced**: SMG (both the FullScale aggregate scorecard and the customer comment PDFs)
+  moves to Qualtrics.
+- **What's newly added under the same umbrella**: 800 contacts (the phone complaint/comment line)
+  and Google reviews — both explicitly new data sources folding into this same feature area, not
+  separate panels.
+- **Metrics stay put**: OSAT, Accuracy B2B, and the other existing metric definitions are
+  unchanged "from what I know at the moment" — this is a source/platform swap, not a metric
+  redefinition. (The owner wrote "EAD" — the closest real existing metric in this codebase is EAP,
+  "Experienced A Problem"; flagging the discrepancy here rather than guessing, in case EAD is a new
+  Qualtrics-specific metric to clarify once real data arrives.)
+- **No data yet**: owner has Qualtrics platform access already, but zero real data to design the
+  actual integration against. The real technical migration (new pull/parser, schema, field mapping)
+  is explicitly deferred: "we will dig into specifics as the new platform comes online."
+
+## What this session actually did (2026-12-09) — Phase 1, name + user-facing branding only
+
+**The name: "Guest Voice."** Not invented from scratch — it was already half-adopted:
+`src/app/panel-registry.js`'s nav entry has carried `label:'Guest Voice'` since the file's original
+commit (`5b563023`), while the panel's own rendered title, CLAUDE.md, and most in-code references
+still said "SMG VOICE." That was a live, pre-existing naming inconsistency (nav said one thing, the
+panel's own header said another) — this pass makes the two agree, and formalizes "Guest Voice" as
+the umbrella name going forward, explicitly covering Qualtrics surveys + 800 contacts + Google
+reviews once that data arrives, not just the SMG slice.
+
+**Changed (user-facing display text only):**
+- `src/views/smg-voice.js` — both `RoutePanelShell` `title:` strings (empty-state and main panel)
+  changed from `'SMG VOICE'` to `'Guest Voice'`, matching the nav label. Header comment updated to
+  explain the rename and point here.
+- `src/views/report-subscriptions.js` — the "My Reports" subscription tile's `label` changed from
+  `'SMG VOICE'` to `'Guest Voice'`. **The `key: 'smg-voice'` is UNCHANGED** — it's the persisted id
+  for every saved "My Reports" subscription; renaming it would silently orphan existing saved
+  reports.
+- `CLAUDE.md` — top overview line, the Panels & Modules table row, and the External Data Sources
+  table row all renamed to "Guest Voice" with this migration flagged inline.
+- Two tests updated for the label change: `src/__tests__/reports-hub.test.js` (tile-finder text),
+  `src/__tests__/dispatch-smg-voice-report-subscription-2026-09-18.test.js` (label assertion,
+  tightened from a loose `/SMG/i` regex match to an exact `'Guest Voice'` check since the label is
+  now fixed and known).
+
+**Deliberately NOT changed in this pass** — and why:
+- **Everything describing how data actually gets into the app today** (e.g. "Drop a
+  FullScale_Report.xlsx... or an SMG VOICE PDF for customer comments" in `smg-voice.js`'s empty
+  state; SAGE's natural-language tool descriptions in `src/views/sage.js`; the Help Guide detail
+  text in `src/engine/forecast.js`; Data Manager coverage labels in `src/views/analytics.js`;
+  `performance-reviews.js`'s auto-fill source citations). This prose is **still literally true** —
+  the data really does come from SMG today — and rewriting it now would make it inaccurate until
+  the actual cutover happens. Renaming this is Phase 2, timed to the real migration.
+- **Internal data-layer identifiers**: `ds.smgRows`, `ds.smgFullscale`, the `smg_fullscale` /
+  `smg_voice_performance` Supabase table names, the parser `type:` strings (`'smg-voice'`,
+  `'smg-fullscale'`) in `src/parsers/index.js`, `src/engine/metric-provenance.js`'s `system: 'SMG
+  VOICE'` / `table: 'smg_fullscale'` taxonomy values (used as real cross-referenced data, not just
+  display text — e.g. `src/views/metric-lineage.js`'s color-map keys off these exact strings), and
+  SAGE's `query_smg` tool name (would need an edge-function redeploy to take effect). These are
+  tightly coupled to the real data layer and will very likely need a genuine redesign once the real
+  Qualtrics/800-contacts/Google-reviews field mapping is known — renaming them blind now, before
+  that design exists, risks doing the work twice.
+- **Historical `src/app/changelog/*.js` entries** — never retroactively rewritten, standing rule.
+- **`src/views/task-queue.js`'s seed items** (e.g. `seed-smg-cal`) — historical roadmap records,
+  not live UI text.
+
+## Phase 2 — the real migration (owner: "we'll dig into specifics as the new platform comes online")
+
+Not started. Do this once real Qualtrics access produces actual data to design against — expected
+window 2026-12-28 through 2026-12-30:
+
+1. **Confirm the exact metric set** against real Qualtrics output — verify OSAT/Accuracy B2B/EAP
+   (or EAD, if that's a real distinct Qualtrics metric — clarify with the owner) map cleanly, flag
+   anything that doesn't.
+2. **Design the new data model**: does Qualtrics expose an API (per this repo's standing "API over
+   email" rule — pull the API, don't wait on manual uploads or emailed exports, per CLAUDE.md's Dev
+   Rules)? What about 800 contacts and Google reviews — do those have their own APIs, or do they
+   need their own manual-upload fallback like SMG does today? New or renamed Supabase tables as
+   needed (following CLAUDE.md's standing live-session DDL authorization), with RLS/`tenant_id`
+   like every other stream.
+3. **Build the new pull/parser** — likely a new `scripts/qualtrics-*.mjs` following the existing
+   two-path-auth pattern other automated pulls use, or new parser(s) in `src/parsers/index.js` if
+   manual upload stays the fallback path.
+4. **Only then** do the deeper internal rename: `ds.smgRows`/`ds.smgFullscale` → whatever the new
+   shape needs, `metric-provenance.js`'s `system`/`table` taxonomy, `metric-lineage.js`'s color map,
+   SAGE's `query_smg` tool (rename + redeploy `sage-chat`), parser `type:` strings, Data Manager
+   labels, and every remaining prose reference this Phase 1 pass deliberately left alone. Grep for
+   `SMG` across `src/` again at that point — this file's own survey (2026-12-09) found ~150 matches
+   across ~30 files; expect most of them to need a look, not necessarily a change (some may stay as
+   historical "migrated from SMG" context).
+5. **Fold in 800 contacts and Google reviews** as genuinely new data under the Guest Voice umbrella
+   — not bolted onto the existing SMG-shaped tables, since neither is SMG-sourced data today.
+
+## Status
+
+Phase 1 (name + user-facing branding) shipped this session. Phase 2 (real data migration) is
+explicitly future work, gated on the owner having real Qualtrics data to design against.

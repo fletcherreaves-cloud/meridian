@@ -6,7 +6,7 @@
 
 ## What Is Meridian
 
-Meridian is a full-stack operations analytics platform for a McDonald's franchise owner (~27 stores in Florida and Oklahoma). It replaces disconnected spreadsheets by aggregating data from LifeLenz (labor/scheduling), QSRSoft (P&L/food cost), SMG VOICE (customer satisfaction), daily ops reports, and more into a unified dashboard.
+Meridian is a full-stack operations analytics platform for a McDonald's franchise owner (~27 stores in Florida and Oklahoma). It replaces disconnected spreadsheets by aggregating data from LifeLenz (labor/scheduling), QSRSoft (P&L/food cost), Guest Voice (customer satisfaction — SMG today, migrating to Qualtrics 2026-12-28/30, see below), daily ops reports, and more into a unified dashboard.
 
 Long-term vision: a restaurant management **intelligence system** — not just a data viewer — that helps owners and operators manage performance, coach GMs, and run the business with data they currently can't access in one place.
 
@@ -80,7 +80,7 @@ scripts/               — lifelenz-pull.mjs, qsrsoft-ebos-pull.mjs, qsrsoft-dar
 | QSRSoft eBOS Purchases | ✅ Automated | GitHub Actions daily 10:00 UTC, Playwright auth, all 27 stores → `qsr_ebos_daily` |
 | QSRSoft Daily Activity (DAR) | ✅ Automated | GitHub Actions daily 10:00 UTC, Playwright auth, all 27 stores/hour → `qsr_daily_activity` |
 | QSRSoft P&L / Food Cost | 🔄 Partial | Email pipeline: Apps Script → Edge Function; also manual CSV upload |
-| SMG VOICE (CSAT) | 📤 Manual | PDF drop (comments) + Excel drop (FullScale aggregate) |
+| Guest Voice (CSAT, SMG today) | 📤 Manual | PDF drop (comments) + Excel drop (FullScale aggregate) — migrating to Qualtrics 2026-12-28/30, see Panels & Modules below |
 | Operations Report | 📤 Manual | Excel upload |
 | FOB / Food Cost | 📤 Manual | Excel upload → `ds.fobRows` |
 | Monthly Targets | 📤 Manual | Excel drop → auto-saved to Supabase `monthly_targets` |
@@ -280,7 +280,7 @@ onboarding, but the underlying RLS mechanism itself is no longer an open questio
 | Labor Tools + LifeLenz | ✅ | Scheduling intelligence, synced daily |
 | Management | ✅ | Coaching, performance reviews |
 | Inventory | ✅ | |
-| SMG VOICE | ✅ | Comments tab + FullScale scorecard; thresholds set (OSAT ≥90%, Acc B2B ≥95%) |
+| Guest Voice | ✅ | **Renamed from "SMG VOICE" 2026-12-09** (owner decision, see below — label-only so far; internal data-layer names unchanged until the real migration). Comments tab + FullScale scorecard; thresholds set (OSAT ≥90%, Acc B2B ≥95%). ⚠️ **Pending: Qualtrics migration, as early as 2026-12-28, official 2026-12-30** — Qualtrics replaces SMG for all survey/feedback reporting; 800 contacts and Google reviews (new) fold into this same panel. Metric definitions (OSAT, Accuracy B2B, EAP, etc.) are unchanged per the owner as of this writing — only the source platform changes. Owner has Qualtrics access already but no data yet; full integration (new pull/parser, table design, SAGE tool wording + redeploy, the remaining internal `smg*`-prefixed identifiers) is deliberately deferred to when real data/field mappings are available — see `memory/plan-guest-voice-qualtrics-migration-2026-12-09.md`. |
 | Location Intel | ✅ | |
 | Calendar Manager | ✅ | Recurring rules |
 | Smart Targets | ✅ | |

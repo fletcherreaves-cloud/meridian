@@ -1,5 +1,11 @@
 // @ts-nocheck
-// SMG VOICE Customer Comment Panel
+// Guest Voice panel (renamed from "SMG VOICE" 2026-12-09 -- owner decision: the app is moving off
+// SMG to Qualtrics for surveys, plus 800 contacts and Google reviews, all under this one umbrella
+// name; see memory/plan-guest-voice-qualtrics-migration-2026-12-09.md). The rendered panel title
+// is now "Guest Voice" -- the file/data-layer names below are UNCHANGED for now (still literally
+// accurate: the data really is SMG-sourced until the Qualtrics cutover), deliberately deferred to
+// land together with the real Qualtrics/800-contacts/Google-reviews integration, not renamed blind
+// ahead of it.
 // Data source: ds.smgRows[] — parsed from SMG VOICE PDF comment reports
 // Row shape: { loc, storeName, reportStart, reportEnd, commentDate, visitDate, nsn, text, satisfactionLabel, score }
 import * as React from 'react';
@@ -1091,7 +1097,7 @@ export function SMGVoicePanel({ ds, stores, voicePerf, voiceDaypart, onBackfillC
   // matched ratchet-modal-backdrop-bypass.test.js's regex in the first place, so converting it
   // does NOT move that ratchet's CEILING (see that test's own comment).
   if (!rows.length && !fsRows.length && !vpRows.length && !dpRows.length) return h(RoutePanelShell, {
-    icon: '💬', title: 'SMG VOICE', onBack: onClose,
+    icon: '💬', title: 'Guest Voice', onBack: onClose,
     subtitle: h(InfoIcon, { articleKey: 'guest_voice_smg' }),
   },
     h('div', { style: { textAlign: 'center', padding: 40 } },
@@ -1109,7 +1115,7 @@ export function SMGVoicePanel({ ds, stores, voicePerf, voiceDaypart, onBackfillC
   // AttentionPanel's severity chips got under dispatch #192.
   return h(RoutePanelShell, {
     icon: '💬',
-    title: 'SMG VOICE',
+    title: 'Guest Voice',
     subtitle: h('span', null, periodLabel || undefined, h(InfoIcon, { articleKey: 'guest_voice_smg' })),
     onBack: onClose,
     headerExtra: h('div', { style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },

@@ -61,9 +61,9 @@ describe('SMGVoicePanel initialScope (My Reports saved subscription)', () => {
 });
 
 describe('report-subscriptions.js REPORTS registry', () => {
-  it('lists SMG VOICE alongside the already-shipped Calendar and Visit Readiness (PACE) reports', () => {
+  it('lists Guest Voice (key stays "smg-voice", label renamed 2026-12-09) alongside the already-shipped Calendar and Visit Readiness (PACE) reports', () => {
     expect(REPORTS.map(r => r.key)).toEqual(expect.arrayContaining(['above-store', 'calendar', 'visit-readiness', 'smg-voice']));
     const smg = REPORTS.find(r => r.key === 'smg-voice');
-    expect(smg.label).toMatch(/SMG/i);
+    expect(smg.label).toBe('Guest Voice');
   });
 });

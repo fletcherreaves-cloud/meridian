@@ -63,7 +63,7 @@ describe('ReportsHub', () => {
     const opened = [];
     const launched = [];
     ({ container, root } = await mount({ can: allowAll, onOpenPanel: (id) => opened.push(id), onLaunchSubscription: (key) => launched.push(key), onClose: () => {} }));
-    const tile = [...container.querySelectorAll('button')].find(b => b.textContent.includes('SMG VOICE'));
+    const tile = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Guest Voice'));
     await act(async () => { tile.click(); });
     expect(launched).toEqual(['smg-voice']);
     expect(opened).toEqual([]);
