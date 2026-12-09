@@ -705,7 +705,7 @@ function GroupsEditor({S, onUpdate, field, title, note}) {
   );
 }
 
-function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClearAll, onOpenStoreNotes, onOpenAdmin, onOpenRoleExplainer}) {
+function Settings({settings, onUpdate, onClose, userRole, isDeveloper, accessibleLocs, onClearAll, onOpenStoreNotes, onOpenAdmin, onOpenRoleExplainer}) {
   const S=settings;
   const [activeSection, setActiveSection] = useState('identity');
 
@@ -730,9 +730,16 @@ function Settings({settings, onUpdate, onClose, userRole, accessibleLocs, onClea
               ...(onOpenAdmin?[['users','👥 Users']]:[]),
               // ⚠️ CORRECTED (RBAC audit, 2026-09-16): 'developer' is not a real profiles.role
               // value (the live DB constraint allows admin/owner/vp/do/om/area_supervisor/gm/
-              // sm_am_dm/manager, per src/engine/permissions.js's DEFAULT_ROLES) -- both tabs
+              // sm_am_dm/manager, per src/engine/permissions.js's DEFAULT_ROLES) -- all three tabs
               // below were previously unreachable by any real profile, including the owner's own.
-              ...(userRole==='admin'||userRole==='owner'?[['dev','🛠 Dev']]:[]),
+              // ⚠️ CHANGED 2026-12-09 (RBAC dispatch, owner go-ahead): "🛠 Dev" specifically is now
+              // gated by the independent, additive `profiles.is_developer` flag, not role --
+              // this is genuinely engineering-only capability, which the owner was explicit
+              // should NOT follow a business owner/operator's admin/owner-tier role. "🗄 Data" and
+              // "🔄 Data Pulls" are UNCHANGED (still admin/owner role-gated) -- those are ordinary
+              // app-wide admin capability, not engineering-only, so they stay with everything
+              // else that was deliberately left alone this pass.
+              ...(isDeveloper?[['dev','🛠 Dev']]:[]),
               ...(userRole==='admin'||userRole==='owner'?[['data','🗄 Data']]:[]),
               ...(userRole==='admin'||userRole==='owner'?[['pulls','🔄 Data Pulls']]:[])]
           .map(([k,l])=>div({key:k,

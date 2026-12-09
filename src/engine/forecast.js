@@ -1178,7 +1178,9 @@ const KB_ARTICLES = {
     summary: 'The 9 real roles, what each one can see, and how to change a user\'s role or store access.',
     detail: '**The 9 real roles, most access to least** (`profiles.role`\'s DB CHECK constraint — these are the only 9 values that exist; a different string, including the literal word "developer" or "office_staff", matches nothing):\n\n' +
       '- **Admin** (level 1) — full access, bypasses every permission check.\n' +
-      '- **Owner / Developer** (level 1) — the SAME top tier as Admin, not a separate rung above it.\n' +
+      '- **Owner / Operator** (level 1) — the SAME top tier as Admin, not a separate rung above it. ' +
+      '(Genuine engineering/developer-only capability is a separate, additive `is_developer` flag on the ' +
+      'profile, independent of role — see the "🛠 Dev" Settings section and the Panel Manager\'s systemwide kill switch.)\n' +
       '- **VP** (level 2) — multi-district.\n' +
       '- **DO** (District Ops, level 3) — district-level.\n' +
       '- **Manager** (level 3) — the pre-existing/default role; **every new signup lands here**, not at the top.\n' +

@@ -1966,18 +1966,12 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
 // selectable here, including admin/owner/office_staff; DEFAULT_ROLES' own array order already
 // puts office_staff last, right after manager, which is exactly where a brand-new, non-operational
 // utility role belongs in this list (see permissions.js's own placement comment on office_staff).
-// 'owner' is relabeled "Owner / Operator" in THIS dropdown only (separate owner ask, same night:
-// two different meanings of "owner" need to stay distinct). DEFAULT_ROLES' own 'owner' label stays
-// "Owner / Developer" everywhere else in the app (admin.js's Users tab, the View-As sandbox,
-// permissions.js's own descriptions) because in every one of those contexts the real owner-tier
-// account is Fletcher, the app's literal owner and developer. This modal is different: roster-
-// based invite only works for people LifeLenz/QSRSoft actually employs, so this manual form is the
-// ONE path to add someone who never appears in either roster -- and the person most likely to
-// need owner-tier access through that path is a business owner/operator (a franchise partner, a
-// second trusted operator per the beta-deployment plan), not "the developer." The value sent to
-// profiles.role is still the same 'owner' id and carries the same OWNER_PERMS tier -- only the
-// label shown in this one dropdown changes.
-const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES.map(r => r.id === 'owner' ? { ...r, label: 'Owner / Operator' } : r);
+// This used to re-label 'owner' as "Owner / Operator" in THIS dropdown ONLY, because the global
+// DEFAULT_ROLES label still read "Owner / Developer" everywhere else at the time (2026-12-06).
+// Folded away 2026-12-09 (owner go-ahead, same RBAC dispatch that added profiles.is_developer):
+// the GLOBAL label is now "Owner / Operator" (permissions.js's DEFAULT_ROLES itself), so this
+// one-dropdown override is redundant -- just use the real list.
+const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES;
 
 // Position tag suggestions (owner ask, 2026-12-08) -- a free-text field (datalist, not a hard
 // enum) so it never needs a schema migration for a new title; these are just the common ones

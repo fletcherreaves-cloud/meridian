@@ -1,13 +1,14 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin } from '../lib/supabase.js';
+import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact } from '../lib/supabase.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
 import {
   PERMISSION_GROUPS, DEFAULT_ROLES,
   getOrgRoles, saveOrgRoles, pushOrgRolesToSupabase,
-  defaultPermissionsForLevel, makeRoleId,
+  defaultPermissionsForLevel, makeRoleId, getRoleById,
   hasPermission, canManageRole,
   timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows,
+  resolvePanelOverride, canSeePanel,
 } from '../engine/permissions.js';
 import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
@@ -19,6 +20,7 @@ import {
   loadStaffAssignments, saveStaffAssignment, deleteStaffAssignment, setPrimaryStaffAssignment,
 } from '../lib/supabase.js';
 import { resolveScope, AssignmentCycleError } from '../engine/assignment-graph.js';
+import { isSyntheticLifelenzEmail } from '../engine/time-off.js';
 import { BulkImportTool } from './bulk-import.js';
 
 const h    = React.createElement;
@@ -254,6 +256,162 @@ function UserPanelAccessModal({ user, onClose }) {
   );
 }
 
+// ── Per-user Profile + Permissions Report (owner ask, 2026-12-09, same RBAC dispatch as
+// is_developer/Owner-Operator relabel) -- "Somewhere in app we need to be able to generate a
+// report that shows by user what their profile is... personal info on hand as well as app
+// permissions granted." Placed here, as a per-row action button alongside UsersTab's existing
+// "🧩 Panel Access" (above), rather than as a new Time Off tab -- this is a read-only VIEW of a
+// profile + its resolved permissions, for ANY user including admin/owner (Time Off's own
+// AdminReportsTab family is scoped to ELIGIBLE_ROLES only, deliberately excluding admin/owner --
+// see engine/time-off.js's buildEligibleRoster comment -- which would make this report invisible
+// for the two roles most likely to be audited). Same IA pattern UserPanelAccessModal and
+// LocationsEditorModal already use: a button in the Users table row opens a modal scoped to that
+// one person.
+//
+// Visibility: gated the SAME way the rest of this Users table already is -- only rendered for a
+// `fullAccess` (users.manage.all) viewer, via AdminPanel's existing gate on the whole Users tab
+// (see AdminPanel's `tab==='users' && fullAccess && h(UsersTab,...)` below). Per CLAUDE.md's PII
+// section ("Employee NAME visibility follows existing role/scope gates, not a separate stricter
+// rule") this report invents NO new, separate visibility standard. Wage data specifically
+// (hourly_pay_rate) is NOT shown at all -- `loadEmployeeTenure()`'s own select carries it, but
+// this report never calls that loader; the only hire-date source used is
+// `loadProfileRosterDates()` (profiles.hire_date), which CLAUDE.md's own schema comment confirms
+// is the deliberately NON-wage-gated twin of the LifeLenz roster's hire_date. `viewerCanSeePayroll`
+// is threaded through anyway and reserved for if a wage field is ever added here later -- so a
+// payroll.view check already exists at the call site rather than needing to be remembered then.
+//
+// Does NOT build multi-role assignment (explicitly out of scope, deferred pending its own RBAC
+// pass -- same 24+ hardcoded-role-literal RLS risk as the is_developer near-miss this session
+// already caught once) -- renders today's real single-role model (`user.role`) as-is.
+export function UserProfileReportModal({ user, orgRoles, userRole, onClose }) {
+  const [overrides, setOverrides] = useState(null); // panel_access_overrides rows (user + role scope), null = loading
+  const [rosterDate, setRosterDate] = useState(undefined); // {hireDate, jobTitleCode, jobTitleStartedAt} | null, undefined = loading
+  const [lifelenzContact, setLifelenzContact] = useState(undefined); // {email, cellPhone} | null, undefined = loading
+  const [loadError, setLoadError] = useState('');
+
+  // Non-wage-gated hire date/job-title-code twin (profiles.hire_date) -- see this function's own
+  // header comment for why this, and not loadLifelenzHireDates()/loadEmployeeTenure(), is used.
+  // viewerCanSeePayroll is NOT required for this read -- it carries no wage data.
+  const viewerCanSeePayroll = hasPermission(userRole, 'payroll.view', orgRoles);
+
+  useEffect(() => {
+    if (!supabase) { setOverrides([]); setRosterDate(null); setLifelenzContact(null); return; }
+    setLoadError('');
+    loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: [user.role] })
+      .then(setOverrides)
+      .catch(() => { setLoadError('Could not load panel access overrides.'); setOverrides([]); });
+    loadProfileRosterDates()
+      .then(rows => setRosterDate((rows || []).find(r => r.personId === user.id) || null))
+      .catch(() => setRosterDate(null));
+    // LifeLenz-sourced contact info (email/phone) -- only resolvable when this profile has a
+    // `person` (geid) mapping set (admin.js's own "Person (assignment graph)" editor, above).
+    // No mapping means no LifeLenz identity to match against -- shown as "not linked", not as an
+    // error. Matched by a simple trimmed/lowercased key, same normalization spirit as engine/
+    // time-off.js's own `_key()` (not exported) -- good enough for an exact geid match, which is
+    // what `person` holds for a roster-sourced person; this is a DISPLAY-only match, not a
+    // second identity-resolution engine -- buildEligibleRoster (Time Off) remains the canonical
+    // one for anything that writes data based on the match.
+    if (!user.person) { setLifelenzContact(null); return; }
+    const key = String(user.person).trim().toLowerCase();
+    loadLifelenzEmployeeContact()
+      .then(rows => setLifelenzContact((rows || []).find(r => String(r.personKey || '').trim().toLowerCase() === key) || null))
+      .catch(() => setLifelenzContact(null));
+  }, [user.id, user.person, user.role]);
+
+  const loading = overrides === null || rosterDate === undefined || lifelenzContact === undefined;
+
+  const roleObj = getRoleById(user.role, orgRoles);
+  const roleLabel = roleObj?.label || user.role || '(no role)';
+
+  // Store/location scope, resolved to real names -- same convention UsersTab's own `locsDisplay`
+  // uses, extended to list every name (not just a count) and to recognize an exact patch match.
+  const locs = Array.isArray(user.accessible_locs) ? user.accessible_locs : null;
+  let scopeLabel;
+  if (user.role === 'admin' || user.role === 'owner') scopeLabel = 'All stores (role bypasses accessible_locs)';
+  else if (!locs || !locs.length) scopeLabel = 'All stores (no accessible_locs restriction set)';
+  else {
+    const locSet = new Set(locs.map(String));
+    const patchMatch = Object.entries(supervisorGroups()).find(([, patchLocs]) =>
+      patchLocs.length === locSet.size && patchLocs.every(l => locSet.has(String(l))));
+    const names = locs.map(l => STORE_NAMES[l] || l);
+    scopeLabel = (patchMatch ? `${patchMatch[0]}'s patch — ` : '') + names.join(', ');
+  }
+
+  // Panel access, resolved per panel (kind: nav/optional/test-kitchen, same TOGGLABLE_PANELS
+  // filter UserPanelAccessModal's editor uses above) into a readable ALLOW/DENY/role-default
+  // list -- never raw override JSON. Reuses permissions.js's own canSeePanel/resolvePanelOverride
+  // rather than re-deriving the resolution logic (owner directive).
+  const panelRows = loading ? [] : TOGGLABLE_PANELS.map(p => {
+    const override = resolvePanelOverride(overrides, { panelId: p.id, roleId: user.role, userId: user.id });
+    const overrideScope = override == null ? null
+      : (overrides.some(o => o.scope_type === 'user' && o.scope_id === user.id && o.panel_id === p.id) ? 'user' : 'role');
+    const sees = canSeePanel(p, { roleId: user.role, userId: user.id, roles: orgRoles, overrides });
+    return { panel: p, override, overrideScope, sees };
+  });
+  const overriddenRows = panelRows.filter(r => r.override != null);
+  const deniedCount = panelRows.filter(r => !r.sees).length;
+
+  const row = (label, value) => div({ style: { display: 'flex', gap: 10, padding: '6px 0', borderBottom: `1px solid ${BDR}`, fontSize: 12 } },
+    span({ style: { color: TEXT3, flex: '0 0 170px', flexShrink: 0 } }, label),
+    span({ style: { color: TEXT, flex: 1, minWidth: 0, wordBreak: 'break-word' } }, value ?? '—'));
+
+  return h(ModalShell, {
+    title: 'Profile & Permissions Report', subtitle: user.name || user.email,
+    onClose, maxWidth: 640, scroll: true,
+  },
+    loadError && div({ style: { fontSize: 11, color: '#ef4444', lineHeight: 1.6, marginBottom: 10, padding: 10,
+      background: 'rgba(239,68,68,.08)', borderRadius: R, border: '1px solid rgba(239,68,68,.3)' } }, loadError),
+
+    div({ style: { fontSize: 10, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.5px', marginBottom: 6 } }, 'Personal info on hand'),
+    div({ style: { background: S2, borderRadius: R, border: `1px solid ${BDR}`, padding: '4px 12px', marginBottom: 16 } },
+      row('Name', user.name),
+      row('Work email (sign-in)', user.email),
+      row('LifeLenz email', loading ? 'Loading…' : (() => {
+        if (!lifelenzContact) return user.person ? 'No LifeLenz contact match for this person key' : 'No LifeLenz identity link set (Person field, below)';
+        // isSyntheticLifelenzEmail (engine/time-off.js, shipped same session this dispatch
+        // started from) -- a LifeLenz-auto-generated `@noop.lifelenz.net` placeholder for a
+        // person with no real email on file is NOT a real LifeLenz email; show that honestly
+        // rather than presenting the placeholder as if it were a usable address.
+        if (!lifelenzContact.email || isSyntheticLifelenzEmail(lifelenzContact.email)) return 'No real LifeLenz email on file (placeholder/none)';
+        return lifelenzContact.email + (lifelenzContact.email === user.email ? ' (same as sign-in)' : '');
+      })()),
+      row('Phone', loading ? 'Loading…' : (lifelenzContact?.cellPhone || '—')),
+      row('Hire date', loading ? 'Loading…' : (rosterDate?.hireDate ? new Date(rosterDate.hireDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—')),
+      row('Job title code', loading ? 'Loading…' : (rosterDate?.jobTitleCode || '—')),
+      row('Position', user.position_tag),
+      row('Person (assignment graph)', user.person),
+      row('Joined Meridian', user.created_at ? new Date(user.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null),
+    ),
+
+    div({ style: { fontSize: 10, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.5px', marginBottom: 6 } }, 'App permissions granted'),
+    div({ style: { background: S2, borderRadius: R, border: `1px solid ${BDR}`, padding: '4px 12px', marginBottom: 16 } },
+      row('Role', `${roleLabel} (level ${roleObj?.level ?? '?'})`),
+      row('Store / location scope', scopeLabel),
+      !viewerCanSeePayroll && row('Wage data', 'Hidden — you do not hold payroll.view'),
+    ),
+
+    div({ style: { fontSize: 10, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.5px', marginBottom: 6 } },
+      `Panel access overrides (${loading ? '…' : overriddenRows.length} active, out of ${panelRows.length} panels — ${loading ? '…' : deniedCount} currently denied end-to-end)`),
+    loading ? div({ style: { padding: 20, textAlign: 'center', color: TEXT3, fontSize: 12 } }, 'Loading…') :
+    (!overriddenRows.length
+      ? div({ style: { fontSize: 11.5, color: TEXT3, padding: '8px 2px', lineHeight: 1.5 } },
+          'No per-user or per-role panel_access_overrides rows apply to this person — every panel resolves purely from their role template (', roleLabel, ').')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          ...overriddenRows.map(r => div({ key: r.panel.id,
+            style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: R,
+              border: `1px solid ${r.override === 'deny' ? 'rgba(239,68,68,.35)' : 'rgba(34,197,94,.35)'}`,
+              background: r.override === 'deny' ? 'rgba(239,68,68,.06)' : 'rgba(34,197,94,.06)' } },
+            span({ style: { fontSize: 12, flexShrink: 0 } }, r.panel.icon),
+            span({ style: { fontSize: 11.5, color: TEXT, flex: 1 } }, r.panel.label),
+            span({ style: { fontSize: 9, color: TEXT3 } }, r.overrideScope === 'user' ? 'this person' : `role: ${roleLabel}`),
+            span({ style: { fontSize: 9.5, fontWeight: 700, color: r.override === 'deny' ? '#ef4444' : '#22c55e' } },
+              r.override === 'deny' ? 'DENY' : 'ALLOW'))))
+    ),
+    !loading && div({ style: { fontSize: 10, color: TEXT3, marginTop: 10, lineHeight: 1.5 } },
+      'Resolved via permissions.js\'s canSeePanel/resolvePanelOverride — a DENY wins even over an otherwise-unconditional role bypass; an ALLOW grants a panel the role template alone would hide. See "🧩 Panel Access" to change these.')
+  );
+}
+
 // ── Shared Components ──────────────────────────────────────────────────────────
 function RoleDot({ color, size = 10 }) {
   return div({style:{
@@ -271,7 +429,7 @@ function LevelBadge({ level }) {
 }
 
 // ── Users Tab ─────────────────────────────────────────────────────────────────
-function UsersTab({ orgRoles }) {
+function UsersTab({ orgRoles, userRole }) {
   const [users, setUsers]             = useState([]);
   const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState('');
@@ -297,6 +455,9 @@ function UsersTab({ orgRoles }) {
   // Per-user Panel Access modal (see PANEL_OVERRIDES_UI_ENABLED's header comment above) -- holds
   // the user row being edited, or null when the modal is closed.
   const [panelAccessUser, setPanelAccessUser] = useState(null);
+  // Per-user Profile & Permissions Report (owner ask, 2026-12-09) -- holds the user row being
+  // viewed, or null when the modal is closed. Same pattern as panelAccessUser just above.
+  const [profileReportUser, setProfileReportUser] = useState(null);
   // Dispatch #151: profiles.person — admin-set mapping onto the staff_assignments reports-to
   // graph identity space (a geid for a roster-sourced role, or a plain supervisor name string
   // for AS/OM/DO — see src/engine/assignment-graph.js's header comment). Not auto-derived (no
@@ -350,8 +511,8 @@ function UsersTab({ orgRoles }) {
   };
 
   const sortedRoles = [...orgRoles].sort((a,b)=>a.level-b.level);
-  const usersGridCols = PANEL_OVERRIDES_UI_ENABLED ? '1fr 110px 1fr 1fr 150px' : '1fr 110px 1fr 1fr';
-  const usersGridMinWidth = PANEL_OVERRIDES_UI_ENABLED ? 860 : 720;
+  const usersGridCols = PANEL_OVERRIDES_UI_ENABLED ? '1fr 110px 1fr 1fr 230px' : '1fr 110px 1fr 1fr';
+  const usersGridMinWidth = PANEL_OVERRIDES_UI_ENABLED ? 940 : 720;
 
   if (!supabase) return div({style:{padding:32,textAlign:'center',color:TEXT3,
     background:S2,borderRadius:R,border:`1px solid ${BDR}`}},
@@ -398,7 +559,7 @@ function UsersTab({ orgRoles }) {
         fontSize:10,fontWeight:700,color:TEXT3,textTransform:'uppercase',letterSpacing:'.4px',gap:12}},
         span(null,'User'), span(null,'Role'), span(null,'Accessible Stores (blank = all)'),
         span(null,'Person (assignment graph)'),
-        PANEL_OVERRIDES_UI_ENABLED && span(null,'Panel Access')
+        PANEL_OVERRIDES_UI_ENABLED && span(null,'Access / Report')
       ),
       loading && div({style:{padding:28,textAlign:'center',color:TEXT3,fontSize:12}},'Loading users…'),
       error   && div({style:{padding:14,color:'var(--crit)',fontSize:12}}, error),
@@ -478,10 +639,15 @@ function UsersTab({ orgRoles }) {
                   user.person||'Not mapped — click to set'),
                 span({style:{fontSize:10,color:TEXT3,flexShrink:0}},'✎')
               ),
-          PANEL_OVERRIDES_UI_ENABLED && btn({onClick:()=>setPanelAccessUser(user),
-            style:{padding:'4px 9px',background:'none',color:TEXT2,
-              border:`1px solid ${BDR}`,borderRadius:R,fontSize:10.5,cursor:'pointer',flexShrink:0}},
-            '🧩 Panel Access')
+          PANEL_OVERRIDES_UI_ENABLED && div({style:{display:'flex',gap:6,flexWrap:'wrap'}},
+            btn({onClick:()=>setPanelAccessUser(user),
+              style:{padding:'4px 9px',background:'none',color:TEXT2,
+                border:`1px solid ${BDR}`,borderRadius:R,fontSize:10.5,cursor:'pointer',flexShrink:0}},
+              '🧩 Panel Access'),
+            btn({onClick:()=>setProfileReportUser(user),
+              style:{padding:'4px 9px',background:'none',color:TEXT2,
+                border:`1px solid ${BDR}`,borderRadius:R,fontSize:10.5,cursor:'pointer',flexShrink:0}},
+              '📋 Report'))
         );
       })
     ),
@@ -493,6 +659,10 @@ function UsersTab({ orgRoles }) {
     panelAccessUser && h(UserPanelAccessModal, {
       user: panelAccessUser,
       onClose: () => setPanelAccessUser(null),
+    }),
+    profileReportUser && h(UserProfileReportModal, {
+      user: profileReportUser, orgRoles, userRole,
+      onClose: () => setProfileReportUser(null),
     }),
     bulkImportOpen && h(BulkImportTool, {
       profiles: users, onChanged: loadUsers, onClose: () => setBulkImportOpen(false),
@@ -1545,7 +1715,7 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
         t.label))
     ),
   },
-    tab==='users' && fullAccess && h(UsersTab,{orgRoles}),
+    tab==='users' && fullAccess && h(UsersTab,{orgRoles,userRole}),
     tab==='roles' && h(RolesTab,{orgRoles,setOrgRoles:handleSetRoles,userRole,fullAccess}),
     tab==='assignments' && fullAccess && h(AssignmentsTab),
     tab==='owners' && canOwnProjections && h(OwnersTab),

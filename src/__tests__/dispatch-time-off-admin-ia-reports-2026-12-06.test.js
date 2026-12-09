@@ -779,9 +779,13 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     }
   });
 
-  // Owner ask, 2026-12-06: "two different meanings of owner need to stay distinct" -- this modal
-  // is the one invite path for someone who never appears in a LifeLenz/QSRSoft roster (a real
-  // business owner/operator, not Fletcher), so its 'owner' option must not read as "the developer."
+  // Owner ask, 2026-12-06: "two different meanings of owner need to stay distinct" -- at the
+  // time, this modal was the ONE place relabeling 'owner' to "Owner / Operator" (a one-dropdown
+  // override in MANUAL_ROLE_OPTIONS, since the global label still read "Owner / Developer"
+  // everywhere else). ⚠️ UPDATED 2026-12-09: the owner later approved the SAME relabel globally
+  // (permissions.js's DEFAULT_ROLES itself), so this modal's one-off override was folded away --
+  // MANUAL_ROLE_OPTIONS is now just DEFAULT_ROLES. This assertion still holds, now for the
+  // simpler reason that the real global label already is "Owner / Operator."
   it('labels the owner role option "Owner / Operator", not "Owner / Developer", while keeping its value "owner"', async () => {
     const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
     const roleSelect = container.querySelector('select');
