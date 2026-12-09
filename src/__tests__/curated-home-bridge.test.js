@@ -26,7 +26,7 @@ function flag(id, over) {
 let BRIEF_FIXTURE;
 function freshBrief() {
   return {
-    // Real seeded locs (src/constants.js): 3708/24471 share supervisor Zukarr Eaves (Oklahoma),
+    // Real seeded locs (src/constants.js): 3708/24471 share supervisor Zükarr Eaves (Oklahoma),
     // 5183 is Krystiana Langford (Oklahoma, a different patch), 10034 is Brad Denley (Florida) --
     // real org data, not a parallel fixture, same stores curated-home-operator-ledger.test.js
     // already uses for the exact same reason.
@@ -85,7 +85,7 @@ describe('CuratedHomePanel — The Bridge default (owner request 2026-11-07, bui
   it('shows every real patch ranked against every other, district-wide', async () => {
     await mount({});
     expect(container.textContent).toContain('Patch Standings');
-    expect(container.textContent).toContain('Zukarr Eaves');
+    expect(container.textContent).toContain('Zükarr Eaves');
     expect(container.textContent).toContain('Krystiana Langford');
   });
 
@@ -124,13 +124,13 @@ describe('CuratedHomePanel — The Bridge default (owner request 2026-11-07, bui
   it('clicking a patch in Patch Standings drills into that patch\'s own real The Patch, scoped to only that patch\'s stores, with a way back', async () => {
     await mount({});
     const openLink = Array.from(container.querySelectorAll('span'))
-      .find(s => s.textContent === 'Open →' && s.parentElement.textContent.includes('Zukarr Eaves'));
-    expect(openLink, 'Zukarr Eaves patch-standings row not found').toBeTruthy();
+      .find(s => s.textContent === 'Open →' && s.parentElement.textContent.includes('Zükarr Eaves'));
+    expect(openLink, 'Zükarr Eaves patch-standings row not found').toBeTruthy();
     await act(async () => { openLink.parentElement.click(); });
     expect(container.textContent).toContain('Your Patch');
-    expect(container.textContent).toContain('2 stores'); // scoped to exactly Zukarr Eaves' 2 real stores, not the full district's 4
+    expect(container.textContent).toContain('2 stores'); // scoped to exactly Zükarr Eaves' 2 real stores, not the full district's 4
     expect(container.textContent).toContain('Ardmore-Broadway');
-    expect(container.textContent).not.toContain('Chickasha'); // Krystiana Langford's own patch, not Zukarr's
+    expect(container.textContent).not.toContain('Chickasha'); // Krystiana Langford's own patch, not Zükarr's
     const back = Array.from(container.querySelectorAll('button')).find(b => b.textContent.includes('Back to The Bridge'));
     expect(back).toBeTruthy();
     await act(async () => { back.click(); });

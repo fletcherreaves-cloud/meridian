@@ -20,7 +20,7 @@ describe('huddleScopeKey', () => {
   // store/patch altitude. See huddle-narrative.js's own comment for the full story.
   it('a store/patch-altitude View-As-Role simulation wins over a leftover operatorGroup setting', () => {
     expect(huddleScopeKey('store', '3708', 'Ryan Thorley')).toBe('store:3708');
-    expect(huddleScopeKey('patch', 'Zukarr Eaves', 'Ryan Thorley')).toBe('patch:Zukarr Eaves');
+    expect(huddleScopeKey('patch', 'Zükarr Eaves', 'Ryan Thorley')).toBe('patch:Zükarr Eaves');
   });
   it('operatorGroup still wins at district altitude (no narrower simulation is active there)', () => {
     expect(huddleScopeKey('district', '3708', 'Ryan Thorley')).toBe('operator:Ryan Thorley');
@@ -30,7 +30,7 @@ describe('huddleScopeKey', () => {
     expect(huddleScopeKey('store', '3708', null)).toBe('store:3708');
   });
   it('viewAsScope narrows a patch-altitude key to the specific supervisor', () => {
-    expect(huddleScopeKey('patch', 'Zukarr Eaves', null)).toBe('patch:Zukarr Eaves');
+    expect(huddleScopeKey('patch', 'Zükarr Eaves', null)).toBe('patch:Zükarr Eaves');
   });
   it('a real (non-simulated, non-operator) login just gets its own altitude as the key', () => {
     expect(huddleScopeKey('store', null, null)).toBe('store');

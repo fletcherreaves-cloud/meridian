@@ -4,12 +4,13 @@
 // "N levels above" resolver (levelsAbove). Not covered here (out of scope for this dispatch,
 // and not unit-testable from vitest at all): the schema.sql RLS policy changes -- see this
 // dispatch's PR body for what to verify live against Supabase.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   DEFAULT_ROLES, ROLE_PERMISSION_TEMPLATES, ALL_PERMISSION_KEYS,
   levelsAbove, getRoleById, hasPermission, canManageRole, defaultPermissionsForLevel,
   REVIEW_ROLE_TO_LADDER, canOverrideLockedActual, canApproveDeparture, mergeMissingDefaultRoles,
-  reconcileLadderLevels,
+  reconcileLadderLevels, reconcileKnownStaleValues,
+  savePresetSnapshot, getPresetSnapshot, clearPresetSnapshot,
 } from '../engine/permissions.js';
 
 // The 7 rungs the plan doc's decision #4 (sharpened by #6) names explicitly, bottom to top:
@@ -55,12 +56,13 @@ describe('permissions.js — DEFAULT_ROLES shape', () => {
     expect(levels[0]).toBe(7);                 // sm_am_dm sits at the bottom, level 7
   });
 
-  it('admin and manager are unchanged from the pre-dispatch 3-tier stub (id/level/color/system)', () => {
+  it('admin and manager are unchanged from the pre-dispatch 3-tier stub (id/level/color) -- except manager.system, deliberately flipped true 2026-12-09 so it can\'t be deleted in-app (it\'s the default role for new signups)', () => {
     const admin = getRoleById('admin', DEFAULT_ROLES);
     expect(admin).toMatchObject({ id: 'admin', level: 1, color: '#f59e0b', system: true });
 
     const manager = getRoleById('manager', DEFAULT_ROLES);
-    expect(manager).toMatchObject({ id: 'manager', level: 3, color: '#22c55e', system: false });
+    expect(manager).toMatchObject({ id: 'manager', level: 3, color: '#22c55e', system: true });
+    expect(typeof manager.description).toBe('string');
   });
 
   it('area_supervisor is reused (same id) as the ladder\'s AS rung, not duplicated', () => {
@@ -410,6 +412,110 @@ describe('reconcileLadderLevels()', () => {
     expect(byId.owner.level).toBeLessThan(byId.vp.level);
     expect(byId.area_supervisor.level).toBeLessThan(byId.gm.level);
     expect(byId.gm.level).toBeLessThan(byId.sm_am_dm.level);
+  });
+});
+
+// Two real, live production bugs the owner caught by direct screenshot review 2026-12-09:
+// getOrgRoles()/syncOrgRolesFromSupabase()'s reconciliation chain only ever ADDS missing roles
+// or missing permission keys, and only re-levels the 7 LADDER_ROLE_IDS -- nothing in it corrects
+// an already-persisted STALE value on an existing field for an excluded role. 'owner' kept
+// showing its pre-rename label live, and 'manager' kept its pre-#148 level, despite both having
+// been fixed on the code side already. reconcileKnownStaleValues() is the narrow, one-time fix --
+// deliberately not a standing policy like reconcileLadderLevels (see its own header comment).
+describe('reconcileKnownStaleValues()', () => {
+  it('corrects the owner-role label and manager-role level from their known stale literals', () => {
+    const stale = [
+      { id: 'owner', label: 'Owner / Developer', level: 1, color: '#f5bc00', system: true, permissions: {} },
+      { id: 'manager', label: 'Manager', level: 6, color: '#22c55e', system: false, permissions: {} },
+    ];
+    const fixed = reconcileKnownStaleValues(stale);
+    const owner = fixed.find(r => r.id === 'owner');
+    const manager = fixed.find(r => r.id === 'manager');
+    expect(owner.label).toBe('Owner / Operator');
+    expect(manager.level).toBe(3);
+    // manager also picks up system:true + a description in the same pass -- both additive
+    // fields a persisted org's saved role object predates entirely (2026-12-09, own-ask: block
+    // delete in-app, explain why it exists).
+    expect(manager.system).toBe(true);
+    expect(typeof manager.description).toBe('string');
+    expect(manager.description.length).toBeGreaterThan(0);
+    // Non-targeted fields are untouched.
+    expect(owner.color).toBe('#f5bc00');
+    expect(manager.color).toBe('#22c55e');
+  });
+
+  it('is a no-op for a role that already carries the canonical value -- never re-clobbers a later edit', () => {
+    const current = [
+      { id: 'owner', label: 'Owner / Operator', level: 1, color: '#f5bc00', system: true, permissions: {} },
+      { id: 'manager', label: 'Manager', level: 3, color: '#22c55e', system: true, description: 'custom text', permissions: {} },
+    ];
+    expect(reconcileKnownStaleValues(current)).toEqual(current);
+  });
+
+  it('never touches a role that already carries some OTHER deliberately-customized value', () => {
+    const customized = [
+      // A manager level that is neither the stale 6 nor the canonical 3 -- a real org
+      // customization, not drift -- must survive untouched (the fix only matches the exact
+      // known-stale literal, never "anything that isn't canonical").
+      { id: 'manager', label: 'Manager', level: 4, color: '#22c55e', system: false, permissions: {} },
+      { id: 'owner', label: 'Owner / Operator (Custom)', level: 1, color: '#f5bc00', system: true, permissions: {} },
+    ];
+    const fixed = reconcileKnownStaleValues(customized);
+    expect(fixed[0].level).toBe(4);
+    expect(fixed[0].system).toBe(true); // system:false IS the known-stale value -- still corrected
+    expect(fixed[1].label).toBe('Owner / Operator (Custom)');
+  });
+
+  it('is a no-op for a role id not in KNOWN_STALE_VALUES', () => {
+    const roles = [{ id: 'gm', label: 'GM (General Manager)', level: 6, color: '#14b8a6', system: true, permissions: {} }];
+    expect(reconcileKnownStaleValues(roles)).toEqual(roles);
+  });
+});
+
+// One-level undo for "Apply 5-tier preset" (owner request 2026-12-09: "let's make it
+// revertable please by me only"). Not a history stack -- a second apply overwrites the one
+// snapshot, same as any single-undo affordance.
+describe('preset snapshot (savePresetSnapshot / getPresetSnapshot / clearPresetSnapshot)', () => {
+  let store, orig;
+  beforeEach(() => {
+    store = {};
+    orig = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: k => store[k] ?? null,
+      setItem: (k, v) => { store[k] = v; },
+      removeItem: k => { delete store[k]; },
+    };
+  });
+  afterEach(() => { globalThis.localStorage = orig; });
+
+  it('round-trips the exact role list and stamps a savedAt', () => {
+    const roles = [{ id: 'gm', label: 'GM', level: 6, permissions: {} }];
+    const snapshot = savePresetSnapshot(roles);
+    expect(snapshot.roles).toEqual(roles);
+    expect(typeof snapshot.savedAt).toBe('string');
+    const read = getPresetSnapshot();
+    expect(read.roles).toEqual(roles);
+    expect(read.savedAt).toBe(snapshot.savedAt);
+  });
+
+  it('getPresetSnapshot returns null when nothing is saved, or the saved roles array is empty', () => {
+    expect(getPresetSnapshot()).toBeNull();
+    store.mf_org_roles_preset_snapshot_v1 = JSON.stringify({ roles: [], savedAt: new Date().toISOString() });
+    expect(getPresetSnapshot()).toBeNull();
+  });
+
+  it('clearPresetSnapshot removes it', () => {
+    savePresetSnapshot([{ id: 'gm', label: 'GM', level: 6, permissions: {} }]);
+    expect(getPresetSnapshot()).not.toBeNull();
+    clearPresetSnapshot();
+    expect(getPresetSnapshot()).toBeNull();
+  });
+
+  it('a later savePresetSnapshot call overwrites the earlier one -- single-slot, not a history stack', () => {
+    savePresetSnapshot([{ id: 'gm', label: 'GM', level: 6, permissions: {} }]);
+    savePresetSnapshot([{ id: 'vp', label: 'VP', level: 2, permissions: {} }]);
+    const read = getPresetSnapshot();
+    expect(read.roles).toEqual([{ id: 'vp', label: 'VP', level: 2, permissions: {} }]);
   });
 });
 

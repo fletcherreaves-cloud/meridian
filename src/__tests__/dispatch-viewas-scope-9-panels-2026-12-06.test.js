@@ -142,7 +142,7 @@ describe('news (NewsPanel) — View As Role sandbox: location picker tiers respe
   afterEach(() => { act(() => root.unmount()); container.remove(); });
 
   // GOOD (Ardmore-Broadway) and BAD (Chickasha-So 4th) are both Oklahoma, but in different real
-  // supervisor patches ('Zukarr Eaves' vs 'Krystiana Langford', constants.js SUPERVISOR_PATCHES
+  // supervisor patches ('Zükarr Eaves' vs 'Krystiana Langford', constants.js SUPERVISOR_PATCHES
   // via supervisorOf()) -- so drilling the progressive picker's OK state tier down to the patch
   // tier is a real, store-scope-sensitive signal even though both stores share a state.
   function clickButton(label) {
@@ -156,7 +156,7 @@ describe('news (NewsPanel) — View As Role sandbox: location picker tiers respe
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     clickButton('OK');
     const labels = [...container.querySelectorAll('button')].map(b => b.textContent);
-    expect(labels).toContain('Zukarr Eaves');
+    expect(labels).toContain('Zükarr Eaves');
     expect(labels).not.toContain('Krystiana Langford');
   });
 
@@ -165,7 +165,7 @@ describe('news (NewsPanel) — View As Role sandbox: location picker tiers respe
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     clickButton('OK');
     const labels = [...container.querySelectorAll('button')].map(b => b.textContent);
-    expect(labels).toContain('Zukarr Eaves');
+    expect(labels).toContain('Zükarr Eaves');
     expect(labels).toContain('Krystiana Langford');
   });
 });
