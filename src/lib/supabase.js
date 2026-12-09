@@ -6073,13 +6073,37 @@ export async function loadNewsMentions({ days = 120, loc = null, tier = null } =
   }));
 }
 
+// Session cache + parallel pagination (owner-flagged "long serial pagination tail,"
+// 2026-12-09 — measured against the owner's own live trace waterfall). Two At-A-Glance
+// tiles (CountFobPulseTile/EOMScoreboardTile, src/views/at-a-glance.js) each call this for
+// the current period (and CountFobPulseTile for the previous one too) on every mount of the
+// home screen, with no cache — so every single AAG view re-ran this district-wide, unbounded
+// read from scratch. This table was also still on fetchAll's strictly-sequential one-page-
+// then-wait loop — the exact "serial pagination" shape audit_rows/qsr_fob were already moved
+// off of (see their own comments, #191/2026-08-07/2026-08-11) but qsr_onhand never got the
+// same treatment. Same two-part fix as those: (1) _pagedParallel instead of fetchAll (bounded
+// by the shared in-flight cap, not a regression risk per that note's own prior-change
+// warning — this is the SAME change already proven safe on audit_rows/qsr_fob, not a new
+// pattern), and (2) a TTL cache keyed by period, same shape as this file's own
+// _varHistCache/_VARHIST_TTL just above — a real recount only lands via the Node pull-script
+// process, never through this in-browser client, so a short TTL costs nothing in freshness
+// a user would notice.
+const _onHandCache = new Map(); // period -> { at, rows }  (period === undefined -> key 'ALL')
+const _ONHAND_TTL = 5 * 60 * 1000;
 export async function loadQsrOnHand({ period } = {}) {
   if (!supabase) return [];
-  const data = await fetchAll((from, to) => {
-    let q = supabase.from('qsr_onhand').select('*').range(from, to);
-    if (period) q = q.eq('period', period);
-    return q;
-  }, 1000, 'qsr_onhand');
+  const key = period || 'ALL';
+  const hit = _onHandCache.get(key);
+  if (hit && (Date.now() - hit.at) < _ONHAND_TTL) return hit.rows;
+  const data = await _pagedParallel({
+    table: 'qsr_onhand', select: '*', orderCol: 'loc', ascending: true, label: 'qsr_onhand',
+    extraFilter: q => period ? q.eq('period', period) : q,
+  });
+  const rows = _mapQsrOnHandRows(data);
+  _onHandCache.set(key, { at: Date.now(), rows });
+  return rows;
+}
+function _mapQsrOnHandRows(data) {
   return (data || []).map(r => ({
     // Strip zero-padding — same fix as loadQsrRawItemDetail (v4.821): this loader never
     // normalized loc either, so byLoc/computeCountProgress lookups keyed by the app's
