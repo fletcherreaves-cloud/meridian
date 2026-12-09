@@ -139,6 +139,11 @@ function fmtLastLogin(iso) {
   return iso ? fmtDate(String(iso).slice(0, 10)) : 'Never';
 }
 const BUCKET_LABEL = { vacation: 'Vacation', pto: 'PTO', unpaid: 'Unpaid', holiday: 'Holiday' };
+// The 3 buckets a per-bucket display-units override applies to (owner ask, 2026-12-09) -- i.e.
+// BUCKET_LABEL minus `unpaid`, which is never balance-backed (schema-time-off.sql's own
+// documented design) and so has no "balance/request length" to format in the first place. Order
+// here is the order AdminGrantCarryoverTab's three Settings blocks render in.
+const UNIT_BUCKETS = [{ id: 'vacation', label: 'Vacation' }, { id: 'pto', label: 'PTO' }, { id: 'holiday', label: 'Holiday' }];
 // Hoisted to module scope (2026-12-06, Team Calendar pass) -- was a local const inside RequestTab
 // only; ApprovalsTab/TeamCalendarTab/PersonDrilldownModal all render the same status pill and must
 // agree on its color, same "don't let two call sites drift" reasoning as everywhere else in this file.
@@ -405,7 +410,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   // (same three formulas AdminReportsTab's at-risk banner already derives from the same
   // policies row) rather than a guessed/generic reset date.
   function balanceFooterNote(bucketId, pendingDays) {
-    if (pendingDays > 0) return `${fmtDaysCount(pendingDays, policies)} pending approval`;
+    if (pendingDays > 0) return `${fmtDaysCount(pendingDays, policies, bucketId)} pending approval`;
     if (!policies) return null;
     if (policies.carryoverRule === 'unlimited_carryover') return 'Carries over, no cap';
     if (policies.carryoverRule === 'capped_carryover') return `Carries over up to ${policies.carryoverCapDays ?? '—'} day${policies.carryoverCapDays === 1 ? '' : 's'}`;
@@ -479,7 +484,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
     // (currentAvail == null -- "an admin hasn't set this up yet") is left to the existing routing/
     // admin visibility rather than blocked here, since that is a setup gap, not an overdraft.
     if (bucket !== 'unpaid' && afterApproval != null && afterApproval < 0) {
-      setMsg(`Not enough ${BUCKET_LABEL[bucket] || bucket} balance -- you have ${fmtDaysAmount(currentAvail, policies)} available, this request needs ${fmtDaysCount(nDays, policies)}.`);
+      setMsg(`Not enough ${BUCKET_LABEL[bucket] || bucket} balance -- you have ${fmtDaysAmount(currentAvail, policies, bucket)} available, this request needs ${fmtDaysCount(nDays, policies, bucket)}.`);
       return;
     }
     setSaving(true); setMsg('');
@@ -535,13 +540,13 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
       h(SegmentedPills, {
         fill: true, value: bucket, onChange: setBucket,
         options: [
-          { id: 'vacation', label: 'Vacation', sub: vacBal ? `${fmtDaysAmount(availableDays(vacBal), policies)} available` : '— available' },
-          { id: 'pto', label: 'PTO', sub: ptoBal ? `${fmtDaysAmount(availableDays(ptoBal), policies)} available` : '— available' },
+          { id: 'vacation', label: 'Vacation', sub: vacBal ? `${fmtDaysAmount(availableDays(vacBal), policies, 'vacation')} available` : '— available' },
+          { id: 'pto', label: 'PTO', sub: ptoBal ? `${fmtDaysAmount(availableDays(ptoBal), policies, 'pto')} available` : '— available' },
           // Holiday pill only shown to someone the benefit guide actually eligible-granted it to
           // (a real holBal row exists) -- otherwise this would offer a submission path that can
           // only ever fail the DB's own "No holiday balance on file" check, with no clearer
           // reason given than everyone else's generic "not enough balance" message.
-          ...(holBal ? [{ id: 'holiday', label: 'Holiday', sub: `${fmtDaysAmount(availableDays(holBal), policies)} available` }] : []),
+          ...(holBal ? [{ id: 'holiday', label: 'Holiday', sub: `${fmtDaysAmount(availableDays(holBal), policies, 'holiday')} available` }] : []),
         ],
       }),
       // Locked vacation: replace the whole submission UI (dates/note/approval-chain preview/
@@ -556,8 +561,8 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
         } },
           div(null,
             div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Your vacation balance'),
-            div({ style: { fontSize: 28, fontWeight: 900, marginTop: 2 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies) : '—')),
-          span({ style: { fontSize: 13, color: 'var(--text3)', textAlign: 'right' } }, `${displayUnitLabel(policies)} available`),
+            div({ style: { fontSize: 28, fontWeight: 900, marginTop: 2 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies, 'vacation') : '—')),
+          span({ style: { fontSize: 13, color: 'var(--text3)', textAlign: 'right' } }, `${displayUnitLabel(policies, 'vacation')} available`),
         ),
         Banner({ tone: 'warn' }, policies?.vacationLockedMessage || VACATION_LOCKED_DEFAULT_MESSAGE),
         msg && div({ style: { fontSize: 12, color: 'var(--crit)' } }, msg),
@@ -584,13 +589,13 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
         } },
           div(null,
             div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Current balance'),
-            div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? fmtDaysAmount(currentAvail, policies) : '—')),
+            div({ style: { fontSize: 16, fontWeight: 800 } }, currentAvail != null ? fmtDaysAmount(currentAvail, policies, bucket) : '—')),
           span({ style: { fontSize: 18, color: 'var(--text3)' } }, '→'),
           div(null,
             div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'If approved'),
             div({ style: { fontSize: 16, fontWeight: 800, color: afterApproval != null && afterApproval < 0 ? 'var(--crit)' : 'var(--text)' } },
-              afterApproval != null ? fmtDaysAmount(afterApproval, policies) : '—')),
-          div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${fmtDaysCount(nDays, policies)} requested`),
+              afterApproval != null ? fmtDaysAmount(afterApproval, policies, bucket) : '—')),
+          div({ style: { fontSize: 11, color: 'var(--text3)', textAlign: 'right' } }, `${fmtDaysCount(nDays, policies, bucket)} requested`),
         ),
         overlapCount > 0 && Banner({ tone: 'warn' }, `${overlapCount} teammate${overlapCount === 1 ? '' : 's'} already off these dates. Who, specifically, is visible to your approver, not to you -- they'll weigh it when they decide.`),
         conflicts.length > 0 && Banner({ tone: 'crit' }, `Falls inside a blackout window: ${conflicts.map(c => c.reason || 'restricted period').join('; ')}.`),
@@ -655,10 +660,10 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
           return cardKeyed(b.bucket, [
             div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
               span({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.06em' } }, BUCKET_LABEL[b.bucket] || b.bucket),
-              span({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text2)' } }, `${toDisplayAmount(granted, policies).toFixed(1)} granted`)),
+              span({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text2)' } }, `${toDisplayAmount(granted, policies, b.bucket).toFixed(1)} granted`)),
             div({ style: { display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 } },
-              span({ style: { fontSize: 40, fontWeight: 900, letterSpacing: '-0.03em', color: accent } }, toDisplayAmount(avail, policies).toFixed(1)),
-              span({ style: { fontSize: 15, fontWeight: 600, color: 'var(--text2)' } }, `${displayUnitLabel(policies)} left`)),
+              span({ style: { fontSize: 40, fontWeight: 900, letterSpacing: '-0.03em', color: accent } }, toDisplayAmount(avail, policies, b.bucket).toFixed(1)),
+              span({ style: { fontSize: 15, fontWeight: 600, color: 'var(--text2)' } }, `${displayUnitLabel(policies, b.bucket)} left`)),
             div({ style: { height: 8, borderRadius: 5, background: 'var(--surf3)', marginTop: 10, overflow: 'hidden' } },
               div({ style: { width: pct + '%', height: '100%', background: accent, borderRadius: 5 } })),
             note && div({ style: { fontSize: 13, color: 'var(--text2)', marginTop: 6 } }, note),
@@ -678,7 +683,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
               div({ style: { flex: 1, minWidth: 0 } },
                 div({ style: { fontSize: 14.5, fontWeight: 700 } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)}${r.startDate !== r.endDate ? '–' + fmtDate(r.endDate) : ''}`),
                 div({ style: { fontSize: 12.5, color: 'var(--text2)', marginTop: 2 } },
-                  `${fmtDaysCount(r.daysRequested, policies)}${r.createdAt ? ' · submitted ' + fmtDate(String(r.createdAt).slice(0, 10)) : ''}`)),
+                  `${fmtDaysCount(r.daysRequested, policies, r.bucket)}${r.createdAt ? ' · submitted ' + fmtDate(String(r.createdAt).slice(0, 10)) : ''}`)),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
                 r.status === 'pending' && btn({ onClick: () => cancel(r.id),
@@ -990,7 +995,7 @@ export function ApprovalsTab({
             h(Avatar, { name: who?.name || who?.email || '?', color: roleColor(who?.role) }),
             div(null,
               div({ style: { fontWeight: 700, fontSize: 13.5 } }, (who?.name || who?.email || r.personId) + ' · ' + (BUCKET_LABEL[r.bucket] || r.bucket)),
-              div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies)}`),
+              div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 2 } }, `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies, r.bucket)}`),
               r.note && div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 4 } }, r.note),
             ),
           ),
@@ -1008,9 +1013,13 @@ export function ApprovalsTab({
                 style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Override & Approve')
             : div({ style: { fontSize: 11, color: 'var(--text3)' } },
                 bl.conflicts.some(c => c.requiresLevel == null) ? 'No override is allowed for this window.' : 'Your role isn’t senior enough to override this window.')),
+        // ptoAvail/vacAvail are each a specific bucket's figure regardless of r.bucket (this is
+        // the vacation-in-lieu cross-bucket check), so each passes its OWN literal bucket id,
+        // not r.bucket -- using r.bucket for both would format the vacation figure as if it were
+        // PTO whenever the two buckets have different display units.
         vil && Banner({ tone: 'warn' },
-          `PTO balance is insufficient: ${fmtDaysAmount(vil.ptoAvail, policies)} available, ${fmtDaysCount(r.daysRequested, policies)} requested.` +
-          (vil.canCover ? ` Vacation balance can cover it (${fmtDaysAmount(vil.vacAvail, policies)} available).` : ` Vacation balance can’t cover it either (${fmtDaysAmount(vil.vacAvail, policies)} available) -- approving will fail until a balance is adjusted.`)),
+          `PTO balance is insufficient: ${fmtDaysAmount(vil.ptoAvail, policies, 'pto')} available, ${fmtDaysCount(r.daysRequested, policies, r.bucket)} requested.` +
+          (vil.canCover ? ` Vacation balance can cover it (${fmtDaysAmount(vil.vacAvail, policies, 'vacation')} available).` : ` Vacation balance can’t cover it either (${fmtDaysAmount(vil.vacAvail, policies, 'vacation')} available) -- approving will fail until a balance is adjusted.`)),
         vil && vil.canCover && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
           btn({ onClick: () => decide(r.id, 'approved', null, 'vacation'), disabled: busyId === r.id,
               style: { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'var(--warn)', color: '#000', fontWeight: 700, cursor: 'pointer', fontSize: 12 } }, 'Approve w/ Vacation in lieu')),
@@ -1108,7 +1117,7 @@ export function TeamBalancesTab({ me, directReports = [], balances = [], myPropo
               div({ style: { minWidth: 0 } },
                 div({ style: { fontWeight: 700, fontSize: 12.5 } }, p.name),
                 div({ style: { fontSize: 11, color: 'var(--text3)' } },
-                  `Vacation: ${vac ? fmtDaysAmount(availableDays(vac), policies) : '—'} · PTO: ${pto ? fmtDaysAmount(availableDays(pto), policies) : '—'}`),
+                  `Vacation: ${vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'} · PTO: ${pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'}`),
                 mine.length > 0 && div({ style: { fontSize: 11, color: 'var(--warn)', marginTop: 2 } }, `${mine.length} proposal${mine.length === 1 ? '' : 's'} awaiting approval`))),
             p.personId && btn({ onClick: () => setProposing(p),
               style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap' } },
@@ -1501,10 +1510,10 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
       person.personId && div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 } },
         card(div({ style: { padding: 12 } },
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'Vacation available'),
-          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies) : '—'))),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, vacBal ? fmtDaysAmount(availableDays(vacBal), policies, 'vacation') : '—'))),
         card(div({ style: { padding: 12 } },
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.03em' } }, 'PTO available'),
-          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, ptoBal ? fmtDaysAmount(availableDays(ptoBal), policies) : '—')))),
+          div({ style: { fontSize: 22, fontWeight: 800, marginTop: 4 } }, ptoBal ? fmtDaysAmount(availableDays(ptoBal), policies, 'pto') : '—')))),
       person.personId && myStatus && myStatus.status === 'deactivated' && Banner({ tone: 'crit' }, `Account deactivated${myStatus.reason ? ': ' + myStatus.reason : ''}.`),
       person.personId && div(null,
         div({ style: { fontSize: 13, fontWeight: 700, marginBottom: 8 } }, `Request history · ${history.length}`),
@@ -1516,7 +1525,7 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
                 h(DateChip, { iso: r.startDate }),
                 div(null,
                   span({ style: { fontWeight: 700, fontSize: 12 } }, `${BUCKET_LABEL[r.bucket] || r.bucket} · ${fmtDate(r.startDate)}–${fmtDate(r.endDate)}`),
-                  span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies)))),
+                  span({ style: { marginLeft: 8, fontSize: 10.5, color: 'var(--text3)' } }, fmtDaysCount(r.daysRequested, policies, r.bucket)))),
               div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 } },
                 h(StatusPill, { label: r.status, tone: STATUS_TONE[r.status] || 'muted' }),
                 canDecide && h(IconButton, { kind: 'x', tone: 'crit', title: 'Deny', disabled: busyId === r.id, onClick: () => setDenyTarget(r) }),
@@ -2982,7 +2991,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                       style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))
               : div(null,
                   div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
-                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies) : '—'),
+                    div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, vac ? fmtDaysAmount(availableDays(vac), policies, 'vacation') : '—'),
                     row.personId && btn({ onClick: () => openEdit(row), title: 'Adjust Vacation/PTO',
                       style: { padding: '2px 8px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text3)', fontWeight: 700, cursor: 'pointer', fontSize: 10 } }, 'Adjust'),
                     // "Log Partial Day" (owner ask, 2026-12-08) -- distinct from "Adjust" just to
@@ -2996,7 +3005,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                   style: { width: '100%', padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
               : div(null,
-                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, pto ? fmtDaysAmount(availableDays(pto), policies) : '—'),
+                  div({ style: { fontSize: 11.5, fontWeight: 600, color: 'var(--text2)' } }, pto ? fmtDaysAmount(availableDays(pto), policies, 'pto') : '—'),
                   h(GrantSourceBadge, { grantSource: pto?.grantSource })),
           ),
           isOpen && reports && div({ 'data-direct-reports': row.key, style: {
@@ -4061,7 +4070,14 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'Carryover & proration'),
         div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, carryoverText),
         div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, prorationText),
-        div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `Display units: ${(p.displayUnit || 'days') === 'hours' ? `Hours (${p.hoursPerDay ?? 8}/day)` : 'Days'}`),
+        // Per-bucket, 2026-12-09 (was one flat "Display units: ..." line) -- same UNIT_BUCKETS
+        // list and displayUnitLabel()/the bucket's own hoursPerDay the editable Settings block
+        // below now uses, so a read-only viewer sees the SAME per-bucket truth an admin can edit.
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `Display units: ${UNIT_BUCKETS.map(({ id, label }) => {
+          const unit = displayUnitLabel(p, id);
+          const hpd = p.unitsByBucket?.[id]?.hoursPerDay ?? p.hoursPerDay ?? 8;
+          return `${label} ${unit === 'hrs' ? `Hours (${hpd}/day)` : 'Days'}`;
+        }).join(' · ')}`),
       )),
     );
   }
@@ -4296,21 +4312,41 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
       // length is FORMATTED when they read it (My Time Off, Approvals, a person's drill-down,
       // Users & Balances' availability summary). See engine/time-off.js's fmtDaysAmount/
       // fmtDaysCount, the two formatters every such display call site now routes through.
-      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
-        div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 4 } }, 'Display units'),
-        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 8 } },
-          'How a balance or request length is shown to people. Grants, carryover caps, and the Reports tab always stay in days -- this only changes what everyone else reads.'),
-        h(SegmentedPills, {
-          value: form.displayUnit || 'days', onChange: v => setForm({ ...form, displayUnit: v }),
-          options: [
-            { id: 'days', label: 'Days' },
-            { id: 'hours', label: 'Hours' },
-          ],
-        }),
-        (form.displayUnit || 'days') === 'hours' && div({ style: { marginTop: 10, maxWidth: 220 } },
-          lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Hours per day'),
-          h('input', { type: 'number', min: 0.5, step: 0.5, value: form.hoursPerDay ?? 8, onChange: e => setForm({ ...form, hoursPerDay: Number(e.target.value) || 8 }),
-            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))),
+      //
+      // Widened to PER-BUCKET, 2026-12-09 (owner ask: "make it for each time off type (vacation,
+      // PTO and holiday)... I will probably change PTO to hourly. But want flexibility to do so
+      // on any"). Three independent blocks, one per real accrual bucket (`unpaid` is excluded --
+      // it is never balance-backed, schema-time-off.sql's own documented design, so a units
+      // setting for it has nothing to apply to). Each block's own toggle writes
+      // `form.unitsByBucket[bucket]`; a bucket with no override yet shows (and inherits) the
+      // flat `displayUnit`/`hoursPerDay` above, so an org that has never touched this looks
+      // exactly as it did before -- see engine/time-off.js's `_unitsFor` for the single place
+      // that fallback is decided.
+      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 14 } },
+        div({ style: { fontWeight: 700, fontSize: 13, marginBottom: -2 } }, 'Display units'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+          'How a balance or request length is shown to people, set independently for each time off type. Grants, carryover caps, and the Reports tab always stay in days -- this only changes what everyone else reads.'),
+        ...UNIT_BUCKETS.map(({ id, label }) => {
+          const ov = form.unitsByBucket?.[id];
+          const unit = ov?.displayUnit || form.displayUnit || 'days';
+          const hpd = ov?.hoursPerDay ?? form.hoursPerDay ?? 8;
+          function setBucketUnit(patch) {
+            setForm({ ...form, unitsByBucket: { ...form.unitsByBucket, [id]: { displayUnit: unit, hoursPerDay: hpd, ...patch } } });
+          }
+          return div({ key: id, style: { padding: '10px 12px', borderRadius: 8, background: 'var(--surf2)' } },
+            div({ style: { fontWeight: 700, fontSize: 12, marginBottom: 6 } }, `${label} display units`),
+            h(SegmentedPills, {
+              value: unit, onChange: v => setBucketUnit({ displayUnit: v }),
+              options: [
+                { id: 'days', label: 'Days' },
+                { id: 'hours', label: 'Hours' },
+              ],
+            }),
+            unit === 'hours' && div({ style: { marginTop: 10, maxWidth: 220 } },
+              lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Hours per day'),
+              h('input', { type: 'number', min: 0.5, step: 0.5, value: hpd, onChange: e => setBucketUnit({ hoursPerDay: Number(e.target.value) || 8 }),
+                style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })));
+        })),
 
       btn({ onClick: save, disabled: saving, style: { alignSelf: 'flex-start', padding: '10px 18px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
         saving ? 'Saving…' : 'Save defaults'),
@@ -5666,8 +5702,8 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
       rows: sorted.map(({ row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel }) => [
         row.name, row.loc ? sName(row.loc) : 'District/patch', jobTitleLabel,
         auto.hireDate ? fmtDate(String(auto.hireDate).slice(0, 10)) : '—', statusLabel,
-        vacBal ? fmtDaysCount(vacBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies) : '—'),
-        ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies) : '—'),
+        vacBal ? fmtDaysCount(vacBal.grantedDays, policies, 'vacation') : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies, 'vacation') : '—'),
+        ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies, 'pto') : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies, 'pto') : '—'),
       ]),
     });
   }
@@ -5727,11 +5763,11 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
                 isEditing
                   ? h('input', { type: 'number', value: form.vacation, onChange: e => setForm({ ...form, vacation: e.target.value }),
                       style: { width: '100%', padding: 5, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
-                  : div({ style: { fontSize: 12.5, fontWeight: 700 } }, vacBal ? fmtDaysCount(vacBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies) + ' (auto)' : '—')),
+                  : div({ style: { fontSize: 12.5, fontWeight: 700 } }, vacBal ? fmtDaysCount(vacBal.grantedDays, policies, 'vacation') : (auto.eligible ? fmtDaysCount(auto.vacationDays, policies, 'vacation') + ' (auto)' : '—')),
                 isEditing
                   ? h('input', { type: 'number', value: form.pto, onChange: e => setForm({ ...form, pto: e.target.value }),
                       style: { width: '100%', padding: 5, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })
-                  : div({ style: { fontSize: 12.5, fontWeight: 700 } }, ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies) : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies) + ' (auto)' : '—')),
+                  : div({ style: { fontSize: 12.5, fontWeight: 700 } }, ptoBal ? fmtDaysCount(ptoBal.grantedDays, policies, 'pto') : (auto.eligible ? fmtDaysCount(auto.ptoDaysPerYear, policies, 'pto') + ' (auto)' : '—')),
                 isEditing
                   ? div({ style: { display: 'flex', gap: 6, justifySelf: 'end' } },
                       btn({ onClick: () => save(item), style: { padding: '5px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Save'),
@@ -5805,7 +5841,7 @@ function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpen
               div(null,
                 div({ style: { fontWeight: 700, fontSize: 13 } }, `${nameOf(r.personId)} · ${BUCKET_LABEL[r.bucket] || r.bucket}`),
                 div({ style: { fontSize: 11.5, color: 'var(--text2)', marginTop: 2 } },
-                  `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies)}`)),
+                  `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)} · ${fmtDaysCount(r.daysRequested, policies, r.bucket)}`)),
             ),
             btn({ onClick: () => setUndoTarget(r), type: 'button', disabled: busyId === r.id,
               style: { padding: '7px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 11.5, whiteSpace: 'nowrap' } },

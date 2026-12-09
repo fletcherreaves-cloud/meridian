@@ -972,14 +972,34 @@ export function holidayReminderCandidates({ balances = [], requests = [], today 
   return out;
 }
 
-// ── Display-unit formatting (owner ask, 2026-12-07: admin-settable hours-vs-days toggle) ───────
+// ── Display-unit formatting (owner ask, 2026-12-07: admin-settable hours-vs-days toggle;
+// widened per-bucket 2026-12-09: "make it for each time off type (vacation, PTO and holiday)
+// I will probably change PTO to hourly. But want flexibility to do so on any.") ─────────────────
 // Storage is ALWAYS days -- time_off_requests.days_requested, time_off_balances' granted/carried/
 // adjusted/used columns, and every admin grant/policy-editing input in src/views/time-off.js all
 // stay exactly as they were. This is a READ-side formatter only: it takes a day count that's
-// already been computed from storage and renders it the way `policies.displayUnit` says a human
-// should see it. `policies` may be null/missing the two new fields (a stale cached copy, or a
-// caller that never loaded them) -- both default to the pre-existing behavior (days, 8/day) so
-// nothing regresses for a caller that doesn't thread `policies` through.
+// already been computed from storage and renders it the way the relevant bucket's display-unit
+// setting says a human should see it.
+//
+// Data shape: `policies.unitsByBucket` is an OPTIONAL map, `{ [bucket]: { displayUnit,
+// hoursPerDay } }`, holding only the buckets an admin has actually given their own override --
+// a bucket missing from the map (including every bucket, for an org that has never touched this)
+// falls back to the pre-existing FLAT `policies.displayUnit`/`policies.hoursPerDay` fields (the
+// one-global-setting era, 2026-12-07). This is deliberate, not an oversight: those two flat
+// fields are the only thing that existed before this dispatch, every existing `time_off_policies`
+// row already has them set, and preserving them as the fallback means an org that hasn't visited
+// the new per-bucket Settings UI yet sees EXACTLY what it saw before -- nothing resets to 'days'
+// silently. `policies` itself may also be null/fully missing (a stale cached copy, or a caller
+// that never loaded it) -- that degrades the same way, to the hardcoded days/8-per-day default.
+//
+// `bucket` is the new, OPTIONAL third parameter on all four formatters below. Passing it looks
+// up that bucket's own override (falling back to the flat setting as above); omitting it skips
+// straight to the flat setting, unchanged from this function's pre-2026-12-09 signature -- so an
+// existing call site that is never updated to pass a bucket keeps its exact old behavior rather
+// than silently losing bucket awareness. The one place in the view layer that deliberately omits
+// it going forward is a combined/aggregate figure spanning more than one bucket (there is no
+// single bucket to look up, and mixing units in one combined total wouldn't make sense anyway);
+// every other call site threads through whichever bucket id is already in scope there.
 //
 // Two shapes, matching the two ways a day count already appears throughout the UI:
 //   - fmtDaysAmount: a decimal balance/available figure ("10.0 days" / "80.0 hrs") -- always
@@ -990,20 +1010,32 @@ export function holidayReminderCandidates({ balances = [], requests = [], today 
 // write directly to the days-denominated schema and stay in days on purpose, per this dispatch's
 // own scoping note (memory/finding-timeoff-hours-days-setting-2026-12-07.md).
 function _hpd(policies) { const n = Number(policies?.hoursPerDay); return (n > 0) ? n : 8; }
+// Resolve the effective {displayUnit, hoursPerDay} for one optional bucket -- the one place both
+// the per-bucket override and the flat-setting fallback are decided, so the four exported
+// formatters below can't drift from each other on this logic.
+function _unitsFor(policies, bucket) {
+  const ov = bucket ? policies?.unitsByBucket?.[bucket] : null;
+  const displayUnit = (ov && ov.displayUnit === 'hours') ? 'hours'
+    : (ov && ov.displayUnit === 'days') ? 'days'
+    : (policies?.displayUnit === 'hours' ? 'hours' : 'days');
+  const ovHpd = ov && Number(ov.hoursPerDay);
+  return { displayUnit, hoursPerDay: (ovHpd > 0) ? ovHpd : _hpd(policies) };
+}
 // The two split-out pieces, for a layout that styles the number and the unit word differently
 // (e.g. a big number + a small "days left"/"hrs left" label) -- fmtDaysAmount/fmtDaysCount below
 // are just these two joined, for the (more common) plain-string call sites.
-export function displayUnitLabel(policies) { return policies?.displayUnit === 'hours' ? 'hrs' : 'days'; }
-export function toDisplayAmount(days, policies) {
+export function displayUnitLabel(policies, bucket) { return _unitsFor(policies, bucket).displayUnit === 'hours' ? 'hrs' : 'days'; }
+export function toDisplayAmount(days, policies, bucket) {
   const n = Number(days) || 0;
-  return policies?.displayUnit === 'hours' ? n * _hpd(policies) : n;
+  const u = _unitsFor(policies, bucket);
+  return u.displayUnit === 'hours' ? n * u.hoursPerDay : n;
 }
-export function fmtDaysAmount(days, policies) {
-  return `${toDisplayAmount(days, policies).toFixed(1)} ${displayUnitLabel(policies)}`;
+export function fmtDaysAmount(days, policies, bucket) {
+  return `${toDisplayAmount(days, policies, bucket).toFixed(1)} ${displayUnitLabel(policies, bucket)}`;
 }
-export function fmtDaysCount(days, policies) {
+export function fmtDaysCount(days, policies, bucket) {
   const n = Number(days) || 0;
-  if (policies?.displayUnit === 'hours') return `${toDisplayAmount(n, policies).toFixed(1)} hrs`;
+  if (_unitsFor(policies, bucket).displayUnit === 'hours') return `${toDisplayAmount(n, policies, bucket).toFixed(1)} hrs`;
   return `${n} day${n === 1 ? '' : 's'}`;
 }
 
