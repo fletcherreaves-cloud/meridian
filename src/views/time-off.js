@@ -665,7 +665,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
           ], { padding: 26 });
         })),
 
-    div({ style: { display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 18 } },
+    div({ className: 'to-home-grid', style: { display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: 18 } },
       card(div({ style: { padding: 24, display: 'flex', flexDirection: 'column', gap: 2 } },
         div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 } },
           span({ style: { fontSize: 16.5, fontWeight: 800 } }, 'Your requests'),
@@ -2677,6 +2677,16 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // px width is deterministic across every row AND the header, so every column always lines up;
   // the actions div below wraps instead of overflowing when a row shows all 4 buttons.
   const COLS = '2.3fr .7fr 300px .5fr .5fr';
+  // 'to-users-grid' -- owner-reported 2026-12-09 (phone screenshot): names truncated to 3-4
+  // characters ("Aar...", "Abbi...") even with the row's overflowX:'auto' horizontal scroll
+  // available, because the Name column's fr-share of this row is computed against a mostly-
+  // fixed-cost layout (a 300px Actions column alone, before gaps) -- at any width near the
+  // row's own minWidth:600 floor, Name's 2.3fr nets well under 100px of actual text room once
+  // the avatar/icon/padding inside it are subtracted. Mobile gets its own narrower Actions
+  // column + a much larger Name share via the usual class+media-query override (meridian.css's
+  // existing .org-grid/.chart-row pattern) rather than a JS width check -- Actions already
+  // wraps its buttons (flexWrap:'wrap'), so narrowing it costs nothing but an extra wrapped
+  // line on a row that has more than the single "Invite" button these screenshots showed.
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -2733,7 +2743,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       }),
     ),
     card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
-      div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
+      div({ className: 'to-users-grid', style: { display: 'grid', gridTemplateColumns: COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 600,
         fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
         ...['name', 'status'].map(col =>
           btn({ key: col, onClick: () => toggleSort(col), type: 'button',
@@ -2767,7 +2777,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           const isOpen = expanded.has(row.key);
           const suggestion = isOpen ? suggestApprovalRouting(row, { roster, routingRows: routing, staffAssignments }) : null;
           const contact = [row.preferredEmail || row.email, row.phone].filter(Boolean).join(' · ');
-          return h(React.Fragment, { key: row.key }, div({ 'data-roster-row': row.key, style: {
+          return h(React.Fragment, { key: row.key }, div({ 'data-roster-row': row.key, className: 'to-users-grid', style: {
             display: 'grid', gridTemplateColumns: COLS, gap: 12, alignItems: 'center', padding: '10px 14px', minWidth: 600,
             borderBottom: (idx < g.rows.length - 1 || isOpen) ? '.5px solid var(--bdr)' : 'none',
             background: idx % 2 ? 'var(--surf2)' : 'transparent',

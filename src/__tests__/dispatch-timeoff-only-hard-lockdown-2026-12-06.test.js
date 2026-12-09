@@ -146,21 +146,26 @@ describe('buildTimeOffOnlyOverrideRows + canSeePanel — isRestrictedToTimeOffOn
 // itself is still independently reachable — i.e. this is what the real sidebar would render, not
 // an assumption about it.
 describe('render-through: the real sidebar/Test-Kitchen panel lists collapse to nothing once locked', () => {
+  // 2026-12-09: 'time-off' was promoted out of Test Kitchen (kind:'test-kitchen' -> kind:'nav',
+  // the usual one-field flip -- owner: going live to a lot of people soon). Its section was
+  // always 'people', so it now surfaces through panelsForSection('people', ...) directly,
+  // same as any other nav panel, instead of only through the includeTestKitchen path.
   it('panelsForSection/testKitchenPanels never surface any panel OTHER than time-off itself', () => {
-    // time-off (kind:'test-kitchen', section:'people') is deliberately still visible through
-    // these same functions -- that's the one real nav surface this person should have. The
-    // property under test is that NOTHING ELSE is, not that these lists are empty outright.
+    // time-off (kind:'nav', section:'people') is deliberately still visible through these same
+    // functions -- that's the one real nav surface this person should have. The property under
+    // test is that NOTHING ELSE is, not that these lists are empty outright.
     const overrides = buildTimeOffOnlyOverrideRows('restricted-1');
     const sees = (panel) => canSeePanel(panel, { roleId: 'manager', userId: 'restricted-1', roles, overrides });
     const sectionIds = [...new Set(PANELS.map(p => p.section))];
     for (const sectionId of sectionIds) {
-      // Without includeTestKitchen, time-off (kind:'test-kitchen') never surfaces here regardless
-      // of section -- this is the real "would any nav link show for this section" question.
-      expect(panelsForSection(sectionId, sees)).toEqual([]);
+      const ids = panelsForSection(sectionId, sees).map(p => p.id);
+      const expected = sectionId === 'people' ? ['time-off'] : [];
+      expect(ids, sectionId).toEqual(expected);
       const withTk = panelsForSection(sectionId, sees, { includeTestKitchen: true }).map(p => p.id);
       expect(withTk.every(id => id === 'time-off')).toBe(true);
     }
-    expect(testKitchenPanels(sees).map(p => p.id)).toEqual(['time-off']);
+    // No longer surfaces through Test Kitchen at all -- it's a plain nav panel now.
+    expect(testKitchenPanels(sees).map(p => p.id)).toEqual([]);
   });
 
   it('but the Time Off panel itself is still independently reachable via canSeePanel directly', () => {

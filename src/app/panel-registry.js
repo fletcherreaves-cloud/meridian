@@ -171,9 +171,11 @@ export const PANELS = [
   // Time Off (Vacation + PTO) -- owner request 2026-12-05, schema live + real build 2026-12-06.
   // perm:null -- every logged-in role is a potential requester; the panel itself differentiates
   // My Time Off / Approvals / Admin internally (RLS-enforced server-side too, not just UI).
-  // kind:'test-kitchen' per the standing rule every new panel starts there; section:'people' is
-  // its real eventual home already, so promotion later is the usual one-field kind: flip.
-  { id:'time-off', label:'Time Off', icon:'📅', perm:null, kind:'test-kitchen', section:'people', route:true, tkOrder:25 },
+  // Promoted out of Test Kitchen 2026-12-09 (owner: "no one else has stress tested anything yet
+  // ... Time Off probably needs to come out of test kitchen now, it will go live to a lot of
+  // people soon") -- the one-field kind: flip the panel was already set up for; section:'people'
+  // was already its real home, unchanged.
+  { id:'time-off', label:'Time Off', icon:'📅', perm:null, kind:'nav', section:'people', route:true },
   // Daily Review (Notes 75, owner 2026-11-12 night) -- "answer the questions up front each day":
   // Sales/Service/Controls/FOB vs target for yesterday, one store at a time, Service daypart-
   // called-out (engine/daily-review.js). GM-only for now; Supervisor/OM notes still pending.

@@ -234,7 +234,17 @@ html[data-theme="daybreak"][data-mode="dark"]{
    (shell.js's topbar action group, .tabs, .fc-wrap, etc.) was clipping its OWN content fine while
    a single misbehaving sibling still dragged the entire page along with it. This is the safety
    net those containers were always supposed to be able to assume existed. */
-html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:13px;line-height:1.5;overflow-x:hidden}
+/* Owner-reported 2026-12-09 (mobile): the top banner/nav strip (SwingAlarm + AppTopbar) scrolled
+   away with the page, re-appearing partly clipped under the status bar after a touch-scroll —
+   the vertical twin of the horizontal bug above. Root cause: .mf-app-root/.mf-main-content are
+   correctly contained (height:100vh + overflow:hidden / overflow-y:auto respectively), but
+   nothing ever stopped the DOCUMENT itself (html/body) from being taller than the viewport and
+   scrolling as a whole, so the fixed-feeling topbar scrolled along with everything else whenever
+   the real scrollable content (.mf-main-content) wasn't the thing that actually overflowed.
+   overflow-y:hidden here is the same safety net as overflow-x above, just on the other axis —
+   only .mf-main-content/.set-panel/etc. (the real, deliberate overflow-y:auto containers) are
+   ever meant to scroll; the page itself never should. */
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:13px;line-height:1.5;overflow:hidden}
 #root{min-height:100vh}
 button{font-family:var(--sans);cursor:pointer}
 input,select{font-family:var(--sans);color:var(--text)}
@@ -530,6 +540,18 @@ html[data-mode="light"] .bt-fc{color:#1e40af}
   .sc-tbl th, .sc-tbl td { padding: 4px 6px !important; font-size: 10px !important; }
   /* Org grid */
   .org-grid { grid-template-columns: 1fr !important; }
+  /* Time Off Home: "Your requests" / "Off this week" -- owner-reported 2026-12-09, the fixed
+     1.3fr/1fr ratio left "Off this week" clipped off the right edge on phone width instead of
+     stacking (screenshot showed its heading and body text cut mid-word). Stack to one column,
+     same pattern as .org-grid/.chart-row just above. */
+  .to-home-grid { grid-template-columns: 1fr !important; }
+  /* Time Off Users & Balances roster grid -- owner-reported 2026-12-09 (phone screenshot):
+     names cut to 3-4 characters ("Aar...") even with the row's own horizontal scroll, because
+     Name's 2.3fr share nets well under 100px once the 300px fixed Actions column and gaps are
+     subtracted. Give Name far more room and shrink both the fixed Actions column (it already
+     wraps its buttons, so narrowing just adds a wrapped line, never overflow) and the row's
+     floor width, so a phone-width screen needs far less horizontal scroll to read a name. */
+  .to-users-grid { grid-template-columns: 1fr .6fr 160px .45fr .45fr !important; min-width: 460px !important; }
   /* Chart row: stack vertically */
   .chart-row { grid-template-columns: 1fr !important; }
   /* District bar */
