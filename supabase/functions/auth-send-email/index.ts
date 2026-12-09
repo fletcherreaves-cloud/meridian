@@ -31,7 +31,15 @@ import { Webhook } from 'https://esm.sh/standardwebhooks@1.0.0';
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
-const HOOK_SECRET = Deno.env.get('SEND_EMAIL_HOOK_SECRET')!;
+// Supabase stores/returns this as the full "v1,whsec_<base64>" string, but the HMAC key is just
+// the base64 payload after "whsec_" -- "v1," is a rotation-version label on the secret, not part
+// of the key material. Supabase's own sample verify code strips this exact prefix before handing
+// the secret to `Webhook`; passing the full prefixed string in (as this function originally did)
+// makes every signature -- including a real, correctly-signed GoTrue call -- fail verification.
+// Confirmed directly, 2026-12-09: a manually-computed, spec-correct Standard Webhooks signature
+// was rejected by this function before this fix, and verified afterward with no live-auth calls
+// involved (just a direct signed POST to this function's own URL).
+const HOOK_SECRET = (Deno.env.get('SEND_EMAIL_HOOK_SECRET') || '').replace(/^v1,whsec_/, '');
 const RESEND_URL = 'https://api.resend.com/emails';
 const RESEND_FROM = 'Meridian <onboarding@resend.dev>'; // same shared Resend sender equipment-survey/send-push use
 

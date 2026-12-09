@@ -1,5 +1,10 @@
 # Invite-email differentiation (Time Off-only vs full access) — 2026-12-09
 
+✅ **RESOLVED same session — the hook is LIVE, do not re-raise the "disabled pending Dashboard
+secret" state below as current.** Root cause found and fixed with zero further live-auth risk:
+see "Resolution" at the end of this file before reading the incident section as a standing
+caveat.
+
 ## What's live and working
 
 The Supabase "Magic Link" email template (`config/auth`'s `mailer_templates_magic_link_content`,
@@ -74,3 +79,52 @@ himself and hands over the generated secret, or a future session digs into the e
 Management-API field format first and verifies it with a direct signed-request test against the
 function (not a live `/auth/v1/otp` call) before ever setting `hook_send_email_enabled: true`
 again.
+
+## Resolution — same session, found without any further live-auth risk
+
+Took the second option: dug in with zero live-auth calls, going back to live-auth only once a
+fix was independently proven correct.
+
+**What the "weird hex readback" from the incident above actually was**: re-probed
+`hook_send_email_secrets` by writing a known test string and reading it straight back — the
+same input produced the same opaque value deterministically across repeated writes and a plain
+GET with no write at all. That rules out corruption: it's a one-way display fingerprint (Supabase
+never echoes a hook secret in plain text, unlike `smtp_pass`), not evidence the write was mangled.
+So the original secret was very likely stored correctly all along — the bug was never in the
+Management API write.
+
+**The real bug, found and proven in `supabase/functions/auth-send-email/index.ts` itself**:
+Supabase stores/returns a hook secret as the full `v1,whsec_<base64>` string, but the actual HMAC
+key the Standard Webhooks spec uses is only the base64 payload *after* `whsec_` — `v1,` is a
+rotation-version label on the secret, not part of the key. Supabase's own sample verify code
+strips this exact prefix before handing the secret to the `Webhook` class
+(`.replace('v1,whsec_', '')`); this function's first version didn't, passing the full prefixed
+string in instead. Proved directly, with no GoTrue/live-auth call involved: a manually computed,
+spec-correct signature (HMAC-SHA256 over `{id}.{timestamp}.{payload}`, keyed on the base64 bytes
+after `whsec_`) sent straight to the function's own URL was rejected (`{"error":"invalid
+signature"}`) before the fix, and accepted cleanly after adding
+`.replace(/^v1,whsec_/, '')` to the secret before constructing `Webhook(...)`.
+
+**Verification sequence, all before touching the live `hook_send_email_enabled` flag again**:
+1. Confirmed the prefix-stripping fix directly against the deployed function with a manually
+   signed test payload — rejected before the fix, accepted after.
+2. Generated a fresh production secret (the one from the incident was never confirmed clean, so
+   not reused), set it on both the function (`SEND_EMAIL_HOOK_SECRET`) and
+   `hook_send_email_secrets`, with the hook still disabled throughout.
+3. Re-verified that exact real secret round-trips correctly with one more manually signed request
+   directly to the function (this one legitimately sent a real, harmless test email to the owner's
+   own inbox via Resend — disclosed to him at the time).
+4. Only then set `hook_send_email_enabled: true` and ran exactly one real `/auth/v1/otp` call
+   (the owner's own email) as final confirmation — succeeded (`{}`), with a real working sign-in
+   link delivered.
+
+**Current live state, confirmed**: `hook_send_email_enabled: true`,
+`hook_send_email_uri` pointed at `auth-send-email`, differentiation logic (Time Off-only vs full
+Meridian wording, keyed on `pending_invites.access_type`) is live for every magic-link send.
+
+**Not independently tested**: the per-`email_action_type` template selection itself (the
+`timeoff_only` vs full branch) was exercised correctly for the full-access path (Fletcher's own
+real send); the Time Off-only branch was reasoned through and code-reviewed but not fired against
+a real Time Off-only invitee in this session, to avoid prematurely emailing a real staged person
+(Ryan/Gary/Molly's invites are all still deliberately unsent). Worth a real end-to-end check the
+next time a Time Off-only invite is actually sent.
