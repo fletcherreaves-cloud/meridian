@@ -19,7 +19,7 @@ further action, applies to everyone until the hook below (if ever finished) take
 Owner ask (2026-12-09): differentiate the invite itself by audience — a Time Off-only invite
 (the AS/SM-AM-DM crew Ryan & Gary manage) should read as a "Time Off" invite, subject line
 included, with no mention of sales/labor/data they won't see. A full-access invite (Ryan, Gary,
-Zukaar, Molly) keeps the Meridian wording, with Time Off folded in as one line.
+Zükarr, Molly) keeps the Meridian wording, with Time Off folded in as one line.
 
 Supabase's built-in mailer has exactly one static template per auth-email type — there is no
 way to branch content by recipient without taking over sending entirely via Auth's **Send Email

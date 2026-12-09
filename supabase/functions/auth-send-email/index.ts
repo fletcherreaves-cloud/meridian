@@ -2,7 +2,7 @@
 // audience). Supabase's built-in magic-link mailer (mailer_templates_magic_link_content,
 // config/auth) is ONE static template for every signInWithOtp() send — it can't tell a brand-new
 // Time Off-only invite (Ryan/Gary's AS/SM-AM-DM crew) apart from a full-access invite (Ryan,
-// Gary, Zukaar, Molly) or a routine repeat login. This function takes over as the exclusive
+// Gary, Zükarr, Molly) or a routine repeat login. This function takes over as the exclusive
 // sender for every GoTrue auth email once the hook is enabled (hook_send_email_enabled=true,
 // hook_send_email_uri -> this function's URL) and picks the right copy per recipient.
 //
