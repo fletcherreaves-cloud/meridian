@@ -661,6 +661,100 @@ export function ChangePasswordBtn({ style = {} }) {
   );
 }
 
+const EMAIL_RE_CHANGE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// ── Change-email button — "preferred email" in personal settings (owner ask, 2026-12-09:
+// every GM/Supervisor's own setting to update their invite/sign-in email) ────────────────────────
+// Same real supabase.auth.updateUser({email}) call + confirmation-link flow src/views/time-off.js's
+// TimeOffProfileScreen already built (2026-12-06) for its own Account card -- that screen was never
+// actually mounted anywhere in the app (confirmed by grep: zero render call sites outside its own
+// file, despite its header comment claiming it was "reached from the global top-nav avatar menu").
+// Rather than leave that real, working logic unreachable, OR duplicate it a second time inline in
+// shell.js's ProfileMenu, it's extracted here as its own self-contained button+modal, matching
+// ChangePasswordBtn's exact pattern just above (same file, same place account-mutating actions
+// already live) -- so BOTH shell.js's app-wide ProfileMenu and TimeOffProfileScreen's own Account
+// card can use the one real implementation.
+// Reauthentication: Supabase owns it natively. A successful call sends Supabase's own confirmation
+// email to the NEW address; the sign-in email does not change until that link is clicked (and,
+// depending on project settings, the OLD address may get a "was this you" notice too). Nothing
+// else needs to be built for this -- there is no separate "preferred email" column distinct from
+// auth.users.email/profiles.email: that field IS "the actively used email," and it already starts
+// at whatever buildEligibleRoster's LifeLenz-first precedence computed as the default (see
+// src/engine/time-off.js's own header comment) and only changes once a person acts here -- exactly
+// "by default, then by user selection."
+export function ChangeEmailBtn({ currentEmail, style = {} }) {
+  if (!supabase) return null;
+  const [open,    setOpen]    = useState(false);
+  const [step,    setStep]    = useState('editing'); // 'editing' | 'sent'
+  const [email,   setEmail]   = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error,   setError]   = useState('');
+
+  const reset = () => { setStep('editing'); setEmail(''); setError(''); };
+  const close = () => { setOpen(false); reset(); };
+
+  const submit = async e => {
+    e.preventDefault();
+    const trimmed = email.trim();
+    if (!trimmed) return;
+    if (!EMAIL_RE_CHANGE.test(trimmed)) { setError('That doesn\'t look like a valid email address.'); return; }
+    if (trimmed.toLowerCase() === (currentEmail || '').toLowerCase()) { setError('That\'s already your current email.'); return; }
+    setLoading(true); setError('');
+    const { error: err } = await supabase.auth.updateUser({ email: trimmed });
+    setLoading(false);
+    if (err) { setError(friendlyAuthError(err)); return; }
+    setStep('sent');
+  };
+
+  return h(React.Fragment, null,
+    btn({
+      onClick: () => { reset(); setOpen(true); },
+      style: {
+        background: 'none', border: `1px solid ${BDR}`, color: TEXT3,
+        borderRadius: R, padding: '4px 10px', fontSize: 11, cursor: 'pointer',
+        ...style,
+      },
+    }, 'Change email'),
+
+    open && div({
+      style: {
+        position: 'fixed', inset: 0, zIndex: 9999,
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        background: 'rgba(0,0,0,.65)', padding: 20,
+      },
+      onClick: e => { if (e.target === e.currentTarget) close(); },
+    },
+      div({
+        style: {
+          width: '100%', maxWidth: 340, background: SURF,
+          border: `1px solid ${BDR}`, borderRadius: 12,
+          padding: '24px 22px', boxShadow: '0 24px 64px rgba(0,0,0,.6)',
+        }
+      },
+        div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 } },
+          div({ style: { fontSize: 13, fontWeight: 700, color: TEXT } }, 'Change Email'),
+          btn({ onClick: close, style: { background: 'none', border: 'none', color: TEXT3, fontSize: 18, cursor: 'pointer', lineHeight: 1 } }, '✕')
+        ),
+        currentEmail && step === 'editing' && div({ style: { fontSize: 11, color: TEXT3, marginBottom: 12 } }, 'Current: ', currentEmail),
+        step === 'sent'
+          ? div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+              h(OkBox, { msg: `✓ Check ${email.trim()} for a confirmation link. Your sign-in email won't change until you click it.` }),
+              btn({
+                onClick: close,
+                style: { padding: '9px 0', background: BDR, color: TEXT, border: 'none', borderRadius: R, fontSize: 13, cursor: 'pointer' }
+              }, 'Done')
+            )
+          : h('form', { onSubmit: submit, noValidate: true, style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+              h(TextInput, { label: 'New Email', type: 'email', value: email, onChange: setEmail,
+                placeholder: 'new@email.com', autoFocus: true, autoComplete: 'email' }),
+              h(ErrBox, { msg: error }),
+              h(PrimaryBtn, { loading, disabled: !email.trim() }, 'Send Confirmation')
+            )
+      )
+    )
+  );
+}
+
 // ── Sign-out button — drop anywhere in nav ──────────────────────────────────────
 export function SignOutBtn({ style = {} }) {
   if (!supabase) return null;

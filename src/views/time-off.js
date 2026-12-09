@@ -40,7 +40,7 @@ import {
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
 } from '../lib/supabase.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
-import { friendlyAuthError } from '../lib/auth-errors.js';
+import { ChangeEmailBtn } from '../components/AuthGate.js';
 import {
   buildEligibleRoster, detectSyncExceptions, resolveApprovalChain, availableDays, blackoutConflicts,
   daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
@@ -1498,11 +1498,16 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
       (jobTitle || person.loc || reportChain.length > 0 || person.preferredEmail || person.email) && div({ style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text2)' } },
         jobTitle && div(null, h('b', null, 'Job title: '), jobTitle),
         person.loc && div(null, h('b', null, 'Location: '), sName(person.loc)),
-        // Both emails (owner ask, 2026-12-06: "list both in user profile") -- a work-domain
-        // email (mcdok.com/emeraldarches.com) is the preferred one when present; the other
-        // (LifeLenz contact / personal) is shown too, never dropped, so an admin can see both at
-        // a glance rather than only whichever one happened to win.
-        person.preferredEmail && div(null, h('b', null, 'Email: '), person.preferredEmail, person.domainEmail && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'work · preferred')),
+        // Both emails (owner ask, 2026-12-06: "list both in user profile") -- LifeLenz email on
+        // file is the preferred one when present and real (owner ask, 2026-12-09: told at the
+        // 2027 planning meeting that LifeLenz would be the invite source); the work-domain email
+        // (mcdok.com/emeraldarches.com) wins only when LifeLenz has none, or only a placeholder
+        // (see buildEligibleRoster's own isSyntheticLifelenzEmail). The badge reflects whichever
+        // ACTUALLY won (`person.preferredEmail === person.domainEmail`), not just whether a
+        // domain email happens to also exist -- those can both be true at once now.
+        person.preferredEmail && div(null, h('b', null, 'Email: '), person.preferredEmail,
+          person.domainEmail && person.preferredEmail === person.domainEmail && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'work · preferred'),
+          !(person.domainEmail && person.preferredEmail === person.domainEmail) && span({ style: { color: 'var(--text3)', marginLeft: 6, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'lifelenz · preferred')),
         person.email && person.email !== person.preferredEmail && div(null, h('b', null, 'Other email on file: '), person.email),
         !person.preferredEmail && !person.email && div({ style: { color: 'var(--text3)' } }, 'No email on file.'),
         reportChain.length > 0 && div(null, h('b', null, 'Reports to: '),
@@ -1777,15 +1782,18 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
       !candidates.length ? div({ style: { fontSize: 12, color: 'var(--text3)', padding: '12px 0' } }, 'Nobody matches -- this list is manager-level and above only (hourly crew excluded for now).')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, candidates.map(row => {
           const hasAccount = !!row.personId;
-          // Preferred (work-domain) email shown first/bold when present; the other email on
-          // file (LifeLenz contact / personal) shown as a second, muted line -- "list both in
-          // user profile" (owner ask, 2026-12-06). Collapsed to one line when only one exists.
-          // Falls back to `row.email` when `preferredEmail` isn't set (a roster row built
-          // outside buildEligibleRoster, e.g. a plain fixture/profile-shaped object, never has
-          // domain-email resolution run over it) -- never a dead "no email on file" message for
-          // a row that genuinely has one.
+          // Preferred email shown first/bold when present; the other email on file (LifeLenz
+          // contact / personal) shown as a second, muted line -- "list both in user profile"
+          // (owner ask, 2026-12-06). Collapsed to one line when only one exists. LifeLenz email
+          // wins by default now (owner ask, 2026-12-09 -- see buildEligibleRoster's own header
+          // comment); the "(work)"/"(lifelenz)" tag below reflects whichever ACTUALLY won, not
+          // just whether a domain email happens to also exist. Falls back to `row.email` when
+          // `preferredEmail` isn't set (a roster row built outside buildEligibleRoster, e.g. a
+          // plain fixture/profile-shaped object, never has domain-email resolution run over it)
+          // -- never a dead "no email on file" message for a row that genuinely has one.
           const pref = row.preferredEmail || row.email || null;
           const other = row.email && row.email !== pref ? row.email : null;
+          const prefIsWork = !!(row.domainEmail && pref === row.domainEmail);
           return div({ key: row.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
               div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
@@ -1793,7 +1801,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
                 div(null,
                   div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
                   div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sName(row.loc) : 'District/patch')
-                    + (pref ? ' · ' + pref + (row.domainEmail ? ' (work)' : '') : ' · no email on file')),
+                    + (pref ? ' · ' + pref + (prefIsWork ? ' (work)' : ' (lifelenz)') : ' · no email on file')),
                   other && div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `Other on file: ${other}`)),
               ),
               hasAccount
@@ -2162,15 +2170,18 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
 // exactly: a "← Back" link, identity row, "Who approves your requests" card, a Notifications card
 // with toggles, an Account card, and a Sign Out button.
 //
-// EXPORTED FOR REUSE: this is reached from the global top-nav avatar menu (App.js/shell.js own
-// scope, a separate dispatch), not only from inside TimeOffPanel -- so it is deliberately SELF-
-// CONTAINED rather than depending on TimeOffPanel's own loaded state tree. It loads just the
-// slice of data its own "Who approves your requests" card needs (routing + the eligible roster)
-// the same way TimeOffPanel.loadAll does, and degrades to an honest "couldn't load" message if
-// that read fails -- never a blank crash. A caller just needs to mount
-// `h(TimeOffProfileScreen, { me, onBack })` with the signed-in profile row it already has; no
-// other wiring is required. `me` needs at least {id, name, email, role, accessible_locs, person}
-// (the same shape TimeOffPanel's own `me` state already is).
+// ⚠️ CORRECTED 2026-12-09: this comment used to claim this screen "is reached from the global
+// top-nav avatar menu" -- measured false (grepped every file outside this one; zero render call
+// sites) until this same dispatch actually wired shell.js's ProfileMenu to call it... except it
+// doesn't call THIS screen at all, it calls ChangeEmailBtn (src/components/AuthGate.js), the one
+// real piece of this screen's own logic worth sharing app-wide. This screen itself still mounts
+// only from inside Time Off (wherever a caller does pass `h(TimeOffProfileScreen, { me, onBack })`
+// -- deliberately SELF-CONTAINED, not depending on TimeOffPanel's own loaded state tree. It loads
+// just the slice of data its own "Who approves your requests" card needs (routing + the eligible
+// roster) the same way TimeOffPanel.loadAll does, and degrades to an honest "couldn't load"
+// message if that read fails -- never a blank crash. `me` needs at least
+// {id, name, email, role, accessible_locs, person} (the same shape TimeOffPanel's own `me` state
+// already is).
 //
 // Forced light (same [data-timeoff-root] rule as the rest of this file, meridian.css) -- this
 // screen renders white/light regardless of the app's current theme, same as every other Time Off
@@ -2178,11 +2189,12 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
 //
 // Built out to completion (2026-12-06 follow-up dispatch) -- both controls below were stubs as of
 // the comment this replaces; current state:
-//   - Change sign-in email -- REAL now: calls supabase.auth.updateUser({ email }), the same real
-//     Supabase auth call AuthGate.js's own password screens already use (see friendlyAuthError's
-//     shared error mapping, src/lib/auth-errors.js). Supabase sends its own confirmation email on
-//     a successful call and the sign-in email does NOT change until that link is clicked -- this
-//     screen never builds a second confirmation mechanism, just reports the real call's outcome.
+//   - Change sign-in email -- REAL, via ChangeEmailBtn (src/components/AuthGate.js, extracted
+//     2026-12-09 so shell.js's app-wide ProfileMenu could reuse the identical logic instead of a
+//     second copy): calls supabase.auth.updateUser({ email }), the same real Supabase auth call
+//     AuthGate.js's own password screens already use. Supabase sends its own confirmation email on
+//     a successful call and the sign-in email does NOT change until that link is clicked -- no
+//     second confirmation mechanism is built here, this screen just renders the shared button.
 //   - Notification preferences -- REAL persistence now: a `user_settings` row (key
 //     'timeoff_notif_prefs'), via the same pushBlob/hydrateBlob cloud-mirror pattern SAGE's
 //     thread/session state and Model Assignment already use (src/lib/blob-sync.js) -- cross-
@@ -2229,7 +2241,6 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
 //     already calls -- a real action, not a stub, unchanged by this pass.
 const _NOTIF_PREFS_KEY = 'mf_timeoff_notif_prefs_v1';
 const _NOTIF_PREFS_SETTING = 'timeoff_notif_prefs';
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function ToggleSwitch({ on, onChange, label }) {
   return h('button', {
@@ -2246,13 +2257,6 @@ export function TimeOffProfileScreen({ me, onBack }) {
   const [staffAssignments, setStaffAssignments] = useState([]);
   const [loadError, setLoadError] = useState(false);
   const [prefs, setPrefs] = useState({ push: true, email: true, digest: false });
-  // Change-email flow (2026-12-06) -- 'idle' | 'editing' | 'sent'. 'sent' is sticky until the
-  // screen remounts: Supabase's own confirmation email is now the source of truth for whether
-  // the change actually takes effect, so this screen has nothing further to poll or confirm.
-  const [emailStep, setEmailStep] = useState('idle');
-  const [newEmail, setNewEmail] = useState('');
-  const [emailErr, setEmailErr] = useState('');
-  const [emailBusy, setEmailBusy] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -2277,22 +2281,6 @@ export function TimeOffProfileScreen({ me, onBack }) {
       pushBlob(_NOTIF_PREFS_KEY, _NOTIF_PREFS_SETTING, next);
       return next;
     });
-  }
-
-  async function submitEmailChange() {
-    const trimmed = newEmail.trim();
-    if (!trimmed) return;
-    if (!EMAIL_RE.test(trimmed)) { setEmailErr('That doesn\'t look like a valid email address.'); return; }
-    if (trimmed.toLowerCase() === (me?.email || '').toLowerCase()) { setEmailErr('That\'s already your current email.'); return; }
-    setEmailBusy(true); setEmailErr('');
-    const { error } = await supabase.auth.updateUser({ email: trimmed });
-    setEmailBusy(false);
-    if (error) { setEmailErr(friendlyAuthError(error)); return; }
-    // Supabase sends its OWN confirmation email from here -- nothing else to build. The sign-in
-    // email on auth.users does not change until that link is clicked (and, depending on project
-    // settings, the OLD address may also get a "was this you" email) -- `me.email` on screen
-    // stays the pre-change value until a future reload picks up the confirmed change.
-    setEmailStep('sent');
   }
 
   const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
@@ -2365,28 +2353,10 @@ export function TimeOffProfileScreen({ me, onBack }) {
         div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between' } },
           span({ style: { fontSize: 14, color: 'var(--text2)' } }, 'Email'),
           span({ style: { fontSize: 14, fontWeight: 700 } }, me?.email || '—')),
-        emailStep === 'idle' && btn({ onClick: () => { setEmailStep('editing'); setNewEmail(''); setEmailErr(''); },
-          type: 'button', style: { fontSize: 13.5, fontWeight: 700, color: 'var(--text)', background: 'none', border: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' } },
-          'Change sign-in email →'),
-        emailStep === 'editing' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-          h('input', {
-            type: 'email', value: newEmail, autoFocus: true, placeholder: 'new@email.com',
-            onChange: e => setNewEmail(e.target.value),
-            onKeyDown: e => { if (e.key === 'Enter') submitEmailChange(); },
-            style: { padding: '8px 12px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13.5 },
-          }),
-          emailErr && div({ style: { fontSize: 12, color: 'var(--crit)' } }, emailErr),
-          div({ style: { display: 'flex', gap: 8 } },
-            btn({ onClick: submitEmailChange, disabled: emailBusy || !newEmail.trim(), type: 'button', style: {
-              padding: '7px 14px', borderRadius: 7, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000',
-              fontWeight: 700, fontSize: 12.5, cursor: emailBusy ? 'not-allowed' : 'pointer', opacity: emailBusy ? .7 : 1 } },
-              emailBusy ? 'Sending…' : 'Send confirmation'),
-            btn({ onClick: () => { setEmailStep('idle'); setEmailErr(''); }, disabled: emailBusy, type: 'button', style: {
-              padding: '7px 14px', borderRadius: 7, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 12.5, cursor: 'pointer' } },
-              'Cancel')),
-        ),
-        emailStep === 'sent' && div({ style: { fontSize: 12.5, color: 'var(--good)', lineHeight: 1.5 } },
-          `✓ Check ${newEmail.trim()} for a confirmation link from Supabase. Your sign-in email won't change until you click it.`),
+        // Shared with shell.js's app-wide ProfileMenu (owner ask, 2026-12-09) -- one real
+        // implementation (src/components/AuthGate.js's ChangeEmailBtn), not two copies of the
+        // same supabase.auth.updateUser({email}) + confirmation-link flow.
+        h(ChangeEmailBtn, { currentEmail: me?.email }),
       )),
 
       btn({ onClick: doSignOut, type: 'button', style: {

@@ -3,12 +3,21 @@
 // emerald arches domain email, use that as preferred email... these emails come from org
 // structure file. others have them as well and we can add them as we get them."
 //
+// ⚠️ PRECEDENCE FLIPPED (owner ask, 2026-12-09): the owner told every GM/Supervisor at the 2027
+// planning meeting that invites would use their LifeLenz email on file. LifeLenz email now wins
+// as preferredEmail UNLESS it's a placeholder LifeLenz itself generates to satisfy its own
+// required-field validation (`@noop.lifelenz.net` -- measured live, 15 real rows carry this exact
+// domain), in which case the work-domain email (this file's own subject) is the fallback. The
+// FIRST test below used to assert the old (domain-always-wins) precedence; it's rewritten to
+// match the new rule, not left stale -- see dispatch-timeoff-lifelenz-email-default-2026-12-09
+// .test.js for the full precedence/synthetic-detection test suite this correction belongs with.
+//
 // Covers:
 //   1. parseOrgStructureEmails (src/parsers/index.js) -- extracting {loc, name, email, roleHint}
 //      from the Organization Structure workbook's Operator/Supervisor/GM email columns.
 //   2. buildEligibleRoster's domainEmail/preferredEmail resolution (src/engine/time-off.js) --
-//      the org-structure-file email wins over the LifeLenz-contact email when both exist, but
-//      neither is dropped.
+//      the org-structure-file email is kept as a FALLBACK (now, not the default winner) against
+//      the LifeLenz-contact email, and neither is ever dropped.
 import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import { parseOrgStructureEmails, ensureParsersXLSXReady } from '../parsers/index.js';
@@ -95,8 +104,8 @@ describe('parseOrgStructureEmails', () => {
   });
 });
 
-describe('buildEligibleRoster -- domain email preference (owner ask, 2026-12-06)', () => {
-  it('a work-domain email wins as preferredEmail over the LifeLenz contact email, with both kept distinct', () => {
+describe('buildEligibleRoster -- domain email preference (owner ask, 2026-12-06; precedence flipped 2026-12-09)', () => {
+  it('a real LifeLenz contact email now wins as preferredEmail over the work-domain email, with both kept distinct', () => {
     const profiles = [{ id: 'u1', name: 'Cinthya Armedariz', role: 'gm', person: 'geid-1', accessible_locs: ['3708'] }];
     const lifelenzContact = [{ personKey: 'geid-1', email: 'cinthya.personal@gmail.com', cellPhone: '555-1111' }];
     const orgEmails = [{ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' }];
@@ -104,7 +113,17 @@ describe('buildEligibleRoster -- domain email preference (owner ask, 2026-12-06)
     const row = roster.find(r => r.name === 'Cinthya Armedariz');
     expect(row.domainEmail).toBe('Cinthya@mcdok.com');
     expect(row.email).toBe('cinthya.personal@gmail.com'); // never dropped -- "list both in user profile"
-    expect(row.preferredEmail).toBe('Cinthya@mcdok.com'); // the one an invite should actually use
+    expect(row.preferredEmail).toBe('cinthya.personal@gmail.com'); // LifeLenz wins now
+  });
+
+  it('a placeholder LifeLenz email (@noop.lifelenz.net) falls through to the work-domain email instead', () => {
+    const profiles = [{ id: 'u1b', name: 'Cinthya Armedariz', role: 'gm', person: 'geid-1b', accessible_locs: ['3708'] }];
+    const lifelenzContact = [{ personKey: 'geid-1b', email: 'geid-1b@noop.lifelenz.net', cellPhone: '555-1111' }];
+    const orgEmails = [{ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' }];
+    const roster = buildEligibleRoster({ profiles, lifelenzContact, orgEmails });
+    const row = roster.find(r => r.name === 'Cinthya Armedariz');
+    expect(row.email).toBe('geid-1b@noop.lifelenz.net'); // still shown, never hidden
+    expect(row.preferredEmail).toBe('Cinthya@mcdok.com'); // but never picked as preferred
   });
 
   it('with no domain-email match, preferredEmail falls back to the ordinary contact/profile email', () => {
