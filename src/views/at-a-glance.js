@@ -28,6 +28,7 @@ import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
 import { metricSeries, metricAvg, metricRate, metricDaily } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
+import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
@@ -1246,6 +1247,36 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     onClick:e=>{e.stopPropagation();collapseToggle(id);},
     title:collapsedSecs[id]?'Expand section':'Collapse section'
   },collapsedSecs[id]?'▸':'▾');
+  // ── Daybreak tile-header redesign (owner follow-up, 2026-12-09) ─────────────
+  // The first AAG pass (v6.021) left these ~9 identical "icon + bold label" bars untouched
+  // because none of them matched the Eyebrow+PageTitle idiom cleanly. Owner then explicitly
+  // authorized a real redesign here, not another opportunistic 1:1 swap -- so this is a genuine
+  // structural change, not a recolor: an icon CHIP (var(--adim) tint, was a bare emoji glyph), a
+  // colored left accent rule on the whole bar (var(--amber), was none), and a circular nav-arrow
+  // chip (was plain "→" text). All three are real theme tokens already used elsewhere in this
+  // file, so the difference shows in every theme/color-mode, not just one -- and none of them is
+  // a hardcoded white-alpha color, per the standing rgba-white-alpha rule.
+  // Deliberately single-row, not the two-line Eyebrow+PageTitle shape: at 9 instances in this
+  // dense grid, going two-line would cost real vertical density and none of these sections has a
+  // distinct "eyebrow" context string worth a second line (unlike e.g. Time Off's "Your direct
+  // reports" / "My Team"). This adapts the two-line IDEA (small accent element + bold title)
+  // into a compact single-row shape instead. See memory/plan-daybreak-rollout-2026-12-09.md.
+  // `extra` is the per-section badges/tags (freshness tag, vs-LY delta, stale flag, etc.) that
+  // already varied section to section -- passed through unchanged, only the chrome around them
+  // is new. `onClick` absent (e.g. District Pulse) renders with no nav chip, same as before.
+  const tileHead = ({icon,label,onClick,id,extra}) => div({
+    style:{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',
+      background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',
+      borderLeft:'3px solid var(--amber)',cursor:onClick?'pointer':'default'},
+    onClick},
+    div({style:{width:24,height:24,borderRadius:7,background:'var(--adim)',flexShrink:0,
+      display:'flex',alignItems:'center',justifyContent:'center',fontSize:13}},icon),
+    span({style:{fontSize:'12px',fontWeight:800,color:'var(--text)',letterSpacing:'-.1px',flex:1}},label),
+    ...(extra||[]),
+    onClick&&div({style:{width:18,height:18,borderRadius:'50%',border:'1px solid var(--amber)',
+      display:'flex',alignItems:'center',justifyContent:'center',fontSize:'9px',color:'var(--amber)',flexShrink:0}},'→'),
+    collBtn(id)
+  );
   const toggleSec = id=>saveSecs(secs.map(s=>s.id===id?{...s,on:!s.on}:s));
   const moveSec = (id,dir)=>{
     const idx=secs.findIndex(s=>s.id===id);if(idx<0)return;
@@ -2653,9 +2684,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',
         marginBottom:headerScrolled?0:8}},
         div(null,
-          div({style:{fontSize:headerScrolled?'14px':'22px',fontWeight:800,color:'var(--amber)',
-            letterSpacing:'-0.5px',lineHeight:1.1,transition:'font-size .2s ease',display:'flex',alignItems:'center',gap:6}},
-            'At a Glance',!headerScrolled&&h(InfoIcon,{articleKey:'home_at_a_glance'})),
+          // #225's scroll-collapse (22px → 14px via headerScrolled) and the hero's amber accent
+          // against the dark gradient background are both preserved exactly -- now driven through
+          // PageTitle's new `size`/`color` props (added this dispatch) rather than a one-off style
+          // object, per the owner's explicit go-ahead to redesign this title (2026-12-09 follow-up).
+          // The flex row (for the inline info icon) and letter-spacing live on a thin wrapper,
+          // since PageTitle's own contract only grew the two props the dispatch asked for.
+          div({style:{display:'flex',alignItems:'center',gap:6,letterSpacing:'-0.5px',lineHeight:1.1}},
+            h(PageTitle,{size:headerScrolled?14:22,color:'var(--amber)'},'At a Glance'),
+            !headerScrolled&&h(InfoIcon,{articleKey:'home_at_a_glance'})),
           !headerScrolled&&(userName
             ?div({style:{fontSize:'13px',color:'var(--text)',marginTop:2,fontWeight:500}},
                 greetWord+', '+userName+'!')
@@ -3077,13 +3114,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
         // ── PROJECTIONS SECTION ──
         secs.find(s=>s.id==='projections'&&s.on)&&_mark('build:projections',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:onOpenProjections},
-            span(null,'📈'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'Projections & Forecasting'),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},'→'),
-            collBtn('projections')
-          ),
+          tileHead({icon:'📈',label:'Projections & Forecasting',onClick:onOpenProjections,id:'projections'}),
           !collapsedSecs['projections']&&h(React.Fragment,null,
           div({style:{padding:'10px 12px',display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}},
             div({style:{textAlign:'center'}},
@@ -3224,17 +3255,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
         // ── SALES SECTION ──
         secs.find(s=>s.id==='sales'&&s.on)&&_mark('build:sales',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:()=>onOpenModal&&onOpenModal('ranking')},
-            span(null,'💰'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'Sales & Guest Counts'),
+          tileHead({icon:'💰',label:'Sales & Guest Counts',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'sales',extra:[
             _spanTag(labInRange),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},'→'),
             SHOW_VSLY_COMP_340&&salesSec&&salesSec.salesVsLY!=null&&span({style:{fontSize:'10px',fontFamily:'var(--mono)',
               color:(salesSec.salesVsLY*100)>=0?'#10b981':'var(--crit)'}},
               ((salesSec.salesVsLY*100)>=0?'+':'')+((salesSec.salesVsLY||0)*100).toFixed(2)+'% vs LY'),
-            collBtn('sales')
-          ),
+          ]}),
           !collapsedSecs['sales']&&(salesSec?div({style:{padding:'10px 12px'}},
             // Top metrics
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,marginBottom:8}},
@@ -3278,14 +3304,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
         // ── LABOR SECTION ──
         secs.find(s=>s.id==='labor'&&s.on)&&_mark('build:labor',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:()=>onOpenModal&&onOpenModal('ranking')},
-            span(null,'👥'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'Labor'),
-            _spanTag(labInRange),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},'→'),
-            collBtn('labor')
-          ),
+          tileHead({icon:'👥',label:'Labor',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'labor',extra:[_spanTag(labInRange)]}),
           !collapsedSecs['labor']&&(laborSec?div({style:{padding:'10px 12px'}},
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}},
               div({style:{textAlign:'center'}},
@@ -3323,15 +3342,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
         // ── SERVICE SECTION ──
         secs.find(s=>s.id==='service'&&s.on)&&_mark('build:service',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:()=>onOpenModal&&onOpenModal('ranking')},
-            span(null,'⚡'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'Service'),
+          tileHead({icon:'⚡',label:'Service',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'service',extra:[
             _spanTag(svcEffective.rows),
             serviceSec?.isStale&&span({style:{fontSize:'8px',color:'var(--text3)',fontStyle:'italic'}},serviceSec.staleLabel),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},'→'),
-            collBtn('service')
-          ),
+          ]}),
           !collapsedSecs['service']&&(serviceSec?div({style:{padding:'10px 12px'}},
             [
               {label:'OEPE W/O Parked',kb:'oepe',field:'oepe',val:serviceSec.oepe,ok:serviceSec.okOepe,fl:serviceSec.flOepe,fmt:v=>Math.round(v)+'s',goodDir:'low',tgt:160},
@@ -3359,15 +3373,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
         // ── CONTROLS SECTION ──
         secs.find(s=>s.id==='controls'&&s.on)&&_mark('build:controls',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:()=>onNav&&onNav('district')},
-            span(null,'🔒'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'Controls & Integrity'),
+          tileHead({icon:'🔒',label:'Controls & Integrity',onClick:()=>onNav&&onNav('district'),id:'controls',extra:[
             _spanTag(ctrlEffective.rows),
             ctrlSec?.isStale&&span({style:{fontSize:'8px',color:'var(--text3)',fontStyle:'italic'}},ctrlSec.staleLabel),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},'→'),
-            collBtn('controls')
-          ),
+          ]}),
           !collapsedSecs['controls']&&(ctrlSec?div({style:{padding:'10px 12px'}},
             // ── Labor sub-section ─────────────────────────────────────
             laborSec&&div({style:{marginBottom:10,paddingBottom:8,borderBottom:'.5px solid var(--bdr)'}},
@@ -3420,14 +3429,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
         // ── FOB SECTION ──
         secs.find(s=>s.id==='fob'&&s.on)&&_mark('build:fob',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:()=>onOpenBrief&&onOpenBrief()},
-            span(null,'🍟'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'FOB & Food Cost'),
-            _spanTag(fobAuto),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},'→'),
-            collBtn('fob')
-          ),
+          tileHead({icon:'🍟',label:'FOB & Food Cost',onClick:()=>onOpenBrief&&onOpenBrief(),id:'fob',extra:[_spanTag(fobAuto)]}),
           !collapsedSecs['fob']&&(fobSec?div({style:{padding:'10px 12px'}},
             // Big FOB%, Food Cost%, Base Food%
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:6,marginBottom:8}},
@@ -3513,16 +3515,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
         // ── DIGITAL SALES SECTION ──────────────────────────────────
         secs.find(s=>s.id==='digital'&&s.on)&&_mark('build:digital',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:()=>onOpenModal&&onOpenModal('ranking')},
-            span(null,'\uD83D\uDCF1'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'Digital Sales'),
+          tileHead({icon:'\uD83D\uDCF1',label:'Digital Sales',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'digital',extra:[
             _spanTag(channelRows.rows),
-            digitalSec&&span({style:{fontSize:'9px',color:'#60a5fa',fontWeight:600}},
-              'McDelivery + MOP + Kiosk'),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},' \u2192'),
-            collBtn('digital')
-          ),
+            digitalSec&&span({style:{fontSize:'9px',color:'#60a5fa',fontWeight:600}},'McDelivery + MOP + Kiosk'),
+          ]}),
           !collapsedSecs['digital']&&(digitalSec?div({style:{padding:'10px 12px'}},
             // ── Hero metric: Digital Mix ──────────────────────────────
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:10}},
@@ -3630,9 +3626,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           const gPoly=r=>METRICS.map(m=>pt(m.angle,r)).map(([x,y])=>x.toFixed(1)+','+y.toFixed(1)).join(' ');
           const dataPoly=METRICS.map(m=>pt(m.angle,maxR*m.score)).map(([x,y])=>x.toFixed(1)+','+y.toFixed(1)).join(' ');
           return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-            div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)'}},
-              span(null,'🎯'),
-              span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'District Pulse'),
+            tileHead({icon:'🎯',label:'District Pulse',id:'radar',extra:[
               // The radar composites five metrics off FOUR different sources (sales/labor =
               // labInRange, OEPE = svcEffective, T-Reds = ctrlEffective, FOB = fobAuto), which
               // can span different windows. Tag their union — the honest outer span of
@@ -3640,8 +3634,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               // match it.
               _spanTag([...labInRange,...(svcEffective.rows||[]),...(ctrlEffective.rows||[]),...(fobAuto||[])]),
               span({style:{fontSize:'9px',color:'var(--text3)',marginRight:4}},'Performance vs Targets'),
-              collBtn('radar')
-            ),
+            ]}),
             !collapsedSecs['radar']&&div({style:{padding:'12px',display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}},
               // SVG Radar
               div({style:{flex:'0 0 auto',position:'relative'}},
@@ -3720,19 +3713,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         // `stores` has been narrowed to the one store being simulated. Hidden, same treatment as
         // the heatmap/bullseye/movers-strip above.
         viewAsAltitude!=='store'&&secs.find(s=>s.id==='leaderboard'&&s.on)&&_mark('build:leaderboard',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
-          div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',cursor:'pointer'},
-            onClick:()=>onOpenModal&&onOpenModal('ranking')},
-            span(null,'🏆'),
-            span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',flex:1}},'Store Leaderboard'),
+          tileHead({icon:'🏆',label:'Store Leaderboard',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'leaderboard',extra:[
             // Metric-aware: each leaderboard tab reads a different source (Sales = labInRange,
             // OEPE = svcEffective, Labor%/T-Reds = ctrlEffective), and those sources can span
             // different windows. Tag the one the SELECTED tab actually uses.
             _spanTag(lbMetric==='oepe'?svcEffective.rows
                     :(lbMetric==='labor'||lbMetric==='tred')?ctrlEffective.rows
                     :labInRange),
-            span({style:{fontSize:'9px',color:'var(--amber)'}},'→'),
-            collBtn('leaderboard')
-          ),
+          ]}),
           !collapsedSecs['leaderboard']&&div({style:{padding:'8px 12px'}},
             // Metric tabs
             div({style:{display:'flex',gap:3,marginBottom:8,flexWrap:'wrap'}},
