@@ -50,6 +50,13 @@ let warnSpy, logSpy;
 beforeEach(async () => {
   vi.resetModules();
   for (const k of Object.keys(__fakeConfig)) delete __fakeConfig[k];
+  // See dispatch-218-fetchall-retry.test.js's identical note: this sandbox carries ambient real
+  // Supabase env vars, which would mask the module-level `supabase` null-guard short-circuit
+  // under CI (no ambient env on the Test step — only the separate Build step gets them) —
+  // without this stub every assertion here trivially passes locally and fails in CI exactly as
+  // measured, 2026-12-09.
+  vi.stubEnv('VITE_SUPABASE_URL', 'https://fake.supabase.test');
+  vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'fake-anon-key');
   warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
   logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
   ({ loadQsrActSummary } = await import('../lib/supabase.js'));
@@ -58,6 +65,7 @@ beforeEach(async () => {
 afterEach(() => {
   warnSpy.mockRestore();
   logSpy.mockRestore();
+  vi.unstubAllEnvs();
 });
 
 function fullRollupRow(loc = '0003708') {
