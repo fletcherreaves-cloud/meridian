@@ -390,7 +390,7 @@ import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
 import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
-import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents } from '../engine/events-import.js';
+import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
 import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, canSeePanel } from '../engine/permissions.js';
 import { canOwnPanel } from '../engine/panel-ownership.js';
@@ -3678,22 +3678,31 @@ function App() {
           // orgEventsToDayMap treats as "no exceptions" — full expansion, unchanged from before.
           const exceptions=await loadOrgEventExceptions().catch(()=>({}));
           const cloudMap=orgEventsToDayMap(orgEvents,iconFor,exceptions);
+          // Bounded window for the LOCAL day-map cache only (owner's live startup trace,
+          // 2026-12-09, caught `mf_events` throwing QuotaExceededError: org_events is fetched
+          // unbounded by loadOrgEvents(), and a district-wide event fans out into many per-store
+          // day entries, so the local cache grew without limit). loadOrgEvents() itself stays
+          // unbounded and `ds.orgEventRows` (set above, untouched by this window) still gets the
+          // FULL history for Signals' "Logged Events" correlation -- CLAUDE.md's standing "data
+          // depth is never the limiter" rule is about that analytical path, not this one. This
+          // day-map exists only to answer "what's tagged for store X on date Y" for the Event
+          // Calendar grid and daily review packs -- neither has ever needed a years-deep local
+          // cache, so bound it to a window generous enough for both (trailing ~18mo, leading
+          // ~12mo) instead of accumulating every event this org has ever logged, forever.
+          // mergeOrgEventsIntoLocalDayMap (events-import.js) does the actual merge/prune, pure and
+          // unit-tested, same discipline as the rest of this file's event-sync logic.
+          const _winStart=new Date();_winStart.setMonth(_winStart.getMonth()-18);
+          const _winEnd=new Date();_winEnd.setMonth(_winEnd.getMonth()+12);
           const cur=(()=>{try{return JSON.parse(localStorage.getItem('mf_events')||'{}');}catch{return {};}})();
-          let added=0,refreshed=0;
-          for(const loc of Object.keys(cloudMap)){
-            if(!cur[loc])cur[loc]={};
-            for(const dk of Object.keys(cloudMap[loc])){
-              const ex=cur[loc][dk];
-              if(!ex){cur[loc][dk]=cloudMap[loc][dk];added++;}
-              else if(ex.orgSourced){cur[loc][dk]=cloudMap[loc][dk];refreshed++;}
-              // else: hand-entered event present → leave it (conflict, not overwritten)
-            }
-          }
-          if(added||refreshed){
-            try{localStorage.setItem('mf_events',JSON.stringify(cur));}catch(e){console.warn('[Meridian] mf_events write failed:',e);}
-            _logMfEventsWrite('orgEvents hydration',cur);
-            setUserEvents(cur);
-            console.log(`[Meridian] ✓ Hydrated ${orgEvents.length} cloud events (${added} new, ${refreshed} refreshed)`);
+          const {map:merged,added,refreshed,pruned}=mergeOrgEventsIntoLocalDayMap(cur,cloudMap,{
+            windowStartKey:_winStart.toISOString().slice(0,10),
+            windowEndKey:_winEnd.toISOString().slice(0,10),
+          });
+          if(added||refreshed||pruned){
+            try{localStorage.setItem('mf_events',JSON.stringify(merged));}catch(e){console.warn('[Meridian] mf_events write failed:',e);}
+            _logMfEventsWrite('orgEvents hydration',merged);
+            setUserEvents(merged);
+            console.log(`[Meridian] ✓ Hydrated ${orgEvents.length} cloud events (${added} new, ${refreshed} refreshed, ${pruned} pruned outside the local-cache window)`);
           }
         }
       }catch(e){console.warn('[Meridian] org events hydration failed:',e);} };
