@@ -44,8 +44,13 @@ export function StatusPill({ label, tone = 'muted' }) {
 export function Eyebrow({ children }) {
   return div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.06em' } }, children);
 }
-export function PageTitle({ children }) {
-  return div({ style: { fontSize: 22, fontWeight: 800, marginTop: 2 } }, children);
+// `color`/`size` added for the At A Glance hero-title redesign (owner follow-up, 2026-12-09) --
+// both optional and backward-compatible: every existing call site (time-off.js, admin.js,
+// bulk-import.js) passes neither and keeps rendering at the original fixed 22px/default color,
+// unchanged. `size` takes a px number (not a CSS string) so a caller can drive it straight off
+// numeric state (e.g. a scroll-collapse toggle) without string-building on every render.
+export function PageTitle({ children, color, size = 22 }) {
+  return div({ style: { fontSize: size, fontWeight: 800, marginTop: 2, color, transition: 'font-size .2s ease' } }, children);
 }
 
 // A row of pill-style options where exactly one is active -- the SAME visual idiom this app

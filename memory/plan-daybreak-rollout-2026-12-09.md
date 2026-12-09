@@ -34,7 +34,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Time Off (`src/views/time-off.js`) | ✅ done | Origin of the pattern — every component above was extracted from this panel's redesign. |
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
-| **At A Glance (`src/views/at-a-glance.js`)** | **done (narrow)** | First panel outside the Time Off cluster. See write-up below — two real conversions, everything else deliberately left alone with reasons recorded so a future pass doesn't re-litigate the same judgment calls. **Owned by a separate, parallel in-flight dispatch doing a real visual redesign of the hero title + tile headers as of 2026-12-09 — do not touch this file from another dispatch until that one lands.** |
+| **At A Glance (`src/views/at-a-glance.js`)** | **done (real redesign, 2nd pass)** | First panel outside the Time Off cluster. First pass (below) was a narrow 1:1 swap the owner correctly called invisible on a live screenshot ("not really seeing anything different on aag"); told that a real fix meant extending `PageTitle` and redesigning the tile headers' structure, the owner said **"i want to do this."** Second write-up below is the actual visible redesign. |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | Everything else (~90 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
@@ -83,11 +83,69 @@ found very little that matched cleanly:
   `LocationSelector` of its own (store scoping comes from the global toolbar/App-level `stores`
   prop), so there's nothing to fix there either.
 
-**Net effect:** two real, non-cosmetic conversions, and a long list of informed "no"s. If a future
-dispatch wants to go further here, the hero title and the tile-header idiom are the two places
-where a REAL visual unification would require either extending `PersonBadge.js` (e.g. an optional
-`color`/`size` prop on `PageTitle`) or accepting a visual regression — that's a product-judgment
-call for the owner, not something to default into opportunistically.
+**Net effect (1st pass):** two real, non-cosmetic conversions, and a long list of informed "no"s.
+Correct for a pure consistency fix, but — because `StatusPill` reuses the exact same
+`var(--good)/var(--warn)/var(--crit)` tokens the hand-rolled badges already used — it produced
+zero *visible* difference, which is exactly what the owner reported from a live screenshot.
+
+## At A Glance, 2nd pass — the real redesign (2026-12-09, owner-authorized: "i want to do this")
+
+Scope, per the owner's explicit go-ahead for a real redesign this time, not another opportunistic
+1:1 swap: extend `PageTitle`, convert the hero title to it, and restyle the tile section headers'
+STRUCTURE (not just color), so the difference reads in any theme/color-mode — including dark
+mode, since that's what the owner's own account actually shows day to day.
+
+**1. `PageTitle` extended, backward-compatible.** Two new optional props in
+`src/components/PersonBadge.js`: `color` (CSS color/token string, `undefined` by default — same
+as omitting a color today) and `size` (px number, default `22` — the same fixed value the
+component always rendered). All three existing consumers (`time-off.js`, `admin.js`,
+`bulk-import.js`) call `h(PageTitle, null, '…')` with no props and are unaffected — verified by
+reading every call site before changing the component, not assumed.
+
+**2. Hero title now uses `PageTitle`.** `headerScrolled`'s 22px→14px collapse and the amber accent
+against the dark gradient hero background — the two things the 1st pass's write-up said made this
+title un-convertible — now drive `PageTitle`'s `size`/`color` props directly instead of a one-off
+inline style object. The flex layout (for the inline info icon) and letter-spacing live on a thin
+wrapper div around it, since `PageTitle`'s own contract only grew the two props this dispatch
+asked for, nothing else.
+
+**3. The 9 single-line "icon + bold label + collapse/nav arrow" tile headers restyled — a real
+structural change, not a recolor.** (Measured count: 9, not the 1st pass's "~15" estimate — the
+7 front-door tiles like `NeedsYouTodayTile`/`SageRunsTile`/`ToleranceRollupTile` are a different,
+already-distinct "stat card" idiom with their own card-head pattern, not this bar; `intelligence`'s
+header is already a bespoke 2-line gold-gradient treatment and was left alone for the same reason.
+The 9 that share this exact idiom, byte-for-byte identical style object until this pass:
+`projections`, `sales`, `labor`, `service`, `controls`, `fob`, `digital`, `radar`, `leaderboard`.)
+Extracted into one shared local render function, `tileHead()`, defined once next to `collBtn` and
+called from all 9 sites — each site's own badges (freshness tag, vs-LY delta, stale flag, metric
+tabs) are passed through as `extra` and render exactly as before; nothing about their own logic
+changed.
+What's visually different, all three via real theme tokens (never a hardcoded
+`rgba(255,255,255,X)`, per the standing white-alpha rule):
+- The icon sits in a small tinted chip (`background:'var(--adim)'`, the amber-dim token the app
+  already carries in every one of the 8 `html[data-theme][data-mode]` blocks) instead of a bare
+  emoji character.
+- The whole header bar carries a colored left accent rule (`borderLeft:'3px solid var(--amber)'`)
+  — there was none before.
+- The nav affordance (where present) is now a small circular `→` chip outlined in `var(--amber)`
+  instead of plain `→` text.
+- The label itself is slightly bolder/larger (800/12px, was 700/11px).
+**Single-row by design, not the two-line Eyebrow+PageTitle shape.** At 9 instances in this dense
+grid, going two-line would cost real vertical density, and none of these sections has a distinct
+"eyebrow" context string worth a second line the way Time Off's "Your direct reports" / "My Team"
+does. This adapts the two-line IDEA (a small accent element next to a bold title) into a compact
+single-row shape instead — a deliberate choice, not a shortcut: it keeps the dense "intel
+dashboard" density the panel's own established idiom depends on, while still being structurally,
+not just chromatically, different from the plain bar that was there before.
+`collBtn()` (the expand/collapse glyph itself) was left exactly as-is — pure chrome, zero logic
+risk, and changing it was not necessary to make the header read as different.
+
+**Net effect (2nd pass):** both of the two things the 1st pass named as "would need a real
+redesign call" are now done, and both parts are structural, not recolors — verified by what has
+to be true before a build before this pass could trust it: `npm run build` clean, eager-payload
+budget still within range, full `npx vitest run` suite green. If a future dispatch wants to go
+further here (e.g. the 7 front-door "stat card" tiles' own header idiom, or `intelligence`'s
+bespoke one), that's a separate, deliberate call — not something this pass forced.
 
 ## Task Queue — what converted, what didn't, and why (2026-12-09, v6.023)
 
