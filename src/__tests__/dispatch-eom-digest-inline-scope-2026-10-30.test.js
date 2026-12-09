@@ -114,15 +114,15 @@ describe('EOM Digest modal — inline Scope selector (owner req 2026-10-30)', ()
 
     // Drill State -> Patch -> Store via the modal's own pills (progressive mode: All Locations ->
     // states appear -> picking a state reveals its patch(es) -> picking a patch reveals its
-    // stores). Store 3708's live supervisor is Zukarr Eaves (constants.js supervisorGroups seed).
+    // stores). Store 3708's live supervisor is Zükarr Eaves (constants.js supervisorGroups seed).
     const okStateBtn = [...card.querySelectorAll('button')].find(b => b.textContent === 'OK');
     expect(okStateBtn, 'OK state pill not found').toBeTruthy();
     await act(async () => { okStateBtn.click(); });
-    const patchBtn = [...card.querySelectorAll('button')].find(b => b.textContent === 'Zukarr Eaves');
-    expect(patchBtn, 'Zukarr Eaves patch pill not found after narrowing to OK').toBeTruthy();
+    const patchBtn = [...card.querySelectorAll('button')].find(b => b.textContent === 'Zükarr Eaves');
+    expect(patchBtn, 'Zükarr Eaves patch pill not found after narrowing to OK').toBeTruthy();
     await act(async () => { patchBtn.click(); });
     const storeBtn = [...card.querySelectorAll('button')].find(b => b.textContent.startsWith('3708'));
-    expect(storeBtn, '3708 store pill not found after narrowing to OK/Zukarr Eaves').toBeTruthy();
+    expect(storeBtn, '3708 store pill not found after narrowing to OK/Zükarr Eaves').toBeTruthy();
     await act(async () => { storeBtn.click(); });
 
     expect(card.textContent).toContain('📧 Email 1 group');

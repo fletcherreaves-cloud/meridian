@@ -383,6 +383,7 @@ const FormsReviewsPanel = lazyPanel(() => import('../views/forms-reviews-panel.j
 const SquadleChecklistPanel = lazyPanel(() => import('../views/squadle-checklist-panel.js').then(m => ({ default: m.SquadleChecklistPanel })), 'squadle-checklist');
 const QuickCapturePanel = lazyPanel(() => import('../views/quick-capture.js').then(m => ({ default: m.QuickCapturePanel })), 'quick-capture');
 const RoleExplainerPanel = lazyPanel(() => import('../views/role-explainer.js').then(m => ({ default: m.RoleExplainerPanel })), 'role-explainer');
+const LegalPanel = lazyPanel(() => import('../views/legal.js').then(m => ({ default: m.LegalPanel })), 'legal');
 import { computeInsights } from '../engine/insights.js';
 import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/metric-source.js';
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
@@ -5361,6 +5362,9 @@ function App() {
         // No perm gate -- every role, including the top tier, can see what its own account is
         // set up for (fresh-eyes role audit, 2026-11-11, §4 Q11a).
         if(modal==='role-explainer') goRoute('role-explainer');
+        // No perm gate -- every account holder is bound by these terms, so every role must be
+        // able to read them (bl-8, 2026-12-09).
+        if(modal==='legal') goRoute('legal');
         // 'crew-schedule'/'time-punches' — dispatch #197 merged Time Punches into Crew Schedule
         // as a Punches tab; both modal ids still route to 'crew-schedule', selecting the right
         // tab via crewTab (see its own declaration above for the full reasoning).
@@ -5897,6 +5901,7 @@ function App() {
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goRoute(null)}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goRoute(null)}),
+      routePanel==='legal'&&h(LegalPanel,{onClose:()=>goRoute(null)}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goRoute(null)}),
       routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goRoute(null)}),
       // Dispatch #206 (URL migration batch 3) — dt-sos/news/inventory/loc-intel/my-reports/

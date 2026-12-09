@@ -114,9 +114,9 @@ describe('Performance Summary tile — grouping pills (DistrictOverviewPanels, r
     await act(async () => { await Promise.resolve(); });
     // Measured live (not assumed from INV_ORG_COORDS's static seed, which disagrees for 3708 —
     // that static field is a coordinate-map fallback, not the source of truth; supervisorGroups()
-    // is, per dispatch #139): 3708 -> Zukarr Eaves ($10,000), 6972 -> Robert Spencer ($20,000),
+    // is, per dispatch #139): 3708 -> Zükarr Eaves ($10,000), 6972 -> Robert Spencer ($20,000),
     // 6178 -> Brad Denley ($5,000) — three separate single-store patches for this fixture.
-    expect(container.textContent).toContain('Zukarr Eaves');
+    expect(container.textContent).toContain('Zükarr Eaves');
     expect(container.textContent).toContain('Robert Spencer');
     expect(container.textContent).toContain('Brad Denley');
     expect(container.textContent).toContain('$10,000');

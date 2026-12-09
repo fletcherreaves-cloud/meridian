@@ -10,12 +10,12 @@ import {
   REVIEW_METRIC_TARGET_FIELD, DEFAULT_REVIEW_CONFIG,
 } from '../engine/review-engine.js';
 
-// loc '3708' — OK, patch 'Zukarr Eaves' (live whoRan()/DEF_SETTINGS.supervisorGroups, reassigned
+// loc '3708' — OK, patch 'Zükarr Eaves' (live whoRan()/DEF_SETTINGS.supervisorGroups, reassigned
 // 2026-10-05 -- INV_ORG_COORDS.sup still says 'Robert Spencer', it's the static fallback only),
 // full DEFAULT_TARGETS.
 describe('scopeIdsForLoc — reads the SAME INV_ORG_COORDS/live-org fields LocationSelector groups by', () => {
   it('resolves state + patch for a known store', () => {
-    expect(scopeIdsForLoc('3708')).toEqual({ state: 'OK', patch: 'Zukarr Eaves' });
+    expect(scopeIdsForLoc('3708')).toEqual({ state: 'OK', patch: 'Zükarr Eaves' });
   });
   it('returns nulls for an unknown loc rather than throwing', () => {
     expect(scopeIdsForLoc('999999')).toEqual({ state: null, patch: null });
@@ -57,7 +57,7 @@ describe('indexTargetOverrides + resolveOverride — precedence store > patch > 
     const idx = indexTargetOverrides(rows);
     expect(resolveOverrideWithSource(idx, 'tHeadcount', '3708')).toEqual({ value: 60, source: 'store' });
     const idxNoStore = indexTargetOverrides(rows.filter(r => r.scope_type !== 'store'));
-    // 6972 is also OK / Robert Spencer -- 3708 itself moved to Zukarr Eaves (see top-of-file note).
+    // 6972 is also OK / Robert Spencer -- 3708 itself moved to Zükarr Eaves (see top-of-file note).
     expect(resolveOverrideWithSource(idxNoStore, 'tHeadcount', '6972')).toEqual({ value: 50, source: 'patch' });
   });
   it('rows with a null value or an unrecognized scope_type are dropped when indexing', () => {
@@ -81,7 +81,7 @@ describe('end-to-end cascade demonstration (dispatch #132 verification bar)', ()
     const idx = indexTargetOverrides(rows);
     // '13113' and '6972' are both OK / Robert Spencer (live whoRan()/DEF_SETTINGS.supervisorGroups)
     // -- IN the patch. ('3708' was this patch's example pre-2026-10-05 reassignment; it now
-    // belongs to Zukarr Eaves -- see the scopeIdsForLoc describe block above.)
+    // belongs to Zükarr Eaves -- see the scopeIdsForLoc describe block above.)
     expect(resolveOverride(idx, 'tHeadcount', '13113')).toBe(55);
     expect(resolveOverride(idx, 'tHeadcount', '6972')).toBe(55);
     // '5183' is OK but a DIFFERENT patch (Krystiana Langford) -- outside the override, falls to company.
