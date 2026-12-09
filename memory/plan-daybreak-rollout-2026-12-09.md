@@ -35,6 +35,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
 | **At A Glance (`src/views/at-a-glance.js`)** | **done (real redesign, 2nd pass)** | First panel outside the Time Off cluster. First pass (below) was a narrow 1:1 swap the owner correctly called invisible on a live screenshot ("not really seeing anything different on aag"); told that a real fix meant extending `PageTitle` and redesigning the tile headers' structure, the owner said **"i want to do this."** Second write-up below is the actual visible redesign. |
+| **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | Everything else (~90 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
 ## At A Glance — what actually matched, and what didn't (2026-12-09)
@@ -145,3 +146,78 @@ to be true before a build before this pass could trust it: `npm run build` clean
 budget still within range, full `npx vitest run` suite green. If a future dispatch wants to go
 further here (e.g. the 7 front-door "stat card" tiles' own header idiom, or `intelligence`'s
 bespoke one), that's a separate, deliberate call — not something this pass forced.
+
+## Task Queue — what converted, what didn't, and why (2026-12-09, v6.023)
+
+`src/views/task-queue.js` (964 lines) was read in full before any change. A prior investigation
+flagged 4 hand-rolled badge functions as already matching `StatusPill`'s shape. Checked directly,
+only 2 of the 4 are a genuine fit — the other 2 are a different *kind* of badge (categorical tag,
+not severity/status), and forcing them through `StatusPill`'s fixed 4-tone enum would have been a
+real regression, not a consistency win, so they were left alone with the reasoning recorded below
+and in the code itself.
+
+**Converted (2 of 4 badges):**
+- `TierBadge` — T1/T2/T3 is already a 3-step severity scale (auto-safe → PR+review → human-only)
+  that maps 1:1, losslessly, onto `StatusPill`'s `good`/`warn`/`crit`. Clean fit, zero information
+  lost.
+- `StatusBadge` — this was the literal example the dispatch was written against. Its native vocab
+  spans 10 strings across the two backing tables (`tasks`' backlog/ready/in_progress/done/blocked,
+  `feature_requests`' idea/planned/in-progress/completed/declined). Mapped onto `StatusPill`'s
+  4-tone enum the same way `time-off.js`'s own `STATUS_TONE` lookup maps its workflow: every state
+  that already carried amber/green/red keeps that EXACT tone (`in_progress`/`'in-progress'`→warn,
+  `done`/`completed`→good, `blocked`/`declined`→crit); only the two not-yet-started substates
+  (`backlog`/`idea`, previously grey, and `ready`/`planned`, previously blue) collapse into one
+  `muted` bucket, because `StatusPill` has no blue tone and inventing one would be exactly the "new
+  visual idiom beyond what `PersonBadge.js` already exports" this dispatch was told not to do. The
+  label text still carries the lost distinction (`"Backlog"` vs `"Ready"`); only the color cue is
+  now shared between the two, the same tradeoff `admin.js`'s own `StatusPill` call sites already
+  accept for a plain label with no severity meaning (`tone:'muted'` regardless of which role/
+  position string is shown).
+
+**Checked, deliberately NOT converted (2 of 4 badges):**
+- `TypeBadge` (task vs. feature_request) — a binary TYPE tag, not a severity. `StatusPill`'s tone
+  enum has no neutral "this is just a category" option that isn't also "not started" (`muted`) —
+  forcing one on would assign a meaningless severity read (is a Feature Request `'warn'` or
+  `'good'`?) for zero consistency gain.
+- `CategoryBadge` (up to 15 values: ops/ctrl/labor/sales/weather/anomaly/other +
+  AI/Analytics/Data/Finance/Guest Voice/Labor/UI/General) — this badge's entire job is fast visual
+  categorization across deliberately distinct hues in a dense scrollable list. Collapsing 15 hand-
+  picked colors onto 4 tones would mean most categories render identically (grey-on-grey, since at
+  most 3 of 15 could plausibly claim good/warn/crit) — a real regression, not a tidy-up.
+
+**Second structural pass (the "did it actually look different" check):**
+- **Converted:** the Queue/AI Notes tab bar → `UnderlineTabs`. This exact hand-rolled flat-
+  underline idiom (bold text + 2px bottom border on active, transparent otherwise) is one of the
+  ~15 files `PersonBadge.js`'s own `UnderlineTabs` doc comment names by filename as a future
+  conversion target — not a judgment call, a named target. It is also visibly different from the
+  original, not just internally tidier: the original stretched both tabs to `flex:1` (50/50 full
+  width); `UnderlineTabs` packs them to natural width, left-aligned, scrollable — exactly the kind
+  of visible change the At-A-Glance pass's "didn't look different" feedback was asking for.
+- **Not touched: the page header.** `RoutePanelShell` (shared by 34 other `route:true` panels)
+  already renders a two-line icon+title+subtitle header — structurally the same job `Eyebrow`+
+  `PageTitle` does, just with the order and sizing `RoutePanelShell` has always used. Swapping it
+  for `Eyebrow`/`PageTitle` would mean editing shared shell infra used by 34 panels from a
+  single-panel dispatch — the wrong blast radius, and not this panel's call to make unilaterally.
+- **Not touched: no `Avatar` conversion.** The only person-identifying field in this panel is
+  `submitted_by`, rendered as a plain "by {name}" byline on feature-request cards — incidental
+  attribution on a task/feature-request row, not a row whose subject IS a person. Same reasoning
+  At-A-Glance's write-up used: nothing here for `Avatar` to meaningfully attach to.
+- **Not touched: the filter-pill bars** (type filter, status/tier filter, category filter — all
+  individually-bordered, amber-tint-on-active pill buttons). Checked against both `SegmentedPills`
+  and `CapsuleToggle` and neither matches: this is `PanelControls.js`'s own established bordered-
+  pill-with-amber-tint idiom, which `CapsuleToggle`'s own doc comment in `PersonBadge.js`
+  explicitly calls out as a third, different pattern kept separate on purpose, not a variant to
+  fold in.
+- **Not touched: the card list.** Each queue item renders as its own rounded, bordered,
+  `margin-bottom`-separated card (`TaskCard`), not a dense table of adjacent rows — there is no
+  "stripe" idiom to apply here because there's no shared-background row group to stripe in the
+  first place. Nothing to do.
+- **Panel contract:** already compliant — `route:true`, `RoutePanelShell` (no hand-rolled
+  backdrop), `AddEntrySheet`'s bottom sheet is a genuine secondary popup stacked on top (same
+  reasoning dispatch #198 used for `EOMDashboardPanel`'s sub-modals), no wide table needing
+  horizontal scroll, no panel-owned `LocationSelector` to check.
+
+**Net effect:** 2 of 4 badges converted with a documented lossy-but-net-positive tone mapping, 2
+left alone with documented reasons they don't fit the shape; one real structural conversion (tabs)
+found and shipped, five other structural candidates checked and declined with reasons. Presentation
+only — no data-fetching, status-transition logic, or business rules touched.
