@@ -13,7 +13,7 @@
 //      disagree" caution).
 import { unpadLoc } from '../constants.js';
 import { DEFAULT_ROLES } from './permissions.js';
-import { currentHolderOfTarget, directTargetsOf, whoOversees, AssignmentCycleError } from './assignment-graph.js';
+import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
 import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
@@ -800,6 +800,26 @@ export function nextOverseerOf({ personKey, asOfDate, staffAssignments = [] }) {
   // starts from a store).
   const holder = currentHolderOfTarget('person', personKey, asOfDate, staffAssignments);
   return holder ? holder.person : null;
+}
+
+// ── Force-relogin hierarchy check (owner ask, live, 2026-12-08/09) — pure, exported so it is
+// directly testable without rendering AdminUsersTab. "Any approver... whether they are primary
+// approver or not. If the team is under their hierarchy, then they should be able to reset." --
+// deliberately NOT the routing table's primary/secondary step_order (a different concept, see
+// this function's call site in src/views/time-off.js for the full rationale); this is the SAME
+// staff_assignments reports-to graph whoOversees()/PersonDrilldownModal's "Reports to:" line
+// already walk. `callerPerson` is the CALLER's own profiles.person (the identity space
+// staff_assignments/`roster[].personKey` share), never a profiles.id. `targetRow` is one row from
+// buildEligibleRoster()'s output -- only `.loc` (store-scoped target) and `.personKey`
+// (district/patch-scoped target, or any target with a resolvable identity) are read. Mirrored
+// server-side by admin_force_relogin()/person_oversees_target()
+// (schema-force-relogin-hierarchy-2026-12-09.sql) -- that RPC's own check is the real security
+// boundary; this is only what decides whether the button renders at all.
+export function callerOverseesForTarget({ callerPerson, targetRow, staffAssignments = [], asOfDate = new Date() }) {
+  if (!callerPerson || !targetRow) return false;
+  if (targetRow.loc && personOversees(callerPerson, targetRow.loc, asOfDate, staffAssignments)) return true;
+  if (targetRow.personKey && personOverseesPerson(callerPerson, targetRow.personKey, asOfDate, staffAssignments)) return true;
+  return false;
 }
 
 // ============================================================================

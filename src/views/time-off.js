@@ -50,7 +50,7 @@ import {
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
-  holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict,
+  holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, scheduleTextOf,
@@ -2383,6 +2383,27 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // every existing test fixture happened to set admins to a grant row and never exercised "admin
   // by role, no grant row at all."
   const mySuperAdmin = me?.role === 'admin' || me?.role === 'owner' || admins.some(a => a.personId === me?.id && a.superAdmin);
+  // Force-relogin hierarchy widening (owner ask, live, 2026-12-08/09): "any approver... whether
+  // they are primary approver or not. If the team is under their hierarchy, then they should be
+  // able to reset." Deliberately NOT the routing table's primary/secondary escalation-step
+  // distinction (AdminRoutingTab's step_order -- a different concept, who gets notified first) --
+  // the owner's own phrasing rules that out as the restriction to avoid re-imposing. This is the
+  // SAME staff_assignments reports-to graph PersonDrilldownModal's own "Reports to:" line already
+  // walks (whoOversees(), above this function's imports). The actual check (both directions a
+  // target row can take -- store-scoped, via personOversees(), OR district/patch-scoped with no
+  // single store of their own, via the new personOverseesPerson() sibling) lives in
+  // engine/time-off.js's callerOverseesForTarget(), pure and independently tested there, so it is
+  // testable without rendering this component. `me.person` is the caller's own identity in that
+  // SAME graph (the field RequestTab/resolveApprovalChain already thread through as `personKey`
+  // for this exact reports-to resolution) -- never `me.id`, which is a profiles UUID with no
+  // meaning inside staff_assignments. Mirrored server-side in admin_force_relogin()
+  // (schema-force-relogin-hierarchy-2026-12-09.sql) -- this client check only decides whether the
+  // button renders at all; the RPC's own check is the real security boundary, same "the trigger
+  // enforces, the UI just doesn't dangle an action nobody can actually take" posture this file
+  // already uses elsewhere (see ApprovalsTab's canDecideBalanceChanges comment).
+  function iOverseeRow(row) {
+    return callerOverseesForTarget({ callerPerson: me?.person, targetRow: row, staffAssignments });
+  }
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
   // Sort/group control (owner ask, 2026-12-06): flat A-Z (the long-standing default) or grouped by
@@ -2823,7 +2844,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   mySuperAdmin && row.personId && btn({ onClick: () => setRoleStoresTarget(row), title: 'Set app Role and Accessible Stores -- the same fields the main Admin app\'s Users tab edits',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
                     'Role & Stores'),
-                  mySuperAdmin && row.personId && btn({ onClick: () => forceRelogin(row), disabled: forceReloginBusy === row.key,
+                  row.personId && (mySuperAdmin || iOverseeRow(row)) && btn({ onClick: () => forceRelogin(row), disabled: forceReloginBusy === row.key,
                     title: 'Reject their current session and require a fresh sign-in next time the app loads -- a one-time nudge, not an ongoing restriction',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap', opacity: forceReloginBusy === row.key ? .6 : 1 } },
                     forceReloginBusy === row.key ? 'Forcing…' : 'Force fresh login'),
