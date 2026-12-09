@@ -43,6 +43,14 @@ import { intradayPace, periodPace } from '../engine/tracking-to-plan.js';
 import { COACHING_METRICS } from '../engine/coaching-loop.js';
 import { callSageOnce } from '../lib/sage-client.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
+// Daybreak rollout (owner ask, 2026-12-09, memory/plan-daybreak-rollout-2026-12-09.md) — AtAGlance
+// is almost entirely its own dense "intel dashboard" idiom (icon+label tile headers, stat cards,
+// SVG radar/sparkline) that predates and differs from the Time Off mockup's card-table language,
+// and has no per-person/per-GM rows at all (everything here is per-store), so Avatar has nothing
+// to attach to. StatusPill is the one real, non-forced match: two spots below were genuine
+// tone-carrying badges (crit/warn/good) hand-rolled with their own hardcoded colors rather than
+// this shared component.
+import { StatusPill } from '../components/PersonBadge.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ the chart.js/auto
 // runtime it pulls in) that AtAGlance -- App.js's default landing view, statically imported via
@@ -527,7 +535,12 @@ function VisitReadinessTile({ ds, stores, onNav }) {
         // 22px -> 36px: this is the one figure the whole tile exists to show, same "give the
         // number that matters the scale to match" pattern as the mockup's Weather-app reference.
         h('span', { style: { fontSize: 36, fontWeight: 800, fontFamily: 'var(--mono)', color: bandColor, lineHeight: 1 } }, Math.round(weakest.readiness)),
-        h('span', { style: { fontSize: 11, color: 'var(--text3)' } }, `/100 · ${weakest.band === 'at-risk' ? 'at-risk' : weakest.band === 'watch' ? 'watch' : 'ready'} band`)),
+        h('span', { style: { fontSize: 11, color: 'var(--text3)' } }, '/100 band:'),
+        // Daybreak: was a plain inline string with its own band->color map duplicating bandColor's
+        // tone concept above -- a real tone-carrying badge (crit/warn/good), hand-rolled rather than
+        // StatusPill. tone mapping mirrors bandColor's own crit/watch=warn/good logic exactly.
+        h(StatusPill, { label: weakest.band === 'at-risk' ? 'At-Risk' : weakest.band === 'watch' ? 'Watch' : 'Ready',
+          tone: weakest.band === 'at-risk' ? 'crit' : weakest.band === 'watch' ? 'warn' : 'good' })),
       div({ style: { display: 'flex', gap: 3, marginTop: 10 } },
         ...['speed', 'accuracy', 'quality', 'leadership'].map(k => h('div', { key: k, style: { flex: 1, height: 6, borderRadius: 3, background: segColor(subs[k]?.score) } }))),
       div({ style: { fontSize: 9, color: 'var(--text3)', marginTop: 4 } }, 'Speed · Accuracy · Quality · Leadership'),
@@ -721,7 +734,12 @@ function EOMScoreboardTile({ ds, onOpenModal }) {
       h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'EOM Count Progress'),
       h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)', display: 'flex', alignItems: 'center', gap: 4 } },
         freshnessDot(ds, 'onHand'), 'Last 3 days · ' + (freshLbl ? 'last count ' + freshLbl : 'tap to open the scoreboard'))),
-    readyN > 0 ? h('span', { style: { fontSize: 10, fontWeight: 800, color: '#111', background: '#f5bc00', borderRadius: 10, padding: '2px 8px' } }, readyN + ' ready') : null);
+    // Daybreak: was a hand-rolled pill with its own hardcoded #111/#f5bc00 colors (shape -- 10px
+    // bold label, ~pill borderRadius, '2px 8px' padding -- already matched StatusPill almost
+    // exactly). tone:'warn' is the closest StatusPill tone to the original amber/accent "needs
+    // your attention" framing; the card's own amber-tinted border (readyN>0 above) still carries
+    // the original urgency, so this loses none of the signal.
+    readyN > 0 ? h(StatusPill, { label: readyN + ' ready', tone: 'warn' }) : null);
   if (rows === null) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   if (!rows.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Counts populate as stores work through the last-3-day window (On-Hand exports parse in through the day).'));
   return card(head, h('div', { style: { padding: '10px 14px', display: 'flex', gap: 6, flexWrap: 'wrap' } },
