@@ -256,6 +256,49 @@ function quickLinkHref(link, stores) {
   return link.url + (link.url.includes('?') ? '&' : '?') + 'location=' + code;
 }
 
+// ── Daybreak full redesign (2026-12-09, 5th pass) ───────────────────────────────────────────
+// Card radius. The mockup's cards are 18px; this app's shared tokens are --r:8px/--rl:12px
+// (meridian.css `:root`, mode-independent, used by ~90 other panels this dispatch does not
+// touch). The 3rd pass flagged this exact tension and hardcoded 18 locally on ONE tile
+// (VisitReadinessTile) as a deliberate, named inconsistency pending a real decision. This pass
+// makes that decision: a NEW shared token, `--rc` (18px, meridian.css `:root`, next to --r/--rl,
+// mode-independent like them) for the "dashboard card" idiom specifically -- every top-level
+// card on this page (the 11 front-door/always-on stat-card tiles, the 9 intel-dashboard section
+// cards) now reads this ONE token, so VisitReadinessTile's local 18 is no longer an outlier and
+// a future owner call to retune the radius changes one line, not N hardcodes. `--r`/`--rl`
+// themselves are untouched -- this does not change any of the ~90 other panels using them.
+const RC = 'var(--rc, 18px)';
+
+// Shared header for every top-level AAG card -- one render path for both the 9 intel-dashboard
+// section headers (tileHead(), defined inside AtAGlance below, which adds the collapse/nav-arrow
+// chip) and the 11 front-door/always-on stat-card tiles (passed a subtitle instead, no collapse).
+// Previously each of those 11 tiles hand-rolled its own near-identical bare-emoji + title/
+// subtitle div -- found by reading all 11 before touching any of them, not assumed -- while the
+// 9 section headers already had the icon-chip + left-accent treatment from the 2nd pass. This is
+// that same real icon-chip-in-a-tinted-square + colored-left-accent-bar idiom, generalized so a
+// second family of callers doesn't hand-roll a 12th copy (CLAUDE.md's "check whether a helper
+// exists before writing one" applied to this dispatch's OWN new code, not just pre-existing
+// duplication). `subtitle` (string or array of nodes, e.g. a freshnessDot() + text pair) renders
+// the two-line "bold title / muted meta" shape the front-door tiles need; omitted, it renders the
+// single-line shape the section headers use. `extra` is trailing nodes (a StatusPill, a toggle,
+// the collapse button) -- passed through unchanged, same contract tileHead() already had.
+function cardHead({ icon, title, subtitle, onClick, extra, hoverTitle }) {
+  return div({
+    style: { display: 'flex', alignItems: 'center', gap: 8, padding: subtitle != null ? '10px 14px' : '9px 12px',
+      background: 'var(--surf2)', borderBottom: '.5px solid var(--bdr)',
+      borderLeft: '3px solid var(--amber)', cursor: onClick ? 'pointer' : 'default' },
+    onClick, title: hoverTitle },
+    div({ style: { width: 24, height: 24, borderRadius: 7, background: 'var(--adim)', flexShrink: 0,
+      display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13 } }, icon),
+    subtitle != null
+      ? div({ style: { flex: 1, minWidth: 0 } },
+          div({ style: { fontSize: 12, fontWeight: 800, color: 'var(--text)', letterSpacing: '-.1px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, title),
+          div({ style: { fontSize: 9, color: 'var(--text3)', marginTop: 1, lineHeight: 1.3, display: 'flex', alignItems: 'center', gap: 4 } }, ...(Array.isArray(subtitle) ? subtitle : [subtitle])))
+      : span({ style: { fontSize: '12px', fontWeight: 800, color: 'var(--text)', letterSpacing: '-.1px', flex: 1 } }, title),
+    ...(Array.isArray(extra) ? extra : (extra != null ? [extra] : []))
+  );
+}
+
 // Daybreak 3rd pass (2026-12-09): checked against the mockup's hero-number "balance card" shape
 // and left alone -- this tile's content is a LIST (recent prompt runs), not a single dominant
 // stat. There is no one number here to scale up without inventing one that isn't there.
@@ -272,12 +315,8 @@ function SageRunsTile() {
   const [runs, setRuns] = React.useState(null);
   React.useEffect(() => { let live = true; loadSagePromptRuns(6).then(r => { if (live) setRuns(r || []); }).catch(() => { if (live) setRuns([]); }); return () => { live = false; }; }, []);
   const rel = ts => { if (!ts) return ''; const s = Math.floor((Date.now() - new Date(ts).getTime()) / 1000); if (s < 3600) return Math.max(1, Math.floor(s / 60)) + 'm ago'; if (s < 86400) return Math.floor(s / 3600) + 'h ago'; return Math.floor(s / 86400) + 'd ago'; };
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '🧭'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'SAGE Scheduled Runs'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, 'Auto-run prompt results · manage in SAGE → 📚 Prompts')));
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
+  const head = cardHead({ icon: '🧭', title: 'SAGE Scheduled Runs', subtitle: 'Auto-run prompt results · manage in SAGE → 📚 Prompts' });
   if (runs === null) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   if (!runs.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'No scheduled runs yet. In SAGE, save a prompt (📚 Prompts) and set a schedule to have it run automatically — results land here.'));
   return card(head, h('div', null, ...runs.map(r => h('div', { key: r.id, style: { padding: '8px 14px', borderBottom: '.5px solid var(--bdr)' } },
@@ -349,12 +388,8 @@ function ToleranceRollupTile({ ds, stores, settings }) {
     return { totalChecked, totalRed, totalYellow, metricRows, storeRows, nStores: allLocs.length };
   }, [ds, allLocs, settings]);
 
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '🎯'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Tolerance Status'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, 'vs official target · last 4 weeks · same check as Store Dash → Unified Targets')));
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
+  const head = cardHead({ icon: '🎯', title: 'Tolerance Status', subtitle: 'vs official target · last 4 weeks · same check as Store Dash → Unified Targets' });
   if (!rollup) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   if (!rollup.totalRed && !rollup.totalYellow) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Every store is within tolerance on all ' + rollup.totalChecked + ' checked metrics.'));
 
@@ -409,12 +444,8 @@ function ManualPullTriggersTile({ ds, stores }) {
     try { return computeManualPullTriggers(ds, { locs: allLocs }); } catch { return []; }
   }, [ds, allLocs]);
 
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '📋'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Manual Pull Needed'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, 'eBOS/Security Events/Forms — flagged by store, not a blanket weekly pull')));
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
+  const head = cardHead({ icon: '📋', title: 'Manual Pull Needed', subtitle: 'eBOS/Security Events/Forms — flagged by store, not a blanket weekly pull' });
   if (!triggers) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   if (!triggers.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'No store currently flags for a manual pull.'));
 
@@ -502,12 +533,8 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
     })();
   };
 
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '🔴'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Needs You Today'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, 'Fused across food cost, sales, speed, visit readiness & more · same list as Needs Attention')));
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
+  const head = cardHead({ icon: '🔴', title: 'Needs You Today', subtitle: 'Fused across food cost, sales, speed, visit readiness & more · same list as Needs Attention' });
 
   if (!pending.length) return card(head, div({ style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Nothing is flagged right now — every store is clear.'));
 
@@ -577,19 +604,15 @@ function VisitReadinessTile({ ds, stores, onNav }) {
 
   // Daybreak 3rd pass (2026-12-09): this is the one front-door tile whose content is actually
   // the mockup's "balance card" shape -- a single dominant number (readiness/100) with a label
-  // and a band sub-stat, same as the mockup's "12.5 days left / VACATION" card. Card radius
-  // upsized 12 -> 18 to match the mockup's rounder cards LOCALLY, on this one tile -- this is a
-  // deliberate, flagged local inconsistency, not a sweep: the rest of the app (including the
-  // other 6 front-door tiles right next to this one) stays on the shared radius:8/12 convention
-  // until/unless the owner decides to change that shared token. See
-  // memory/plan-daybreak-rollout-2026-12-09.md's 3rd-pass write-up.
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 18, overflow: 'hidden' } }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '🛡️'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Visit Readiness'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } },
-        soloStore ? "This store's readiness heading into its next graded visit" : "This week's weakest store heading into its next graded visit")));
+  // and a band sub-stat, same as the mockup's "12.5 days left / VACATION" card. Card radius was
+  // upsized 12 -> 18 LOCALLY here, flagged at the time as a deliberate inconsistency against the
+  // other front-door tiles pending a real decision (memory/plan-daybreak-rollout-2026-12-09.md's
+  // 3rd-pass write-up). 5th pass resolves that: this now reads the shared `RC` token (18px),
+  // same as every other top-level AAG card -- no longer a one-off local hardcode, no longer an
+  // outlier next to its neighbors.
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
+  const head = cardHead({ icon: '🛡️', title: 'Visit Readiness',
+    subtitle: soloStore ? "This store's readiness heading into its next graded visit" : "This week's weakest store heading into its next graded visit" });
 
   if (!result) return card(head, div({ style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, gradedVisits === null ? 'Loading…' : 'No graded-visit data on file yet.'));
   const weakest = (scopedStores || [])[0];
@@ -659,12 +682,8 @@ function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
   const intraday = React.useMemo(() => intradayPace(todayRows), [todayRows]);
   const period = React.useMemo(() => allLocs.length ? periodPace(ds, allLocs) : null, [ds, allLocs]);
 
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '⏱'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Tracking to Plan'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, 'District $ pacing vs plan — hourly, daily, weekly, monthly, YTD')));
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
+  const head = cardHead({ icon: '⏱', title: 'Tracking to Plan', subtitle: 'District $ pacing vs plan — hourly, daily, weekly, monthly, YTD' });
 
   if (!period && !intraday) return card(head, div({ style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'No sales or projection data loaded yet.'));
 
@@ -720,12 +739,8 @@ function CoachingLoopTile({ ds, onNav }) {
     return [...done].sort((a, b) => (b.coachedAt || '').localeCompare(a.coachedAt || ''))[0];
   }, [ds]);
 
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '✓'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Did It Work?'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, "The most recently closed coaching loop — measured, not self-reported")));
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
+  const head = cardHead({ icon: '✓', title: 'Did It Work?', subtitle: "The most recently closed coaching loop — measured, not self-reported" });
 
   if (!latest) return card(head, div({ style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } },
     'No coaching loop has closed yet. Start one from a finding in Needs Attention, and its 30-day follow-up lands here automatically.'));
@@ -767,14 +782,10 @@ function OpportunityTile({ ds, stores, onOpenModal }) {
   }, [ds, allLocs]);
   const card = (...kids) => h('div', {
     onClick: () => onOpenModal && onOpenModal('opportunity-dollars'),
-    style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden', cursor: 'pointer' },
+    style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden', cursor: 'pointer' },
     title: 'Open the Opportunity $ drill-down',
   }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '💰'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Opportunity $'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, 'Recoverable this month, vs target')));
+  const head = cardHead({ icon: '💰', title: 'Opportunity $', subtitle: 'Recoverable this month, vs target' });
   if (!district) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   return card(head, h('div', { style: { padding: '10px 14px 14px', display: 'flex', alignItems: 'baseline', gap: 8 } },
     h('span', { style: { fontSize: 24, fontWeight: 800, color: 'var(--gold)', fontFamily: 'var(--mono)' } }, f$(district.total$)),
@@ -847,13 +858,9 @@ function EOMScoreboardTile({ ds, onOpenModal }) {
   const freshTs = (rows || []).reduce((m, r) => Math.max(m, r.lastActivityAt ? new Date(r.lastActivityAt).getTime() : 0), 0);
   const freshLbl = freshTs ? new Date(freshTs).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 
-  const card = (...kids) => h('div', { onClick: () => onOpenModal && onOpenModal('eom-dashboard'), style: { background: 'var(--surf2,#151821)', border: '.5px solid ' + (readyN > 0 ? 'rgba(245,188,0,.5)' : 'var(--bdr,#2a2f3a)'), borderRadius: 12, overflow: 'hidden', cursor: 'pointer' }, title: 'Open the EOM Dashboard scoreboard' }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '📦'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'EOM Count Progress'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)', display: 'flex', alignItems: 'center', gap: 4 } },
-        freshnessDot(ds, 'onHand'), 'Last 3 days · ' + (freshLbl ? 'last count ' + freshLbl : 'tap to open the scoreboard'))),
+  const card = (...kids) => h('div', { onClick: () => onOpenModal && onOpenModal('eom-dashboard'), style: { background: 'var(--surf2,#151821)', border: '.5px solid ' + (readyN > 0 ? 'rgba(245,188,0,.5)' : 'var(--bdr,#2a2f3a)'), borderRadius: RC, overflow: 'hidden', cursor: 'pointer' }, title: 'Open the EOM Dashboard scoreboard' }, ...kids);
+  const head = cardHead({ icon: '📦', title: 'EOM Count Progress',
+    subtitle: [freshnessDot(ds, 'onHand'), 'Last 3 days · ' + (freshLbl ? 'last count ' + freshLbl : 'tap to open the scoreboard')],
     // Daybreak: was a hand-rolled pill with its own hardcoded #111/#f5bc00 colors (shape -- 10px
     // bold label, ~pill borderRadius, '2px 8px' padding -- already matched StatusPill almost
     // exactly). tone:'warn' is the closest StatusPill tone to the original amber/accent "needs
@@ -861,7 +868,7 @@ function EOMScoreboardTile({ ds, onOpenModal }) {
     // the original urgency, so this loses none of the signal. icon:'clock' added in the 3rd pass
     // (StatusPill's new icon prop) -- "N ready" is a pending-action count, the same semantic the
     // mockup's own clock icon carries on a 'warn'-toned pill.
-    readyN > 0 ? h(StatusPill, { label: readyN + ' ready', tone: 'warn', icon: 'clock' }) : null);
+    extra: readyN > 0 ? h(StatusPill, { label: readyN + ' ready', tone: 'warn', icon: 'clock' }) : null });
   if (rows === null) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   if (!rows.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'Counts populate as stores work through the last-3-day window (On-Hand exports parse in through the day).'));
   return card(head, h('div', { style: { padding: '10px 14px', display: 'flex', gap: 6, flexWrap: 'wrap' } },
@@ -962,7 +969,7 @@ function CountFobPulseTile({ ds, onOpenModal }) {
     return sales > 0 ? fob / sales : null;
   }, [locs, ds?.qsrFobRows, gran]);
 
-  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: 12, overflow: 'hidden' } }, ...kids);
+  const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
   const toggle = h('div', { style: { display: 'flex', gap: 4 } },
     ...['daily', 'weekly'].map(k => h('button', {
       key: k, onClick: (e) => { e.stopPropagation(); setGran(k); },
@@ -973,13 +980,10 @@ function CountFobPulseTile({ ds, onOpenModal }) {
         color: gran === k ? '#1a1a1a' : 'var(--text3,#6b7280)',
       },
     }, k === 'daily' ? 'Day' : 'Week')));
-  const head = h('div', { onClick: () => onOpenModal && onOpenModal('eom-dashboard'), style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)', cursor: 'pointer' }, title: 'Open the EOM Dashboard scoreboard' },
-    h('span', { style: { fontSize: 15 } }, '📈'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Count & FOB Pulse'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)', display: 'flex', alignItems: 'center', gap: 4 } },
-        freshnessDot(ds, 'onHand'), gran === 'daily' ? 'Today' : 'This week')),
-    toggle);
+  const head = cardHead({ icon: '📈', title: 'Count & FOB Pulse',
+    subtitle: [freshnessDot(ds, 'onHand'), gran === 'daily' ? 'Today' : 'This week'],
+    onClick: () => onOpenModal && onOpenModal('eom-dashboard'), extra: toggle,
+    hoverTitle: 'Open the EOM Dashboard scoreboard' });
   if (onHand === null) return card(head, h('div', { style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'Loading…'));
   const fobLbl = fobPct == null ? '—' : (fobPct * 100).toFixed(1) + '%';
   return card(head, h('div', { style: { padding: '10px 14px', display: 'flex', gap: 10, flexWrap: 'wrap' } },
@@ -1081,14 +1085,11 @@ function ItemsRecountedTile({ onOpenModal }) {
   const perLbl = now.toLocaleDateString([], { month: 'short', year: 'numeric' });
 
   const card = (...kids) => h('div', { onClick: () => onOpenModal && onOpenModal('eom-dashboard'),
-    style: { background: 'var(--surf2,#151821)', border: '.5px solid ' + (totalRecounted > 0 ? 'rgba(96,165,250,.4)' : 'var(--bdr,#2a2f3a)'), borderRadius: 12, overflow: 'hidden', cursor: 'pointer' },
+    style: { background: 'var(--surf2,#151821)', border: '.5px solid ' + (totalRecounted > 0 ? 'rgba(96,165,250,.4)' : 'var(--bdr,#2a2f3a)'), borderRadius: RC, overflow: 'hidden', cursor: 'pointer' },
     title: 'Open the EOM Dashboard → Change Monitor' }, ...kids);
-  const head = h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)' } },
-    h('span', { style: { fontSize: 15 } }, '🔁'),
-    h('div', { style: { flex: 1 } },
-      h('div', { style: { fontSize: 12, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Items Recounted'),
-      h('div', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, perLbl + ' · items counted again within a few days · did recounts help or hurt')),
-    totalRecounted > 0 ? h('span', { style: { fontSize: 10, fontWeight: 800, color: DIR[dir][1], background: 'var(--surf3)', borderRadius: 10, padding: '2px 8px', border: '.5px solid ' + DIR[dir][1] } }, DIR[dir][0]) : null);
+  const head = cardHead({ icon: '🔁', title: 'Items Recounted',
+    subtitle: perLbl + ' · items counted again within a few days · did recounts help or hurt',
+    extra: totalRecounted > 0 ? h('span', { style: { fontSize: 10, fontWeight: 800, color: DIR[dir][1], background: 'var(--surf3)', borderRadius: 10, padding: '2px 8px', border: '.5px solid ' + DIR[dir][1] } }, DIR[dir][0]) : null });
   // A failed read is NOT "no data" — say so, and offer a way out. The tile fires an
   // uncoordinated district-wide read at dashboard mount, competing with the cold-start
   // burst, so a transient 500 here is expected rather than exceptional.
@@ -1385,19 +1386,20 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // `extra` is the per-section badges/tags (freshness tag, vs-LY delta, stale flag, etc.) that
   // already varied section to section -- passed through unchanged, only the chrome around them
   // is new. `onClick` absent (e.g. District Pulse) renders with no nav chip, same as before.
-  const tileHead = ({icon,label,onClick,id,extra}) => div({
-    style:{display:'flex',alignItems:'center',gap:8,padding:'9px 12px',
-      background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',
-      borderLeft:'3px solid var(--amber)',cursor:onClick?'pointer':'default'},
-    onClick},
-    div({style:{width:24,height:24,borderRadius:7,background:'var(--adim)',flexShrink:0,
-      display:'flex',alignItems:'center',justifyContent:'center',fontSize:13}},icon),
-    span({style:{fontSize:'12px',fontWeight:800,color:'var(--text)',letterSpacing:'-.1px',flex:1}},label),
-    ...(extra||[]),
-    onClick&&div({style:{width:18,height:18,borderRadius:'50%',border:'1px solid var(--amber)',
-      display:'flex',alignItems:'center',justifyContent:'center',fontSize:'9px',color:'var(--amber)',flexShrink:0}},'→'),
-    collBtn(id)
-  );
+  // 5th pass (2026-12-09): delegates to the module-level `cardHead()` (added this pass for the 11
+  // front-door/always-on tiles) instead of hand-rolling the identical icon-chip/accent-bar markup
+  // a second time in this same file -- one render path for the icon chip + left accent, so the
+  // two tile families (this single-row section-header shape, and the front-door tiles' two-line
+  // title+subtitle shape) can never visually drift apart again. The collapse button and nav-arrow
+  // chip are section-header-specific (collBtn closes over this component's own collapsedSecs
+  // state), so they stay here, passed through as `extra`.
+  const tileHead = ({icon,label,onClick,id,extra}) => cardHead({
+    icon, title: label, onClick,
+    extra: [...(extra||[]),
+      onClick&&div({style:{width:18,height:18,borderRadius:'50%',border:'1px solid var(--amber)',
+        display:'flex',alignItems:'center',justifyContent:'center',fontSize:'9px',color:'var(--amber)',flexShrink:0}},'→'),
+      collBtn(id)]
+  });
   const toggleSec = id=>saveSecs(secs.map(s=>s.id===id?{...s,on:!s.on}:s));
   const moveSec = (id,dir)=>{
     const idx=secs.findIndex(s=>s.id===id);if(idx<0)return;
@@ -2031,7 +2033,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       'FL: '+(fmt?fmt(fl):fl.toFixed(1)))
   );
 
-  const SecCard=({id,label,icon,children})=>div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden',marginBottom:10}},
+  const SecCard=({id,label,icon,children})=>div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden',marginBottom:10}},
     div({style:{display:'flex',alignItems:'center',gap:8,padding:'8px 12px',background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)'}},
       span({style:{fontSize:14}},icon),
       span({style:{fontSize:'11px',fontWeight:700,color:'var(--text)',letterSpacing:'.3px'}}),
@@ -2954,7 +2956,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         div({style:{display:'flex',flexDirection:'column',gap:4}},
           allActiveItems.map(item=>
             div({key:item.id,style:{display:'flex',alignItems:'flex-start',gap:8,padding:'5px 8px',
-              borderRadius:5,background:item.priority==='high'?'rgba(244,63,94,.08)':
+              // Radius 5->8 (5th pass, matches the Leaderboard's own StoreRow bump below) -- the
+              // tint itself is unchanged, still the real priority signal per the note above.
+              borderRadius:8,background:item.priority==='high'?'rgba(244,63,94,.08)':
                 item.priority==='medium'?'rgba(245,158,11,.08)':'var(--surf2)',
               border:'.5px solid '+(item.priority==='high'?'rgba(244,63,94,.2)':
                 item.priority==='medium'?'rgba(245,158,11,.2)':'var(--bdr)')}}, // #296 step 2 review: missed by step 1 -- the border: key sat on the line above this occurrence, outside step 1's same-line classifier window
@@ -3073,7 +3077,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         )
       ),
 
-      !noData&&div({style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(min(380px,100%),1fr))',gap:10}},
+      // Gap widened 10->14 (5th pass) -- closer to the mockup's own 20px KPI-row gap, read down
+      // to fit this grid's real density (up to 11 tiles, not the mockup's 2-3 per row).
+      !noData&&div({style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(min(380px,100%),1fr))',gap:14}},
 
         // ── NEEDS YOU TODAY (front door, leads by owner decision) ──
         secs.find(s=>s.id==='attention'&&s.on)&&h(NeedsYouTodayTile,{key:'attention',ds,stores,dateRange,onNav,onOpenStore}),
@@ -3164,7 +3170,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              nav:()=>onOpenModal&&onOpenModal('ranking:oepe')},
           ].filter(Boolean);
 
-          return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden',
+          return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden',
             // Gold accent on top border for "command center" visual weight
             boxShadow:'inset 0 1px 0 rgba(245,188,0,.3)'}},
             // Header
@@ -3241,7 +3247,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           h(BullseyeTile, { stores, onOpenStore })),
 
         // ── PROJECTIONS SECTION ──
-        secs.find(s=>s.id==='projections'&&s.on)&&_mark('build:projections',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        secs.find(s=>s.id==='projections'&&s.on)&&_mark('build:projections',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'📈',label:'Projections & Forecasting',onClick:onOpenProjections,id:'projections'}),
           !collapsedSecs['projections']&&h(React.Fragment,null,
           div({style:{padding:'10px 12px',display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}},
@@ -3388,7 +3394,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         })(),
 
         // ── SALES SECTION ──
-        secs.find(s=>s.id==='sales'&&s.on)&&_mark('build:sales',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        secs.find(s=>s.id==='sales'&&s.on)&&_mark('build:sales',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'💰',label:'Sales & Guest Counts',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'sales',extra:[
             _spanTag(labInRange),
             SHOW_VSLY_COMP_340&&salesSec&&salesSec.salesVsLY!=null&&span({style:{fontSize:'10px',fontFamily:'var(--mono)',
@@ -3437,7 +3443,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         ))),
 
         // ── LABOR SECTION ──
-        secs.find(s=>s.id==='labor'&&s.on)&&_mark('build:labor',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        secs.find(s=>s.id==='labor'&&s.on)&&_mark('build:labor',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'👥',label:'Labor',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'labor',extra:[_spanTag(labInRange)]}),
           !collapsedSecs['labor']&&(laborSec?div({style:{padding:'10px 12px'}},
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:8}},
@@ -3475,7 +3481,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         ))),
 
         // ── SERVICE SECTION ──
-        secs.find(s=>s.id==='service'&&s.on)&&_mark('build:service',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        secs.find(s=>s.id==='service'&&s.on)&&_mark('build:service',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'⚡',label:'Service',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'service',extra:[
             _spanTag(svcEffective.rows),
             serviceSec?.isStale&&span({style:{fontSize:'8px',color:'var(--text3)',fontStyle:'italic'}},serviceSec.staleLabel),
@@ -3506,7 +3512,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         ))),
 
         // ── CONTROLS SECTION ──
-        secs.find(s=>s.id==='controls'&&s.on)&&_mark('build:controls',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        secs.find(s=>s.id==='controls'&&s.on)&&_mark('build:controls',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'🔒',label:'Controls & Integrity',onClick:()=>onNav&&onNav('district'),id:'controls',extra:[
             _spanTag(ctrlEffective.rows),
             ctrlSec?.isStale&&span({style:{fontSize:'8px',color:'var(--text3)',fontStyle:'italic'}},ctrlSec.staleLabel),
@@ -3562,7 +3568,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         ))),
 
         // ── FOB SECTION ──
-        secs.find(s=>s.id==='fob'&&s.on)&&_mark('build:fob',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        secs.find(s=>s.id==='fob'&&s.on)&&_mark('build:fob',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'🍟',label:'FOB & Food Cost',onClick:()=>onOpenBrief&&onOpenBrief(),id:'fob',extra:[_spanTag(fobAuto)]}),
           !collapsedSecs['fob']&&(fobSec?div({style:{padding:'10px 12px'}},
             // Big FOB%, Food Cost%, Base Food%
@@ -3648,7 +3654,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         ))),
 
         // ── DIGITAL SALES SECTION ──────────────────────────────────
-        secs.find(s=>s.id==='digital'&&s.on)&&_mark('build:digital',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        secs.find(s=>s.id==='digital'&&s.on)&&_mark('build:digital',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'\uD83D\uDCF1',label:'Digital Sales',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'digital',extra:[
             _spanTag(channelRows.rows),
             digitalSec&&span({style:{fontSize:'9px',color:'#60a5fa',fontWeight:600}},'McDelivery + MOP + Kiosk'),
@@ -3759,7 +3765,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           const pt=(a,r)=>[cx+r*Math.cos(RAD(a)),cy+r*Math.sin(RAD(a))];
           const gPoly=r=>METRICS.map(m=>pt(m.angle,r)).map(([x,y])=>x.toFixed(1)+','+y.toFixed(1)).join(' ');
           const dataPoly=METRICS.map(m=>pt(m.angle,maxR*m.score)).map(([x,y])=>x.toFixed(1)+','+y.toFixed(1)).join(' ');
-          return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+          return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
             tileHead({icon:'🎯',label:'District Pulse',id:'radar',extra:[
               // The radar composites five metrics off FOUR different sources (sales/labor =
               // labInRange, OEPE = svcEffective, T-Reds = ctrlEffective, FOB = fobAuto), which
@@ -3846,7 +3852,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         // inherently a multi-store comparison -- degenerate (one row) at store altitude, where
         // `stores` has been narrowed to the one store being simulated. Hidden, same treatment as
         // the heatmap/bullseye/movers-strip above.
-        viewAsAltitude!=='store'&&secs.find(s=>s.id==='leaderboard'&&s.on)&&_mark('build:leaderboard',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'}},
+        viewAsAltitude!=='store'&&secs.find(s=>s.id==='leaderboard'&&s.on)&&_mark('build:leaderboard',()=>(div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
           tileHead({icon:'🏆',label:'Store Leaderboard',onClick:()=>onOpenModal&&onOpenModal('ranking'),id:'leaderboard',extra:[
             // Metric-aware: each leaderboard tab reads a different source (Sales = labInRange,
             // OEPE = svcEffective, Labor%/T-Reds = ctrlEffective), and those sources can span
@@ -3881,7 +3887,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 const vsAvg=avg&&avg>0?((s.value-avg)/avg*100):null;
                 const barPct=maxV>0?Math.min(100,s.value/maxV*100):0;
                 const clr=isTop?(rank===0?'var(--warn)':rank===1?'var(--text2)':'rgba(180,120,60,.9)'):'var(--crit)';
-                return div({style:{marginBottom:5,padding:'4px 6px',borderRadius:5,
+                // 5th pass: radius 5->8 (the shared --r token's own value) and the thin progress
+                // bar 3px/2px-radius -> 4px/3px-radius, both read down from VisitReadinessTile's
+                // own mockup-spec bar upsize (6->8px tall / 3->5px radius) to this much smaller
+                // per-row context. The tint itself (green/red wash) is UNCHANGED -- it's the real
+                // top-3/bottom-3 grouping signal, per the 3rd pass's own reasoning above.
+                return div({style:{marginBottom:5,padding:'4px 6px',borderRadius:8,
                   background:isTop?'rgba(16,185,129,.06)':'rgba(244,63,94,.06)',
                   border:'.5px solid '+(isTop?'rgba(16,185,129,.15)':'rgba(244,63,94,.15)')}},
                   div({style:{display:'flex',alignItems:'center',gap:5,marginBottom:3}},
@@ -3897,9 +3908,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                       color:isTop?'#10b981':'var(--crit)',marginLeft:4,flexShrink:0}},fmt(s.value))
                   ),
                   div({style:{display:'flex',gap:4,alignItems:'center'}},
-                    div({style:{flex:1,background:'var(--surf3)',borderRadius:2,height:3}},
+                    div({style:{flex:1,background:'var(--surf3)',borderRadius:3,height:4}},
                       div({style:{width:barPct.toFixed(0)+'%',height:'100%',
-                        background:isTop?'rgba(16,185,129,.6)':'rgba(244,63,94,.5)',borderRadius:2}})
+                        background:isTop?'rgba(16,185,129,.6)':'rgba(244,63,94,.5)',borderRadius:3}})
                     ),
                     vsAvg!=null&&span({style:{fontSize:'7px',fontFamily:'monospace',flexShrink:0,
                       color:((higherBetter&&vsAvg>=0)||(!higherBetter&&vsAvg<=0))?'rgba(16,185,129,.7)':'rgba(244,63,94,.7)'}},

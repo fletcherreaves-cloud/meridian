@@ -9,6 +9,14 @@
   --green:#10b981;--orange:#f97316;--red:#ef4444;--blue:#818cf8;
   --red-mc:#DA291C;--gold-mc:#FFC72C;--teal-ea:#0D9488;
   --r:8px;--rl:12px;
+  /* --rc (Daybreak full redesign, 2026-12-09, memory/plan-daybreak-rollout-2026-12-09.md) — the
+     mockup's own card radius (18px), for the "dashboard card" idiom specifically: At A Glance's
+     top-level tile/section cards. --r/--rl are UNCHANGED and still used by ~90 other panels this
+     redesign does not touch — this is a third, additive token, not a retune of the other two.
+     3rd pass hardcoded 18 locally on one tile (VisitReadinessTile) as a flagged, deliberate
+     inconsistency pending a real decision; this is that decision, applied consistently across
+     every AAG card via this one token instead of N local hardcodes. */
+  --rc:18px;
   /* Status trio (#276) — validated against the app's own dark surface #0f1117.
      --crit was #f87171: ΔE 14.6 vs --warn, below the normal-vision separation
      floor of 15 (amber/red hard to tell apart even with full colour vision, not

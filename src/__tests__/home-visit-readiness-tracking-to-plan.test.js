@@ -57,7 +57,12 @@ describe('Visit Readiness home-screen tile', () => {
     let navTo = null;
     act(() => { root.render(React.createElement(AtAGlance, { ...baseProps, ds, stores: [{ loc: BAD }], dateRange: { s: recent(10), e: recent(1) }, onNav: v => { navTo = v; } })); });
     const header = [...container.querySelectorAll('div')].find(d => d.textContent === 'Visit Readiness');
-    const card = header.closest('div[style*="surf2"]');
+    // Daybreak 5th pass (2026-12-09): was `div[style*="surf2"]` -- cardHead() now also puts
+    // `background:'var(--surf2)'` on the header bar AND `overflow:'hidden'` on its own title
+    // text (ellipsis truncation), so both substrings now match well short of the real outer
+    // card (which contains the verdict line, below the header, that this test needs). `2a2f3a`
+    // is the outer card's own hardcoded fallback hex, unique to that one div.
+    const card = header.closest('div[style*="2a2f3a"]');
     const verdict = card?.querySelector('div[style*="cursor: pointer"]');
     expect(verdict).toBeTruthy();
     act(() => { verdict.click(); });
