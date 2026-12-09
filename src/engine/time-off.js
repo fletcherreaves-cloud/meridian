@@ -822,6 +822,29 @@ export function callerOverseesForTarget({ callerPerson, targetRow, staffAssignme
   return false;
 }
 
+// ── "My People" (owner ask, live, 2026-12-09 follow-up) — every roster row this caller's own
+// hierarchy reaches, for a dedicated view+reset-login-only surface (src/views/time-off.js's
+// MyPeopleTab) given to a non-admin approver. Owner's exact words: "Approvers will need to be
+// able to manage and see their team... I just want them to see their people and be able to reset
+// login if needed. No add or remove abilities for them." Reuses callerOverseesForTarget() above
+// -- the SAME predicate the force-relogin button's own gate uses -- so "who shows up in this
+// list" and "who the button actually works on" are structurally the same population, never two
+// definitions that could drift apart.
+//
+// Self-excluded by personKey: a store-scoped self-check would otherwise trivially include the
+// caller's OWN row too (whoOversees(loc) includes that store's own direct holder -- e.g. a GM
+// checked against their own store -- as its first rung, by design, for the button's own use case
+// of "does this OTHER row's store fall under me"). "My People" showing the viewer their own row
+// isn't what "see your team" means, so it's dropped here -- the same explicit self-exclusion
+// buildDirectReports() already applies for its own "My Team" population, just expressed against
+// the full-hierarchy predicate instead of the one-level one.
+export function rosterUnderHierarchy({ callerPerson, roster = [], staffAssignments = [], asOfDate = new Date() }) {
+  if (!callerPerson) return [];
+  const self = _key(callerPerson);
+  return roster.filter(row => _key(row.personKey) !== self
+    && callerOverseesForTarget({ callerPerson, targetRow: row, staffAssignments, asOfDate }));
+}
+
 // ============================================================================
 // Balance + blackout helpers -- shared by the Request form (preview) and Approvals queue
 // (decision-time check), so both agree with the SAME math the enforce_time_off_balance() DB

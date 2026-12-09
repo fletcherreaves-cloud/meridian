@@ -14,7 +14,7 @@
 // session, to run. This file cannot exercise that SQL directly (no live DB in the test suite),
 // so it tests only the JS mirror; see that .sql file's own header for the full parity argument.
 import { describe, it, expect } from 'vitest';
-import { callerOverseesForTarget } from '../engine/time-off.js';
+import { callerOverseesForTarget, rosterUnderHierarchy } from '../engine/time-off.js';
 import { whoOversees, whoOverseesPerson } from '../engine/assignment-graph.js';
 
 // Same "mixed levels" fixture assignment-graph.test.js already proves resolveScope()/
@@ -123,5 +123,64 @@ describe('callerOverseesForTarget — cycle-safety fails closed, never throws (m
     const targetRow = { loc: null, personKey: 'B' };
     expect(() => callerOverseesForTarget({ callerPerson: 'C', targetRow, staffAssignments: cyclic })).not.toThrow();
     expect(callerOverseesForTarget({ callerPerson: 'C', targetRow, staffAssignments: cyclic })).toBe(false);
+  });
+});
+
+// ── rosterUnderHierarchy — "My People" (owner ask, live, 2026-12-09 follow-up): "Approvers will
+// need to be able to manage and see their team... I just want them to see their people and be
+// able to reset login if needed." The population this feeds MyPeopleTab's row list AND
+// visibleTimeOffTabs' `iManageHierarchy` gate (length > 0) -- same predicate as
+// callerOverseesForTarget above, so "who shows up in the list" can never drift from "who the
+// button actually works on."
+describe('rosterUnderHierarchy — the population behind "My People"', () => {
+  const rows = mixedLevelGraph();
+  const roster = [
+    { key: 'as1', name: 'AS1', role: 'area_supervisor', loc: null, personKey: 'AS1' },
+    { key: 'as2', name: 'AS2', role: 'area_supervisor', loc: null, personKey: 'AS2' },
+    { key: 'as3', name: 'AS3', role: 'area_supervisor', loc: null, personKey: 'AS3' },
+    { key: 'om1', name: 'OM1', role: 'om', loc: null, personKey: 'OM1' },
+    { key: 'do1', name: 'DO1', role: 'do', loc: null, personKey: 'DO1' },
+    { key: 'gm104', name: 'Casey (GM, 104)', role: 'gm', loc: '104', personKey: 'geid-104' },
+    { key: 'gm106', name: 'Dana (GM, 106)', role: 'gm', loc: '106', personKey: 'geid-106' },
+  ];
+
+  it('an OM sees every AS/GM under BOTH its AS branches, but not the standalone AS3 branch', () => {
+    const seen = rosterUnderHierarchy({ callerPerson: 'OM1', roster, staffAssignments: rows }).map(r => r.key);
+    expect(seen.sort()).toEqual(['as1', 'as2', 'gm104'].sort());
+  });
+
+  it('a DO sees the FULL union across both its mixed-level branches (OM1 + standalone AS3) -- district AND store targets together', () => {
+    const seen = rosterUnderHierarchy({ callerPerson: 'DO1', roster, staffAssignments: rows }).map(r => r.key);
+    expect(seen.sort()).toEqual(['as1', 'as2', 'as3', 'om1', 'gm104', 'gm106'].sort());
+  });
+
+  it('a leaf AS sees only the GM(s) directly under their own store(s), no peers', () => {
+    expect(rosterUnderHierarchy({ callerPerson: 'AS2', roster, staffAssignments: rows }).map(r => r.key)).toEqual(['gm104']);
+  });
+
+  it('the caller is NEVER included in their own list, even though a store-scoped self-check would otherwise trivially include them', () => {
+    // whoOversees('104') includes AS2 itself as the first rung (the button's own use case needs
+    // that) -- rosterUnderHierarchy must still drop AS2's own roster row from AS2's own list.
+    const seenByAS2 = rosterUnderHierarchy({ callerPerson: 'AS2', roster, staffAssignments: rows });
+    expect(seenByAS2.some(r => r.personKey === 'AS2')).toBe(false);
+    // Same check one level up: DO1 must not see itself either.
+    const seenByDO1 = rosterUnderHierarchy({ callerPerson: 'DO1', roster, staffAssignments: rows });
+    expect(seenByDO1.some(r => r.personKey === 'DO1')).toBe(false);
+  });
+
+  it('a person with no oversight relationship to anyone sees an empty list, not an error', () => {
+    expect(rosterUnderHierarchy({ callerPerson: 'Nobody', roster, staffAssignments: rows })).toEqual([]);
+    // A leaf GM (store-level, no staff_assignments rows naming anyone else as their target) oversees nobody.
+    expect(rosterUnderHierarchy({ callerPerson: 'geid-104', roster, staffAssignments: rows })).toEqual([]);
+  });
+
+  it('no caller identity at all resolves to an empty list, not an error', () => {
+    expect(rosterUnderHierarchy({ callerPerson: null, roster, staffAssignments: rows })).toEqual([]);
+    expect(rosterUnderHierarchy({ callerPerson: '', roster, staffAssignments: rows })).toEqual([]);
+    expect(rosterUnderHierarchy({ roster, staffAssignments: rows })).toEqual([]);
+  });
+
+  it('an empty roster resolves to an empty list regardless of the caller', () => {
+    expect(rosterUnderHierarchy({ callerPerson: 'DO1', roster: [], staffAssignments: rows })).toEqual([]);
   });
 });
