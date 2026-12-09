@@ -82,17 +82,16 @@ per-bucket override exists.
 ## Migration — NOT RUN
 Per this dispatch's own instructions (unattended background dispatch, no live owner present —
 this repo's CLAUDE.md standing schema/DDL authorization is explicitly scoped to a **live session
-with the owner watching**, which this is not), the migration SQL was written to
-`supabase/schema-time-off-units-by-bucket-2026-12-09.sql` and **was not executed** against the
-live database. It is a single `alter table ... add column if not exists units_by_bucket jsonb`
-plus a `comment on column` — no backfill needed (NULL is the correct starting state for every
-existing row).
+with the owner watching**, which this dispatch itself was not), the migration SQL was written to
+`supabase/schema-time-off-units-by-bucket-2026-12-09.sql` and left un-executed by this dispatch.
 
-**Until that migration runs:** `loadTimeOffPolicies()` reads `data.units_by_bucket` as `undefined`
-(PostgREST omits an unknown column from `select('*')` rather than erroring), and `|| {}` already
-treats that the same as "no overrides yet" — so the app keeps working today, with every bucket on
-the flat fallback, and the new Settings UI's Save will silently fail to persist a per-bucket
-choice (the column write will error) until the coordinating session or the owner runs this file.
+✅ **RESOLVED same session — the coordinating session ran it live** against the real Supabase
+project via the Management API (a live, attended session, per CLAUDE.md's own standing schema/DDL
+authorization) and confirmed via `information_schema.columns` that `time_off_policies.units_by_bucket`
+now exists as `jsonb`. It was a single `alter table ... add column if not exists units_by_bucket
+jsonb` plus a `comment on column` — no backfill needed (NULL is the correct starting state for
+every existing row, and none existed to backfill regardless). The per-bucket Settings UI's Save
+now round-trips for real; do not re-run this migration or re-raise it as pending.
 
 ## Testing
 - `src/__tests__/dispatch-timeoff-per-bucket-display-units-2026-12-09.test.js` (new, 13 tests):

@@ -14,17 +14,13 @@
 -- `display_unit`/`hours_per_day` columns for exactly that bucket, so an org that never touches
 -- this new UI keeps seeing exactly what it saw before -- nothing resets to 'days' silently.
 --
--- ⚠️ THIS FILE HAS NOT BEEN RUN AGAINST THE LIVE DATABASE. Per this dispatch's own instructions
--- (unattended background dispatch, no live owner present to confirm context -- this repo's
--- CLAUDE.md standing schema/DDL authorization is explicitly scoped to a LIVE session with the
--- owner watching, which this is not), the SQL below is written to this file only. The
--- coordinating session (or the owner directly) needs to run it via the Supabase Management API
--- before `unitsByBucket`/`units_by_bucket` round-trips for real -- until then,
--- `loadTimeOffPolicies()` reads `data.units_by_bucket` as `undefined` (PostgREST simply omits an
--- unknown column from `select('*')` -- it does not error), which `|| {}` already treats as "no
--- overrides yet", so the app keeps working, just with every bucket on the flat fallback.
+-- ✅ APPLIED LIVE (2026-12-09, coordinating session, Management API) -- confirmed via
+-- information_schema.columns that time_off_policies.units_by_bucket exists as jsonb. This file
+-- was originally written without running it (an unattended dispatch, out of scope for CLAUDE.md's
+-- live-session-only schema/DDL authorization); the coordinating session ran it afterward in a
+-- live, attended session. Do not re-run or re-raise this as pending.
 --
--- No backfill needed: a NULL/missing `units_by_bucket` is the correct, intended starting state
+-- No backfill was needed: a NULL/missing `units_by_bucket` is the correct, intended starting state
 -- for every existing row (every bucket inherits the flat setting until explicitly overridden).
 
 alter table public.time_off_policies add column if not exists units_by_bucket jsonb;
