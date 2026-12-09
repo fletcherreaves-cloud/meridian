@@ -50,7 +50,7 @@ import {
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
-  holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict,
+  holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, scheduleTextOf,
@@ -1100,6 +1100,91 @@ export function TeamBalancesTab({ me, directReports = [], balances = [], myPropo
               'Propose adjustment'));
         }))),
     proposing && h(ProposeBalanceChangeModal, { person: proposing, year, balances, onClose: () => setProposing(null), onSaved: onChanged }),
+  );
+}
+
+// ============================================================================
+// My People (owner ask, live, 2026-12-09 -- follow-up to the force-relogin hierarchy widening).
+// Owner's exact words: "Approvers will need to be able to manage and see their team. So either
+// create a different door or way for them to do that or let's open it up to them as is but
+// restrict other functions of it from the users tab as is. I just want them to see their people
+// and be able to reset login if needed. No add or remove abilities for them."
+//
+// Chose "a different door": a small, dedicated, read-mostly component, NOT a restricted mode
+// bolted onto AdminUsersTab. Reasoning: AdminUsersTab is already one of the largest components in
+// this file and wires a dozen admin-only mutations (Invite, Make admin, Role & Stores, Adjust
+// balances, Bulk Import, Link LifeLenz identity...) through props/handlers this viewer must never
+// reach. Threading a `restricted` prop through all of those conditionals would mean every FUTURE
+// edit to that component has to remember to keep respecting it -- one missed conditional and a
+// hierarchy-only approver gets an admin action back. A component that simply never imports or
+// wires those handlers at all is a STRUCTURAL guarantee instead of a conditional this file has to
+// keep re-verifying: there is no "other function" here to accidentally leave reachable, because
+// none is ever wired in the first place.
+//
+// `roster` is expected to already be filtered to exactly this viewer's own hierarchy
+// (rosterUnderHierarchy(), engine/time-off.js -- the SAME predicate, callerOverseesForTarget(),
+// that gates the one action this component offers) -- this component does no filtering of its
+// own, so "who shows up here" is defined in exactly one place, never two that could drift.
+//
+// Deliberately NO `lastLogins` prop/column: that map comes from an admin-only Edge Function
+// (supabase/functions/time-off-last-logins/index.ts) that 403s a non-admin caller server-side
+// regardless of anything this component does, so there would be nothing real to show even if
+// wired up. Deliberately no onOpenPerson/PersonDrilldownModal wiring either -- that modal surfaces
+// balance figures and a decide-request action; "view + reset-login only" stays literal.
+export function MyPeopleTab({ roster = [] }) {
+  const [busyKey, setBusyKey] = useState(null);
+  const [msg, setMsg] = useState({});
+
+  // Same confirm → RPC → inline message shape as AdminUsersTab's own forceRelogin() (the two
+  // deliberately read the same, since this is the identical action, only reached by a different
+  // population of caller) -- see that function's own comment for why adminForceRelogin() itself
+  // is the real security boundary (admin_force_relogin()'s server-side check), not this gate.
+  async function forceRelogin(row) {
+    if (!row.personId) return;
+    if (typeof window !== 'undefined' && window.confirm &&
+        !window.confirm(`Require ${row.name} to sign in fresh the next time the app loads? Their current session will be rejected on next load -- this is a one-time nudge, not an ongoing restriction.`)) return;
+    setBusyKey(row.key); setMsg(m => ({ ...m, [row.key]: '' }));
+    const { error } = await adminForceRelogin(row.personId);
+    setBusyKey(null);
+    setMsg(m => ({ ...m, [row.key]: error ? `Could not force: ${error}` : 'Will require fresh sign-in on next load.' }));
+  }
+
+  // Pulled out of the return expression as its own small function -- the row itself is the only
+  // thing that varies per person, and keeping it named/flat here is far less error-prone than one
+  // giant deeply-nested call expression for a row this shaped (info block + actions block).
+  function renderRow(row, idx) {
+    const info = div({ style: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 } },
+      h(Avatar, { name: row.name, color: roleColor(row.role) }),
+      div({ style: { minWidth: 0 } },
+        div({ style: { fontWeight: 700, fontSize: 12.5 } }, row.name),
+        div({ style: { fontSize: 11, color: 'var(--text3)' } }, (row.loc ? sName(row.loc) : 'District/patch') + ' · ' + rosterTierOf(row)),
+        msg[row.key] && div({ style: { fontSize: 11, color: msg[row.key].startsWith('Could not') ? 'var(--crit)' : 'var(--good)', marginTop: 2 } }, msg[row.key]),
+      ),
+    );
+    // Deliberately the ONLY action in this whole tab -- no Invite, no Make admin, no Role &
+    // Stores, no Adjust, no remove/delete. Nothing else is ever wired into this component at all
+    // (see this component's own header comment).
+    const actions = div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
+      h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
+      row.personId && btn({
+        onClick: () => forceRelogin(row), disabled: busyKey === row.key,
+        title: 'Reject their current session and require a fresh sign-in next time the app loads -- a one-time nudge, not an ongoing restriction',
+        style: { padding: '6px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 11.5, whiteSpace: 'nowrap', opacity: busyKey === row.key ? .6 : 1 },
+      }, busyKey === row.key ? 'Forcing…' : 'Force fresh login'),
+    );
+    return div({ key: row.key, style: {
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
+      borderBottom: idx < roster.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+    } }, info, actions);
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+    div(null, h(Eyebrow, null, 'Your reporting hierarchy'), h(PageTitle, null, 'My People')),
+    div({ style: { fontSize: 12, color: 'var(--text3)' } },
+      'Everyone under your hierarchy -- view only. The one action available here is requiring a fresh sign-in.'),
+    !roster.length
+      ? card(div({ style: { padding: 20, textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Nobody resolves as under your hierarchy yet.'))
+      : card(div(null, roster.map(renderRow))),
   );
 }
 
@@ -2383,6 +2468,27 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // every existing test fixture happened to set admins to a grant row and never exercised "admin
   // by role, no grant row at all."
   const mySuperAdmin = me?.role === 'admin' || me?.role === 'owner' || admins.some(a => a.personId === me?.id && a.superAdmin);
+  // Force-relogin hierarchy widening (owner ask, live, 2026-12-08/09): "any approver... whether
+  // they are primary approver or not. If the team is under their hierarchy, then they should be
+  // able to reset." Deliberately NOT the routing table's primary/secondary escalation-step
+  // distinction (AdminRoutingTab's step_order -- a different concept, who gets notified first) --
+  // the owner's own phrasing rules that out as the restriction to avoid re-imposing. This is the
+  // SAME staff_assignments reports-to graph PersonDrilldownModal's own "Reports to:" line already
+  // walks (whoOversees(), above this function's imports). The actual check (both directions a
+  // target row can take -- store-scoped, via personOversees(), OR district/patch-scoped with no
+  // single store of their own, via the new personOverseesPerson() sibling) lives in
+  // engine/time-off.js's callerOverseesForTarget(), pure and independently tested there, so it is
+  // testable without rendering this component. `me.person` is the caller's own identity in that
+  // SAME graph (the field RequestTab/resolveApprovalChain already thread through as `personKey`
+  // for this exact reports-to resolution) -- never `me.id`, which is a profiles UUID with no
+  // meaning inside staff_assignments. Mirrored server-side in admin_force_relogin()
+  // (schema-force-relogin-hierarchy-2026-12-09.sql) -- this client check only decides whether the
+  // button renders at all; the RPC's own check is the real security boundary, same "the trigger
+  // enforces, the UI just doesn't dangle an action nobody can actually take" posture this file
+  // already uses elsewhere (see ApprovalsTab's canDecideBalanceChanges comment).
+  function iOverseeRow(row) {
+    return callerOverseesForTarget({ callerPerson: me?.person, targetRow: row, staffAssignments });
+  }
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
   // Sort/group control (owner ask, 2026-12-06): flat A-Z (the long-standing default) or grouped by
@@ -2823,7 +2929,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
                   mySuperAdmin && row.personId && btn({ onClick: () => setRoleStoresTarget(row), title: 'Set app Role and Accessible Stores -- the same fields the main Admin app\'s Users tab edits',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' } },
                     'Role & Stores'),
-                  mySuperAdmin && row.personId && btn({ onClick: () => forceRelogin(row), disabled: forceReloginBusy === row.key,
+                  row.personId && (mySuperAdmin || iOverseeRow(row)) && btn({ onClick: () => forceRelogin(row), disabled: forceReloginBusy === row.key,
                     title: 'Reject their current session and require a fresh sign-in next time the app loads -- a one-time nudge, not an ongoing restriction',
                     style: { padding: '7px 14px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap', opacity: forceReloginBusy === row.key ? .6 : 1 } },
                     forceReloginBusy === row.key ? 'Forcing…' : 'Force fresh login'),
@@ -5896,14 +6002,27 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
 // dispatch -- memory/finding-approver-settings-visibility-2026-12-08.md) -- a non-admin approver
 // now gets a Settings tab too, but AdminSettingsTab itself renders it in `readOnly` mode and
 // restricted to the Grant & Carryover / Blackout Dates sections for that viewer (see that
-// component and the main panel's own call site below). Users/Reports stay isAdmin-only,
-// unchanged -- an approver has no business case for either.
-export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false }) {
+// component and the main panel's own call site below). `users`/`reports` THEMSELVES stay
+// isAdmin-only, unchanged.
+//
+// ⚠️ CORRECTED 2026-12-09 -- the line this replaced used to end "...an approver has no business
+// case for either," which this same follow-up dispatch made false: an approver now DOES have a
+// business case, just not via the admin-only `users` id. `iManageHierarchy` (owner ask, live,
+// 2026-12-09, follow-up to the force-relogin hierarchy widening -- "I just want them to see their
+// people and be able to reset login if needed. No add or remove abilities for them.") adds a
+// SEPARATE, narrower `my-people` tab instead of widening `users` itself: true whenever
+// rosterUnderHierarchy() (engine/time-off.js) resolves at least one row for this caller, over the
+// FULL hierarchy (not just one level, unlike `iManageDirectReports` below) -- the SAME predicate
+// that already gates the force-relogin button itself, so the tab and the button can never
+// disagree about who it applies to. Shown REGARDLESS of isAdmin, same "additive, every employee-
+// visible tab is still a valid admin tab" posture `iManageDirectReports` below already has.
+export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false, iManageHierarchy = false }) {
   return [
     { id: 'request', label: 'My Time Off' },
     { id: 'calendar', label: 'Team Calendar' },
     (isAdmin || iOversee) && { id: 'approvals', label: 'Approvals' },
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
+    iManageHierarchy && { id: 'my-people', label: 'My People' },
     isAdmin && { id: 'users', label: 'Users' },
     isAdmin && { id: 'reports', label: 'Reports' },
     (isAdmin || iOversee) && { id: 'settings', label: 'Settings' },
@@ -6403,6 +6522,16 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // (with every other hook) rather than after the loading/!supabase early returns below, so hook
   // call order stays identical across renders regardless of load state (rules of hooks).
   const directReportsMap = useMemo(() => buildDirectReports(eligibleRoster, { staffAssignments }), [eligibleRoster, staffAssignments]);
+  // "My People" (owner ask, live, 2026-12-09 follow-up to the force-relogin hierarchy widening) --
+  // every roster row this viewer's OWN staff_assignments position oversees (the FULL hierarchy,
+  // not just one level like directReportsMap above), self-excluded. SAME predicate
+  // (rosterUnderHierarchy -> callerOverseesForTarget) the "Force fresh login" button's own gate
+  // already uses, so "who I can see here" and "who I can act on" can never drift apart into two
+  // different definitions. A useMemo (a real hook), computed here rather than after the
+  // loading/!supabase early returns below, for the exact same rules-of-hooks reason
+  // directReportsMap just above is.
+  const myHierarchyRoster = useMemo(() => rosterUnderHierarchy({ callerPerson: me?.person, roster: eligibleRoster, staffAssignments }),
+    [me?.person, eligibleRoster, staffAssignments]);
 
   // Normalizes whatever a call site has in hand -- a full eligibleRoster row (Admin tables, which
   // already have one), or a bare personId (Approvals/Team Calendar, which only have requests'
@@ -6434,7 +6563,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   useEffect(() => {
     if (!viewingAsEmployee) return;
     const iOverseeNow = requests.some(r => r.personId !== me?.id && r.status === 'pending');
-    const employeeTabs = visibleTimeOffTabs({ isAdmin: false, iOversee: iOverseeNow, iManageDirectReports: myDirectReports.length > 0 });
+    const employeeTabs = visibleTimeOffTabs({ isAdmin: false, iOversee: iOverseeNow, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0 });
     if (!employeeTabs.some(t => t.id === tab)) setTab('request');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewingAsEmployee]);
@@ -6520,7 +6649,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // empty under simulation exactly as it already was; out of scope for this pass.
   const myRosterRow = eligibleRoster.find(r => r.personId === me?.id) || null;
   const myDirectReports = myRosterRow ? (directReportsMap.get(myRosterRow.key) || []) : [];
-  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0 });
+  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0 });
 
   return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: 'var(--bg)' } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
@@ -6582,6 +6711,12 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
         me, directReports: myDirectReports, balances, policies,
         myProposals: balanceChangeRequests.filter(r => r.proposerId === me?.id), onChanged: loadAll,
       }),
+      // "My People" (owner ask, live, 2026-12-09) -- view + force-relogin ONLY, for a non-admin
+      // approver with real hierarchy reach. Deliberately its own minimal component, not a
+      // restricted mode of AdminUsersTab -- see MyPeopleTab's own header comment for why. No
+      // admin gate on this line, same "additive, every employee-visible tab is still valid under
+      // Admin view" posture 'team-balances' just above already has.
+      tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
