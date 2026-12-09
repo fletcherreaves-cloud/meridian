@@ -399,10 +399,16 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // from day one, same treatment every other new/unproven panel above got (seventy -> seventy-one).
     // 2026-12-09: promoted out of Test Kitchen (owner: going live to a lot of people soon) --
     // kind:'test-kitchen' -> kind:'nav', the usual one-field flip; route:true unchanged.
+    // 2026-12-09: 'legal' (Terms & Privacy, bl-8) is a brand-new panel -- route:true and
+    // kind:'nav' from day one, same treatment every other new/finished panel above got (a real
+    // destination worth linking to, not an experiment). Measured count at time of this addition:
+    // 73 -> 74 (re-measured programmatically against the array below, not trusted from this
+    // comment's own prior running tally, which had already drifted from the real count before
+    // this edit -- see CLAUDE.md's standing warning about narrative comments like this one).
     expect(ROUTE_IDS.slice().sort()).toEqual([
       'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
       'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-exceptions', 'forecast-reports', 'forms-completion', 'graded-visits',
-      'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
+      'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'legal', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
       'operator-summary', 'pay-rate-history', 'perf-reviews', 'planning', 'price-change-impact', 'pricing-engine', 'proj', 'promo-roi', 'ranking',
       'report', 'role-explainer', 'sched-hub', 'security', 'signals', 'smg-voice', 'spot-check-ruler-report', 'squadle-checklist', 'store-assessments', 'stream-health', 'targets-vs-actual', 'task-queue', 'time-off', 'trend-report', 'trends', 'visit-readiness',
       'weather-impact', 'weekly-count-status', 'yoy-trends',
