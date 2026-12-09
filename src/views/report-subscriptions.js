@@ -37,11 +37,15 @@ export const REPORTS = [
     category: 'Guest Experience',
     desc: 'Graded-visit readiness + calibration audit: contribution per area, every target and source, declared gaps.' },
   // Backlog: "Custom reports for non-QSRSoft panels (SMG/Voice, LifeLenz, calendars)" -- calendar
-  // and PACE (visit-readiness) above were already done; this is the SMG VOICE slice. No period
+  // and PACE (visit-readiness) above were already done; this is the Guest Voice slice. No period
   // picker, same reasoning as visit-readiness: SMGVoicePanel reads whatever's on file (comments +
   // the latest FullScale month), not a chosen window, so a period selector here would imply a
-  // control that doesn't actually change what's shown.
-  { key: 'smg-voice', label: 'SMG VOICE', icon: '🗣️', periods: false, panels: false,
+  // control that doesn't actually change what's shown. `key` stays 'smg-voice' -- it's the
+  // persisted id for every saved "My Reports" subscription; renaming it would silently orphan
+  // existing saved reports. Label renamed to "Guest Voice" 2026-12-09 (owner decision: the panel
+  // is moving off SMG to Qualtrics + 800 contacts + Google reviews under this one umbrella name --
+  // see memory/plan-guest-voice-qualtrics-migration-2026-12-09.md).
+  { key: 'smg-voice', label: 'Guest Voice', icon: '🗣️', periods: false, panels: false,
     category: 'Guest Experience',
     desc: 'Guest satisfaction: OSAT/Accuracy B2B scorecard + comment feed, for a scope.' },
   // Owner req (2026-10-11) -- a printable/exportable district roster modeled off Count Cycle's
