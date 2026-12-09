@@ -259,6 +259,15 @@ function quickLinkHref(link, stores) {
 // Daybreak 3rd pass (2026-12-09): checked against the mockup's hero-number "balance card" shape
 // and left alone -- this tile's content is a LIST (recent prompt runs), not a single dominant
 // stat. There is no one number here to scale up without inventing one that isn't there.
+// Daybreak 4th pass (2026-12-09): the per-run success/failure dot WAS a hand-rolled badge --
+// `r.ok ? '#10b981' : '#ef4444'`, a hardcoded-hex color dot duplicating exactly the tone concept
+// StatusPill already carries as a token (var(--good)/var(--crit)). Converted to a real
+// `StatusPill` with the mockup's own check/x icon pairing -- a genuine fit, not a forced one: the
+// row already has a title + timestamp, and a labeled OK/Failed pill reads better inline than an
+// unlabeled dot (the failure text below the row still carries the error detail; the pill just
+// replaces the dot as the at-a-glance state cue). Row separator left untouched -- already
+// `borderBottom:'.5px solid var(--bdr)'`, the same thin-row idiom the 3rd pass already confirmed
+// matches the mockup.
 function SageRunsTile() {
   const [runs, setRuns] = React.useState(null);
   React.useEffect(() => { let live = true; loadSagePromptRuns(6).then(r => { if (live) setRuns(r || []); }).catch(() => { if (live) setRuns([]); }); return () => { live = false; }; }, []);
@@ -273,7 +282,7 @@ function SageRunsTile() {
   if (!runs.length) return card(head, h('div', { style: { padding: '16px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', lineHeight: 1.5 } }, 'No scheduled runs yet. In SAGE, save a prompt (📚 Prompts) and set a schedule to have it run automatically — results land here.'));
   return card(head, h('div', null, ...runs.map(r => h('div', { key: r.id, style: { padding: '8px 14px', borderBottom: '.5px solid var(--bdr)' } },
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-      h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: r.ok ? '#10b981' : '#ef4444', flexShrink: 0 } }),
+      h(StatusPill, { label: r.ok ? 'OK' : 'Failed', tone: r.ok ? 'good' : 'crit', icon: r.ok ? 'check' : 'x' }),
       h('div', { style: { fontSize: 11, fontWeight: 700, color: 'var(--text,#e8eaed)', flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.title || 'Prompt'),
       h('span', { style: { fontSize: 9, color: 'var(--text3,#6b7280)' } }, rel(r.ranAt))),
     h('div', { style: { fontSize: 10, color: 'var(--text3,#9aa0aa)', marginTop: 2, lineHeight: 1.4, maxHeight: 30, overflow: 'hidden' } },
@@ -295,6 +304,19 @@ function SageRunsTile() {
 // number), plus a metric-rows list underneath. Picking one of the two counts to blow up to 52px
 // would hide the other, a real regression (losing which of red/yellow actually dominates), not a
 // tidy-up.
+// Daybreak 4th pass (2026-12-09): re-checked per the owner's own "the 3rd pass may only have
+// ruled out the hero-number restyle, not a smaller StatusPill swap" prompt -- confirmed both
+// halves separately rather than assuming the 3rd pass's note covered everything in the tile.
+// - The headline split (the big `rollup.totalRed`/`totalYellow` numbers right below) is still
+//   correctly left alone: it's a colored STAT NUMBER + a plain muted unit label ("20" / "red"),
+//   not a pill (no background, no padding) -- same stat-number idiom TrackingToPlanTile's `cell()`
+//   uses elsewhere in this file. Wrapping it in StatusPill would mean shrinking the headline count
+//   down into a small pill, i.e. re-doing the hero-number mistake one level down, not a tidy-up.
+// - The metric-ROW badges (just below, `m.red + ' red'` / `m.yellow + ' yellow'`) WERE the real,
+//   undone find: plain bold colored text with no pill shape at all, duplicating exactly the
+//   tone concept StatusPill exists for -- a genuine hand-rolled badge, not a stat number. Now
+//   `StatusPill` with `tone:'crit'`/`'warn'`. Row separator left untouched (already the thin
+//   `borderBottom:'.5px solid var(--bdr)'` idiom the 3rd pass confirmed matches the mockup).
 function ToleranceRollupTile({ ds, stores, settings }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
   const rollup = React.useMemo(() => {
@@ -353,8 +375,8 @@ function ToleranceRollupTile({ ds, stores, settings }) {
     div(null,
       ...rollup.metricRows.slice(0, 6).map(m => div({ key: m.metricId, style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 14px', borderBottom: '.5px solid var(--bdr)' } },
         h('div', { style: { flex: 1, fontSize: 10.5, color: 'var(--text)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, m.label),
-        m.red > 0 && h('span', { style: { fontSize: 9.5, fontWeight: 700, color: TOL_STATUS_COLOR.red } }, m.red + ' red'),
-        m.yellow > 0 && h('span', { style: { fontSize: 9.5, fontWeight: 700, color: TOL_STATUS_COLOR.yellow } }, m.yellow + ' yellow')))),
+        m.red > 0 && h(StatusPill, { label: m.red + ' red', tone: 'crit' }),
+        m.yellow > 0 && h(StatusPill, { label: m.yellow + ' yellow', tone: 'warn' })))),
     rollup.storeRows.length > 0 && div({ style: { padding: '8px 14px', fontSize: 9, color: 'var(--text3)', borderTop: '.5px solid var(--bdr)' } },
       'Most out of tolerance: ' + rollup.storeRows.slice(0, 3).map(s => sName(s.loc) + ' (' + s.n + ')').join(' · '))
   );
@@ -369,6 +391,17 @@ function ToleranceRollupTile({ ds, stores, settings }) {
 //
 // Daybreak 3rd pass (2026-12-09): same reasoning as ToleranceRollupTile above -- red/yellow
 // count split + a flag list, no single dominant number to scale up. Left alone.
+// Daybreak 4th pass (2026-12-09): re-checked specifically for a smaller, row-level StatusPill
+// swap the 3rd pass's tile-level note might not have covered -- genuinely nothing found, unlike
+// ToleranceRollupTile right above. The headline red/yellow split is the same stat-number idiom
+// (colored number + plain muted unit label, no pill shape) and correctly stays as-is for the same
+// reason. But unlike ToleranceRollupTile's metric rows, THIS tile's per-trigger rows carry no
+// text badge to convert at all -- severity is a plain 6px color dot next to the title, with no
+// "red"/"yellow" word anywhere in the row. Turning that dot into a StatusPill would mean
+// inventing a label that isn't there today (the brief's own "do not force a pattern that doesn't
+// genuinely fit" line), not converting an existing hand-rolled one -- left as a dot. Row
+// separator already the same thin `borderBottom:'.5px solid var(--bdr)'` idiom as every other
+// front-door tile; nothing to change there either.
 function ManualPullTriggersTile({ ds, stores }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
   const triggers = React.useMemo(() => {
@@ -435,6 +468,16 @@ const NEEDS_TODAY_NAV_TAB = { fob: 'foodcost', 'forecast-audit': 'forecast' };
 // single district-wide number this tile is "about" the way VisitReadinessTile is about one
 // readiness score. Forcing a hero number here would mean inventing one (a count? the top item's
 // dollar amount?) that isn't what the tile is already built to show.
+// Daybreak 4th pass (2026-12-09): checked for a smaller StatusPill/DateChip fit within the
+// list rows -- genuinely nothing to convert. `item.severity` only colors the dollar figure
+// (`sevColor`), the same colored-stat-number idiom the rest of this file uses (not a text badge);
+// there is no separate severity TAG rendered anywhere in the row to swap for a pill, and inventing
+// one just to have something to convert would be exactly the forced pattern the brief says not to
+// add. Confirmed against the real item shape too (`src/engine/attention-feed.js`'s item builders):
+// items carry `id`/`severity`/`category`/`icon`/`title`/`detail`/`dollars`/`loc`/`nav`/`kind` --
+// no date field at all, so there is no structured per-item date for `DateChip` to attach to
+// either (unlike a request row with a real submitted/decided date). Row separator already the
+// same thin `borderBottom:'.5px solid var(--bdr)'` idiom as every other front-door tile.
 function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
   const feed = useAttentionFeed({ ds, stores, dateRange, max: 20 });
   const [acks, setAcks] = React.useState({});
@@ -600,6 +643,15 @@ function VisitReadinessTile({ ds, stores, onNav }) {
 // bigger than the others (the owner's own 2026-10-08 ask was "I would like to see 4 metrics…
 // maybe even ytd", not "show me the one that matters most"). Picking one to blow up to 52px
 // would misrepresent which window is "the" answer when the real point is comparing all 5.
+// Daybreak 4th pass (2026-12-09): re-confirmed the no-hero-number call still stands (unchanged),
+// and separately checked the 5 cells' own presentation -- already consistent, nothing to convert.
+// `paceColor` colors each `%` the same stat-number way every other number in this file is colored
+// (good/warn/crit via inline hex, not a text badge); there is no pill-shaped element to swap for
+// StatusPill. The dividers between cells are `borderRight:'.5px solid var(--bdr)'`, not
+// `borderBottom` -- correctly different from the front-door tiles' list rows above, because these
+// are 5 side-by-side COLUMNS in one row, not a vertical list; a right-border between adjacent
+// columns is the right idiom here, not a mismatch with the mockup's row-separator convention
+// (which is about rows stacked vertically).
 function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
   const todayStr = React.useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, []);
@@ -649,6 +701,18 @@ function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
 // real content is a before→after TRANSITION (baseline, an arrow, result), which is the entire
 // point of a "did it work?" tile. Scaling only the result number up and dropping the baseline
 // would throw away the comparison the tile exists to show; it isn't a single-stat card.
+// Daybreak 4th pass (2026-12-09): the hero-number call above is unchanged and still correct --
+// but the verdict word (Improved/Worse/No change) right underneath WAS a real, genuinely hand-
+// rolled status indicator: plain bold text colored with its own hardcoded hex (`#10b981`/
+// `#ef4444`/`#d97706`), the same tone-badge shape StatusPill already exists for. Converted to
+// `StatusPill` (tone good/crit/warn, icon check/x/clock -- the mockup's own icon+pill pairing),
+// with "since {date}" kept as plain trailing text next to it rather than wrapped into the pill
+// itself. The baseline->result pct comparison just above keeps its own coloring (now sourced from
+// the same tone token the pill uses, not a second hardcoded hex) -- that pair of numbers is the
+// transition the tile is about and stays a stat-number pair, not a pill. No `DateChip` here
+// either: "since {date}" is a single trailing mention inside a sentence, not a list row where the
+// date is the thing the eye should land on first -- same reasoning the 3rd pass used for the Lock
+// Deadlines strip.
 function CoachingLoopTile({ ds, onNav }) {
   const latest = React.useMemo(() => {
     const done = (ds?.coachingCycles || []).filter(c => c && c.result != null && c.verdict != null);
@@ -668,9 +732,13 @@ function CoachingLoopTile({ ds, onNav }) {
 
   const spec = COACHING_METRICS[latest.metric] || { label: latest.metric };
   const pct = v => v == null ? '—' : (v * 100).toFixed(2) + '%';
-  const verdictMeta = latest.verdict === 'improved' ? { word: 'Improved', color: '#10b981' }
-    : latest.verdict === 'worse' ? { word: 'Worse', color: '#ef4444' }
-    : { word: 'No change', color: '#d97706' };
+  const verdictMeta = latest.verdict === 'improved' ? { word: 'Improved', tone: 'good', icon: 'check' }
+    : latest.verdict === 'worse' ? { word: 'Worse', tone: 'crit', icon: 'x' }
+    : { word: 'No change', tone: 'warn', icon: 'clock' };
+  // Same token the pill itself renders with (StatusPill's own STATUS_PILL_COLORS map) -- so the
+  // result number and its verdict pill always agree on color, with no second hardcoded hex to
+  // drift out of sync with the first.
+  const verdictColor = { good: 'var(--good)', crit: 'var(--crit)', warn: 'var(--warn)' }[verdictMeta.tone];
 
   return card(head,
     div({ style: { padding: '14px 16px' } },
@@ -679,8 +747,10 @@ function CoachingLoopTile({ ds, onNav }) {
       div({ style: { display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 10, fontFamily: 'var(--mono)' } },
         h('span', { style: { fontSize: 14, color: 'var(--text3)' } }, pct(latest.baseline)),
         h('span', { style: { fontSize: 12, color: 'var(--text3)' } }, '→'),
-        h('span', { style: { fontSize: 18, fontWeight: 800, color: verdictMeta.color } }, pct(latest.result))),
-      div({ style: { fontSize: 11, fontWeight: 700, color: verdictMeta.color, marginTop: 6 } }, verdictMeta.word + ` since ${latest.coachedAt}`),
+        h('span', { style: { fontSize: 18, fontWeight: 800, color: verdictColor } }, pct(latest.result))),
+      div({ style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 } },
+        h(StatusPill, { label: verdictMeta.word, tone: verdictMeta.tone, icon: verdictMeta.icon }),
+        h('span', { style: { fontSize: 10.5, color: 'var(--text3)' } }, `since ${latest.coachedAt}`)),
       div({ style: { fontSize: 10, color: 'var(--text3)', marginTop: 8, cursor: 'pointer' }, onClick: () => onNav && onNav('attention') }, 'Coaching reviews live in Needs Attention →')));
 }
 
