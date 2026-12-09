@@ -218,6 +218,43 @@ export function orgEventsToDayMap(events, iconFor = () => '📌', exceptions = n
   return map;
 }
 
+// Merges a cloud day-map (orgEventsToDayMap's output) into an existing local day-map cache,
+// bounded to a window -- extracted as a pure, testable helper from App.js's startup hydration
+// effect (owner's live trace, 2026-12-09, caught the localStorage write throwing
+// QuotaExceededError: org_events is fetched unbounded by loadOrgEvents(), and a district-wide
+// event fans out into many per-store day entries, so the local cache grew without limit). Same
+// non-destructive merge rule App.js already had (a hand-entered local event is never clobbered;
+// only an empty slot or a previously orgSourced one gets the cloud value), plus pruning any
+// previously-cached orgSourced entry that has aged out of the window. `windowStartKey`/
+// `windowEndKey` are ISO 'YYYY-MM-DD' strings, inclusive; pass the full local map as `cur` (not
+// mutated -- returns a new object) and the result of orgEventsToDayMap as `cloudMap`.
+export function mergeOrgEventsIntoLocalDayMap(cur, cloudMap, { windowStartKey, windowEndKey }) {
+  const inWindow = dk => dk >= windowStartKey && dk <= windowEndKey;
+  const next = {};
+  for (const loc of Object.keys(cur || {})) next[loc] = { ...(cur[loc] || {}) };
+
+  let added = 0, refreshed = 0;
+  for (const loc of Object.keys(cloudMap || {})) {
+    for (const dk of Object.keys(cloudMap[loc])) {
+      if (!inWindow(dk)) continue;
+      if (!next[loc]) next[loc] = {};
+      const existing = next[loc][dk];
+      if (!existing) { next[loc][dk] = cloudMap[loc][dk]; added++; }
+      else if (existing.orgSourced) { next[loc][dk] = cloudMap[loc][dk]; refreshed++; }
+      // else: hand-entered event present → leave it (conflict, not overwritten)
+    }
+  }
+
+  let pruned = 0;
+  for (const loc of Object.keys(next)) {
+    for (const dk of Object.keys(next[loc] || {})) {
+      if (next[loc][dk]?.orgSourced && !inWindow(dk)) { delete next[loc][dk]; pruned++; }
+    }
+  }
+
+  return { map: next, added, refreshed, pruned };
+}
+
 // Collapses a flat list of per-day event occurrences into range-aware entries (owner-requested,
 // 2026-10-13, first consumer: above-store-onepager.js's "Upcoming Impacts" list). A multi-day
 // span sharing a `rangeId` -- the SAME convention orgEventsToDayMap above and store-dash.js's

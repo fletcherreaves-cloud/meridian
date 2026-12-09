@@ -2933,14 +2933,27 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
               inviteMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: inviteMsg[row.key].startsWith('Sign-in') ? 'var(--good)' : 'var(--crit)' } }, inviteMsg[row.key]),
               forceReloginMsg[row.key] && div({ style: { marginTop: 4, marginLeft: 42, fontSize: 11, color: forceReloginMsg[row.key].startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, forceReloginMsg[row.key]),
             ),
-            div(null,
+            // 'to-status-cell' (owner-reported 2026-12-09, SECOND phone screenshot after the
+            // Name-share mobile fix above) -- that fix gave Name's grid track a correct 1fr share,
+            // but a bare `fr` track still can't shrink below the MIN-CONTENT width of what's
+            // inside it, and this cell's StatusPill ("NO LOGIN YET", whiteSpace:'nowrap', no
+            // overflow allowance) and the "Last login: …" line below it (also nowrap) both demand
+            // their full text width unconditionally. So the Status column was never actually
+            // shrinking to its nominal .6fr share on a phone -- it was claiming whatever its
+            // widest possible label needed, starving Name's column right back down to its
+            // avatar-only floor regardless of Name's own fr value. min-width:0 + overflow:hidden
+            // here (plus the matching .to-status-cell CSS in meridian.css's mobile block, which
+            // also lets the pill/last-login text WRAP instead of demanding one unbroken line) is
+            // what actually lets this column shrink on mobile -- the grid-template-columns share
+            // alone was never sufficient without this.
+            div({ className: 'to-status-cell', style: { minWidth: 0 } },
               h(StatusPill, row.personId ? { label: 'Active', tone: 'good' } : { label: 'No login yet', tone: 'muted' }),
               // bl-20 (2026-12-07): last-login date next to the Active/No-login-yet pill. Only a
               // row with a real personId can have ever logged in at all; lastLogins is keyed by
               // profile id (same id as row.personId), fed from the service-role-backed
               // time-off-last-logins Edge Function (loadTimeOffLastLogins, lib/supabase.js).
               row.personId && div({
-                style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3, whiteSpace: 'nowrap' },
+                style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 },
                 title: lastLogins[row.personId] ? new Date(lastLogins[row.personId]).toLocaleString() : undefined,
               }, `Last login: ${fmtLastLogin(lastLogins[row.personId])}`)),
             // Actions -- the row's PRIMARY visual weight now (IA pass, owner ask, 2026-12-07:

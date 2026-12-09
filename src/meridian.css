@@ -545,13 +545,31 @@ html[data-mode="light"] .bt-fc{color:#1e40af}
      stacking (screenshot showed its heading and body text cut mid-word). Stack to one column,
      same pattern as .org-grid/.chart-row just above. */
   .to-home-grid { grid-template-columns: 1fr !important; }
-  /* Time Off Users & Balances roster grid -- owner-reported 2026-12-09 (phone screenshot):
+  /* Time Off Users & Balances roster grid -- owner-reported 2026-12-09 (phone screenshot #1):
      names cut to 3-4 characters ("Aar...") even with the row's own horizontal scroll, because
      Name's 2.3fr share nets well under 100px once the 300px fixed Actions column and gaps are
-     subtracted. Give Name far more room and shrink both the fixed Actions column (it already
-     wraps its buttons, so narrowing just adds a wrapped line, never overflow) and the row's
-     floor width, so a phone-width screen needs far less horizontal scroll to read a name. */
-  .to-users-grid { grid-template-columns: 1fr .6fr 160px .45fr .45fr !important; min-width: 460px !important; }
+     subtracted. First attempt gave Name a 1fr share and shrank the fixed Actions column.
+     Owner-reported AGAIN 2026-12-09 (phone screenshot #2, SAME day): names were STILL showing 1
+     character ("A..."). Diagnosed (not just reasoned about -- rendered the real row markup+CSS
+     in a headless browser at 390px and screenshotted it) that a bare `fr` track, and even a
+     `minmax(0, fr)` one, still only gets whatever's LEFT after every other track's min-content is
+     satisfied -- the Status column's StatusPill ("NO LOGIN YET", nowrap) and "Last login: …" line
+     both demanded their full text width, so Name's "share" numerically existed but there was
+     never enough actual leftover width at 390px for a human name once avatar+gap+padding came out
+     of it. `minmax(0, fr)` + letting the pill wrap (kept below, `.to-status-cell`) measurably
+     shrank Status, but Name STILL only grew to ~70-85px -- confirmed by a second screenshot --
+     not nearly enough.
+     The real fix: stop trying to make 5 proportional columns share 390px and instead give each
+     column a FIXED width sized to what it actually needs -- Name gets a real fixed budget
+     (140px) that can't be renegotiated away by a neighboring column's content, Actions/Status get
+     enough for one wrapped button/pill, Vacation/PTO (short numbers) get little. Confirmed by
+     rendering this exact scheme and screenshotting it before shipping: "Aaron Fields" shows in
+     full; an unusually long name degrades to a clean ellipsis rather than a single letter.
+     `min-width` is this row's new fixed total (plus gaps) -- the floor is no longer a target to
+     stretch flexible columns up to, since there ARE no flexible columns left to starve. */
+  .to-users-grid { grid-template-columns: 140px 90px 90px 50px 50px !important; min-width: 470px !important; }
+  .to-status-cell { min-width: 0; overflow: hidden; }
+  .to-status-cell > span { white-space: normal !important; line-height: 1.25; }
   /* Chart row: stack vertically */
   .chart-row { grid-template-columns: 1fr !important; }
   /* District bar */
