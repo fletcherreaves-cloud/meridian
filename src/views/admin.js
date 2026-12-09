@@ -9,6 +9,8 @@ import {
   hasPermission, canManageRole,
   timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows,
   resolvePanelOverride, canSeePanel,
+  savePresetSnapshot, getPresetSnapshot, clearPresetSnapshot,
+  pushPresetSnapshotToSupabase, syncPresetSnapshotFromSupabase,
 } from '../engine/permissions.js';
 import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
@@ -1041,6 +1043,14 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
   const [newLevel,    setNewLevel]    = useState(3);
   const [newColor,    setNewColor]    = useState('#22c55e');
   const [saving,      setSaving]      = useState(false);
+  const [presetSnapshot, setPresetSnapshot] = useState(() => getPresetSnapshot());
+
+  // Pick up a snapshot saved from another device/session (owner-only undo, see applyPreset below).
+  useEffect(() => {
+    let cancelled = false;
+    syncPresetSnapshotFromSupabase(supabase).then(s => { if (!cancelled && s) setPresetSnapshot(s); });
+    return () => { cancelled = true; };
+  }, []);
 
   // Owner request 2026-11-02: "delegated sub-role management." A 'users.manage.lower' holder
   // (not full 'users.manage.all') only ever sees roles they strictly outrank (canManageRole --
@@ -1104,8 +1114,25 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
       (d.hide.length ? `\n  hide: ${d.hide.map(name).join(', ')}` : '') +
       (d.unhide.length ? `\n  un-hide: ${d.unhide.map(name).join(', ')}` : ''));
     if (!confirm('Apply the 5-tier default-nav preset? Panel visibility changes per role:\n\n' + lines.join('\n\n') +
-      '\n\nHidden panels stay reachable via Reports Hub / direct links. Permissions are not changed.')) return;
+      '\n\nHidden panels stay reachable via Reports Hub / direct links. Permissions are not changed.\n\n' +
+      'You can revert this one step afterward (Revert last preset apply).')) return;
+    // One-level undo (owner request, 2026-12-09): snapshot the pre-apply state BEFORE writing,
+    // so a single "Revert last preset apply" can restore it. Not a history stack -- applying the
+    // preset again overwrites this same snapshot, same as any other single-undo affordance.
+    const snapshot = savePresetSnapshot(orgRoles);
+    pushPresetSnapshotToSupabase(supabase, snapshot);
+    setPresetSnapshot(snapshot);
     persist(applyTierPreset(orgRoles));
+  };
+
+  const revertPreset = () => {
+    if (!presetSnapshot) return;
+    if (!confirm('Revert the panel-visibility changes from the last "Apply 5-tier preset"? This restores every tiered role’s panel visibility to what it was right before that apply (saved ' +
+      new Date(presetSnapshot.savedAt).toLocaleString() + '). Nothing else changes.')) return;
+    persist(presetSnapshot.roles);
+    clearPresetSnapshot();
+    pushPresetSnapshotToSupabase(supabase, null);
+    setPresetSnapshot(null);
   };
 
   const startEdit = (role) => {
@@ -1173,6 +1200,11 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
         style:{padding:'5px 12px',background:'transparent',color:TEXT3,border:`1px solid ${BDR}`,
           borderRadius:R,fontSize:11,fontWeight:700,cursor:'pointer'}},
         'Apply 5-tier preset'),
+      presetSnapshot && btn({onClick:revertPreset,
+        title:`Restore panel visibility to what it was right before the last "Apply 5-tier preset" (saved ${new Date(presetSnapshot.savedAt).toLocaleString()})`,
+        style:{padding:'5px 12px',background:'transparent',color:'#f59e0b',border:'1px solid #f59e0b55',
+          borderRadius:R,fontSize:11,fontWeight:700,cursor:'pointer'}},
+        'Revert last preset apply'),
       btn({onClick:()=>setShowAddForm(v=>!v),
         style:{padding:'5px 12px',background:showAddForm?'transparent':AMBER,
           color:showAddForm?TEXT3:'#000',border:`1px solid ${showAddForm?BDR:AMBER}`,
@@ -1274,6 +1306,8 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
         // Permission editor (expanded)
         isExpanded && div({style:{padding:'0 14px 14px',
           borderTop:`1px solid ${BDR}`}},
+          role.description && div({style:{fontSize:11,color:TEXT3,padding:'8px 0 0',
+            lineHeight:1.5}}, role.description),
           div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',
             padding:'8px 0 10px'}},
             div({style:{fontSize:11,color:TEXT3}},

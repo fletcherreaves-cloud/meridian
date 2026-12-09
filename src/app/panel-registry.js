@@ -344,6 +344,14 @@ export const PANELS = [
   // including the top tier, can see what its own account is set up for; route:true since this is
   // a real destination someone might want linked to them (e.g. "go check your own access here").
   { id:'role-explainer', label:'What You Can Do', icon:'🧭', perm:null, kind:'nav', section:'help', route:true },
+  // 'legal' -- bl-8 (2026-12-09): no Terms of Use / Privacy Policy surface existed anywhere in
+  // the app before this (checked: no 'privacy'/'terms' panel or route, per
+  // memory/plan-legal-ip-protection-2026-11-04.md §4). Static reference content, same shape as
+  // role-explainer -- perm:null (every account holder is bound by these terms, so every role must
+  // be able to read them), route:true (a real destination worth linking from a footer or a signup
+  // flow). Source text lives in legal/TERMS_OF_USE.md and legal/PRIVACY_POLICY.md -- drafts
+  // pending attorney review, see legal/README.md.
+  { id:'legal', label:'Terms & Privacy', icon:'📜', perm:null, kind:'nav', section:'help', route:true },
   // Dispatch #54 Job A found this had NO sidebar entry at all (only reachable via ?modal=inventory
   // deep link). Job B's Inventory & Food Cost section gives it a real one for the first time --
   // the owner's own list explicitly named it ("plus Inventory and Product Mix").

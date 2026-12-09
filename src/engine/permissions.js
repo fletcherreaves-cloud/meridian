@@ -29,6 +29,7 @@ import { PANELS } from '../app/panel-registry.js';
 import { applyTierPreset } from './rbac-tier-preset.js';
 
 const ORG_ROLES_KEY = 'mf_org_roles_v1';
+const ORG_ROLES_PRESET_SNAPSHOT_KEY = 'mf_org_roles_preset_snapshot_v1';
 
 // ── Permission registry ────────────────────────────────────────────────────────
 // Single source of truth for what permission keys exist and how they're grouped.
@@ -406,7 +407,12 @@ export const DEFAULT_ROLES = applyTierPreset([
       'controls-food-cost-link', 'fob-reference-table', 'loss-prevention', 'custom-reports'] },
   { id: 'sm_am_dm',        label: 'SM / AM / DM',      level: 7, color: '#84cc16', system: true,  permissions: SM_AM_DM_PERMS },
   // Pre-existing system/utility role -- kept exactly as it was (see file-header note).
-  { id: 'manager',         label: 'Manager',          level: 3, color: '#22c55e', system: false, permissions: MANAGER_PERMS },
+  // system:true (changed 2026-12-09, owner ask) -- this is the DB default every new, unconfigured
+  // signup gets (`profiles.role default 'manager'`), so deleting it is a real lockout risk for
+  // anyone still on that default, not a cosmetic choice; it now can't be deleted from the UI,
+  // same protection every other system role already has.
+  { id: 'manager',         label: 'Manager',          level: 3, color: '#22c55e', system: true, permissions: MANAGER_PERMS,
+    description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
   // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
   // judgment-call flag on its permission template). level:7 -- outside the store/district
   // operational ladder entirely (never a staff_assignments target, never a buildDirectReports
@@ -555,12 +561,49 @@ export function reconcileLadderLevels(roles) {
   });
 }
 
+// A FOURTH instance of the same "persisted list wins wholesale" masking, measured live
+// 2026-12-09: this org's saved role list predates two later code-side decisions and neither
+// mergeMissingDefaultRoles (role not missing) nor reconcileLadderLevels ('owner'/'manager' are
+// both deliberately excluded from ladder reconciliation, see that function's own note -- a
+// label isn't a level either way) ever corrects an already-persisted value. Unlike
+// reconcileLadderLevels, this is NOT a standing policy that keeps re-applying forever -- it is
+// two named, one-time corrections for two specific known-stale literal values, each tied to a
+// real owner decision:
+//   - 'owner' label 'Owner / Developer' -> 'Owner / Operator' (2026-12-09 rename, see
+//     DEFAULT_ROLES' own comment on this id -- label-only, zero RLS/schema impact).
+//   - 'manager' level 6 -> 3 (owner-confirmed 2026-12-09: 3 is correct, matching the
+//     "pre-existing role, kept as-is" baseline DEFAULT_ROLES' own comment describes).
+// A role already carrying some OTHER label/level never matches these literal checks, so this
+// never clobbers a deliberate future customization -- it only catches the exact stale values
+// those two decisions left behind.
+// Two more one-time corrections added same day (2026-12-09): 'manager' moved from system:false to
+// system:true (own request: block delete in-app) and picked up a 'description' field explaining
+// why it can't be deleted. Both are additive fields a persisted org's saved role object predates
+// entirely (no prior value to have drifted from), so 'from' is the field's previous absence
+// (undefined) rather than a wrong literal -- same reconciliation mechanism, same one-time scope.
+const KNOWN_STALE_VALUES = [
+  { id: 'owner',   field: 'label',       from: 'Owner / Developer', to: 'Owner / Operator' },
+  { id: 'manager', field: 'level',       from: 6,                   to: 3 },
+  { id: 'manager', field: 'system',      from: false,               to: true },
+  { id: 'manager', field: 'description', from: undefined,
+    to: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
+];
+export function reconcileKnownStaleValues(roles) {
+  return roles.map(r => {
+    let next = r;
+    for (const k of KNOWN_STALE_VALUES) {
+      if (k.id === next.id && next[k.field] === k.from) next = { ...next, [k.field]: k.to };
+    }
+    return next;
+  });
+}
+
 export function getOrgRoles() {
   try {
     const raw = localStorage.getItem(ORG_ROLES_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length) return mergeMissingPermissionKeys(reconcileLadderLevels(mergeMissingDefaultRoles(parsed)));
+      if (Array.isArray(parsed) && parsed.length) return mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(parsed))));
     }
   } catch {}
   return DEFAULT_ROLES.map(r => ({ ...r, permissions: { ...r.permissions } }));
@@ -575,7 +618,7 @@ export async function syncOrgRolesFromSupabase(sb) {
   try {
     const { data } = await sb.from('org_config').select('data').eq('key', 'org_roles').maybeSingle();
     if (data?.data && Array.isArray(data.data) && data.data.length) {
-      const merged = mergeMissingPermissionKeys(reconcileLadderLevels(mergeMissingDefaultRoles(data.data)));
+      const merged = mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(data.data))));
       saveOrgRoles(merged);
       return merged;
     }
@@ -590,6 +633,54 @@ export async function pushOrgRolesToSupabase(sb, roles) {
       key: 'org_roles', data: roles, updated_at: new Date().toISOString(),
     });
   } catch {}
+}
+
+// ── One-level undo for "Apply 5-tier preset" (owner request, 2026-12-09) ──────────────────────
+// A single snapshot of the role list as it stood immediately BEFORE the preset was applied --
+// not a history stack, not per-action. Saved only by applyPreset() itself (admin.js), restored
+// only by revertPreset() (admin.js), and cleared the moment either happens so the UI never offers
+// to "revert" twice or revert something else. Gated the same way the Apply button already is
+// (fullAccess, i.e. users.manage.all -- level-1 roles bypass checks entirely per hasPermission) --
+// no new permission key for this, same restriction the owner asked the preset action itself to
+// already have ("by me only" reads as the same door this already has, not a new one).
+export function savePresetSnapshot(roles) {
+  const snapshot = { roles, savedAt: new Date().toISOString() };
+  try { localStorage.setItem(ORG_ROLES_PRESET_SNAPSHOT_KEY, JSON.stringify(snapshot)); } catch {}
+  return snapshot;
+}
+
+export function getPresetSnapshot() {
+  try {
+    const raw = localStorage.getItem(ORG_ROLES_PRESET_SNAPSHOT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return (parsed && Array.isArray(parsed.roles) && parsed.roles.length) ? parsed : null;
+  } catch { return null; }
+}
+
+export function clearPresetSnapshot() {
+  try { localStorage.removeItem(ORG_ROLES_PRESET_SNAPSHOT_KEY); } catch {}
+}
+
+export async function pushPresetSnapshotToSupabase(sb, snapshot) {
+  if (!sb) return;
+  try {
+    if (snapshot) {
+      await sb.from('org_config').upsert({ key: 'org_roles_preset_snapshot', data: snapshot, updated_at: new Date().toISOString() });
+    } else {
+      await sb.from('org_config').delete().eq('key', 'org_roles_preset_snapshot');
+    }
+  } catch {}
+}
+
+export async function syncPresetSnapshotFromSupabase(sb) {
+  if (!sb) return null;
+  try {
+    const { data } = await sb.from('org_config').select('data').eq('key', 'org_roles_preset_snapshot').maybeSingle();
+    const snapshot = (data?.data && Array.isArray(data.data.roles) && data.data.roles.length) ? data.data : null;
+    if (snapshot) { try { localStorage.setItem(ORG_ROLES_PRESET_SNAPSHOT_KEY, JSON.stringify(snapshot)); } catch {} }
+    return snapshot;
+  } catch { return null; }
 }
 
 // ── Permission checks ──────────────────────────────────────────────────────────

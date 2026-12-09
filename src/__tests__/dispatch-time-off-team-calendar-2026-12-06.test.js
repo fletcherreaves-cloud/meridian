@@ -274,15 +274,15 @@ describe('PersonDrilldownModal', () => {
   it('shows the reporting chain (whoOversees) for a person with a known store, from staffAssignments', async () => {
     const person = { key: 'p1', personId: 'p1', name: 'Alex Rivera', role: 'gm', loc: '3708' };
     const staffAssignments = [
-      { person: 'Zukarr Eaves', role: 'area_supervisor', target_type: 'store', target: '3708', start: '', end: null },
-      { person: 'Hugh Bonner', role: 'do', target_type: 'person', target: 'Zukarr Eaves', start: '', end: null },
+      { person: 'Zükarr Eaves', role: 'area_supervisor', target_type: 'store', target: '3708', start: '', end: null },
+      { person: 'Hugh Bonner', role: 'do', target_type: 'person', target: 'Zükarr Eaves', start: '', end: null },
     ];
     const { container } = await mount(h(PersonDrilldownModal, {
       person, me: { id: 'me' }, isAdmin: false, balances: [], requests: [], accountStatus: [], statusChanges: [], staffAssignments,
       onClose: () => {}, onDecide: async () => {},
     }));
     expect(container.textContent).toContain('Reports to:');
-    expect(container.textContent).toContain('Zukarr Eaves');
+    expect(container.textContent).toContain('Zükarr Eaves');
     expect(container.textContent).toContain('Hugh Bonner');
   });
 });

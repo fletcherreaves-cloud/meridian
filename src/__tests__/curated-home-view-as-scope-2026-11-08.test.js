@@ -28,7 +28,7 @@ function flag(id, over) {
 let BRIEF_FIXTURE;
 function freshBrief() {
   return {
-    // Real seeded locs (src/constants.js supervisorGroups()): 3708 + 24471 (Zukarr Eaves'
+    // Real seeded locs (src/constants.js supervisorGroups()): 3708 + 24471 (Zükarr Eaves'
     // patch), 5183 (Krystiana Langford's patch) -- real current data, not a parallel fixture.
     stores: [
       { loc: '3708', name: 'Ardmore-Broadway', hasData: true, severity: 'RED',
@@ -84,10 +84,10 @@ describe('CuratedHomePanel — View As Role scope narrowing (owner request 2026-
   });
 
   it('viewAsScope narrows a patch-altitude simulation to exactly that one real supervisor\'s patch', async () => {
-    await mount({ role: 'do', viewAsScope: 'Zukarr Eaves' });
+    await mount({ role: 'do', viewAsScope: 'Zükarr Eaves' });
     const openLink = Array.from(container.querySelectorAll('span')).find(s => s.textContent === 'Open →');
     await act(async () => { openLink.parentElement.click(); });
-    // Zukarr Eaves' patch is 3708 + 24471 -- Chickasha (5183, Krystiana Langford's patch)
+    // Zükarr Eaves' patch is 3708 + 24471 -- Chickasha (5183, Krystiana Langford's patch)
     // must never appear once narrowed.
     expect(container.textContent).not.toContain('Chickasha');
   });

@@ -1236,6 +1236,7 @@ function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestore
         onRestoreSession && item('📂', 'Restore session from file', onRestoreSession),
         onOpenModal && item('🧭', 'Workflow guide', ()=>onOpenModal('workflow')),
         onOpenModal && item('?', 'Troubleshooting', ()=>onOpenModal('troubleshoot')),
+        onOpenModal && item('📜', 'Terms & Privacy', ()=>onOpenModal('legal')),
         // User management moved into Settings → Users (Notes 54) — still reachable via the ⚙ gear.
         onToggleBeta && item('⚗', betaMode ? 'Show Test Kitchen' : 'Hide Test Kitchen', onToggleBeta),
         // Developer Strip toggle (topbar/status-strip audit, 2026-12-08) -- same admin/owner
