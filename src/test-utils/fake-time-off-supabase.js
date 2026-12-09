@@ -109,6 +109,15 @@ function checkConstraints(table, row) {
 
 export function createFakeTimeOffBackend(initialTables = {}, { now = () => new Date().toISOString(), uid = null } = {}) {
   const state = { tables: {}, uid, now, calls: [] };
+  // Auth-state listeners (dispatch 2026-12-09, auth.getUser() caching) -- src/lib/supabase.js's
+  // getCachedUser() now caches the resolved user for the rest of the session and only
+  // re-resolves when `onAuthStateChange` reports a real identity change. This harness's own
+  // setUid() is how every test here simulates "a different real person is now acting" (approver,
+  // admin, a different requester, ...) WITHOUT going through a real sign-out/sign-in -- so it has
+  // to fire the same kind of event a real client would, or the cache would keep serving whichever
+  // uid resolved first for the rest of the test file. Mirrors a real client closely enough for
+  // this purpose: SIGNED_OUT when cleared to null, SIGNED_IN with the new id otherwise.
+  const authListeners = [];
   for (const [k, v] of Object.entries(initialTables)) state.tables[k] = clone(v);
   const tbl = name => (state.tables[name] = state.tables[name] || []);
 
@@ -210,7 +219,13 @@ export function createFakeTimeOffBackend(initialTables = {}, { now = () => new D
 
   const client = {
     from: builder,
-    auth: { getUser: async () => ({ data: { user: state.uid ? { id: state.uid } : null }, error: null }) },
+    auth: {
+      getUser: async () => ({ data: { user: state.uid ? { id: state.uid } : null }, error: null }),
+      onAuthStateChange: (cb) => {
+        authListeners.push(cb);
+        return { data: { subscription: { unsubscribe() { const i = authListeners.indexOf(cb); if (i >= 0) authListeners.splice(i, 1); } } } };
+      },
+    },
     async rpc(fn, args) {
       if (fn === 'time_off_overlap_count') {
         const exclude = args.p_exclude_person_id ?? state.uid ?? '00000000-0000-0000-0000-000000000000';
@@ -224,7 +239,15 @@ export function createFakeTimeOffBackend(initialTables = {}, { now = () => new D
 
   return {
     client, state,
-    setUid(id) { state.uid = id; },
+    setUid(id) {
+      const changed = id !== state.uid;
+      state.uid = id;
+      if (changed) {
+        const event = id ? 'SIGNED_IN' : 'SIGNED_OUT';
+        const session = id ? { user: { id } } : null;
+        for (const cb of authListeners.slice()) cb(event, session);
+      }
+    },
     setNow(fn) { state.now = typeof fn === 'function' ? fn : () => fn; },
     table: name => tbl(name),
     reset(tables) { state.tables = {}; for (const [k, v] of Object.entries(tables)) state.tables[k] = clone(v); state.calls = []; },

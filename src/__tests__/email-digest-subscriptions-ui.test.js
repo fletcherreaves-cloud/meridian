@@ -42,9 +42,14 @@ vi.mock('@supabase/supabase-js', () => ({
   }),
 }));
 
-const { loadMyEmailDigestSubscriptions, setEmailDigestSubscription } = await import('../lib/supabase.js');
+const { loadMyEmailDigestSubscriptions, setEmailDigestSubscription, _resetCachedUserForTests } = await import('../lib/supabase.js');
 
-beforeEach(() => { _mockUser = { id: 'user-1' }; _mockRows = []; _mockErrorOnce = null; _lastCall = null; });
+// _resetCachedUserForTests() (dispatch 2026-12-09, auth.getUser() caching): this mock has no
+// onAuthStateChange, so without this the FIRST call in the file would permanently cache
+// user-1/null for every later test regardless of what _mockUser is reset to below — the two
+// "not signed in" cases toggle _mockUser per-test and need a real re-resolution each time, same
+// as a real fresh page load would get.
+beforeEach(() => { _mockUser = { id: 'user-1' }; _mockRows = []; _mockErrorOnce = null; _lastCall = null; _resetCachedUserForTests(); });
 
 describe('loadMyEmailDigestSubscriptions', () => {
   it('returns an empty Set when the user has no subscriptions', async () => {
