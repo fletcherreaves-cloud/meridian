@@ -397,6 +397,8 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // 2026-12-06: 'time-off' (Time Off, owner request 2026-12-05 -- the real Vacation/PTO
     // build, schema already live) is a brand-new panel -- route:true and kind:'test-kitchen'
     // from day one, same treatment every other new/unproven panel above got (seventy -> seventy-one).
+    // 2026-12-09: promoted out of Test Kitchen (owner: going live to a lot of people soon) --
+    // kind:'test-kitchen' -> kind:'nav', the usual one-field flip; route:true unchanged.
     expect(ROUTE_IDS.slice().sort()).toEqual([
       'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
       'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-exceptions', 'forecast-reports', 'forms-completion', 'graded-visits',

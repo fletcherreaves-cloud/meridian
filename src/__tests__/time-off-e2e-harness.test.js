@@ -658,11 +658,18 @@ describe('Time-Off-only restricted user (panel_access_overrides -> canSeePanel)'
     expect(visible).toEqual(['time-off']);
   });
 
-  it('the real registry consumers agree: nothing in any nav section, only Time Off in Test Kitchen', () => {
+  // 2026-12-09: Time Off was promoted out of Test Kitchen (kind:'test-kitchen' -> kind:'nav',
+  // the usual one-field flip -- owner: going live to a lot of people soon) -- its section was
+  // always 'people' (set from day one per the standing promotion rule), so this restricted
+  // user's one visible panel now shows up there instead of in Test Kitchen.
+  it('the real registry consumers agree: only Time Off, in the people section, nowhere in Test Kitchen', () => {
     const u = fx.scenarios.restrictedUser;
     const sees = p => canSeePanel(p, ctx(u.id, u.role, fx.panelAccessOverrides));
-    for (const s of SECTIONS) expect(panelsForSection(s.id, sees, { includeTestKitchen: false }), s.id).toEqual([]);
-    expect(testKitchenPanels(sees).map(p => p.id)).toEqual(['time-off']);
+    for (const s of SECTIONS) {
+      const expected = s.id === 'people' ? ['time-off'] : [];
+      expect(panelsForSection(s.id, sees, { includeTestKitchen: false }).map(p => p.id), s.id).toEqual(expected);
+    }
+    expect(testKitchenPanels(sees).map(p => p.id)).toEqual([]);
   });
 
   it('the deny rows hold even if the user is later promoted to a level-1 role', () => {
