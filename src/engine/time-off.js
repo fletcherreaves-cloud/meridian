@@ -23,6 +23,17 @@ import { addD, dKey } from '../utils/date.js';
 const _key = s => String(s == null ? '' : s).trim();
 const _normName = s => _key(s).toLowerCase().replace(/\s+/g, ' ');
 
+// LifeLenz's own placeholder domain for a person with no real email entered -- measured live
+// against lifelenz_employee_contact (2026-12-09): 15 real rows carry this exact domain, distinct
+// from any real provider in the same table (gmail.com/icloud.com/yahoo.com/outlook.com/etc., plus
+// a handful of real mcdok.com/emeraldarches.com work addresses). Exported so buildEligibleRoster's
+// own preferred-email precedence and any future caller share one definition of "not a real email."
+export function isSyntheticLifelenzEmail(email) {
+  const at = String(email || '').lastIndexOf('@');
+  if (at < 0) return false;
+  return email.slice(at + 1).trim().toLowerCase() === 'noop.lifelenz.net';
+}
+
 export function roleLevel(roleId) {
   const r = DEFAULT_ROLES.find(r => r.id === roleId);
   return r ? r.level : null;
@@ -243,15 +254,28 @@ export function buildEligibleRoster({
     const provenance = [...row.provenance].sort(); // ['lifelenz'] | ['staff_assignment'] | ['lifelenz','profile'] | ...
     const hasLifelenz = provenance.includes('lifelenz');
     const hasAssignment = provenance.includes('staff_assignment') || provenance.includes('profile');
-    // Preferred-email resolution (owner ask, 2026-12-06): a work-domain email (mcdok.com/
-    // emeraldarches.com, from the org structure file or a manually-confirmed invite) wins over
-    // whatever LifeLenz-contact/profile email this row already carries -- but the OTHER email
-    // is kept too (`email` below, unchanged), not discarded, so a UI can show both ("list both
-    // in user profile"). `preferredEmail` is what an invite send should actually use.
+    // Preferred-email resolution -- FLIPPED (owner ask, 2026-12-09): the owner told every GM and
+    // Supervisor at the 2027 planning meeting that invites would go to their LifeLenz email on
+    // file, so that now wins. The 2026-12-06 version of this comment had it backwards (work-domain
+    // email always won) -- kept here as a correction record, not restated as if it were always
+    // this way.
+    // The one exception: a LifeLenz email that is itself a placeholder LifeLenz auto-generates to
+    // satisfy its own required-field validation when a person never entered a real address --
+    // measured live against lifelenz_employee_contact, 2026-12-09: 15 real rows carry
+    // `@noop.lifelenz.net` (vs. 1354 @gmail.com, 138 @icloud.com, etc. -- an unmistakable,
+    // deliberately-named placeholder domain, not a real provider). Treating that as "no real
+    // LifeLenz email" and falling through to the work-domain email (mcdok.com/emeraldarches.com,
+    // from the org structure file, OR a real work address that happens to already be the one
+    // LifeLenz has on file for this person -- isSyntheticLifelenzEmail only matches the
+    // placeholder domain, so a real mcdok.com/emeraldarches.com row already in lifelenz_contact
+    // is correctly treated as a real LifeLenz email and still wins here, nothing special-cased).
+    // The OTHER email is kept too (`email` below, unchanged), not discarded, so a UI can show both
+    // ("list both in user profile").`preferredEmail` is what an invite send should actually use.
     const domainEmail = domainEmailByName.get(_normName(row.name)) || null;
+    const realLifelenzEmail = (row.email && !isSyntheticLifelenzEmail(row.email)) ? row.email : null;
     return {
       key: row.key, personId: row.personId || null, personKey: row.personKey || null,
-      name: row.name, email: row.email || null, domainEmail, preferredEmail: domainEmail || row.email || null,
+      name: row.name, email: row.email || null, domainEmail, preferredEmail: realLifelenzEmail || domainEmail || null,
       phone: row.phone || null, role: row.role || null,
       loc: row.loc ?? null, lifelenzStatus: row.lifelenzStatus || null,
       lifelenzPersonKey: row.lifelenzPersonKey || null, jobTitleCode: row.jobTitleCode || null,

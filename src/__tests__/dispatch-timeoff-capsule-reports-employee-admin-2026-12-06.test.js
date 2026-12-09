@@ -450,13 +450,13 @@ describe('TimeOffProfileScreen', () => {
   it('"Change sign-in email" calls the real supabase.auth.updateUser() and shows the confirm-by-email state on success', async () => {
     const { container } = await mount(h(TimeOffProfileScreen, { me }));
     await act(async () => {});
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change sign-in email'));
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change email'));
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const input = container.querySelector('input[type=email]');
     expect(input).toBeTruthy();
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await act(async () => { setter.call(input, 'new.address@mcreaves.com'); input.dispatchEvent(new Event('input', { bubbles: true })); });
-    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send confirmation'));
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Confirmation'));
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(updateUser).toHaveBeenCalledWith({ email: 'new.address@mcreaves.com' });
     expect(container.textContent).toContain('Check new.address@mcreaves.com');
@@ -466,12 +466,12 @@ describe('TimeOffProfileScreen', () => {
   it('rejects an invalid email client-side without ever calling supabase.auth.updateUser()', async () => {
     const { container } = await mount(h(TimeOffProfileScreen, { me }));
     await act(async () => {});
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change sign-in email'));
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change email'));
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const input = container.querySelector('input[type=email]');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await act(async () => { setter.call(input, 'not-an-email'); input.dispatchEvent(new Event('input', { bubbles: true })); });
-    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send confirmation'));
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Confirmation'));
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(updateUser).not.toHaveBeenCalled();
     expect(container.textContent).toContain('valid email address');
@@ -481,12 +481,12 @@ describe('TimeOffProfileScreen', () => {
     updateUser.mockResolvedValue({ data: null, error: { message: 'A user with this email address has already been registered' } });
     const { container } = await mount(h(TimeOffProfileScreen, { me }));
     await act(async () => {});
-    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change sign-in email'));
+    const changeLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Change email'));
     await act(async () => { changeLink.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const input = container.querySelector('input[type=email]');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await act(async () => { setter.call(input, 'taken@mcreaves.com'); input.dispatchEvent(new Event('input', { bubbles: true })); });
-    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send confirmation'));
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Send Confirmation'));
     await act(async () => { sendBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('already in use by another account');
     expect(container.textContent).not.toContain('confirmation link'); // never claims success on a real error

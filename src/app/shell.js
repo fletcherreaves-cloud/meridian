@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { sName, OPTIONAL_PANELS } from '../constants.js';
 import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
-import { SignOutBtn, ChangePasswordBtn } from '../components/AuthGate.js';
+import { SignOutBtn, ChangePasswordBtn, ChangeEmailBtn } from '../components/AuthGate.js';
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
@@ -1243,6 +1243,12 @@ function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestore
         // dispatch's own instruction not to invent a different gate for the same tier of access.
         canViewAsRole && onToggleDevStrip && item('🛠', devStripOn ? 'Hide Developer Strip' : 'Show Developer Strip', onToggleDevStrip),
         div({ style:{ borderTop:'.5px solid var(--bdr)', margin:'4px 0' } }),
+        // Change email (owner ask, 2026-12-09: "allow them to update their preferred email in
+        // their personal settings") -- the real logic already existed (src/views/time-off.js's
+        // TimeOffProfileScreen) but that screen was never actually mounted anywhere; this is the
+        // one real implementation (src/components/AuthGate.js's ChangeEmailBtn), reachable here
+        // app-wide, same place/pattern as the password change just below.
+        div({ style:{ padding:'2px 8px' } }, h(ChangeEmailBtn, { currentEmail: email, style:{ width:'100%', justifyContent:'flex-start', fontSize:'10px', padding:'6px 6px' } })),
         div({ style:{ padding:'2px 8px' } }, h(ChangePasswordBtn, { style:{ width:'100%', justifyContent:'flex-start', fontSize:'10px', padding:'6px 6px' } })),
         div({ style:{ padding:'2px 8px 6px' } }, h(SignOutBtn, { style:{ width:'100%', justifyContent:'flex-start', fontSize:'10px', padding:'6px 6px' } }))
       )
