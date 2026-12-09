@@ -48,6 +48,9 @@ import { loadTasks, saveTask, updateTask, loadSessionNotes, saveSessionNote, mar
   loadFeatureRequests, saveFeatureRequest, updateFeatureRequest, voteFeatureRequest } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
+// Daybreak visual-language conversion (memory/plan-daybreak-rollout-2026-12-09.md) -- see the
+// StatusBadge/TierBadge comments below for exactly what converted and what didn't.
+import { StatusPill, UnderlineTabs } from '../components/PersonBadge.js';
 
 const h   = React.createElement;
 const div  = (p,...c) => h('div',   p, ...c);
@@ -198,6 +201,13 @@ function normalizeFRRow(r, src) {
 }
 
 // ── TypeBadge ─────────────────────────────────────────────────────────────────
+// NOT converted to StatusPill (Daybreak pass, 2026-12-09) -- checked, deliberately left. This is
+// a binary TYPE tag (task vs. feature_request), not a severity/status indicator, and StatusPill's
+// tone enum (good/warn/crit/muted) has no neutral "category" tone that isn't also "not started" --
+// forcing one of the four onto "is this a Task or a Feature Request" would assign a meaningless
+// severity read (is a Feature Request 'warn'? 'good'?) for zero consistency gain, exactly the
+// "wrong shape, wrong semantics" case memory/plan-daybreak-rollout-2026-12-09.md's own At-A-Glance
+// write-up warns against forcing. Left as its own hand-rolled pill.
 function TypeBadge({ type }) {
   const m = TYPE_META[type] || TYPE_META.task;
   return span({ style:{ fontSize:'9px', fontWeight:800, padding:'2px 7px', borderRadius:99,
@@ -206,21 +216,51 @@ function TypeBadge({ type }) {
 }
 
 // ── TierBadge ─────────────────────────────────────────────────────────────────
+// Converted to StatusPill (Daybreak pass, 2026-12-09) -- a clean, lossless fit: T1/T2/T3 is
+// already a 3-step severity scale (auto-safe -> PR+review -> human-only) that maps 1:1 onto
+// StatusPill's good/warn/crit, with no collapsing of distinct states (unlike StatusBadge below).
+const TIER_TONE = { 1:'good', 2:'warn', 3:'crit' };
 function TierBadge({ tier }) {
   const m = TIER_META[tier] || TIER_META[1];
-  return span({ style:{ fontSize:'9px', fontWeight:800, padding:'2px 6px', borderRadius:4,
-    background:m.bg, color:m.color, border:`.5px solid ${m.color}55`, flexShrink:0,
-    letterSpacing:'.03em' }}, m.label);
+  return h(StatusPill, { label: m.label, tone: TIER_TONE[tier] || 'good' });
 }
 
 // ── StatusBadge ───────────────────────────────────────────────────────────────
+// Converted to StatusPill (Daybreak pass, 2026-12-09) -- this was the literal example the dispatch
+// was written against; its shape (9px/700/pill/tinted-bg) already matched StatusPill almost
+// exactly, the same "already matches" bar At-A-Glance's EOMScoreboardTile/VisitReadinessTile
+// badges cleared before their own conversion (v5.? / changelog 6.021).
+// StatusPill's tone enum is only 4-wide (good/warn/crit/muted); this panel's status vocab spans
+// 10 native strings across 2 backing tables (tasks' backlog/ready/in_progress/done/blocked vs.
+// feature_requests' idea/planned/in-progress/completed/declined). Mapped the same way
+// time-off.js's own STATUS_TONE maps its 4-status workflow onto these same 4 tones: every state
+// that already carried amber/green/red keeps that EXACT tone (in_progress/'in-progress'->warn,
+// done/completed->good, blocked/declined->crit); only the two not-yet-started substates
+// (backlog/idea, previously grey, and ready/planned, previously blue) collapse into one 'muted'
+// bucket, since StatusPill has no blue tone and PersonBadge.js's existing exports are the ceiling
+// here, not a palette to extend (constraint: no new visual idiom beyond what it already exports).
+// The label text itself ("Backlog" vs "Ready") still carries that distinction -- only the color
+// cue is shared between the two now, same tradeoff admin.js's own StatusPill call sites already
+// accept for non-severity labels (tone:'muted' regardless of which role/position string is shown).
+const STATUS_TONE = {
+  backlog:'muted', idea:'muted', ready:'muted', planned:'muted',
+  in_progress:'warn', 'in-progress':'warn',
+  done:'good', completed:'good',
+  blocked:'crit', declined:'crit',
+};
 function StatusBadge({ status }) {
   const m = STATUS_META[status] || STATUS_META.backlog;
-  return span({ style:{ fontSize:'9px', fontWeight:700, padding:'2px 8px', borderRadius:99,
-    background:m.bg, color:m.color, border:`.5px solid ${m.color}44`, whiteSpace:'nowrap' }}, m.label);
+  return h(StatusPill, { label: m.label, tone: STATUS_TONE[status] || 'muted' });
 }
 
 // ── CategoryBadge ─────────────────────────────────────────────────────────────
+// NOT converted to StatusPill (Daybreak pass, 2026-12-09) -- checked, deliberately left. This
+// badge's entire job is fast visual categorization across up to 15 distinct, deliberately
+// hand-picked hues (CATEGORY_META) in a dense scrollable list -- collapsing that onto StatusPill's
+// 4-tone enum would be a real regression (nearly every category would render identically, grey-
+// on-grey, since only 3 of ~15 could plausibly claim good/warn/crit), not a consistency win. Same
+// "don't force a different, already-established idiom" call as TypeBadge above, just with a much
+// larger information-loss gap.
 function CategoryBadge({ category }) {
   if (!category) return null;
   const m = CATEGORY_META[category] || CATEGORY_META.other;
@@ -913,16 +953,14 @@ export function TaskQueuePanel({ onClose, settings, initialType, userRole, isDev
   },
 
     // ── Tabs ──
-    div({ style:{ display:'flex', borderBottom:'.5px solid var(--bdr)', marginBottom:12 }},
-      ...['queue','notes'].map(t =>
-        btn({ key:t, onClick:()=>setTab(t),
-          style:{ flex:1, padding:'12px 0', border:'none', background:'transparent',
-            borderBottom:tab===t?'2px solid var(--gold)':'2px solid transparent',
-            color:tab===t?'var(--gold)':'var(--text3)',
-            fontSize:13, fontWeight:tab===t?700:400, cursor:'pointer' }},
-          t==='queue'?'📋 Queue':'📝 AI Notes')
-      )
-    ),
+    // Converted to UnderlineTabs (Daybreak pass, 2026-12-09) -- this was the exact flat
+    // bold-text/2px-bottom-border-on-active idiom PersonBadge.js's own UnderlineTabs doc comment
+    // names task-queue.js among the ~15 hand-rolled copies it was extracted to replace. Visibly
+    // different from the original (which stretched both tabs edge-to-edge at flex:1; UnderlineTabs
+    // packs them to natural width, left-aligned, scrollable), not just internally tidier.
+    div({ style:{ marginBottom:12 }},
+      h(UnderlineTabs, { tabs:[{id:'queue',label:'📋 Queue'},{id:'notes',label:'📝 AI Notes'}],
+        value:tab, onChange:setTab })),
 
     // ── Body ──
     tab==='queue' ? div(null,
