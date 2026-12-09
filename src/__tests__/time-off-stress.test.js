@@ -24,7 +24,13 @@ vi.mock('@supabase/supabase-js', () => ({
   createClient: () => ({
     from: (...a) => H.backend.client.from(...a),
     rpc: (...a) => H.backend.client.rpc(...a),
-    auth: { getUser: (...a) => H.backend.client.auth.getUser(...a) },
+    // onAuthStateChange forwarded too (dispatch 2026-12-09, auth.getUser() caching) -- this
+    // harness's setUid() fires an auth event through it so src/lib/supabase.js's cached
+    // resolver invalidates correctly on every actor switch; see fake-time-off-supabase.js.
+    auth: {
+      getUser: (...a) => H.backend.client.auth.getUser(...a),
+      onAuthStateChange: (...a) => H.backend.client.auth.onAuthStateChange(...a),
+    },
   }),
 }));
 

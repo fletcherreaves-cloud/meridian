@@ -23,6 +23,98 @@ if (!URL || !KEY) {
 // supabase is null in local-only mode; all callers must guard with `if (supabase)`
 export const supabase = (URL && KEY) ? createClient(URL, KEY) : null;
 
+// ── Cached current-user resolver (dispatch, 2026-12-09) ──────────────────────────────────────
+// A live browser trace showed 463 Supabase requests / 28.5s at startup. Root cause: this file
+// called `supabase.auth.getUser()` independently at ~47 separate call sites — EVERY save/load
+// function that needs the signed-in user's id paid its own real network round trip (unlike
+// `getSession()`, this is not a local cache read), even though almost all of them resolve to
+// the exact same user within the same page load. getCachedUserId()/getCachedUser() below are
+// the one shared resolver every one of those call sites now goes through: the first caller in
+// a tick fires the real `auth.getUser()` request, every concurrent caller in that same tick
+// shares its in-flight promise, and once resolved the value is reused for the rest of the
+// session instead of being re-fetched — exactly the win `loadUserSettings()` already proved for
+// the narrower `user_settings` batch just below.
+//
+// The one real correctness risk: a forever-cache is wrong the moment a different user signs in
+// on the same page load (shared device, or the owner's own multi-account testing) — serving the
+// PREVIOUS user's cached id to a save/load call after that is a security-relevant bug, not a
+// perf nit. So this is wired to Supabase's own `onAuthStateChange`, not a bare TTL:
+//   - SIGNED_OUT always clears the cache.
+//   - SIGNED_IN / TOKEN_REFRESHED clears it only when the event's own resolved user id differs
+//     from what's cached — a token refresh for the SAME user (the common case) is a no-op, a
+//     real account switch is not.
+// A second, independent `onAuthStateChange` listener already exists in `AuthGate.js` (the
+// session-security re-auth gate) — that one is UI-layer, mounted/unmounted with the AuthGate
+// component, and deliberately never subscribes at all on `localhost` (its dev-bypass early
+// return). This module is plain library code with no React lifecycle and needs to stay correct
+// in dev too, so it wires its OWN listener here rather than depending on AuthGate's — Supabase
+// supports any number of concurrent `onAuthStateChange` subscribers, so the two coexist with no
+// interaction; this one's only job is keeping the id cache honest, not gating a session.
+let _cachedUser = null;        // the resolved user object once known (null = not signed in)
+let _userCacheResolved = false; // true once _cachedUser reflects a real (non-error) resolution
+let _cachedUserPromise = null;  // in-flight auth.getUser() promise shared by same-tick callers
+let _authListenerWired = false;
+
+function _clearUserCache() {
+  _cachedUser = null;
+  _userCacheResolved = false;
+  _cachedUserPromise = null;
+}
+
+function _wireAuthCacheListener() {
+  if (_authListenerWired || !supabase) return;
+  _authListenerWired = true;
+  // Defensive: many unit tests mock `@supabase/supabase-js`'s createClient with only
+  // `auth: { getUser }` (no `onAuthStateChange`) — this must degrade to "cache never
+  // auto-invalidates" for those, not throw and break every one of them.
+  if (typeof supabase.auth?.onAuthStateChange !== 'function') return;
+  try {
+    supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') { _clearUserCache(); return; }
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
+        const newId = session?.user?.id || null;
+        const cachedId = _cachedUser?.id || null;
+        // Same user (the overwhelmingly common TOKEN_REFRESHED case) — keep the cache; a real
+        // identity change (sign-out/sign-in-as-someone-else within one page load) invalidates
+        // it so the next caller re-resolves against the real new user instead of the stale one.
+        if (newId !== cachedId) _clearUserCache();
+      }
+    });
+  } catch { /* non-fatal — worst case the cache just never auto-invalidates */ }
+}
+
+// Resolves once per distinct signed-in user per page load (until invalidated above). Returns
+// the same shape `supabase.auth.getUser()`'s `data.user` would — a user object, or null when
+// signed out / not configured. Never throws; a failed resolution is left un-cached so the next
+// caller retries rather than permanently caching a transient error as "signed out".
+export async function getCachedUser() {
+  if (!supabase) return null;
+  _wireAuthCacheListener();
+  if (_userCacheResolved) return _cachedUser;
+  if (_cachedUserPromise) return _cachedUserPromise;
+  _cachedUserPromise = supabase.auth.getUser()
+    .then(({ data, error }) => {
+      _cachedUserPromise = null;
+      if (error) { _userCacheResolved = false; return null; }
+      _cachedUser = data?.user || null;
+      _userCacheResolved = true;
+      return _cachedUser;
+    })
+    .catch(() => { _cachedUserPromise = null; _userCacheResolved = false; return null; });
+  return _cachedUserPromise;
+}
+
+// Sibling convenience for the (large) majority of call sites that only ever wanted the id.
+export async function getCachedUserId() {
+  const user = await getCachedUser();
+  return user?.id || null;
+}
+
+// Test-only escape hatch — mirrors the module's other test seams (none currently exported for
+// this file, but every test that exercises auth-state invalidation needs a way to reset the
+// module-level cache between cases without re-importing the module). Not used by app code.
+export function _resetCachedUserForTests() { _clearUserCache(); _authListenerWired = false; }
+
 // ── Developer Strip connectivity check (topbar/status-strip audit, 2026-12-08) ──────────────
 // Generalizes the same technique src/views/management.js's DevDashboard.checkSupabase already
 // uses (a plain fetch to `${url}/rest/v1/` with just the apikey header -- 200/400/401 all mean
@@ -735,7 +827,7 @@ export async function saveTargetOverride({ scope_type, scope_id, field, value })
   if (!supabase) return { error: 'Supabase not configured' };
   if (!SCOPE_TYPES_LOCAL.includes(scope_type)) return { error: `invalid scope_type: ${scope_type}` };
   if (value == null || isNaN(value)) return { error: 'value is required and must be numeric' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const row = {
     scope_type, scope_id: scope_type === 'company' ? 'ALL' : String(scope_id ?? ''),
     field, value: Number(value), updated_at: new Date().toISOString(), updated_by: uid || null,
@@ -800,7 +892,7 @@ export async function saveRetentionMark(loc, weekKey) {
   const l = String(loc || '');
   if (!l) return { error: 'loc is required' };
   if (!weekKey) return deleteRetentionMark(l);
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const row = { loc: l, week_key: weekKey, updated_at: new Date().toISOString(), updated_by: uid || null };
   const { error } = await supabase.from('sched_retention_marks').upsert(row, { onConflict: 'loc' });
   if (error) {
@@ -858,7 +950,7 @@ export async function saveStoreAssessment(loc, fields, assessmentType = 'schedul
   if (!supabase) return { error: 'Supabase not configured' };
   const l = String(loc || '');
   if (!l) return { error: 'loc is required' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const row = { loc: l, assessment_type: assessmentType, updated_at: new Date().toISOString(), updated_by: uid || null };
   if ('status' in fields) row.status = fields.status;
   if ('rating' in fields) row.rating = fields.rating;
@@ -931,7 +1023,7 @@ export async function saveStoreDemographics(rows) {
 //                  osatB2B, accuracyB2B, dtProblem, overallProblem }
 export async function saveSmgFullscale(rows) {
   if (!supabase || !rows.length) return { saved: 0, errors: [] };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const upsert = rows.map(r => ({
     loc:             String(r.loc),
     year:            r.year,
@@ -3070,7 +3162,7 @@ export async function loadCustomSignals() {
 
 export async function saveCustomSignal(def) {
   if (!supabase) return null;
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const row = {
     name:        def.name,
     x_metric:    def.xMetric,
@@ -3146,7 +3238,7 @@ export async function loadSavedCorrelations() {
 // a dated snapshot to its history so strength-over-time (decay) can be charted.
 export async function saveSavedCorrelation(d) {
   if (!supabase) return null;
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const point = { date: new Date().toISOString().slice(0,10), withinR: d.withinR ?? null, n: d.n ?? null, tier: d.tier ?? null };
   const row = {
     kind: d.kind || 'csat',
@@ -4843,7 +4935,7 @@ export async function markNoteConsumed(id) {
 // RLS: enable, policy: user_id = auth.uid() for all operations.
 export async function saveUserSetting(key, value) {
   if (!supabase) return;
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return;
   await supabase.from('user_settings')
     .upsert({ user_id: user.id, key, value, updated_at: new Date().toISOString() },
@@ -4852,7 +4944,7 @@ export async function saveUserSetting(key, value) {
 
 export async function loadUserSetting(key) {
   if (!supabase) return null;
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return null;
   // maybeSingle() (not single()) → returns null instead of a 406 Not Acceptable when the
   // setting hasn't been saved yet (a first-run / unsaved key is normal, not an error).
@@ -4872,7 +4964,7 @@ export async function loadUserSetting(key) {
 // "null value" — a caller does `result[key] ?? fallback` either way).
 export async function loadUserSettings(keys) {
   if (!supabase || !keys || !keys.length) return {};
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return {};
   const { data, error } = await supabase.from('user_settings')
     .select('key,value').eq('user_id', user.id).in('key', keys);
@@ -4910,7 +5002,7 @@ export async function loadOrgConfigs(keys) {
 // which is the actual requirement for data that's supposed to be the org's shared truth.
 export async function saveOrgConfig(key, data) {
   if (!supabase) return;
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   await supabase.from('org_config').upsert(
     { key, data, updated_by: user?.id || null, updated_at: new Date().toISOString() },
     // task #70 (multi-tenant readiness) -- org_config's PK is (key, tenant_id), not just key,
@@ -4943,7 +5035,7 @@ export async function loadPanelOwnerGrants(panelId = 'projections') {
 
 export async function grantPanelOwnership(panelId, userId, userLabel) {
   if (!supabase || !userId) return { error: 'missing user' };
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   const { error } = await supabase.from('panel_owner_grants')
     .insert({ panel_id: panelId, user_id: userId, user_label: userLabel || null, granted_by: user?.id || null });
   if (error) { console.warn('[panel_owner_grants] grant error:', error.message); return { error: error.message }; }
@@ -4996,7 +5088,7 @@ export async function loadPanelAccessOverrides(sb, { userId, roleIds } = {}) {
 // later deletePanelAccessOverride (the "back to Inherit" transition), without re-querying.
 export async function savePanelAccessOverride(sb, row) {
   if (!sb || !row || !row.scope_type || !row.scope_id || !row.panel_id || !row.mode) return { error: 'missing required field' };
-  const { data: { user } = {} } = await sb.auth.getUser();
+  const user = await getCachedUser(); // `sb` is always this module's own `supabase` singleton (see header comment above)
   const payload = {
     scope_type: row.scope_type, scope_id: row.scope_id, panel_id: row.panel_id,
     mode: row.mode, note: row.note || null, created_by: user?.id || null,
@@ -5024,7 +5116,7 @@ export async function deletePanelAccessOverride(sb, id) {
 // same never-throws/{error, rows} return shape as every other function in this section.
 export async function savePanelAccessOverridesBatch(sb, rows) {
   if (!sb || !Array.isArray(rows) || !rows.length) return { error: null, rows: [] };
-  const { data: { user } = {} } = await sb.auth.getUser();
+  const user = await getCachedUser(); // `sb` is always this module's own `supabase` singleton (see header comment above)
   const payload = rows
     .filter(r => r && r.scope_type && r.scope_id && r.panel_id && r.mode)
     .map(r => ({
@@ -5053,7 +5145,7 @@ export async function savePanelAccessOverridesBatch(sb, rows) {
 // pushConfigToSupabase — a failed audit write must never block the actual reassignment.
 export async function logOrgAssignmentChange(assignmentType, loc, action, oldValue, newValue) {
   if (!supabase) return { error: 'Supabase not configured' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const row = {
     assignment_type: assignmentType, loc: String(loc), action,
     old_value: oldValue ?? null, new_value: newValue ?? null, actor_id: uid || null,
@@ -5072,7 +5164,7 @@ export async function logOrgAssignmentChange(assignmentType, loc, action, oldVal
 // RLS (admin/owner read only, no update/delete policy at all, by design).
 export async function logAppAccess(eventType, panelId) {
   if (!supabase) return { error: 'Supabase not configured' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   if (!uid) return { error: 'Not signed in' };
   const row = { actor_id: uid, event_type: eventType, panel_id: panelId ?? null };
   const { error } = await supabase.from('app_access_log').insert(row);
@@ -5179,7 +5271,7 @@ export async function saveSpotCheckRulerConfig({ enabled, dowUtc, hourUtc, topN 
 export async function saveSpotCheckRulerNote({ loc, period, periodType, countDate, confidenceAnswer, confidenceRating, reportsReviewed, reportsReviewedAnswer, notes, flagged, swingPts } = {}) {
   if (!supabase || !loc || !period || !periodType) return { saved: false, error: 'no-op' };
   try {
-    const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+    const uid = await getCachedUserId();
     const { error } = await supabase.from('spot_check_ruler_notes').upsert({
       loc: String(loc), period: String(period), period_type: String(periodType),
       count_date: countDate || null,
@@ -5489,7 +5581,7 @@ export async function saveCustomMetricTarget(loc, metricKey, periodType, targetV
 // RLS) by scripts/lib/email-digest-subscriptions.mjs's loadDigestSubscriberEmails().
 export async function loadMyEmailDigestSubscriptions() {
   if (!supabase) return new Set();
-  const { data: { user } = {} } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return new Set();
   const { data, error } = await supabase.from('email_digest_subscriptions').select('digest_key').eq('user_id', user.id);
   if (error) { console.warn('[supabase] loadMyEmailDigestSubscriptions:', error.message); return new Set(); }
@@ -5498,7 +5590,7 @@ export async function loadMyEmailDigestSubscriptions() {
 
 export async function setEmailDigestSubscription(digestKey, subscribed) {
   if (!supabase) return { saved: false, error: 'Supabase not configured' };
-  const { data: { user } = {} } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return { saved: false, error: 'Not signed in' };
   if (subscribed) {
     const { error } = await supabase.from('email_digest_subscriptions')
@@ -5520,7 +5612,7 @@ export async function setEmailDigestSubscription(digestKey, subscribed) {
 // send-side reader (service role, bypasses RLS) — this is the client-side write/delete side only.
 export async function upsertPushSubscription({ endpoint, p256dh, authKey, userAgent }) {
   if (!supabase) return { saved: false, error: 'Supabase not configured' };
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return { saved: false, error: 'Not signed in' };
   const { error } = await supabase.from('push_subscriptions').upsert({
     user_id: user.id, endpoint, p256dh, auth_key: authKey, user_agent: userAgent || null,
@@ -5531,7 +5623,7 @@ export async function upsertPushSubscription({ endpoint, p256dh, authKey, userAg
 
 export async function deletePushSubscription(endpoint) {
   if (!supabase || !endpoint) return { deleted: false };
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return { deleted: false };
   const { error } = await supabase.from('push_subscriptions')
     .delete().eq('user_id', user.id).eq('endpoint', endpoint);
@@ -5557,7 +5649,7 @@ export async function setNotificationConsent(choice) {
 
 export async function getNotificationConsent() {
   if (!supabase) return null;
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getCachedUser();
   if (!user) return null;
   const { data, error } = await supabase.from('profiles').select('notification_consent').eq('id', user.id).maybeSingle();
   if (error) { console.warn('[notification_consent] read error:', error.message); return null; }
@@ -6795,7 +6887,7 @@ export async function loadChecklistSubmission({ loc, formId, businessDate }) {
 
 export async function saveChecklistSubmission({ loc, formId, formSlug, formTitle, businessDate, responses, status }) {
   if (!supabase) return { saved: false, error: 'Supabase not configured' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const row = {
     loc: String(loc).padStart(7, '0'), form_id: formId, form_slug: formSlug, form_title: formTitle,
     business_date: businessDate, responses: responses || {}, status: status || 'in_progress',
@@ -7285,7 +7377,7 @@ export async function autoClearAppNotifications({ type, stillOpenResolveKeys = [
 // (owner: "err on saving too much"). One row per (loc, snapshot).
 export async function saveEomSnapshots(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const up = rows.map(r => ({
     loc: String(r.loc), period: String(r.period),
     kind: r.kind || 'baseline', label: r.label ?? null,
@@ -7536,7 +7628,7 @@ export async function loadEventImpact() {
 }
 export async function saveEventImpact(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const up = rows.map(r => ({
     loc: String(r.loc), event_type: r.eventType || 'sports',
     home_impact: r.homeImpact ?? null, away_impact: r.awayImpact ?? null,
@@ -7585,7 +7677,7 @@ export async function loadTenantStores(tenantId = null) {
 export async function loadMyTenantId() {
   if (!supabase) return null;
   try {
-    const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+    const uid = await getCachedUserId();
     if (!uid) return null;
     const { data, error } = await supabase.from('profiles').select('tenant_id').eq('id', uid).maybeSingle();
     if (error) return null;
@@ -7609,7 +7701,7 @@ export async function loadReportSubs() {
   const local = readSubsLS();
   if (!supabase) return local;
   try {
-    const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+    const uid = await getCachedUserId();
     if (!uid) return local;
     const { data, error } = await supabase.from('report_subscriptions').select('subs').eq('user_id', uid).maybeSingle();
     if (error) return local;                       // table missing / RLS — stay local
@@ -7623,7 +7715,7 @@ export async function saveReportSubs(subs) {
   writeSubsLS(clean);                              // always persist locally first
   if (!supabase) return { ok: true, cloud: false };
   try {
-    const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+    const uid = await getCachedUserId();
     if (!uid) return { ok: true, cloud: false };
     const { error } = await supabase.from('report_subscriptions')
       .upsert({ user_id: uid, subs: clean, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
@@ -7634,7 +7726,7 @@ export async function saveReportSubs(subs) {
 // Per-store secondary-review status (day-2): owner marks a store reviewed/flagged with a note.
 export async function saveEomSecondaryReview(row) {
   if (!supabase || !row?.loc) return { error: 'no-op' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const { error } = await supabase.from('eom_secondary_review').upsert({
     loc: String(row.loc), period: String(row.period),
     status: row.status ?? 'reviewed', note: row.note ?? null,
@@ -7658,7 +7750,7 @@ export async function loadEomSecondaryReview({ period } = {}) {
 // ── EOM share links (Phase 1: opaque, scoped, read-only, no-login access) ──
 export async function createEomShareLink({ loc, period, storeName, title, fob, recapMd, fullMd, expiresDays = 14 } = {}) {
   if (!supabase) return { error: 'no-db' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const expires_at = new Date(Date.now() + expiresDays * 86400000).toISOString();
   const { data, error } = await supabase.from('eom_share_links').insert({
     loc: String(loc), period: String(period), store_name: storeName ?? null, title: title ?? null,
@@ -7752,7 +7844,7 @@ export async function acknowledgeSharedEom(token, note) { return callShareFn({ t
 // walkthrough form never touches these tables directly, only the edge function.
 export async function createEquipmentSurveyLink(label) {
   if (!supabase) return { token: null, error: 'no-db' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const { data, error } = await supabase.from('equipment_survey_links')
     .insert({ label: label || null, created_by: uid }).select('token').single();
   return { token: data?.token || null, error: error?.message || null };
@@ -7843,7 +7935,7 @@ export async function loadEquipmentCatalogDirect() {
 // but the catalog row itself can exist already, flagged for review, the moment someone adds it.
 export async function addEquipmentCatalogItemDirect({ type, manufacturer, model, needsSerial = false, needsCertDate = false }) {
   if (!supabase || !type || !manufacturer || !model) return { error: 'type, manufacturer, and model are required' };
-  const user = (await supabase.auth.getUser())?.data?.user;
+  const user = await getCachedUser();
   const createdBy = user?.user_metadata?.name || user?.email || null;
   const { data, error } = await supabase.from('equipment_catalog').insert({
     type: String(type), manufacturer: String(manufacturer), model: String(model),
@@ -7881,7 +7973,7 @@ export async function loadAllEquipmentEntriesDirect() {
 // never trusted from the caller (same posture as every other write path in this file).
 export async function saveEquipmentEntryDirect(row) {
   if (!supabase || !row?.loc) return { error: 'no-op' };
-  const user = (await supabase.auth.getUser())?.data?.user;
+  const user = await getCachedUser();
   const submittedBy = user?.user_metadata?.name || user?.email || null;
   const insertRow = {
     // `equipment_survey_entries.instance_id` is `uuid not null` with NO column default
@@ -7921,7 +8013,7 @@ export function equipmentCatalogPhotoUrl(type) {
 // ── EOM count-date exceptions (accept an early count as the EOM count; logged + attributed) ──
 export async function saveEomCountException(row) {
   if (!supabase || !row?.loc) return { error: 'no-op' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const { error } = await supabase.from('eom_count_exceptions').upsert({
     loc: String(row.loc), period: String(row.period), kind: row.kind || 'early-count-accepted',
     accepted_date: row.acceptedDate ?? null, approved_by: row.approvedBy ?? null, note: row.note ?? null,
@@ -7952,7 +8044,7 @@ export async function loadEomCountExceptions({ period } = {}) {
 // there is no "typed baseline" path here, matching the design doc's rule 1.
 export async function saveCoachingCycle(cycle) {
   if (!supabase || !cycle?.loc || !cycle?.metric) return { error: 'no-op' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const { data, error } = await supabase.from('coaching_cycles').insert({
     loc: String(cycle.loc), metric: cycle.metric,
     baseline: cycle.baseline ?? null, coached_at: cycle.coachedAt, note: cycle.note || '',
@@ -7995,7 +8087,7 @@ export async function loadCoachingCycleNotes() {
 export async function addCoachingCycleNote({ cycleId, loc, note }) {
   if (!supabase || !cycleId || !loc || !note?.trim()) return { error: 'no-op' };
   let author = null;
-  try { author = (await supabase.auth.getUser())?.data?.user?.email || null; } catch {}
+  try { author = (await getCachedUser())?.email || null; } catch {}
   const { data, error } = await supabase.from('coaching_cycle_notes').insert({
     cycle_id: cycleId, loc: String(loc), note: note.trim(), author,
   }).select('id, created_at').single();
@@ -8017,7 +8109,7 @@ export async function loadPayEvents() {
 }
 export async function savePayEvent(ev) {
   if (!supabase || !ev?.loc || !ev?.effectiveDate) return { error: 'no-op' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const { data, error } = await supabase.from('pay_events').insert({
     loc: String(ev.loc), raise_type: ev.raiseType || 'other',
     amount_per_hour: ev.amountPerHour ?? null, employee_label: ev.employeeLabel || '',
@@ -8046,9 +8138,9 @@ export async function loadCustomReports() {
 }
 export async function saveCustomReport({ name, metricKeys, shared }) {
   if (!supabase || !name?.trim() || !metricKeys?.length) return { error: 'no-op' };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   let label = '';
-  try { label = (await supabase.auth.getUser())?.data?.user?.email || ''; } catch {}
+  try { label = (await getCachedUser())?.email || ''; } catch {}
   const { data, error } = await supabase.from('custom_reports').insert({
     name: name.trim(), metric_keys: metricKeys, shared: !!shared,
     created_by: uid, created_by_label: label,
@@ -8090,7 +8182,7 @@ export async function searchQsrKb(query, { limit = 20 } = {}) {
 // ── EOM item disposition (#38) — the verify-&-clear decision per obsolete/inactive item ──
 export async function saveEomItemDisposition(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
-  const uid = (await supabase.auth.getUser())?.data?.user?.id || null;
+  const uid = await getCachedUserId();
   const up = rows.map(r => ({
     loc: String(r.loc), period: String(r.period), wrin: String(r.wrin),
     disposition: r.disposition ?? null, cls: r.cls ?? null, descr: r.descr ?? null,
@@ -8158,7 +8250,7 @@ export async function loadOnePagers({ limit = 60 } = {}) {
 
 export async function saveOnePager(row) {
   if (!supabase) return null;
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const payload = { ...row, author_id: row.author_id || uid, updated_at: new Date().toISOString() };
   // upsert on (level, scope_key, period) so re-saving a week overwrites in place
   const { data, error } = await supabase
@@ -8179,7 +8271,7 @@ export async function loadActionItems({ scopeKey, includeResolved = true } = {})
 
 export async function saveActionItem(item) {
   if (!supabase) return null;
-  const uid = (await supabase.auth.getUser())?.data?.user?.id;
+  const uid = await getCachedUserId();
   const payload = { ...item, author_id: item.author_id || uid, updated_at: new Date().toISOString() };
   const { data, error } = await supabase
     .from('one_pager_action_items').upsert(payload).select().single();
@@ -8585,8 +8677,7 @@ export async function loadSecurityFindingActionsForFindings(findingIds) {
 // must never degrade silently.
 export async function saveSecurityFindingAction({ findingId, action, note, role }) {
   if (!supabase) throw new Error('No Supabase client');
-  const { data: userData } = await supabase.auth.getUser();
-  const uid = userData?.user?.id || null;
+  const uid = await getCachedUserId();
   const { data, error } = await supabase.from('security_finding_actions').insert({
     finding_id: findingId, action, note: note || null, created_by: uid, created_by_role: role || null,
   }).select('id,finding_id,action,note,created_by_role,created_at').single();
@@ -9088,9 +9179,7 @@ export async function loadEmployeeTenure() {
 // ============================================================================
 
 async function _currentUid() {
-  if (!supabase) return null;
-  const { data } = await supabase.auth.getUser();
-  return data?.user?.id || null;
+  return await getCachedUserId();
 }
 
 // Generic app-side audit write -- covers every write surface above EXCEPT the two tables
