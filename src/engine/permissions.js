@@ -373,7 +373,17 @@ export const DEFAULT_ROLES = applyTierPreset([
   // Pre-existing system/utility roles -- kept exactly as they were (see file-header note).
   { id: 'admin',           label: 'Admin',            level: 1, color: '#f59e0b', system: true,  permissions: ADMIN_PERMS },
   // The 7-rung review-hierarchy ladder (new, dispatch #148).
-  { id: 'owner',           label: 'Owner / Developer', level: 1, color: '#f5bc00', system: true,  permissions: OWNER_PERMS },
+  // Label changed 2026-12-09 (owner go-ahead, same-day RBAC dispatch): "Owner" in this app's
+  // RBAC sense is Fletcher (owner + developer); "Owner / Operator" is the label a business
+  // owner/operator (Ryan, Gary, etc.) actually recognizes themselves in. The `id`/`level`/
+  // `permissions` are UNCHANGED -- this is a label-only change, zero RLS/schema impact, since
+  // every RLS policy and every hasPermission() check keys off the `id` ('owner'), never the
+  // label. Genuine engineering/developer-only capability is now its own additive, non-RLS
+  // `profiles.is_developer` boolean flag -- see its three real gates (App.js's PanelManagerPanel
+  // kill switch, management.js's "Dev" Settings section, task-queue.js's Feature-Request
+  // dev_notes field) -- deliberately NOT folded into this role id, for the same "don't touch the
+  // 24+ hardcoded role-literal RLS policies" reason recorded the night this was scoped.
+  { id: 'owner',           label: 'Owner / Operator', level: 1, color: '#f5bc00', system: true,  permissions: OWNER_PERMS },
   { id: 'vp',              label: 'VP',                level: 2, color: '#8b5cf6', system: true,  permissions: VP_PERMS },
   { id: 'do',              label: 'DO (District Ops)', level: 3, color: '#6366f1', system: true,  permissions: DO_PERMS },
   { id: 'om',              label: 'OM (Ops Manager)',  level: 4, color: '#0ea5e9', system: true,  permissions: OM_PERMS },

@@ -624,7 +624,7 @@ export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onC
 // panels hidden from the sidebar. Lists each with a blurb; the switch shows/hides its nav
 // entry (persisted to localStorage). Nothing is deleted — hidden panels keep their modal
 // routing. Also the future basis for per-tenant module flags.
-export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, onClose, isAdmin, globalDisabled, onToggleGlobal }) {
+export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, onClose, isDeveloper, globalDisabled, onToggleGlobal }) {
   const [coreOpen, setCoreOpen] = React.useState(false);
 
   // Owner request 2026-10-17 (app_access_log) -- only ever mounted behind the caller's own
@@ -652,14 +652,14 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
   // access boundary (real data access stays RLS-gated regardless).
   const coreRow = (p) => {
     const allowed = !p.perm || !perm || perm(p.perm);
-    const killed = isAdmin && globalDisabled && globalDisabled.includes(p.id);
+    const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
     return div({ key:p.id, style:{ display:'flex', alignItems:'center', gap:10, padding:'7px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.4,
       border:'.5px solid '+(killed?'rgba(244,63,94,.35)':'var(--bdr)'), background:killed?'rgba(244,63,94,.06)':'var(--surf2)' } },
       span({ style:{ fontSize:15, width:20, textAlign:'center', flexShrink:0 } }, p.icon),
       div({ style:{ flex:1, minWidth:0, fontSize:12, fontWeight:700, color:'var(--text)' } }, p.label,
         killed ? span({ style:{ fontSize:9, color:'var(--crit)', fontWeight:500, marginLeft:6 } }, 'off for everyone') : null),
       !allowed ? span({ style:{ fontSize:9, color:'var(--text3)' } }, 'no access') : null,
-      isAdmin && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — hides it from the sidebar and search for every role, including your own',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — hides it from the sidebar and search for every role, including your own',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
         span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
         sw(killed, 'var(--crit)')));
@@ -667,15 +667,20 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
   const sw = (on, color) => div({ style:{ width:34, height:19, borderRadius:99, background:on?(color||'var(--amber)'):'var(--surf3)', position:'relative', transition:'background .15s', flexShrink:0 } },
     div({ style:{ position:'absolute', top:2, left:on?17:2, width:15, height:15, borderRadius:'50%', background:'#fff', transition:'left .15s' } }));
   // Owner request 2026-11-12: "for developer/admin role add a secondary toggle to disable
-  // systemwide" -- a true global kill switch (no per-role bypass, unlike disabledPanels), only
-  // ever rendered for admin/owner (isAdmin, passed from App.js as effectiveRole's level<=1).
-  // Separate control, separate state (globalDisabled/onToggleGlobal) from the per-device
-  // show/hide switch to its left -- the two answer different questions ("do I see this on my
-  // own device" vs "does ANYONE see this, ever") and must not be collapsed into one switch.
+  // systemwide" -- a true global kill switch (no per-role bypass, unlike disabledPanels).
+  // ⚠️ CHANGED 2026-12-09 (RBAC dispatch, owner go-ahead): this used to be gated by role level
+  // (isAdmin, effectiveRole's level<=1 -- so any admin/owner-tier login, including a business
+  // owner/operator, could flip it). The owner was explicit that marking a panel unavailable for
+  // any/all users is HIS right to retain, not a business owner/operator's -- so this is now
+  // gated by the genuinely independent, additive `profiles.is_developer` flag (isDeveloper,
+  // passed from App.js) instead of role/level. Separate control, separate state
+  // (globalDisabled/onToggleGlobal) from the per-device show/hide switch to its left -- the two
+  // answer different questions ("do I see this on my own device" vs "does ANYONE see this,
+  // ever") and must not be collapsed into one switch.
   const row = (p) => {
     const on = !!(vis && vis[p.id]);
     const allowed = !p.perm || !perm || perm(p.perm);
-    const killed = isAdmin && globalDisabled && globalDisabled.includes(p.id);
+    const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
     return div({ key:p.id,
       style:{ display:'flex', alignItems:'flex-start', gap:10, padding:'9px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.5,
         border:'.5px solid '+(killed?'rgba(244,63,94,.35)':'var(--bdr)'), background:killed?'rgba(244,63,94,.06)':(on?'rgba(245,188,0,.06)':'var(--surf2)') } },
@@ -686,7 +691,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
             span({ style:{ fontSize:9, color:'var(--text3)', fontWeight:500, marginLeft:6 } }, killed?'off for everyone':(on?'shown':'hidden'))),
           div({ style:{ fontSize:10, color:'var(--text3)', marginTop:2, lineHeight:1.4 } }, p.blurb))),
       allowed ? sw(on && !killed) : span({ style:{ fontSize:9, color:'var(--text3)', alignSelf:'center' } }, 'no access'),
-      isAdmin && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — overrides every role, including your own',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — overrides every role, including your own',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
         span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
         sw(killed, 'var(--crit)')));
@@ -699,7 +704,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
         div({ style:{ flex:1, minWidth:160 } },
           div({ style:{ fontSize:14, fontWeight:800, color:'var(--text)', display:'flex', alignItems:'center', gap:6 } }, 'Panel Manager', h(InfoIcon,{articleKey:'panel_manager_guide'})),
           div({ style:{ fontSize:9, color:'var(--text3)' } }, 'Show or hide optional / experimental panels in the sidebar. '+shownCount+' of '+OPTIONAL_PANELS.length+' shown. Hidden panels are never deleted — toggle any back on anytime.'),
-          isAdmin && div({ style:{ fontSize:9, color:'var(--crit)', marginTop:2 } }, '🔒 Everyone: disables a panel for every user, every device, every role — including you. Admin/Owner only.')),
+          isDeveloper && div({ style:{ fontSize:9, color:'var(--crit)', marginTop:2 } }, '🔒 Everyone: disables a panel for every user, every device, every role — including you. Developer access only.')),
         btn({ className:'btn btn-sm', style:{ fontSize:10 }, onClick:onShowAll }, 'Show all'),
         btn({ className:'btn btn-sm', style:{ fontSize:10 }, onClick:onHideAll }, 'Hide all'),
         btn({ className:'btn btn-sm', style:{ color:'var(--text3)' }, onClick:onClose }, '✕')),
@@ -1790,6 +1795,14 @@ function App() {
   // showDeliveryMix — dispatch #205: replaced by routePanel==='delivery-mix' (see routePanel above).
   const [showScheduling,      setShowScheduling]      = useState(false);
   const [userRole,            setUserRole]            = useState('admin');
+  // isDeveloper (RBAC dispatch, 2026-12-09) -- profiles.is_developer, additive and independent of
+  // `role`: whether this login holds genuine engineering/developer-only capability, never a
+  // disguised role check. Defaults false (fail-closed, same posture as every other permission
+  // gate in this codebase) until the profile fetch below resolves, including on localhost/
+  // AuthGate-bypassed dev sessions -- this is NOT userRole's 'admin' convenience default; a local
+  // dev session that needs the Dev tab/kill switch sets its profile row's is_developer like any
+  // other account would.
+  const [isDeveloper,         setIsDeveloper]         = useState(false);
   // identityResolved (owner-reported 2026-12-06, "flashed entire site before rendering" on a
   // Time-Off-only locked account) -- userRole defaults to 'admin' above so local dev (AuthGate
   // bypasses auth on localhost, no real session to read a role from) isn't stuck with a null
@@ -2390,10 +2403,11 @@ function App() {
       if (!user) { setIdentityResolved(true); return; }
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
-      supabase.from('profiles').select('role,name,email,accessible_locs').eq('id', user.id).maybeSingle()
+      supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
         .then(({ data }) => {
           setUserName(data?.name || data?.email || user.email || '');
           setAccessibleLocs(Array.isArray(data?.accessible_locs) && data.accessible_locs.length ? data.accessible_locs : null);
+          setIsDeveloper(!!data?.is_developer);
           // Panel access overrides (dispatch 2026-12-06) -- loaded here, not in the mount-time
           // Supabase sync effect above, because it needs user.id to be known (the user-scoped
           // half). roleIds asks for EVERY role's role-scoped rows (getOrgRoles() directly, not
@@ -5913,12 +5927,12 @@ function App() {
           else { setAboveStoreInit({scope:sub.scope,period:sub.period,panels:sub.panels,customRange:sub.customRange}); goRoute('above-store'); }
         }}),
       routePanel==='smg-voice'&&h(SMGVoicePanel,{ds,stores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{goRoute(null);setSmgVoiceInit(null);}}),
-      routePanel==='task-queue'&&h(TaskQueuePanel,{settings,userRole:effectiveRole,initialType:tqInitialType,onClose:()=>goRoute(null)})
+      routePanel==='task-queue'&&h(TaskQueuePanel,{settings,userRole:effectiveRole,isDeveloper,initialType:tqInitialType,onClose:()=>goRoute(null)})
     )  // close main content scroll area
     )  // close right panel flex-col
 
   , // Modals rendered at root of the flex layout (position:fixed, so location in tree doesn't matter)
-    showSettings &&h(Settings, {settings,onUpdate:saveSettings,onClose:()=>setShowSettings(false),userRole:effectiveRole,accessibleLocs,onClearAll:handleClearAll,onOpenStoreNotes:()=>setShowStoreKB(true),onOpenAdmin:(perm('users.manage.all')||perm('users.manage.lower'))?()=>setShowAdminPanel(true):null,onOpenRoleExplainer:()=>goRoute('role-explainer')}),
+    showSettings &&h(Settings, {settings,onUpdate:saveSettings,onClose:()=>setShowSettings(false),userRole:effectiveRole,isDeveloper,accessibleLocs,onClearAll:handleClearAll,onOpenStoreNotes:()=>setShowStoreKB(true),onOpenAdmin:(perm('users.manage.all')||perm('users.manage.lower'))?()=>setShowAdminPanel(true):null,onOpenRoleExplainer:()=>goRoute('role-explainer')}),
     // showRanking — Dispatch #192: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside LeaderboardPanel itself; see routePanel==='ranking').
     // Dispatch #203 then merged Record Days/Top-Bottom Performers into that same panel as modes.
@@ -5928,7 +5942,7 @@ function App() {
     // sched-hub — Dispatch #55 Part B: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside SchedulingHubPanel itself; see routePanel==='sched-hub').
     // Panel Manager (Notes 24): show/hide + reference for optional/experimental panels
-    showPanelManager&&h(PanelManagerPanel,{vis:panelVis,perm,onToggle:togglePanelVis,onShowAll:()=>setAllPanelVis(true),onHideAll:()=>setAllPanelVis(false),onClose:()=>setShowPanelManager(false),isAdmin:(getRoleById(effectiveRole,orgRoles)?.level??99)<=1,globalDisabled:globalDisabledPanels,onToggleGlobal:toggleGlobalDisabled}),
+    showPanelManager&&h(PanelManagerPanel,{vis:panelVis,perm,onToggle:togglePanelVis,onShowAll:()=>setAllPanelVis(true),onHideAll:()=>setAllPanelVis(false),onClose:()=>setShowPanelManager(false),isDeveloper,globalDisabled:globalDisabledPanels,onToggleGlobal:toggleGlobalDisabled}),
     // PerformanceCalculator render line — RETIRED (dispatch #199, 2026-08-28): see
     // perfReviewsEntry above and the perf-calc modal handler.
     // MetricCorrelationExplorer render line — RETIRED (dispatch #195, 2026-08-28): see

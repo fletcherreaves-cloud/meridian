@@ -91,26 +91,31 @@ describe('PanelManagerPanel -- core panel reference section', () => {
 // Owner request 2026-11-12: "Let's leave it the same for the panel manager, but for developer/
 // admin role add a secondary toggle to disable systemwide." A SEPARATE control from the existing
 // per-device show/hide switch above -- answers "does anyone ever see this" rather than "do I see
-// this on my device" -- gated on isAdmin (App.js passes effectiveRole's level<=1, the real
-// admin/owner tier; CLAUDE.md's RBAC table confirms there is no separate 'developer' role id --
-// owner IS "Owner / Developer", level 1 -- so level<=1 is the correct, not a guessed, gate).
-describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12, admin/owner only)', () => {
+// this on my device".
+// ⚠️ CHANGED 2026-12-09 (RBAC dispatch, owner go-ahead): originally gated on isAdmin (App.js
+// passed effectiveRole's level<=1, the real admin/owner tier). The owner later drew a hard line
+// between "Owner / Operator" (a business owner/operator, full app-wide access) and genuine
+// engineering/developer-only capability -- marking a panel unavailable for any/all users is HIS
+// right to retain specifically, not every admin/owner-tier login's. So this prop is now
+// `isDeveloper`, sourced from the independent, additive `profiles.is_developer` flag, not role
+// level -- renamed throughout this describe block and the one below it.
+describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12, developer access only)', () => {
   let container, root;
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); logAppAccessMock.mockClear(); });
 
-  it('a non-admin viewer sees no "Everyone" secondary control at all', async () => {
+  it('a non-developer viewer sees no "Everyone" secondary control at all', async () => {
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isAdmin: false, globalDisabled: [], onToggleGlobal: () => {} }));
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: false, globalDisabled: [], onToggleGlobal: () => {} }));
     });
     expect(container.textContent).not.toContain('Everyone');
   });
 
-  it('an admin/owner viewer sees the "Everyone" toggle per optional panel, and clicking it calls onToggleGlobal with that panel id', async () => {
+  it('a developer viewer sees the "Everyone" toggle per optional panel, and clicking it calls onToggleGlobal with that panel id', async () => {
     const onToggleGlobal = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isAdmin: true, globalDisabled: [], onToggleGlobal }));
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: [], onToggleGlobal }));
     });
     expect(container.textContent).toContain('Everyone');
     const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('District Lens') && d.textContent.includes('Everyone')).pop();
@@ -124,7 +129,7 @@ describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12,
     const onToggle = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: { 'district-lens': true }, onToggle, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isAdmin: true, globalDisabled: ['district-lens'], onToggleGlobal: () => {} }));
+      root.render(React.createElement(PanelManagerPanel, { vis: { 'district-lens': true }, onToggle, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['district-lens'], onToggleGlobal: () => {} }));
     });
     expect(container.textContent).toContain('off for everyone');
     // Clicking the panel's own icon (inside the per-device wrapper, not the lock control) must
@@ -138,7 +143,7 @@ describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12,
     const onToggleGlobal = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isAdmin: true, globalDisabled: ['district-lens'], onToggleGlobal }));
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['district-lens'], onToggleGlobal }));
     });
     const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('District Lens') && d.textContent.includes('Everyone')).pop();
     const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('Everyone'));
@@ -162,21 +167,21 @@ describe('PanelManagerPanel -- systemwide kill switch, Core panels section (owne
     await act(async () => { toggle.click(); });
   }
 
-  it('a non-admin viewer sees no "Everyone" control on any core panel row', async () => {
+  it('a non-developer viewer sees no "Everyone" control on any core panel row', async () => {
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isAdmin: false, globalDisabled: [], onToggleGlobal: () => {} }));
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: false, globalDisabled: [], onToggleGlobal: () => {} }));
     });
     await openCoreSection();
     expect(container.textContent).toContain('About'); // core section did expand
     expect(container.textContent).not.toContain('Everyone');
   });
 
-  it('an admin/owner viewer sees the "Everyone" toggle on a real core panel row, and clicking it calls onToggleGlobal with that panel id', async () => {
+  it('a developer viewer sees the "Everyone" toggle on a real core panel row, and clicking it calls onToggleGlobal with that panel id', async () => {
     const onToggleGlobal = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isAdmin: true, globalDisabled: [], onToggleGlobal }));
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: [], onToggleGlobal }));
     });
     await openCoreSection();
     const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('About') && d.textContent.includes('Everyone')).pop();
@@ -189,7 +194,7 @@ describe('PanelManagerPanel -- systemwide kill switch, Core panels section (owne
   it('a globally-disabled core panel reads "off for everyone" in the reference list', async () => {
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isAdmin: true, globalDisabled: ['about'], onToggleGlobal: () => {} }));
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['about'], onToggleGlobal: () => {} }));
     });
     await openCoreSection();
     const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('About')).pop();
