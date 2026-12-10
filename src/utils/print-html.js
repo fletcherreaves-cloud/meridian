@@ -16,8 +16,21 @@
 // get back, on every platform. print() is invoked on the iframe's own
 // window, which triggers the native print/PDF sheet exactly like before;
 // dismissing that sheet returns to the overlay, not to a dead tab.
+//
+// Optional `opts.share` (Sous Chef rollout, 2026-12-10) -- pass `{ title }` to add a "📤 Share"
+// button into the bar alongside Print/Close. Opt-in, not a default: this helper has 63 call
+// sites across 37 files and the ask for this rollout was a named, bounded first slice (Food
+// Cost/FOB, Performance Reviews, Smart/Monthly Targets, Visit Readiness), not every printHtml()
+// caller at once -- so the other ~32 files are unaffected unless/until a later pass opts them in
+// too. Reuses the exact same primitives RoutePanelShell's own "📸 Share" button already uses
+// (capturePanelScreenshot + shareFileOrSave from src/utils/share.js) rather than inventing a
+// second share mechanism: it screenshots the iframe's rendered document body (the actual printed
+// report -- same fidelity reasoning as capturePanelScreenshot's own header comment) and hands
+// that image to the OS share sheet, falling back to copy-image-to-clipboard, then a plain PNG
+// download, exactly like the screenshot button does.
 export function printHtml(html, opts = {}) {
   const autoPrint = opts.autoPrint !== false;
+  const shareOpt = opts.share || null;
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#fff;display:flex;flex-direction:column';
   const bar = document.createElement('div');
@@ -38,6 +51,41 @@ export function printHtml(html, opts = {}) {
     b.style.cssText = `font:600 13px -apple-system,Segoe UI,Roboto,sans-serif;padding:7px 16px;border-radius:6px;border:none;cursor:pointer;color:#fff;background:${bg}`;
     return b;
   };
+  let shareBtn = null;
+  if (shareOpt) {
+    const shareTitle = shareOpt.title || 'Meridian';
+    let shareBusy = false;
+    const doShare = async () => {
+      if (shareBusy) return;
+      shareBusy = true;
+      const prevLabel = shareBtn.textContent;
+      shareBtn.textContent = '⏳';
+      try {
+        // Lazy imports -- the overwhelming majority of printHtml() callers never pass `share`,
+        // so the html2canvas chunk (and even this small module graph) should only load for the
+        // panels that opted in, not for every print/export flow in the app.
+        const [{ capturePanelScreenshot }, { shareFileOrSave }] = await Promise.all([
+          import('./panel-screenshot.js'), import('./share.js'),
+        ]);
+        const blob = await capturePanelScreenshot(iframe.contentWindow?.document?.body);
+        if (!blob) { shareBtn.textContent = '✗ Share failed'; setTimeout(() => { shareBtn.textContent = prevLabel; }, 2500); return; }
+        const slug = String(shareTitle).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'report';
+        const filename = `meridian-${slug}-${new Date().toISOString().slice(0, 10)}.png`;
+        const file = new File([blob], filename, { type: 'image/png' });
+        const result = await shareFileOrSave({ file, title: shareTitle, filename });
+        shareBtn.textContent = result.cancelled ? prevLabel
+          : result.ok ? (result.method === 'share' ? '✓ Shared' : result.method === 'clipboard' ? '✓ Copied image' : '✓ Saved PNG')
+          : '✗ Share failed';
+      } catch {
+        shareBtn.textContent = '✗ Share failed';
+      }
+      setTimeout(() => { if (shareBtn) shareBtn.textContent = prevLabel; }, 2500);
+      shareBusy = false;
+    };
+    shareBtn = mkBtn('📤 Share', doShare, '#374151');
+    shareBtn.title = 'Share this report via your device’s share sheet, or copy/save it as an image';
+  }
+  if (shareBtn) bar.appendChild(shareBtn);
   bar.appendChild(mkBtn('🖨 Print', doPrint, '#0f172a'));
   bar.appendChild(mkBtn('✕ Close', close, '#4b5563'));
   overlay.appendChild(bar);
