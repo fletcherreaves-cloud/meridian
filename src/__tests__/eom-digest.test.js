@@ -81,7 +81,7 @@ describe('buildEomDigest — district level', () => {
 // not per patch/org/operator/district.
 describe('buildEomDigest — store level', () => {
   const rows = [
-    store('1', { name: 'Ardmore-Broadway', patch: 'Zükarr Eaves', food: complete(), condiment: complete() }),
+    store('1', { name: 'Ardmore-Broadway', patch: 'ZuKarr Eaves', food: complete(), condiment: complete() }),
     store('2', { name: 'Chickasha', patch: 'Mary', food: inProgress(0.6), condiment: notStarted() }),
   ];
 
