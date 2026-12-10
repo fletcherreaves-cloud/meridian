@@ -167,7 +167,7 @@ describe('MonthlyProjectionsPanel location filter (dispatch, 2026-12-06)', () =>
     expect(allPill, 'no LocationSelector "All Locations" pill found').toBeTruthy();
 
     // 'progressive' mode reveals one tier at a time (All -> State -> Patch -> Store): 3708 is a
-    // real OK store, in the 'Zükarr Eaves' seed supervisor group (constants.js's
+    // real OK store, in the 'ZuKarr Eaves' seed supervisor group (constants.js's
     // DEF_SETTINGS.supervisorGroups -- the live-aware supervisorOf()'s seed fallback, which
     // takes priority over INV_ORG_COORDS['3708'].sup once any seed entry exists for the loc), so
     // the store pill only appears after clicking through its real State then Patch pill, same as
@@ -176,8 +176,8 @@ describe('MonthlyProjectionsPanel location filter (dispatch, 2026-12-06)', () =>
     expect(statePill, 'no OK state pill found').toBeTruthy();
     await act(async () => { statePill.click(); });
 
-    const patchPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'Zükarr Eaves');
-    expect(patchPill, 'no Zükarr Eaves patch pill found').toBeTruthy();
+    const patchPill = [...container.querySelectorAll('button')].find(b => b.textContent === 'ZuKarr Eaves');
+    expect(patchPill, 'no ZuKarr Eaves patch pill found').toBeTruthy();
     await act(async () => { patchPill.click(); });
 
     const storePill = [...container.querySelectorAll('button')].find(b => (b.textContent || '').includes('3708'));

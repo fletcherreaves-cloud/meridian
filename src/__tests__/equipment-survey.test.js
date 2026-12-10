@@ -141,7 +141,7 @@ describe('buildEquipmentRollupRows / buildEquipmentRollupText', () => {
 
 describe('resolveStoreGM', () => {
   const assignments = [
-    { loc: '3708', gm: 'Zükarr Eaves', gmEmail: 'zukarr@mcdok.com', start: '' },
+    { loc: '3708', gm: 'ZuKarr Eaves', gmEmail: 'zukarr@mcdok.com', start: '' },
     { loc: '3708', gm: 'Sabrina Turner', gmEmail: 'sabrina@mcdok.com', start: '2026-10-05' },
     { loc: '5183', gm: 'Mukarram Norman', gmEmail: 'mukarram@mcdok.com', start: '' },
   ];
@@ -151,7 +151,7 @@ describe('resolveStoreGM', () => {
   });
 
   it('resolves the GM who was effective as of a PAST date, not the current one', () => {
-    expect(resolveStoreGM(assignments, '3708', '2026-09-01')).toEqual({ name: 'Zükarr Eaves', email: 'zukarr@mcdok.com' });
+    expect(resolveStoreGM(assignments, '3708', '2026-09-01')).toEqual({ name: 'ZuKarr Eaves', email: 'zukarr@mcdok.com' });
   });
 
   it('matches loc regardless of zero-padding', () => {
