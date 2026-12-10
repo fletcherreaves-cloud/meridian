@@ -30,7 +30,21 @@ export function Avatar({ name, color, size = 32 }) {
   } }, initialsOf(name));
 }
 
-const STATUS_PILL_COLORS = { good: 'var(--good)', warn: 'var(--warn)', crit: 'var(--crit)', muted: 'var(--text3)' };
+// Solid-fill pair (Daybreak pass, 2026-12-10 — owner go-ahead on the "Pastel vs Pop" mockup
+// comparison: "Pop, all day. Looks great"). Was pale colored-text-on-`--surf3` before; now a
+// real filled chip, same move `--crit-fill`/`badge-crit` already made for the same reason a month
+// earlier (2026-11-09 "Today vs Bolder" study). Each tone's BG is a fixed, theme-independent
+// `-fill` token (meridian.css), never the theme's own `--good`/`--warn`/`--text3` directly — see
+// that file's long comment next to `--good-fill` for why: those vary per theme (Daybreak's own
+// light mode, now the DEFAULT theme, darkens `--good`/`--warn` for text/border use in a way that
+// fails AA contrast as a fill background), and StatusPill renders in all 10 real
+// html[data-theme][data-mode] blocks, not just the one being looked at. FG is each fill's matching
+// `--on-*-fill` token, picked per-tone for real contrast (measured, not assumed) rather than one
+// color for all four: #06231a on good-fill = 6.55:1, #1a1200 on warn-fill = 8.65:1, white on
+// crit-fill = 4.70:1 (pre-existing), white on muted-fill = 4.76:1 — all comfortably clear of the
+// 4.5:1 AA floor for this size text, and none of the four depends on which theme is active.
+const STATUS_PILL_FILLS = { good: 'var(--good-fill)', warn: 'var(--warn-fill)', crit: 'var(--crit-fill)', muted: 'var(--muted-fill)' };
+const STATUS_PILL_TEXT = { good: 'var(--on-good-fill)', warn: 'var(--on-gold-fill)', crit: 'var(--on-crit-fill)', muted: 'var(--on-muted-fill)' };
 
 // Inline glyphs matching the mockup's own icon+pill pattern exactly (checkmark/clock/x), read
 // directly off its real markup rather than guessed -- no new dependency, same `currentColor`
@@ -64,8 +78,9 @@ function PillIcon({ icon }) {
 export function StatusPill({ label, tone = 'muted', icon = null, title }) {
   const hasIcon = icon === 'clock' || !!PILL_ICON_PATHS[icon];
   return span({ title, style: {
-    fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: 'var(--surf3)',
-    color: STATUS_PILL_COLORS[tone] || STATUS_PILL_COLORS.muted, textTransform: 'uppercase', letterSpacing: '.03em', whiteSpace: 'nowrap',
+    fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999,
+    background: STATUS_PILL_FILLS[tone] || STATUS_PILL_FILLS.muted,
+    color: STATUS_PILL_TEXT[tone] || STATUS_PILL_TEXT.muted, textTransform: 'uppercase', letterSpacing: '.03em', whiteSpace: 'nowrap',
     display: hasIcon ? 'inline-flex' : undefined, alignItems: hasIcon ? 'center' : undefined, gap: hasIcon ? 4 : undefined,
   } }, hasIcon && h(PillIcon, { icon }), label);
 }

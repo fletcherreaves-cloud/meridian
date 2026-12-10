@@ -33,6 +33,27 @@
      reused as-is for fills: dark text on either measures 11.90:1 / 6.55:1, both well clear.
   */
   --crit-fill:#e11d48;--on-gold-fill:#1a1200;--on-crit-fill:#fff;--on-good-fill:#06231a;
+  /* --good-fill/--warn-fill/--muted-fill (Daybreak solid-fill StatusPill pass, 2026-12-10,
+     owner go-ahead on the "Pastel vs Pop" mockup: "Pop, all day. Looks great") — fixed,
+     theme-independent fills, same -fill philosophy as --crit-fill just above, and for the SAME
+     reason, measured fresh rather than assumed: the "--good reused as-is for fills" line in the
+     comment above was true on 2026-11-09, when --good/--warn were #10b981/#f59e0b in every theme.
+     Daybreak's promotion to a real, DEFAULT theme a month later (2026-12-06) gave
+     html[data-theme="daybreak"][data-mode="light"] its own darker --good:#15803D/--warn:#B45309
+     (copied verbatim from the Time Off mockup for TEXT/border use) — and measured directly,
+     #1a1200-on-#15803D is 3.31:1 and #1a1200-on-#B45309 is 3.70:1, both below the 4.5:1 AA floor
+     this file's own ratchets hold everything else to. A component read everywhere (StatusPill)
+     can't inherit a value that's only safe in 9 of the 10 real html[data-theme][data-mode] blocks
+     — including failing in what is now the DEFAULT theme — so good/warn get their own fixed fills
+     here, same move --crit-fill already made for the same reason, instead of reading var(--good)/
+     var(--warn) directly. --good-fill is literally the pre-Daybreak #10b981 (still this file's own
+     --green, used elsewhere already); --warn-fill is the pre-Daybreak #f59e0b. Measured: #06231a
+     on #10b981 = 6.55:1, #1a1200 on #f59e0b = 8.65:1, both comfortably clear in all 10 blocks since
+     neither value depends on a theme token. --muted-fill (#64748b, Avatar's own existing no-color
+     fallback, so this is a color already in the app's palette, not a new invention) + white text
+     measures 4.76:1. Do NOT swap any of these three for the theme's own --good/--warn/--text3 —
+     that is the exact bug this comment exists to prevent recurring. */
+  --good-fill:#10b981;--warn-fill:#f59e0b;--muted-fill:#64748b;--on-muted-fill:#fff;
 }
 
 /* ════════════════════════════════════════

@@ -34,10 +34,11 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Time Off (`src/views/time-off.js`) | ✅ done | Origin of the pattern — every component above was extracted from this panel's redesign. |
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
-| **At A Glance (`src/views/at-a-glance.js`)** | **done (6th pass, hero rewrite)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass was the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers' — but deliberately left the "WELCOME HEADER" hero itself alone as a reviewed exception (hardcoded-always-dark gradient). 6th pass (below) rewrites that one exception, the last hardcoded-dark surface on this page. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** Owner, after seeing the hero still didn't match following the 5th pass: **"i want the app to look as close as possible, preferably match the mockup, that's how much i like it. Please make sure this is done right!"** + explicit go-ahead for a full rewrite if needed. |
+| **At A Glance (`src/views/at-a-glance.js`)** | **done (7th pass, solid-fill severity)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass was the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers'. 6th pass rewrote the one deliberately-left "WELCOME HEADER" hero exception (hardcoded-always-dark gradient) onto real tokens. 7th pass (below, v6.035) converts the Action Checklist rows and the Scanner Pulse/Today's Movers banners from whole-row/banner low-opacity washes to the mockup's "neutral row + solid chip/bar" shape, per the owner's "Pastel vs Pop" mockup go-ahead — other washes elsewhere in this file are explicitly NOT swept, see that section. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** Owner, after seeing the hero still didn't match following the 5th pass: **"i want the app to look as close as possible, preferably match the mockup, that's how much i like it. Please make sure this is done right!"** Owner, approving the solid-fill direction: **"Pop, all day. Looks great."** |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | **App top bar (`src/app/shell.js`, `AppTopbar`/`NotificationBell`/`ProfileMenu`)** | **done (narrow)** | v6.027. Owner, after the AAG 5th pass: "getting closer! dont forget title bar" — the app-wide shell chrome, not AAG. See write-up below — scope-filter pills converted to `CapsuleToggle`, a shared circular-icon-toggle helper extracted, 3 things checked and declined with reasons. |
-| **"Four Decks" home screens (`src/views/curated-home.js` + `game-plan-view.js`/`patch-plan-view.js`/`bridge-view.js`/`operator-ledger-view.js`/`shift-scoreboard-view.js`)** | **done (narrow)** | v6.031. See write-up below — 2 genuine `Eyebrow`+`PageTitle` conversions, 1 structural decision flagged for the owner (not made unilaterally), everything else checked and declined with reasons recorded in code. |
+| **"Four Decks" home screens (`src/views/curated-home.js` + `game-plan-view.js`/`patch-plan-view.js`/`bridge-view.js`/`operator-ledger-view.js`/`shift-scoreboard-view.js`)** | **done (narrow)** | v6.031, +v6.035. See write-up below — 2 genuine `Eyebrow`+`PageTitle` conversions, 1 structural decision flagged for the owner (not made unilaterally), everything else checked and declined with reasons recorded in code. v6.035 additionally converted `shift-scoreboard-view.js`'s `FlagBadge` (the only whole-box low-opacity wash found across all 6 files) to the same solid-fill "neutral box + accent bar" shape as the AAG conversions in the same pass. |
+| **`StatusPill` (`src/components/PersonBadge.js`)** | **done — solid fill, v6.035** | Cross-cutting: every call site (10+ across Time Off, Task Queue, At A Glance, Bulk Import, Admin) gets the fix automatically. Was colored text on `var(--surf3)`; now a real solid-filled chip, with new fixed theme-independent fill tokens (`--good-fill`/`--warn-fill`/`--muted-fill`, alongside the pre-existing `--crit-fill`) so it can't inherit a theme's own `--good`/`--warn` value and silently fail AA contrast in one theme family the way the dormant `.badge-ok`/`.badge-warn` CSS classes already do (see write-up below). Verified across all 10 real `html[data-theme][data-mode]` combinations, not just Daybreak. |
 | Everything else (~89 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
 ## At A Glance — what actually matched, and what didn't (2026-12-09)
@@ -1092,3 +1093,177 @@ against the real code, found false, corrected here, and NOT acted on speculative
 scroll-collapse UX and the two computed-color variables that live outside this block
 (`ruleComment`, `ageClr`) are both unchanged, on purpose — this was a presentation-only rewrite of
 exactly the one block the owner named, not a wider sweep.
+
+## Solid-fill severity pass — "Pastel vs Pop" (2026-12-10, v6.035)
+
+Owner was shown a side-by-side mockup comparing Meridian's current translucent/low-opacity
+severity treatment against a solid-fill alternative, built from this app's own real color tokens
+(not invented): four real UI pieces (status pills, action-checklist rows, an exception banner, a
+person badge) in both Current and Solid Fill, light and dark mode. Verdict, no further design
+question open: **"Pop, all day. Looks great."**
+
+Read the mockup (`https://claude.ai/artifact/HgeqnUDQyKXkZvAxdeuQPE`) directly before starting —
+its own callout names the exact root cause: `StatusPill` renders colored text on a neutral
+`surf3` background rather than a filled badge, and severity rows/banners wash the *whole* element
+in an 8%-ish color rather than concentrating saturation into one small element (the pill itself,
+or a small chip/bar).
+
+### 1. `StatusPill` — the real fix, and the bug found while making it
+
+The naive fix — reuse the theme's own `var(--good)`/`var(--warn)`/`var(--text3)` directly as fill
+backgrounds, text color per the existing `--on-good-fill`/`--on-gold-fill`/`--crit-fill` pattern
+from the 2026-11-09 "Today vs Bolder" study (`.badge-crit`/`.badge-warn`/`.badge-ok` in
+meridian.css) — was checked with real contrast math across all 10 `html[data-theme][data-mode]`
+blocks before writing any component code, per CLAUDE.md's "measure it, don't reason about it" and
+"check whether a helper exists before writing one." It fails:
+
+| pair | value | contrast |
+|---|---|---|
+| `#06231a` on root-default `--good` (#10b981) | 9 of 10 blocks | 6.55:1 ✅ |
+| `#1a1200` on root-default `--warn` (#f59e0b) | 9 of 10 blocks | 8.65:1 ✅ |
+| `#06231a` on Daybreak-light `--good` (#15803D) | **the DEFAULT theme** | **3.31:1 ❌** |
+| `#1a1200` on Daybreak-light `--warn` (#B45309) | **the DEFAULT theme** | **3.70:1 ❌** |
+
+Root cause: `--good`/`--warn`/`--crit` are overridden to darker, text/border-tuned values in
+`html[data-theme="daybreak"][data-mode="light"]` only (copied verbatim from the Time Off mockup
+when Daybreak was promoted to a real family, 2026-12-06) — a month *after* the "Today vs Bolder"
+fill pair shipped against a world where `--good`/`--warn` were uniform everywhere. Daybreak's
+promotion to the DEFAULT theme the same day it was promoted means `.badge-ok`/`.badge-warn`
+(confirmed via grep: not actually referenced by any live `className` in the app today, only a
+same-named but differently-colored static class in two printed-report files) have carried this
+exact contrast failure, live, unnoticed, for several days — dormant only because nothing renders
+them, not because they're correct. Flagged here, not fixed — out of this dispatch's scope (those
+two classes), but worth the owner knowing about if anything ever does start using them.
+
+**The fix:** `StatusPill` now reads from new fixed, theme-independent tokens
+(`--good-fill`/`--warn-fill`/`--muted-fill`, alongside the pre-existing `--crit-fill`) — same
+`-fill` move `--crit-fill` already made in 2026-11-09, for the exact same reason, just not yet
+applied to `good`/`warn`/`muted`. Values and their measured contrast against the paired
+`--on-*-fill` text color:
+
+| tone | fill | text | contrast |
+|---|---|---|---|
+| good | `--good-fill` #10b981 | `--on-good-fill` #06231a | 6.55:1 |
+| warn | `--warn-fill` #f59e0b | `--on-gold-fill` #1a1200 | 8.65:1 |
+| crit | `--crit-fill` #e11d48 (pre-existing) | `--on-crit-fill` #fff | 4.70:1 |
+| muted | `--muted-fill` #64748b (Avatar's own existing no-color fallback — already in the app's palette) | `--on-muted-fill` #fff | 4.76:1 |
+
+None of the four depends on which theme/mode is active, so none can regress the way the
+`--good`/`--warn`-direct approach already silently did. `PillIcon`'s `stroke="currentColor"`
+automatically follows the new text color — checked, not assumed, in every screenshot below.
+
+Every real call site was read before starting (admin.js, at-a-glance.js, bulk-import.js,
+task-queue.js, time-off.js — 60+ individual `h(StatusPill, …)` calls) — none pass a conflicting
+inline style the fill would clash with; a few pass `icon`, all render correctly with the new fill
+(checkmark/clock/x glyphs visible in `currentColor`, same as before).
+
+### 2. Whole-row/banner wash conversions — scoped to tonight's already-touched files
+
+Per standing discipline, this converts only what tonight's Daybreak work already touched, not a
+sweep of at-a-glance.js's ~20 other low-opacity tints:
+
+- **Action Checklist rows** (`at-a-glance.js`). Was: row background/border tinted red/amber per
+  priority (`rgba(244,63,94,.08)`/`rgba(245,158,11,.08)`, `.2` alpha border) — note this is the
+  REAL code's actual rgba values; the dispatch brief's quoted `rgba(185,28,28,.08)`/
+  `rgba(180,83,9,.08)` are the mockup's own illustrative "Current" column (built from Daybreak
+  light's `--crit`/`--warn`), not a literal grep hit in this file — same semantic bug, different
+  literal numbers, worth naming so a future reader isn't confused searching for the wrong digits.
+  Now: row background/border is ALWAYS neutral (`var(--surf2)`/`var(--bdr)`, same as the old "low
+  priority" case), and the priority lives in a small solid-filled 16×16 chip (`--crit-fill`/
+  `--warn-fill`/`--muted-fill` + matching `--on-*-fill` text, same tokens `StatusPill` just
+  adopted) with a `!`/`!`/`·` glyph. The 3rd-pass comment reasoning (whole-row wash IS the
+  priority signal, removing it without replacement is information loss) was correct at the time
+  and is superseded, not contradicted, by this mockup-approved replacement — the signal still
+  exists, just concentrated into the chip instead of smeared across the row; the stale comment is
+  replaced in code, not left to contradict the new behavior.
+- **Scanner Pulse banner** (`at-a-glance.js`). Was a full-width `linear-gradient(90deg,
+  rgba(192,132,252,.08), transparent)` wash. Now: `var(--surf2)` background + a solid 3px left
+  accent bar in `#c084fc` — left as a hardcoded hex deliberately, since it's this app's existing
+  Scanner/signal-engine identity color used the same way in 6+ other files (constants.js,
+  signal-registry.js, labor-tools.js, store-dash.js, signals.js), a feature-identity color, not a
+  severity token that belongs in the good/warn/crit theme ladder.
+- **Today's Movers banner** (`at-a-glance.js`). Was a full-width `linear-gradient(90deg,
+  rgba(245,188,0,.06), transparent)` wash. Now: `var(--surf2)` + a solid 3px left accent bar in
+  `var(--amber)` — the same real per-theme token this strip's own "Today's Movers" label already
+  renders in, not a new hardcode.
+- **`FlagBadge`** (`shift-scoreboard-view.js`, one of the Four Decks files touched in the same
+  night's work, full context already in hand). Was a full-box `rgba(245,158,11,.1)` wash. Now:
+  `var(--surf2)` + `var(--bdr)` border + a solid 3px left accent bar in `var(--amber,#f59e0b)` —
+  same conversion, same reasoning.
+- **Checked, nothing to convert:** `curated-home.js`, `game-plan-view.js`, `patch-plan-view.js`,
+  `bridge-view.js`, `operator-ledger-view.js` — grepped directly for `rgba(` in all five; the only
+  hits are drop-shadows (`rgba(0,0,0,.12)`-style), not severity washes.
+
+### Flagged for later — NOT fixed in this pass
+
+Grepped the rest of `at-a-glance.js` for the same low-opacity wash shape while in the file; these
+are real matches of the same anti-pattern, genuinely out of this dispatch's named scope (it was
+scoped to the three spots above, not "every wash in this file"), so they're named here rather than
+silently left for someone to rediscover from scratch:
+
+- **Loaded Data stream-freshness badges** (`SEV_STYLE` map, `groupFreshness` section) — same
+  `.08`/`.2`-.`.3` alpha ok/warn/crit chip pattern.
+- **EOM Scoreboard tile** — a `readyN>0` border tint plus a `rgba(245,188,0,.06)`→`var(--surf2)`
+  gradient and an inset highlight; its own item-level status tags (declining/labor/MAPE, `.12`
+  alpha chips).
+- **Labor section tile** (AVN/OT rows) and **FOB section tile** (3-tier `.08` alpha rows) —
+  per-metric status rows, same whole-row-tint shape as the old Action Checklist.
+- A generic `item.alert` row tint, an AI-narrative-adjacent `rgba(96,165,250,.05/.08)` row, and an
+  `overallScore` tile background (3-tier `.12` alpha).
+- A couple of small inline `.15`-alpha text+background tag chips (not full-row washes, lower
+  priority).
+- **Store Leaderboard top-3/bottom-3 tint** — already evaluated and intentionally KEPT by the 3rd
+  pass (not a new finding): the green/red wash is real top-3/bottom-3 grouping information, on top
+  of the medal/arrow glyph, not decoration alone — the exact case CLAUDE.md's own standing
+  discipline for this dispatch names as the thing to leave alone and record, not force.
+
+None of the above were touched tonight. They're real follow-up candidates for a future dispatch
+that's already in this file for its own reason, same "opportunistic, not a mandate" framing as
+everything else in this document.
+
+### Verification
+
+`npm run build`: clean, eager-payload budget 786.6 KB of 850 KB (flat vs the ~786.5 KB baseline —
+these are inline style-object edits, no new imports). `npx vitest run`: 1091 files / 10348 tests,
+all green — no test asserted on `StatusPill`'s old `surf3` background or the old wash rgba values,
+so nothing needed updating for the new output.
+
+Mandatory real visual verification, same bar as the hero rewrite:
+
+- **`StatusPill`** (the global, must-check-everywhere change): a scratch Playwright/Chromium
+  harness (`/opt/pw-browsers/chromium`, headless, `--no-sandbox`) mounted the REAL `StatusPill`
+  component (imported from `src/components/PersonBadge.js`, not reimplemented) rendering all four
+  tones, with and without icons, plus `Avatar` for reference. Screenshotted at 1440×900 and
+  390×844, across **all 5 real theme families × 2 modes — 10 combinations, 20 screenshots total**
+  (not the 8 CLAUDE.md's stale "4 theme families" count would suggest; Daybreak's 2026-12-06
+  promotion to a real 5th family post-dates that count and it was never updated — worth a future
+  CLAUDE.md correction, not made unilaterally here since it's outside this dispatch). Confirmed
+  directly from every image: solid, legible pills in every combination, including Daybreak light
+  (the default theme, and the one combination where the naive fix would have shipped 3.3:1-3.7:1
+  text); icon glyphs correctly follow the new text color via `currentColor`; phone width wraps to
+  a second line with no horizontal overflow.
+- **at-a-glance.js row/banner conversions + `FlagBadge`**: per the dispatch's own scoping ("daybreak
+  light+dark is sufficient, consistent with how the hero rewrite scoped its own check"), verified
+  in Daybreak light and dark only, desktop + phone. Because reaching the real `allActiveItems`/
+  `pulse`/`moversStrip` branches needs a large `ds` fixture well beyond this pass's scope, this used
+  a thin harness that renders the exact edited style literals copied verbatim from the real source
+  (not reimplemented from memory) rather than a full `AtAGlance` mount — disclosed plainly here
+  rather than overclaiming a full-component mount. Confirmed from the images: neutral rows/banners
+  read correctly in both modes, the severity chips (red `!`/amber `!`/gray `·`) and the accent bars
+  (purple/amber) are legible and clearly distinct, and the phone layout wraps without horizontal
+  scroll.
+
+Scratch harness files (`__visual_statuspill.html`/`.jsx`, `__visual_aag.html`/`.jsx`, throwaway
+shoot scripts) were deleted before committing — never part of the diff.
+
+### Net effect
+
+The highest-leverage fix in this dispatch is the `StatusPill` component change: one component, 60+
+call sites, all converted from pale colored-text-on-neutral to a real solid fill, with per-tone
+text contrast measured (not assumed) across every theme/mode combination the app actually ships —
+and a real, previously-unknown contrast bug in the *other* existing bold-fill classes
+(`.badge-ok`/`.badge-warn`) was found and documented (not fixed — out of scope, currently unused)
+in the process of making sure this component's own fix didn't repeat it. The three named at-a-
+glance.js wash conversions plus `FlagBadge` bring tonight's already-touched files in line with the
+same solid-fill language; a longer list of similar washes elsewhere in at-a-glance.js is named and
+deliberately left for a future pass, not fixed speculatively.
