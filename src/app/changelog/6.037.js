@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.035', date:'2026-12-10', changes:[
+export default {version:'6.037', date:'2026-12-10', changes:[
   'Fixed "N stores missing this week\'s projection commit" (At A Glance checklist) never ' +
   'clearing after a real commit. Owner reported it still read "28 due" right after committing ' +
   'all 28 stores; a direct Supabase read confirmed the commit itself fully succeeded (all 28 ' +

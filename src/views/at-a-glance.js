@@ -2952,8 +2952,16 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // this exact screen. Gated on the same perm the Signals route itself requires
       // (panel-registry.js: 'analytics.store') — never shows a role a finding it can't click
       // through to.
+      // Solid-fill pass (Daybreak, 2026-12-10, owner go-ahead on "Pastel vs Pop": "Pop, all day.
+      // Looks great") -- was a full-width low-opacity gradient wash (rgba(192,132,252,.08)); now
+      // a neutral surface + a solid left accent bar, the mockup's "neutral row + solid chip/bar"
+      // shape. #c084fc is left as the text/accent color on purpose -- it's this app's existing,
+      // already-hardcoded Scanner/signal-engine identity color (same hex used in constants.js's
+      // small_biz_sat icon, signal-registry.js's product_mix category, labor-tools.js's EWMA
+      // series, store-dash.js's LifeLenz-forecast line, etc.) -- a feature-identity color, not a
+      // severity token, so it doesn't belong in the good/warn/crit theme ladder.
       pulse&&perm?.('analytics.store')&&div({
-        style:{background:'linear-gradient(90deg,rgba(192,132,252,.08),transparent)',
+        style:{background:'var(--surf2)',borderLeft:'3px solid #c084fc',
           borderBottom:'.5px solid var(--bdr)',padding:'9px 24px',
           display:'flex',alignItems:'flex-start',gap:12,flexWrap:'wrap',fontSize:'11px',cursor:'pointer'},
         onClick:()=>onOpenModal&&onOpenModal('scanner'),
@@ -2972,8 +2980,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // hidden rather than shown with a degenerate single-row "ranking", same treatment as the
       // heatmap/bullseye/leaderboard below. Not a leak fix (moversStrip is already filtered to
       // allLocs, which is itself the already-scoped `stores` prop) -- purely a display call.
+      // Solid-fill pass (Daybreak, 2026-12-10, same "Pastel vs Pop" go-ahead as Scanner Pulse
+      // above) -- was a full-width low-opacity gold wash (rgba(245,188,0,.06)); now a neutral
+      // surface + a solid left accent bar in var(--amber), the same real per-theme gold token
+      // this strip's own "Today's Movers" label already renders in.
       viewAsAltitude!=='store'&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
-        style:{background:'linear-gradient(90deg,rgba(245,188,0,.06),transparent)',
+        style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
         span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
@@ -3007,26 +3019,27 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           onClick:()=>setShowSecCfg(!showSecCfg)},'Sections ☰')
       ),
 
-      // Daybreak 3rd pass (2026-12-09): checked against the mockup's thin border-top row
-      // separator and left as a full bordered/tinted card per row, deliberately -- the
-      // background tint (red for high priority, amber for medium, plain surf2 for low) IS the
-      // priority signal here, not decoration. A thin top-border-only row would need that same
-      // information to live somewhere else (a left accent bar, a separate badge); swapping the
-      // row shape without replacing what the tint communicates would be a real information loss,
-      // not a tidy-up.
+      // Daybreak 3rd pass (2026-12-09) left this as a full bordered/tinted card per row,
+      // reasoning that the whole-row wash WAS the priority signal and removing it without
+      // replacing it elsewhere would be a real information loss -- true at the time, but the
+      // owner's follow-up "Pastel vs Pop" mockup comparison (2026-12-10, "Pop, all day. Looks
+      // great") is exactly that replacement: a neutral row + a small solid-filled severity chip,
+      // not a tidy-up that drops the signal. Row background/border are now ALWAYS neutral
+      // (var(--surf2)/var(--bdr), same as the old "low priority" case) -- the priority now lives
+      // entirely in the chip below, same fixed --crit-fill/--warn-fill/--muted-fill tokens
+      // StatusPill's own solid-fill pass just adopted (meridian.css), not the theme's own
+      // --crit/--warn (which fails AA contrast as a fill in Daybreak light -- see that file's
+      // comment next to --good-fill).
       allActiveItems.length>0&&div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
         padding:'10px 24px'}},
         div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)',marginBottom:6}},
           '📋 Action Checklist ('+allActiveItems.length+' active)'),
         div({style:{display:'flex',flexDirection:'column',gap:4}},
-          allActiveItems.map(item=>
-            div({key:item.id,style:{display:'flex',alignItems:'flex-start',gap:8,padding:'5px 8px',
-              // Radius 5->8 (5th pass, matches the Leaderboard's own StoreRow bump below) -- the
-              // tint itself is unchanged, still the real priority signal per the note above.
-              borderRadius:8,background:item.priority==='high'?'rgba(244,63,94,.08)':
-                item.priority==='medium'?'rgba(245,158,11,.08)':'var(--surf2)',
-              border:'.5px solid '+(item.priority==='high'?'rgba(244,63,94,.2)':
-                item.priority==='medium'?'rgba(245,158,11,.2)':'var(--bdr)')}}, // #296 step 2 review: missed by step 1 -- the border: key sat on the line above this occurrence, outside step 1's same-line classifier window
+          allActiveItems.map(item=>{
+            const chipFill=item.priority==='high'?'var(--crit-fill)':item.priority==='medium'?'var(--warn-fill)':'var(--muted-fill)';
+            const chipFg=item.priority==='high'?'var(--on-crit-fill)':item.priority==='medium'?'var(--on-gold-fill)':'var(--on-muted-fill)';
+            return div({key:item.id,style:{display:'flex',alignItems:'flex-start',gap:8,padding:'5px 8px',
+              borderRadius:8,background:'var(--surf2)',border:'.5px solid var(--bdr)'}},
               btn({style:{flexShrink:0,width:16,height:16,borderRadius:3,
                 border:'.5px solid var(--bdr)',background:'transparent',cursor:'pointer',
                 display:'flex',alignItems:'center',justifyContent:'center',marginTop:1},
@@ -3035,10 +3048,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 div({style:{fontSize:'10px',fontWeight:500,color:'var(--text)'}},item.text),
                 item.detail&&div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2,wordBreak:'break-all'}},item.detail)
               ),
-              span({style:{fontSize:'8px',color:item.priority==='high'?'var(--crit)':'var(--warn)',flexShrink:0,marginTop:2}},
-                item.priority==='high'?'●':item.priority==='medium'?'◑':'')
-            )
-          )
+              span({style:{width:16,height:16,borderRadius:5,flexShrink:0,marginTop:1,
+                display:'flex',alignItems:'center',justifyContent:'center',
+                fontSize:9,fontWeight:800,background:chipFill,color:chipFg}},
+                item.priority==='high'?'!':item.priority==='medium'?'!':'·')
+            );
+          })
         ),
         showArchive&&archivedCl.length>0&&div({style:{marginTop:8,borderTop:'.5px solid var(--bdr)',paddingTop:8}},
           div({style:{fontSize:'9px',fontWeight:700,color:'var(--text3)',marginBottom:4}},'ARCHIVED'),

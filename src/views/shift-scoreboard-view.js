@@ -88,9 +88,14 @@ function PaceRow({ pace }) {
 
 function FlagBadge({ flag }) {
   if (!flag) return null;
+  // Solid-fill pass (Daybreak, 2026-12-10, owner go-ahead on "Pastel vs Pop": "Pop, all day.
+  // Looks great") -- was a full-box low-opacity amber wash (rgba(245,158,11,.1)); now a neutral
+  // surface + a solid left accent bar, the same "neutral row + solid chip/bar" conversion applied
+  // to at-a-glance.js's Scanner Pulse/Movers banners and Action Checklist rows in the same pass.
   return div({ style: {
-    display: 'flex', gap: 8, alignItems: 'flex-start', background: 'rgba(245,158,11,.1)',
-    border: '1px solid var(--amber,#f59e0b)', borderRadius: 10, padding: '10px 14px', marginBottom: 10,
+    display: 'flex', gap: 8, alignItems: 'flex-start', background: 'var(--surf2,#f3f4f6)',
+    border: '1px solid var(--bdr,#e5e7eb)', borderLeft: '3px solid var(--amber,#f59e0b)',
+    borderRadius: 10, padding: '10px 14px', marginBottom: 10,
   } },
     span({ style: { fontSize: 15 } }, '⚠️'),
     div(null,
