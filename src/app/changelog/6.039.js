@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.038', date:'2026-12-10', changes:[
+export default {version:'6.039', date:'2026-12-10', changes:[
   'Added a standing, scheduled cross-stream reconciliation job (owner-requested, raised live ' +
   'in session) — turns the one-off audits this repo has done by hand ' +
   '(memory/audit-emailed-stream-redundancy-2026-08-27.md\'s per-field match-rate measurement ' +
