@@ -12,12 +12,12 @@ import { describe, it, expect } from 'vitest';
 import { metricSumRatio, metricAvg, metricRate, rollupCapableMetricKeys, METRIC_SOURCES } from '../engine/metric-source.js';
 
 describe('rollupCapableMetricKeys', () => {
-  it('is exactly the 10 ratio metrics dispatch #77 named, plus spph/fobPct (dispatch #104), plus oepe/r2p (dispatch #153), plus dtMixPct (dispatch #165), plus kvst (dispatch #221), plus condiment/empMeal/unexplained (2026-09-13, closing dispatch #229\'s own "no chain today" follow-on), plus posOverPct (added while building the Cash Controls Cockpit tab -- the % had no chain at all; posOverAmt/posOverCnt did), plus paperCost (2026-11-14, closing daily-review.js\'s own flagged gap)', () => {
+  it('is exactly the 10 ratio metrics dispatch #77 named, plus spph/fobPct (dispatch #104), plus oepe/r2p (dispatch #153), plus dtMixPct (dispatch #165), plus kvst (dispatch #221), plus condiment/empMeal/unexplained (2026-09-13, closing dispatch #229\'s own "no chain today" follow-on), plus posOverPct (added while building the Cash Controls Cockpit tab -- the % had no chain at all; posOverAmt/posOverCnt did), plus paperCost (2026-11-14, closing daily-review.js\'s own flagged gap), plus mealDiscPct (2026-12-10, cash-controls/food-cost crossover)', () => {
     const keys = rollupCapableMetricKeys().sort();
     expect(keys).toEqual([
       'avgCheck', 'cashOSPct', 'compWaste', 'condiment', 'discPct', 'dtMixPct', 'empMeal',
-      'fobPct', 'kvst', 'laborPct', 'oepe', 'paperCost', 'posOverPct', 'r2p', 'rawWaste', 'spph',
-      'statVar', 'tRedAPct', 'tRedBPct', 'tpph', 'unexplained',
+      'fobPct', 'kvst', 'laborPct', 'mealDiscPct', 'oepe', 'paperCost', 'posOverPct', 'r2p',
+      'rawWaste', 'spph', 'statVar', 'tRedAPct', 'tRedBPct', 'tpph', 'unexplained',
     ].sort());
   });
 
@@ -332,7 +332,11 @@ const RATIO_METRIC_ROWS = {
 
 describe('per-metric numerator/denominator assertions (dispatch #87 item 2)', () => {
   it('RATIO_METRIC_ROWS covers every rollup-capable metric not already tested above', () => {
-    const covered = new Set([...Object.keys(RATIO_METRIC_ROWS), 'laborPct', 'discPct', 'fobPct', 'oepe', 'r2p', 'kvst', 'paperCost']);
+    // mealDiscPct's denominator input is 'sales' -- itself a multi-source resolved metric
+    // (qsrActSummaryRows/lifelenzDarDailyRows/laborRows/darManualDailyRows), not a raw field
+    // sharing a single row with mealDiscAmt's primary source (opsCashRows) the way every
+    // RATIO_METRIC_ROWS pair does. Same exemption as oepe/r2p/kvst/paperCost just below.
+    const covered = new Set([...Object.keys(RATIO_METRIC_ROWS), 'laborPct', 'discPct', 'fobPct', 'oepe', 'r2p', 'kvst', 'paperCost', 'mealDiscPct']);
     for (const k of rollupCapableMetricKeys()) expect(covered.has(k), k).toBe(true);
   });
 
