@@ -208,7 +208,15 @@ export function UnderlineTabs({ tabs, value, onChange }) {
 // light mode (so the active pill reads exactly like the mockup's solid-black-on-white), and that
 // inverts to near-white on a near-dark surface in dark mode, never a low-contrast or coincidental
 // match. `options`: [{id,label}]; same value/onChange contract as `SegmentedPills` above.
-export function CapsuleToggle({ options, value, onChange }) {
+// `activeBg`/`activeFg` (both optional, default `var(--text)`/`var(--surf)` -- the original
+// mockup-matched pair above): lets a caller request a different active-fill color while keeping
+// every other part of the shape (shared neutral pill container, borderless inactive options,
+// only the active one filled) -- added 2026-12-10 for curated-home.js's format/view pickers,
+// which use this exact shape but fill the active chip with the app's real McDonald's-gold brand
+// accent (`var(--amber)`), not black/white (owner go-ahead: "add an optional color prop"). Every
+// pre-existing call site (time-off.js x3, shell.js, both tests) passes neither prop and is
+// unaffected -- verified by reading each one before adding these.
+export function CapsuleToggle({ options, value, onChange, activeBg, activeFg }) {
   // Same mobile-scroll fix as UnderlineTabs above (owner report, 2026-12-07) -- a wrapped capsule
   // (e.g. the Reports "Scope" tier picker, which can run to 7 options) used to stack onto a
   // second row on a narrow screen; this keeps it one line and scrollable instead.
@@ -224,8 +232,8 @@ export function CapsuleToggle({ options, value, onChange }) {
         style: {
           padding: '7px 13px', borderRadius: 7, border: 'none', cursor: 'pointer', flexShrink: 0,
           fontSize: 12.5, fontWeight: 800, lineHeight: 1.2, whiteSpace: 'nowrap',
-          background: active ? 'var(--text)' : 'transparent',
-          color: active ? 'var(--surf)' : 'var(--text3)',
+          background: active ? (activeBg || 'var(--text)') : 'transparent',
+          color: active ? (activeFg || 'var(--surf)') : 'var(--text3)',
         },
       }, opt.label);
     }));
