@@ -103,12 +103,57 @@ const STATION_FIELDS = [
 // Turn summed components into a seconds value for one station. DT uses the shared, reconciled
 // oepeSeconds() (Part 1's fix); the other stations keep the pre-existing raw Σus/Σcnt/1000 ratio
 // (their own R2P/KVS-time formula corrections are out of this dispatch's scope).
+//
+// Dispatch 2026-12-10 (loadDtHistory 3-tier fallback) -- a bucket whose rows are ALL from the
+// LifeLenz DAR / dar_rows-manual fallback tiers (QSRSoft's own DAR pull schedule-paused since
+// 2026-11-16) has zero raw station legs to sum (sums.cnt stays 0 -- those tiers never carry
+// dt_trans_cnt/fc_trans_cnt/etc. at all, see lib/supabase.js's lifelenzDarToDailyActivityShape/
+// darRowsToDailyActivityShape). Falls back to sums.pcW/pcWt -- a transaction-weighted average of
+// whichever already-finished per-hour seconds figure that fallback tier DOES carry for this
+// station (accumulateStation below) -- same methodology signals.js's aggregateByStore already
+// uses for the identical gap. A bucket mixing real QSRSoft rows with fallback rows still prefers
+// the real components (sums.cnt > 0 short-circuits before pcW/pcWt is ever consulted).
 function stationAvgSec(stationKey, sums) {
-  if (stationKey === 'dt') {
-    return oepeSeconds({ dt_untilserve: sums.us, dt_untilstore: sums.store, dt_heldtime: sums.held, dt_trans_cnt: sums.cnt });
+  if (sums.cnt > 0) {
+    if (stationKey === 'dt') {
+      return oepeSeconds({ dt_untilserve: sums.us, dt_untilstore: sums.store, dt_heldtime: sums.held, dt_trans_cnt: sums.cnt });
+    }
+    return sums.us / sums.cnt / 1000;
   }
-  return sums.cnt > 0 ? sums.us / sums.cnt / 1000 : null;
+  return sums.pcWt > 0 ? sums.pcW / sums.pcWt : null;
 }
+
+// Which already-finished per-hour seconds field (if any) a fallback-tier row carries for a given
+// station. LifeLenz DAR (_src:'lifelenz') covers DT/FC/Kitchen (_llOepeSec/_llR2pSec/_llKvsSec);
+// the coarser dar_rows manual upload (_src:'manual') covers only DT/FC (_mdOepeSec/_mdR2pSec) --
+// it has no Kitchen/MFY figure at all (Avg CTP is a DT-cycle number, not Kitchen). Beverage has
+// no equivalent in either fallback tier. Real QSRSoft rows (no `_src`) never match either branch,
+// which is correct -- their seconds come from the raw-component sum above, not this path.
+function fallbackSecFor(stationKey, r) {
+  if (r._src === 'lifelenz') {
+    return stationKey === 'dt' ? r._llOepeSec : stationKey === 'fc' ? r._llR2pSec : stationKey === 'kitchen' ? r._llKvsSec : null;
+  }
+  if (r._src === 'manual') {
+    return stationKey === 'dt' ? r._mdOepeSec : stationKey === 'fc' ? r._mdR2pSec : null;
+  }
+  return null;
+}
+
+// Shared accumulator for one station's raw components PLUS (new) the fallback-tier
+// transaction-weighted seconds -- used by weeklySeriesFor, storeData, stationData, and hourData
+// below so the four aggregations can't drift from each other on how a fallback row is folded in.
+function accumulateStation(cell, r, fields, stationKey) {
+  for (const k of fields.us)  cell.us  += r[k] || 0;
+  for (const k of fields.cnt) cell.cnt += r[k] || 0;
+  for (const k of (fields.store || [])) cell.store += r[k] || 0;
+  for (const k of (fields.held  || [])) cell.held  += r[k] || 0;
+  const pc = fallbackSecFor(stationKey, r);
+  if (pc != null) {
+    const w = r.trans_scrubbed || 0;
+    if (w > 0) { cell.pcW = (cell.pcW || 0) + pc * w; cell.pcWt = (cell.pcWt || 0) + w; }
+  }
+}
+function newStationCell() { return { us: 0, store: 0, held: 0, cnt: 0, pcW: 0, pcWt: 0 }; }
 
 // Gauge-style color bar (dispatch #128 Part 2): 0 → red-threshold scale, green/amber/red zones,
 // a marker at the current value. hasTarget:false (no per-store target — Beverage today, or a
@@ -206,22 +251,21 @@ function weeklySeriesFor(rows, activeLocs, mode, label, station) {
     weekSet.add(wk);
     const sk = mode === 'store' ? loc : mode === 'patch' ? (locPatch(loc) || 'Other') : 'all';
     const bs = (bySeries[sk] = bySeries[sk] || {});
-    const cell = (bs[wk] = bs[wk] || { us: 0, store: 0, held: 0, cnt: 0 });
-    for (const k of fields.us)  cell.us  += r[k] || 0;
-    for (const k of fields.cnt) cell.cnt += r[k] || 0;
-    for (const k of (fields.store || [])) cell.store += r[k] || 0;
-    for (const k of (fields.held  || [])) cell.held  += r[k] || 0;
+    const cell = (bs[wk] = bs[wk] || newStationCell());
+    accumulateStation(cell, r, fields, station);
   }
   const weeks = [...weekSet].sort();
   const series = Object.entries(bySeries).map(([key, wkMap]) => ({
     key,
     name: mode === 'store' ? (STORE_NAMES[key] || key) : mode === 'patch' ? key : label,
     data: weeks.map(w => {
-      if (!wkMap[w] || wkMap[w].cnt <= 0) return null;
+      if (!wkMap[w] || (wkMap[w].cnt <= 0 && wkMap[w].pcWt <= 0)) return null;
       const v = stationAvgSec(station, wkMap[w]);
       return v == null ? null : Math.round(v * 10) / 10;
     }),
-    totalCnt: Object.values(wkMap).reduce((a, v) => a + v.cnt, 0),
+    // pcWt folded into the sort weight too, so a week made up entirely of fallback-tier rows
+    // (QSRSoft's own pull paused) doesn't sort as if it had zero activity.
+    totalCnt: Object.values(wkMap).reduce((a, v) => a + v.cnt + (v.pcWt || 0), 0),
   })).sort((a, b) => b.totalCnt - a.totalCnt);
   return { weeks, series };
 }
@@ -615,6 +659,17 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
 
   const hmeRows = ds?.hmeDtRows || [];
 
+  // Dispatch 2026-12-10 -- true once loadDtHistory's own tier-1 (qsr_daily_activity) query came
+  // back empty for the selected window and at least some rows are sourced from the fallback
+  // chain instead (LifeLenz DAR and/or the dar_rows manual upload -- lib/supabase.js's
+  // withDarAutoFallback). Same "say what's real vs substitute" banner precedent signals.js's
+  // HourlyDetail already uses for the identical gap.
+  const fallbackSrcs = React.useMemo(() => {
+    const s = new Set();
+    for (const r of rows) if (r._src) s.add(r._src);
+    return s;
+  }, [rows]);
+
   // Midpoint of the SELECTED range (was "now - days/2", implicitly assuming the range always
   // ends today -- no longer true once custom start/end dates are selectable). Early/late halves
   // stay symmetric around whatever [s,e] window is actually loaded.
@@ -628,32 +683,30 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   // DT's total/early/late sums now carry store/held too, so the avg/trend below run through
   // oepeSeconds (Part 1's fix) instead of a raw Σus/Σcnt ratio; FC/Kitchen/Beverage keep their
   // existing untilserve/trans_cnt-only sourcing via the shared STATION_FIELDS/stationAvgSec.
+  // Dispatch 2026-12-10 -- accumulateStation/stationAvgSec now also fold in the loadDtHistory
+  // fallback tiers' already-finished per-hour seconds (see those functions' own comments), so
+  // `avg`/`early`/`late` are no longer gated on `cnt > 0` -- stationAvgSec itself decides whether
+  // it has real components or only the fallback-tier weighted average to fall back to.
   const storeData = React.useMemo(() => {
     const fields = STATION_FIELDS.find(f => f.key === station) || STATION_FIELDS[0];
     const map = {};
     for (const r of rows) {
       const loc = String(parseInt(r.loc, 10));
       if (!activeLocs.includes(loc)) continue;
-      if (!map[loc]) map[loc] = {
-        total: { us:0, store:0, held:0, cnt:0 },
-        early: { us:0, store:0, held:0, cnt:0 },
-        late:  { us:0, store:0, held:0, cnt:0 },
-      };
+      if (!map[loc]) map[loc] = { total: newStationCell(), early: newStationCell(), late: newStationCell() };
       const d = map[loc];
       const bucket = r.dt < midDt ? d.early : d.late;
-      for (const target of [d.total, bucket]) {
-        for (const k of fields.us)  target.us  += r[k] || 0;
-        for (const k of fields.cnt) target.cnt += r[k] || 0;
-        for (const k of (fields.store || [])) target.store += r[k] || 0;
-        for (const k of (fields.held  || [])) target.held  += r[k] || 0;
-      }
+      accumulateStation(d.total, r, fields, station);
+      accumulateStation(bucket, r, fields, station);
     }
     return Object.entries(map).map(([loc, d]) => {
-      const avg   = d.total.cnt > 0 ? stationAvgSec(station, d.total) : null;
-      const early = d.early.cnt > 0 ? stationAvgSec(station, d.early) : null;
-      const late  = d.late.cnt  > 0 ? stationAvgSec(station, d.late)  : null;
+      const avg   = stationAvgSec(station, d.total);
+      const early = stationAvgSec(station, d.early);
+      const late  = stationAvgSec(station, d.late);
       const trend = (early != null && late != null) ? late - early : null; // negative = improving
-      return { loc, avg, trans: d.total.cnt, trend };
+      // Combined real + fallback-tier transaction weight -- a store reading entirely off the
+      // LifeLenz/manual fallback for this window still shows real activity, not "0 transactions".
+      return { loc, avg, trans: d.total.cnt + d.total.pcWt, trend };
     });
   }, [rows, activeLocs, midDt, station]);
 
@@ -664,19 +717,14 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   // shorter than a DT window cycle), so we show each on its own — the point is trend + which
   // station is dragging, not a like-for-like race between them.
   const stationData = React.useMemo(() => {
-    const sums = STATION_FIELDS.map(f => ({ f, us:0, store:0, held:0, cnt:0 }));
+    const sums = STATION_FIELDS.map(f => ({ f, ...newStationCell() }));
     for (const r of rows) {
       const loc = String(parseInt(r.loc, 10));
       if (!activeLocs.includes(loc)) continue;
-      for (const s of sums) {
-        for (const k of s.f.us)  s.us  += r[k] || 0;
-        for (const k of s.f.cnt) s.cnt += r[k] || 0;
-        for (const k of (s.f.store || [])) s.store += r[k] || 0;
-        for (const k of (s.f.held  || [])) s.held  += r[k] || 0;
-      }
+      for (const s of sums) accumulateStation(s, r, s.f, s.f.key);
     }
     return sums.map(s => ({ key:s.f.key, label:s.f.label, icon:s.f.icon,
-      avg: stationAvgSec(s.f.key, s), cnt:s.cnt }));
+      avg: stationAvgSec(s.f.key, s), cnt:s.cnt + s.pcWt }));
   }, [rows, activeLocs]);
 
   // By-hour breakdown for the SELECTED station (feeds both the "By Hour" table and, via
@@ -688,19 +736,16 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
       const loc = String(parseInt(r.loc, 10));
       if (!activeLocs.includes(loc)) continue;
       const slot = r.hour_slot;
-      if (!map[slot]) map[slot] = { us:0, store:0, held:0, cnt:0 };
+      if (!map[slot]) map[slot] = newStationCell();
       const d = map[slot];
-      for (const k of fields.us)  d.us  += r[k] || 0;
-      for (const k of fields.cnt) d.cnt += r[k] || 0;
-      for (const k of (fields.store || [])) d.store += r[k] || 0;
-      for (const k of (fields.held  || [])) d.held  += r[k] || 0;
+      accumulateStation(d, r, fields, station);
     }
     return Object.entries(map)
       .map(([slot, d]) => ({
         slot,
         label: HOUR_LABELS[slot] || slot,
-        avg: d.cnt > 0 ? stationAvgSec(station, d) : null,
-        trans: d.cnt,
+        avg: stationAvgSec(station, d),
+        trans: d.cnt + d.pcWt,
       }))
       .filter(r => r.avg != null)
       .sort((a, b) => a.slot.localeCompare(b.slot));
@@ -797,7 +842,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
     title: 'Speed of Service',
     subtitle: div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
       span(null,
-        'Order-to-serve by station (DT · front counter · kitchen · beverage) · from qsr_daily_activity · ' +
+        'Order-to-serve by station (DT · front counter · kitchen · beverage) · from qsr_daily_activity, auto-falling back to LifeLenz DAR then the manual DAR upload when it has nothing for the window · ' +
         'DT/FC/Kitchen thresholds are each store\'s own target (tOepe/tR2p/tKvst) +40s amber buffer · ' +
         'Beverage has no target yet — shown as a dashed "(default)" band'),
       h(InfoIcon, { articleKey: 'speed_of_service_guide' })),
@@ -840,10 +885,19 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
             color:'var(--text3)', fontSize:'11px' }}, 'Loading DT history…')
         : rows.length === 0
         ? div({ style:{ flex:1, display:'flex', alignItems:'center', justifyContent:'center',
-            color:'var(--text3)', fontSize:'11px' }},
-            'No DT data found — check qsr_daily_activity has dt_trans_cnt > 0 rows')
+            color:'var(--text3)', fontSize:'11px', textAlign:'center', padding:'0 24px' }},
+            'No DT data found for this window — checked qsr_daily_activity, LifeLenz DAR, and the dar_rows manual upload; none have rows here')
         : div({ style:{ flex:1, overflowY:'auto', padding:'12px 16px', display:'flex',
             flexDirection:'column', gap:14 }},
+
+            fallbackSrcs.size > 0 && div({ style:{ fontSize:'10px', color:'var(--text3)',
+              background:'var(--surf2)', border:'.5px solid var(--bdr)', borderRadius:'var(--r)',
+              padding:'7px 10px' }},
+              "QSRSoft's own DAR pull has been paused since 2026-11-16 (compliance) — some hours in this window are sourced from " +
+              [fallbackSrcs.has('lifelenz') && 'LifeLenz DAR', fallbackSrcs.has('manual') && 'the manual DAR upload']
+                .filter(Boolean).join(' and ') +
+              ' instead. Product Sales, Transactions, and (DT/FC' + (fallbackSrcs.has('lifelenz') ? '/Kitchen' : '') +
+              ' only) Avg speed are real; DT Parked%, Punch/Need, and 2nd Side Usage aren\'t tracked by either fallback and show as "—".'),
 
             // ── HME Cloud DT timer (today, separate source) ───────
             h(HmeTodayStrip, { hmeRows, activeLocs }),
