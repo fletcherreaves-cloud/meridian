@@ -156,7 +156,7 @@ export const STORE_STAFF = {
   '33704': { gm: 'Candy Barksdale', gmEmail: 'Candy@mcdok.com' },
   '34222': { gm: 'Hunter McKee', gmEmail: 'Hunter@mcdok.com' },
   '35064': { gm: 'Lynsey Yahola', gmEmail: 'Lynsey@mcdok.com' },
-  // ZuKarr Eaves promoted to Supervisor (Ardmore-Broadway/NEC Cooper/Tishomingo patch),
+  // ZüKarr Eaves promoted to Supervisor (Ardmore-Broadway/NEC Cooper/Tishomingo patch),
   // effective 2026-10-05 -- see src/constants.js DEF_SETTINGS.supervisorGroups and the live
   // orgAssignments reassignment of the same date. Sabrina Turner is the new GM here.
   '43380': { gm: 'Sabrina Turner', gmEmail: 'Sabrina@mcdok.com' },
@@ -173,7 +173,7 @@ export const STORE_STAFF = {
 
 // ── GM assignments: effective-dated timeline (2026-10-06 follow-up to the Supervisor one) ────
 // STORE_STAFF above is a flat "current" snapshot -- swapping a GM (like Tishomingo's
-// ZuKarr Eaves -> Sabrina Turner) just overwrote the name with no record of who held it before
+// ZüKarr Eaves -> Sabrina Turner) just overwrote the name with no record of who held it before
 // or when the change took effect. This mirrors constants.js's orgAssignments()/whoRan() pattern
 // for Supervisor exactly, reusing the SAME "latest start ≤ date wins" primitive
 // (latestEffective(), constants.js) rather than a second copy of that tie-break loop: a row is
