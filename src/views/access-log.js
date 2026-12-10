@@ -155,7 +155,7 @@ function PanelsTab({ sessions, actionSummary }) {
         h('input', { type: 'checkbox', checked: onlyNeverOpened, onChange: e => setOnlyNeverOpened(e.target.checked) }),
         'Show only never-opened-in-30-days')),
     div({ style: { padding: '8px 14px 14px', overflowX: 'auto' } },
-      h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '11px' } },
+      h('table', { style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: '11px' } },
         h('thead', null, h('tr', { style: { position: 'sticky', top: 0, background: 'var(--surf2)', zIndex: 2 } },
           h(SortTh, { label: 'Panel', colKey: 'label', sortKey, sortDir, onSort, style: thS() }),
           h(SortTh, { label: 'Section', colKey: 'section', sortKey, sortDir, onSort, style: thS() }),
@@ -221,7 +221,7 @@ function CadenceTab({ sessions, actors }) {
       'How often each person comes back to each panel, over the last 28 calendar days (an approximation of "business days" — this counts distinct CALENDAR days viewed, not a holiday/weekend-aware business-day count). A high distinct-day count is a habitual, load-bearing panel; one or two views ever is curiosity, not reliance.'),
     div({ style: { padding: '8px 14px 14px', overflowX: 'auto' } },
       !rows.length ? EmptyNote('No panel sessions recorded yet.')
-        : h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '11px' } },
+        : h('table', { style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: '11px' } },
           h('thead', null, h('tr', { style: { position: 'sticky', top: 0, background: 'var(--surf2)', zIndex: 2 } },
             h(SortTh, { label: 'Who', colKey: 'whoLabel', sortKey, sortDir, onSort, style: thS() }),
             h(SortTh, { label: 'Panel', colKey: 'panelLabel', sortKey, sortDir, onSort, style: thS() }),
