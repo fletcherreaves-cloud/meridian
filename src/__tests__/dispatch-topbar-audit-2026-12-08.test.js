@@ -216,7 +216,9 @@ describe('Nav search arrow-key navigation', () => {
 describe('Settings gear — matches NotificationBell/ProfileMenu\'s circular toggle', () => {
   it('is a 26x26 circle with a .5px bdr border and var(--surf2) background, not the old rectangular .btn.btn-sm', () => {
     mountTopbar();
-    const gear = container.querySelector('button[title="Settings"]');
+    // 2026-12-10 split: gear retitled "Organization Settings" (a new "My Settings" 👤 icon sits
+    // beside it, personal-scope, no perm gate) -- same circular toggle styling either way.
+    const gear = container.querySelector('button[title="Organization Settings"]');
     expect(gear).toBeTruthy();
     expect(gear.style.width).toBe('26px');
     expect(gear.style.height).toBe('26px');
@@ -226,7 +228,7 @@ describe('Settings gear — matches NotificationBell/ProfileMenu\'s circular tog
 
   it('the gear glyph renders a touch larger than the bell\'s (15px vs the bell\'s 12px)', () => {
     mountTopbar();
-    const gear = container.querySelector('button[title="Settings"]');
+    const gear = container.querySelector('button[title="Organization Settings"]');
     const bell = container.querySelector('button[title="Notifications"]');
     expect(parseInt(gear.style.fontSize)).toBeGreaterThan(parseInt(bell.style.fontSize));
   });

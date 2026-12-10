@@ -648,7 +648,10 @@ export const PANELS = [
   // src/views/security-panel.js's securityPanelAccess(). Never treat `perm:'security.view'`
   // alone as sufficient for a manager.
   { id:'security', label:'Security', icon:'🔒', perm:'security.view', kind:'nav', section:'people', route:true },
-  { id:'settings', label:'Settings', icon:'⚙', perm:'settings.view', kind:'nav', section:'admin' },
+  { id:'settings', label:'Organization Settings', icon:'⚙', perm:'settings.view', kind:'nav', section:'admin' },
+  // 2026-12-10 split -- personal scope (display name/theme/Your Access/Terms), no perm gate,
+  // same "every account holder" reasoning as role-explainer/legal just below.
+  { id:'user-settings', label:'My Settings', icon:'👤', perm:null, kind:'nav', section:'help' },
   { id:'signals', label:'Signals', icon:'📡', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
   // section:'scheduling', not 'people' -- confirmed via App.js's own modal router
   // (modal==='skills-matrix' sets setSchedTab('skills') and routes to 'sched-hub'): this is a

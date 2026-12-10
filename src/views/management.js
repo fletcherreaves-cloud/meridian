@@ -1,11 +1,9 @@
 // @ts-nocheck
 import * as React from 'react';
-import { DEF_SETTINGS, sName, sNameC, STORE_NAMES, groupsAt, seedAssignmentsFromGroups, latestEffective } from '../constants.js';
+import { DEF_SETTINGS, sNameC, STORE_NAMES, groupsAt, seedAssignmentsFromGroups, latestEffective } from '../constants.js';
 import { businessDate } from '../utils/date.js';
-import { PANELS } from '../app/panel-registry.js';
 import { logOrgAssignmentChange, logAppAccess, loadRuntimeErrorReports } from '../lib/supabase.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
-import { DEFAULT_ROLES, getRoleById } from '../engine/permissions.js';
 import { InfoIcon, calibrateWeather } from '../engine/forecast.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { PullScheduleEditor } from './pull-schedule-settings.js';
@@ -15,7 +13,6 @@ const div=(p,...c)=>h('div',p,...c);
 const span=(p,...c)=>h('span',p,...c);
 const btn=(p,...c)=>h('button',p,...c);
 const inp=(p,...c)=>h('input',p,...c);
-const sel=(p,...c)=>h('select',p,...c);
 const opt=(p,...c)=>h('option',p,...c);
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
@@ -706,9 +703,9 @@ function GroupsEditor({S, onUpdate, field, title, note}) {
   );
 }
 
-function Settings({settings, onUpdate, onClose, userRole, isDeveloper, accessibleLocs, onClearAll, onOpenStoreNotes, onOpenAdmin, onOpenRoleExplainer}) {
+function Settings({settings, onUpdate, onClose, userRole, isDeveloper, onClearAll, onOpenStoreNotes, onOpenAdmin}) {
   const S=settings;
-  const [activeSection, setActiveSection] = useState('identity');
+  const [activeSection, setActiveSection] = useState('org-identity');
 
   // Owner request 2026-10-17 (app_access_log) -- App.js only mounts this behind its own
   // perm('settings.view') gate (VP/DO/Admin/Owner only), so logging on mount needs no internal
@@ -725,15 +722,22 @@ function Settings({settings, onUpdate, onClose, userRole, isDeveloper, accessibl
   const Toggle=({label,path,options})=>div({className:'set-row'},div({className:'set-lbl'},label),div({style:{display:'flex',gap:4}},options.map(([l,v])=>btn({key:String(l),className:'sbtn'+(S[path]===v?' on':''),onClick:()=>set(path,v),style:{fontSize:'10px',padding:'2px 8px'}},l))));
 
   return h(ModalShell,{
-    title:'⚙ Settings', subtitle:h(InfoIcon,{articleKey:'settings_guide'}), onClose, maxWidth:640, zIndex:Z.modal,
+    title:'⚙ Organization Settings', subtitle:h(InfoIcon,{articleKey:'settings_guide'}), onClose, maxWidth:640, zIndex:Z.modal,
     justify:'flex-start', bodyStyle:{padding:0,display:'flex',overflow:'hidden'},
   },
         // ── Sidebar menu
+        // 2026-12-10 split (owner request: separate User Settings / Organizational Settings so
+        // access can be properly scoped) -- 'identity' (personal name/theme/AI key/Your Access)
+        // moved OUT to src/views/user-settings.js's UserSettingsPanel, which every role can open
+        // regardless of the settings.view permission this whole panel stays gated behind
+        // (App.js: perm('settings.view')&&setShowSettings(true)). What's left here is org-wide:
+        // District/Operator Name (now their own 'org-identity' tab) plus everything that affects
+        // every user's scorecards/forecasts/org structure.
         div({style:{width:140,flexShrink:0,borderRight:'.5px solid var(--bdr)',
           background:'var(--surf2)',padding:'8px 0',overflowY:'auto'}},
-          ...[['identity','👤 Identity'],['forecast','📐 Forecast'],['labor','👥 Labor'],
-              ['appearance','🎨 Theme'],['metrics','📊 Metrics'],['operators','🏢 Operators'],['dos','🏛 DOs'],['supervisors','🗂 Patches'],['gms','👔 GMs'],['roles','🧑‍💼 Roles'],['oms','⚙ OMs'],['store-status','🔁 Store Status'],
-              ['ai','🤖 AI'],['store-notes','📍 Store Notes'],
+          ...[['org-identity','🏢 Organization'],['forecast','📐 Forecast'],['labor','👥 Labor'],
+              ['metrics','📊 Metrics'],['operators','🏢 Operators'],['dos','🏛 DOs'],['supervisors','🗂 Patches'],['gms','👔 GMs'],['roles','🧑‍💼 Roles'],['oms','⚙ OMs'],['store-status','🔁 Store Status'],
+              ['store-notes','📍 Store Notes'],
               ...(onOpenAdmin?[['users','👥 Users']]:[]),
               // ⚠️ CORRECTED (RBAC audit, 2026-09-16): 'developer' is not a real profiles.role
               // value (the live DB constraint allows admin/owner/vp/do/om/area_supervisor/gm/
@@ -768,59 +772,15 @@ function Settings({settings, onUpdate, onClose, userRole, isDeveloper, accessibl
           )
         ),
 
-        activeSection==='ai'&&div({className:'set-sec'},
-          div({className:'set-sec-t'},'🤖 AI & Integrations'),
-          div({className:'set-sec-t'},'AI & Integrations'),
-          div({className:'set-note'},'Anthropic API key enables AI Lookup in Backtest and Anomaly panels. Stored locally in your browser.'),
-          div({className:'set-row'},
-            div({className:'set-lbl'},'Anthropic API Key',h('a',{href:'https://console.anthropic.com',target:'_blank',style:{fontSize:'9px',color:'#818cf8',marginLeft:6}},'Get key →')),
-            inp({className:'set-inp',type:'password',defaultValue:(()=>{try{return localStorage.getItem('mf_anthropic_key')||'';}catch{return '';}})(),placeholder:'sk-ant-…',onBlur:e=>{try{if(e.target.value.trim())localStorage.setItem('mf_anthropic_key',e.target.value.trim());else localStorage.removeItem('mf_anthropic_key');}catch{}},style:{fontFamily:'var(--mono)',fontSize:'11px'}})
-          )
-        ),
-
-        activeSection==='identity'&&div({className:'set-sec'},
-          div({className:'set-sec-t'},'Identity'),
-          div({className:'set-row'},div({className:'set-lbl'},'Your Name'),inp({className:'set-inp',defaultValue:S.userName||'',onBlur:e=>set('userName',e.target.value),placeholder:'e.g. Fletcher',title:'Used in the At a Glance welcome greeting'})),
+        // 2026-12-10 split -- personal Identity (name/Your Access/Data Policy/Terms) and AI key
+        // moved to src/views/user-settings.js's UserSettingsPanel (open to every role). What's
+        // left here is purely organizational: the district/operator name shown in every report
+        // header and export, not any one user's own identity.
+        activeSection==='org-identity'&&div({className:'set-sec'},
+          div({className:'set-sec-t'},'🏢 Organization'),
           div({className:'set-row'},div({className:'set-lbl'},'District Name'),inp({className:'set-inp',defaultValue:S.districtName||'',onBlur:e=>set('districtName',e.target.value),placeholder:'e.g. McDOK'})),
           div({className:'set-note'},'Appears in report headers, file exports, and email subjects. Update if your district or operating company name changes. Stays editable.'),
-          div({className:'set-row'},div({className:'set-lbl'},'Operator Name'),inp({className:'set-inp',defaultValue:S.operatorName||'',onBlur:e=>set('operatorName',e.target.value),placeholder:'e.g. Ryan Thorley'})),
-          // Your Access (fresh-eyes role audit, 2026-11-11, memory/finding-fresh-eyes-role-audit-
-          // 2026-11-11.md §4 Q11b, owner-approved "implement all of the items"): nothing
-          // previously told the user themselves whether their accessible_locs scope was
-          // narrower than "everything" -- a GM given access to only their own store had no
-          // on-screen confirmation that was intentional vs. a bug, which matters most the first
-          // time a second trusted operator (the stated beta plan) logs in and sees fewer stores
-          // than they expected. accessible_locs/RLS is the real scoping mechanism (CLAUDE.md's
-          // RBAC section) -- this is read-only confirmation of it, not a second access control.
-          div({style:{marginTop:18,paddingTop:14,borderTop:'1px solid var(--bdr)'}},
-            div({style:{fontSize:'10px',fontWeight:700,letterSpacing:'.1em',textTransform:'uppercase',color:'var(--text2)',marginBottom:8}},'Your Access'),
-            div({className:'set-row'},div({className:'set-lbl'},'Role'),
-              div({style:{fontSize:12,color:'var(--text)',fontWeight:700}},getRoleById(userRole,DEFAULT_ROLES)?.label||userRole)),
-            div({className:'set-row'},div({className:'set-lbl'},'Stores'),
-              div({style:{fontSize:12,color:'var(--text)'}},
-                Array.isArray(accessibleLocs)&&accessibleLocs.length
-                  ? `${accessibleLocs.length} of ${Object.keys(STORE_NAMES).length}: `+accessibleLocs.map(l=>sName(l)||l).join(', ')
-                  : `All ${Object.keys(STORE_NAMES).length} stores`)),
-            div({className:'set-note'},Array.isArray(accessibleLocs)&&accessibleLocs.length
-              ? 'This is intentional, set by an admin for your account — not every store is hidden by accident. Contact an admin if this looks wrong.'
-              : 'No store restriction is set on your account — you see every store this role\'s permissions allow.'),
-            // "What You Can Do" screen (fresh-eyes role audit, 2026-11-11, §4 Q11a) -- the fuller,
-            // plain-language version of this exact summary, with every permission and panel
-            // listed out rather than just role+store scope.
-            onOpenRoleExplainer&&div({style:{marginTop:10}},
-              btn({className:'btn btn-sm',style:{fontWeight:600,padding:'6px 14px'},
-                onClick:()=>{ onClose&&onClose(); onOpenRoleExplainer(); }
-              },'🧭 What You Can Do'))
-          ),
-          div({style:{marginTop:18,paddingTop:14,borderTop:'1px solid var(--bdr)'}},
-            div({style:{fontSize:'10px',fontWeight:700,letterSpacing:'.1em',textTransform:'uppercase',color:'var(--text2)',marginBottom:8}},'Data Policy'),
-            div({className:'set-note',style:{lineHeight:1.7}},
-              h('strong',{style:{color:'var(--text)'}},'Data Notice: '),
-              'This tool processes McDonald\'s operational data (sales, labor, food cost, customer satisfaction). ' +
-              'Data is stored in Supabase (PostgreSQL) and accessed only by authorized users. ' +
-              'No data is shared with third parties. For questions, contact fletcher.reaves@mcreaves.com.'
-            )
-          )
+          div({className:'set-row'},div({className:'set-lbl'},'Operator Name'),inp({className:'set-inp',defaultValue:S.operatorName||'',onBlur:e=>set('operatorName',e.target.value),placeholder:'e.g. Ryan Thorley'}))
         ),
         activeSection==='forecast'&&div({className:'set-sec'},
           div({className:'set-sec-t'},'Forecast Parameters'),
@@ -862,86 +822,8 @@ function Settings({settings, onUpdate, onClose, userRole, isDeveloper, accessibl
             div({className:'set-note'},'Store Cockpit’s Labor & Scheduling "Coach" box: the planning (Needed→Scheduled) and execution (Scheduled→Actual) weekly gaps are each compared to this many hours per day, scaled by the week’s day count. Below it, neither gap is treated as a coaching signal — a 0-hour-flat schedule isn’t realistic, this is the accepted band. Above it, the box names which side (the schedule build or the shift execution) is driving the miss. Default 10, the owner’s stated rule of thumb.')
           )
         ),
-        activeSection==='appearance'&&div({className:'set-sec'},
-          div({className:'set-sec-t'},'🎨 Appearance'),
-          div({className:'set-note'},'Choose a color theme and display mode. Each theme reflects a different visual identity — all data and functionality are identical across themes.'),
-          // Theme picker
-          div({style:{marginBottom:10}},
-            div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:6,fontWeight:600}},'Color Theme'),
-            div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}},
-              [
-                {id:'daybreak',label:'Daybreak',desc:'Clean white + warm orange — Time Off mockup style (default)'},
-                {id:'command',label:'Command Center',desc:'Navy + Gold (QSRSoft-inspired)'},
-                {id:'golden', label:'Golden Standard',desc:'Warm charcoal + McD Gold'},
-                {id:'dualbrand',label:'Dual Brand',desc:'MCDOK Red vs EA Teal - two orgs'},
-                {id:'refined', label:'Refined Dark',desc:'Minimal premium — Bloomberg style'},
-              ].map(({id,label,desc})=>
-                div({key:id,
-                  style:{border:'.5px solid '+(S.theme===id?'var(--acc1)':'var(--bdr)'),
-                    borderRadius:'var(--r)',padding:'8px 10px',cursor:'pointer',
-                    background:S.theme===id?'var(--adim)':'transparent',
-                    transition:'all .15s'},
-                  onClick:()=>set('theme',id)},
-                  div({style:{display:'flex',alignItems:'center',gap:6}},
-                    div({style:{width:10,height:10,borderRadius:'50%',
-                      background:id==='daybreak'?'#FF5A1F':id==='command'?'#FFBC0D':id==='golden'?'#FFC72C':id==='dualbrand'?'#DA291C':'#FFB700'}}),
-                    div({style:{fontWeight:600,fontSize:'10px'}},label),
-                    S.theme===id&&span({style:{marginLeft:'auto',color:'var(--acc1)',fontSize:'9px'}},'✓ Active')
-                  ),
-                  div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2}},desc)
-                )
-              )
-            )
-          ),
-          // Light / Dark toggle
-          div({style:{display:'flex',alignItems:'center',gap:10,marginBottom:6}},
-            div({style:{fontSize:'10px',color:'var(--text2)',fontWeight:600}},'Display Mode'),
-            div({style:{display:'flex',gap:4}},
-              ['light','dark'].map(mode=>
-                btn({key:mode,
-                  className:'btn btn-sm'+(S.colorMode===mode?' btn-a':''),
-                  style:{padding:'3px 12px',fontSize:'10px'},
-                  onClick:()=>set('colorMode',mode)},
-                  mode==='light'?'☀ Light':'🌙 Dark'
-                )
-              )
-            )
-          ),
-          div({className:'set-note'},'System preference is the default. Override here sticks across sessions.'),
-          // Nav regroup pilot (2026-10-07, owner-approved) — ships active ('v2') by default;
-          // Classic is a one-click revert, same spirit as the Food Cost Focus View toggle.
-          div({style:{display:'flex',alignItems:'center',gap:10,marginTop:14,paddingTop:14,borderTop:'.5px solid var(--bdr)'}},
-            div({style:{fontSize:'10px',color:'var(--text2)',fontWeight:600}},'Navigation'),
-            div({style:{display:'flex',gap:4}},
-              [['v2','✨ Grouped (new)'],['classic','📋 Classic']].map(([id,label])=>
-                btn({key:id,
-                  className:'btn btn-sm'+((S.navStyle==='classic'?'classic':'v2')===id?' btn-a':''),
-                  style:{padding:'3px 12px',fontSize:'10px'},
-                  onClick:()=>set('navStyle',id)},
-                  label
-                )
-              )
-            )
-          ),
-          div({className:'set-note'},'Grouped nav tucks forecasting/backtest/correlation tools under a collapsible "🔷 Deep Dive" section. Switch back to Classic any time — nothing is removed either way.'),
-          // Default landing panel (owner request 2026-11-02): "give users a setting to decide
-          // which panel they see first." Home/District View are the two reserved view-level
-          // values; everything else is a real route:true panel-registry id, same set routePanel's
-          // own URL mechanism already supports -- so this setting and a bookmarked `?panel=` link
-          // can never disagree about what's a valid destination.
-          div({style:{display:'flex',alignItems:'center',gap:10,marginTop:14,paddingTop:14,borderTop:'.5px solid var(--bdr)'}},
-            div({style:{fontSize:'10px',color:'var(--text2)',fontWeight:600}},'Default Landing Panel'),
-            sel({className:'set-inp',style:{fontSize:'10px',padding:'4px 8px'},
-              value:S.defaultLandingPanel||'command',
-              onChange:e=>set('defaultLandingPanel',e.target.value==='command'?null:e.target.value)},
-              opt({value:'command'},'⌂ Home'),
-              opt({value:'district'},'⊞ District View'),
-              ...PANELS.filter(p=>p.route).sort((a,b)=>a.label.localeCompare(b.label))
-                .map(p=>opt({key:p.id,value:p.id},(p.icon?p.icon+' ':'')+p.label))
-            )
-          ),
-          div({className:'set-note'},'Which panel you land on when you open the app. A shared link with its own panel always takes you there instead.')
-        ),
+        // Appearance (theme/mode/nav/default landing panel) moved to UserSettingsPanel
+        // (2026-12-10 split) -- personal preference, not organizational.
         activeSection==='metrics'&&div({className:'set-sec'},
           div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:8}},
             div({className:'set-sec-t',style:{margin:0}},'Scoring Weights '),

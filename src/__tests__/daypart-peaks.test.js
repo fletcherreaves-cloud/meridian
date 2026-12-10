@@ -104,4 +104,19 @@ describe('aggregateAutoPeaks', () => {
       expect(Number.isNaN(out[dp].tpph)).toBe(false);
     }
   });
+
+  it('matches a zero-padded loc from a real qsr_daily_activity row against the short, UI-facing loc callers pass (2026-12-10 fix: TPPH stayed blank on every store because this loop never matched a single row)', () => {
+    // qsr_daily_activity's own `loc` column is zero-padded to 7 chars ("0003708"), confirmed
+    // live against production -- every real-world caller of aggregateAutoPeaks passes the short
+    // form ("3708", matching STORE_NAMES/the route param), never the padded one. A raw string
+    // compare between the two sides silently matches nothing, for every store, always.
+    const rows = [
+      hourRow('2026-11-10', '12:00', { loc: '0003708', transactions: 100, actual_punched_hours: 10 }),
+      hourRow('2026-11-11', '12:00', { loc: '0003708', transactions: 100, actual_punched_hours: 10 }),
+    ];
+    const out = aggregateAutoPeaks(rows, LOC, { s: '2026-11-01', e: '2026-11-15' });
+    expect(out.lunch.count).toBe(2);
+    expect(out.lunch.gc).toBe(200);
+    expect(out.lunch.tpph).toBeCloseTo(10, 5); // 200 transactions / 20 hours
+  });
 });

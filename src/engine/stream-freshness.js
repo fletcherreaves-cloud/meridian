@@ -402,6 +402,22 @@ export function streamByKey(ds, key, asOf = new Date()) {
   return streamFreshness(ds, asOf).find(s => s.key === key) || null;
 }
 
+// Shared "N days old" / "N hours old" phrase for a streamFreshness()/worstStream() entry.
+// 2026-12-10 fix (owner report, live production: "Action required — LifeLenz DAR is 0 days
+// old" flagged critical). Every alert-text call site that read `f.staleDays` unconditionally
+// (At-A-Glance's autoItems/ruleComment) collapsed an hour-cadence stream's real staleness into
+// Math.floor's day-level rounding -- lifelenzDar's own crit threshold trips at just 4 hours
+// stale (cadenceHours:1 + CRIT_GRACE_HOURS:3), which is "0 days" under that rounding every
+// single time it goes critical, producing exactly this nonsensical "0 days old" alert. Mirrors
+// src/views/stream-health.js's own ageLabel() display convention (hours under 24, days
+// otherwise) -- that panel already got this right; the alert-text call sites hadn't adopted it.
+export function staleAgeText(f) {
+  if (!f) return '';
+  if (f.staleDays > 0 || f.staleHours == null) return f.staleDays + (f.staleDays === 1 ? ' day' : ' days');
+  const hrs = Math.max(1, Math.round(f.staleHours));
+  return hrs + (hrs === 1 ? ' hour' : ' hours');
+}
+
 export function worstStream(ds, asOf = new Date()) {
   const all = streamFreshness(ds, asOf);
   let worst = null;
@@ -440,6 +456,7 @@ const _normLoc = (loc) => { const n = parseInt(loc, 10); return isNaN(n) ? Strin
  * for a stream nobody has opened yet.
  */
 export function groupFreshness(ds, asOf = new Date()) {
+  const asOfMs = asOf.getTime();
   const perStream = new Map(streamFreshness(ds, asOf).map(s => [s.key, s]));
   const out = [];
   for (const g of GROUPS) {
@@ -456,7 +473,19 @@ export function groupFreshness(ds, asOf = new Date()) {
       const dateField = s.dateField || 'date';
       for (const r of rows) {
         const ms = _toMs(r && r[dateField]);
-        if (!isNaN(ms)) {
+        // 2026-12-10 fix (owner report, live production: "Sales: Dec 31, 25 – Dec 15, 26",
+        // a future maxDate) -- this loop used to have no asOf clamp at all, unlike
+        // _latestDateOf()/streamFreshness() above, which already skip `ms > asOfMs`. Measured
+        // live against every table feeding the 'sales' group (lifelenz_dar, sales_ledger_daily,
+        // qsr_daily_activity_rollup, qsr_sales_mix, qsr_mcp_time_slice_summary) at the time of
+        // the report: none had a row past Dec 9-10, 2026, so the future date was a stale local
+        // cache (OPFS/IndexedDB; per CLAUDE.md, client cache is fallback-only, not source of
+        // truth), not a live data corruption -- but a stale or future-skewed row (the same
+        // "forward-dated 'today' row" class #171/lifelenz_schedule's own comment above already
+        // documents for the scheduling group) should never be able to make this badge claim data
+        // exists past right now, whatever produced it. Same exclusion for a future minMs -- an
+        // un-clamped start bound is just as nonsensical as an un-clamped end bound.
+        if (!isNaN(ms) && ms <= asOfMs) {
           if (minMs === null || ms < minMs) minMs = ms;
           if (maxMs === null || ms > maxMs) maxMs = ms;
         }
