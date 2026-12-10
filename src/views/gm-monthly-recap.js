@@ -27,6 +27,7 @@ import {
   RECAP_LINE_ITEMS, RECAP_TOTAL_POINTS, computeMonthlyRecap,
   RECAP_PERIODS, rollupStorePeriod, rollupGroupPeriod,
 } from '../engine/gm-monthly-recap.js';
+import { shareOrCopy } from '../utils/share.js';
 
 const ALL_LOCS = Object.keys(STORE_NAMES).sort((a, b) => sName(a).localeCompare(sName(b)));
 
@@ -57,6 +58,23 @@ function passFailInput(value, onChange) {
 // an inference. Editing an 'auto'/'visit' item's own field is the admin OVERRIDE path -- it reads
 // the live-computed value by default and writing into it is what makes computeMonthlyRecap treat
 // it as a manual override on the next compute.
+// Plain-text summary for the Share button below (Sous Chef rollout, 2026-12-10) -- this panel
+// has no print/PDF view yet (checked: no printHtml/export anywhere in this file), so rather than
+// build a whole new printable report just to attach Share to, this shares the SAME line-item
+// data already rendered on screen, as text -- closer in spirit to fob-eom.js's PrintReport (a
+// formatted plain-text report) than to a screenshot of the editable grid itself.
+function buildRecapShareText(storeName, monthLabel, recap) {
+  const lines = [
+    `GM MONTHLY RECAP — ${storeName} — ${monthLabel}`,
+    '',
+    ...recap.lines.map(l => `  ${l.label.padEnd(28)} ${l.result == null ? '—' : l.fmt(l.result)}  (${l.points == null ? '—' : (l.points > 0 && !l.penalty ? '+' : '') + l.points} pt)`),
+    '',
+    `Recap score: ${recap.earnedPoints.toFixed(0)} / ${RECAP_TOTAL_POINTS} (${(recap.scorePct * 100).toFixed(1)}%)`,
+    `GM Payout Rate: ${recap.ratePct == null ? '—' : (recap.ratePct * 100).toFixed(0) + '%'}`,
+  ];
+  return lines.join('\n');
+}
+
 function resultEditor(line, onChange) {
   switch (line.inputKind) {
     case 'passfail': return passFailInput(line.result, onChange);
@@ -77,6 +95,7 @@ function MonthlyEntryTab({ ds, userId }) {
   const [draftInputs, setDraftInputs] = useState({});
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
+  const [shareMsg, setShareMsg] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -96,6 +115,20 @@ function MonthlyEntryTab({ ds, userId }) {
 
   function setInput(itemId, value) {
     setDraftInputs(cur => ({ ...cur, [itemId]: value }));
+  }
+
+  // Share (Sous Chef rollout, 2026-12-10) -- shareOrCopy's native OS sheet first, falling back
+  // to a clipboard-copy of the same text (shareOrCopy's existing fallback chain, now extended
+  // to cover a text-only payload -- see src/utils/share.js), same pattern as every other share
+  // button in the app.
+  async function shareRecap() {
+    setShareMsg('Sharing…');
+    const text = buildRecapShareText(sName(loc), monthLabel, recap);
+    const result = await shareOrCopy({ title: `GM Monthly Recap — ${sName(loc)} — ${monthLabel}`, text });
+    if (result.cancelled) setShareMsg('');
+    else if (result.ok) setShareMsg(result.method === 'share' ? '✓ Shared' : '✓ Copied to clipboard');
+    else setShareMsg('Share failed');
+    setTimeout(() => setShareMsg(''), 2500);
   }
 
   async function save() {
@@ -170,8 +203,16 @@ function MonthlyEntryTab({ ds, userId }) {
         recap.unresolvedCount > 0 && div({ style: { fontSize: 11.5, color: 'var(--warn)', fontWeight: 700 } }, `${recap.unresolvedCount} item${recap.unresolvedCount === 1 ? '' : 's'} still need${recap.unresolvedCount === 1 ? 's' : ''} entry`),
       )),
       div({ style: { display: 'flex', alignItems: 'center', gap: 12 } },
+        shareMsg && div({ style: { fontSize: 12, color: shareMsg === 'Share failed' ? 'var(--crit)' : 'var(--good)' } }, shareMsg),
         msg && div({ style: { fontSize: 12, color: msg.startsWith('Could not') ? 'var(--crit)' : 'var(--good)' } }, msg),
-        saved?.updatedAt && !msg && div({ style: { fontSize: 11, color: 'var(--text3)' } }, `Last saved ${new Date(saved.updatedAt).toLocaleString()}`),
+        saved?.updatedAt && !msg && !shareMsg && div({ style: { fontSize: 11, color: 'var(--text3)' } }, `Last saved ${new Date(saved.updatedAt).toLocaleString()}`),
+        // Sous Chef rollout, 2026-12-10 -- shares this store's recap as text (no printable
+        // report exists yet for this panel to attach an image-share button to, so this is a
+        // deliberately lighter-weight text share, same shareOrCopy() primitive as every other
+        // Share button in the app, see buildRecapShareText's own comment above).
+        btn({ onClick: shareRecap, title: 'Share this store’s recap via your device’s share sheet, or copy it as text',
+          style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontWeight: 700, cursor: 'pointer' } },
+          '📤 Share'),
         btn({ onClick: save, disabled: saving,
           style: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
           saving ? 'Saving…' : 'Save progress')),

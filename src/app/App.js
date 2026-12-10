@@ -5641,6 +5641,10 @@ function App() {
         sessionBanner,
         onClearSession: handleClearSession,
         userRole: effectiveRole,
+        // Admin-authored announcement banner (owner ask 2026-12-10) -- AnnouncementBanner's own
+        // loc-scope filtering needs the signed-in profile's real accessible_locs, same value
+        // RoleExplainerPanel/Settings already receive below.
+        accessibleLocs,
         // Role-view sandbox (task #97) — only a real admin/owner ever sees or can use this;
         // AppTopbar/ProfileMenu render nothing from these when canViewAsRole is false.
         realUserRole: userRole,
