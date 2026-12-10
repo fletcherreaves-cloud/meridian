@@ -90,7 +90,15 @@ describe('At A Glance -- Visit Readiness tile respects the caller\'s actual stor
     // Scope to the Visit Readiness card itself -- other tiles (Needs You Today) pull from
     // their own independent feed/cache and are not what this test is about.
     const header = [...container.querySelectorAll('div')].find(d => d.textContent === 'Visit Readiness');
-    const card = header.closest('div[style*="surf2"]');
+    // Daybreak 5th pass (2026-12-09): was `div[style*="surf2"]` -- the shared cardHead() this
+    // pass introduced now ALSO carries `background:'var(--surf2)'` on the header bar AND
+    // `overflow:'hidden'` on its own title text (for ellipsis truncation), so both of those
+    // substrings now match an ancestor/the element itself well short of the real outer card.
+    // `2a2f3a` is the outer card wrapper's own hardcoded fallback hex
+    // (`border:'.5px solid var(--bdr,#2a2f3a)'`) -- unique to that one div, never written by
+    // cardHead -- so this is the same real ancestor as before, just a selector that survives
+    // this presentation-only change instead of one that happens to collide with it.
+    const card = header.closest('div[style*="2a2f3a"]');
     expect(card).toBeTruthy();
     // Readiness band text ("ready"/"watch"/"at-risk") always renders; GOOD's own, not BAD's.
     expect(card.textContent).toMatch(/ready|watch|at-risk/i);
@@ -107,7 +115,7 @@ describe('At A Glance -- Visit Readiness tile respects the caller\'s actual stor
       }));
     });
     const header = [...container.querySelectorAll('div')].find(d => d.textContent === 'Visit Readiness');
-    const card = header.closest('div[style*="surf2"]');
+    const card = header.closest('div[style*="2a2f3a"]'); // see note above
     expect(card.textContent).toMatch(/at-risk/i);
   });
 });

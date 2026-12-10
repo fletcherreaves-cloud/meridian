@@ -34,7 +34,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Time Off (`src/views/time-off.js`) | ✅ done | Origin of the pattern — every component above was extracted from this panel's redesign. |
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
-| **At A Glance (`src/views/at-a-glance.js`)** | **done (4th pass, remaining 6 front-door tiles)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`). 4th pass (below) went back through the other 6 front-door tiles the 3rd pass correctly left alone at the TILE level, and found 3 genuine smaller `StatusPill` conversions within them. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** |
+| **At A Glance (`src/views/at-a-glance.js`)** | **done (5th pass, full redesign)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass (below) is the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers'. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | Everything else (~90 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
@@ -455,3 +455,190 @@ tile whose data model doesn't carry a date. All 7 front-door tiles (the 1 from t
 6) have now been checked at both the hero-number level and the smaller-component level — this
 punch list's "At A Glance" row above is marked done on that basis, not just the one tile the 3rd
 pass restyled.
+
+## At A Glance, 5th pass — the full redesign (2026-12-09, v6.026)
+
+Owner, after seeing the 4th pass land: **"can you take a step back on aag and reenvision it based
+on the mockup. do whatever you need to do, but i want the look from the mockup. i like it that
+much. so whatever tat means, i want to do it, please"**, then mid-request: **"redesign the whole
+thing from scratch if you need too. i feel like we are trying to save the existing painfully a
+litle at a time."** That is an explicit instruction to stop being conservative — the first 4 passes
+deliberately converted only exact 1:1 shape matches and left everything else alone with a recorded
+reason, and the owner is saying that discipline, while individually correct each time, add up to
+"still doesn't look like the mockup." This pass reads the whole mockup set (not just the two files
+the dispatch brief quoted), reads the whole file again, and makes two real, file-wide structural
+decisions instead of more tile-by-tile opportunistic swaps.
+
+### Decision 1 — the radius token
+
+Read `meridian.css` before deciding anything: `--r:8px` / `--rl:12px` are defined once in `:root`
+(mode-independent, i.e. the same value in all 8 `html[data-theme][data-mode]` blocks) and are used
+by roughly 90 other panels this dispatch does not touch. The mockup's own cards are `18px` — the
+3rd pass already measured this gap and made a *local*, flagged decision (`VisitReadinessTile`'s
+card radius hardcoded to `18` with a comment explaining it was a deliberate one-off, not a sweep).
+That was the right call for a narrow dispatch; it is exactly the kind of accumulating local
+inconsistency the owner's "painfully a little at a time" line is describing.
+
+**Decision: a new shared token, `--rc:18px`, in `meridian.css`'s `:root`** (mode-independent, same
+pattern as `--r`/`--rl` — a radius isn't a per-theme-color concept, so it doesn't need to live in
+the 8 `[data-theme][data-mode]` blocks). `--r`/`--rl` are **untouched** — this is additive, not a
+retune of the tokens the other ~90 panels read. In `at-a-glance.js`, a local `const RC = 'var(--rc,
+18px)'` (same `var(x, fallback)` convention already used throughout this file's inline styles) is
+now the one place every top-level AAG card reads its radius from. Applied to all 20 of them:
+
+- The 11 front-door/always-on stat-card tiles (`SageRunsTile`, `ToleranceRollupTile`,
+  `ManualPullTriggersTile`, `NeedsYouTodayTile`, `VisitReadinessTile`, `TrackingToPlanTile`,
+  `CoachingLoopTile`, `OpportunityTile`, `EOMScoreboardTile`, `CountFobPulseTile`,
+  `ItemsRecountedTile`) — each had its own `const card = (...) => h('div', {style:{...,
+  borderRadius: 12, ...}})` (or `18` for `VisitReadinessTile`, the 3rd pass's local hardcode).
+  All 11 now read `RC`.
+- The 9 intel-dashboard section cards (`projections`/`sales`/`labor`/`service`/`controls`/`fob`/
+  `digital`/`radar`/`leaderboard`) — each was `borderRadius: 8` on its outer wrapper. All 9 now
+  read `RC` (a single `sed` pass, safe because all 11 occurrences of the exact substring
+  `border:'.5px solid var(--bdr)',borderRadius:8,overflow:'hidden'` in the file were these cards
+  plus the Intelligence Summary card and one dead/unused `SecCard` helper — verified by grep
+  before running it, not assumed).
+- The Intelligence Summary card (`district` pulse / radar section) — same treatment; its own
+  bespoke 2-line gold-gradient header is **unchanged** (still a deliberate, different idiom from
+  the other 8 section headers, same reasoning the 2nd pass recorded), only the card's own corner
+  radius moves onto the shared token.
+- `VisitReadinessTile`'s local `18` hardcode (3rd pass) now reads the same `RC` token instead of a
+  bare number — the flagged inconsistency is resolved, not just re-hidden: it is no longer an
+  outlier next to its 10 sibling cards, and a future radius change is one line in `meridian.css`,
+  not N greps.
+
+This is the real decision point 3 in the dispatch brief asked for: reuse the closest existing token
+(no — `--r`/`--rl` are a full step smaller and already own ~90 other panels), add a genuinely new
+one defined consistently (yes — `--rc`, one definition, mode-independent, documented in both
+`meridian.css` and at its `at-a-glance.js` use site), not a hybrid of local hardcodes.
+
+### Decision 2 — the card-header shape
+
+The 2nd pass gave the 9 intel-dashboard section headers a real structural upgrade: an icon chip
+(`var(--adim)` tint) in place of a bare emoji, a colored left accent bar (`var(--amber)`), and (via
+`tileHead()`) a nav-arrow chip + collapse button. The 11 front-door tiles, read again this pass,
+**still had the original pre-2nd-pass header shape** — a bare emoji `<span>`, a plain two-line div
+(bold title + muted subtitle), no accent bar, no icon chip. This is exactly the kind of inconsistency
+"redesign the whole thing" is asking to fix: two visually different header languages on the same
+page, for what is conceptually the same "card with a header" idiom at two different information
+densities (single-line label vs. two-line title+subtitle).
+
+**Decision: one shared header renderer, `cardHead()`** (module-level function in `at-a-glance.js`,
+not exported — this redesign's blast radius is this one file, so a local function is the right
+call, same reasoning the 2nd pass used for not touching shared `PersonBadge.js` infra that other
+panels also depend on). `cardHead({icon, title, subtitle, onClick, extra, hoverTitle})` renders the
+icon chip + left accent bar + title, and — when `subtitle` is given — the two-line title/muted-
+subtitle shape the front-door tiles need (`subtitle` can be a plain string or an array of nodes,
+e.g. `[freshnessDot(ds,'onHand'), 'Last 3 days · …']`, covering the 2 tiles whose subtitle already
+embedded a live freshness dot). `extra` is trailing nodes (a `StatusPill`, a day/week toggle, the
+collapse button) — same contract `tileHead()` already had.
+
+`tileHead()` (the 9 section headers' own header builder, still defined inside the `AtAGlance`
+component since it closes over `collapsedSecs`/`collBtn`) now **delegates to `cardHead()`** instead
+of hand-rolling the identical icon-chip/accent-bar markup a second time — this is CLAUDE.md's
+"check whether a helper exists before writing one" rule applied to this dispatch's own new code: an
+11th near-copy of the header markup would have been exactly the kind of duplication that rule
+exists to prevent, even though the "helper" in question is one this same pass is introducing. One
+render path now backs both header families, so they cannot visually drift apart again the way the
+11 front-door tiles drifted away from the 9 section headers after the 2nd pass.
+
+All 11 front-door tiles' `head` definitions were rewritten to call `cardHead()` — a real markup
+restructure (new DOM nodes: icon-chip div, accent-bar border, in several cases a `hoverTitle` where
+the original div carried a `title=` tooltip attribute that `cardHead()` needed a named prop for to
+preserve), not a style-only recolor.
+
+### Smaller structural polish, same pass
+
+- **Front-door tile grid gap, 10 → 14px** (the `display:'grid'` wrapper around the 11 tiles) —
+  closer to the mockup's own 20px KPI-row gap, read down to fit this grid's real density (up to 11
+  tiles, not the mockup's 2–3 per row).
+- **Store Leaderboard's `StoreRow`, radius 5 → 8px**, and its thin progress bar **3px tall/2px
+  radius → 4px tall/3px radius**. The green/red top-3/bottom-3 background tint — the real grouping
+  signal the 3rd pass correctly refused to replace with a thin top-border — is **unchanged**; only
+  the corner rounding and bar thickness move toward the mockup's softer, slightly thicker-bar
+  language.
+- **Action Checklist row radius, 5 → 8px.** Same reasoning: the red/amber priority tint is
+  unchanged, only the corner rounding changes.
+- **Full-width exception/alert banners are deliberately NOT boxed into a card.** Scanner Pulse,
+  Today's Movers, and the "Showing auto-synced QSRSoft data" notice all render as edge-to-edge
+  strips (no border-radius, full panel width) both before and after this pass. This is a genuine
+  different idiom from a discrete card (a banner spans the full content width and is meant to read
+  as "something overlaid on the page," not "one tile among many"), not an oversight — the mockup
+  itself has no equivalent of a dense multi-source dashboard's exception banner to compare against,
+  so this is a judgment call, named here rather than silently defaulted.
+- **The hero header's two `rgba(255,255,255,.18)` sites were checked, not converted.** The
+  CLAUDE.md white-alpha rule exists because white-alpha over a *light, theme-driven* surface is
+  dead-identical to that surface — these two sites sit on the hero's own hardcoded
+  `linear-gradient(135deg,#090e18 …)` background, which is **always dark regardless of theme or
+  color mode** (the same deliberate, already-reviewed exception the 2nd pass's write-up names for
+  this hero). White-alpha over a constant near-black pixel is a deterministic, always-visible
+  lighten — not the bug class the ratcheting test (`light-mode-white-alpha.test.js`, ceiling 40)
+  guards against, and both sites already counted toward that ceiling before this pass (confirmed by
+  grep; the count is unaffected by this dispatch). Converting them to a theme token would risk the
+  opposite bug (a light-mode token making the chip near-white, with the chip's own hardcoded white
+  text becoming invisible against it) for no real gain, so they're left as-is, named here instead of
+  silently skipped.
+
+### What did NOT change
+
+The already-reviewed-and-declined idioms from the 3rd/4th passes stand, re-confirmed rather than
+re-litigated: the Day/Week and Rule-Based/AI toggles and the Leaderboard's own metric tabs (each
+option its own always-filled chip, a different idiom from `CapsuleToggle`/`SegmentedPills`, not a
+variant of either); the one real `<table>` (District Projections) already stripes and scrolls
+horizontally; `NeedsYouTodayTile`/`TrackingToPlanTile`/`ManualPullTriggersTile`'s "no hero number,
+no text badge to convert" findings. No tile's underlying data logic, hooks, computed values, nav/
+deep-link wiring, or RBAC/`accessible_locs` scoping was touched — every edit this pass made is
+presentation-only (a `card`/`head` definition, a radius literal, a gap/padding number).
+
+### Test fallout and fix
+
+3 tests broke, all for the same reason: a loose `header.closest('div[style*="surf2"])')` ancestor
+selector (`dispatch-aag-viewas-scope-2026-11-11.test.js` ×2, `home-visit-readiness-tracking-to-
+plan.test.js` ×1) that used to find the outer card (2–3 DOM levels up from the title text) now
+matches `cardHead()`'s own header bar — which also sets `background:'var(--surf2)'` (for the
+unified header look) and, on the title `<div>`, `overflow:'hidden'` (for ellipsis truncation on a
+narrow tile) — one or two levels too shallow, well short of the real outer card. Fixed by
+re-targeting the selector at `div[style*="2a2f3a"]`, the outer card's own hardcoded fallback hex
+(`border:'.5px solid var(--bdr,#2a2f3a)'`), which `cardHead()` never writes and so stays unique to
+the one div these tests actually need. The scoping/wiring logic each test checks (View-As-Role
+store scoping, the verdict-line nav click) is unaffected — confirmed by reading what each test
+actually asserts before touching its selector, per CLAUDE.md's "fix the test to match the new
+correct output, only when it's presentation, not logic" rule.
+
+### Verification
+
+- `npm run build` clean; eager-payload budget **786.54 KB of 850 KB** (786.56 KB immediately after
+  the at-a-glance.js edits, then 786.54 KB after the CSS token addition — both well within the
+  unchanged 850 KB budget; these conversions reuse components the entry chunk already loads, no
+  new eager dependency).
+- Full `npx vitest run`: **1090 test files / 10343 tests, all green** (after the 3-test selector
+  fix above — re-run individually first to confirm the fix, then the full suite from clean).
+- **Visual verification, not just code review**, per the dispatch's own instruction: `npm run dev`
+  + a scratch Playwright/Chromium script (`/opt/pw-browsers/chromium`, headless, `--no-sandbox`;
+  no `chromium-cli` available in this environment) mounted the real `AtAGlance` component — not a
+  re-implementation — with a mock `ds` (same shape the unit-test fixtures in this file already use:
+  `qsrActSummaryRows`/`glimpseRows`/`opsRows`/`laborRows`/`coachingCycles`/`darRows` for 2 real
+  store locs) in a standalone scratch HTML/JS pair, since this sandbox's own Supabase credentials
+  return zero rows for every tenant table (CLAUDE.md) and the live app would otherwise render only
+  its "no data loaded" placeholder. Screenshotted at 1440×1100 (desktop) and 390×844 (phone) in both
+  `data-mode="light"` and `"dark"` under the already-default `data-theme="daybreak"`. Confirmed
+  directly from the images, not assumed: all 20 top-level cards render the new 18px radius
+  consistently (front-door tiles, the 9 section cards, Intelligence Summary); every front-door
+  tile's header now shows the icon chip + amber left accent (previously only the 9 section headers
+  had this); the Store Leaderboard's top-3/bottom-3 tint and the Action Checklist's priority tint
+  both still read correctly with the new 8px row radius; the grid's wider gap reads as more
+  breathing room without materially reducing density; dark mode shows no washed-out or invisible
+  elements (no white-alpha regression); the phone-width layout collapses to one column per row with
+  no horizontal page scroll. The scratch harness (`__aag_preview.html`/`.jsx`, two throwaway shoot
+  scripts) was deleted before committing — never part of the diff.
+
+### Net effect
+
+Two file-wide structural decisions (a shared card-radius token, a shared card-header renderer)
+replace what would otherwise have been 20 separate local judgment calls, resolving the exact
+"painfully a little at a time" pattern the owner named. Every top-level AAG card is now visually
+one system — same radius, same header language — where before this pass 9 of 20 had one header
+shape and radius value and 11 had another (plus one further local radius hardcode). Tint-as-data
+rows (Leaderboard, Action Checklist) keep their tint, restyled only in radius/bar-thickness around
+it. Full-width exception banners stay a deliberately separate, un-boxed idiom. No data logic, hook,
+nav wiring, or RBAC scoping changed anywhere in the file.
