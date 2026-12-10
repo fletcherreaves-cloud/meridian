@@ -658,7 +658,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     expect(values).toHaveLength(DEFAULT_ROLES.length);
   });
 
-  it('picking "Time Off only" shows the real-lockdown note (explicit Deny for every other panel, independent of role) -- Role stays freely pickable', async () => {
+  it('picking "Time Off only" shows the real-lockdown note (explicit Deny for every other panel, holds below admin/owner) -- Role stays freely pickable', async () => {
     const { container } = await mount(h(AddUserManuallyModal, { onChanged: () => {}, onClose: () => {} }));
     expect(container.textContent).not.toContain('explicit Deny for every other panel');
     const toggleBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Time Off only'));
@@ -667,12 +667,16 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     // not the old role-template approximation (which this test used to assert the honest
     // LIMITATION of). The one remaining, flagged gap is staleness against panels added later.
     expect(container.textContent).toContain('explicit Deny for every other panel');
-    expect(container.textContent).toContain('independent of whatever role they end up with');
+    // ⚠️ CORRECTED 2026-12-10 (dec-panel-override-admin-bypass-2026-12-05) -- this used to assert
+    // 'independent of whatever role they end up with' (i.e. holds even through a promotion to
+    // admin/owner). canSeePanel's precedence was flipped so admin/owner are now the one
+    // exception -- see the dedicated admin/owner-role case right below.
+    expect(container.textContent).toContain('holds through any later role change');
     expect(container.textContent).toContain('🧩 Panel Access');
     // Role is NOT force-reset or disabled (owner correction, 2026-12-07: "Molly > Admin (locked
-    // to Time Off for now)" -- a role of 'admin' plus "Time Off only" is a real, supported
-    // combination; the DENY rows win even over a level-1 role's bypass, so the lockdown holds
-    // regardless of role).
+    // to Time Off for now)" -- a role of 'admin' plus "Time Off only" is still pickable, NOT
+    // blocked -- but it no longer actually locks the person down, per the correction above, so
+    // the UI now warns about it instead of silently letting it look like it works).
     const roleSelect = container.querySelector('select');
     expect(roleSelect.disabled).toBe(false);
     await act(async () => {
@@ -681,6 +685,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
     });
     expect(roleSelect.value).toBe('admin');
+    expect(container.textContent).toContain('will NOT actually confine this person');
   });
 
   it('"Time Off only" + a found profile calls savePanelAccessOverridesBatch with the real DENY-every-other-panel lockdown (not just an ALLOW for time-off), and reports success', async () => {

@@ -95,11 +95,19 @@ describe('buildTimeOffOnlyOverrideRows + canSeePanel — isRestrictedToTimeOffOn
 
   // THE load-bearing property PR #2194 could not claim: this is the exact scenario the dispatch
   // flagged ("if a restricted user's role is ever changed... this person could end up seeing
-  // panels they were never meant to"). The override rows are role-INDEPENDENT (DENY wins even
-  // over a level-1 role's unconditional bypass — canSeePanel, engine/permissions.js) — so a role
-  // change afterward, including a promotion to admin/owner, must not unlock anything.
-  for (const roleId of ['admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm']) {
-    it(`still locked to Time Off only after a role change to "${roleId}" (DENY wins even over a level-1 bypass)`, () => {
+  // panels they were never meant to"). The override rows are role-INDEPENDENT for every role
+  // BELOW the admin/owner tier — a role change afterward among those roles must not unlock
+  // anything.
+  //
+  // ⚠️ CORRECTED 2026-12-10 (decision dec-panel-override-admin-bypass-2026-12-05, resolved on The
+  // Pass) — 'admin'/'owner' used to be IN this loop, asserting the lockdown held even through a
+  // promotion to admin/owner. The owner was walked through two options (DENY wins even over
+  // admin/owner, vs. admin/owner stay unconditionally un-restrictable) and explicitly picked the
+  // latter. canSeePanel's precedence was flipped to match, so that old assertion is now FALSE by
+  // design, not a regression — see the dedicated admin/owner-escape block right after this one,
+  // which pins the new, correct behavior. Do not move 'admin'/'owner' back into this loop.
+  for (const roleId of ['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm']) {
+    it(`still locked to Time Off only after a role change to "${roleId}" (DENY still applies below the admin/owner tier)`, () => {
       const overrides = buildTimeOffOnlyOverrideRows('restricted-1');
       const sees = (panel) => canSeePanel(panel, { roleId, userId: 'restricted-1', roles, overrides });
       expect(sees(PANEL_BY_ID['time-off'])).toBe(true);
@@ -108,6 +116,24 @@ describe('buildTimeOffOnlyOverrideRows + canSeePanel — isRestrictedToTimeOffOn
       // own Settings/Panel Manager, which only level-1 roles see at all) — still denied.
       expect(sees(PANEL_BY_ID['settings'])).toBe(false);
       expect(sees(PANEL_BY_ID['panel-manager'])).toBe(false);
+    });
+  }
+
+  // The admin/owner carve-out, pinned explicitly (dec-panel-override-admin-bypass-2026-12-05):
+  // the exact same override rows that hold for every other role are deliberately NOT consulted
+  // once this person's role is admin/owner — canSeePanel's level-1 bypass short-circuits before
+  // the DENY lookup ever runs. This is the one named exception, not an oversight; it mirrors
+  // "admin/owner stay unconditionally un-restrictable" everywhere else in the app.
+  for (const roleId of ['admin', 'owner']) {
+    it(`a role change to "${roleId}" DELIBERATELY unlocks everything — admin/owner are never restricted`, () => {
+      const overrides = buildTimeOffOnlyOverrideRows('restricted-1');
+      const sees = (panel) => canSeePanel(panel, { roleId, userId: 'restricted-1', roles, overrides });
+      expect(sees(PANEL_BY_ID['time-off'])).toBe(true); // still true — never relied on the override for this
+      expect(isRestrictedToTimeOffOnly(sees)).toBe(false); // no longer "restricted" — they see everything
+      expect(sees(PANEL_BY_ID['settings'])).toBe(true);
+      expect(sees(PANEL_BY_ID['panel-manager'])).toBe(true);
+      // Every other registered panel also resolves open, not just the two spot-checks above.
+      for (const p of PANELS) expect(sees(p)).toBe(true);
     });
   }
 

@@ -75,11 +75,37 @@ describe('canSeePanel — composed gate, parity with today\'s inline formula whe
     })).toBe(false);
   });
 
-  it('an explicit DENY override wins even for a level-1 role (the whole point of ask #1)', () => {
+  // ⚠️ CORRECTED 2026-12-10 (decision dec-panel-override-admin-bypass-2026-12-05, resolved on The
+  // Pass) — this test used to assert the OPPOSITE: that a DENY override wins even for a level-1
+  // role. The owner was given two options (1: DENY wins even over admin/owner; 2: admin/owner
+  // stay unconditionally un-restrictable) and picked option 2 verbatim ("I think 2 is the better
+  // choice"). canSeePanel's precedence was flipped to match — the level-1 bypass now runs BEFORE
+  // the override lookup. Do not revert this test to the old assertion.
+  it('an explicit DENY override is IGNORED for a level-1 role — admin/owner stay unconditionally un-restrictable', () => {
     const overrides = [{ scope_type: 'user', scope_id: 'owner-1', panel_id: 'settings', mode: 'deny' }];
-    expect(canSeePanel(PANEL_BY_ID.settings, { roleId: 'owner', userId: 'owner-1', roles, overrides })).toBe(false);
-    // Unaffected for every other owner login.
-    expect(canSeePanel(PANEL_BY_ID.settings, { roleId: 'owner', userId: 'owner-2', roles, overrides })).toBe(true);
+    expect(canSeePanel(PANEL_BY_ID.settings, { roleId: 'owner', userId: 'owner-1', roles, overrides })).toBe(true);
+    expect(canSeePanel(PANEL_BY_ID.settings, { roleId: 'admin', userId: 'owner-1', roles, overrides: [
+      { scope_type: 'user', scope_id: 'owner-1', panel_id: 'settings', mode: 'deny' },
+    ] })).toBe(true);
+  });
+
+  it('an explicit DENY override still applies to every role below the admin/owner tier', () => {
+    // 'crew-schedule' is plainly visible to gm by default (perm:'analytics.store', which gm
+    // holds, and not in gm.disabledPanels) — same baseline fact the sibling wiring test file
+    // (dispatch-panel-access-overrides-wiring-2026-12-06.test.js) already pins for this panel.
+    const overrides = [{ scope_type: 'user', scope_id: 'gm-1', panel_id: 'crew-schedule', mode: 'deny' }];
+    expect(canSeePanel(PANEL_BY_ID['crew-schedule'], { roleId: 'gm', userId: 'gm-1', roles, overrides })).toBe(false);
+    // Unaffected for every other gm login.
+    expect(canSeePanel(PANEL_BY_ID['crew-schedule'], { roleId: 'gm', userId: 'gm-2', roles, overrides })).toBe(true);
+  });
+
+  it('a role-scoped DENY targeting the admin/owner role ids themselves is also ignored', () => {
+    const overrides = [
+      { scope_type: 'role', scope_id: 'admin', panel_id: 'settings', mode: 'deny' },
+      { scope_type: 'role', scope_id: 'owner', panel_id: 'settings', mode: 'deny' },
+    ];
+    expect(canSeePanel(PANEL_BY_ID.settings, { roleId: 'admin', roles, overrides })).toBe(true);
+    expect(canSeePanel(PANEL_BY_ID.settings, { roleId: 'owner', roles, overrides })).toBe(true);
   });
 
   it('an explicit ALLOW override grants a panel the role\'s own template would otherwise hide (ask #2\'s real gap)', () => {

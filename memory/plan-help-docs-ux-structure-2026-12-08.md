@@ -67,8 +67,14 @@ environment" — the opposite of what the lockdown was built to feel like.
 `src/engine/permissions.js`'s `timeOffLockdownPanelIds()`/`buildTimeOffOnlyOverrideRows()` (PR
 #2194, 2026-12-06) is a genuine hard lockdown: an explicit `panel_access_overrides` DENY row for
 **every** registered panel except `time-off`, plus one ALLOW for `time-off` itself. `canSeePanel`'s
-own precedence means a DENY wins even over a level-1 role's unconditional bypass — this is real,
-not a role-template approximation. That also means it denies `kb`, `troubleshoot`, `workflow`, and
+precedence (as of this writing, pre-2026-12-10) meant a DENY won even over a level-1 role's
+unconditional bypass. ⚠️ **Corrected 2026-12-10** (decision
+`dec-panel-override-admin-bypass-2026-12-05`): admin/owner are now unconditionally un-restrictable,
+so that specific phrasing no longer holds AT the admin/owner tier — but it is still exactly true
+for the Time Off invite flow this finding is about, since that flow pins the new person to
+`manager` (well below level 1), not to admin/owner. See
+`memory/finding-panel-override-admin-bypass-decision-2026-12-10.md`. This also means it denies
+`kb`, `troubleshoot`, `workflow`, and
 `role-explainer` — the entire help system documented in Part 0. **A Time-Off-only employee has
 exactly one panel and zero self-serve help.** Their only path to any question not answered inside
 the Time Off panel itself is `TimeOffHelpModal` — ask a human and wait.
