@@ -2,7 +2,7 @@
 // audience). Supabase's built-in magic-link mailer (mailer_templates_magic_link_content,
 // config/auth) is ONE static template for every signInWithOtp() send — it can't tell a brand-new
 // Time Off-only invite (Ryan/Gary's AS/SM-AM-DM crew) apart from a full-access invite (Ryan,
-// Gary, ZuKarr, Molly) or a routine repeat login. This function takes over as the exclusive
+// Gary, ZüKarr, Molly) or a routine repeat login. This function takes over as the exclusive
 // sender for every GoTrue auth email once the hook is enabled (hook_send_email_enabled=true,
 // hook_send_email_uri -> this function's URL) and picks the right copy per recipient.
 //
@@ -43,7 +43,7 @@ const HOOK_SECRET = (Deno.env.get('SEND_EMAIL_HOOK_SECRET') || '').replace(/^v1,
 const RESEND_URL = 'https://api.resend.com/emails';
 // Real verified sending domain -- same one send-push/index.ts already uses in production. Was
 // 'onboarding@resend.dev' (Resend's own sandbox test domain), found 2026-12-10 to be the actual
-// reason a real invite (ZuKarr, zukarreaves@zoho.com) never arrived: Resend's sandbox sender can
+// reason a real invite (ZüKarr, zukarreaves@zoho.com) never arrived: Resend's sandbox sender can
 // ONLY deliver to the Resend account owner's own verified email, and silently/explicitly rejects
 // every other recipient (403) -- it was never going to work for a real second recipient, no
 // matter how many times the invite was re-sent. equipment-survey/index.ts has the identical bug

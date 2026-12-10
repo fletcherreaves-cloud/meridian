@@ -191,7 +191,7 @@ const DEF_SETTINGS={
     trendDamp:0.5, trendCap:8,
   },
   supervisorGroups:{
-    // MCDOK — Oklahoma. Reassigned 2026-10-05 (owner-provided org chart): ZuKarr Eaves
+    // MCDOK — Oklahoma. Reassigned 2026-10-05 (owner-provided org chart): ZüKarr Eaves
     // promoted from GM (Tishomingo) to Supervisor, taking 3708/24471 from Robert Spencer and
     // 43380 from Ashley Podraza; Robert Spencer also picks up 13113 (from Ashley) and 35064
     // (from Steven Vaughn). This flat map is only the zero-Supabase-row fallback/seed — the
@@ -206,7 +206,7 @@ const DEF_SETTINGS={
     'Ashley Podraza':    ['5985','10422','33109'],
     'Steven Vaughn':     ['10915','33704','34222'],
     'Amanda Estrada':    ['11657','20475','31357'],
-    'ZuKarr Eaves':      ['3708','24471','43380'],
+    'ZüKarr Eaves':      ['3708','24471','43380'],
     // Emerald Arches — Florida
     'Brad Denley':       ['6178','6838','10034','35242','37566','38609','43701']
   },
