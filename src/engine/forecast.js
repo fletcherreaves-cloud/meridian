@@ -2524,22 +2524,52 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
   // ── New Store Launch Plan short-circuit (memory/project-new-store-launch-planner.md) ──────
   // A store with a real comparable-store ramp plan (new_store_launch_plan, built by the Launch
   // Planner tool) but no usable real trading history yet — e.g. 44689/Lindsay before its
-  // 2026-11-14 opening — has nothing for ANY model below to work from: ae/ewma/simple/dow/di all
+  // 2026-11-16 opening — has nothing for ANY model below to work from: ae/ewma/simple/dow/di all
   // key off `_locLaborRows`, which is empty, so every one of them returns 0 or falls through.
   // `fetchRampSales` above only ever substitutes a LY figure (65% of district DOW average) and
   // only once `ageDays>0`, which a store with zero rows never reaches — so without this, a
   // genuinely-ramp-modeled store (real $/week assumption, real day-of-week shape from its real
   // predecessor) silently showed 0 everywhere Monthly Projections/Forecast Accuracy/etc. read it.
-  // Checked BEFORE the model dispatch below (a model "trained" on zero real rows is meaningless
-  // regardless of which one the store happens to be assigned) but gated tightly: only when this
-  // exact (loc,date) has a real plan row AND the store has nothing real to forecast from
-  // otherwise (`noLYData` AND zero real rows for this loc) — so a store that starts accumulating
-  // real trading data (even inside the plan's own date window) stops being short-circuited the
-  // moment it has real history, and every other store (no launchPlanByLoc entry at all) is
-  // completely unaffected.
+  // Checked BEFORE the model dispatch below (a model "trained" on too little real history is
+  // meaningless regardless of which one the store happens to be assigned).
+  //
+  // GRADUATION (2026-12-10, Calloway dispatch — graduated hand-off, not a binary one): the
+  // original gate was `_locLaborRows.length===0` — the INSTANT the store had even one real row,
+  // this short-circuit stopped firing and every date fell straight to the model dispatch below.
+  // For an unassigned new store (no DEFAULT_MODEL_ASSIGNMENTS entry, no backtest possible yet)
+  // that dispatch lands on `getModelAssignment`'s own `dow` fallback, whose `lyRaw` comes from
+  // `fetchRampSales` — the SAME crude "65% of district DOW average" placeholder this engine's
+  // own file header (new-store-ramp.js) calls out as "wrong for Lindsay". Worse, `forecastSimple`
+  // below (the house's Simple-wins trailing model) itself refuses to run under 14 real trailing
+  // days ("not enough trailing history to be simple-proven") — so a store that graduated at 1
+  // real day got handed off to neither the ramp model nor a real Simple forecast for its first
+  // ~3 weeks, just the crude district-average fallback.
+  // Fix: stay on the launch plan — blending toward the real Simple trailing forecast as real
+  // history accumulates — through a real graduation window, not a single row. `LAUNCH_GRADUATION_DAYS`
+  // reuses the Simple family's own heaviest-weighted window (T3W, smart-targets.js's
+  // `weightedRecencyProjection`, weight 0.5) as full graduation, not an invented number; blending
+  // only starts once `forecastSimple` itself has enough (its own 14-day gate) to speak at all —
+  // before that, this still returns the pure ramp figure, identical to the original behavior.
+  // Still gated to exactly the dates the Launch Planner's own model actually covers
+  // (`ds.launchPlanByLoc[loc][date]` — no entry past the plan's own `maxDays` window) and to a
+  // store with no real LY to speak of (`noLYData` — true for virtually all of a new store's first
+  // year regardless of ageDays, since `fetchLY`'s literal year-ago lookup has nothing to find) —
+  // every other store (no launchPlanByLoc entry at all) is completely unaffected either way.
+  const LAUNCH_GRADUATION_DAYS = 21; // T3W — Simple's heaviest-weighted, shortest trailing window
   const _launchPlanDay = ds.launchPlanByLoc && ds.launchPlanByLoc[loc] && ds.launchPlanByLoc[loc][dKey(date)];
-  if (_launchPlanDay && noLYData && _locLaborRows.length === 0) {
-    const _lpVal = Math.round(_launchPlanDay.effective);
+  const _rampAgeDays = _launchPlanDay ? storeAgeDays(ds.laborRows || [], loc) : 0;
+  if (_launchPlanDay && noLYData && _rampAgeDays < LAUNCH_GRADUATION_DAYS) {
+    const _lpRampVal = Math.round(_launchPlanDay.effective);
+    // Blend toward the real Simple trailing forecast as real history accumulates. forecastSimple
+    // itself returns null under 14 real trailing days, so days 0-13 are always pure ramp
+    // regardless of `_rampWeight` below; days 14-20 blend; day 21+ has already fallen out of this
+    // branch entirely (graduated to the normal model dispatch, same as every established store).
+    const _lpSimple = _rampAgeDays > 0 ? forecastSimple(_locLaborRows, loc, date, sodOf(date)) : null;
+    const _rampWeight = (_lpSimple && _lpSimple.sales > 0)
+      ? Math.max(0, 1 - _rampAgeDays / LAUNCH_GRADUATION_DAYS) : 1;
+    const _lpVal = (_rampWeight < 1)
+      ? Math.round(_lpRampVal * _rampWeight + _lpSimple.sales * (1 - _rampWeight))
+      : _lpRampVal;
     const _lpFut = date > sodOf(new Date());
     const _lpAct = _lpFut ? 0 : (fetchRow(_qsrActIdx(ds), loc, date, 'sales') || 0);
     const _lpVarPct = _lpAct > 0 ? (_lpAct - _lpVal) / _lpAct : null;
@@ -2548,13 +2578,14 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
       date, loc, forecast: _lpVal, ly: 0, lyAdj: _lpVal, t2: 0, t4: 0, t6: 0,
       actual: _lpAct,
       // goal = forecast, not _goalOf(lyRaw) — there's no real prior year to grow from for a
-      // brand-new store; the launch plan's own projection IS the target.
+      // brand-new store; the launch plan's (blended) own projection IS the target.
       goal: _lpVal,
       varPct: _lpVarPct, pass: _lpPass, isFuture: _lpFut, opsFactor: 1, wAdj: 0, m1: _lpVal, m2: _lpVal,
       oepe: _lpFut ? 0 : (metricDaily(ds, loc, date, 'oepe') || 0),
       tpph: _lpFut ? 0 : (metricDaily(ds, loc, date, 'tpph') || 0),
       labor: _lpFut ? 0 : (metricDaily(ds, loc, date, 'laborPct') || 0),
-      actualGC: 0, forecastGC: 0, lyGC: 0, noLYData: true, modelUsed: 'launch-plan',
+      actualGC: 0, forecastGC: 0, lyGC: 0, noLYData: true,
+      modelUsed: _rampWeight < 1 ? 'launch-plan-blend' : 'launch-plan',
     };
   }
   // ── Enhancement 5: Event Registry ────────────────────────────────────────
