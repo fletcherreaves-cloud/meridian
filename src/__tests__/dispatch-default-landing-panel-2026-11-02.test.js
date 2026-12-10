@@ -1,17 +1,18 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
 // Owner request 2026-11-02: "give users a setting to decide which panel they see first."
-// Covers the Settings UI (management.js's Appearance/"Theme" section) wiring to
-// DEF_SETTINGS.defaultLandingPanel -- the read side (readDefaultLandingPanel + App.js's
-// view/routePanel initializers) is covered separately in routing.test.js and is a pure
-// function, easy to unit test there. This test renders the REAL Settings component (same
-// pattern as settings-panel-access-log.test.js) and exercises the actual dropdown a user
-// would click.
+// Covers the Appearance/"Theme" section wiring to DEF_SETTINGS.defaultLandingPanel -- the read
+// side (readDefaultLandingPanel + App.js's view/routePanel initializers) is covered separately
+// in routing.test.js and is a pure function, easy to unit test there. This test renders the REAL
+// UserSettingsPanel component (same pattern as settings-panel-access-log.test.js) and exercises
+// the actual dropdown a user would click.
+// 2026-12-10 split: Appearance (theme/mode/nav/default landing panel) moved from management.js's
+// Settings to user-settings.js's UserSettingsPanel -- personal preference, not organizational.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { Settings } from '../views/management.js';
+import { UserSettingsPanel as Settings } from '../views/user-settings.js';
 import { DEF_SETTINGS } from '../constants.js';
 import { PANELS } from '../app/panel-registry.js';
 

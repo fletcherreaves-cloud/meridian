@@ -57,6 +57,7 @@ import { analyzeRegisterAudit } from '../utils/register-audit.js';
 // never rendered (store-analytics.js is its only real consumer, and it already imports it directly).
 import { readBlobLocal as _readBlobLocal, normalizeDialedIn as _normalizeDialedIn } from '../lib/blob-sync.js';
 import { Settings } from '../views/management.js';
+import { UserSettingsPanel } from '../views/user-settings.js';
 // Lazy panel with stale-chunk recovery: after a new deploy, an open tab's index.html references old
 // hashed chunk filenames that are gone from the server, so a dynamic import 404s ("Failed to fetch
 // dynamically imported module"). Reload ONCE (throttled) to pull the fresh index.html + chunk map.
@@ -1570,6 +1571,9 @@ function App() {
   useEffect(()=>{ const h=()=>{navHistory.clear();setView('command');goRoute(null);}; window.addEventListener('mf:error-go-home',h); return ()=>window.removeEventListener('mf:error-go-home',h); },[]);
   const [userEvents, setUserEvents]= useState(()=>{try{return JSON.parse(localStorage.getItem('mf_events')||'{}');}catch{return {};}});
   const [showSettings, setShowSettings]= useState(false);
+  // User Settings (2026-12-10 split) -- personal scope, no settings.view gate; see
+  // UserSettingsPanel's own header comment for why.
+  const [showUserSettings, setShowUserSettings]= useState(false);
   // showRanking removed — dispatch #192: replaced by routePanel==='ranking' (see routePanel
   // gate below). rankingDefault stays local state (still passed through as defaultMetric).
   const [rankingDefault, setRankingDefault] = useState('score');
@@ -5190,7 +5194,7 @@ function App() {
     showModelAssign||
     showPMix||showPVSA||showPace||showYearly||showSchedSum||
     showPriorityBrief||
-    showRevIntel||showOpportunity||showSettings||showStoreKB||
+    showRevIntel||showOpportunity||showSettings||showUserSettings||showStoreKB||
     showTargets||showUnifiedTargets||showWhyEngine||showAdminPanel||showScheduling||showMonthlyProj||showFormsReviews||showSage||showSmartTargetsV2||showLaborAnalysis||showSkillsMatrix||showPanelManager||showQuickCapture;
 
   // ── Universal Escape hatch  (v4.215) ────────────────────────────────────
@@ -5222,7 +5226,7 @@ function App() {
       setShowModelAssign(false);
       setShowPMix(false);setShowPVSA(false);
       setShowPriorityBrief(false);
-      setShowRevIntel(false);setShowOpportunity(false);setShowSettings(false);
+      setShowRevIntel(false);setShowOpportunity(false);setShowSettings(false);setShowUserSettings(false);
       // setShowPricingEngine(false) — retired 2026-09-01 with the showPricingEngine state itself
       // (see the comment at its old declaration site above); routePanel!==null already handles
       // Escape for it, same pattern as setShowPlanningHub below.
@@ -5436,6 +5440,10 @@ function App() {
         if(modal==='pricing-engine') perm('analytics.store')&&goRoute('pricing-engine');
         if(modal==='data-manager')   perm('data.opsVisibility')&&setShowDataManager(true);
         if(modal==='settings')       perm('settings.view')&&setShowSettings(true);
+        // No perm gate -- every signed-in role sets their own display name/theme and reads
+        // their own access scope + the Terms they're bound by (2026-12-10 split, same
+        // no-gate reasoning as 'role-explainer'/'legal' just below).
+        if(modal==='user-settings')  setShowUserSettings(true);
         if(modal==='panel-manager')  perm('settings.view')&&setShowPanelManager(true);
         if(modal==='perf-reviews')   perm('reviews.view')&&goRoute('perf-reviews');
         if(modal==='proj')           perm('analytics.forecasting')&&goRoute('proj');
@@ -5670,6 +5678,7 @@ function App() {
         onToggleDevStrip: canViewAsRole ? toggleDevStrip : null,
         onOpenModal: (modal) => {
           if(modal==='settings')     setShowSettings(true);
+          if(modal==='user-settings') setShowUserSettings(true);
           if(modal==='workflow')     setShowWorkflow(true);
           if(modal==='troubleshoot') setShowTroubleshoot(true);
           // 'sage'/'quick-capture' gated via seesPanel (topbar/status-strip audit, 2026-12-08)
@@ -6077,7 +6086,10 @@ function App() {
     )  // close right panel flex-col
 
   , // Modals rendered at root of the flex layout (position:fixed, so location in tree doesn't matter)
-    showSettings &&h(Settings, {settings,onUpdate:saveSettings,onClose:()=>setShowSettings(false),userRole:effectiveRole,isDeveloper,accessibleLocs,onClearAll:handleClearAll,onOpenStoreNotes:()=>setShowStoreKB(true),onOpenAdmin:(perm('users.manage.all')||perm('users.manage.lower'))?()=>setShowAdminPanel(true):null,onOpenRoleExplainer:()=>goRoute('role-explainer')}),
+    showSettings &&h(Settings, {settings,onUpdate:saveSettings,onClose:()=>setShowSettings(false),userRole:effectiveRole,isDeveloper,onClearAll:handleClearAll,onOpenStoreNotes:()=>setShowStoreKB(true),onOpenAdmin:(perm('users.manage.all')||perm('users.manage.lower'))?()=>setShowAdminPanel(true):null}),
+    // onOpenRoleExplainer/onOpenLegal just route -- UserSettingsPanel's own buttons already
+    // call onClose before invoking either, so no second close needed here.
+    showUserSettings &&h(UserSettingsPanel, {settings,onUpdate:saveSettings,onClose:()=>setShowUserSettings(false),userRole:effectiveRole,accessibleLocs,onOpenRoleExplainer:()=>goRoute('role-explainer'),onOpenLegal:()=>goRoute('legal')}),
     // showRanking — Dispatch #192: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside LeaderboardPanel itself; see routePanel==='ranking').
     // Dispatch #203 then merged Record Days/Top-Bottom Performers into that same panel as modes.

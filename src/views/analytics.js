@@ -29,7 +29,7 @@ import { dedupeKeyFor, outcomeDueAtForMonth, gradeOutcome } from '../engine/reco
 import { COACHING_METRICS, openCoachingCycles } from '../engine/coaching-loop.js';
 import { detectAropJumps } from '../engine/pay-events.js';
 import { PayEventModal } from './pay-event-modal.js';
-import { metricSeries, metricAvg, metricDaily, metricSumRatio, ensureLazyFill, isLazyFillPending, isLazyFillError } from '../engine/metric-source.js';
+import { metricSeries, metricAvg, metricDaily, metricSumRatio, ensureLazyFill, isLazyFillPending, isLazyFillError, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError } from '../engine/metric-source.js';
 import { fobSnapshotByStore, pLFoodCostFromRow } from '../engine/eom-inventory.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { computeStoreDataDiscipline, disciplineSummary } from '../engine/waste-discipline.js';
@@ -6316,6 +6316,32 @@ function DialedInPanel({stores, ds, settings, userEvents, onUpdateSettings, onCl
   const [selLoc,   setSelLoc]   = React.useState('all');
   const [storeLog, setStoreLog] = React.useState([]); // per-store calibration results
 
+  // 2026-12-10 fix (owner report: "just tried di calibration" -- 0 succeeded / 27 failed, every
+  // failure's own _diag reading precomputed<35 (21/357 rows had valid LY)). Root cause: calibrateStore
+  // (backtest.js) needs ~764+ days of laborRows for its LY lookback, but laborRows is only EAGERLY
+  // loaded to 400 days (App.js) -- the full 2022+ history is a separate, opt-in "wide" tier
+  // (ensureLazyFillWide('laborRows')) that store-analytics.js/record-day.js trigger on their own "Load
+  // full history" buttons, but this panel never did, so calibration's success was purely a function of
+  // whether some OTHER panel happened to have triggered the wide load earlier in the session. Unlike
+  // those two panels (where the wide load is an opt-in augmentation), Dialed-In Calibration can never
+  // produce a correct result without it, so trigger it automatically on mount instead of behind a
+  // button, and gate "Calibrate All" on it so a run never silently proceeds against the thin 400-day
+  // default. Same isLazyFillWideLoaded/isLazyFillWideError polling convention as store-analytics.js's
+  // deepHistoryState.
+  const [laborHistoryState, setLaborHistoryState] = React.useState(() => (isLazyFillWideLoaded('laborRows') ? 'loaded' : 'idle'));
+  React.useEffect(() => {
+    if (laborHistoryState !== 'idle') return;
+    if (isLazyFillWideLoaded('laborRows')) { setLaborHistoryState('loaded'); return; }
+    ensureLazyFillWide('laborRows');
+    setLaborHistoryState('loading');
+    // Mount-only trigger -- eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  React.useEffect(() => {
+    if (laborHistoryState !== 'loading') return;
+    if (isLazyFillWideLoaded('laborRows')) setLaborHistoryState('loaded');
+    else if (isLazyFillWideError('laborRows')) setLaborHistoryState('error');
+  }, [ds, laborHistoryState]);
+
   // Cloud-persist Dialed-In calibration (issue #118): mf_dialed_in was localStorage-only,
   // so a run on one device (or one Vercel preview origin) never reached any other. Follows
   // the SAME savedAt-guarded pattern as model_backtest_summary/model_period_scoreboard
@@ -6340,6 +6366,10 @@ function DialedInPanel({stores, ds, settings, userEvents, onUpdateSettings, onCl
 
   const runAll = async () => {
     if(!ds||!ds.loaded) return;
+    // 2026-12-10 fix -- never run calibration against the thin 400-day default; a run started
+    // before the wide history resolves would reproduce the exact "0 succeeded / 27 failed"
+    // bug this gate exists to prevent.
+    if(laborHistoryState!=='loaded') return;
     setRunning(true); setProgress(0); setStoreLog([]);
     // RBAC audit finding (2026-12-05): this used to read ds.storeIds -- the full company's
     // store list regardless of the caller's own accessible_locs -- so a Patch-tier Area
@@ -6398,6 +6428,7 @@ function DialedInPanel({stores, ds, settings, userEvents, onUpdateSettings, onCl
 
   const runOne = async (loc) => {
     if(!ds||!ds.loaded) return;
+    if(laborHistoryState!=='loaded') return; // same wide-history gate as runAll
     setRunning(true); setCurStore(STORE_NAMES[loc]||loc); setProgress(0); setComboProgress(0);
     let cal=null;
     try{cal=await calibrateStore(loc,ds,{...settings,_userEvents:userEvents},(done,total)=>setComboProgress(Math.round(done/total*100)));}catch(err){console.warn('Calibration error for',loc,err);}
@@ -6490,8 +6521,13 @@ function DialedInPanel({stores, ds, settings, userEvents, onUpdateSettings, onCl
 
     // Controls
     div({style:{display:'flex',gap:6,padding:'10px 18px',borderBottom:'.5px solid var(--bdr)',flexWrap:'wrap'}},
-      btn({className:'btn btn-a',onClick:runAll,disabled:running||!ds?.loaded,style:{fontWeight:700}},
-        running?'⏳ Calibrating…':'▶ Calibrate All '+stores.length+' Stores'),
+      btn({className:'btn btn-a',
+        onClick:laborHistoryState==='error'?(()=>{setLaborHistoryState('loading');ensureLazyFillWide('laborRows');}):runAll,
+        disabled:running||!ds?.loaded||laborHistoryState==='loading',
+        title:laborHistoryState==='loading'?'Loading full labor history (back to 2022) — calibration needs it for an accurate year-over-year comparison.':
+          laborHistoryState==='error'?'Full labor history failed to load — click to retry.':undefined,
+        style:{fontWeight:700}},
+        running?'⏳ Calibrating…':laborHistoryState==='loading'?'⏳ Loading full history…':laborHistoryState==='error'?'⚠ History load failed — retry':'▶ Calibrate All '+stores.length+' Stores'),
       calibCount>0&&div({style:{display:'flex',alignItems:'center',gap:8}},
         btn({className:'btn btn-sm',onClick:applyAll,disabled:running},'✓ Apply & Enable'),
         div({style:{display:'flex',alignItems:'center',gap:4,fontSize:'10px',color:settings.dialedInEnabled?'#10b981':'var(--text3)'}},
@@ -6660,7 +6696,9 @@ function DialedInPanel({stores, ds, settings, userEvents, onUpdateSettings, onCl
                     return (r.settingsFp&&r.settingsFp!==curFp)?
                       span({style:{fontSize:'9px',color:'#f59e0b'},title:'Settings changed — recalibrate recommended'},'🔄'):null;
                   })(),
-                  btn({className:'btn btn-sm',disabled:running,onClick:()=>runOne(loc)},'↻')
+                  btn({className:'btn btn-sm',disabled:running||laborHistoryState!=='loaded',
+                    title:laborHistoryState!=='loaded'?'Waiting on full labor history to load (back to 2022)…':undefined,
+                    onClick:()=>runOne(loc)},'↻')
                 ))
             );
           }))

@@ -1726,8 +1726,14 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
       // rectangular button it had before -- the gear's glyph is sized a touch larger than the
       // bell's (15px vs the bell's 12px) at the same box size, since '⚙' reads visually lighter
       // than '🔔' and needs the extra size to look equally weighted next to it.
+      // My Settings (2026-12-10 split) -- every role, no perm gate: personal name/theme/access/
+      // Terms, the counterpart to the org-wide ⚙ gear just below which stays settings.view-gated.
+      btn({
+        title:'My Settings',
+        style:circleToggleStyle({color:'var(--text2)',fontSize:'13px'}),
+        onClick:()=>onOpenModal('user-settings')},'👤'),
       (!perm||perm('settings.view'))&&btn({
-        title:'Settings',
+        title:'Organization Settings',
         style:circleToggleStyle({color:'var(--text2)',fontSize:'15px'}),
         onClick:()=>onOpenModal('settings')},'⚙'),
       // Profile menu — consolidates Load, theme, save/restore session, help, user mgmt, Test

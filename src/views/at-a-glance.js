@@ -32,7 +32,7 @@ import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
-import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS } from '../engine/stream-freshness.js';
+import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText } from '../engine/stream-freshness.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
 import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
@@ -1330,18 +1330,47 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     {id:'visit-readiness-today',label:'Visit Readiness',icon:'🛡️',on:true},
     {id:'tracking-to-plan',label:'Tracking to Plan',icon:'⏱',on:true},
     {id:'coaching-loop',label:'Did It Work?',icon:'✓',on:true},
+    // 2026-12-10 fix (owner report: "can we make sure all sections are available to be toggled
+    // on or off") -- these four tiles rendered unconditionally in the grid below with no DEF_SECS
+    // entry at all, so there was no way to turn any of them off from Configure KPI Sections.
+    // Defaulted on:true so nothing changes for an existing user until they explicitly toggle one.
+    {id:'eom-sb',label:'EOM Count Progress',icon:'📦',on:true},
+    {id:'opportunity',label:'Opportunity $',icon:'💰',on:true},
+    {id:'eom-recount',label:'Items Recounted',icon:'🔁',on:true},
+    {id:'count-fob-pulse',label:'Count & FOB Pulse',icon:'📈',on:true},
     {id:'sage',label:'SAGE Scheduled Runs',icon:'🧭',on:true},
     {id:'tolerance',label:'Tolerance Status',icon:'🎯',on:true},
     {id:'manual-pulls',label:'Manual Pull Needed',icon:'📋',on:true},
     {id:'intelligence',label:'Intelligence Summary',icon:'🧠',on:true},
+    // Patch Heatmap/Bullseye are their own top-level grid children (not nested inside
+    // Intelligence Summary), gated only by viewAsAltitude -- no toggle at all until this fix
+    // (owner report, 2026-12-10). Same follow-up for Lock Deadlines/"This Week — District
+    // Projection", both genuinely separable from Projections & Forecasting's own render.
+    {id:'patch-heatmap',label:'Patch Heatmap',icon:'🗺',on:true},
+    {id:'bullseye',label:'Bullseye',icon:'🎯',on:true},
     {id:'projections',label:'Projections & Forecasting',icon:'📈',on:true},
+    {id:'lock-deadlines',label:'Lock Deadlines',icon:'🔒',on:true},
     {id:'sales',label:'Sales & Guest Counts',icon:'💰',on:true},
     {id:'digital',label:'Digital Sales',icon:'📱',on:true},
     {id:'service',label:'Service',icon:'⚡',on:true},
-    {id:'controls',label:'Controls & Labor',icon:'🔒',on:true},
+    // Label corrected to match the tile's own on-screen header (tileHead's real
+    // label:'Controls & Integrity') -- owner report, 2026-12-10: "controls & integrity there
+    // but labeled something else, just rename". Same id, so no toggle state is lost.
+    {id:'controls',label:'Controls & Integrity',icon:'🔒',on:true},
     {id:'fob',label:'FOB & Food Cost',icon:'🍟',on:true},
     {id:'radar',label:'District Pulse',icon:'🎯',on:true},
     {id:'leaderboard',label:'Store Leaderboard',icon:'🏆',on:true},
+    {id:'week-district-projection',label:'This Week — District Projection',icon:'📊',on:true},
+    // Third round, same owner report thread (2026-12-10): "Action Checklist should also be able
+    // to be toggled along with scanner pulse and today's movers... add the loaded data strip to
+    // toggle also." All four were real top-level render blocks with zero gating until now --
+    // the "Sections ☰" control row itself (and the Configure KPI Sections panel it opens) is
+    // deliberately NOT gated by any of these, so turning off Action Checklist can never lock a
+    // user out of turning it back on.
+    {id:'scanner-pulse',label:'Scanner Pulse',icon:'🔎',on:true},
+    {id:'todays-movers',label:"Today's Movers",icon:'📊',on:true},
+    {id:'action-checklist',label:'Action Checklist',icon:'📋',on:true},
+    {id:'loaded-data-strip',label:'Loaded Data',icon:'📂',on:true},
     {id:'labor',label:'Labor (standalone)',icon:'👥',on:false},
   ];
   const [secs,setSecs] = React.useState(()=>{
@@ -1461,10 +1490,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const items=[];
     const worst = worstAuto;
     if(worst?.severity==='crit') items.push({id:'auto_data_stale',priority:'high',
-      text:worst.label+' is '+worst.staleDays+' days old — auto-sync may be down',
+      text:worst.label+' is '+staleAgeText(worst)+' old — auto-sync may be down',
       detail:'Check the daily pull (Signals → Sync), or upload an Operations Report as fallback.'});
     else if(worst?.severity==='warn') items.push({id:'auto_data_warn',priority:'medium',
-      text:worst.label+' is '+worst.staleDays+' days old — verify auto-sync',detail:''});
+      text:worst.label+' is '+staleAgeText(worst)+' old — verify auto-sync',detail:''});
     // Owner decision 2026-11-09 (Rolling Forecast — Commit & Drift): re-pointed from the old
     // single-overwritten-blob lockedProjections (user_settings/org_config 'locked_projections')
     // to forecast_commits -- same slot, same checklist shape, Lock→Commit label only. weekly
@@ -2005,8 +2034,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // #171 — was the same pooled dataAge>14/>7 check as autoItems (same bug, same fix):
     // named per-stream via worstAuto instead of a pooled max that only alarms once every
     // feed is stale simultaneously.
-    if(worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' is '+worstAuto.staleDays+' days old'});
-    else if(worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' is '+worstAuto.staleDays+' days stale'});
+    if(worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' old'});
+    else if(worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' stale'});
     else good.push(dataAge===0?'data loaded today':'data is '+dataAge+'d old');
     // Re-pointed to forecast_commits -- see the matching comment on the auto_locks checklist
     // item above.
@@ -2994,7 +3023,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // small_biz_sat icon, signal-registry.js's product_mix category, labor-tools.js's EWMA
       // series, store-dash.js's LifeLenz-forecast line, etc.) -- a feature-identity color, not a
       // severity token, so it doesn't belong in the good/warn/crit theme ladder.
-      pulse&&perm?.('analytics.store')&&div({
+      secs.find(s=>s.id==='scanner-pulse'&&s.on)&&pulse&&perm?.('analytics.store')&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid #c084fc',
           borderBottom:'.5px solid var(--bdr)',padding:'9px 24px',
           display:'flex',alignItems:'flex-start',gap:12,flexWrap:'wrap',fontSize:'11px',cursor:'pointer'},
@@ -3018,7 +3047,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // above) -- was a full-width low-opacity gold wash (rgba(245,188,0,.06)); now a neutral
       // surface + a solid left accent bar in var(--amber), the same real per-theme gold token
       // this strip's own "Today's Movers" label already renders in.
-      viewAsAltitude!=='store'&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
+      viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
@@ -3064,7 +3093,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // StatusPill's own solid-fill pass just adopted (meridian.css), not the theme's own
       // --crit/--warn (which fails AA contrast as a fill in Daybreak light -- see that file's
       // comment next to --good-fill).
-      allActiveItems.length>0&&div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
+      secs.find(s=>s.id==='action-checklist'&&s.on)&&allActiveItems.length>0&&div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
         padding:'10px 24px'}},
         div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)',marginBottom:6}},
           '📋 Action Checklist ('+allActiveItems.length+' active)'),
@@ -3132,7 +3161,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // space while scrolled. Now that this is normal flow content that scrolls away
       // on its own, that JS-driven collapse no longer serves a purpose — always
       // render at full height.
-      div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
+      secs.find(s=>s.id==='loaded-data-strip'&&s.on)&&div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
         padding:'8px 24px',display:'flex',alignItems:'center',gap:16,flexWrap:'wrap'}},
         div({style:{fontSize:'10px',fontWeight:700,color:'var(--text3)',
           letterSpacing:'.5px',textTransform:'uppercase',flexShrink:0,
@@ -3217,10 +3246,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         secs.find(s=>s.id==='coaching-loop'&&s.on)&&h(CoachingLoopTile,{key:'coaching-loop',ds,onNav}),
 
         // ── SAGE SCHEDULED RUNS TILE (first) ───────────────────
-        h(EOMScoreboardTile,{key:'eom-sb',ds,onOpenModal}),
-        h(OpportunityTile,{key:'opportunity',ds,stores,onOpenModal}),
-        h(ItemsRecountedTile,{key:'eom-recount',onOpenModal}),
-        h(CountFobPulseTile,{key:'count-fob-pulse',ds,onOpenModal}),
+        secs.find(s=>s.id==='eom-sb'&&s.on)&&h(EOMScoreboardTile,{key:'eom-sb',ds,onOpenModal}),
+        secs.find(s=>s.id==='opportunity'&&s.on)&&h(OpportunityTile,{key:'opportunity',ds,stores,onOpenModal}),
+        secs.find(s=>s.id==='eom-recount'&&s.on)&&h(ItemsRecountedTile,{key:'eom-recount',onOpenModal}),
+        secs.find(s=>s.id==='count-fob-pulse'&&s.on)&&h(CountFobPulseTile,{key:'count-fob-pulse',ds,onOpenModal}),
         secs.find(s=>s.id==='sage'&&s.on)&&h(SageRunsTile,{key:'sage'}),
         secs.find(s=>s.id==='tolerance'&&s.on)&&h(ToleranceRollupTile,{key:'tolerance',ds,stores,settings}),
         secs.find(s=>s.id==='manual-pulls'&&s.on)&&h(ManualPullTriggersTile,{key:'manual-pulls',ds,stores}),
@@ -3386,12 +3415,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         // one store being simulated, which would render as a degenerate single-cell/single-dot
         // "distribution." Hidden rather than shown empty of the comparison that's the whole
         // point of either component.
-        viewAsAltitude!=='store'&&div({ key: 'patch-heatmap', style: { gridColumn: '1 / -1' } },
+        viewAsAltitude!=='store'&&secs.find(s=>s.id==='patch-heatmap'&&s.on)&&div({ key: 'patch-heatmap', style: { gridColumn: '1 / -1' } },
           h(PatchHeatmap, { ds, stores, onOpenStore, onCoachingSaved, onPayEventSaved })),
 
         // #274 — Bullseye: distribution-gestalt companion to the heatmap above (gestalt, not
         // lookup — see the component's own header).
-        viewAsAltitude!=='store'&&div({ key: 'bullseye', style: { gridColumn: '1 / -1' } },
+        viewAsAltitude!=='store'&&secs.find(s=>s.id==='bullseye'&&s.on)&&div({ key: 'bullseye', style: { gridColumn: '1 / -1' } },
           h(BullseyeTile, { stores, onOpenStore })),
 
         // ── PROJECTIONS SECTION ──
@@ -3496,7 +3525,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         ))),
 
         // ── LOCK DEADLINE COUNTDOWN ──────────────────────────────────────
-        (()=>{
+        secs.find(s=>s.id==='lock-deadlines'&&s.on)&&(()=>{
           const t=new Date();
           // Weekly deadline: 10 days before next work-week start (next Wed)
           const nextWed=new Date(t);nextWed.setDate(t.getDate()+(3-t.getDay()+7)%7+7);
@@ -4105,7 +4134,11 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       ), // end grid
 
       // ── DISTRICT PROJECTIONS MINI TABLE ────────────────────────
-      !noData&&weekProjections&&(()=>{
+      // 2026-12-10 fix (owner report): this whole block sat outside the tile grid entirely
+      // (its own top-level sibling after "// end grid" above), so it had never had a Configure
+      // KPI Sections entry at all -- not a gating oversight inside an existing section, a
+      // genuinely separate render root with no toggle mechanism until now.
+      !noData&&weekProjections&&secs.find(s=>s.id==='week-district-projection'&&s.on)&&(()=>{
         // weekProjections useMemo computed the projections above — no forecastDay calls here
         const {storeProjs,weekDays,wsKey}=weekProjections;
         const lp=lockedProjections||{};

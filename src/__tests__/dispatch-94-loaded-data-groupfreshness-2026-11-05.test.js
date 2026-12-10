@@ -94,4 +94,23 @@ describe('groupFreshness (task #94)', () => {
     expect(service, 'service group missing').toBeTruthy();
     expect(service.worstSeverity).toBe('ok');
   });
+
+  it('a future-dated row never widens minDate/maxDate past asOf (2026-12-10 fix, owner report: "Sales: Dec 31, 25 – Dec 15, 26")', () => {
+    // This loop used to have NO asOf clamp at all (unlike _latestDateOf()/streamFreshness()
+    // above, which already skip ms > asOfMs) -- a single stale-cached or clock-skewed future row
+    // in any one member stream could drag the whole group's displayed maxDate into the future,
+    // which is never a real "data loaded" state. salesLedger carries one real row (today) and
+    // one bad future row (5 days out, same shape as the live report); the future row must be
+    // excluded from both the range AND the row/store counts it would otherwise inflate.
+    const future = new Date(ASOF); future.setDate(future.getDate() + 5);
+    const ds = {
+      salesLedgerRows: [
+        { loc: '3708', date: D(0) },
+        { loc: '5183', date: future },
+      ],
+    };
+    const sales = groupFreshness(ds, ASOF).find(g => g.group === 'sales');
+    expect(sales.maxDate.getTime()).toBe(D(0).getTime());
+    expect(sales.maxDate.getTime()).toBeLessThanOrEqual(ASOF.getTime());
+  });
 });

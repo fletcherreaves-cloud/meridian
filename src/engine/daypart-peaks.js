@@ -20,6 +20,7 @@
 // this reuses those EXACT proven formulas, just summed across a fixed set of hour_slots instead
 // of a full day.
 import { oepeSeconds } from '../utils/oepe.js';
+import { unpadLoc } from '../constants.js';
 
 // hour_slot convention (CLAUDE.md): "HH:00" string = the END of that hour's block (e.g. "08:00"
 // = the 7am-8am block). Breakfast 7-9am = the 7-8am + 8-9am blocks; Lunch 11am-2pm = 11-12 + 12-1
@@ -43,7 +44,20 @@ const _SLOT_TO_DAYPART = Object.fromEntries(
 // first (CLAUDE.md: "metricSumRatio... sums the raw legs across the range" is the correct shape
 // for a rate metric; a mean-of-daily-ratios lets a single low-volume day skew the result).
 export function aggregateAutoPeaks(rows, loc, range) {
-  const locStr = String(loc || '').trim();
+  // 2026-12-10 fix (owner report: "3 Peaks" TPPH still blank -- the exact symptom this file's
+  // own header says it was built to fix, never actually resolved). Root cause: loc matching here
+  // was a raw string compare with no zero-padding normalization, while ds.daypartActivityRows'
+  // rows come straight off qsr_daily_activity with loc zero-padded to 7 chars ("0010422") and
+  // every caller passes the short, UI-facing loc ("10422") -- so this loop never matched a single
+  // row for ANY store, hasAuto was always false, and autoFirstPeaks() silently fell all the way
+  // back to the stale manual peaks_rows upload every time, which is exactly the "TPPH never
+  // non-zero" table this whole auto-derivation exists to route around. Measured live against
+  // production qsr_daily_activity for loc 0010422: real actual_punched_hours/transactions values
+  // exist and sum to a real, sane TPPH (~6.18) over the trailing-window data that IS present.
+  // Same trap CLAUDE.md already documents for this exact table ("Any code reading
+  // qsr_daily_activity... rows directly must normalize loc before matching it against a
+  // UI-supplied loc list") -- fixed here with the canonical unpadLoc, not a new local copy.
+  const locStr = unpadLoc(loc);
   const s = range?.s ? new Date(range.s) : null;
   const e = range?.e ? new Date(range.e) : null;
   if (e) e.setHours(23, 59, 59, 999);
@@ -60,7 +74,7 @@ export function aggregateAutoPeaks(rows, loc, range) {
   }
 
   for (const r of rows) {
-    if (String(r.loc || '').trim() !== locStr) continue;
+    if (unpadLoc(r.loc) !== locStr) continue;
     const dp = _SLOT_TO_DAYPART[r.hour_slot];
     if (!dp) continue;
     const dt = r.dt instanceof Date ? r.dt : new Date(String(r.dt) + 'T00:00:00');
