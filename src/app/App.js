@@ -408,6 +408,7 @@ import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly } from './pane
 import { SwingAlarm } from '../components/SwingAlarm.js';
 import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../components/ModalShell.js';
 import { parseRoute, pushRoute, onRouteChange, readDefaultLandingPanel } from './routing.js';
+import { createNavHistory } from './nav-history.js';
 import { buildSwingFeed, acknowledge, pruneAcks, ACK_SETTING_KEY } from '../engine/swing-feed.js';
 import { newsContextFor, metricContextFor } from '../engine/swing-context.js';
 // LocationIntelligence — dispatch #206: was a static top-level import; lazy-wrapped as part of
@@ -1411,7 +1412,22 @@ function App() {
     // view values, handled by view's own initializer above, not a routePanel id.
     return readDefaultLandingPanel();
   });
-  const goRoute = (id) => { pushRoute(id); setRoutePanel(id); };
+  // In-app back-navigation stack (owner ask 2026-12-10: "the back arrow... always go right back
+  // to the previous panel the user was on rather than straight to home"). Separate from, and
+  // additive alongside, routing.js's own browser-history mechanism above -- that one is scoped
+  // deliberately narrowly to panel-registry.js's route:true ids for shareable deep links, and its
+  // own header comment explains why it never calls history.back() itself. This stack is an
+  // in-memory App-level "where did I actually come from" trail: it tracks EVERY destination
+  // (routePanel OR top-level view/store), not just the route:true subset, and goBack() below pops
+  // it. goRoute keeps calling pushRoute so routePanel stays URL-synced exactly as before; this
+  // only adds a push onto the nav-history stack first, and only when actually opening something
+  // -- goRoute(null) (closing, used by a handful of internal redirects/resets) is unchanged and
+  // never pushes. captureDestination/restoreDestination/pushDestination/goBack are defined below,
+  // once every piece of lifted "which tab/scope was this panel on" state they need to snapshot is
+  // in scope (schedTab, planningTab, eomInitialMode, etc.) -- goRoute's own body isn't actually
+  // INVOKED until a later click/effect, by which point this render's pushDestination const is
+  // already initialized, so the forward reference here is safe (same reasoning as goStore below).
+  const goRoute = (id) => { if (id) pushDestination(); pushRoute(id); setRoutePanel(id); };
   // Crash reporting (owner ask 2026-12-08, memory/finding-crash-reporting-2026-12-08.md) — a
   // plain window global, same convention as window.__MERIDIAN_VERSION__ (changelog-latest.js)
   // just above in this file's own imports -- ErrorBoundary (features/session.js) and the two
@@ -1525,7 +1541,10 @@ function App() {
   // so it can't call them directly. This does exactly what the Home nav item does (same
   // dispatch-home-nav-clears-route-panel-2026-11-02 fix): leave the broken view, clear any open
   // route panel, land on Command.
-  useEffect(()=>{ const h=()=>{setView('command');goRoute(null);}; window.addEventListener('mf:error-go-home',h); return ()=>window.removeEventListener('mf:error-go-home',h); },[]);
+  // Error-reset also clears the back-navigation stack (navHistory, below) -- whatever the user
+  // was doing when this fired is exactly what's suspect, so "back" after a forced reset should
+  // land on the fresh Home it just reset to, not replay the errored trail.
+  useEffect(()=>{ const h=()=>{navHistory.clear();setView('command');goRoute(null);}; window.addEventListener('mf:error-go-home',h); return ()=>window.removeEventListener('mf:error-go-home',h); },[]);
   const [userEvents, setUserEvents]= useState(()=>{try{return JSON.parse(localStorage.getItem('mf_events')||'{}');}catch{return {};}});
   const [showSettings, setShowSettings]= useState(false);
   // showRanking removed — dispatch #192: replaced by routePanel==='ranking' (see routePanel
@@ -1785,7 +1804,11 @@ function App() {
   // same content). Runs on mount (initial URL) and on every routePanel change (in-app
   // goRoute('fob-eom') calls, browser back/forward through old history entries).
   React.useEffect(() => {
-    if(routePanel==='fob-eom'){setFobAnalysisInitialMode('eom');goRoute('fob-analysis');}
+    // Bypasses goRoute (and its back-stack push) on purpose -- 'fob-eom' never actually renders
+    // (no routePanel==='fob-eom' branch below), so pushing it onto the nav-history stack would leave a
+    // dead entry that re-triggers this same redirect (and pushes another) the moment goBack()
+    // ever restored it. This is a same-tick id substitution, not a real navigation the user took.
+    if(routePanel==='fob-eom'){setFobAnalysisInitialMode('eom');pushRoute('fob-analysis');setRoutePanel('fob-analysis');}
   }, [routePanel]);
   // showSMGVoice — dispatch #206: replaced by routePanel==='smg-voice' (see routePanel above).
   const [showLaborAnalytics,  setShowLaborAnalytics]  = useState(false);
@@ -4189,7 +4212,71 @@ function App() {
     [scopedStores, locScope]
   );
 
-  const goStore=(s,tab)=>{setSelStore(s&&s.loc?s.loc:s);setView('store');setStoreDashInitialTab(tab||'overview');};
+  // ── In-app back-navigation stack (owner ask 2026-12-10) ─────────────────────────────────────
+  // See goRoute's own comment above (and nav-history.js's header) for why this is separate from
+  // routing.js's browser-history mechanism. A "destination" snapshots every piece of lifted tab/
+  // scope state a panel reads on open, not just view/routePanel/selStore, so restoring one looks
+  // exactly like it did when the user left -- e.g. landing back on Scheduling Hub's Retention
+  // tab, not its default Scheduling tab, if that's genuinely where they were.
+  const captureDestination = () => ({
+    view, routePanel, selStore, storeDashInitialTab,
+    schedTab, planningTab, crewTab, signalsTab, forecastReportsTab,
+    perfReviewsEntry, eomInitialMode, eomInitialStore, aboveStoreInit,
+    eventsView, calInitScope, fobAnalysisInitialMode, rankingDefault,
+    leaderboardMode, briefScope, visitReadyInit, weeklyCountStatusInit,
+    smgVoiceInit, tqInitialType,
+  });
+  const restoreDestination = (dest) => {
+    if (!dest) return;
+    setSelStore(dest.selStore);
+    setStoreDashInitialTab(dest.storeDashInitialTab);
+    setSchedTab(dest.schedTab);
+    setPlanningTab(dest.planningTab);
+    setCrewTab(dest.crewTab);
+    setSignalsTab(dest.signalsTab);
+    setForecastReportsTab(dest.forecastReportsTab);
+    setPerfReviewsEntry(dest.perfReviewsEntry);
+    setEomInitialMode(dest.eomInitialMode);
+    setEomInitialStore(dest.eomInitialStore);
+    setAboveStoreInit(dest.aboveStoreInit);
+    setEventsView(dest.eventsView);
+    setCalInitScope(dest.calInitScope);
+    setFobAnalysisInitialMode(dest.fobAnalysisInitialMode);
+    setRankingDefault(dest.rankingDefault);
+    setLeaderboardMode(dest.leaderboardMode);
+    setBriefScope(dest.briefScope);
+    setVisitReadyInit(dest.visitReadyInit);
+    setWeeklyCountStatusInit(dest.weeklyCountStatusInit);
+    setSmgVoiceInit(dest.smgVoiceInit);
+    setTqInitialType(dest.tqInitialType);
+    setView(dest.view);
+    setRoutePanel(dest.routePanel);
+    pushRoute(dest.routePanel || null); // keep the URL in sync, same contract goRoute/pushRoute keep elsewhere
+  };
+  // The stack itself lives in nav-history.js (framework-free, directly unit-tested there) --
+  // held in a plain ref (same "mutable, never triggers its own re-render" pattern as dsRef/
+  // darFetchRef elsewhere in this file) and created once per mount, never recreated on re-render.
+  // `capture`/`restore`/`goHome` are reassigned to THIS render's closures on every render below
+  // so a push()/goBack() triggered later always sees current state, never whatever state existed
+  // at the first render that constructed this object.
+  const navHistoryRef = useRef(null);
+  if (!navHistoryRef.current) navHistoryRef.current = createNavHistory();
+  const navHistory = navHistoryRef.current;
+  navHistory.capture = captureDestination;
+  navHistory.restore = restoreDestination;
+  navHistory.goHome = () => { setSelStore(null); setView('command'); setRoutePanel(null); pushRoute(null); };
+  // pushDestination — called by goRoute (when opening a routePanel id) and goStore (below),
+  // plus the handful of raw `setView(...)` call sites that bypass both (sidebar Home/District
+  // nav in shell.js, AtAGlance's onNav 'district' branch), so every navigation action that moves
+  // to a NEW destination pushes the PRIOR one first, per the same contract everywhere else.
+  const pushDestination = () => navHistory.push();
+  // goBack — the shared handler every onClose/onBack call site below now uses. Falls back to
+  // "go home" on an empty stack (fresh load, a deep link, a notification/SAGE open with no real
+  // prior in-app destination, or the user already at the true top) -- never a crash, never a
+  // broken/blank screen; see nav-history.js's own goBack() for that fallback.
+  const goBack = () => navHistory.goBack();
+
+  const goStore=(s,tab)=>{pushDestination();setSelStore(s&&s.loc?s.loc:s);setView('store');setStoreDashInitialTab(tab||'overview');};
 
   // #208 — re-fetch coaching_cycles after a coaching modal saves (start OR record-follow-up),
   // so a just-recorded verdict clears its Needs Attention item immediately instead of waiting
@@ -5244,6 +5331,11 @@ function App() {
     h(AppSidebar,{
       view, setView,
       routePanel, goRoute,
+      // pushDestination -- back-navigation stack (owner ask 2026-12-10, above). Home/District
+      // View are the only two sidebar nav items that flip `view` directly via the raw setView
+      // prop above rather than through goRoute/goStore (which already push), so AppSidebar calls
+      // this itself, once, right before each of those two, to keep the same contract.
+      pushDestination,
       selStore, setSelStore,
       stores, ds, settings,
       loadMsg,
@@ -5617,7 +5709,10 @@ function App() {
         // (AtAGlance's own Controls & Integrity header) that genuinely IS a top-level view
         // (view==='district'&&...h(DistrictGrid,...) below) -- keep it on setView; everything
         // else routes through goRoute like every other panel-open call in this file already does.
-        onNav:v=>{ if(v==='district') setView(v); else goRoute(v); },
+        // 'district' is a raw `view` switch (not a routePanel id), so it bypasses goRoute's own
+        // push -- push the prior destination here directly, same back-stack contract as every
+        // other navigation in this file (owner ask 2026-12-10, back-navigation stack above).
+        onNav:v=>{ if(v==='district'){ pushDestination(); setView(v); } else goRoute(v); },
         onOpenModal:(modal)=>{
           if(modal==='ranking'||modal.startsWith('ranking:')){
             setRankingDefault(modal.includes(':')?modal.split(':')[1]:'score');
@@ -5639,7 +5734,13 @@ function App() {
           else if(modal==='scanner')perm('analytics.store')&&(setSignalsTab('scanner'),goRoute('signals'));
         }}),
       view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,dateRange,userEvents,onSelectStore:goStore}),
-      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||stores[0],ds,settings,allStores:stores,onBack:()=>{setView('district');setSelStore(null);},onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
+      // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,
+      // regardless of whether the user actually arrived here from District/Org/Patch view or from
+      // inside some other panel's drill-down (goStore is called from a dozen+ places). Now goBack()
+      // (owner ask 2026-12-10, back-navigation stack above), which pops to wherever goStore's own
+      // pushDestination() captured right before this StoreDash opened -- District is still exactly
+      // what it falls back to when that really was the prior destination, or on an empty stack.
+      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
       view==='patch'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'patch'}),
       view==='org'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'operator'}),
       // Dispatch27 Workstream E — the four panels the plan flags as misclassified destinations
@@ -5650,8 +5751,8 @@ function App() {
       routePanel==='dicompare'&&h(RoutePanelShell,{
         title:'⚡ Dialed-In vs Default Comparison',
         subtitle:'Compare forecast accuracy with Dialed-In calibration vs without — see the exact dollar difference and MAPE improvement',
-        onBack:()=>goRoute(null),
-      }, h(DialedInComparisonReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goRoute(null)})),
+        onBack:()=>goBack(),
+      }, h(DialedInComparisonReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack()})),
       // fcst-accuracy / lifelenz-bridge merged into forecast-reports (dispatch #106 Phase B,
       // both now kind:'hub-tab' in panel-registry.js) — ForecastReportsPanel renders whichever
       // of its two internal tabs is active (forecastReportsTab), each reusing
@@ -5660,12 +5761,12 @@ function App() {
       routePanel==='forecast-reports'&&h(RoutePanelShell,{
         title:'🎯 Forecast Reports',
         subtitle:'Forecast Accuracy backtest + MBI vs LifeLenz Accuracy — parent name is a proposal, not yet owner-confirmed (memory/dispatch-106.md)',
-        onBack:()=>goRoute(null),
-      }, h(ForecastReportsPanel,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goRoute(null),initialTab:forecastReportsTab})),
+        onBack:()=>goBack(),
+      }, h(ForecastReportsPanel,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack(),initialTab:forecastReportsTab})),
       routePanel==='proj'&&h(RoutePanelShell,{
         title:'📋 Projection Workspace',
         subtitle:h('span',null,'Double-click any cell to override · 🔒 Lock rows · ✅ Approve · Drill down with ▶',h(InfoIcon,{articleKey:'proj'})),
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
       }, h(ProjectionWorkflow,{stores:scopedStores,ds,settings,userEvents,lockedProjections,onSaveLocked:saveLockedProjections,
         canOwnProjections,userName,userId,projOwnerGrants,onNotifyOwners:notifyPanelOwners,
@@ -5676,18 +5777,18 @@ function App() {
       routePanel==='report'&&h(RoutePanelShell,{
         title:'📊 Date-Range Comprehensive Report',
         subtitle:h('span',null,'Compares all metrics for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
-        onBack:()=>goRoute(null),
-      }, h(DateRangeReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goRoute(null),
+        onBack:()=>goBack(),
+      }, h(DateRangeReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack(),
         // Deep-link into the store's own Store Dashboard -- same goRoute(null)+goStore
         // convention LeaderboardPanel/AttentionPanel already use (close this route panel first,
         // then navigate, so the Store Dashboard doesn't render on top of it).
         onOpenStore:(loc)=>{goRoute(null);goStore(loc);}})),
       // checklist-fill — RoutePanelShell lives inside ChecklistFillPanel itself (same
       // "shell inside the component" pattern as sched-hub/perf-reviews/planning above).
-      routePanel==='checklist-fill'&&h(ChecklistFillPanel,{stores,onClose:()=>goRoute(null)}),
+      routePanel==='checklist-fill'&&h(ChecklistFillPanel,{stores,onClose:()=>goBack()}),
       // pricing-engine — promoted out of Test Kitchen 2026-09-01, same "shell inside the
       // component" pattern (RoutePanelShell now lives inside PricingEnginePanel itself).
-      routePanel==='pricing-engine'&&h(PricingEnginePanel,{stores:scopedStores,ds,onClose:()=>goRoute(null)}),
+      routePanel==='pricing-engine'&&h(PricingEnginePanel,{stores:scopedStores,ds,onClose:()=>goBack()}),
       // Dispatch #55 Part B (Job C Batch 1) — six overlay-to-page conversions. sched-hub,
       // perf-reviews and eom-dashboard carry RoutePanelShell inside their own component (they
       // already rendered their own header chrome). fob-analysis ORIGINALLY had no internal
@@ -5697,22 +5798,22 @@ function App() {
       // renders unwrapped below now, same shape as sched-hub. count-cycle (its own seventh entry
       // in this batch) was retired by dispatch #189, folded into eom-dashboard as a tab — see
       // eomInitialMode below.
-      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores,settings,perm,initialTab:schedTab,onClose:()=>goRoute(null),onPayEventSaved:refreshPayEvents}),
+      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents}),
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
-      routePanel==='planning'&&h(PlanningHubPanel,{ds,stores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goRoute(null),
+      routePanel==='planning'&&h(PlanningHubPanel,{ds,stores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
         canOwnProjections,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
         dataReady:cloudStreamsReady, userId,
-        onClose:()=>{setPerfReviewsEntry(null);goRoute(null);}}),
+        onClose:()=>{setPerfReviewsEntry(null);goBack();}}),
       routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores,ds,settings,initialMode:eomInitialMode,
         initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,
         // Count Cycle's own "🗓 Weekly Count Status report" link (count-cycle-panel.js) —
         // a small, dedicated callback rather than reusing AppSidebar's own onOpenModal (which
         // is an inline literal, not a named binding this scope can reach without a wider edit).
         onOpenModal:(modal)=>{ if(modal==='weekly-count-status') perm('analytics.store')&&goRoute('weekly-count-status'); },
-        onClose:()=>{setEomInitialMode(null);setEomInitialStore(null);goRoute(null);}}),
+        onClose:()=>{setEomInitialMode(null);setEomInitialStore(null);goBack();}}),
       // above-store — Dispatch #160 (panel-contract pass): RoutePanelShell now lives inside
       // AboveStoreOnePager itself, same "shell inside the component" pattern as sched-hub/
       // perf-reviews/eom-dashboard above. aboveStoreInit stays local App state (My Reports
@@ -5728,44 +5829,44 @@ function App() {
       routePanel==='above-store'&&h(AboveStoreOnePager,{ds,settings,userEvents,eventImpact:getEventImpact(),
         initialScope:aboveStoreInit?.scope,initialPeriod:aboveStoreInit?.period,initialPanels:aboveStoreInit?.panels,
         initialView:aboveStoreInit?.view,initialCustomRange:aboveStoreInit?.customRange,
-        onClose:()=>{goRoute(null);setAboveStoreInit(null);}}),
+        onClose:()=>{setAboveStoreInit(null);goBack();}}),
       // 'time-punches' no longer has its own routePanel branch — dispatch #197 folded it into
       // CrewSchedulePanel's Punches tab (crewTab, initialTab above).
-      routePanel==='crew-schedule'&&h(CrewSchedulePanel,{stores,initialTab:crewTab,onClose:()=>goRoute(null)}),
-      routePanel==='pay-rate-history'&&h(PayRateHistoryPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='loss-prevention'&&h(LossPreventionReportPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='custom-reports'&&h(CustomReportBuilderPanel,{ds,stores,can:perm,onClose:()=>goRoute(null)}),
-      routePanel==='controls-food-cost-link'&&h(ControlsFoodCostLinkPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='weather-impact'&&h(WeatherImpactPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='price-change-impact'&&h(PriceChangeImpactPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='location-dossier'&&h(LocationDossierPanel,{ds,stores,userRole:effectiveRole,orgRoles,onClose:()=>goRoute(null)}),
-      routePanel==='item-velocity'&&h(ItemVelocityPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='channel-mix'&&h(ChannelMixPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='labor-opportunity-cost'&&h(LaborOpportunityCostPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='cash-variance-pattern'&&h(CashVariancePatternPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='fob-reference-table'&&h(FobReferenceTablePanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='targets-vs-actual'&&h(TargetsVsActualReportPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='dt-oepe-report'&&h(DtOepeReportPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='daypart-oepe-report'&&h(DaypartOepeReportPanel,{ds,stores,onClose:()=>goRoute(null)}),
-      routePanel==='spot-check-ruler-report'&&h(SpotCheckRulerReportPanel,{stores,onClose:()=>goRoute(null)}),
-      routePanel==='conversion-efficiency'&&h(ConversionEfficiencyPanel,{stores,onClose:()=>goRoute(null)}),
-      routePanel==='oil-efficiency'&&h(OilEfficiencyPanel,{stores,onClose:()=>goRoute(null)}),
-      routePanel==='equipment-layout'&&h(EquipmentLayoutPanel,{stores,onClose:()=>goRoute(null)}),
-      routePanel==='equipment-results'&&h(EquipmentResultsPanel,{stores,onClose:()=>goRoute(null)}),
+      routePanel==='crew-schedule'&&h(CrewSchedulePanel,{stores,initialTab:crewTab,onClose:()=>goBack()}),
+      routePanel==='pay-rate-history'&&h(PayRateHistoryPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='loss-prevention'&&h(LossPreventionReportPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='custom-reports'&&h(CustomReportBuilderPanel,{ds,stores,can:perm,onClose:()=>goBack()}),
+      routePanel==='controls-food-cost-link'&&h(ControlsFoodCostLinkPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='weather-impact'&&h(WeatherImpactPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='price-change-impact'&&h(PriceChangeImpactPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='location-dossier'&&h(LocationDossierPanel,{ds,stores,userRole:effectiveRole,orgRoles,onClose:()=>goBack()}),
+      routePanel==='item-velocity'&&h(ItemVelocityPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='channel-mix'&&h(ChannelMixPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='labor-opportunity-cost'&&h(LaborOpportunityCostPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='cash-variance-pattern'&&h(CashVariancePatternPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='fob-reference-table'&&h(FobReferenceTablePanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='targets-vs-actual'&&h(TargetsVsActualReportPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='dt-oepe-report'&&h(DtOepeReportPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='daypart-oepe-report'&&h(DaypartOepeReportPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='spot-check-ruler-report'&&h(SpotCheckRulerReportPanel,{stores,onClose:()=>goBack()}),
+      routePanel==='conversion-efficiency'&&h(ConversionEfficiencyPanel,{stores,onClose:()=>goBack()}),
+      routePanel==='oil-efficiency'&&h(OilEfficiencyPanel,{stores,onClose:()=>goBack()}),
+      routePanel==='equipment-layout'&&h(EquipmentLayoutPanel,{stores,onClose:()=>goBack()}),
+      routePanel==='equipment-results'&&h(EquipmentResultsPanel,{stores,onClose:()=>goBack()}),
       // Events (Events Phase 3 (a)) — 'calendar-manager'/'event-impact' no longer have their own
       // showX branches; both redirect here via eventsView (initialView), same shape as crewTab
       // just above. calInitScope keeps flowing through to CalendarManagerPanel exactly as it did
       // under the old EventsAndTagsPanel.
       routePanel==='events'&&h(EventsPanel,{stores:scopedStores,ds,settings,userEvents,onUpdate:saveUserEvents,
         initialView:eventsView,initialCalendarScope:calInitScope,
-        onClose:()=>{goRoute(null);setEventsView('upcoming');setCalInitScope(null);}}),
+        onClose:()=>{setEventsView('upcoming');setCalInitScope(null);goBack();}}),
       // routePanel==='fob-eom' never renders here on purpose — the useEffect above (near
       // fobAnalysisInitialMode's declaration) redirects it into fob-analysis before this
       // switch is reached, so by the time this render runs routePanel is already
       // 'fob-analysis' again with fobAnalysisInitialMode==='eom'.
       routePanel==='fob-analysis'&&h(FOBAnalysisPanel,{stores:scopedStores,ds,settings,
         initialMode:fobAnalysisInitialMode,
-        onClose:()=>{setFobAnalysisInitialMode(null);goRoute(null);},
+        onClose:()=>{setFobAnalysisInitialMode(null);goBack();},
         // onNav (2026-10-12) -- the Emp/Mgr Meals cross-reference into Register Audit (owner-
         // scoped: "cross-reference only... a clickable link to go to actionable data where
         // names could then be seen if desired"). StoreDash only renders when routePanel is
@@ -5782,7 +5883,7 @@ function App() {
       routePanel==='fcst-ref'&&h(RoutePanelShell,{
         title:'📐 Forecasting Reference',
         subtitle:'All calculation formulas, model weights, and calibration parameters',
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
         headerExtra:h('button',{onClick:()=>{const f=document.getElementById('fcst-ref-frame');if(f)f.contentWindow.print();},
           style:{background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',padding:'5px 14px',cursor:'pointer',color:'var(--text)',fontSize:'11px',fontWeight:600}},
@@ -5795,41 +5896,41 @@ function App() {
       // promo-roi's hand-rolled backdrop/header was refactored into RoutePanelShell internally
       // (same treatment as count-cycle-panel.js got in dispatch #55 Part B), so it's called
       // directly too.
-      routePanel==='attention'&&h(AttentionPanel,{stores:scopedStores,ds,dateRange,swingAcks,swingItems,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goRoute(null),onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents}),
-      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds,settings,dateRange,onDateChange:setDateRange,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goRoute(null)}),
+      routePanel==='attention'&&h(AttentionPanel,{stores:scopedStores,ds,dateRange,swingAcks,swingItems,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack(),onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents}),
+      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds,settings,dateRange,onDateChange:setDateRange,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       routePanel==='security'&&h(RoutePanelShell,{
         title:'🔒 Security',
         subtitle:h(InfoIcon,{articleKey:'security_panel_guide'}),
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(SecurityPanel,{userRole:effectiveRole,viewAsScope,assignmentRows:ds?.assignmentRows,onClose:()=>goRoute(null)})),
+      }, h(SecurityPanel,{userRole:effectiveRole,viewAsScope,assignmentRows:ds?.assignmentRows,onClose:()=>goBack()})),
       routePanel==='access-log'&&h(RoutePanelShell,{
         title:'🪪 Access Log',
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(AccessLogPanel,{onClose:()=>goRoute(null)})),
+      }, h(AccessLogPanel,{onClose:()=>goBack()})),
       routePanel==='time-off'&&h(RoutePanelShell,{
         title:'📅 Time Off',
         subtitle:'Vacation & PTO',
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(TimeOffPinGate, null, h(TimeOffPanel,{onClose:()=>goRoute(null),initialApprovalRequestId:timeOffReqId,viewAsRole,viewAsScope}))),
+      }, h(TimeOffPinGate, null, h(TimeOffPanel,{onClose:()=>goBack(),initialApprovalRequestId:timeOffReqId,viewAsRole,viewAsScope}))),
       routePanel==='stream-health'&&h(RoutePanelShell,{
         title:'📡 Stream Health',
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(StreamHealthPanel,{ds,onClose:()=>goRoute(null)})),
+      }, h(StreamHealthPanel,{ds,onClose:()=>goBack()})),
       routePanel==='signals'&&h(RoutePanelShell,{
         title:'📡 Signals',
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
       }, h(SignalsPanel,{ds,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab,canSeeAnalystTabs:perm('analytics.signalsLab')})),
-      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goRoute(null)}),
+      routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
         title:'Morning Intelligence Brief',
         subtitle:h('span',null,'Correlation engine · 12 rules · '+Object.keys(STORE_NAMES).length+' stores · Sorted by priority',h(InfoIcon,{articleKey:'morning_brief_guide'})),
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
       }, h(MorningBriefPanel,{ds,settings,customSignalDefs,darRows,refreshDar,effectiveRole})),
       // Curated Home Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §2, task #92) -- same
       // engine as Daily Brief above, role-cascaded voice + a user-chosen format.
@@ -5837,7 +5938,7 @@ function App() {
         icon:'🧭',
         title:'Curated Home',
         subtitle:h('span',null,'Same correlation engine as Daily Brief · role-cascaded voice · your chosen format',h(InfoIcon,{articleKey:'curated_home_guide'})),
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
       // dataReady:curatedHomeReady -- originally cloudStreamsReady alone (2026-12-05 v5.918
       // fix, memory/finding-curated-home-race-fix-2026-12-05.md), the same T2-complete signal
       // Performance Reviews' KPITab gates its own auto-fill button on (see that prop's own
@@ -5859,51 +5960,51 @@ function App() {
       // "shell inside the component" pattern as above-store/ranking/perf-reviews/fob-analysis
       // above); 'brief' (LocationBrief) has no internal chrome of its own and is wrapped in
       // RoutePanelShell directly here, same treatment as security/signals/morning-brief above.
-      routePanel==='one-pager'&&h(StoreOnePager,{stores,ds,settings,onClose:()=>goRoute(null)}),
+      routePanel==='one-pager'&&h(StoreOnePager,{stores,ds,settings,onClose:()=>goBack()}),
       routePanel==='brief'&&h(RoutePanelShell,{
         icon:'🧠',title:'Intelligence Brief — '+briefScope.label,
         subtitle:h('span',null,'AI-powered analysis · Sales trends · Ops correlations · Actionable coaching roadmap',h(InfoIcon,{articleKey:'brief_guide'})),
-        onBack:()=>goRoute(null),bodyStyle:{padding:0},
+        onBack:()=>goBack(),bodyStyle:{padding:0},
       }, h(LocationBrief,{
         stores:briefScope.locs?stores.filter(s=>briefScope.locs.includes(s.loc)):stores,
         ds,settings,
         scope:briefScope.scope,
         scopeLabel:briefScope.label,
         effectiveRole,
-        onClose:()=>goRoute(null)
+        onClose:()=>goBack()
       })),
-      routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds,initialScope:visitReadyInit,onClose:()=>{goRoute(null);setVisitReadyInit(null);}}),
+      routePanel==='visit-readiness'&&h(VisitReadinessPanel,{ds,initialScope:visitReadyInit,onClose:()=>{setVisitReadyInit(null);goBack();}}),
       // CompositeIndicesPanel carries RoutePanelShell internally, same pattern as VisitReadinessPanel above.
-      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
+      routePanel==='composite-indices'&&h(CompositeIndicesPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       // ForecastExceptionsPanel carries RoutePanelShell internally, same pattern as above.
       // onOpenMonthly: same deep-link shape as ProjectionWorkflow's onOpenYearly above —
       // jumps into the Planning hub's Monthly tab, where the real override UI (task #80's
       // suggestion badge + click-to-edit cell) already lives. This panel never writes a target.
-      routePanel==='forecast-exceptions'&&h(ForecastExceptionsPanel,{ds,onClose:()=>goRoute(null),
+      routePanel==='forecast-exceptions'&&h(ForecastExceptionsPanel,{ds,onClose:()=>goBack(),
         onOpenMonthly:perm('analytics.store')?(()=>{setPlanningTab('monthly');goRoute('planning');}):undefined,
         // onOpenStore: click-through from an exception row into that store's own Forecast Table
         // tab (StoreDash's 'forecast' tab) -- same goRoute(null)+goStore combo SwingAlarm/
         // NeedsYouTodayTile already use to leave a route panel and land on view==='store'.
         onOpenStore:perm('analytics.store')?((loc)=>{goRoute(null);const st=(stores||[]).find(x=>String(x.loc)===String(loc));if(st)goStore(st,'forecast');}):undefined}),
-      routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
-      routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{goRoute(null);setWeeklyCountStatusInit(null);}}),
-      routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goRoute(null)}),
-      routePanel==='squadle-checklist'&&h(SquadleChecklistPanel,{ds,onClose:()=>goRoute(null)}),
-      routePanel==='customer-complaints'&&h(CustomerComplaintsPanel,{ds,stores,onClose:()=>goRoute(null)}),
+      routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{setWeeklyCountStatusInit(null);goBack();}}),
+      routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goBack()}),
+      routePanel==='squadle-checklist'&&h(SquadleChecklistPanel,{ds,onClose:()=>goBack()}),
+      routePanel==='customer-complaints'&&h(CustomerComplaintsPanel,{ds,stores,onClose:()=>goBack()}),
       routePanel==='forms-completion'&&h(RoutePanelShell,{
         title:'✅ Form Completions',
-        onBack:()=>goRoute(null),
+        onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
-      }, h(FormsCompletionPanel,{stores,userRole:effectiveRole,onClose:()=>goRoute(null)})),
-      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores,onClose:()=>goRoute(null)}),
-      routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
-      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
-      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goRoute(null)}),
-      routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goRoute(null)}),
-      routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goRoute(null)}),
-      routePanel==='legal'&&h(LegalPanel,{onClose:()=>goRoute(null)}),
-      routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goRoute(null)}),
-      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goRoute(null)}),
+      }, h(FormsCompletionPanel,{stores,userRole:effectiveRole,onClose:()=>goBack()})),
+      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores,onClose:()=>goBack()}),
+      routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goBack()}),
+      routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goBack()}),
+      routePanel==='legal'&&h(LegalPanel,{onClose:()=>goBack()}),
+      routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
+      routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       // Dispatch #206 (URL migration batch 3) — dt-sos/news/inventory/loc-intel/my-reports/
       // smg-voice/task-queue all carry RoutePanelShell inside their own component (same "shell
       // inside the component" pattern as one-pager/graded-visits/operator-summary/delivery-mix
@@ -5911,17 +6012,17 @@ function App() {
       // routes elsewhere for the calendar/visit-readiness/above-store branches — a second
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
-      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores,ds,onClose:()=>goRoute(null)}),
-      routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goRoute(null)}),
-      routePanel==='inventory'&&h(InventoryIntelligence,{stores,ds,settings,onClose:()=>goRoute(null)}),
-      routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goRoute(null)}),
-      routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:stores,ds,settings,scope:'district',onClose:()=>goRoute(null)}),
+      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores,ds,onClose:()=>goBack()}),
+      routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='inventory'&&h(InventoryIntelligence,{stores,ds,settings,onClose:()=>goBack()}),
+      routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goBack()}),
+      routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:stores,ds,settings,scope:'district',onClose:()=>goBack()}),
       // Reports Hub (Phase 3, 2026-10-16) — 'my-reports' now opens the categorized Reports Hub
       // instead of the old standalone My Reports picker; ReportsHub embeds that same picker as
       // its own "My Reports" tab (see reports-hub.js). onOpenPanel just routes straight to a
       // direct-launch report panel's own existing route — no pre-scoping needed, those panels
       // already own their own LocationSelector/date controls.
-      routePanel==='my-reports'&&h(ReportsHub,{can:perm,onClose:()=>goRoute(null),
+      routePanel==='my-reports'&&h(ReportsHub,{can:perm,onClose:()=>goBack(),
         onOpenPanel:(id)=>goRoute(id),
         onLaunchSubscription:(sub)=>{
           goRoute(null);
@@ -5931,8 +6032,8 @@ function App() {
           else if(sub.report==='weekly-count-status'){ setWeeklyCountStatusInit(sub.scope||'all'); goRoute('weekly-count-status'); }
           else { setAboveStoreInit({scope:sub.scope,period:sub.period,panels:sub.panels,customRange:sub.customRange}); goRoute('above-store'); }
         }}),
-      routePanel==='smg-voice'&&h(SMGVoicePanel,{ds,stores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{goRoute(null);setSmgVoiceInit(null);}}),
-      routePanel==='task-queue'&&h(TaskQueuePanel,{settings,userRole:effectiveRole,isDeveloper,initialType:tqInitialType,onClose:()=>goRoute(null)})
+      routePanel==='smg-voice'&&h(SMGVoicePanel,{ds,stores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{setSmgVoiceInit(null);goBack();}}),
+      routePanel==='task-queue'&&h(TaskQueuePanel,{settings,userRole:effectiveRole,isDeveloper,initialType:tqInitialType,onClose:()=>goBack()})
     )  // close main content scroll area
     )  // close right panel flex-col
 
