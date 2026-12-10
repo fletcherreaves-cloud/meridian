@@ -50,8 +50,10 @@ const scoreColor = s => s == null ? '#6b7280' : s >= 85 ? '#10b981' : s >= 70 ? 
 const pct2 = v => v == null ? '—' : (v * 100).toFixed(2) + '%';
 
 // Push a built report to the browser: print window for HTML, download for CSV.
-function openPrint(html) {
-  printHtml(html);
+// `shareTitle` (Sous Chef rollout, 2026-12-10) is optional so printStoreReport below -- which
+// has its own natural per-store title -- can opt in too without a second function.
+function openPrint(html, shareTitle) {
+  printHtml(html, shareTitle ? { share: { title: shareTitle } } : undefined);
 }
 function downloadCsv(text, filename) {
   const blob = new Blob([text], { type: 'text/csv' });
@@ -139,7 +141,7 @@ function storeReportHTML(s) {
   </body></html>`;
 }
 function printStoreReport(s) {
-  printHtml(storeReportHTML(s));
+  printHtml(storeReportHTML(s), { share: { title: `Visit Readiness — ${sName(s.loc)}` } });
 }
 
 // Dispatch (2026-09-11) — McDonald's canceled all CFV and RGR graded visits for the
@@ -718,7 +720,7 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
   // Dispatch #69 — takes an explicit detail level rather than reading `detail` state, so the
   // dropdown below can print immediately with the just-picked value (setDetail is async; a
   // closure read here could still see the PREVIOUS value on the same click).
-  const doPrint = dtl => openPrint(readinessReportHTML(res, { scopeLabel, detail: dtl ?? detail }));
+  const doPrint = dtl => openPrint(readinessReportHTML(res, { scopeLabel, detail: dtl ?? detail }), `Visit Readiness — ${scopeLabel}`);
   const doCsv = () => downloadCsv(readinessAuditCSV(res, { scopeLabel }), reportFileBase(scopeLabel, 'audit') + '.csv');
 
   const stat = (label, val, col) => h('div', { style: { flex: '1 1 96px', minWidth: 90, background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 8, padding: '8px 12px' } },

@@ -129,4 +129,27 @@ describe('AccessLogPanel -- Panels/Bounces/Cadence/Roles tabs', () => {
     await clickTab(container, 'Panels');
     expect(container.textContent).toContain('1 / 2 taken');
   });
+
+  it('Effectiveness tab reads "not enough data" for every panel when there are zero sessions — the real measured production state', async () => {
+    _sessionRows = [];
+    ({ container, root } = await mount());
+    await clickTab(container, 'Effectiveness');
+    expect(container.textContent).toContain('All');
+    expect(container.textContent).toContain('zero real rows');
+    // every data row in the table reads the insufficient-data label, never a fabricated score
+    expect(container.textContent).not.toMatch(/✅ Healthy|🔴 Dead weight/);
+    expect(container.querySelectorAll('tbody tr').length).toBeGreaterThan(0);
+  });
+
+  it('Effectiveness tab classifies a real, well-used panel as healthy once it clears the minimum session floor', async () => {
+    _sessionRows = Array.from({ length: 10 }, () => row({
+      panel_id: 'security', started_at: new Date().toISOString(),
+      active_seconds: 90, idle_seconds: 10, hidden_seconds: 0,
+    }));
+    ({ container, root } = await mount());
+    await clickTab(container, 'Effectiveness');
+    expect(container.textContent).toContain('healthy');
+    expect(container.textContent).toContain('Security');
+    expect(container.textContent).toContain('✅ Healthy');
+  });
 });

@@ -988,7 +988,9 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
       <div class="sub">Recommended target for <b>${esc(targetLabel)}</b> · learned from a ${windowDays}-day lookback · ${shown.length} stores · generated ${esc(new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }))}</div>
       <table><thead><tr><th>Store</th><th>Official</th><th>Smart</th><th>Current</th><th>vs Official</th><th style="text-align:center">Conf</th><th>Anomalies</th></tr></thead><tbody>${rowsHtml}</tbody></table>
       </body></html>`;
-    printHtml(html);
+    // Sous Chef rollout, 2026-12-10 — opt-in Share button (printHtml's own opts.share) so this
+    // scoped (store/patch/state) Smart Targets report can be shared directly, not just printed.
+    printHtml(html, { share: { title: `Smart Targets — ${metric.label} — ${targetLabel}` } });
   };
 
   const OUTER = embedded ? { position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' } : { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.82)', zIndex: 460, display: 'flex', flexDirection: 'column', paddingTop: 20 };

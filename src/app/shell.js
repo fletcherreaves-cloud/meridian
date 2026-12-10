@@ -10,6 +10,7 @@ import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../l
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
+import { useActiveAnnouncements } from '../lib/announcements.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
 import { CapsuleToggle } from '../components/PersonBadge.js';
 
@@ -1394,6 +1395,47 @@ function UpdateAvailableBanner() {
   );
 }
 
+// ── Admin-authored bulletin announcement banner (owner ask 2026-12-10, prompted by a real
+// LifeLenz outage -- "a way to send out mass communication... like a bulletin alert", reference
+// point: LifeLenz's own MFA notice bar) ─────────────────────────────────────────────────────────
+// Deliberately matches the visual family of DataErrorBanner/ViewAsBanner/UpdateAvailableBanner
+// above -- same full-width thin row, same mono font, same `rgba(color,.14)` background +
+// `.5px solid rgba(color,.45)` border-bottom shape, just with the tone picked from the admin's own
+// severity choice instead of being hardcoded to one state. All the scope/dismissal/polling logic
+// lives in src/lib/announcements.js (useActiveAnnouncements) -- this component only renders what
+// that hook says is currently visible for this viewer and wires its Dismiss button to it.
+const ANNOUNCEMENT_TONE = {
+  critical: { bg: 'rgba(239,68,68,.14)', bdr: 'rgba(239,68,68,.45)', fg: '#fca5a5', label: '⚠ ALERT' },
+  warn:     { bg: 'rgba(245,188,0,.14)',  bdr: 'rgba(245,188,0,.45)',  fg: 'var(--amber)', label: '📣 NOTICE' },
+  info:     { bg: 'rgba(59,130,246,.14)', bdr: 'rgba(59,130,246,.45)', fg: '#93c5fd', label: '📣 NOTICE' },
+};
+function AnnouncementBanner({ userRole, accessibleLocs }) {
+  const { announcements, dismiss } = useActiveAnnouncements({ role: userRole, accessibleLocs });
+  if (!announcements.length) return null;
+  // Several can be live at once (e.g. a critical outage notice alongside a routine heads-up) --
+  // each renders its own row, in the same newest-first order the admin list uses, so they stack
+  // rather than overwrite each other.
+  return h(React.Fragment, null, ...announcements.map(a => {
+    const tone = ANNOUNCEMENT_TONE[a.severity] || ANNOUNCEMENT_TONE.info;
+    return div({
+      key: a.id,
+      style: {
+        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: '5px 12px',
+        background: tone.bg, borderBottom: `.5px solid ${tone.bdr}`,
+        fontSize: 11, color: tone.fg, fontFamily: 'var(--mono)',
+      },
+    },
+      span({ style: { fontWeight: 700, flexShrink: 0 } }, tone.label),
+      span({ style: { flex: '1 1 240px', minWidth: 0 } }, a.message),
+      h('button', {
+        onClick: () => dismiss(a.id),
+        style: { marginLeft: 'auto', background: 'none', border: 'none', color: tone.fg, cursor: 'pointer', fontSize: 13, lineHeight: 1 },
+        title: 'Dismiss (a new announcement will still reach you)',
+      }, '✕')
+    );
+  }));
+}
+
 // One small stat in the Developer Strip below — label on top, value, optional sub-line.
 function DevStripTile({ label, value, sub, color, title }) {
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 1, padding: '2px 12px',
@@ -1531,7 +1573,7 @@ function DeveloperStrip({ ds, sessionBanner, onClearSession }) {
 function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
                     onOpenModal, onLoadFiles, onSaveSession, onRestoreSession, loadMsg, setView,
                     sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
-                    betaMode, onToggleBeta, devStripOn, onToggleDevStrip,
+                    betaMode, onToggleBeta, devStripOn, onToggleDevStrip, accessibleLocs,
                     realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
                     viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel}) {
   const today = new Date();
@@ -1560,6 +1602,7 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
 
   return h(React.Fragment, null,
     h(DataErrorBanner),
+    h(AnnouncementBanner, { userRole, accessibleLocs }),
     h(UpdateAvailableBanner),
     canViewAsRole && h(ViewAsBanner, { viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, onExit: () => onChangeViewAsRole && onChangeViewAsRole(null) }),
     // Developer Strip (topbar/status-strip audit, 2026-12-08) -- admin/owner-only, so gated on

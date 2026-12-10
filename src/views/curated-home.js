@@ -42,7 +42,10 @@ import * as React from 'react';
 import { sName, operatorGroups, unpadLoc, INV_ORG_COORDS, STORE_NAMES } from '../constants.js';
 import { withAlpha } from '../utils/fmt.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
-import { loadUserSetting, saveUserSetting, loadInvCountSessions, saveRecommendation } from '../lib/supabase.js';
+import {
+  loadUserSetting, saveUserSetting, loadInvCountSessions, saveRecommendation,
+  loadOpenRecommendations, updateRecommendationOutcome,
+} from '../lib/supabase.js';
 import { sessionsFromLog, classStreak, classSave, CLASSES } from '../engine/count-cycle.js';
 import { periodKey } from '../engine/eom-inventory.js';
 import { computeMorningBrief, getLatestBriefDate, useBriefDarByLoc } from '../features/morning-brief.js';
@@ -50,7 +53,14 @@ import { altitudeForRole, buildCuratedHomeItems, viewAsAllowedLocs } from '../en
 import { operatorStores } from '../engine/operator-ledger.js';
 import { dKey } from '../utils/date.js';
 import { callSageOnce } from '../lib/sage-client.js';
-import { huddleScopeKey, huddleStorageKey, buildHuddleFacts, huddleSystemPrompt, huddleUserMessage } from '../engine/huddle-narrative.js';
+import {
+  huddleScopeKey, huddleStorageKey, buildHuddleFacts, huddleSystemPrompt, huddleUserMessage,
+  relayCandidatesFor, slugHeadline,
+} from '../engine/huddle-narrative.js';
+import {
+  huddleFlagHistoryKey, snapshotFlagsForHistory, appendFlagHistory, preWarnCandidates, preWarnFactsFor,
+} from '../engine/huddle-pre-warn.js';
+import { dedupeKeyFor } from '../engine/recommendation-ledger.js';
 import { GamePlanFormat } from './game-plan-view.js';
 import { RULE_PANEL, RULE_PANEL_LABEL } from '../engine/game-plan.js';
 import { ShiftScoreboardFormat } from './shift-scoreboard-view.js';
@@ -354,6 +364,22 @@ function summarizeStores(stores) {
 // mid-month rule attached to it, same scope every count-cycle UI surface already uses).
 const HUDDLE_CYCLE_CLASSES = CLASSES.filter(c => c !== 'Non-Product');
 
+// Task #125/#128 §3/§4 (memory/plan-huddle-pre-warn-relay-2026-12-10.md) -- which altitude's
+// own huddle-note generation hands relay items DOWN to; 'store' is the leaf (a GM's own note
+// never relays further down). The ladder itself is huddleScopeKey's altitude already, reused
+// here rather than re-derived.
+const ALTITUDE_NEXT_DOWN = { district: 'patch', patch: 'store' };
+// How long an un-acted-on relay item keeps surfacing before it's simply no longer shown.
+// Owner answer (dec-huddle-phase2-2026-12-05, Q "relay-item expiry"): "It can expire after it
+// is no longer valid" -- persists until invalid, NOT consumed on first view (so no mutation on
+// render, only on an explicit "✓ Mark handled" or this time floor). The Phase 2 doc's own worked
+// example is "worth raising this week" (one week); 14 days gives a full extra week of grace on
+// top of that for an Area Supervisor who doesn't open every huddle note daily, the same kind of
+// "the day floats, give it a cycle plus grace" reasoning count-cycle.js's WEEKLY_DUE_DAYS already
+// uses for its own 7-day cadence (not the same constant -- a different domain -- just the same
+// shape of reasoning).
+const RELAY_EXPIRY_DAYS = 14;
+
 // Streak/save highlights across a set of stores, from each store's own session history
 // (sessionsFromLog() output). A streak under 2 isn't a pattern yet (classSave's own minStreak
 // default agrees) -- one bad week is noise, not something to put in front of a GM or DO. Saves
@@ -404,6 +430,17 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
       .catch(() => setCycleSessionsByLoc({}));
   }, [locsKey]);
 
+  // Task #125/#128 §4 (Cross-Role Relay) -- open, unexpired relay items targeted at THIS
+  // scope's own stores, surfaced below the AI note with a "✓ Mark handled" action. Populated by
+  // `generate()` (loaded lazily, not on mount -- see that function's own comment for why), so
+  // this starts empty and stays empty until the first click of a session, same "click, don't
+  // auto-fire" posture the rest of this component already has.
+  const [relayItems, setRelayItems] = React.useState([]);
+  const markHandled = (dedupeKey) => {
+    setRelayItems(items => items.filter(r => r.dedupe_key !== dedupeKey)); // optimistic
+    updateRecommendationOutcome(dedupeKey, { status: 'accepted' }).catch(() => {});
+  };
+
   const generate = async () => {
     setState(s => ({ ...s, loading: true, error: null }));
     try {
@@ -424,7 +461,38 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
           status: 'graded', graded_at: new Date().toISOString(),
         }).catch(() => {});
       }
-      const facts = buildHuddleFacts(stores, altitude, countCycleHighlights);
+
+      // Pre-Warn (task #125 §3) -- read this scope's own rolling flag history, detect today's-
+      // weekday patterns, shape them into facts. Own try/catch (not the outer one): a missing
+      // history row, a brand-new scope with nothing recorded yet, or a test harness that doesn't
+      // mock loadUserSetting for this key must never prevent the narrative itself from
+      // generating -- Pre-Warn is additive, never load-bearing for the core feature.
+      let preWarnFacts = [];
+      let historyToSave = null;
+      try {
+        const histKey = huddleFlagHistoryKey(scopeKey);
+        const existing = (await loadUserSetting(histKey))?.days || [];
+        const snapshot = snapshotFlagsForHistory(stores, dateKey);
+        historyToSave = appendFlagHistory(existing, snapshot);
+        preWarnFacts = preWarnFactsFor(preWarnCandidates(historyToSave, { today: dateKey }));
+      } catch {}
+
+      // Cross-Role Relay (task #125 §4) -- open, unexpired relay items loc-scoped to THIS set
+      // of stores. Loc-scoping is deliberate and is the whole mechanism: whichever Area
+      // Supervisor's own `stores` prop happens to include a given loc is who picks up a relay
+      // item for it, with no separate patch/supervisor-assignment lookup needed.
+      let relayOpen = [];
+      try {
+        const locs = (stores || []).map(s => s.loc).filter(Boolean);
+        if (locs.length) {
+          const rows = await loadOpenRecommendations(locs, 'huddle_relay');
+          const cutoff = Date.now() - RELAY_EXPIRY_DAYS * 864e5;
+          relayOpen = (rows || []).filter(r => r.status === 'open' && new Date(r.created_at).getTime() >= cutoff);
+        }
+      } catch {}
+      const relayFacts = relayOpen.map(r => r.recommendation_text).filter(Boolean);
+
+      const facts = buildHuddleFacts(stores, altitude, countCycleHighlights, { preWarnFacts, relayFacts });
       const text = await callSageOnce(
         [{ role: 'user', content: huddleUserMessage(facts) }],
         huddleSystemPrompt(altitude),
@@ -432,6 +500,25 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
       const clean = (text || '').trim() || 'No narrative generated.';
       setState({ text: clean, loading: false, error: null });
       saveUserSetting(storageKey, { text: clean, generatedAt: new Date().toISOString() }).catch(() => {});
+      setRelayItems(relayOpen);
+      if (historyToSave) saveUserSetting(huddleFlagHistoryKey(scopeKey), { days: historyToSave }).catch(() => {});
+
+      // Relay items created by THIS altitude's own generation, for the altitude below --
+      // fire-and-forget, after the note itself is safely generated/rendered. dedupe_key is
+      // scoped to today's date + store + headline slug, so regenerating later the SAME day
+      // upserts the same row (no dup) while a genuinely new day's version of the same risk gets
+      // its own fresh row (and its own fresh 14-day expiry) rather than perpetually reusing one.
+      const nextDown = ALTITUDE_NEXT_DOWN[altitude];
+      if (nextDown) {
+        for (const c of relayCandidatesFor(stores, countCycleHighlights, altitude)) {
+          saveRecommendation({
+            dedupe_key: dedupeKeyFor('huddle_relay', c.loc, slugHeadline(c.headline), dateKey),
+            source: 'huddle_relay', loc: c.loc, model_version: 'huddle-relay-v1',
+            recommendation_text: c.text, context: { fromAltitude: altitude, toAltitude: nextDown, kind: c.kind },
+            status: 'open',
+          }).catch(() => {});
+        }
+      }
     } catch (e) {
       setState({ text: null, loading: false, error: 'AI narrative unavailable: ' + (e?.message || 'unknown error') });
     }
@@ -441,31 +528,57 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
   // as the one AI-synthesized line of the whole page, so it gets real visual weight (a left
   // accent in the brand gold, not just a flat grey box) and plain, non-italic text at a size/
   // color that reads as the lead, not a caption. Structure/state machine unchanged.
-  return div({
-    style: {
-      display: 'flex', alignItems: 'flex-start', gap: 10, background: 'var(--surf2,#f3f4f6)',
-      borderTop: '1px solid var(--bdr,#e5e7eb)', borderRight: '1px solid var(--bdr,#e5e7eb)',
-      borderBottom: '1px solid var(--bdr,#e5e7eb)', borderLeft: '3px solid var(--gold,#f5bc00)',
-      borderRadius: 10, padding: '13px 16px', marginBottom: 14,
-    },
-  },
-    span({ style: { fontSize: 18, lineHeight: 1 } }, '🗣️'),
-    div({ style: { flex: 1, minWidth: 0 } },
-      state.text
-        ? span({ style: { fontSize: '13.5px', color: 'var(--text,#111827)', lineHeight: 1.6 } }, state.text)
-        : state.error
-        ? span({ style: { fontSize: '12.5px', color: 'var(--crit,#dc2626)' } }, state.error)
-        : span({ style: { fontSize: '12.5px', color: 'var(--text3,#6b7280)' } }, 'No huddle note yet for today.'),
-    ),
-    h('button', {
-      type: 'button', onClick: generate, disabled: state.loading,
-      title: state.text ? 'Regenerate today’s huddle note' : 'Generate today’s huddle note',
+  return div(null,
+    div({
       style: {
-        flexShrink: 0, fontSize: 11, fontWeight: 700, padding: '5px 10px', borderRadius: 999,
-        border: '1px solid var(--bdr2,#d1d5db)', background: 'var(--surf,#fff)',
-        color: 'var(--text2,#4b5563)', cursor: state.loading ? 'default' : 'pointer',
+        display: 'flex', alignItems: 'flex-start', gap: 10, background: 'var(--surf2,#f3f4f6)',
+        borderTop: '1px solid var(--bdr,#e5e7eb)', borderRight: '1px solid var(--bdr,#e5e7eb)',
+        borderBottom: '1px solid var(--bdr,#e5e7eb)', borderLeft: '3px solid var(--gold,#f5bc00)',
+        borderRadius: 10, padding: '13px 16px', marginBottom: relayItems.length ? 6 : 14,
       },
-    }, state.loading ? '…' : (state.text ? '↻ Redo' : '✨ Huddle')),
+    },
+      span({ style: { fontSize: 18, lineHeight: 1 } }, '🗣️'),
+      div({ style: { flex: 1, minWidth: 0 } },
+        state.text
+          ? span({ style: { fontSize: '13.5px', color: 'var(--text,#111827)', lineHeight: 1.6 } }, state.text)
+          : state.error
+          ? span({ style: { fontSize: '12.5px', color: 'var(--crit,#dc2626)' } }, state.error)
+          : span({ style: { fontSize: '12.5px', color: 'var(--text3,#6b7280)' } }, 'No huddle note yet for today.'),
+      ),
+      h('button', {
+        type: 'button', onClick: generate, disabled: state.loading,
+        title: state.text ? 'Regenerate today’s huddle note' : 'Generate today’s huddle note',
+        style: {
+          flexShrink: 0, fontSize: 11, fontWeight: 700, padding: '5px 10px', borderRadius: 999,
+          border: '1px solid var(--bdr2,#d1d5db)', background: 'var(--surf,#fff)',
+          color: 'var(--text2,#4b5563)', cursor: state.loading ? 'default' : 'pointer',
+        },
+      }, state.loading ? '…' : (state.text ? '↻ Redo' : '✨ Huddle')),
+    ),
+    // Task #125/#128 §4 (Cross-Role Relay) -- the real relay items this note's own facts
+    // included, each with its own "✓ Mark handled" close-the-loop action. Renders nothing when
+    // there's nothing relayed (the common case for most scopes, most days).
+    relayItems.length > 0 && div({ style: { display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 } },
+      relayItems.map(r => div({
+        key: r.dedupe_key,
+        style: {
+          display: 'flex', alignItems: 'center', gap: 10, background: 'var(--surf,#fff)',
+          border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 8, padding: '7px 12px',
+        },
+      },
+        span({ style: { fontSize: 14, lineHeight: 1 } }, r.context?.kind === 'win' ? '🎉' : '📨'),
+        span({ style: { flex: 1, minWidth: 0, fontSize: 12, color: 'var(--text2,#4b5563)' } }, r.recommendation_text),
+        h('button', {
+          type: 'button', onClick: () => markHandled(r.dedupe_key),
+          title: 'Mark this relay item handled',
+          style: {
+            flexShrink: 0, fontSize: 10.5, fontWeight: 700, padding: '3px 9px', borderRadius: 999,
+            border: '1px solid var(--bdr2,#d1d5db)', background: 'var(--surf2,#f3f4f6)',
+            color: 'var(--text2,#4b5563)', cursor: 'pointer',
+          },
+        }, '✓ Mark handled'),
+      )),
+    ),
   );
 }
 
