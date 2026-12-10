@@ -13,6 +13,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 let _logRows = [];
 let _profiles = [];
+let _sessionRows = [];
 const fromMock = vi.fn((table) => {
   if (table !== 'profiles') throw new Error(`unexpected table: ${table}`);
   return { select: () => Promise.resolve({ data: _profiles, error: null }) };
@@ -21,6 +22,11 @@ const fromMock = vi.fn((table) => {
 vi.mock('../lib/supabase.js', () => ({
   supabase: { from: (...args) => fromMock(...args) },
   loadAppAccessLog: vi.fn(async () => _logRows),
+  // app_panel_sessions (owner request, live 2026-12-10) -- AccessLogPanel now also loads this
+  // for its Panels/Bounces/Cadence/Roles tabs; defaults empty so the pre-existing Timeline-tab
+  // assertions below are unaffected. writePanelSession isn't needed by this panel itself (only
+  // by usePanelViewSession, which this panel doesn't call), so it's deliberately omitted here.
+  loadAppPanelSessions: vi.fn(async () => _sessionRows),
 }));
 
 import { AccessLogPanel } from '../views/access-log.js';
@@ -36,7 +42,7 @@ async function mount() {
 
 describe('AccessLogPanel', () => {
   let container, root;
-  afterEach(() => { act(() => root?.unmount()); container?.remove(); _logRows = []; _profiles = []; });
+  afterEach(() => { act(() => root?.unmount()); container?.remove(); _logRows = []; _profiles = []; _sessionRows = []; });
 
   it('shows an empty state when nothing has been logged yet', async () => {
     ({ container, root } = await mount());

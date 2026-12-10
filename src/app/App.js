@@ -2,6 +2,7 @@
 import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadXLSX } from '../lib/xlsx-lazy.js'
+import { usePanelViewSession } from '../lib/panel-tracking.js'
 // #232 Finding 2: `Chart` from chart.js/auto was imported here and never referenced anywhere in
 // this file — a dead import, but chart.js/auto's side effects (registering every controller/scale)
 // still ran on every page load regardless of whether the binding was used. The other two paths
@@ -633,6 +634,15 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
   // perm('settings.view') gate (VP/DO/Admin/Owner only), so logging on mount needs no internal
   // permState dance like Security's.
   React.useEffect(() => { logAppAccess('panel_view', 'panel-manager').catch(() => {}); }, []);
+  // Panel-view duration (owner request, live 2026-12-10) -- panel-manager is NOT route:true
+  // (App.js's routePanel useEffect doesn't reach it), so it gets the same explicit hook call as
+  // the other two modal-driven sensitive panels (Settings/management.js, AdminPanel/admin.js).
+  // Mounted only while this panel is actually showing (same lifetime as the logAppAccess call
+  // just above), so 'panel-manager' here is unambiguous. `markPanelAction` is wired to the
+  // per-panel visibility toggle below (the clearest single primary CTA this panel has) -- the
+  // systemwide "disable for everyone" kill switch (onToggleGlobal) is deliberately left
+  // untracked, a rarer developer-only action, not the panel's everyday CTA.
+  const markPanelAction = usePanelViewSession('panel-manager');
   const shownCount = OPTIONAL_PANELS.filter(p => vis && vis[p.id]).length;
   const cats = [...new Set(OPTIONAL_PANELS.map(p => p.cat))];
   // Core (always-shown, non-toggleable) panels — the backlog's own "Panel Manager: list every
@@ -686,7 +696,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
     return div({ key:p.id,
       style:{ display:'flex', alignItems:'flex-start', gap:10, padding:'9px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.5,
         border:'.5px solid '+(killed?'rgba(244,63,94,.35)':'var(--bdr)'), background:killed?'rgba(244,63,94,.06)':(on?'rgba(245,188,0,.06)':'var(--surf2)') } },
-      div({ onClick:()=>allowed&&!killed&&onToggle(p.id), style:{ display:'flex', flex:1, minWidth:0, gap:10, cursor:(allowed&&!killed)?'pointer':'default' } },
+      div({ onClick:()=>allowed&&!killed&&(onToggle(p.id),markPanelAction()), style:{ display:'flex', flex:1, minWidth:0, gap:10, cursor:(allowed&&!killed)?'pointer':'default' } },
         span({ style:{ fontSize:16, width:20, textAlign:'center', flexShrink:0 } }, p.icon),
         div({ style:{ flex:1, minWidth:0 } },
           div({ style:{ fontSize:12, fontWeight:700, color:'var(--text)' } }, p.label,
@@ -1439,6 +1449,19 @@ function App() {
   React.useEffect(() => {
     try { window.__MERIDIAN_CURRENT_VIEW__ = routePanel || view || null; } catch {}
   }, [view, routePanel]);
+  // Panel-view duration + active/idle tracking (owner request, live 2026-12-10) — ONE hook call
+  // keyed on `routePanel`, the single state variable every route:true panel (98 of 148 registry
+  // ids, panel-registry.js) already funnels through regardless of which of the ~85 render lines
+  // below actually shows it. This is deliberately NOT per-panel instrumentation scattered across
+  // every view file — routePanel changing IS "a route:true panel opened/closed/switched," so one
+  // effect here covers all of them, today and for any future route:true panel, with zero
+  // per-file edits. The handful of modal-driven (non-route:true) panels this doesn't reach are
+  // covered individually where they already call logAppAccess('panel_view', ...) — see
+  // management.js/admin.js and PanelManagerPanel below. See memory/project-access-log.md for the
+  // full list of what is and isn't covered and why (the top-level view screens — command/
+  // district/org/patch/store — are deliberately NOT tracked as panel sessions at all; they're an
+  // always-on canvas, not something a user opens/closes the way a panel is).
+  usePanelViewSession(routePanel);
   React.useEffect(() => onRouteChange((id) => {
     // Same legacy-redirect check as the initializer above, for browser back/forward (or a
     // pasted URL while the app is already mounted) landing on the old param — onRouteChange's
