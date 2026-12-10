@@ -34,7 +34,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Time Off (`src/views/time-off.js`) | ✅ done | Origin of the pattern — every component above was extracted from this panel's redesign. |
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
-| **At A Glance (`src/views/at-a-glance.js`)** | **done (7th pass, solid-fill severity)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass was the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers'. 6th pass rewrote the one deliberately-left "WELCOME HEADER" hero exception (hardcoded-always-dark gradient) onto real tokens. 7th pass (below, v6.035) converts the Action Checklist rows and the Scanner Pulse/Today's Movers banners from whole-row/banner low-opacity washes to the mockup's "neutral row + solid chip/bar" shape, per the owner's "Pastel vs Pop" mockup go-ahead — other washes elsewhere in this file are explicitly NOT swept, see that section. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** Owner, after seeing the hero still didn't match following the 5th pass: **"i want the app to look as close as possible, preferably match the mockup, that's how much i like it. Please make sure this is done right!"** Owner, approving the solid-fill direction: **"Pop, all day. Looks great."** |
+| **At A Glance (`src/views/at-a-glance.js`)** | **done (8th pass, solid-fill follow-up)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass was the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers'. 6th pass rewrote the one deliberately-left "WELCOME HEADER" hero exception (hardcoded-always-dark gradient) onto real tokens. 7th pass (v6.035) converted the Action Checklist rows and the Scanner Pulse/Today's Movers banners from whole-row/banner low-opacity washes to the mockup's "neutral row + solid chip/bar" shape, per the owner's "Pastel vs Pop" mockup go-ahead, and flagged the rest of the file's washes as follow-up. 8th pass (below, v6.038) converts that whole flagged list — Loaded Data stream badges, the EOM Scoreboard/Intelligence Summary cards, Labor/FOB section row tints, a generic `item.alert` row, the `overallScore` radar circle, and (by exact alpha match) the QSRSoft-fallback banner + Digital strategy note — plus `MktBadge` (found fresh by its own grep pass), leaving a short, reasoned list still untouched. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** Owner, after seeing the hero still didn't match following the 5th pass: **"i want the app to look as close as possible, preferably match the mockup, that's how much i like it. Please make sure this is done right!"** Owner, approving the solid-fill direction: **"Pop, all day. Looks great."** |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | **App top bar (`src/app/shell.js`, `AppTopbar`/`NotificationBell`/`ProfileMenu`)** | **done (narrow)** | v6.027. Owner, after the AAG 5th pass: "getting closer! dont forget title bar" — the app-wide shell chrome, not AAG. See write-up below — scope-filter pills converted to `CapsuleToggle`, a shared circular-icon-toggle helper extracted, 3 things checked and declined with reasons. |
 | **"Four Decks" home screens (`src/views/curated-home.js` + `game-plan-view.js`/`patch-plan-view.js`/`bridge-view.js`/`operator-ledger-view.js`/`shift-scoreboard-view.js`)** | **done (narrow)** | v6.031, +v6.035. See write-up below — 2 genuine `Eyebrow`+`PageTitle` conversions, 1 structural decision flagged for the owner (not made unilaterally), everything else checked and declined with reasons recorded in code. v6.035 additionally converted `shift-scoreboard-view.js`'s `FlagBadge` (the only whole-box low-opacity wash found across all 6 files) to the same solid-fill "neutral box + accent bar" shape as the AAG conversions in the same pass. |
@@ -1267,3 +1267,155 @@ in the process of making sure this component's own fix didn't repeat it. The thr
 glance.js wash conversions plus `FlagBadge` bring tonight's already-touched files in line with the
 same solid-fill language; a longer list of similar washes elsewhere in at-a-glance.js is named and
 deliberately left for a future pass, not fixed speculatively.
+
+## Solid-fill follow-up pass — the list the previous pass flagged (2026-12-10, v6.038)
+
+Scope: convert every site the solid-fill pass's own "Flagged for later" list named, all in
+`src/views/at-a-glance.js`, plus a fresh `rgba(` grep of the same file to confirm nothing on that
+list was missed and to catch anything the prior pass's own accounting missed. Same discipline as
+every pass above: genuine 1:1 shape matches only, real tokens, declines recorded with reasons.
+
+**Converted — all 6 bullets from the prior pass's flagged list, each confirmed against the real
+file before touching it (the list's own prose was approximate in a couple of spots — e.g. "EOM
+Scoreboard tile" for what turned out to be the Intelligence Summary card's own border/gradient —
+so each site was matched by re-reading the code, not by the label alone):**
+
+1. **Loaded Data stream-freshness badges** (`SEV_STYLE` map, `groupFreshness` section). Was a
+   `.08`-alpha wash + `.2`/`.3`-alpha border per tone (ok/warn/crit), colored text only for
+   warn/crit. `ok` now renders as plain neutral chrome (`var(--surf2)`/`var(--bdr)`/`var(--text3)`
+   — nothing is wrong, so nothing is colored); `warn`/`crit` are solid fills using the SAME shipped
+   `--warn-fill`/`--crit-fill` + `--on-*-fill` pair `StatusPill` already uses, not a new token.
+2. **EOM Scoreboard card's `readyN>0` border tint** (`EOMScoreboardTile`, line ~861). Was a
+   whole-border `rgba(245,188,0,.5)` wash. The header's "N ready" `StatusPill` already carries this
+   signal solidly, so the border now echoes it as a solid 3px left accent bar
+   (`var(--warn-fill)`) — same shape as the Scanner Pulse/Today's Movers banners and
+   `shift-scoreboard-view.js`'s `FlagBadge` from the prior pass.
+3. **Intelligence Summary card** (what the prior list called "EOM Scoreboard tile" — re-confirmed
+   this is the separate `it.declineSt`/`laborSt`/`mapeSt` district card, not `EOMScoreboardTile`
+   itself): the inset highlight (`boxShadow:'inset 0 1px 0 rgba(245,188,0,.3)'`) and the header's
+   `.06`-alpha gold-into-surf2 gradient both replaced by a solid 3px left accent bar
+   (`var(--amber)`) + a flat `var(--surf2)` header; the declining/labor/MAPE item tags (3 hand-
+   rolled `.12`-alpha badges, each its own hardcoded hex) converted to real `h(StatusPill,...)`
+   calls (`declining`→crit, `labor ↑`/`MAPE ↑`→warn — the same lossy-but-net-positive 2-states-
+   onto-1-tone mapping Task Queue's `StatusBadge` already uses, since `StatusPill` has no purple
+   tone and inventing one was explicitly out of scope). While already inside this one card, also
+   found and converted its footer's per-store alert chips (`.08`-alpha crit wash, not separately
+   named on the prior list but the same card already being touched) — kept as a left-accent-bar,
+   not a full solid chip, since each one carries independently-colored nested text (gold store
+   name, muted separator) that a solid fill would need new contrast math for. The footer's
+   "🎯 Priority Brief →" button (amber wash) was left alone — a CTA button, same already-
+   established idiom as other unconverted amber buttons elsewhere in this file (e.g. the District
+   Projections "Full Projections →" button), not a severity indicator.
+4. **Labor section tile** (`AVN`/`OT Hours` cells) and **FOB section tile** (the FOB% hero cell,
+   3-tier). Both were a `.08`-alpha good/warn/crit wash across the whole cell — exactly the
+   "tint the whole box" shape the Action Checklist rows carried before their own conversion in the
+   prior pass. Background is now always `var(--surf2)`; the tier is a solid 3px left accent bar
+   (`var(--good-fill)`/`var(--warn-fill)`/`var(--crit-fill)`).
+5. **A generic `item.alert` row** (FOB waste-components grid — Unexplained/Comp Waste/Raw
+   Waste/etc). Was a boolean `.08`-alpha crit wash; now a neutral row + a solid 3px left accent bar
+   only when `item.alert` is true.
+6. **An `overallScore` tile background** (District Pulse Radar's center-score circle, 3-tier
+   `.12`-alpha `scoreBg`). This one renders as an SVG `fill`, not an HTML background — same anti-
+   pattern, different rendering context. Converted to a real solid fill (`--good-fill`/
+   `--warn-fill`/`--crit-fill`) with the center-score text recolored to the matching `--on-*-fill`
+   token so the number stays legible against the now-stronger background (it previously rode on
+   `scoreClr`, correct only against a pale wash). The ring stroke and every other `scoreClr` use
+   elsewhere in the radar (axis labels, data-polygon stroke) are unchanged — only the one circle's
+   fill and its own text needed the new pairing.
+
+**Ambiguous bullet, resolved by exact alpha match, not guessed:** the prior pass's "an
+AI-narrative-adjacent `rgba(96,165,250,.05/.08)` row" didn't name an exact element, and nothing in
+the file is literally adjacent to the AI Narrative toggle with that shape (that toggle's own wash
+was already fixed in the hero rewrite, v6.033). The two real matches for those exact alpha values
+were the `usingQsrFallback` "Showing auto-synced QSRSoft data" banner (`.08`/`.25`) and the Digital
+Sales section's "Strategy note" tip box (`.05`/`.15`) — both converted (neutral surface + solid
+3px left accent bar in this file's existing digital/auto-sync identity blue, `#60a5fa`, the same
+hex Digital Sales already uses elsewhere — a feature-identity color, not a severity token, same
+reasoning Scanner Pulse's purple and Today's Movers' amber already used in the prior pass). Bonus
+fix found while converting the QSRSoft banner: its body text was ALSO a hardcoded light-blue hex
+(`#93c5fd`) used as the banner's overall text color, not just its accent — a latent light-mode
+contrast risk of the same class the white-alpha ratchet guards against, just not a white value so
+the ratchet never saw it. Moved onto `var(--text2)`/`var(--text3)` tokens.
+
+**Own grep pass, to confirm the prior list's accounting and catch anything new:** grepped
+`rgba(` across the whole file (not just the prior pass's named `.08`/`.12`/`.15` alphas) before
+and after converting. Found one more real `.15`-alpha match the prior list hadn't separately named
+— `MktBadge` (the shared OK/FL state-average helper, ~15+ call sites across Sales/Labor/
+Service/Controls/FOB/Digital). Converted: FL reuses `var(--good-fill)`/`var(--on-good-fill)`
+verbatim (FL's existing green IS literally `--good-fill`'s own base color); OK needed a genuinely
+new pairing since blue isn't one of the shipped tones — measured before picking one: the original
+wash's base hex (`#3b82f6`) with white text is 3.68:1 (fails 4.5:1 AA at this 9px size); `#2563eb`
+with white text measures 5.17:1 (passes), so that's the solid fill used. OK/FL stay their own
+hardcoded identity-color pair rather than being promoted into the good/warn/crit/muted ladder —
+they identify a STATE, not a severity, same reasoning Task Queue's `TypeBadge` and the Four Decks'
+`scopeTag` write-ups already used for declining a `StatusPill` tone on an identity (not status) tag.
+
+**Checked, deliberately NOT converted, with the reason (same bar as every prior pass):**
+
+- **`ItemsRecountedTile`'s own card border** (`rgba(96,165,250,.4)` when `totalRecounted>0`) — the
+  same shape as the EOM Scoreboard card's border (#2 above), found in the same file, but NOT on
+  the prior pass's own flagged list. Left alone rather than silently swept in: this color (blue) is
+  informational, not a severity (recounts aren't inherently good or bad — they're a "something
+  changed, go look" signal), so it doesn't map cleanly onto the good/warn/crit ladder the way the
+  EOM card's amber "N ready" does, and inventing a blue-fill token for one more site wasn't
+  something this pass's own named scope asked for. A future pass that's already touching this tile
+  for its own reason can make that call.
+- **Digital Sales' own "Digital Mix" hero stat cell** (`rgba(96,165,250,.1)`/`.2` border, plus its
+  two sibling `.6`/`.7`-alpha blue text lines) — same digital-blue identity color, different alpha
+  than the two sites converted above, and genuinely informational rather than severity-scored (digital
+  mix has no "bad" direction the way FOB%/Labor% do). Left as its own already-established
+  highlight idiom for this one metric, not swept in just because it shares a hue with the two
+  converted sites.
+- **Store Leaderboard's top-3/bottom-3 row tint and its org (`OK`/`FL`) pill** — the row tint is
+  the SAME site the solid-fill pass already evaluated and intentionally kept (real grouping
+  information, not decoration); the org pill lives inside that same explicitly-protected component,
+  so it was left alone too rather than touching one corner of a component whose tint this
+  document has already said, twice now, should stay as-is.
+- **The "Section Config Panel"'s `s.on` toggle pills** (`⚙ Configure KPI Sections`) and the
+  District Projections table's amber CTA button/total-row highlight — none of these are a
+  severity wash; they're a selection-state toggle and ordinary CTA/emphasis idioms (the same
+  "each option its own filled chip" pattern the Day/Week and Rule-Based/AI toggles already use,
+  already declined elsewhere in this file for the same reason) and a highlighted summary row,
+  respectively. Not touched.
+- **The "Lock Deadlines" strip's urgent/comfortable wash** — already evaluated and declined by the
+  3rd pass (as the closest-but-rejected `DateChip` candidate); re-confirmed still correct, not
+  re-litigated.
+
+**White-alpha ratchet (`light-mode-white-alpha.test.js`):** unchanged at **38**. None of this
+pass's conversions touched an `rgba(255,255,255,X)` site — every wash fixed here was a COLORED
+severity/identity wash (green/amber/red/blue/purple), a related but distinct anti-pattern from the
+white-alpha one that test guards. Measured directly (`grep -rEo` per the test's own exact recipe):
+38 before this pass's edits, 38 after — the ceiling stays where it is; lowering it without a real
+drop would be the test's own warning against "leaving slack," not a grounded number. (One
+self-check this pass's own code comments had to pass: a first draft of the `usingQsrFallback`
+write-up spelled out the literal `rgba(255,255,255,X)` string in prose, which the ratchet's grep
+would have counted as 4 new matches — the exact trap the v6.035 write-up already flagged. Caught
+and reworded before the count was taken, not after.)
+
+**Verification:** `npm run build` clean; eager-payload budget **786.62 KB of 850 KB** (was
+786.6 KB immediately before this pass — effectively flat; every conversion reuses tokens/components
+already shipped, no new eager dependency). Full `npx vitest run` green (see commit for the exact
+file/test count at this version). Visual verification, not code review alone: a scratch
+Playwright/Chromium harness (`/opt/pw-browsers/chromium`, headless, `--no-sandbox`) rendered the
+real edited style literals verbatim (not a full `AtAGlance` mount, same reasoning the prior pass
+used for its own at-a-glance.js spot-checks — reaching these specific branches needs a large `ds`
+fixture well beyond this pass's scope) against the real `meridian.css`, at 1440×1400 (desktop) and
+390×2200 (phone), `data-theme="daybreak"`, both `data-mode="light"` and `"dark"` — 4 screenshots,
+zero console errors. Confirmed directly from the images: every chip/bar/circle renders as a solid,
+legible fill in both modes (including Daybreak light, the theme the original `StatusPill` fix was
+built to protect); the Intelligence Summary card's left accent bar and flat header read as
+intentional next to the already-converted Scanner Pulse/Movers banners' identical shape; no
+horizontal overflow at phone width, rows wrap correctly. Scratch harness files were deleted before
+finishing, never part of the diff.
+
+**Net effect:** all 6 of the prior pass's named follow-up sites converted, plus one it had
+mislabeled (matched by re-reading the code) and one ambiguous bullet resolved by exact alpha
+match rather than guessed; one genuinely new site found by this pass's own grep (`MktBadge`, ~15+
+call sites fixed via one shared helper) and converted; one more found in the same
+already-touched Intelligence Summary card (its footer alert chips) and converted for internal
+consistency; five more sites checked and left alone with reasons recorded above (and, where the
+site itself was touched enough to warrant it, in a code comment at the exact spot). The remaining
+at-a-glance.js washes this document hasn't yet named (if any exist beyond what both passes'
+`rgba(` sweeps have now found) are not known to this writer — the next pass that opens this file
+should re-grep fresh rather than trust this list as exhaustive forever, same standing caution
+the rest of this document gives every list it keeps.
