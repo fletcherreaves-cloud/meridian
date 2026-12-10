@@ -28,4 +28,11 @@ export const EMAIL_DIGEST_CATALOG = [
     description: 'Daily digest of every store expected to do its weekly Food+Condiment count today, plus each one\'s real Count Cycle compliance status.',
     script: 'scripts/weekly-cycle-digest-send.mjs',
   },
+  {
+    key: 'platform_health_digest',
+    label: 'Weekly Platform Digest',
+    icon: '🩺',
+    description: 'Weekly rollup of Stream Health (worst/stalest data streams), a crash-report summary, and the bundle-size trend — one email instead of checking each separately.',
+    script: 'scripts/weekly-platform-digest-send.mjs',
+  },
 ];
