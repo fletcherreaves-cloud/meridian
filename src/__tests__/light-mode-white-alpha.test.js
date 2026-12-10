@@ -76,7 +76,17 @@ import { execSync } from 'child_process';
 // Chart.js canvas config literals (store-dash.js/dt-speedofservice.js radar-chart `scales`
 // colors -- no getComputedStyle precedent in either file to resolve a CSS var at config-build
 // time). Re-measured fresh on this branch, not copied from the sweep's own report.
-const CEILING = 40;
+// Raised 40 -> 43 (2026-12-10): fixed a real bug in at-a-glance.js's hero "Good evening, {name}"
+// greeting (2 sites: named and un-named states) and AI Narrative comment text (1 site) -- all
+// three used var(--text)/var(--text2), which are near-black in every light theme (e.g. daybreak
+// light's --text:#0A0A0A), rendered against the hero's own hardcoded-always-dark gradient
+// background (#090e18, regardless of theme/mode) -- nearly invisible in light mode, confirmed
+// live via an owner-sent screenshot. Fixed with rgba(255,255,255,.92)/.6, the SAME
+// already-reviewed exception as this hero's pre-existing white-alpha badge-background sites (5th
+// Daybreak pass, 2026-12-09): white-alpha over a background that is CONSTANT and dark regardless
+// of theme is a deterministic, correct lighten, not the light-theme-invisibility bug class this
+// ratchet exists to catch. These 3 new sites are the same exception, not a new regression.
+const CEILING = 43;
 
 describe('#296: no new hardcoded rgba(255,255,255,X) in src/**/*.js', () => {
   it('stays at or below the post-step-1 ceiling', () => {
