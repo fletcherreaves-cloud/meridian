@@ -120,13 +120,16 @@ describe('revert-sensitive spot checks (these flip if the preset is removed)', (
     }
   });
   it('Store: gm regains the §2-IN panels its 2026-11-03 trim had hidden, but keeps the §2-silent ranking trim', () => {
-    for (const id of ['signals', 'trends', 'loc-intel', 'conversion-efficiency', 'oil-efficiency', 'weather-impact', 'channel-mix', 'cash-variance-pattern', 'item-velocity']) {
+    for (const id of ['signals', 'trends', 'loc-intel', 'conversion-efficiency', 'oil-efficiency']) {
       expect(sees('gm', id), id).toBe(true);
     }
     expect(sees('gm', 'ranking')).toBe(false);
   });
-  it('Store: the three precondition-pending reports stay OUT for Store but are IN for Patch', () => {
-    for (const id of ['loss-prevention', 'labor-opportunity-cost', 'fob-reference-table']) {
+  it('Store: the seven precondition-pending reports (no decisionLine yet) stay OUT for Store but are IN for Patch', () => {
+    // 2026-12-10: weather-impact/channel-mix/cash-variance-pattern/item-velocity joined the
+    // original three (loss-prevention/labor-opportunity-cost/fob-reference-table) in STORE_PENDING
+    // per Priya's role-panel-curation memo §2.2 -- same defect, same gating mechanism.
+    for (const id of ['loss-prevention', 'labor-opportunity-cost', 'fob-reference-table', 'weather-impact', 'channel-mix', 'cash-variance-pattern', 'item-velocity']) {
       for (const r of ['gm', 'sm_am_dm', 'manager']) expect(sees(r, id), `${r}/${id}`).toBe(false);
       expect(sees('area_supervisor', id), id).toBe(true);
     }

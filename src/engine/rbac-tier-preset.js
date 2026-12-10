@@ -97,6 +97,16 @@ const STORE_PENDING = {
   'loss-prevention':        '"once it gets a decision line" (§3.1) -- not built yet',
   'labor-opportunity-cost': '"once narrative gap closed" (§3.1) -- not built yet',
   'fob-reference-table':    '"needing a simplified view first" (§3.1) -- not built yet',
+  // 2026-12-10 (Priya's role-panel-curation memo §2.2): same raw-table-no-decision-line defect as
+  // the three above, confirmed by the identical grep (zero decisionLine/verdict hits) -- these 4
+  // were the ones of her flagged 8 that are actually exposed in STORE_IN today (the other 4 she
+  // flagged -- controls-food-cost-link/price-change-impact/dt-oepe-report/daypart-oepe-report --
+  // are already Patch/District-only via STORE_OUT or PATCH_IN_EXTRA, never reached Store tier, so
+  // there's nothing to gate for them here).
+  'weather-impact':         '"lacks decisionLine" (memo §2.2, 2026-12-10) -- not built yet',
+  'channel-mix':            '"lacks decisionLine" (memo §2.2, 2026-12-10) -- not built yet',
+  'cash-variance-pattern':  '"lacks decisionLine" (memo §2.2, 2026-12-10) -- not built yet',
+  'item-velocity':          '"lacks decisionLine" (memo §2.2, 2026-12-10) -- not built yet',
 };
 const STORE_OUT = [
   'above-store', 'operator-summary', 'why-engine', 'custom-reports', 'controls-food-cost-link',
