@@ -57,9 +57,13 @@ function PillIcon({ icon }) {
 // value renders nothing extra, same as today. Stays a `<span>` root even with an icon (now
 // `display:inline-flex` instead of the default inline) -- `admin.js`'s mobile Status-cell fix
 // depends on `.to-status-cell > span` selecting StatusPill's own root tag directly, not a wrapper.
-export function StatusPill({ label, tone = 'muted', icon = null }) {
+// `title` (Daybreak AAG hero rewrite, 2026-12-10) -- optional native-tooltip passthrough,
+// `undefined` by default (renders no `title` attribute, identical to every call site that still
+// omits it). Added because the hero's sales-reconciliation badge carries a real multi-line
+// DAR-vs-Ledger detail tooltip that would otherwise be lost converting it to this component.
+export function StatusPill({ label, tone = 'muted', icon = null, title }) {
   const hasIcon = icon === 'clock' || !!PILL_ICON_PATHS[icon];
-  return span({ style: {
+  return span({ title, style: {
     fontSize: 10, fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: 'var(--surf3)',
     color: STATUS_PILL_COLORS[tone] || STATUS_PILL_COLORS.muted, textTransform: 'uppercase', letterSpacing: '.03em', whiteSpace: 'nowrap',
     display: hasIcon ? 'inline-flex' : undefined, alignItems: hasIcon ? 'center' : undefined, gap: hasIcon ? 4 : undefined,

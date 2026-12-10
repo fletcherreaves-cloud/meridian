@@ -53,7 +53,7 @@ import { ModalShell, Z } from '../components/ModalShell.js';
 // this shared component. Eyebrow added in the 3rd pass for VisitReadinessTile's hero-number
 // restyle (the one front-door tile whose content is a genuine single-dominant-stat "balance
 // card" shape, per the mockup's own VACATION/"12.5 days left" card).
-import { StatusPill, Eyebrow } from '../components/PersonBadge.js';
+import { StatusPill, Eyebrow, CapsuleToggle } from '../components/PersonBadge.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ the chart.js/auto
 // runtime it pulls in) that AtAGlance -- App.js's default landing view, statically imported via
@@ -2798,43 +2798,85 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   return div({style:{display:'flex',flexDirection:'column',height:'100%',overflowY:'hidden'}},
 
     // ── WELCOME HEADER ─────────────────────────────────────────
-    div({style:{background:'linear-gradient(135deg,#090e18 0%,rgba(10,18,40,.98) 100%)',
+    // Daybreak hero rewrite (2026-12-10, owner: "i want the app to look as close as possible,
+    // preferably match the mockup... Please make sure this is done right!" + explicit go-ahead
+    // for a full rewrite if needed). Previously a hardcoded-always-dark gradient (#090e18),
+    // justified across 5 prior Daybreak passes as a deliberate "this background never changes
+    // with theme/mode" exception -- which is exactly why its own text then needed a PARALLEL set
+    // of hardcoded white-alpha patches (the 2026-12-10 greeting stopgap, the pre-existing badge
+    // backgrounds) just to stay legible against it. That reasoning is the opposite of what the
+    // real mockup is -- a light-first, theme-driven surface, same as the app's own shipped
+    // default (CLAUDE.md: "LIGHT is the shipped default; dark is a selectable mode") and every
+    // other Daybreak-converted surface in this app.
+    //
+    // DECISION (hero identity): rebuilt as a real token-driven surface, `var(--surf2)` -- the
+    // SAME elevated-bar tier `cardHead()` already uses for the 9 section headers rendered below
+    // it -- rather than either (a) a plain `var(--surf)` card indistinguishable from the content
+    // below, or (b) a new invented tint. This was a deliberate choice between those three, not a
+    // default: `var(--surf2)` reuses a tier this redesign already established as "this is a
+    // header bar, not body content" everywhere else on this exact page, so the hero reads as
+    // distinct from the scrolling content beneath it without introducing a fourth visual idiom.
+    // It inverts correctly in dark mode automatically, unlike the gradient it replaces. The
+    // 36px icon chip below (bigger than cardHead's 24px, for a page-level hero rather than a
+    // section card) is the other half of that same chip-plus-accent-title vocabulary.
+    //
+    // Every hardcoded white-alpha color this header used to carry -- the greeting (x2), the
+    // AI Narrative comment text, the date-range chip, and the Rule-Based/AI Narrative toggle's
+    // background pair -- is gone with it; none of them were a real design choice, each was only
+    // ever load-bearing because the background behind it couldn't use theme tokens. See
+    // light-mode-white-alpha.test.js's lowered ceiling (43 → 38) for the measured count.
+    div({style:{background:'var(--surf2)',borderBottom:'1px solid var(--bdr)',
       padding:headerScrolled?'6px 24px':'18px 24px 14px',
-      borderBottom:'1px solid var(--bdr)',flexShrink:0,
-      transition:'padding .2s ease'}},
+      flexShrink:0,transition:'padding .2s ease'}},
 
       // Title row — always visible, compact when scrolled
       div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',
         marginBottom:headerScrolled?0:8}},
-        div(null,
-          // #225's scroll-collapse (22px → 14px via headerScrolled) and the hero's amber accent
-          // against the dark gradient background are both preserved exactly -- now driven through
-          // PageTitle's new `size`/`color` props (added this dispatch) rather than a one-off style
-          // object, per the owner's explicit go-ahead to redesign this title (2026-12-09 follow-up).
-          // The flex row (for the inline info icon) and letter-spacing live on a thin wrapper,
-          // since PageTitle's own contract only grew the two props the dispatch asked for.
-          div({style:{display:'flex',alignItems:'center',gap:6,letterSpacing:'-0.5px',lineHeight:1.1}},
-            h(PageTitle,{size:headerScrolled?14:22,color:'var(--amber)'},'At a Glance'),
-            !headerScrolled&&h(InfoIcon,{articleKey:'home_at_a_glance'})),
-          // Hero bg is a hardcoded-always-dark gradient (regardless of theme/mode) -- var(--text)/
-          // var(--text2) are near-black in every light theme (e.g. daybreak light's --text:#0A0A0A),
-          // so they rendered nearly invisible here. Fixed light colors, not theme tokens, same
-          // reasoning the 5th pass already used for this hero's pre-existing white-alpha badges.
-          !headerScrolled&&(userName
-            ?div({style:{fontSize:'13px',color:'rgba(255,255,255,.92)',marginTop:2,fontWeight:500}},
-                greetWord+', '+userName+'!')
-            :div({style:{fontSize:'12px',color:'rgba(255,255,255,.6)',marginTop:2}},
-                greetWord+'!  ',
-                span({style:{fontSize:'10px',color:'rgba(245,158,11,.6)',cursor:'pointer'},
-                  onClick:()=>{}/* Settings is a separate nav */,
-                  title:'Go to Settings → Your Name to personalize your greeting'},
-                  '(Add your name in Settings ✎)')))
+        div({style:{display:'flex',alignItems:'center',gap:10,minWidth:0}},
+          // Icon chip in a tinted square — the exact `cardHead()` vocabulary (var(--adim)
+          // background, scaled up here: 36px vs cardHead's 24px, for a page-level hero rather
+          // than a section card). Hidden when scrolled, same as the info icon/greeting beside
+          // it — the 6px-tall collapsed bar has no room for it.
+          !headerScrolled&&div({style:{width:36,height:36,borderRadius:10,background:'var(--adim)',
+            flexShrink:0,display:'flex',alignItems:'center',justifyContent:'center',fontSize:18}},'📊'),
+          div({style:{minWidth:0}},
+            // #225's scroll-collapse (22px → 14px via headerScrolled) is unchanged -- a real,
+            // independent UX win (more room for data once scrolled past the greeting) that this
+            // rewrite had no reason to touch. The amber title color is also unchanged -- it was
+            // never actually dependent on the dark background (amber reads correctly on
+            // var(--surf2) in every one of the 8 theme/mode blocks too; it's this app's brand
+            // accent, not a contrast hack that only worked against black), so there was no reason
+            // to drop it just because the surface behind it became a real token.
+            div({style:{display:'flex',alignItems:'center',gap:6,letterSpacing:'-0.5px',lineHeight:1.1}},
+              h(PageTitle,{size:headerScrolled?14:22,color:'var(--amber)'},'At a Glance'),
+              !headerScrolled&&h(InfoIcon,{articleKey:'home_at_a_glance'})),
+            // Greeting — was the 2026-12-10 stopgap's own hardcoded white-alpha patch,
+            // needed only because the surface behind it was hardcoded dark. Undone, not kept, now
+            // that the surface is a real token: var(--text2)/var(--text3) are correct again in
+            // both light and dark, per this dispatch's own explicit instruction.
+            !headerScrolled&&(userName
+              ?div({style:{fontSize:'13px',color:'var(--text2)',marginTop:2,fontWeight:500}},
+                  greetWord+', '+userName+'!')
+              :div({style:{fontSize:'12px',color:'var(--text3)',marginTop:2}},
+                  greetWord+'!  ',
+                  span({style:{fontSize:'10px',color:'var(--amber)',cursor:'pointer'},
+                    onClick:()=>{}/* Settings is a separate nav */,
+                    title:'Go to Settings → Your Name to personalize your greeting'},
+                    '(Add your name in Settings ✎)')))
+          )
         ),
         // Period label + print/export controls — always visible
         div({style:{display:'flex',alignItems:'center',gap:6,flexShrink:0}},
-          div({style:{fontSize:'10px',padding:'4px 10px',borderRadius:4,
-            background:'rgba(255,255,255,.18)',border:'.5px solid var(--bdr2)',
-            color:'#fff',fontWeight:500,letterSpacing:'.2px',whiteSpace:'nowrap'}},
+          // Pill-shaped chip on real tokens — was a hardcoded white-alpha (.18) / #fff pair on
+          // a 4px rounded rect (the "always dark" exception); now var(--surf3)/var(--bdr)/
+          // var(--text2), and rounded into a true pill (999px) matching the mockup's own chip
+          // shape rather than the old rounded-rect. No tone/severity meaning here (it's a period
+          // label, not a status), so this stays a plain chip rather than a forced StatusPill —
+          // same "identity tag, not a state" reasoning the Task Queue/Four Decks passes already
+          // used for their own non-severity pills.
+          div({style:{fontSize:'10px',padding:'4px 10px',borderRadius:999,
+            background:'var(--surf3)',border:'.5px solid var(--bdr)',
+            color:'var(--text2)',fontWeight:600,letterSpacing:'.2px',whiteSpace:'nowrap'}},
             dateRange&&dateRange.s?
               dateRange.s.toLocaleDateString('en-US',{month:'short',day:'numeric'})+
               ' – '+dateRange.e.toLocaleDateString('en-US',{month:'short',day:'numeric'}):
@@ -2854,30 +2896,47 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       !headerScrolled&&div(null,
         div({style:{display:'flex',alignItems:'center',gap:8,marginBottom:6}},
           div({style:{flex:1,fontSize:'11px',lineHeight:1.5,
-            // Same hardcoded-dark-hero fix as the greeting above -- var(--text) here was
-            // identically near-invisible in light mode for the AI Narrative tab.
-            color:commentMode==='ai'&&aiComment?'rgba(255,255,255,.92)':ruleComment.color}},
+            // Same stopgap-undo as the greeting above -- var(--text) is correct again now that
+            // the surface behind it is a real token, not a parallel white-alpha patch.
+            color:commentMode==='ai'&&aiComment?'var(--text)':ruleComment.color}},
             commentMode==='rule'?ruleComment.text:
             aiLoading?'Generating...':(aiComment||ruleComment.text)),
-          div({style:{display:'flex',gap:4}},
-            ['rule','ai'].map(m=>btn({key:m,
-              style:{fontSize:'9px',padding:'2px 8px',borderRadius:3,cursor:'pointer',fontWeight:500,
-                background:commentMode===m?'rgba(245,158,11,.35)':'rgba(255,255,255,.18)',
-                color:commentMode===m?'var(--amber)':'#fff',
-                border:commentMode===m?'.5px solid rgba(245,158,11,.6)':'.5px solid var(--bdr2)'},
-              onClick:()=>{setCommentMode(m);if(m==='ai'&&!aiComment)fetchAIComment();}},
-              m==='rule'?'Rule-Based':'AI Narrative'))
-          )
+          // Rule-Based/AI Narrative toggle — was two individually-styled buttons, each carrying
+          // its own hardcoded white-alpha (.18) inactive / amber-alpha (.35) active background
+          // (the "always dark" exception again). Structurally this already WAS CapsuleToggle's
+          // exact shape -- one shared container, borderless options, only the active one
+          // filled -- just never built on the shared component because nothing here could use
+          // real tokens before. Converted to it, using CapsuleToggle's own default
+          // var(--text)/var(--surf) active fill rather than inventing a one-off amber variant:
+          // that exact pair is the one already checked across all 8 theme/mode blocks for real
+          // contrast when the component was first built (its own PersonBadge.js doc comment), and
+          // it's the same fill the App top bar's scope-filter conversion (v6.027) already uses
+          // immediately above this view -- reusing it keeps this toggle consistent with that one
+          // instead of adding a third, unverified "selected" color onto the same page. (Measured
+          // directly against PersonBadge.js before starting: CapsuleToggle does NOT carry
+          // optional activeBg/activeFg props as of this dispatch, despite an earlier claim that
+          // it already did -- not added here since nothing in this dispatch's scope would have
+          // exercised them; see memory/plan-daybreak-rollout-2026-12-09.md for the correction.)
+          h(CapsuleToggle,{
+            options:[{id:'rule',label:'Rule-Based'},{id:'ai',label:'AI Narrative'}],
+            value:commentMode,
+            onChange:m=>{setCommentMode(m);if(m==='ai'&&!aiComment)fetchAIComment();}})
         ),
         div({style:{fontSize:'9px',color:ageClr}},
           '● Data: '+(latestLab?latestLab.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' ('+dataAge+'d ago)':'Not loaded')),
-        salesRecon.count>=2&&div({
+        // Sales-reconciliation badge — a genuine good/warn StatusPill fit (reconciled vs.
+        // diverged is exactly the two-tone concept StatusPill exists for), previously hand-rolled
+        // with its own hardcoded #10b981/#f59e0b color pair. StatusPill gained an optional
+        // `title` passthrough (backward-compatible -- every other call site passes none, so
+        // nothing else changes) so the real multi-line DAR-vs-Ledger reconciliation detail isn't
+        // lost in the conversion.
+        salesRecon.count>=2&&h(StatusPill,{
+          tone:salesRecon.r.ok?'good':'warn',
+          label:salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%',
           title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
             +'\nDAR (Σ product sales): $'+Math.round(salesRecon.darTot).toLocaleString()
             +'\nSales Ledger (all net sales — no product-sales column on this report): $'+Math.round(salesRecon.ledTot).toLocaleString()
-            +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():''),
-          style:{fontSize:'9px',fontWeight:700,color:salesRecon.r.ok?'#10b981':'#f59e0b',cursor:'default',whiteSpace:'nowrap'}},
-          salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%')
+            +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():'')})
       )
     ),
 

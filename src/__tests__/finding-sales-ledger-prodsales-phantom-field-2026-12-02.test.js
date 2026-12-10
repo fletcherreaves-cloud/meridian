@@ -53,7 +53,12 @@ function render(ds) {
 }
 
 function findIndicator(container) {
-  return [...container.querySelectorAll('div')].find(
+  // Daybreak hero rewrite (2026-12-10) converted this indicator from a hand-rolled <div> to a
+  // real StatusPill (a <span>) -- querying both tags, not just 'div', so this test still finds
+  // the real converted markup instead of silently matching nothing. The text content itself is
+  // unchanged by the conversion (CSS textTransform doesn't touch textContent), so every
+  // assertion below still holds against the real output.
+  return [...container.querySelectorAll('div, span')].find(
     d => d.textContent === '✓ Sales reconciled' || /^⚠ Sales sources differ/.test(d.textContent));
 }
 

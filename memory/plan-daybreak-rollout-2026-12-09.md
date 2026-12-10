@@ -34,7 +34,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Time Off (`src/views/time-off.js`) | ✅ done | Origin of the pattern — every component above was extracted from this panel's redesign. |
 | Admin (`src/views/admin.js`) | ✅ done | Users tab's avatar-circle convention is what `Avatar` generalizes. |
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
-| **At A Glance (`src/views/at-a-glance.js`)** | **done (5th pass, full redesign)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass (below) is the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers'. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** |
+| **At A Glance (`src/views/at-a-glance.js`)** | **done (6th pass, hero rewrite)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass was the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers' — but deliberately left the "WELCOME HEADER" hero itself alone as a reviewed exception (hardcoded-always-dark gradient). 6th pass (below) rewrites that one exception, the last hardcoded-dark surface on this page. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** Owner, after seeing the hero still didn't match following the 5th pass: **"i want the app to look as close as possible, preferably match the mockup, that's how much i like it. Please make sure this is done right!"** + explicit go-ahead for a full rewrite if needed. |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | **App top bar (`src/app/shell.js`, `AppTopbar`/`NotificationBell`/`ProfileMenu`)** | **done (narrow)** | v6.027. Owner, after the AAG 5th pass: "getting closer! dont forget title bar" — the app-wide shell chrome, not AAG. See write-up below — scope-filter pills converted to `CapsuleToggle`, a shared circular-icon-toggle helper extracted, 3 things checked and declined with reasons. |
 | **"Four Decks" home screens (`src/views/curated-home.js` + `game-plan-view.js`/`patch-plan-view.js`/`bridge-view.js`/`operator-ledger-view.js`/`shift-scoreboard-view.js`)** | **done (narrow)** | v6.031. See write-up below — 2 genuine `Eyebrow`+`PageTitle` conversions, 1 structural decision flagged for the owner (not made unilaterally), everything else checked and declined with reasons recorded in code. |
@@ -915,3 +915,180 @@ the CapsuleToggle finding above. One benign `404` console message (an unrelated 
 from either converted component). Scratch harness files (`__daybreak_harness.jsx`,
 `__daybreak_verify.html`, a throwaway shoot script) were deleted before committing — never part
 of the diff.
+
+## At A Glance, 6th pass — the hero rewrite (2026-12-10, v6.033)
+
+Owner, after seeing the hero still didn't match the mockup following the 5th pass's full
+card-level redesign: **"i want the app to look as close as possible, preferably match the mockup,
+that's how much i like it. Please make sure this is done right!"**, and when told a complete
+rewrite might be needed: **"I will remind, if a complete re-write of it is needed, do that.
+Whatever fixes it for now and into the future."** Explicit authorization to fully rewrite the
+"WELCOME HEADER" block specifically (not the rest of At A Glance, already done) if that's what it
+takes.
+
+The whole block (`src/views/at-a-glance.js`, search `// ── WELCOME HEADER`) was read in full
+before any change, same discipline as every prior pass. It rendered: a title row (`PageTitle` +
+info icon + greeting, date-range chip + export/print controls) and a state-comment row
+(severity-colored comment text + Rule-Based/AI Narrative toggle, a data-freshness line, a
+sales-reconciliation badge) — all inside a container hardcoded to
+`linear-gradient(135deg,#090e18 0%,rgba(10,18,40,.98) 100%)`, a background that never changes
+with theme or color mode. Every prior Daybreak pass on this file (2nd through 5th) explicitly
+reviewed this exception and left it alone on the reasoning that it's "always dark regardless of
+theme" — which is also why its own text needed a SECOND, parallel system of hardcoded white-alpha
+patches (a 2026-12-10 stopgap fix for the greeting, plus 2 older badge backgrounds) just to stay
+legible against it. That reasoning is the opposite of what the real mockup is: a light-first,
+theme-driven surface, same as this app's own shipped default (CLAUDE.md: "LIGHT is the shipped
+default; dark is a selectable mode") and every other Daybreak-converted surface in this app.
+
+### The hero-identity decision
+
+Three options were considered, not defaulted into:
+1. A plain `var(--surf)` card, identical to the content below it.
+2. A new invented tint (a gradient, a tinted accent wash) with no existing precedent.
+3. `var(--surf2)` — the same elevated-bar tier `cardHead()` already uses for the 9 intel-dashboard
+   section headers rendered immediately below this hero, and that the App top bar (v6.027) also
+   treats as its own chrome tier.
+
+**Decision: option 3.** It reuses a tier this redesign already established as "this is a header
+bar, not body content" everywhere else on this exact page, so the hero reads as visually distinct
+from the scrolling content beneath it (still a real "hero" identity, not flattened into
+indistinguishability) without introducing a fourth visual idiom into a page that already has
+`var(--surf)` cards, `var(--surf2)` header bars, and full-width un-boxed exception banners. It
+also inverts correctly in dark mode automatically — unlike the gradient it replaces, which was
+hardcoded specifically BECAUSE it couldn't invert.
+
+The amber `PageTitle` color and the 36px icon chip (`var(--adim)` background, `cardHead()`'s own
+icon-chip vocabulary scaled up from 24px to 36px for a page-level hero rather than a section card)
+are the other half of the hero's identity — both already real theme tokens, so neither needed to
+change when the background did; the amber title was never actually a contrast hack dependent on
+a black background, it's this app's brand accent and reads correctly on `var(--surf2)` in every
+one of the 8 `html[data-theme][data-mode]` blocks too.
+
+### What converted, and why
+
+- **The greeting and AI Narrative comment text** — the 2026-12-10 stopgap's own
+  `rgba(255,255,255,.92)`/`.6` patches, needed only because the surface behind them was
+  hardcoded dark. Undone, not preserved, per this dispatch's own explicit instruction:
+  `var(--text2)`/`var(--text3)`/`var(--text)` are correct again now that the surface is a real
+  token.
+- **The date-range chip** — was `rgba(255,255,255,.18)` background / `#fff` text on a 4px
+  rounded rect; now `var(--surf3)`/`var(--bdr)`/`var(--text2)`, rounded into a true 999px pill
+  matching the mockup's own chip shape. Stays a plain chip, not a `StatusPill` — it carries a
+  period LABEL, not a good/warn/crit state, same "identity tag, not a status" reasoning the Task
+  Queue and Four Decks passes already used for their own non-severity pills.
+- **The Rule-Based/AI Narrative toggle → `CapsuleToggle`.** Was two individually-styled buttons,
+  each with its own `rgba(255,255,255,.18)`-inactive / `rgba(245,158,11,.35)`-active background
+  pair. Structurally this already WAS `CapsuleToggle`'s exact shape (one shared container,
+  borderless options, only the active one filled) — it just couldn't be built on the shared
+  component before, since nothing in this header had access to real tokens. Converted using
+  `CapsuleToggle`'s own default `var(--text)`/`var(--surf)` active fill rather than inventing a
+  one-off amber variant: that pair is the one already checked across all 8 theme/mode blocks for
+  real contrast when the component was first built (its own `PersonBadge.js` doc comment), and
+  it's the same fill the App top bar's scope-filter conversion (v6.027) already uses immediately
+  above this view — reusing it keeps this toggle visually consistent with that one instead of
+  adding a third, unverified "selected" color onto the same page.
+  **Correction, measured before starting:** the dispatch brief for this pass claimed
+  `CapsuleToggle` "now also takes optional `activeBg`/`activeFg` props, added today." Checked
+  directly against `src/components/PersonBadge.js` (both the working tree and `origin/main`)
+  before writing any code — **false, as of this session start; no such props exist.** Not added
+  in this pass either: nothing here ends up exercising them (the toggle uses the component's
+  existing default fill, deliberately — see above), and an unused, unexercised prop addition is
+  the same "add an affordance that isn't needed" this redesign's own discipline argues against
+  elsewhere. The real named use case for such a prop (`curated-home.js`'s gold-filled
+  format/data-view pickers, flagged for the owner in the Four Decks write-up above) is still open
+  and still unresolved by this pass — a future dispatch that actually wires a caller to a custom
+  fill should add the prop then, exercised, not here, speculatively.
+- **The sales-reconciliation badge → `StatusPill`.** A genuine good/warn two-tone fit (reconciled
+  vs. diverged is exactly the concept `StatusPill` exists for), previously hand-rolled with its
+  own hardcoded `#10b981`/`#f59e0b` pair. `StatusPill` gained an optional `title` passthrough
+  (`src/components/PersonBadge.js` — `undefined` by default, forwarded straight onto the span;
+  every other call site passes none and is unaffected) so the real multi-line DAR-vs-Ledger
+  reconciliation detail isn't lost converting it. The embedded `✓`/`⚠` characters stay in the
+  label text itself (not wired to `StatusPill`'s separate `icon` prop, which only knows
+  `check`/`clock`/`x` — the warn case has no warning glyph in that set, and splitting the existing
+  `⚠` out of the label just to partially use the icon prop would be a regression for no gain).
+
+### What was deliberately left alone, with reasons
+
+- **`ruleComment.color`'s and `ageClr`'s own hardcoded hex values** (`#10b981`/`#f59e0b` in
+  `ruleComment`, a bare `#10b981` in `ageClr`) — both are computed OUTSIDE this header block,
+  shared with the printed report (`buildAtAGlancePrintHtml`) and memoized with several
+  dependents. Changing them would be a business-logic/shared-state edit, not a presentation
+  change to the header markup itself, and is out of this dispatch's explicit scope ("no
+  data-fetching, computation, or business logic should change"). Left exactly as they render
+  today; a future pass that wants every color in this computation chain on real tokens should
+  treat that as its own, separately-scoped dispatch.
+- **#225's scroll-collapse behavior** (22px → 14px title, hiding the icon chip/info icon/greeting/
+  comment row past 60px of scroll) — kept exactly as it was, deliberately: it's a real,
+  independent UX win (more room for data once scrolled past the greeting) that has nothing to do
+  with the background-color problem this pass fixes. Verified by screenshot (see below) that the
+  collapsed state still reads as an intentional compact header, not a broken one, now that the
+  surface behind it is a token instead of a gradient.
+- **The data-freshness line** ("● Data: …") — stays plain text with a colored bullet, not wired
+  through `freshnessDot()` (the small per-STREAMS-entry dot this file already has, used in 2 other
+  tiles' subtitles) — `ageClr`/`dataAge`/`latestLab` are a different, pre-existing computed value
+  keyed off the worst of several streams, not one named `STREAMS` entry `freshnessDot` expects;
+  swapping the underlying data source would be a computation change, not a presentation one.
+
+### Verification
+
+- `npm run build` clean; eager-payload budget **786.55 KB of 850 KB**, flat against the prior
+  baseline (786.52–786.56 KB across the last several passes) — `CapsuleToggle`/`StatusPill` were
+  already eagerly loaded by this exact view before this pass, so neither adds a new eager
+  dependency.
+- Full `npx vitest run`: **1091 test files / 10348 tests, all green**, both before this pass's own
+  test-selector fix (confirming the baseline) and after (confirming the fix). One test needed a
+  presentation-only selector widen, not a logic change:
+  `finding-sales-ledger-prodsales-phantom-field-2026-12-02.test.js`'s `findIndicator()` queried
+  `container.querySelectorAll('div')` specifically; converting the sales-reconciliation badge from
+  a `<div>` to `StatusPill` (a `<span>`) meant that selector no longer found it. Widened to
+  `querySelectorAll('div, span')` — the assertions themselves (`textContent`, `.title`) are
+  unchanged and still pass against the real converted markup, since CSS `textTransform` doesn't
+  alter `textContent` and the new `title` passthrough carries the exact same tooltip string as
+  before.
+- `light-mode-white-alpha.test.js`'s ratchet lowered **43 → 38** — measured directly both before
+  and after (`grep -rEo "rgba\(255,\s*255,\s*255" src --include="*.js" --exclude-dir=__tests__
+  --exclude-dir=changelog --exclude=changelog-latest.js | wc -l`): 43 immediately before this
+  pass's edits, 38 immediately after, a drop of exactly 5 — the greeting (×2), the AI Narrative
+  text, the date chip, and the toggle's background pair, the same 5 sites this header carried.
+  (Worth recording as its own small lesson: the first draft of this pass's own code comments
+  described the removed hardcodes by spelling out the literal string `rgba(255,255,255,X)`,
+  which the same grep-based ratchet then counted as 4 NEW matches — comments aren't excluded from
+  that scan, only `__tests__`/`changelog`. Reworded to describe the pattern without typing the
+  literal digit sequence before the final count was taken; the lesson for next time is to check a
+  ratchet's exact scan scope before writing prose near it, not just before writing code.)
+- **Visual verification, not code review alone**, per the dispatch's own explicit emphasis:
+  `npm run dev` + a scratch Playwright/Chromium harness (`/opt/pw-browsers/chromium`, headless,
+  `--no-sandbox`; the real executable is at `chrome-linux64/chrome` under the versioned
+  `chromium-1243` directory the `chromium` symlink points to, not `chrome-linux` — worth noting
+  since it wasn't obvious from the symlink name alone) mounted the REAL `AtAGlance` component —
+  not a reimplementation — with a mock `ds` shaped like this file's own
+  `finding-sales-ledger-prodsales-phantom-field-2026-12-02.test.js` fixture (two stores, DAR +
+  Sales Ledger rows within 2%, so the reconciled-badge path renders) at 1440×900 (desktop) and
+  390×844 (phone), `data-theme="daybreak"`, both `data-mode="light"` and `"dark"` — 4 base
+  combinations, plus a scrolled screenshot of each (8 screenshots total). Confirmed directly from
+  the images, not assumed: no invisible or washed-out text in either mode (the exact bug class
+  this pass fixes did not reappear anywhere else in the redesigned header); the greeting, title,
+  date chip, toggle, and both comment states are all legible in light and dark; the
+  Rule-Based/AI Narrative toggle's active fill correctly inverts (dark-filled-on-light →
+  light-filled-on-dark); the sales-reconciliation pill renders in green with its checkmark intact;
+  the scroll-collapsed state (scrolled 200px) still looks like a deliberate compact header, not a
+  rendering break, in both modes; the phone-width layout wraps the toggle to a second line instead
+  of overflowing, with no horizontal page scroll. One benign `404` console message (an unrelated
+  static asset, not from any of the converted markup). Scratch harness files
+  (`__aag_hero_preview.html`/`.jsx`, a throwaway shoot script) were deleted before committing —
+  never part of the diff.
+
+### Net effect
+
+The last hardcoded-always-dark surface on this page is gone, replaced with a deliberately chosen
+real token tier that is visually distinct from the content below it without inventing a new
+idiom. Two genuine component conversions (`CapsuleToggle`, `StatusPill`) replace hand-rolled
+hardcoded-color badges that could only ever have worked against the one background they were
+built for; one small, backward-compatible, actually-exercised `StatusPill` prop addition
+(`title`) preserves real information that would otherwise have been lost in the conversion. A
+claim in the dispatch brief about `CapsuleToggle` already having color-override props was checked
+against the real code, found false, corrected here, and NOT acted on speculatively. #225's
+scroll-collapse UX and the two computed-color variables that live outside this block
+(`ruleComment`, `ageClr`) are both unchanged, on purpose — this was a presentation-only rewrite of
+exactly the one block the owner named, not a wider sweep.

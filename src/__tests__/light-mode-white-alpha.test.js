@@ -86,7 +86,15 @@ import { execSync } from 'child_process';
 // Daybreak pass, 2026-12-09): white-alpha over a background that is CONSTANT and dark regardless
 // of theme is a deterministic, correct lighten, not the light-theme-invisibility bug class this
 // ratchet exists to catch. These 3 new sites are the same exception, not a new regression.
-const CEILING = 43;
+// Lowered 43 -> 38 (Daybreak hero rewrite, 2026-12-10): the at-a-glance.js "WELCOME HEADER"
+// block became a real theme-token-driven surface (var(--surf2), inverts correctly in dark mode)
+// instead of a hardcoded-always-dark gradient (#090e18) -- so the 5 rgba(255,255,255,X) sites
+// that background forced (the 3 the prior stopgap patch added just above this ceiling's own
+// 40->43 note, plus the 2 pre-existing chip/toggle backgrounds that same note already flagged as
+// "checked, not converted" pending exactly this rewrite) are no longer the "constant dark
+// background" exception -- all 5 converted to real tokens along with the background itself.
+// Measured directly before and after: 43 before this change, 38 after, matching exactly.
+const CEILING = 38;
 
 describe('#296: no new hardcoded rgba(255,255,255,X) in src/**/*.js', () => {
   it('stays at or below the post-step-1 ceiling', () => {
