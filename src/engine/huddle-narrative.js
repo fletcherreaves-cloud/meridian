@@ -52,7 +52,14 @@ const SEV_RANK = { RED: 0, AMBER: 1, GREEN: 2, NODATA: 3 };
 // reaches the prompt, same "ground truth in, ground truth out" rule flaggedStores already
 // follows. Capped at 3, same as flaggedStores, so the prompt can't ramble through every store's
 // every class.
-export function buildHuddleFacts(stores, altitude, countCycleHighlights) {
+// Task #125/#128 (memory/plan-huddle-pre-warn-relay-2026-12-10.md) -- `extra` is an OPTIONAL
+// 4th positional argument, additive exactly like `countCycleHighlights` before it: every
+// pre-existing call site (3 positional args) sees no change at all. `extra.preWarnFacts` (Pre-
+// Warn, §3) and `extra.relayFacts` (Cross-Role Relay, §4) are both arrays of ready-made facts --
+// pattern-detection output already shaped by huddle-pre-warn.js / relayCandidatesFor() below --
+// never raw history, so this function stays a pure shaping/capping step, same job it already
+// does for flaggedStores/countCycleHighlights.
+export function buildHuddleFacts(stores, altitude, countCycleHighlights, extra) {
   const list = stores || [];
   const red = list.filter(s => s.severity === 'RED').length;
   const amber = list.filter(s => s.severity === 'AMBER').length;
@@ -65,9 +72,54 @@ export function buildHuddleFacts(stores, altitude, countCycleHighlights) {
       store: s.name, severity: s.severity,
       flags: (s.flags || []).slice(0, 2).map(f => ({ headline: f.headline, detail: f.detail, action: f.action })),
     }));
-  const base = { altitude, storeCount: list.length, red, amber, green, flaggedStores };
-  if (!countCycleHighlights || !countCycleHighlights.length) return base;
-  return { ...base, countCycleHighlights: countCycleHighlights.slice(0, 3) };
+  let out = { altitude, storeCount: list.length, red, amber, green, flaggedStores };
+  if (countCycleHighlights && countCycleHighlights.length) out = { ...out, countCycleHighlights: countCycleHighlights.slice(0, 3) };
+  if (extra?.preWarnFacts && extra.preWarnFacts.length) out = { ...out, preWarnFacts: extra.preWarnFacts.slice(0, 2) };
+  if (extra?.relayFacts && extra.relayFacts.length) out = { ...out, relayFacts: extra.relayFacts.slice(0, 3) };
+  return out;
+}
+
+// Cross-Role Relay (task #125 §4, decision card dec-huddle-phase2-2026-12-05 Q3) -- the
+// concrete artifacts ONE altitude's own huddle-note generation hands DOWN to the next altitude,
+// built from the exact same top-ranked flagged stores / count-cycle "save" wins this file's own
+// buildHuddleFacts() and countCycleHighlightsFor() (curated-home.js) already rank -- never a
+// second, independently-derived "what's relay-worthy" judgment. Kept with the real `loc`
+// buildHuddleFacts() itself strips out for the model-facts shape, since the ledger row this
+// feeds needs a real loc to scope by (see curated-home.js's generate()).
+//
+// `fromAltitude` is the GENERATING altitude ('district' or 'patch') -- used only to word the
+// talking point ("District flagged..." vs "Your supervisor flagged..."), matching the Phase 2
+// doc's own worked example verbatim ("District flagged Ardmore for X -- worth raising this
+// week").
+const ALTITUDE_FROM_LABEL = { district: 'District', patch: 'Your supervisor' };
+export function relayCandidatesFor(stores, countCycleHighlights, fromAltitude) {
+  const fromLabel = ALTITUDE_FROM_LABEL[fromAltitude] || 'The altitude above you';
+  const risks = (stores || [])
+    .filter(s => (s.flags || []).length > 0 && (s.severity === 'RED' || s.severity === 'AMBER'))
+    .sort((a, b) => (SEV_RANK[a.severity] ?? 9) - (SEV_RANK[b.severity] ?? 9))
+    .slice(0, 3)
+    .map(s => {
+      const headline = (s.flags[0] || {}).headline || 'an issue';
+      return {
+        loc: s.loc, store: s.name, kind: 'risk', headline,
+        text: `${fromLabel} flagged ${s.name} for ${headline} — worth a direct conversation this week.`,
+      };
+    });
+  const wins = (countCycleHighlights || [])
+    .filter(hl => hl.kind === 'save')
+    .slice(0, 2)
+    .map(hl => ({
+      loc: hl.loc, store: hl.store, kind: 'win', headline: `${hl.cls} recovered`,
+      text: `${hl.store}'s ${hl.cls} count coverage recovered to ${hl.recoveredPct}% on ${hl.recoveredDate} — go tell them it landed well.`,
+    }));
+  return [...risks, ...wins];
+}
+
+// A plain id-safe slug of a flag headline, for a ledger dedupe_key (recommendation-ledger.js's
+// dedupeKeyFor() joins fields with ':' -- a raw headline can itself contain ':' or other odd
+// characters picked up from a parser/report label, so this keeps the key stable and greppable).
+export function slugHeadline(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'flag';
 }
 
 // Role-voice system prompts (owner request 2026-11-08: "keeping things worded appropriately for
@@ -81,22 +133,33 @@ export function buildHuddleFacts(stores, altitude, countCycleHighlights) {
 const COUNT_CYCLE_LINE = ' If a count-cycle pattern is in the facts (a streak of under-threshold '+
   'inventory counts, or one that just broke), treat a streak as a real pattern worth naming and a '+
   'break as a genuine, specific win -- never invented, never overstated.';
+// Task #125/#128 §3 (Pre-Warn) -- preWarnFacts only ever reach the prompt when today really is
+// one of the risk weekdays (huddle-pre-warn.js's preWarnCandidates already gates on that), so
+// the model's job is just to say it plainly and forward-looking, not to re-derive or hedge it.
+const PRE_WARN_LINE = ' If preWarnFacts are in the facts, that is a real, forward-looking risk '+
+  'for TODAY specifically (not a general warning) -- name it so it can be acted on before the '+
+  'shift it concerns, using only the numbers given, never invented or exaggerated.';
+// Task #125/#128 §4 (Cross-Role Relay) -- relayFacts were put there by the altitude ABOVE this
+// one specifically for this reader to act on; the model must treat them as a direct handoff, not
+// optional background color it can quietly drop if space is tight.
+const RELAY_LINE = ' If relayFacts are in the facts, those were flagged by the level above you '+
+  'for you specifically to act on -- raise at least one of them directly in the note.';
 const ALTITUDE_VOICE = {
   store: 'You are a shift-lead coach writing for a single restaurant\'s GM or manager. Write ONE '+
     'or TWO short sentences, plain restaurant language, saying what to watch for and what to do '+
     'about it today -- a huddle note, not a report. Lead with the most urgent real issue if there '+
     'is one; otherwise say plainly that things are clean and name the one thing worth keeping an '+
     'eye on anyway. Never invent a number, a name, or a cause that wasn\'t given to you in the facts.'+
-    COUNT_CYCLE_LINE,
+    COUNT_CYCLE_LINE+PRE_WARN_LINE+RELAY_LINE,
   patch: 'You are writing for an Area Supervisor coaching the GMs in their patch. Write ONE or TWO '+
     'short sentences: which store or situation most deserves a direct conversation this week, and '+
     'lead with a win to recognize if one is in the facts -- a supervisor should always have '+
     'something specific to praise, not only a problem to fix. Never invent a number, a name, or a '+
-    'cause that wasn\'t given to you in the facts.'+COUNT_CYCLE_LINE,
+    'cause that wasn\'t given to you in the facts.'+COUNT_CYCLE_LINE+PRE_WARN_LINE+RELAY_LINE,
   district: 'You are writing for a District Ops lead. Write ONE or TWO short sentences framed '+
     'around leading THROUGH supervisors, not around individual stores -- name a pattern worth a '+
     'supervisor conversation, never a store-level fix list. Never invent a number, a name, or a '+
-    'cause that wasn\'t given to you in the facts.'+COUNT_CYCLE_LINE,
+    'cause that wasn\'t given to you in the facts.'+COUNT_CYCLE_LINE+PRE_WARN_LINE,
 };
 export function huddleSystemPrompt(altitude) {
   return ALTITUDE_VOICE[altitude] || ALTITUDE_VOICE.store;
