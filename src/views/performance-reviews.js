@@ -1837,7 +1837,8 @@ function printCheckpoint(review, cfg, month, orgLabel, orgLogo) {
 
   </body></html>`;
 
-  printHtml(html);
+  // Sous Chef rollout, 2026-12-10 -- opt-in Share button (printHtml's own opts.share).
+  printHtml(html, { share: { title: `Monthly Checkpoint — ${review.name} — ${monthName} ${review.year}` } });
 }
 
 // ── Blank fillable form ────────────────────────────────────────────────────────
@@ -2178,7 +2179,8 @@ function printReview(review, cfg, orgLabel, orgLogo, period='year') {
   </div>
   </body></html>`;
 
-  printHtml(html);
+  // Sous Chef rollout, 2026-12-10 -- opt-in Share button (printHtml's own opts.share).
+  printHtml(html, { share: { title: `Performance Review — ${review.name} — ${halfLabel} ${review.year}` } });
 }
 
 // ── Shift Manager Store Report (owner, 2026-10-09) ──────────────────────────────

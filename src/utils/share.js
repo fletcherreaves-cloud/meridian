@@ -41,9 +41,15 @@ export async function shareOrCopy({ url, title, text } = {}) {
     }
   }
 
-  if (url && nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+  // Clipboard fallback — url takes priority (a link is what every existing call site actually
+  // wants pasted somewhere), but when a caller has no url at all (a plain text report, e.g. the
+  // Sous Chef rollout's print-report Share buttons below) fall back to copying the TEXT instead
+  // of silently doing nothing. This only changes behavior for a call shape (`text`, no `url`)
+  // none of the existing url-based call sites ever use.
+  const clipboardPayload = url || text;
+  if (clipboardPayload && nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
     try {
-      await nav.clipboard.writeText(url);
+      await nav.clipboard.writeText(clipboardPayload);
       return { method: 'clipboard', ok: true, cancelled: false };
     } catch {
       return { method: 'clipboard', ok: false, cancelled: false };
