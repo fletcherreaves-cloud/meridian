@@ -53,8 +53,11 @@ export default {version:'6.037', date:'2026-12-10', changes:[
   'component\'s Home/District nav items pushing via the real pushDestination prop, plus an App.js-' +
   'shaped harness — goRoute/goStore/goBack bodies copied verbatim from App.js\'s own definitions, ' +
   'not reimplemented — exercising District → open a report → back → District (not Home), and a ' +
-  'route panel → drill into Store Dash → back → that same route panel). Full vitest suite green ' +
-  '(1091 files / 10348 tests). npm run build clean, eager-payload budget ~787.2 KB of 850 KB ' +
-  '(baseline 786.55 KB — the ~0.7 KB delta is nav-history.js itself, in the eager entry chunk ' +
-  'since App.js imports it statically).',
+  'route panel → drill into Store Dash → back → that same route panel). Full vitest suite green. ' +
+  'npm run build clean, eager-payload budget 787.34 KB of 850 KB (baseline 786.60 KB — the ' +
+  '~0.7 KB delta is nav-history.js itself, in the eager entry chunk since App.js imports it ' +
+  'statically). Merged onto origin/main\'s stores→scopedStores location-scoping fix and its ' +
+  'weeklyCommittedLocs refresh-callback fix (both landed as v6.035/v6.036 while this was in ' +
+  'flight) — every one of this change\'s converted onClose/onBack call sites kept whichever ' +
+  '`stores` prop value that fix assigned it; only the navigation function changed.',
 ]}

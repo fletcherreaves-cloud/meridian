@@ -5785,7 +5785,7 @@ function App() {
         onOpenStore:(loc)=>{goRoute(null);goStore(loc);}})),
       // checklist-fill — RoutePanelShell lives inside ChecklistFillPanel itself (same
       // "shell inside the component" pattern as sched-hub/perf-reviews/planning above).
-      routePanel==='checklist-fill'&&h(ChecklistFillPanel,{stores,onClose:()=>goBack()}),
+      routePanel==='checklist-fill'&&h(ChecklistFillPanel,{stores:scopedStores,onClose:()=>goBack()}),
       // pricing-engine — promoted out of Test Kitchen 2026-09-01, same "shell inside the
       // component" pattern (RoutePanelShell now lives inside PricingEnginePanel itself).
       routePanel==='pricing-engine'&&h(PricingEnginePanel,{stores:scopedStores,ds,onClose:()=>goBack()}),
@@ -5798,16 +5798,16 @@ function App() {
       // renders unwrapped below now, same shape as sched-hub. count-cycle (its own seventh entry
       // in this batch) was retired by dispatch #189, folded into eom-dashboard as a tab — see
       // eomInitialMode below.
-      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents}),
+      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents}),
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
-      routePanel==='planning'&&h(PlanningHubPanel,{ds,stores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
+      routePanel==='planning'&&h(PlanningHubPanel,{ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
         canOwnProjections,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
-      routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores,ds,settings,userRole:effectiveRole,orgRoles,
+      routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
         dataReady:cloudStreamsReady, userId,
         onClose:()=>{setPerfReviewsEntry(null);goBack();}}),
-      routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores,ds,settings,initialMode:eomInitialMode,
+      routePanel==='eom-dashboard'&&h(EOMDashboardPanel,{stores:scopedStores,ds,settings,initialMode:eomInitialMode,
         initialStore:eomInitialStore,userRole:effectiveRole,accessibleLocs,
         // Count Cycle's own "🗓 Weekly Count Status report" link (count-cycle-panel.js) —
         // a small, dedicated callback rather than reusing AppSidebar's own onOpenModal (which
@@ -5832,27 +5832,27 @@ function App() {
         onClose:()=>{setAboveStoreInit(null);goBack();}}),
       // 'time-punches' no longer has its own routePanel branch — dispatch #197 folded it into
       // CrewSchedulePanel's Punches tab (crewTab, initialTab above).
-      routePanel==='crew-schedule'&&h(CrewSchedulePanel,{stores,initialTab:crewTab,onClose:()=>goBack()}),
-      routePanel==='pay-rate-history'&&h(PayRateHistoryPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='loss-prevention'&&h(LossPreventionReportPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='custom-reports'&&h(CustomReportBuilderPanel,{ds,stores,can:perm,onClose:()=>goBack()}),
-      routePanel==='controls-food-cost-link'&&h(ControlsFoodCostLinkPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='weather-impact'&&h(WeatherImpactPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='price-change-impact'&&h(PriceChangeImpactPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='location-dossier'&&h(LocationDossierPanel,{ds,stores,userRole:effectiveRole,orgRoles,onClose:()=>goBack()}),
-      routePanel==='item-velocity'&&h(ItemVelocityPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='channel-mix'&&h(ChannelMixPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='labor-opportunity-cost'&&h(LaborOpportunityCostPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='cash-variance-pattern'&&h(CashVariancePatternPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='fob-reference-table'&&h(FobReferenceTablePanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='targets-vs-actual'&&h(TargetsVsActualReportPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='dt-oepe-report'&&h(DtOepeReportPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='daypart-oepe-report'&&h(DaypartOepeReportPanel,{ds,stores,onClose:()=>goBack()}),
-      routePanel==='spot-check-ruler-report'&&h(SpotCheckRulerReportPanel,{stores,onClose:()=>goBack()}),
-      routePanel==='conversion-efficiency'&&h(ConversionEfficiencyPanel,{stores,onClose:()=>goBack()}),
-      routePanel==='oil-efficiency'&&h(OilEfficiencyPanel,{stores,onClose:()=>goBack()}),
-      routePanel==='equipment-layout'&&h(EquipmentLayoutPanel,{stores,onClose:()=>goBack()}),
-      routePanel==='equipment-results'&&h(EquipmentResultsPanel,{stores,onClose:()=>goBack()}),
+      routePanel==='crew-schedule'&&h(CrewSchedulePanel,{stores:scopedStores,initialTab:crewTab,onClose:()=>goBack()}),
+      routePanel==='pay-rate-history'&&h(PayRateHistoryPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='loss-prevention'&&h(LossPreventionReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='custom-reports'&&h(CustomReportBuilderPanel,{ds,stores:scopedStores,can:perm,onClose:()=>goBack()}),
+      routePanel==='controls-food-cost-link'&&h(ControlsFoodCostLinkPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='weather-impact'&&h(WeatherImpactPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='price-change-impact'&&h(PriceChangeImpactPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='location-dossier'&&h(LocationDossierPanel,{ds,stores:scopedStores,userRole:effectiveRole,orgRoles,onClose:()=>goBack()}),
+      routePanel==='item-velocity'&&h(ItemVelocityPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='channel-mix'&&h(ChannelMixPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='labor-opportunity-cost'&&h(LaborOpportunityCostPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='cash-variance-pattern'&&h(CashVariancePatternPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='fob-reference-table'&&h(FobReferenceTablePanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='targets-vs-actual'&&h(TargetsVsActualReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='dt-oepe-report'&&h(DtOepeReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='daypart-oepe-report'&&h(DaypartOepeReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='spot-check-ruler-report'&&h(SpotCheckRulerReportPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='conversion-efficiency'&&h(ConversionEfficiencyPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='oil-efficiency'&&h(OilEfficiencyPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='equipment-layout'&&h(EquipmentLayoutPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='equipment-results'&&h(EquipmentResultsPanel,{stores:scopedStores,onClose:()=>goBack()}),
       // Events (Events Phase 3 (a)) — 'calendar-manager'/'event-impact' no longer have their own
       // showX branches; both redirect here via eventsView (initialView), same shape as crewTab
       // just above. calInitScope keeps flowing through to CalendarManagerPanel exactly as it did
@@ -5960,7 +5960,7 @@ function App() {
       // "shell inside the component" pattern as above-store/ranking/perf-reviews/fob-analysis
       // above); 'brief' (LocationBrief) has no internal chrome of its own and is wrapped in
       // RoutePanelShell directly here, same treatment as security/signals/morning-brief above.
-      routePanel==='one-pager'&&h(StoreOnePager,{stores,ds,settings,onClose:()=>goBack()}),
+      routePanel==='one-pager'&&h(StoreOnePager,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='brief'&&h(RoutePanelShell,{
         icon:'🧠',title:'Intelligence Brief — '+briefScope.label,
         subtitle:h('span',null,'AI-powered analysis · Sales trends · Ops correlations · Actionable coaching roadmap',h(InfoIcon,{articleKey:'brief_guide'})),
@@ -5987,16 +5987,16 @@ function App() {
         // NeedsYouTodayTile already use to leave a route panel and land on view==='store'.
         onOpenStore:perm('analytics.store')?((loc)=>{goRoute(null);const st=(stores||[]).find(x=>String(x.loc)===String(loc));if(st)goStore(st,'forecast');}):undefined}),
       routePanel==='daily-review'&&h(DailyReviewPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{setWeeklyCountStatusInit(null);goBack();}}),
+      routePanel==='weekly-count-status'&&h(WeeklyCountStatusPanel,{stores:scopedStores,ds,settings,initialScope:weeklyCountStatusInit,onClose:()=>{setWeeklyCountStatusInit(null);goBack();}}),
       routePanel==='graded-visits'&&h(GradedVisitsPanel,{ds,onClose:()=>goBack()}),
       routePanel==='squadle-checklist'&&h(SquadleChecklistPanel,{ds,onClose:()=>goBack()}),
-      routePanel==='customer-complaints'&&h(CustomerComplaintsPanel,{ds,stores,onClose:()=>goBack()}),
+      routePanel==='customer-complaints'&&h(CustomerComplaintsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='forms-completion'&&h(RoutePanelShell,{
         title:'✅ Form Completions',
         onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
-      }, h(FormsCompletionPanel,{stores,userRole:effectiveRole,onClose:()=>goBack()})),
-      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores,onClose:()=>goBack()}),
+      }, h(FormsCompletionPanel,{stores:scopedStores,userRole:effectiveRole,onClose:()=>goBack()})),
+      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
@@ -6012,11 +6012,11 @@ function App() {
       // routes elsewhere for the calendar/visit-readiness/above-store branches — a second
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
-      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores,ds,onClose:()=>goBack()}),
+      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>goBack()}),
       routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='inventory'&&h(InventoryIntelligence,{stores,ds,settings,onClose:()=>goBack()}),
+      routePanel==='inventory'&&h(InventoryIntelligence,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goBack()}),
-      routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:stores,ds,settings,scope:'district',onClose:()=>goBack()}),
+      routePanel==='loc-intel'&&h(LocationIntelligence,{allStores:scopedStores,ds,settings,scope:'district',onClose:()=>goBack()}),
       // Reports Hub (Phase 3, 2026-10-16) — 'my-reports' now opens the categorized Reports Hub
       // instead of the old standalone My Reports picker; ReportsHub embeds that same picker as
       // its own "My Reports" tab (see reports-hub.js). onOpenPanel just routes straight to a
@@ -6032,7 +6032,7 @@ function App() {
           else if(sub.report==='weekly-count-status'){ setWeeklyCountStatusInit(sub.scope||'all'); goRoute('weekly-count-status'); }
           else { setAboveStoreInit({scope:sub.scope,period:sub.period,panels:sub.panels,customRange:sub.customRange}); goRoute('above-store'); }
         }}),
-      routePanel==='smg-voice'&&h(SMGVoicePanel,{ds,stores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{setSmgVoiceInit(null);goBack();}}),
+      routePanel==='smg-voice'&&h(SMGVoicePanel,{ds,stores:scopedStores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{setSmgVoiceInit(null);goBack();}}),
       routePanel==='task-queue'&&h(TaskQueuePanel,{settings,userRole:effectiveRole,isDeveloper,initialType:tqInitialType,onClose:()=>goBack()})
     )  // close main content scroll area
     )  // close right panel flex-col
