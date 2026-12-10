@@ -90,6 +90,7 @@ on:
       - Time Off Escalation Timers
       - Time Off Holiday Reminders
       - Weekly Cycle Digest Send (roll-up email)
+      - Weekly Platform Digest
       - YouTube Mentions Pull
     types: [completed]
 
