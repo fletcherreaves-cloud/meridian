@@ -1639,8 +1639,24 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // current MTD and the last completed month come from qsr_fob (each month's final
   // row = that month's actual), so both periods are accurate and from one source.
   const fobByMonth = React.useMemo(()=>_mark('compute:fobByMonth',()=>{
-    const m=new Map(); // loc|YYYY-MM -> latest row that month (= that month's MTD-final)
+    // 2026-12-10 fix (owner report, live production): a qsr_fob pull regression left
+    // prod_sales_amt null on the newest snapshot for ~all stores (confirmed live: 27/28
+    // stores null on 2026-11-30, dollar-cost fields still populated and growing normally).
+    // Before this fix, "latest row wins" picked that null-sales snapshot for every store,
+    // and fobAgg() below sums raw $ costs across ALL stores' latest rows independently of
+    // summing prodSalesAmt — so a store's real cost dollars landed in the numerator while
+    // contributing 0 to the sales denominator, which (with only the one store nationwide
+    // whose feed hadn't broken) produced a false 580%+ FOB%/Base-Food% on the live tile.
+    // Fix: never select a snapshot with no sales figure as a store's "latest" — fall back to
+    // that store's own most recent snapshot that DOES carry a real prodSalesAmt, so whichever
+    // row is chosen keeps its cost $ and its sales $ from the same consistent date. This also
+    // means the tile's month-to-date figure can lag behind the true calendar MTD while the
+    // upstream pull is broken (verified: falls back to day 17 here) -- less current, but
+    // internally consistent, never a nonsense ratio. The upstream sales-field gap itself is a
+    // separate data-pipeline issue, not fixed here -- see memory/finding-fob-null-sales-aag-2026-12-10.md.
+    const m=new Map(); // loc|YYYY-MM -> latest row that month WITH a real sales figure
     for(const r of (ds?.qsrFobRows||[])){
+      if(r.prodSalesAmt==null) continue;
       const d=r.date instanceof Date?r.date:new Date(r.date+'T00:00:00');
       if(isNaN(d))continue;
       const loc=String(parseInt(r.loc,10));
