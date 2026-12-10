@@ -389,7 +389,7 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, lifelenzDarToDailyActivityShape, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory } from '../lib/supabase.js';
+import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
@@ -1751,9 +1751,26 @@ function App() {
   // weekly forecast_commits pointer for THIS week's Monday -- feeds At A Glance's "auto_locks"
   // checklist item + the "X/Y" projection stat, re-pointed from the old locked_projections blob
   // above (owner's own call: "decide its fate" -- same AAG slot, same shape, Lock→Commit label
-  // only). Loaded once at startup (see _stWeeklyCommits below), same cadence as
-  // lockedProjections' own cloud hydration.
+  // only). Loaded once at startup (see the T2 stage below), AND re-run on demand via
+  // refreshWeeklyCommits (see its own comment just below), same cadence as lockedProjections'
+  // own cloud hydration.
   const [weeklyCommittedLocs, setWeeklyCommittedLocs] = useState([]);
+  // Found live 2026-12-10 (owner: "still says they're due" after committing all 28 stores --
+  // confirmed via direct Supabase read that the rows genuinely existed, committed minutes
+  // earlier): the startup-only load above meant weeklyCommittedLocs never updated again for
+  // the rest of the session, so At A Glance's checklist kept showing the pre-commit count no
+  // matter how many stores the user actually committed. Pulled the load into its own callback
+  // so ProjectionWorkflow's commit action (onWeeklyCommitted prop, routePanel==='proj' below)
+  // can re-run the SAME query right after a successful commit, not just at session start.
+  const refreshWeeklyCommits = React.useCallback(async () => {
+    try{
+      if(!supabase) return;
+      const d=new Date();const dow=d.getDay();const mon=new Date(d);mon.setDate(d.getDate()+(dow===0?-6:1-dow));
+      const monKey=dKey(mon);
+      const commits=await loadAllCommits('weekly');
+      setWeeklyCommittedLocs(commits.filter(c=>c.targetPeriod===monKey).map(c=>c.loc));
+    }catch(e){console.warn('[Meridian] weekly commits refresh failed:',e);}
+  },[]);
   // showAttention — dispatch #192: replaced by routePanel==='attention' (see routePanel above).
   const [showFormsPrint, setShowFormsPrint] = useState(false);
   // showLeaderOnePager — dispatch #160 first replaced this with routePanel==='leader-one-pager';
@@ -2179,13 +2196,14 @@ function App() {
       .select('loc,dt,hour_slot,product_sales,prod_sales_scrubbed,mean_sales,proj_sales_dollars,ly_product_sales,trans_scrubbed,dt_untilserve,dt_untilstore,dt_heldtime,dt_carsheld,dt_trans_cnt,fc_untilserve,fc_untilclosedrawer,fc_trans_cnt,mfy1_untilserve,mfy1_trans_cnt,mfy2_untilserve,mfy2_trans_cnt,actual_punched_hours,actual_punched_dollars,total_needed_hours,total_scheduled_hours,healthy_count,unhealthy_count')
       .eq('dt', dt)
       .order('loc').order('hour_slot');
-    if (data && data.length) { setDarRows(data); return; }
-    // Same fallback as loadDailyActivity() (src/lib/supabase.js) — QSRSoft's DAR pull has been
-    // schedule-paused since 2026-11-16 with no backfill since, so qsr_daily_activity has nothing
-    // for any recent date. See lifelenzDarToDailyActivityShape's own comment for what this can
-    // and can't honestly reconstruct.
-    const llRows = await loadLifeLenzDar({ start: dt, end: dt });
-    setDarRows(lifelenzDarToDailyActivityShape(llRows));
+    // Same 3-tier fallback as loadDailyActivity() (src/lib/supabase.js) — QSRSoft's DAR pull has
+    // been schedule-paused since 2026-11-16 with no backfill since, so qsr_daily_activity has
+    // nothing for any recent date. withDarAutoFallback tries LifeLenz DAR (task #187) next, then
+    // dar_rows (the in-app manual DAR upload) as the last resort -- this one-off used to stop at
+    // the LifeLenz tier only; completed to the same 3-tier chain the shared helper now gives
+    // every other qsr_daily_activity reader (dispatch 2026-12-10). See that function's own header
+    // comment for the full contract, including what the fallback shapes can't honestly reconstruct.
+    setDarRows(await withDarAutoFallback(data, { startDt: dt, endDt: dt }));
   }, []);
 
   // Auto-refresh-after-manual-sync (owner request, 2026-11-09): Data Manager's "↻ Sync" button
@@ -3616,18 +3634,9 @@ function App() {
           console.log('[Meridian] ✓ Loaded locked projections from Supabase');
         }
       }catch(e){console.warn('[Meridian] locked projections load failed:',e);} };
-      const _stWeeklyCommits = async () => {
-      try{
-        if(!supabase) return;
-        // Monday of the current week -- matches forecast_commits' own target_period convention
-        // for period_type='weekly' (deliberately independent of settings.weekStartDay; see
-        // scripts/forecast-rolling-capture.mjs's header comment), NOT lockedProjections' old
-        // weekStartDay-anchored week key.
-        const d=new Date();const dow=d.getDay();const mon=new Date(d);mon.setDate(d.getDate()+(dow===0?-6:1-dow));
-        const monKey=dKey(mon);
-        const commits=await loadAllCommits('weekly');
-        setWeeklyCommittedLocs(commits.filter(c=>c.targetPeriod===monKey).map(c=>c.loc));
-      }catch(e){console.warn('[Meridian] weekly commits load failed:',e);} };
+      // Body moved to refreshWeeklyCommits (defined near weeklyCommittedLocs' useState, above)
+      // so the exact same query can also be re-run after a commit, not just at startup.
+      const _stWeeklyCommits = refreshWeeklyCommits;
       const _stAeParams = async () => {
       try{
         const remoteAE=(await _settingsBatch)['ae_params'];
@@ -5672,7 +5681,10 @@ function App() {
         // FY Year rail card (owner-directed 2026-11-09) — same destination/permission as the
         // existing modal==='yearly-proj' nav handler above, just reachable from inside
         // Projection Workspace too now.
-        onOpenYearly:perm('analytics.store')?(()=>{setPlanningTab('yearly');goRoute('planning');}):undefined})),
+        onOpenYearly:perm('analytics.store')?(()=>{setPlanningTab('yearly');goRoute('planning');}):undefined,
+        // Re-fetch weeklyCommittedLocs right after a successful commit (see refreshWeeklyCommits'
+        // own comment) so At A Glance's checklist clears without needing a full app reload.
+        onWeeklyCommitted:refreshWeeklyCommits})),
       routePanel==='report'&&h(RoutePanelShell,{
         title:'📊 Date-Range Comprehensive Report',
         subtitle:h('span',null,'Compares all metrics for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
