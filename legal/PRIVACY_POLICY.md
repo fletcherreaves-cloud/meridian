@@ -1,10 +1,7 @@
 # Meridian — Privacy Policy
 
-**DRAFT — prepared by Claude Code, [CONFIRM: not yet reviewed by a licensed attorney]. Do not
-publish, link publicly, or treat as binding until an attorney has reviewed and revised this
-document.** See `legal/README.md` for status and process.
-
-*Last drafted: 2026-12-09. Effective date: [CONFIRM].*
+*Effective date: 2026-12-09. This Policy is subject to change without notice; continued use of
+the Service after a change constitutes acceptance of the revised Policy.*
 
 This Privacy Policy explains what information Meridian collects, how it's used, and how it's
 protected. It covers two different groups of people, and says so explicitly because they are not
