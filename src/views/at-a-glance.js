@@ -4084,7 +4084,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 // own mockup-spec bar upsize (6->8px tall / 3->5px radius) to this much smaller
                 // per-row context. The tint itself (green/red wash) is UNCHANGED -- it's the real
                 // top-3/bottom-3 grouping signal, per the 3rd pass's own reasoning above.
-                return div({style:{marginBottom:5,padding:'4px 6px',borderRadius:8,
+                return div({className:'flip-row',style:{marginBottom:5,padding:'4px 6px',borderRadius:8,
                   background:isTop?'rgba(16,185,129,.06)':'rgba(244,63,94,.06)',
                   border:'.5px solid '+(isTop?'rgba(16,185,129,.15)':'rgba(244,63,94,.15)')}},
                   div({style:{display:'flex',alignItems:'center',gap:5,marginBottom:3}},
@@ -4113,14 +4113,16 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               return div(null,
                 div({style:{fontSize:'8px',color:'#10b981',fontWeight:700,letterSpacing:'.5px',
                   textTransform:'uppercase',marginBottom:4}},'▲ Top 3 — '+label),
-                ...top3.map((s,i)=>h(StoreRow,{key:'t'+s.loc,s,rank:i,isTop:true})),
+                // Keyed by metric too (not just loc) so switching the metric tab -- the
+                // leaderboard's own "redraw" moment -- remounts every row and replays flip-row.
+                ...top3.map((s,i)=>h(StoreRow,{key:'t'+s.loc+':'+lbMetric,s,rank:i,isTop:true})),
                 avg!=null&&div({style:{textAlign:'center',fontSize:'8px',color:'var(--text3)',
                   padding:'4px 0',borderTop:'.5px dashed var(--bdr)',
                   borderBottom:'.5px dashed var(--bdr)',margin:'4px 0'}},
                   'District Avg: '+fmt(avg)+' ('+data.length+' stores)'),
                 div({style:{fontSize:'8px',color:'var(--crit)',fontWeight:700,letterSpacing:'.5px',
                   textTransform:'uppercase',margin:'4px 0'}},'▼ Bottom 3 — '+label),
-                ...bot3.map((s,i)=>h(StoreRow,{key:'b'+s.loc,s,rank:i,isTop:false}))
+                ...bot3.map((s,i)=>h(StoreRow,{key:'b'+s.loc+':'+lbMetric,s,rank:i,isTop:false}))
               );
             })()
           )

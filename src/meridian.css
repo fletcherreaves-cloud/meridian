@@ -541,6 +541,14 @@ html[data-mode="light"] .bt-fc{color:#1e40af}
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid var(--bdr2);border-top-color:var(--amber);border-radius:50%;animation:spin .7s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* Store Leaderboard "flip board" garnish (owner ask 2026-12-10) -- a split-flap-style tumble
+   played once per row whenever the leaderboard's metric tab changes (the row's own React key
+   carries the metric, so switching tabs remounts every row and replays this on mount). Purely
+   a transition effect -- same rank/value/color data either way, nothing new encoded. */
+.flip-row{animation:flipRow .42s cubic-bezier(.2,.9,.3,1)}
+@keyframes flipRow{0%{transform:perspective(500px) rotateX(-90deg);opacity:0}55%{transform:perspective(500px) rotateX(8deg);opacity:1}100%{transform:perspective(500px) rotateX(0deg)}}
+@media (prefers-reduced-motion:reduce){.flip-row{animation:none}}
+
 /* ── Weather strip in forecast table ── */
 .wx-row td{padding:4px 8px!important;background:var(--surf3)!important;border-top:.5px solid rgba(129,140,248,.2)!important}
 .wx-cell-inner{display:flex;flex-direction:column;align-items:center;gap:1px}
