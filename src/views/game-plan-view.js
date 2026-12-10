@@ -24,6 +24,18 @@ function greeting() {
   return hr < 11 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
 }
 
+// Daybreak pass (2026-12-10): this card's "small uppercase label above a big bold title" shape
+// is close to `Eyebrow`+`PageTitle` at a glance, but checked and declined on three real
+// differences, not just one: (1) the label is SEVERITY-colored (crit/amber/good), carrying real
+// meaning `Eyebrow`'s fixed `var(--text3)` can't represent (same reason `StatTile` above was
+// declined); (2) the title uses a responsive `clamp(17px,2.6vw,21px)` size at weight 700, not a
+// plain px number at weight 800 -- `PageTitle`'s `size` prop (added for the AAG hero-title pass)
+// takes a number, not a clamp() string, and stretching it to accept one for this single caller
+// would be the kind of prop-per-caller creep this dispatch's discipline warns against; (3) it's a
+// semantic `<h2>`, and `PageTitle` always renders a `<div>` -- swapping it would be a real (if
+// small) heading-semantics regression. Same three differences apply to `TodaysPatternCard` in
+// bridge-view.js, which shares this exact shape -- not re-explained there, this comment covers
+// both.
 function PriorityCard({ item, weekData }) {
   if (item) {
     return div({ style: {
@@ -82,6 +94,11 @@ function weekStory(bars) {
   return line;
 }
 
+// Daybreak pass (2026-12-10): checked against `StatusPill` and declined. This is a static LEGEND
+// (3 fixed entries explaining what the bar colors below mean), not a status badge rendered on a
+// specific row of data -- each entry is a bare dot + plain text, never inside a pill background,
+// which is a different, already-established "legend key" idiom from `StatusPill`'s "colored text
+// inside a tinted pill" shape. Forcing a pill here would misrepresent a legend as a result.
 function WeekLegend() {
   const items = [['var(--good,#10b981)', 'At/above plan'], ['var(--amber,#f59e0b)', 'Close (90–99%)'], ['var(--crit,#f43f5e)', 'Behind plan']];
   return div({ style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 10 } },
@@ -146,6 +163,12 @@ function saveViewed(dayKey, obj) {
   try { localStorage.setItem(VIEWED_LS_PREFIX + dayKey, JSON.stringify(obj)); } catch {}
 }
 
+// Daybreak pass (2026-12-10): the "reviewed" toggle below was checked against `IconButton` and
+// declined. `IconButton` is a CIRCLE (`borderRadius:'50%'`) that fires a one-shot action and
+// never carries persisted state in its own rendering; this is a ROUNDED-SQUARE checkbox
+// (`borderRadius:6`, a deliberate checkbox metaphor, not a circular icon affordance) whose fill
+// toggles on/off to reflect PERSISTED `viewed` state across renders -- different shape, different
+// semantics (toggle vs. one-shot action), not a variant of the same component.
 function ActionsCard({ actions, onNav }) {
   const dayKey = dKey(new Date());
   const [viewed, setViewed] = React.useState(() => loadViewed(dayKey));
@@ -220,6 +243,15 @@ export function GamePlanFormat({ ds, loc, storeName, items, summary, userName, o
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 620, margin: '0 auto' } },
     div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' } },
+      // Daybreak pass (2026-12-10): this header (a bold greeting/title line, then a plain
+      // descriptive sentence below it) was checked against `Eyebrow`+`PageTitle` and declined --
+      // it's the INVERSE order (big bold text first, small plain text second, never uppercase),
+      // not a re-sizing of the same shape. `Eyebrow` is also always a fixed-context label
+      // ("Your direct reports", "Admin") in every real call site, never a live, changing stats
+      // sentence ("Durant · Tue, Dec 10 · 2 flags") the way the second line here is -- forcing it
+      // through `Eyebrow` would also mean uppercasing a live sentence, which reads worse, not
+      // better. Same shape, same reasoning, in patch-plan-view.js's "Your Patch"/bridge-view.js's
+      // "The Bridge"/operator-ledger-view.js's own header (not re-explained in each of those).
       div(null,
         div({ style: { fontSize: 17, fontWeight: 700, color: 'var(--text,#fff)' } }, greeting() + (userName ? ', ' + userName : '')),
         div({ style: { fontSize: 11.5, color: 'var(--text3,#958975)', marginTop: 2 } },

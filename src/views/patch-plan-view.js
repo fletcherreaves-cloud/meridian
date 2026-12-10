@@ -19,6 +19,25 @@ const span = (p, ...c) => h('span', p, ...c);
 
 const SEV_DOT = { RED: 'var(--crit,#f43f5e)', AMBER: 'var(--amber,#f59e0b)', GREEN: 'var(--good,#10b981)' };
 
+// Daybreak pass (2026-12-10, memory/plan-daybreak-rollout-2026-12-09.md): this whole file's
+// small-uppercase section labels ("Patch Standings", "Your patch, right now", "Needs you today",
+// etc.) were checked against `Eyebrow` and declined, as one finding covering every instance
+// below rather than repeated at each one. Grepped every real `h(Eyebrow` call site in the
+// codebase first: every single one is immediately followed by `h(PageTitle` -- `Eyebrow` is
+// always used as the SMALL half of a two-line eyebrow-then-title pair, never standalone. These
+// labels are a different, already-established idiom used identically ~15+ times across this
+// whole file-family: a standalone section/card header with no paired title following it (a map,
+// a list, or a number comes next instead). Converting them to a bare `Eyebrow` with nothing
+// paired after it would be a usage this component has never been asked to do anywhere else in
+// the codebase -- exactly the kind of "force a shared component onto a different shape" this
+// dispatch's standing discipline says not to do. (The one genuine Eyebrow+PageTitle pair found in
+// this file-family -- curated-home.js's own altitude-view header, and shift-scoreboard-view.js's
+// card header -- WAS converted; see those files' own comments.)
+// Per-row severity dots (`NeedsAttentionList`, `TerritoryMap` below) were checked against
+// `StatusPill` and declined too: each dot has no label text next to it to put inside a pill (the
+// row's own `why`/name text already carries the reason) -- same "would mean inventing a label the
+// markup doesn't have" reasoning the AAG 4th pass used for `ManualPullTriggersTile`'s own bare dot.
+
 // Exported for reuse by src/views/operator-ledger-view.js — same formatting, no second copy.
 export function fmtPct(v, digits = 1) { return v == null ? '—' : (v >= 0 ? '+' : '') + v.toFixed(digits) + '%'; }
 export function fmtDollar(v) { return v == null ? '—' : '$' + Math.round(v).toLocaleString('en-US'); }
