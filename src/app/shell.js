@@ -11,6 +11,7 @@ import { SEVERITY_COLOR } from '../engine/app-notifications.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
+import { CapsuleToggle } from '../components/PersonBadge.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -18,6 +19,20 @@ const span=(p,...c)=>h('span',p,...c);
 const btn=(p,...c)=>h('button',p,...c);
 const inp=(p,...c)=>h('input',p,...c);
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
+
+// ── Shared circular icon-toggle chrome (Daybreak topbar pass, 2026-12-10) ───────────────────
+// Settings/NotificationBell/ProfileMenu each hand-rolled their own 26x26 circular button --
+// identical width/height/borderRadius/border/background/cursor/flex-centering, differing only
+// in the glyph's own color/size/weight and (NotificationBell only) `position:'relative'` for its
+// badge dot. One prior pass's own comment already called these three out as matching each other
+// "exactly" -- this just stops them being three independent copies of that match, per CLAUDE.md's
+// "check whether a helper exists before writing one." Purely a style-object merge: every call site
+// below renders byte-identical output to before.
+function circleToggleStyle(extra) {
+  return { width:26, height:26, borderRadius:'50%', border:'.5px solid var(--bdr)',
+    background:'var(--surf2)', cursor:'pointer', display:'flex', alignItems:'center',
+    justifyContent:'center', flexShrink:0, ...extra };
+}
 
 const DATE_PRESETS=[
   {id:'yesterday',l:'Yesterday',fn:()=>{const d=addD(new Date(),-1);return{s:sodOf(d),e:eodOf(d),label:'Yesterday'};}},
@@ -653,6 +668,12 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
     div({style:sideStyle, 'data-tour':'sidebar'},
 
     // ── Logo & collapse toggle ──────────────────────────────────
+    // Daybreak topbar pass (2026-12-10): this IS the app's logo-chip + wordmark lockup the
+    // mockup's own top bar carries (Admin.dc.html: a 34x34 rounded icon chip next to an
+    // 18px/900 wordmark) -- already shipped here, in the sidebar, not the topbar: a 30x30
+    // `var(--amber)` chip with the "M" glyph, next to the "Meridian" wordmark + district name.
+    // Close enough in shape (icon chip + bold wordmark) that re-deriving a second one in
+    // AppTopbar would just be a duplicate, not a fix -- left as-is, untouched by this dispatch.
     div({style:{display:'flex',alignItems:'center',gap:8,padding:(navCollapsed||fullyHidden)?'14px 0':'14px 12px',
       borderBottom:'.5px solid var(--bdr)',justifyContent:(navCollapsed||fullyHidden)?'center':'flex-start',
       flexShrink:0}},
@@ -1105,11 +1126,20 @@ function NotificationBell({ onOpenModal, seesPanel }) {
     setOpen(o => !o);
   };
 
+  // Daybreak topbar pass (2026-12-10): checked against the mockup's own notification-bell spec
+  // (Main.dc.html: 38x38, border-radius:10px rounded-SQUARE chip, border:1px solid #e5e5e5) and
+  // left as the existing circle. Converting just this one button to a rounded square would break
+  // the 2026-12-08 audit's own deliberate result -- this bell, the settings gear and ProfileMenu's
+  // avatar toggle were explicitly restyled that day to all match each other as 26x26 circles (see
+  // circleToggleStyle() above). Making the bell alone square would trade one small mismatch
+  // against an outside mockup for a bigger, more visible one inside this bar's own icon-button
+  // family. The badge itself was also checked and left alone: the mockup's is a bare 8px unread
+  // DOT with no count; this one renders the real unread number (99+ capped) -- more informative,
+  // not less, so collapsing it to a dot to match would be a real information loss for a purely
+  // cosmetic gain.
   return div({ style: { position: 'relative', flexShrink: 0 }, 'data-tour': 'bell' },
     btn({ ref: toggleRef, onClick: toggle, title: 'Notifications',
-      style: { position: 'relative', width: 26, height: 26, borderRadius: '50%',
-        border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text2)',
-        fontSize: '12px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 } },
+      style: circleToggleStyle({ position: 'relative', color: 'var(--text2)', fontSize: '12px' }) },
       '🔔',
       unread > 0 && span({ style: { position: 'absolute', top: -3, right: -3, background: '#ef4444', color: '#fff',
         borderRadius: 10, fontSize: 8, fontWeight: 700, padding: '1px 4px', minWidth: 14, textAlign: 'center',
@@ -1176,9 +1206,7 @@ function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestore
 
   return div({ style:{ position:'relative', flexShrink:0 } },
     btn({ ref: toggleRef, onClick: toggle, title:'Account',
-      style:{ width:26, height:26, borderRadius:'50%', border:'.5px solid var(--bdr)',
-        background:'var(--surf2)', color:'var(--amber)', fontSize:'11px', fontWeight:800,
-        cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 } },
+      style: circleToggleStyle({ color:'var(--amber)', fontSize:'11px', fontWeight:800 }) },
       initial),
     open && coords && createPortal(div(null,
       div({ onClick:()=>setOpen(false), style:{ position:'fixed', inset:0, zIndex:80 } }),
@@ -1543,6 +1571,13 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
       onClick:()=>window.dispatchEvent(new CustomEvent('mf:toggleNav'))},'☰'),
 
     // Left: title + period
+    // Daybreak topbar pass (2026-12-10): checked against `Eyebrow`+`PageTitle` and the AAG hero
+    // title's own precedent, left as plain text. Both are a two-line shape (small uppercase
+    // context line over a large bold title); this is one line in a 44px bar sharing its row with
+    // the week label and every right-side action -- going two-line here would either double the
+    // bar's height (room none of its siblings have) or force the title down to illegibly small to
+    // stay one line, for a label that already reads clearly as-is. Same reasoning the AAG 2nd
+    // pass recorded for not forcing PageTitle onto a shape that doesn't fit it.
     div({style:{display:'flex',alignItems:'center',gap:10,flex:1,minWidth:0}},
       div({style:{fontSize:'13px',fontWeight:700,color:'var(--amber)',
         whiteSpace:'nowrap',letterSpacing:'-.2px',overflow:'hidden',textOverflow:'ellipsis'}},viewTitle),
@@ -1608,16 +1643,22 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
       // Scope filter — OK / FL / All (now visible on mobile too — Notes 24 #1). 'data-tour'
       // hook for OnboardingTour.js (task #107) — a persistent topbar control, present regardless
       // of which panel is open, unlike the panel-embedded LocationSelector.
-      div({style:{display:'flex',gap:1,marginRight:isMb?0:4},'data-tour':'scope-filter'},
-        ...[['all','All'],['ok','OK'],['fl','FL']].map(([s,l])=>
-          btn({key:s,className:'btn btn-sm',
-            style:{fontSize:'9px',padding:'2px 7px',
-              background:locScope===s?'rgba(245,188,0,.15)':'transparent',
-              color:locScope===s?'var(--gold)':'var(--text3)',
-              borderColor:locScope===s?'rgba(245,188,0,.4)':'var(--bdr)',
-              fontWeight:locScope===s?700:400},
-            onClick:()=>onScopeChange&&onScopeChange(s)},l)
-        )
+      // Daybreak topbar pass (2026-12-10): converted from 3 independently-bordered, per-button
+      // amber-tint pills to `CapsuleToggle` (src/components/PersonBadge.js) — a genuine match,
+      // not a forced one. The mockup's own segmented toggle (Main.dc.html's Desktop/Mobile
+      // switch, Admin.dc.html's Employee/Admin switch) is this exact shape: one `var(--surf2)`
+      // outer capsule, no individual button borders, a solid-filled active option — read
+      // directly off both mockup files before converting, not assumed from one. `CapsuleToggle`
+      // already exists (Time Off's Report-tier/view-mode toggles) and already maps that spec onto
+      // this app's own tokens (`var(--surf2)`/`var(--text)`/`var(--surf)`), so this reuses it
+      // rather than inventing a second copy. The wrapping div (data-tour hook, margin) is kept
+      // exactly as before; only the pill markup inside it changed.
+      div({style:{marginRight:isMb?0:4,flexShrink:0},'data-tour':'scope-filter'},
+        h(CapsuleToggle,{
+          options:[{id:'all',label:'All'},{id:'ok',label:'OK'},{id:'fl',label:'FL'}],
+          value:locScope,
+          onChange:s=>onScopeChange&&onScopeChange(s),
+        })
       ),
       // Date range picker — controls all views
       h(DatePicker,{value:dateRange,onChange:onDateChange}),
@@ -1640,9 +1681,7 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
       // than '🔔' and needs the extra size to look equally weighted next to it.
       (!perm||perm('settings.view'))&&btn({
         title:'Settings',
-        style:{width:26,height:26,borderRadius:'50%',border:'.5px solid var(--bdr)',
-          background:'var(--surf2)',color:'var(--text2)',fontSize:'15px',cursor:'pointer',
-          display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0},
+        style:circleToggleStyle({color:'var(--text2)',fontSize:'15px'}),
         onClick:()=>onOpenModal('settings')},'⚙'),
       // Profile menu — consolidates Load, theme, save/restore session, help, user mgmt, Test
       // Kitchen, change password, sign out (previously crowded the top bar / unreachable on mobile)

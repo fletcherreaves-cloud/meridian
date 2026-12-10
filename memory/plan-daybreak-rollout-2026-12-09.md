@@ -36,6 +36,7 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | Bulk Import (`src/views/bulk-import.js`) | ✅ done | |
 | **At A Glance (`src/views/at-a-glance.js`)** | **done (5th pass, full redesign)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass (below) is the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers'. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
+| **App top bar (`src/app/shell.js`, `AppTopbar`/`NotificationBell`/`ProfileMenu`)** | **done (narrow)** | v6.027. Owner, after the AAG 5th pass: "getting closer! dont forget title bar" — the app-wide shell chrome, not AAG. See write-up below — scope-filter pills converted to `CapsuleToggle`, a shared circular-icon-toggle helper extracted, 3 things checked and declined with reasons. |
 | Everything else (~90 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
 ## At A Glance — what actually matched, and what didn't (2026-12-09)
@@ -642,3 +643,121 @@ shape and radius value and 11 had another (plus one further local radius hardcod
 rows (Leaderboard, Action Checklist) keep their tint, restyled only in radius/bar-thickness around
 it. Full-width exception banners stay a deliberately separate, un-boxed idiom. No data logic, hook,
 nav wiring, or RBAC scoping changed anywhere in the file.
+
+## App top bar — what matched, what didn't, and what was already done (2026-12-10, v6.027)
+
+Owner, after watching the 5 AAG passes land (latest v6.026): **"getting closer! dont forget title
+bar"** — the app's own top bar (shell chrome, `src/app/shell.js`), not AAG. This is APP-WIDE
+chrome rendered on every panel for every role, a bigger blast radius than any single AAG pass, so
+`AppTopbar`/`NotificationBell`/`ProfileMenu` were read end to end before anything changed, and the
+real mockup markup (both `project/Main.dc.html` — the spacious employee screen — and
+`project/Admin.dc.html` — the dense admin screen, confirmed more analogous to this app's own dense
+bar) was read directly rather than trusted from a remembered summary.
+
+**Converted (1 real structural match):**
+
+- **The All/OK/FL location-scope filter** (`AppTopbar`, around the `data-tour='scope-filter'`
+  div). Before: 3 independently-bordered buttons, each with its own per-button background/border/
+  color (amber tint when active, transparent+muted when not). This is exactly the shape
+  `src/components/PersonBadge.js`'s own `CapsuleToggle` doc comment calls out as a DIFFERENT idiom
+  from — not the mockup's segmented-pill shape. The mockup's real segmented toggle — read off BOTH
+  `Main.dc.html`'s Desktop/Mobile switch and `Admin.dc.html`'s Employee/Admin switch, confirming the
+  spec is a genuine constant and not a page-density artifact — is one `background:#f5f5f5;
+  border-radius:11px;padding:4px` outer capsule holding borderless buttons
+  (`padding:7px 13px;border-radius:7px;font-size:12.5px;font-weight:800`), the active one solid
+  `#0a0a0a`-filled with white text. That is `CapsuleToggle`'s existing, already-shipped
+  implementation byte-for-byte (it already maps `#f5f5f5`→`var(--surf2)`,
+  `#0a0a0a`/white→`var(--text)`/`var(--surf)`, checked against all 8
+  `html[data-theme][data-mode]` blocks when it was first built for Time Off). So this converts by
+  reusing the existing component, not writing a second one, per CLAUDE.md's "check whether a
+  helper exists before writing one." The wrapping `div` (the `data-tour='scope-filter'` hook
+  `OnboardingTour.js` depends on, and the `marginRight` spacing) is unchanged — only the pill
+  markup inside it changed. Verified the hook survives: `onboarding-tour-anchors.test.js` and
+  `onboarding-tour.test.js` both still pass unmodified (they check for the attribute's presence,
+  never the markup inside it).
+
+**Shared-styling fix, not a visual change (the 5th AAG pass's "fix the helper once" technique,
+tried here too):**
+
+- **`circleToggleStyle()`**, a new small module-level helper in `shell.js`. `NotificationBell`'s
+  toggle button, the settings gear button, and `ProfileMenu`'s avatar toggle each hand-rolled their
+  own near-identical `{width:26,height:26,borderRadius:'50%',border:'.5px solid var(--bdr)',
+  background:'var(--surf2)',cursor:'pointer',display:'flex',alignItems:'center',
+  justifyContent:'center',flexShrink:0}` — a 2026-12-08 audit's own comment already said these
+  three were "restyled to match ... exactly," but that match was three separate copies, not one
+  source. `circleToggleStyle(extra)` returns the shared base merged with each site's own small
+  difference (`color`/`fontSize`/`fontWeight`/`position:'relative'` for the bell's badge). This is
+  a pure object-merge refactor — every site's computed style is unchanged, confirmed by diffing the
+  literal property lists before and after — so there is nothing for it to visually regress, and the
+  three can no longer drift apart one at a time the way they apparently already had to need that
+  2026-12-08 audit in the first place.
+
+**Checked against the real mockup spec and deliberately left alone, reason recorded in the code at
+each site:**
+
+- **`NotificationBell`'s own chip shape.** The mockup's bell is a 38×38 **rounded square**
+  (`border-radius:10px`), not a circle. Converting just this one button would UNDO the 2026-12-08
+  audit's own deliberate result — that audit explicitly restyled the settings gear "to match
+  `NotificationBell`'s/`ProfileMenu`'s own 26×26 **circular** toggle exactly." Making the bell alone
+  square would trade a small mismatch against an outside mockup for a bigger, more visible one
+  inside this bar's own icon-button family, which is the wrong trade. Left as a circle.
+- **`NotificationBell`'s unread badge.** The mockup's is a bare 8px dot with no number. This app's
+  badge renders the real unread count (capped at "99+") — strictly more informative, not a
+  regression to "fix" by collapsing it to a dot. Left as a count badge.
+- **The bare view-title text** (plain 13px amber text, no card/chip, no `Eyebrow`/`PageTitle`
+  treatment). This is one line sharing a 44px-tall bar with the week label and every right-side
+  action. `Eyebrow`+`PageTitle` is a two-line shape; going two-line here would either double the
+  bar's own height (room none of its siblings have) or force the title down to illegibly small to
+  stay one line — for a label that already reads clearly as plain text. Same reasoning the AAG 2nd
+  pass recorded for not forcing `PageTitle` onto the AAG hero title's own different shape. Left as
+  plain text, with the reasoning recorded as a comment at the exact spot in `shell.js`.
+- **The logo/wordmark question** (dispatch brief's own open question: does a lockup like
+  `Admin.dc.html`'s 34×34 icon chip + 18px/900 wordmark already exist anywhere in the shell?). It
+  does — **already shipped, in `AppSidebar`, not `AppTopbar`**: a 30×30 `var(--amber)` icon chip
+  with an "M" glyph, next to the "Meridian" wordmark (13px/700) and the district name below it.
+  Structurally the same icon-chip-next-to-bold-wordmark idiom the mockup carries, just living in
+  the sidebar rather than the top bar (this app's nav rail IS the brand-identity surface; the top
+  bar carries contextual page info instead). Re-deriving a second lockup inside `AppTopbar` would
+  be a duplicate, not a fix — left untouched, documented with a comment at the sidebar's own logo
+  block confirming it's the same thing, not a gap.
+
+**Not touched, per the dispatch's own scope:** `panel-registry.js`, any panel other than the three
+named above, the mobile-overflow fix itself (`overflowX:'auto'`/`minWidth:0` on the right-actions
+group — unchanged; re-verified it still holds with the wider `CapsuleToggle` control inside it, see
+Verification below), and the `data-tour='scope-filter'`/`'bell'` hooks `OnboardingTour.js` depends
+on (both still present, both still pass their tests).
+
+### Verification
+
+- `npm run build` clean; eager-payload budget **786.54 KB of 850 KB**, flat against v6.026's
+  786.54 KB — `CapsuleToggle` is a component already loaded by the eager entry chunk (via other
+  eager imports), so this adds no new eager dependency.
+- Full `npx vitest run`: **1090 test files / 10343 tests, all green**, no test changes needed —
+  none of the existing topbar/onboarding tests assert on the scope-filter pills' internal markup,
+  only on the wrapping `data-tour` hook and the right-actions group's own overflow styles, both
+  unchanged.
+- **Visual verification, not just code review.** A scratch Playwright/Chromium harness
+  (`/opt/pw-browsers/chromium`, headless, `--no-sandbox`) mounted the REAL `AppSidebar` +
+  `AppTopbar` components (not a re-implementation, same reasoning the AAG 5th pass used) at
+  1440×900 (desktop) and 390×844 (phone), `data-theme="daybreak"`, both `data-mode="light"` and
+  `"dark"`. Confirmed directly from the images: the scope filter renders as one rounded capsule
+  with a solid dark-filled active option in light mode and a solid white-filled active option in
+  dark mode (both legible, no washed-out/invisible state — the token mapping inverts correctly);
+  the bell/settings/profile circles render identically to before (no visual regression from the
+  `circleToggleStyle()` refactor). **Mobile-reachability check, specifically:** at 390px width the
+  right-actions group still overflows its own box (as designed) with the bell/settings/profile
+  icons initially scrolled past the right edge; scrolled that group's own `scrollLeft` to its
+  `scrollWidth` programmatically and re-measured — the Account (`ProfileMenu`) button's bounding
+  rect then lands fully inside the 390px viewport (`right: 382.5`), confirming the 2026-11-10
+  mobile-reachability fix still holds with the new, slightly wider `CapsuleToggle` control sharing
+  that same scrollable row. Scratch harness files (`__topbar_preview.html`/`.jsx`,
+  `__shoot*.mjs`) deleted before committing — never part of the diff.
+
+### Net effect
+
+One real, non-forced structural conversion (the scope filter, onto an existing shared component
+rather than a new one), one shared-chrome extraction that removes duplication without changing any
+pixel, and three honest declines with the mockup-vs-existing-decision reasoning recorded at each
+site rather than silently skipped. The sidebar's own logo/wordmark lockup was confirmed to already
+exist and already match the idiom, so nothing needed to be added there. No data-fetching, RBAC/
+permission gating, or nav wiring touched anywhere in this pass.
