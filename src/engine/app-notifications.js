@@ -111,3 +111,30 @@ export function resolvedKeys(priorRows, stillOpenResolveKeys) {
   }
   return out;
 }
+
+/**
+ * Pure counterpart to resolvedKeys() above, for the opposite direction: given this pass's full
+ * currently-true resolve_keys and `priorRows` (this type's own currently-open, unresolved rows,
+ * same shape resolvedKeys() consumes), returns the keys that need a NEW notification inserted --
+ * i.e. currently true but not already represented by an open row. Lets a producer call
+ * insertAppNotifications() only for genuinely new conditions instead of re-inserting a duplicate
+ * row every time it recomputes and the same condition is still true (insertAppNotifications is a
+ * plain insert, not upsert -- dedup is the producer's job, same as autoClearAppNotifications's own
+ * header already says).
+ */
+export function newlyOpenedKeys(stillOpenResolveKeys, priorRows) {
+  const already = new Set();
+  for (const r of (priorRows || [])) {
+    if (!r || !r.resolve_key || r.dismissed_at || r.cleared_at) continue;
+    already.add(String(r.resolve_key));
+  }
+  const seen = new Set();
+  const out = [];
+  for (const k of (stillOpenResolveKeys || [])) {
+    const key = String(k);
+    if (already.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+  }
+  return out;
+}

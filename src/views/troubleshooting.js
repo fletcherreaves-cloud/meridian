@@ -26,9 +26,10 @@
 //
 // Panel contract (CLAUDE.md, "touching a panel for any reason"): ModalShell only, no
 // hand-rolled backdrop; a search box for a reference doc this size; print/export via the
-// same window.open()+document.write() pattern every other print builder in this codebase
-// uses (promo-roi.js/dt-speedofservice.js/security-panel.js) -- never a bare window.print()
-// against a scrolled modal body.
+// shared printHtml() same-page overlay (utils/print-html.js, imported here as
+// printHtmlOverlay) every print builder in this codebase now uses (promo-roi.js/
+// dt-speedofservice.js/security-panel.js) -- never window.open()/document.write() (retired,
+// unreliable on iOS PWAs) and never a bare window.print() against a scrolled modal body.
 import * as React from 'react';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { withAlpha } from './patch-heatmap.js';
@@ -86,8 +87,9 @@ const DEVELOPER_SECTIONS = [
 ];
 
 // ── Print / Export (same local-helper pattern as promo-roi.js/dt-speedofservice.js/
-// security-panel.js — a full standalone HTML document via window.open(), never bare
-// window.print() against this panel’s scrolled modal body) ──────────────────────
+// security-panel.js — a full standalone HTML document rendered via the shared printHtml()
+// same-page overlay (printHtmlOverlay, below), never bare window.print() against this
+// panel's scrolled modal body) ──────────────────────
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])); }
 function printHtml(modeLabel, sections) {
   const now = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
@@ -104,12 +106,6 @@ function printHtml(modeLabel, sections) {
 <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#f8fafc;color:#111;font-size:13px}
 @media print{body{background:white}.no-print{display:none!important}.page{box-shadow:none!important;margin:0!important;border-radius:0!important;max-width:100%!important}}</style>
 </head><body>
-<div class="no-print" style="background:#1e293b;padding:12px 24px;display:flex;align-items:center;gap:12px">
-  <span style="color:#f59e0b;font-weight:800;font-size:16px">Meridian</span>
-  <span style="color:#94a3b8;font-size:13px">Troubleshooting — ${esc(modeLabel)}</span>
-  <button onclick="window.print()" style="margin-left:auto;background:#f59e0b;border:none;color:#000;padding:7px 20px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px">🖶 Print / Save as PDF</button>
-  <button onclick="window.close()" style="background:transparent;border:1px solid #475569;color:#94a3b8;padding:7px 14px;border-radius:6px;cursor:pointer">Close</button>
-</div>
 <div class="page" style="max-width:900px;margin:24px auto;background:white;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.10);overflow:hidden">
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 100%);padding:26px 32px;color:white">
     <div style="font-size:11px;letter-spacing:.08em;color:#94a3b8;text-transform:uppercase;margin-bottom:6px">Meridian</div>

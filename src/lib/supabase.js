@@ -3694,7 +3694,13 @@ export async function loadHourlyProjectionAccuracy(startDate, endDate, loc = nul
     let q = supabase.from('hourly_projection_accuracy')
       .select('dt,hour_slot,loc,actual_sales,proj_sales,actual_gc,proj_gc')
       .gte('dt', startDate).lte('dt', endDate).order('dt').order('hour_slot').range(lo, hi);
-    if (loc) q = q.eq('loc', String(loc));
+    // 2026-12-10 fix (owner report: not populating when 1 location selected) -- the loc on
+    // this row is copied verbatim from qsr_daily_activity by compute-hourly-projection-
+    // accuracy.mjs (zero-padded, e.g. 0010422), but ProjectionAccuracyTab per-store dropdown
+    // passes the short UI-facing loc (STORE_NAMES own key, e.g. 10422) -- the exact recurring
+    // loc-padding trap CLAUDE.md warns about, this time with no padStart at all (every sibling
+    // loader in this file already pads before an .eq()/.in() on loc; this one was the outlier).
+    if (loc) q = q.eq('loc', String(loc).padStart(7, '0'));
     return q;
   }, 1000, 'hourly_projection_accuracy');
 }
