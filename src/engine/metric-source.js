@@ -821,6 +821,44 @@ Object.assign(METRIC_SOURCES, {
   mgrMealCnt:   { mode: 'pos', srcs: [['glimpseRows', 'mgrMealCnt'], ['auditRows', 'mgrMealCnt', _auditCashierOnly, 'sum']] },
 });
 
+// ── Meal Discount % — cash-controls/food-cost crossover (owner ask, 2026-12-10) ─────────────
+// Owner, unprompted: "we have to link cash controls to food cost and report that... meal-discount
+// % as a real crossover metric worth surfacing in the EOM/FOB report family... comp meals are
+// real dollars leaving the food-cost bucket." There is no field literally named "meal discount %"
+// anywhere in the registry, BUT a field named exactly `mealDiscAmt` already exists one layer
+// down and had never been wired in: src/lib/supabase.js's loadOpsCashSheet (qsr_cash_sheet, the
+// auto QSRSoft ops-pull `opsCashRows` -- an API pull, not even emailed, per the "API over email"
+// standing rule) already computes `mealDiscAmt: (emp_meal_discount_amt||0) + (mgr_meal_discount_amt||0)`
+// -- sitting unused, zero METRIC_SOURCES chains referencing it, until now. Wired as the PRIMARY
+// source here, ordered ahead of the glimpseRows/ctrlRows/auditRows-fed empMealAmt/mgrMealAmt
+// split (just above) as a derive fallback for any date opsCashRows doesn't cover -- the SAME
+// opsCashRows-leads-glimpseRows-leads-ctrlRows freshness ranking every sibling Controls $ field
+// in this file already uses (discAmt/cashOSAmt/promoAmt/tRedAAmt, all opsCashRows-first), not a
+// new one invented for this metric.
+// mode:'any' (not empMealAmt/mgrMealAmt's 'pos' just above) -- a genuine $0 meal-discount day is
+// a real reading on opsCashRows (every qsr_cash_sheet row resolves the sum, defaulting a null
+// column to 0 rather than being absent), matching every other opsCashRows-primary $ field's mode
+// in this section (discAmt/cashOSAmt/promoAmt are all 'any').
+// This is the SAME real-world quantity as the FOB report's own 'empMeal' %/empMgrMealsAmt
+// (fobRows/qsr_fob, food-cost side, earlier in this file) measured by a DIFFERENT system —
+// QSRSoft's cash-controls/register tracking vs. its FOB P&L Emp/Mgr Meals component — never
+// previously put side by side. mealDiscPct below is the %-of-sales so it is directly comparable
+// to that FOB line. kind:'ratio' so metricSumRatio gives the true dollar-weighted Σ$/Σsales
+// rollup (CLAUDE.md's "never average averages" / dollar-weight standing rule), not metricAvg's
+// mean-of-daily-% -- same shape as empMeal/condiment/statVar/unexplained above.
+// direction intentionally UNSET on both -- mirrors empMealAmt/mgrMealAmt's own already-adjudicated
+// "operational fact, better:null" ruling just above (signal-registry.js's comment: meal $/counts
+// "are operational facts, not a direction this app has ever ruled on, unlike discount/refund/
+// override, which are all loss-prevention metrics"). The FOB-side 'empMeal' %'s OWN direction:
+// 'lower' a few hundred lines up is a SEPARATE, food-cost-framed ruling on the same real-world
+// quantity -- deliberately not carried over here rather than silently overridden.
+Object.assign(METRIC_SOURCES, {
+  mealDiscAmt: { mode: 'any', srcs: [['opsCashRows', 'mealDiscAmt']],
+                 derive: { inputs: ['empMealAmt', 'mgrMealAmt'], fn: (emp, mgr) => (emp || 0) + (mgr || 0) } },
+  mealDiscPct: { mode: 'any', derive: { inputs: ['mealDiscAmt', 'sales'],
+                 fn: (c, s) => (s > 0 ? c / s : null), kind: 'ratio' } },
+});
+
 export const MANUAL_ONLY_METRICS = {
   // Empty as of 2026-08-08. Every metric compute6wk reads now resolves through a chain
   // or a derivation. Kept as the documented home for anything genuinely source-less.
