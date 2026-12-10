@@ -1,31 +1,44 @@
 // @ts-nocheck
 export default {version:'6.038', date:'2026-12-10', changes:[
-  'Pre-populate Roles & Assignments from Org Structure (long-pending backlog item) — the Admin > ' +
-  'Users invite wizard (InviteUserWizard, src/views/admin.js) now surfaces a dismissible, never- ' +
-  'auto-applied "Prefill from Org Structure" suggestion above the Role picker (Step 2) and the ' +
-  'Stores picker (Step 3) whenever the typed name/email matches data Meridian already has: the ' +
-  'org_email_directory contact list (loadOrgEmailDirectory) and/or the real, hand-maintained org ' +
-  'chart (supervisorGroups()/doGroups()/omGroups()/operatorGroups(), src/constants.js). New pure ' +
-  'matching engine, src/engine/org-structure-match.js (buildOrgStructureSuggestion) — zero new ' +
-  'Supabase table, zero new pull, reads only already-ingested data. Confidence is always shown, ' +
-  'never overstated: "exact" (email match, or an exact name match after diacritic-folding ' +
-  'normalization — constants.js\'s real "ZüKarr Eaves" seed and a plain-ASCII "Zukarr Eaves" ' +
-  'typed by an admin resolve to the same identity, not a fuzzy near-miss), "fuzzy" (shows both ' +
-  'compared strings, labeled "verify spelling"), or "ambiguous" (every tied candidate listed with ' +
-  'its own independent "Use this" action, none pre-selected). Role-suggestion precedence is ' +
-  'deliberately conservative: an org-chart-map name match always outranks the directory\'s own ' +
-  'roleHint; within the directory, only \'gm\'/\'supervisor\' ever suggest a role at all (mirrors ' +
-  'bulk-onboarding.js\'s existing positionTagHintFromRoleHint reasoning — an \'operator\' hint ' +
-  'alone is ambiguous between the owner/vp tiers). A real name match against operatorGroups() IS ' +
-  'allowed to suggest role \'owner\' — CLAUDE.md\'s own RBAC section names the real operators in ' +
-  'that exact map (Ryan Thorley, Gary Mornhinweg) as who the \'owner\' role id is for, so that\'s ' +
-  'this app\'s own documented mapping, not a guess, and it is still only ever a one-click ' +
-  'suggestion inside a wizard whose Step 5 already reviews level-1 roles before anything sends. ' +
-  'Measured, not assumed, that org_email_directory carries no per-store loc at all (dropped on ' +
-  'save by saveOrgEmailDirectory, confirmed against its own code and schema-org-email-directory- ' +
-  '2026-12-06.sql) — so a bare GM-roleHint directory match suggests the gm role but no store; ' +
-  'adding a loc column would close that gap but is schema/DDL, flagged as a separate follow-on, ' +
-  'not built here. 25 new tests (dispatch-org-structure-prefill-2026-12-10.test.js), including ' +
-  'five that drive the real InviteUserWizard end-to-end through to its Review step. Full writeup: ' +
-  'memory/finding-org-structure-prefill-2026-12-10.md.',
-]};
+  'DAR 3-tier auto-first fallback — owner report: Speed of Service showed "No DT data found" for ' +
+  '12/09/2026. Root cause (confirmed live against qsr_daily_activity, not re-derived): QSRSoft\'s ' +
+  'own credential-login DAR pull (qsrsoft-dar-pull.yml) has been schedule-paused since 2026-11-16 ' +
+  'for QSRSoft Operator Security Notice compliance — a DELIBERATE, owner-directed pause, not an ' +
+  'outage, and this change does not touch, dispatch, or nudge that workflow in any way. ' +
+  'loadDailyActivity()/App.js\'s refreshDar() already fell back to LifeLenz DAR for this gap ' +
+  '(task #187), but that 2-tier chain lived as a one-off at those two call sites only — every ' +
+  'other reader of qsr_daily_activity\'s raw hour-slot station data queried the table directly ' +
+  'with no fallback at all, loadDtHistory (Speed of Service\'s loader) among them. ' +
+  'New shared helper, src/lib/supabase.js\'s withDarAutoFallback + darRowsToDailyActivityShape: ' +
+  'tier 1 is the caller\'s own already-run qsr_daily_activity query (kept first-choice, since it ' +
+  'could resume at any time); tier 2 is lifelenz_dar via the existing lifelenzDarToDailyActivityShape ' +
+  '(task #187); tier 3 (new) is dar_rows, the in-app Data Manager\'s manual DAR upload (also ' +
+  'dual-written by the email-parse watcher\'s \'dar-manual\' handler per the 2026-12-03 ' +
+  'qsr_dar_manual/dar_rows reconciliation) — chosen over qsr_dar_manual because that reconciliation ' +
+  'already dual-writes into dar_rows and dar_rows has the broader, already-reconciled consumer ' +
+  'base. Each tier is used only when every tier before it is empty for the window; an optional ' +
+  'hourSlots filter keeps a narrow-scoped caller\'s fallback tiers from silently widening its own ' +
+  'small-payload promise. Wired into loadDailyActivity (completed to 3 tiers), loadDtHistory, ' +
+  'loadDaypartActivity, loadOepeHourlyActivity, loadDailyActivityRange, ' +
+  'loadDailyActivityRangeForStore, App.js\'s refreshDar (completed to 3 tiers), and ' +
+  'morning-brief.js\'s useBriefDarByLoc (a known leftover gap flagged in ' +
+  'memory/finding-liveops-lifelenz-dar-fallback-2026-11-21.md\'s own "Scope not covered" section). ' +
+  'dt-speedofservice.js (Speed of Service) gets the full consumer-side treatment too: ' +
+  'accumulateStation/stationAvgSec now fold in the fallback tiers\' already-finished per-hour ' +
+  'seconds (_llOepeSec/_llR2pSec/_llKvsSec for LifeLenz, _mdOepeSec/_mdR2pSec for the manual ' +
+  'upload — no manual KVS equivalent exists, left honestly unset, not approximated) whenever a ' +
+  'bucket has zero real raw-component legs to sum, same transaction-weighted methodology ' +
+  'signals.js\'s aggregateByStore already uses for the identical gap; a bucket mixing real and ' +
+  'fallback rows still prefers the real components. A new banner names which fallback source(s) ' +
+  'are in view and which fields are honestly real vs "—". ' +
+  'Deliberately left untouched (reasons in the PR, not just here): the daily-rollup-based ' +
+  'qsr_daily_activity_rollup readers (loadQsrActSummary and loadDailySales\'s own rollup-first ' +
+  'path) — a separate table/problem shape, out of this dispatch\'s scope — and the single-store ' +
+  'sales-only Launch Planner readers (loadDailySalesForStore/loadHourlySalesForStore/ ' +
+  'loadQuarterHourSalesForStore), which exist for comparable-store historical ramp shaping, not ' +
+  'live ops monitoring. New tests: 17 for the shared helper + shape converter (each tier ' +
+  'individually, the full chain with tier1/tier2/both empty, hourSlots/loc/date-window filtering, ' +
+  'and two real call sites — loadDtHistory and loadDailyActivityRangeForStore) plus 5 exercising ' +
+  'the real DTSpeedOfServicePanel against fallback-tagged rows (all-LifeLenz, all-manual, a mixed ' +
+  'real+fallback bucket, the banner text, and the still-genuinely-empty case).',
+]}
