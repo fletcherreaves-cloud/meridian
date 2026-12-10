@@ -1094,8 +1094,13 @@ function compute6wk(loc,ds,wb){
   r.floorCompliance=r.floorMgmtNeeded>0?r.floorHrsSched/r.floorMgmtNeeded:null;
   r.r2pSuspect=r.r2p>0&&r.r2p<60;
   r.hasPettyCash=ctrlL.some(row=>row.date>=cut&&row.date<=_lastClosed6wk&&row.hasPettyCash);
-  const sRows=laborL.filter(row=>row.date>=cut&&row.date<=_lastClosed6wk&&row.sales>0);
-  const avgSales=sRows.length?sRows.reduce((a,row)=>a+row.sales,0)/sRows.length:0;
+  // avgSales now routes through the same auto-first 'sales' chain M() already uses for every
+  // sibling metric above, instead of reading laborL (manual-upload-only, last-resort per the
+  // standing Auto/emailed-first rule) directly. This WAS the AI Insights "Weekly Sales Avg"
+  // reconciliation gap (owner-reported 2026-12-10, Atoka: sheet $91,427/wk vs live $87,463/wk):
+  // every other field in this function had already moved on to live auto-pulled data, but this
+  // one was still reading a stale manual upload as if it were current.
+  const avgSales=M('sales');
   r.depositVsSalesRatio=r.depositAmt>0&&avgSales>0?r.depositAmt/avgSales:null;
   // Dynamic deposit baseline: derive from this store own history (cashless ratio varies by location)
   const allDep=ctrlL.filter(row=>row.depositAmt>0);
@@ -1118,20 +1123,22 @@ function compute6wk(loc,ds,wb){
   // ridden along into recentAvg uncapped even after fixing just the cutoff's start.
   const t2wCut = addD(_lastClosed6wk,-13);
   const t4wCut = addD(_lastClosed6wk,-27);
-  const recentRows = laborL.filter(row=>row.date>=t2wCut&&row.date<=_lastClosed6wk&&row.sales>0);
-  const priorRows  = laborL.filter(row=>row.date>=t4wCut&&row.date<t2wCut&&row.sales>0);
-  const recentAvg  = recentRows.length ? recentRows.reduce((a,row)=>a+row.sales,0)/recentRows.length : 0;
-  const priorAvg   = priorRows.length  ? priorRows.reduce((a,row)=>a+row.sales,0)/priorRows.length   : 0;
-  r.t2w = (recentRows.length>=3 && priorRows.length>=3 && priorAvg>100)
+  // t2w is the same bug as avgSales above (laborL direct read) — fixed the same way, through
+  // the auto-first 'sales' chain. metricSeries's resolved-day count replaces the old
+  // recentRows.length/priorRows.length>=3 data-sufficiency gate.
+  const t2wRange = { s: t2wCut, e: _lastClosed6wk };
+  const t4wRange = { s: t4wCut, e: addD(t2wCut, -1) };
+  const recentCov = Object.keys(metricSeries(ds,loc,t2wRange,'sales')).length;
+  const priorCov  = Object.keys(metricSeries(ds,loc,t4wRange,'sales')).length;
+  const recentAvg = metricAvg(ds,[loc],t2wRange,'sales') ?? 0;
+  const priorAvg  = metricAvg(ds,[loc],t4wRange,'sales') ?? 0;
+  r.t2w = (recentCov>=3 && priorCov>=3 && priorAvg>100)
     ? +((recentAvg - priorAvg) / priorAvg).toFixed(4) : null;
-  // avgCheck and weeklySales for AI Insights. Same _lastClosed6wk boundary + explicit upper
-  // bound (signature #4) — this filter had no ceiling at all before, so a logged-today row
-  // rode straight into the average.
-  const checkRows = laborL.filter(row=>row.date>=_range.s&&row.date<=_lastClosed6wk&&row.avgCheck>0);
-  r.avgCheck = checkRows.length ? checkRows.reduce((a,row)=>a+row.avgCheck,0)/checkRows.length : 0;
-  // Also try ops rows if labor doesn't have it
-  if(!r.avgCheck){const oChk=opsL.filter(row=>row.date>=_range.s&&row.date<=_lastClosed6wk&&row.avgCheck>0);r.avgCheck=oChk.length?oChk.reduce((a,row)=>a+row.avgCheck,0)/oChk.length:0;}
-  r.weeklySales = sRows.length ? sRows.reduce((a,row)=>a+row.sales,0)/Math.max(1,Math.ceil(sRows.length/7)) : 0;
+  // avgCheck for AI Insights — same fix: avgCheck already has its own auto-first chain
+  // (metric-source.js's _avgCheckSeries, which already outranks laborRows), so M() here
+  // replaces the old manual-only laborL/opsL fallback reads.
+  r.avgCheck = M('avgCheck');
+  r.weeklySales = avgSales * 7;
   return r;
 }
 
