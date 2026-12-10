@@ -1751,9 +1751,26 @@ function App() {
   // weekly forecast_commits pointer for THIS week's Monday -- feeds At A Glance's "auto_locks"
   // checklist item + the "X/Y" projection stat, re-pointed from the old locked_projections blob
   // above (owner's own call: "decide its fate" -- same AAG slot, same shape, Lock→Commit label
-  // only). Loaded once at startup (see _stWeeklyCommits below), same cadence as
-  // lockedProjections' own cloud hydration.
+  // only). Loaded once at startup (see the T2 stage below), AND re-run on demand via
+  // refreshWeeklyCommits (see its own comment just below), same cadence as lockedProjections'
+  // own cloud hydration.
   const [weeklyCommittedLocs, setWeeklyCommittedLocs] = useState([]);
+  // Found live 2026-12-10 (owner: "still says they're due" after committing all 28 stores --
+  // confirmed via direct Supabase read that the rows genuinely existed, committed minutes
+  // earlier): the startup-only load above meant weeklyCommittedLocs never updated again for
+  // the rest of the session, so At A Glance's checklist kept showing the pre-commit count no
+  // matter how many stores the user actually committed. Pulled the load into its own callback
+  // so ProjectionWorkflow's commit action (onWeeklyCommitted prop, routePanel==='proj' below)
+  // can re-run the SAME query right after a successful commit, not just at session start.
+  const refreshWeeklyCommits = React.useCallback(async () => {
+    try{
+      if(!supabase) return;
+      const d=new Date();const dow=d.getDay();const mon=new Date(d);mon.setDate(d.getDate()+(dow===0?-6:1-dow));
+      const monKey=dKey(mon);
+      const commits=await loadAllCommits('weekly');
+      setWeeklyCommittedLocs(commits.filter(c=>c.targetPeriod===monKey).map(c=>c.loc));
+    }catch(e){console.warn('[Meridian] weekly commits refresh failed:',e);}
+  },[]);
   // showAttention — dispatch #192: replaced by routePanel==='attention' (see routePanel above).
   const [showFormsPrint, setShowFormsPrint] = useState(false);
   // showLeaderOnePager — dispatch #160 first replaced this with routePanel==='leader-one-pager';
@@ -3616,18 +3633,9 @@ function App() {
           console.log('[Meridian] ✓ Loaded locked projections from Supabase');
         }
       }catch(e){console.warn('[Meridian] locked projections load failed:',e);} };
-      const _stWeeklyCommits = async () => {
-      try{
-        if(!supabase) return;
-        // Monday of the current week -- matches forecast_commits' own target_period convention
-        // for period_type='weekly' (deliberately independent of settings.weekStartDay; see
-        // scripts/forecast-rolling-capture.mjs's header comment), NOT lockedProjections' old
-        // weekStartDay-anchored week key.
-        const d=new Date();const dow=d.getDay();const mon=new Date(d);mon.setDate(d.getDate()+(dow===0?-6:1-dow));
-        const monKey=dKey(mon);
-        const commits=await loadAllCommits('weekly');
-        setWeeklyCommittedLocs(commits.filter(c=>c.targetPeriod===monKey).map(c=>c.loc));
-      }catch(e){console.warn('[Meridian] weekly commits load failed:',e);} };
+      // Body moved to refreshWeeklyCommits (defined near weeklyCommittedLocs' useState, above)
+      // so the exact same query can also be re-run after a commit, not just at startup.
+      const _stWeeklyCommits = refreshWeeklyCommits;
       const _stAeParams = async () => {
       try{
         const remoteAE=(await _settingsBatch)['ae_params'];
@@ -5672,7 +5680,10 @@ function App() {
         // FY Year rail card (owner-directed 2026-11-09) — same destination/permission as the
         // existing modal==='yearly-proj' nav handler above, just reachable from inside
         // Projection Workspace too now.
-        onOpenYearly:perm('analytics.store')?(()=>{setPlanningTab('yearly');goRoute('planning');}):undefined})),
+        onOpenYearly:perm('analytics.store')?(()=>{setPlanningTab('yearly');goRoute('planning');}):undefined,
+        // Re-fetch weeklyCommittedLocs right after a successful commit (see refreshWeeklyCommits'
+        // own comment) so At A Glance's checklist clears without needing a full app reload.
+        onWeeklyCommitted:refreshWeeklyCommits})),
       routePanel==='report'&&h(RoutePanelShell,{
         title:'📊 Date-Range Comprehensive Report',
         subtitle:h('span',null,'Compares all metrics for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
