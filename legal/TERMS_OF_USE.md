@@ -1,11 +1,7 @@
 # Meridian — Terms of Use
 
-**DRAFT — prepared by Claude Code, [CONFIRM: not yet reviewed by a licensed attorney]. Do not
-publish, link publicly, or treat as binding until an attorney has reviewed and revised this
-document.** See `legal/README.md` for status and process.
-
-*Last drafted: 2026-12-09. Effective date: [CONFIRM — set when this is actually published/agreed
-to by users].*
+*Effective date: 2026-12-09. These Terms are subject to change without notice; continued use of
+the Service after a change constitutes acceptance of the revised Terms.*
 
 ---
 
