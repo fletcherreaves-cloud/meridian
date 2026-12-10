@@ -59,7 +59,7 @@ import { BridgeFormat } from './bridge-view.js';
 import { OperatorLedgerFormat, stateLabel } from './operator-ledger-view.js';
 import { freshCountSessionPrompts } from '../engine/spot-check-ruler.js';
 import { SpotCheckRulerModal } from './spot-check-ruler-view.js';
-import { Eyebrow, PageTitle } from '../components/PersonBadge.js';
+import { Eyebrow, PageTitle, CapsuleToggle } from '../components/PersonBadge.js';
 
 const h = React.createElement;
 const div  = (p, ...c) => h('div', p, ...c);
@@ -741,56 +741,31 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
   // without waiting on (or depending on) that network round trip.
   const effectiveFormat = formatFitsAltitude(format) ? format : defaultFormat;
   const visibleFormats = FORMATS.filter(f => formatFitsAltitude(f.id));
-  // Daybreak pass (2026-12-10) -- FLAGGED, NOT CONVERTED, per that dispatch's own instruction to
-  // surface a structural call rather than make it unilaterally. `formatPicker` (and
-  // `dataViewPicker` just below it) are STRUCTURALLY a close match for `CapsuleToggle`: one
-  // shared neutral pill container, borderless buttons, only the active one filled -- not the
-  // "each option its own always-filled chip" idiom AAG's write-up declined elsewhere. The thing
-  // that blocks a real conversion is color, not shape: `CapsuleToggle` hardcodes its active fill
-  // to `var(--text)`/`var(--surf)` (the mockup's literal black-on-white, confirmed byte-for-byte
-  // in the App-top-bar pass) with no prop to choose a different tone, while this picker (and its
-  // sibling below) deliberately fills the active chip with `var(--gold,#f5bc00)` -- this app's
-  // actual shipped brand accent (CLAUDE.md: "Accent #f5bc00 (McDonald's gold)"), used here as the
-  // "this one is selected" cue, consistently, in BOTH of this file's own pill-selectors. Grepped
-  // the whole codebase for this exact gold-active-fill shape before deciding: it appears nowhere
-  // else, so it's not a second widely-established idiom to defer to -- but forcing `CapsuleToggle`
-  // on would silently swap the brand-gold selection cue for a black/white one here, while every
-  // other "what's currently selected" cue in this same file (`scopeTag`'s amber border, the format
-  // picker's own active state) stays gold -- a real, visible regression, not a tidy-up. This is a
-  // genuine decision for the owner: either (a) add an optional tone/accent prop to `CapsuleToggle`
-  // so a caller can request the gold fill without losing the shared component, or (b) treat this
-  // gold-pill selector as this file's own established idiom and leave it alone. Not decided here.
-  const formatPicker = div({ style: { display: 'flex', alignItems: 'center', gap: 6, background: 'var(--surf2,#f3f4f6)', border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 999, padding: '4px' } },
-    ...visibleFormats.map(f => h('button', {
-      key: f.id, type: 'button', onClick: () => pickFormat(f.id),
-      style: {
-        padding: '5px 10px', borderRadius: 999, border: 'none', fontSize: 11, fontWeight: 700,
-        cursor: 'pointer',
-        background: effectiveFormat === f.id ? 'var(--gold,#f5bc00)' : 'transparent',
-        color: effectiveFormat === f.id ? '#1a1200' : 'var(--text3,#6b7280)',
-      },
-    }, f.id === 'dataview' ? DATA_VIEW_LABELS[dataViewStyle] : f.label)),
-  );
+  // Daybreak pass (2026-12-10) -- RESOLVED per owner go-ahead ("add an optional color prop").
+  // `formatPicker`/`dataViewPicker` are the exact `CapsuleToggle` shape (shared neutral pill,
+  // borderless inactive options, only the active one filled); the only blocker was color --
+  // this app's real McDonald's-gold brand accent (`var(--gold,#f5bc00)`), not `CapsuleToggle`'s
+  // hardcoded black/white. `CapsuleToggle` now takes optional `activeBg`/`activeFg` for exactly
+  // this case (see its own doc comment in PersonBadge.js) -- converted here with the gold pair,
+  // keeping the brand-color selection cue every other "what's selected" indicator in this file
+  // (`scopeTag`'s amber border) already uses.
+  const formatPicker = h(CapsuleToggle, {
+    options: visibleFormats.map(f => ({ id: f.id, label: f.id === 'dataview' ? DATA_VIEW_LABELS[dataViewStyle] : f.label })),
+    value: effectiveFormat, onChange: pickFormat,
+    activeBg: 'var(--gold,#f5bc00)', activeFg: '#1a1200',
+  });
   // In-panel "View" control (owner request 2026-11-09) -- only the owner's CURRENT choice of
   // Checklist/Bullets/Narrative is ever on screen at once; this is how they change which one.
   // Deliberately small/secondary styling vs. formatPicker above -- this is a sub-choice within the
-  // single "dataview" entry, not a peer of Game Plan/The Patch/The Ledger.
-  // Same CapsuleToggle shape-match / gold-color-block flagged on formatPicker above applies here
-  // too (not re-explained) -- the two must stay in sync, so a future answer to that flagged
-  // question has to cover both or it creates a new mismatch between them.
-  const dataViewPicker = div({ style: { display: 'flex', justifyContent: 'flex-end', marginBottom: 10 } },
-    div({ style: { display: 'flex', alignItems: 'center', gap: 4, background: 'var(--surf2,#f3f4f6)', border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 999, padding: '3px', fontSize: 10 } },
-      span({ style: { fontSize: 10, color: 'var(--text3,#6b7280)', fontWeight: 600, padding: '0 6px' } }, 'View'),
-      ...DATA_VIEW_STYLES.map(id => h('button', {
-        key: id, type: 'button', onClick: () => pickDataViewStyle(id),
-        style: {
-          padding: '4px 9px', borderRadius: 999, border: 'none', fontSize: 10, fontWeight: 700,
-          cursor: 'pointer',
-          background: dataViewStyle === id ? 'var(--gold,#f5bc00)' : 'transparent',
-          color: dataViewStyle === id ? '#1a1200' : 'var(--text3,#6b7280)',
-        },
-      }, DATA_VIEW_LABELS[id])),
-    ),
+  // single "dataview" entry, not a peer of Game Plan/The Patch/The Ledger. The "View" label stays
+  // a plain sibling span -- CapsuleToggle has no prefix-label slot of its own.
+  const dataViewPicker = div({ style: { display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6, marginBottom: 10 } },
+    span({ style: { fontSize: 10, color: 'var(--text3,#6b7280)', fontWeight: 600 } }, 'View'),
+    h(CapsuleToggle, {
+      options: DATA_VIEW_STYLES.map(id => ({ id, label: DATA_VIEW_LABELS[id] })),
+      value: dataViewStyle, onChange: pickDataViewStyle,
+      activeBg: 'var(--gold,#f5bc00)', activeFg: '#1a1200',
+    }),
   );
 
   // Self-service "which operator are you" picker (owner request 2026-11-08) -- visible only at
