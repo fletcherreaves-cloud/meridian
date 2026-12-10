@@ -87,6 +87,7 @@ on:
       - Security Rules Run
       - Spot-Check Ruler Weekly Digest
       - Squadle Checklist Pull
+      - Standing Stream Reconciliation
       - Time Off Escalation Timers
       - Time Off Holiday Reminders
       - Weekly Cycle Digest Send (roll-up email)
