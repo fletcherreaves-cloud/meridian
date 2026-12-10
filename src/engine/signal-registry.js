@@ -476,6 +476,76 @@ const METRIC_CONCEPT = {
 // The concept for a metric key (defaults to the key itself when ungrouped).
 export function metricConcept(key) { return METRIC_CONCEPT[key] || key; }
 
+// ── Obviousness classifier (owner-directed 2026-12-10) ────────────────────────────────────────
+// Morning Brief's "Signal Watch" promoted-correlation list was auditing as 100% mechanically
+// expected pairs (verified against the live custom_signals table that day: all 19 promoted rows
+// fell into one of the buckets below) — every entry was either an arithmetic identity, two sides
+// of the same transaction-volume number, or a staffing model confirming its own output. None was a
+// cross-domain finding a GM/owner wouldn't already assume. Unlike metricConcept above (same metric,
+// different source — a literal duplicate), this catches DIFFERENT metrics that are nonetheless
+// mechanically related, so Signal Watch can be reserved for genuine revelations instead.
+//
+// This is metadata-only (keys + METRIC_FLAT's `unit`/`aggregate`) — no ds/data required, so it can
+// gate both a promoted signal's eligibility for display AND a Scanner "Promote" action before any
+// correlation is even computed.
+const VOLUME_KEYS = new Set(['sales', 'gc', 'avgCheck', 'glSales', 'glGC', 'slSales', 'qaSales', 'qaGC', 'projSales', 'projGC']);
+// One side IS the other times a near-fixed rate — same underlying event (hours worked -> $ paid at
+// that rate; an hours GAP -> its $ opportunity cost at that rate). Order-independent.
+const IDENTITY_PAIRS = [
+  ['otHrs', 'otDollar'], ['actVsSched', 'actVsSchedOpp'], ['actVsNeed', 'oppCostDollar'],
+];
+// Hours figures that are themselves a staffing-model OUTPUT computed FROM volume elsewhere in this
+// engine (a labor matrix / scheduling model) — their correlation with sales/GC is a property of
+// that model, not an observation about the business.
+const STAFFING_MODEL_OUTPUT_KEYS = new Set([
+  'qaNeedHrs', 'variableNeeded', 'schedHrs', 'floorMgmtNeeded', 'fixedContractHrs', 'salaryMgrHrs',
+]);
+// One side is what was PLANNED/NEEDED, the other is what actually happened — a strong correlation
+// here means scheduling/staffing tracked its own plan as intended, not a discovery.
+const PLAN_VS_EXECUTION_PAIRS = [
+  ['crewHrs', 'schedHrs'], ['qaActHrs', 'qaNeedHrs'],
+];
+// Raw (unnormalized) daily $/count TOTALS (aggregate:'sum' in METRIC_CATEGORIES, not a rate/pct) —
+// these mechanically track transaction volume for the same reason total revenue does (bigger days
+// have bigger everything), so pairing one with Sales/GC confirms volume, not an independent
+// relationship. Each one's pct/rate SIBLING (discPct vs discAmt, promoPct vs promoAmt, etc.) is
+// deliberately NOT in this set — a rate already controls for volume, so it correlating with
+// something else (weather, day-of-week, another rate) would be informative.
+const RAW_VOLUME_TRACKING_KEYS = new Set([
+  'discAmt', 'discCnt', 'promoAmt', 'promoCnt', 'cashOSAmt', 'drawerOpens', 'posOverCnt', 'posOverAmt',
+  'manualRefAmt', 'cashRefCnt', 'cashRefAmt', 'cashlessRefCnt', 'cashlessRefAmt', 'tRedBCnt', 'tRedACnt',
+  'glPromoAmt', 'glPosOverCnt', 'glPosOverAmt', 'glTRedVoid', 'glTRedDel',
+  'csCashRefCnt', 'csCashRefAmt', 'csCashlessRefCnt', 'csCashlessRefAmt', 'csPosOverAmt',
+]);
+
+function _pairMatches(a, b, pairs) {
+  return pairs.some(([p, q]) => (a === p && b === q) || (a === q && b === p));
+}
+
+// Returns a short, owner-facing reason string when (xKey, yKey) is an "obvious" pair — mechanically
+// expected, not a cross-domain finding — or null when there's no known reason to dismiss it (a
+// genuine candidate). Order-independent.
+export function classifyObviousPair(xKey, yKey) {
+  if (xKey === yKey) return 'Same metric paired with itself.';
+  if (_pairMatches(xKey, yKey, IDENTITY_PAIRS)) {
+    return 'Mechanical identity -- one side is the other times a near-fixed rate (hours x rate = $).';
+  }
+  if (_pairMatches(xKey, yKey, PLAN_VS_EXECUTION_PAIRS)) {
+    return 'Plan-vs-execution -- confirms scheduling/staffing tracked its own plan, not an independent finding.';
+  }
+  const xVol = VOLUME_KEYS.has(xKey), yVol = VOLUME_KEYS.has(yKey);
+  if (xVol && yVol) {
+    return 'Both sides measure the same daily transaction volume (sales is approximately guests x avg check).';
+  }
+  if ((xVol && STAFFING_MODEL_OUTPUT_KEYS.has(yKey)) || (yVol && STAFFING_MODEL_OUTPUT_KEYS.has(xKey))) {
+    return 'The hours figure is a staffing-model OUTPUT computed from volume elsewhere in this engine -- the correlation is guaranteed by the model, not an observation.';
+  }
+  if ((xVol && RAW_VOLUME_TRACKING_KEYS.has(yKey)) || (yVol && RAW_VOLUME_TRACKING_KEYS.has(xKey))) {
+    return 'A raw (unnormalized) daily $/count total mechanically tracks transaction volume -- its rate/% sibling would be the informative pairing instead.';
+  }
+  return null;
+}
+
 // ── Period helpers ────────────────────────────────────────────────────────────
 function _normLoc(l) { return String(parseInt(String(l||'').replace(/\D/g,''),10)||''); }
 function _mKey(d) {

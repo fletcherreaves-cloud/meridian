@@ -162,8 +162,10 @@ describe('sage-chat: fetchAllRows call sites impose a total order', () => {
     // sourcing, dispatch-111.md), ctrl_rows, qsr_raw_item_detail (query_eom_recount_impact,
     // dispatch-226.md), smg_fullscale (query_smg), qsr_forms_completion (query_forms,
     // backlog survey 2026-09-20), qsr_punch_times (query_staffing_presence, 2026-10-27),
-    // uber_eats_order_detail (check_delivery_tax_rates, SAGE++ Tier 1, 2026-12-03)
-    expect(calls.length).toBe(13);
+    // uber_eats_order_detail (check_delivery_tax_rates, SAGE++ Tier 1, 2026-12-03),
+    // lifelenz_dar + dar_rows (query_daily_activity's own stale-pull fallback tiers 2/3,
+    // owner-reported 2026-12-10)
+    expect(calls.length).toBe(15);
   });
 
   it.each(calls.map((c, i) => [i, c]))('call %i orders its query', (_i, call) => {

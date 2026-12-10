@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { computeInsights, normLoc } from '../engine/insights.js';
-import { METRIC_CATEGORIES, findMetric, computeCustomSignal, shouldRetire, getConditionLabel, scanAllPairs, SEEDED_SIGNALS, pmixItemsIndex, pmixItemKey, isPmixItemKey } from '../engine/signal-registry.js';
+import { METRIC_CATEGORIES, findMetric, computeCustomSignal, shouldRetire, getConditionLabel, scanAllPairs, SEEDED_SIGNALS, pmixItemsIndex, pmixItemKey, isPmixItemKey, classifyObviousPair } from '../engine/signal-registry.js';
 import { scanCsatDrivers, CSAT_OUTCOME_KEYS, describeDriver, tierWord } from '../engine/csat-signals.js';
 import { saveCustomSignal, updateCustomSignal, loadDailyActivity, triggerDarSync, loadLifelenzDarFreshness, loadSavedCorrelations, saveSavedCorrelation, updateSavedCorrelation, deleteSavedCorrelation, loadHourlyProjectionAccuracy, loadQsrStoreControls, loadQsrStoreSettings, loadAuditRowsWindow } from '../lib/supabase.js';
 import { districtHourlyRatios, perStoreHourlyRatios, hourlyBiasTable } from '../engine/projection-accuracy.js';
@@ -725,6 +725,11 @@ function PromoteModal({ def, sig, onConfirm, onCancel }) {
     { key: 'morning_brief', label: '🌅 Morning Brief', desc: 'Flag this relationship in the daily store summary' },
     { key: 'sage', label: '🧠 SAGE', desc: 'Let the SAGE assistant use this link when it answers questions' },
   ];
+  // Owner-directed 2026-12-10: Morning Brief's Signal Watch list had drifted to 100%
+  // mechanically-expected pairs (live audit found all 19 then-promoted correlations fell into
+  // this bucket) -- warn here, at the point a new one gets promoted, rather than only cleaning up
+  // after the fact.
+  const obviousReason = classifyObviousPair(def.xMetric, def.yMetric);
   return h(ModalShell, {
     title: '▲ Promote Signal', onClose: onCancel, maxWidth: 420, closeOnBackdrop: true,
     footer: h('div', { style: { display: 'flex', gap: 10, justifyContent: 'flex-end' } },
@@ -735,6 +740,8 @@ function PromoteModal({ def, sig, onConfirm, onCancel }) {
   },
     h('div', { style: { fontSize: 11, color: muted, marginBottom: 16, lineHeight: 1.5 } },
       `"${def.name}" is a confirmed link (strength ${sig?.r != null ? Math.abs(sig.r).toFixed(2) : '?'} out of 1). Promoting puts it to work across Meridian.`),
+    obviousReason && h('div', { style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.25)', borderRadius: 7, padding: '8px 12px', marginBottom: 16, lineHeight: 1.5 } },
+      '⚠ This pair reads as mechanically expected, not a discovery: ' + obviousReason + ' Still useful for Projections/SAGE to reason with, but likely not worth a Morning Brief slot.'),
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
       options.map(opt => h('div', { key: opt.key, onClick: () => toggle(opt.key), style: {
         padding: '10px 14px', borderRadius: 8, cursor: 'pointer',
