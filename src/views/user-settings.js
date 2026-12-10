@@ -42,6 +42,12 @@ function UserSettingsPanel({settings, onUpdate, onClose, userRole, accessibleLoc
   const [activeSection, setActiveSection] = useState('identity');
 
   useEffect(() => { logAppAccess('panel_view', 'user-settings').catch(() => {}); }, []);
+  // 2026-12-10 cleanup (owner: remove the stale AI tab, not move it) -- the personal Anthropic
+  // key this tab used to collect has had no live reader since the SAGE migration (v5.516,
+  // confirmed by code search: nothing calls api.anthropic.com or reads mf_anthropic_key to make
+  // a request anymore). Removing the UI leaves an already-set key inert but still sitting in
+  // localStorage; clear it too so there's nothing left to find.
+  useEffect(() => { try { localStorage.removeItem('mf_anthropic_key'); } catch {} }, []);
   usePanelViewSession('user-settings');
 
   const set=(path,val)=>{const keys=path.split('.');const next=JSON.parse(JSON.stringify(S));let cur=next;keys.slice(0,-1).forEach(k=>{if(!cur[k])cur[k]={};cur=cur[k];});cur[keys[keys.length-1]]=val;onUpdate(next);};
@@ -53,7 +59,7 @@ function UserSettingsPanel({settings, onUpdate, onClose, userRole, accessibleLoc
     // ── Sidebar menu
     div({style:{width:120,flexShrink:0,borderRight:'.5px solid var(--bdr)',
       background:'var(--surf2)',padding:'8px 0',overflowY:'auto'}},
-      ...[['identity','👤 Identity'],['appearance','🎨 Theme'],['ai','🤖 AI']]
+      ...[['identity','👤 Identity'],['appearance','🎨 Theme']]
       .map(([k,l])=>div({key:k,
         onClick:()=>setActiveSection(k),
         style:{padding:'8px 14px',fontSize:'10px',fontWeight:activeSection===k?700:400,
@@ -173,15 +179,6 @@ function UserSettingsPanel({settings, onUpdate, onClose, userRole, accessibleLoc
           )
         ),
         div({className:'set-note'},'Which panel you land on when you open the app. A shared link with its own panel always takes you there instead.')
-      ),
-
-      activeSection==='ai'&&div({className:'set-sec'},
-        div({className:'set-sec-t'},'🤖 AI & Integrations'),
-        div({className:'set-note'},'Anthropic API key enables AI Lookup in Backtest and Anomaly panels. Stored locally in your browser only — never shared with other users or synced to the cloud.'),
-        div({className:'set-row'},
-          div({className:'set-lbl'},'Anthropic API Key',h('a',{href:'https://console.anthropic.com',target:'_blank',style:{fontSize:'9px',color:'#818cf8',marginLeft:6}},'Get key →')),
-          inp({className:'set-inp',type:'password',defaultValue:(()=>{try{return localStorage.getItem('mf_anthropic_key')||'';}catch{return '';}})(),placeholder:'sk-ant-…',onBlur:e=>{try{if(e.target.value.trim())localStorage.setItem('mf_anthropic_key',e.target.value.trim());else localStorage.removeItem('mf_anthropic_key');}catch{}},style:{fontFamily:'var(--mono)',fontSize:'11px'}})
-        )
       )
     )
   );
