@@ -1,0 +1,78 @@
+# Standing Stream Reconciliation
+#
+# WHY THIS EXISTS: memory/audit-emailed-stream-redundancy-2026-08-27.md (dispatch #165) did a
+# real, valuable per-FIELD reconciliation between three emailed QSRSoft streams and their
+# API-pulled siblings by hand, once. CLAUDE.md's LifeLenz-net_sales-vs-QSRSoft-product_sales
+# measurement is the same kind of one-off check. The owner liked the idea (raised live in a
+# session, 2026-12-10) of turning that into a standing, scheduled job instead of something
+# that only happens when someone remembers to check by hand.
+#
+# This is READ-ONLY and measurement-only — it never writes or modifies Supabase data, only
+# reads it and writes to a GitHub issue (its own baseline state + drift comments). See
+# scripts/stream-reconciliation.mjs's own header and
+# memory/plan-stream-reconciliation-watchdog-2026-12-10.md for exactly what it measures, the
+# cadence/cost reasoning, and the baseline-diff/escalation mechanism.
+#
+# NOT the same job as scheduled-pull-watchdog.mjs (which, this is not — that one asks "is this
+# stream as fresh as it should be"; this one asks "do two streams that are supposed to describe
+# the same number actually agree, and has that agreement moved"). Neither replaces the other.
+#
+# CADENCE: weekly, not daily. Per CLAUDE.md's standing cost-discipline rules (the pull watchdog
+# itself was "dialed back from every 30 min to every 2h... containing Supabase usage while on a
+# tight budget") — a field-level reconciliation rate between two already-live streams moves
+# slowly if at all week to week (it's a property of the two pull pipelines' own correctness,
+# not of fast-changing store data), so running it daily would be 7x the read cost for
+# essentially the same signal. See the script's own header for the exact row/query-shape cost
+# (bounded lookback windows, narrow column selects, no SELECT *).
+
+name: Standing Stream Reconciliation
+
+on:
+  schedule:
+    # Sunday 09:00 UTC (3am CT) — deliberately off the top-of-hour cluster several other
+    # scheduled workflows in this repo already sit on (CLAUDE.md's own "GitHub's scheduled
+    # cron triggers are best-effort and can be silently dropped under platform load, and a
+    # repo with many workflows clustered at the same top-of-hour times is more exposed to it"
+    # finding), and well outside the pull scripts' own 10:00/11:00 UTC daily window so this
+    # read-only job never competes with them for the same minute.
+    - cron: '0 9 * * 0'
+  workflow_dispatch:
+    inputs:
+      debug:
+        description: 'Verbose logging (1 = on)'
+        required: false
+        default: '0'
+
+concurrency:
+  group: stream-reconciliation-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write   # baseline persistence + drift-comment escalation live in a GitHub issue,
+                   # the same mechanism scheduled-pull-watchdog.mjs uses for its own state —
+                   # no actions:write needed here, this job never dispatches a workflow.
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Reconcile emailed/API/LifeLenz stream pairs against their last baseline
+        run: node scripts/stream-reconciliation.mjs
+        env:
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GITHUB_TOKEN:              ${{ secrets.GITHUB_TOKEN }}
+          QSRSOFT_DEBUG:             ${{ github.event.inputs.debug || '0' }}

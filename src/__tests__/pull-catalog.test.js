@@ -58,8 +58,13 @@ describe('PULL_CATALOG stays in step with the real workflow files', () => {
   it('every real schedule-triggered workflow is covered by EITHER the catalog or the compliance-paused list', () => {
     // scheduled-pull-watchdog.yml is deliberately excluded (infrastructure, not a data pull --
     // see pull-catalog.js's own header for why exposing pause/cadence control over the
-    // watchdog itself would undermine its purpose).
-    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml']);
+    // watchdog itself would undermine its purpose). stream-reconciliation.yml (2026-12-10) is
+    // the same kind of exclusion for the same reason: it's a read-only MEASUREMENT job (does
+    // two already-pulled streams agree with each other) with its own baseline/escalation state
+    // in a GitHub issue -- not a pull that writes a Supabase stream, so offering pause/cadence
+    // control over it from the Data Pulls panel would mischaracterize what it does. See
+    // memory/plan-stream-reconciliation-watchdog-2026-12-10.md.
+    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml', 'stream-reconciliation.yml']);
     const allWorkflows = readdirSync(WF_DIR).filter(f => f.endsWith('.yml'));
     const catalogued = new Set([...PULL_CATALOG.map(s => s.workflowFile), ...COMPLIANCE_PAUSED_WORKFLOWS, ...EXCLUDED]);
     const uncovered = allWorkflows.filter(f => {

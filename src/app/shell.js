@@ -166,7 +166,7 @@ function _boundedLevenshtein(a, b, max) {
   return prev[b.length];
 }
 
-function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, initialCollapsed=false}) {
+function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, initialCollapsed=false}) {
   // Diagnostic (2026-08-09, ?clicktrace=1): tapping the mobile hamburger (mf:toggleNav) shows
   // up as a ~480ms "App tree" render on every single capture, but mobileOpen is AppSidebar's
   // OWN local state — a child's local update should not force the App() parent to re-render at
@@ -727,8 +727,12 @@ function AppSidebar({view, setView, routePanel, goRoute, selStore, setSelStore, 
       // forever -- nothing renders, no error, just the blank content area the owner saw. Clearing
       // selStore here (District View is never itself the store view) closes that gap the same
       // way goRoute?.(null) above closes the routePanel one.
-      navItem('Home',              '⌂', ()=>{setView('command'); goRoute?.(null);},         view==='command'&&!routePanel),
-      pi('analytics.district',    'District View',    '⊞', ()=>{setSelStore?.(null); setView('district'); goRoute?.(null);},   view==='district'&&!routePanel),
+      // pushDestination?.() (owner ask 2026-12-10, back-navigation stack, App.js) -- both of these
+      // flip `view` directly rather than through goRoute/goStore (which already push themselves),
+      // so push the prior destination here first, same contract as every other nav action: back
+      // from wherever Home/District View lands now returns to what was open before the click.
+      navItem('Home',              '⌂', ()=>{pushDestination?.(); setView('command'); goRoute?.(null);},         view==='command'&&!routePanel),
+      pi('analytics.district',    'District View',    '⊞', ()=>{pushDestination?.(); setSelStore?.(null); setView('district'); goRoute?.(null);},   view==='district'&&!routePanel),
 
       // ── Section-driven body (dispatch #54 Job B) ─────────────────────────────
       // Every section except 'admin' renders in SECTIONS order; 'admin' is pulled out and
