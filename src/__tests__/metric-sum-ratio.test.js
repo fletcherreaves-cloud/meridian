@@ -12,12 +12,12 @@ import { describe, it, expect } from 'vitest';
 import { metricSumRatio, metricAvg, metricRate, rollupCapableMetricKeys, METRIC_SOURCES } from '../engine/metric-source.js';
 
 describe('rollupCapableMetricKeys', () => {
-  it('is exactly the 10 ratio metrics dispatch #77 named, plus spph/fobPct (dispatch #104), plus oepe/r2p (dispatch #153), plus dtMixPct (dispatch #165), plus kvst (dispatch #221), plus condiment/empMeal/unexplained (2026-09-13, closing dispatch #229\'s own "no chain today" follow-on), plus posOverPct (added while building the Cash Controls Cockpit tab -- the % had no chain at all; posOverAmt/posOverCnt did), plus paperCost (2026-11-14, closing daily-review.js\'s own flagged gap)', () => {
+  it('is exactly the 10 ratio metrics dispatch #77 named, plus spph/fobPct (dispatch #104), plus oepe/r2p (dispatch #153), plus dtMixPct (dispatch #165), plus kvst (dispatch #221), plus condiment/empMeal/unexplained (2026-09-13, closing dispatch #229\'s own "no chain today" follow-on), plus posOverPct (added while building the Cash Controls Cockpit tab -- the % had no chain at all; posOverAmt/posOverCnt did), plus paperCost (2026-11-14, closing daily-review.js\'s own flagged gap), plus mealDiscPct (2026-12-10, cash-controls/food-cost crossover)', () => {
     const keys = rollupCapableMetricKeys().sort();
     expect(keys).toEqual([
       'avgCheck', 'cashOSPct', 'compWaste', 'condiment', 'discPct', 'dtMixPct', 'empMeal',
-      'fobPct', 'kvst', 'laborPct', 'oepe', 'paperCost', 'posOverPct', 'r2p', 'rawWaste', 'spph',
-      'statVar', 'tRedAPct', 'tRedBPct', 'tpph', 'unexplained',
+      'fobPct', 'kvst', 'laborPct', 'mealDiscPct', 'oepe', 'paperCost', 'posOverPct', 'r2p',
+      'rawWaste', 'spph', 'statVar', 'tRedAPct', 'tRedBPct', 'tpph', 'unexplained',
     ].sort());
   });
 
@@ -266,6 +266,65 @@ describe('metricSumRatio -- paperCost (paperCostAmt / prodSalesAmt, roll-forward
   });
 });
 
+// ── 2026-12-10 -- mealDiscPct (mealDiscAmt / sales, cash-controls/food-cost crossover) ─────────
+// Not table-driven like RATIO_METRIC_ROWS below: mealDiscAmt itself resolves through its OWN
+// chain (opsCashRows.mealDiscAmt, falling back to empMealAmt+mgrMealAmt) rather than being a
+// single raw field on one row -- same reason fobPct/paperCost/laborPct/discPct get their own
+// describe blocks instead of a RATIO_METRIC_ROWS row.
+describe('metricSumRatio -- mealDiscPct (mealDiscAmt / sales)', () => {
+  function fixture() {
+    return {
+      opsCashRows: [
+        // Day 1: small meal $ over small sales.
+        { loc: '1', date: new Date('2026-08-01'), mealDiscAmt: 10 },
+        // Day 2: much larger meal $ over much larger sales -- a DIFFERENT daily ratio.
+        { loc: '1', date: new Date('2026-08-02'), mealDiscAmt: 100 },
+      ],
+      qsrActSummaryRows: [
+        { loc: '1', date: new Date('2026-08-01'), sales: 1000 },  // day1 1.0%
+        { loc: '1', date: new Date('2026-08-02'), sales: 5000 },  // day2 2.0%
+      ],
+    };
+  }
+  const range = { s: new Date('2026-08-01'), e: new Date('2026-08-02') };
+
+  it('derive.fn(a, b) === a / b -- pins input order and a plain division', () => {
+    const fn = METRIC_SOURCES.mealDiscPct.derive.fn;
+    expect(fn(7, 3)).toBeCloseTo(7 / 3, 5);
+  });
+
+  it('Sum/Sum on an uneven-volume fixture matches the true meal$/sales rollup, not mean-of-daily', () => {
+    const ds = fixture();
+    const mean = metricAvg(ds, '1', range, 'mealDiscPct');
+    const sum = metricSumRatio(ds, '1', range, 'mealDiscPct');
+    expect(mean).toBeCloseTo((0.01 + 0.02) / 2, 5);
+    expect(sum.value).toBeCloseTo((10 + 100) / (1000 + 5000), 6); // 110/6000
+    expect(sum.n).toBe(2);
+    expect(Math.abs(mean - sum.value)).toBeGreaterThan(0.001);
+  });
+
+  it('opsCashRows.mealDiscAmt outranks the empMealAmt+mgrMealAmt derive when both resolve', () => {
+    const ds = {
+      opsCashRows: [{ loc: '1', date: new Date('2026-08-01'), mealDiscAmt: 50 }],
+      glimpseRows: [{ loc: '1', date: new Date('2026-08-01'), empMealAmt: 1, mgrMealAmt: 1 }], // would derive 2
+      qsrActSummaryRows: [{ loc: '1', date: new Date('2026-08-01'), sales: 1000 }],
+    };
+    const range1 = { s: new Date('2026-08-01'), e: new Date('2026-08-01') };
+    const sum = metricSumRatio(ds, '1', range1, 'mealDiscPct');
+    expect(sum.value).toBeCloseTo(50 / 1000, 6);
+  });
+
+  it('falls back to empMealAmt+mgrMealAmt (Glimpse) on a day opsCashRows does not cover', () => {
+    const ds = {
+      glimpseRows: [{ loc: '1', date: new Date('2026-08-01'), empMealAmt: 15, mgrMealAmt: 5 }],
+      qsrActSummaryRows: [{ loc: '1', date: new Date('2026-08-01'), sales: 1000 }],
+    };
+    const range1 = { s: new Date('2026-08-01'), e: new Date('2026-08-01') };
+    const sum = metricSumRatio(ds, '1', range1, 'mealDiscPct');
+    expect(sum.value).toBeCloseTo((15 + 5) / 1000, 6);
+  });
+});
+
 // ── Dispatch #87 item 1 -- pin metricAvg against silent absorption ─────────────────────────────
 // #86's verification bar asked for this, #628 (the fix this file tests) correctly left metricAvg
 // untouched but shipped without a regression pin. Nothing stops a future refactor from quietly
@@ -332,7 +391,7 @@ const RATIO_METRIC_ROWS = {
 
 describe('per-metric numerator/denominator assertions (dispatch #87 item 2)', () => {
   it('RATIO_METRIC_ROWS covers every rollup-capable metric not already tested above', () => {
-    const covered = new Set([...Object.keys(RATIO_METRIC_ROWS), 'laborPct', 'discPct', 'fobPct', 'oepe', 'r2p', 'kvst', 'paperCost']);
+    const covered = new Set([...Object.keys(RATIO_METRIC_ROWS), 'laborPct', 'discPct', 'fobPct', 'oepe', 'r2p', 'kvst', 'paperCost', 'mealDiscPct']);
     for (const k of rollupCapableMetricKeys()) expect(covered.has(k), k).toBe(true);
   });
 
