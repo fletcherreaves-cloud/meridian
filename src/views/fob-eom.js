@@ -791,7 +791,9 @@ function PrintReport({analysis, storeName, period, selClasses}) {
     // The report is plain text (item descriptions/WRINs from external QSRSoft data);
     // escape the whole block once so a stray < & > in an item name can't corrupt the <pre>.
     const html = '<pre style="font-family:monospace;font-size:12px;padding:24px;white-space:pre-wrap">'+esc(lines.join('\n'))+'</pre>';
-    printHtml(html);
+    // Sous Chef rollout, 2026-12-10 — opt-in Share button (printHtml's own opts.share), so the
+    // FOB troubleshooter can be texted/emailed to a GM/supervisor, not just printed.
+    printHtml(html, { share: { title: `FOB EOM — ${storeName||'Store'} ${period}` } });
   };
 
   return btn({onClick:handlePrint, style:{padding:'5px 12px',fontSize:'11px',borderRadius:5,background:'var(--mid2)',border:'.5px solid var(--bdr)',color:'var(--text)',cursor:'pointer'}},

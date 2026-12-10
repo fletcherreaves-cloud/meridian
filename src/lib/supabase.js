@@ -10534,3 +10534,108 @@ export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs,
   if (error) return { error: error.message };
   return { ok: true, manualInputs: merged };
 }
+
+// ── Admin-authored bulletin announcements (owner ask 2026-12-10, prompted by a real LifeLenz
+// outage; supabase/schema-app-announcements-2026-12-10.sql) ──────────────────────────────────────
+// Row shape mirrors the table 1:1 in camelCase; `targetRoles`/`targetLocs` stay arrays-or-null
+// (null = everyone), matched against the viewer client-side -- see src/lib/announcements.js's
+// filterVisibleAnnouncements(), the one place that scope-matching logic lives, so the admin
+// authoring UI and the banner renderer can never drift on what "in scope" means.
+function _mapAnnouncementRow(r) {
+  return {
+    id: r.id, message: r.message, severity: r.severity,
+    targetRoles: r.target_roles || null, targetLocs: r.target_locs || null,
+    active: !!r.active, startsAt: r.starts_at, expiresAt: r.expires_at,
+    createdBy: r.created_by, createdByEmail: r.created_by_email,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+// Banner's own read -- every row still eligible to show (active=true; the starts_at/expires_at
+// window itself is checked client-side in filterVisibleAnnouncements, same reasoning
+// loadActiveAnnouncements' sibling loaders elsewhere in this file use: comparing against "now"
+// server-side risks a timezone/clock-skew mismatch for no real benefit at this row count).
+export async function loadActiveAnnouncements() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('app_announcements')
+    .select('*').eq('active', true).order('created_at', { ascending: false });
+  if (error) {
+    if (_isMissingTable(error)) {
+      console.error('[app_announcements] Table does not exist in Supabase. Run supabase/schema-app-announcements-2026-12-10.sql in your Supabase SQL editor.');
+    } else {
+      console.warn('[app_announcements] load error:', error.message);
+    }
+    return [];
+  }
+  return (data || []).map(_mapAnnouncementRow);
+}
+
+// Admin authoring list -- every row regardless of active/expiry, newest first, so a deactivated
+// or expired announcement stays editable/reactivatable instead of disappearing from the list.
+export async function loadAllAnnouncements() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('app_announcements')
+    .select('*').order('created_at', { ascending: false });
+  if (error) {
+    if (_isMissingTable(error)) {
+      console.error('[app_announcements] Table does not exist in Supabase. Run supabase/schema-app-announcements-2026-12-10.sql in your Supabase SQL editor.');
+    } else {
+      console.warn('[app_announcements] load error:', error.message);
+    }
+    return [];
+  }
+  return (data || []).map(_mapAnnouncementRow);
+}
+
+// Upsert -- `id` present edits an existing row (created_by/created_by_email are left untouched,
+// RLS's own admin-write policy already gates who may call this at all); `id` absent inserts a new
+// one and stamps the authoring admin from the cached session, never trusted from the caller.
+export async function saveAnnouncement({ id, message, severity = 'info', targetRoles = null, targetLocs = null, active = true, expiresAt = null }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const msg = String(message || '').trim();
+  if (!msg) return { error: 'message is required' };
+  const row = {
+    message: msg, severity, target_roles: targetRoles?.length ? targetRoles : null,
+    target_locs: targetLocs?.length ? targetLocs : null, active: !!active,
+    expires_at: expiresAt || null, updated_at: new Date().toISOString(),
+  };
+  if (id) {
+    const { error } = await supabase.from('app_announcements').update(row).eq('id', id);
+    if (error) { console.error('[app_announcements] update error:', error.message); return { error: error.message }; }
+    return { error: null, id };
+  }
+  const user = await getCachedUser();
+  row.created_by = user?.id || null;
+  row.created_by_email = user?.email || null;
+  const { data, error } = await supabase.from('app_announcements').insert(row).select('id').maybeSingle();
+  if (error) {
+    if (_isMissingTable(error)) {
+      console.error('[app_announcements] Table does not exist in Supabase. Run supabase/schema-app-announcements-2026-12-10.sql in your Supabase SQL editor.');
+    } else {
+      console.error('[app_announcements] insert error:', error.message);
+    }
+    return { error: error.message };
+  }
+  return { error: null, id: data?.id || null };
+}
+
+// Fast on/off toggle -- the "I fixed it, never mind" path, separate from a full saveAnnouncement()
+// edit so the admin list's Deactivate/Reactivate button is a one-field write, not a full form
+// round-trip.
+export async function setAnnouncementActive(id, active) {
+  if (!supabase || !id) return { error: 'id is required' };
+  const { error } = await supabase.from('app_announcements')
+    .update({ active: !!active, updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) { console.error('[app_announcements] active-toggle error:', error.message); return { error: error.message }; }
+  return { error: null };
+}
+
+// Permanent delete -- RLS's admin-write policy is the only gate; no soft-delete column, since
+// Deactivate (above) already covers "stop showing this" and a deleted announcement has no
+// dismissal history worth keeping (dismissal lives client-side, keyed by id, never server-side).
+export async function deleteAnnouncement(id) {
+  if (!supabase || !id) return { error: 'id is required' };
+  const { error } = await supabase.from('app_announcements').delete().eq('id', id);
+  if (error) { console.error('[app_announcements] delete error:', error.message); return { error: error.message }; }
+  return { error: null };
+}

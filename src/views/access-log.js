@@ -9,16 +9,24 @@
 // "who accessed what, across the whole tenant"), so ReportShell's location-selector/date-range
 // machinery doesn't fit. Same simple RoutePanelShell + inline-query style as Security/Signals.
 //
-// Four more tabs (owner-approved scope addition, live 2026-12-10), all read from the SAME
-// app_panel_sessions rows loaded once here — no second data source:
-//   Panels   — per-panel totals + active/idle split + last-viewed + "never opened recently",
-//              cross-joined against the FULL live panel registry so a panel with zero sessions
-//              still shows up as a zero row, not silently absent.
+// Five more tabs, all read from the SAME app_panel_sessions rows loaded once here — no second
+// data source:
+//   Panels   — (owner-approved scope addition, live 2026-12-10) per-panel totals + active/idle
+//              split + last-viewed + "never opened recently", cross-joined against the FULL
+//              live panel registry so a panel with zero sessions still shows up as a zero row,
+//              not silently absent.
 //   Bounces  — sessions under BOUNCE_THRESHOLD_MS, a different signal from low average time.
 //   Cadence  — per (user, panel) repeat-view pattern over a rolling window.
 //   Roles    — per-panel view counts broken out by the viewer's role.
-// Deliberately NOT built here: correlating usage with store performance (raised and declined by
-// the owner directly — see memory/project-access-log.md).
+//   Effectiveness — (The Pass decision card, 2026-12-10 — the owner's "Panel effectiveness
+//              scorecard" ask from the 2026-12-04 strategic review) same panel-usage.js rows,
+//              classified into healthy/attention/dead-weight/insufficient-data via
+//              src/engine/panel-effectiveness.js. See that file's header for why every panel
+//              reads insufficient-data as of this writing — real production app_panel_sessions
+//              had 0 rows when this shipped — and memory/finding-panel-effectiveness-scorecard-
+//              2026-12-10.md for the exact live measurement.
+// Deliberately NOT built here or in panel-effectiveness.js: correlating usage with store
+// performance (raised and declined by the owner directly — see memory/project-access-log.md).
 import * as React from 'react';
 import { supabase, loadAppAccessLog, loadAppPanelSessions } from '../lib/supabase.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -26,6 +34,7 @@ import {
   buildPanelSummary, buildBounceReport, buildUserPanelCadence, buildRoleBreakdown,
   buildActionTakenSummary,
 } from '../engine/panel-usage.js';
+import { buildPanelEffectiveness, buildEffectivenessOverview } from '../engine/panel-effectiveness.js';
 import { getRoleById } from '../engine/permissions.js';
 
 const { useState, useEffect, useCallback, useMemo } = React;
@@ -50,7 +59,21 @@ const TABS = [
   { id: 'bounces',  label: 'Bounces' },
   { id: 'cadence',  label: 'Cadence' },
   { id: 'roles',    label: 'Roles' },
+  { id: 'effectiveness', label: 'Effectiveness' },
 ];
+
+const STATUS_LABELS = {
+  'insufficient-data': '— Not enough data',
+  healthy: '✅ Healthy',
+  attention: '⚠️ Attention',
+  'dead-weight': '🔴 Dead weight',
+};
+const STATUS_COLORS = {
+  'insufficient-data': 'var(--text3)',
+  healthy: 'var(--good)',
+  attention: 'var(--warn)',
+  'dead-weight': 'var(--crit)',
+};
 
 function fmtWhen(iso) {
   const d = new Date(iso);
@@ -269,6 +292,60 @@ function RolesTab({ sessions, actors }) {
         )));
 }
 
+// ── Effectiveness tab — The Pass decision card, 2026-12-10 ("Panel effectiveness scorecard",
+// the owner's own UX-coherence ask, 2026-12-04 strategic review item 2) ─────────────────────────
+// Classifies every registry panel via src/engine/panel-effectiveness.js. Deliberately shows the
+// insufficient-data count up top rather than hiding it — this table is EXPECTED to read as
+// "not enough data yet" for every row until real usage accumulates (see that engine file's
+// header for the live measurement that confirmed 0 real rows as of this build), and hiding that
+// reality behind a table that LOOKS scored would be worse than showing nothing.
+function EffectivenessTab({ sessions }) {
+  const [onlyFlagged, setOnlyFlagged] = useState(false);
+  const rows = useMemo(() => buildPanelEffectiveness(sessions, { neverOpenedDays: 30 }), [sessions]);
+  const overview = useMemo(() => buildEffectivenessOverview(rows), [rows]);
+  const filtered = useMemo(() => onlyFlagged ? rows.filter(r => r.status === 'attention' || r.status === 'dead-weight') : rows, [rows, onlyFlagged]);
+  const { sorted, sortKey, sortDir, onSort } = useSortedRows(filtered, 'sessionCount', 'desc');
+
+  return div(null,
+    div({ style: { padding: '8px 14px', fontSize: '10.5px', color: 'var(--text2)', lineHeight: 1.6, borderBottom: '.5px solid var(--bdr)' } },
+      `Every panel in the registry (${overview.total}), classified from real view sessions + registry metadata (kind/section) — never from store performance. `,
+      overview['insufficient-data'] === overview.total
+        ? span({ style: { fontWeight: 700, color: 'var(--text3)' } },
+          `All ${overview.total} panels currently read "not enough data" — app_panel_sessions had zero real rows as of this build (the tracker only just shipped). Scores will populate automatically as real usage accumulates; nothing below is a judgment about any panel's quality yet.`)
+        : span(null,
+          span({ style: { fontWeight: 700, color: 'var(--crit)' } }, overview['dead-weight'] + ' dead-weight'), ', ',
+          span({ style: { fontWeight: 700, color: 'var(--warn)' } }, overview.attention + ' need attention'), ', ',
+          span({ style: { fontWeight: 700, color: 'var(--good)' } }, overview.healthy + ' healthy'), ', ',
+          overview['insufficient-data'] + ' still thin on data.')),
+    div({ style: { padding: '8px 14px 0', display: 'flex', alignItems: 'center', gap: 8 } },
+      h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: '10.5px', color: 'var(--text2)', cursor: 'pointer' } },
+        h('input', { type: 'checkbox', checked: onlyFlagged, onChange: e => setOnlyFlagged(e.target.checked) }),
+        'Show only attention / dead-weight')),
+    div({ style: { padding: '8px 14px 14px', overflowX: 'auto' } },
+      h('table', { style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: '11px' } },
+        h('thead', null, h('tr', { style: { position: 'sticky', top: 0, background: 'var(--surf2)', zIndex: 2 } },
+          h(SortTh, { label: 'Panel', colKey: 'label', sortKey, sortDir, onSort, style: thS() }),
+          h(SortTh, { label: 'Kind', colKey: 'kind', sortKey, sortDir, onSort, style: thS() }),
+          h(SortTh, { label: 'Section', colKey: 'section', sortKey, sortDir, onSort, style: thS() }),
+          h(SortTh, { label: 'Status', colKey: 'status', sortKey, sortDir, onSort, style: thS() }),
+          h(SortTh, { label: 'Sessions', colKey: 'sessionCount', sortKey, sortDir, onSort, align: 'right', style: thS() }),
+          h(SortTh, { label: 'Bounce %', colKey: 'bounceRate', sortKey, sortDir, onSort, align: 'right', style: thS() }),
+          h(SortTh, { label: 'Engagement %', colKey: 'engagementRatio', sortKey, sortDir, onSort, align: 'right', style: thS() }),
+          h('th', { style: thS() }, 'Why'),
+        )),
+        h('tbody', null, ...sorted.map((p, i) => tr({ key: p.panelId, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
+          td({ style: { ...tdS, color: 'var(--text)', fontWeight: 600 } }, p.label),
+          td({ style: { ...tdS, fontSize: '9.5px', color: 'var(--text3)' } }, p.kind || '—'),
+          td(tdS, p.section || '—'),
+          td({ style: { ...tdS, fontWeight: 700, color: STATUS_COLORS[p.status] } }, STATUS_LABELS[p.status] || p.status),
+          td({ style: { ...tdS, textAlign: 'right' } }, p.sessionCount),
+          td({ style: { ...tdS, textAlign: 'right' } }, p.bounceRate == null ? '—' : Math.round(p.bounceRate * 100) + '%'),
+          td({ style: { ...tdS, textAlign: 'right' } }, p.engagementRatio == null ? '—' : Math.round(p.engagementRatio * 100) + '%'),
+          td({ style: { ...tdS, fontSize: '9.5px' } }, p.reasons.join('; ') || '—'),
+        )))
+      )));
+}
+
 export function AccessLogPanel({ onClose }) {
   const [tab, setTab] = useState('timeline');
   const [rows, setRows] = useState(null);
@@ -306,5 +383,6 @@ export function AccessLogPanel({ onClose }) {
         : tab === 'bounces'  ? h(BouncesTab, { sessions, actors })
         : tab === 'cadence'  ? h(CadenceTab, { sessions, actors })
         : tab === 'roles'    ? h(RolesTab, { sessions, actors })
+        : tab === 'effectiveness' ? h(EffectivenessTab, { sessions })
         : null));
 }
