@@ -2816,10 +2816,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           div({style:{display:'flex',alignItems:'center',gap:6,letterSpacing:'-0.5px',lineHeight:1.1}},
             h(PageTitle,{size:headerScrolled?14:22,color:'var(--amber)'},'At a Glance'),
             !headerScrolled&&h(InfoIcon,{articleKey:'home_at_a_glance'})),
+          // Hero bg is a hardcoded-always-dark gradient (regardless of theme/mode) -- var(--text)/
+          // var(--text2) are near-black in every light theme (e.g. daybreak light's --text:#0A0A0A),
+          // so they rendered nearly invisible here. Fixed light colors, not theme tokens, same
+          // reasoning the 5th pass already used for this hero's pre-existing white-alpha badges.
           !headerScrolled&&(userName
-            ?div({style:{fontSize:'13px',color:'var(--text)',marginTop:2,fontWeight:500}},
+            ?div({style:{fontSize:'13px',color:'rgba(255,255,255,.92)',marginTop:2,fontWeight:500}},
                 greetWord+', '+userName+'!')
-            :div({style:{fontSize:'12px',color:'var(--text2)',marginTop:2}},
+            :div({style:{fontSize:'12px',color:'rgba(255,255,255,.6)',marginTop:2}},
                 greetWord+'!  ',
                 span({style:{fontSize:'10px',color:'rgba(245,158,11,.6)',cursor:'pointer'},
                   onClick:()=>{}/* Settings is a separate nav */,
@@ -2850,7 +2854,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       !headerScrolled&&div(null,
         div({style:{display:'flex',alignItems:'center',gap:8,marginBottom:6}},
           div({style:{flex:1,fontSize:'11px',lineHeight:1.5,
-            color:commentMode==='ai'&&aiComment?'var(--text)':ruleComment.color}},
+            // Same hardcoded-dark-hero fix as the greeting above -- var(--text) here was
+            // identically near-invisible in light mode for the AI Narrative tab.
+            color:commentMode==='ai'&&aiComment?'rgba(255,255,255,.92)':ruleComment.color}},
             commentMode==='rule'?ruleComment.text:
             aiLoading?'Generating...':(aiComment||ruleComment.text)),
           div({style:{display:'flex',gap:4}},
