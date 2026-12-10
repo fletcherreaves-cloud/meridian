@@ -2,7 +2,7 @@
 // audience). Supabase's built-in magic-link mailer (mailer_templates_magic_link_content,
 // config/auth) is ONE static template for every signInWithOtp() send — it can't tell a brand-new
 // Time Off-only invite (Ryan/Gary's AS/SM-AM-DM crew) apart from a full-access invite (Ryan,
-// Gary, Zükarr, Molly) or a routine repeat login. This function takes over as the exclusive
+// Gary, ZuKarr, Molly) or a routine repeat login. This function takes over as the exclusive
 // sender for every GoTrue auth email once the hook is enabled (hook_send_email_enabled=true,
 // hook_send_email_uri -> this function's URL) and picks the right copy per recipient.
 //
@@ -41,7 +41,14 @@ const RESEND_API_KEY = Deno.env.get('RESEND_API_KEY')!;
 // involved (just a direct signed POST to this function's own URL).
 const HOOK_SECRET = (Deno.env.get('SEND_EMAIL_HOOK_SECRET') || '').replace(/^v1,whsec_/, '');
 const RESEND_URL = 'https://api.resend.com/emails';
-const RESEND_FROM = 'Meridian <onboarding@resend.dev>'; // same shared Resend sender equipment-survey/send-push use
+// Real verified sending domain -- same one send-push/index.ts already uses in production. Was
+// 'onboarding@resend.dev' (Resend's own sandbox test domain), found 2026-12-10 to be the actual
+// reason a real invite (ZuKarr, zukarreaves@zoho.com) never arrived: Resend's sandbox sender can
+// ONLY deliver to the Resend account owner's own verified email, and silently/explicitly rejects
+// every other recipient (403) -- it was never going to work for a real second recipient, no
+// matter how many times the invite was re-sent. equipment-survey/index.ts has the identical bug
+// (same hardcoded sandbox sender, same comment chain) -- fixed there too, same commit.
+const RESEND_FROM = 'Meridian <notifications@notify.meridianbi.app>';
 
 const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
 
@@ -162,6 +169,15 @@ Deno.serve(async (req: Request) => {
     return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
   } catch (err) {
     console.error('auth-send-email: send failed', err);
-    return new Response(JSON.stringify({ error: String((err as Error)?.message || err) }), { status: 500 });
+    // Supabase's Auth Hook error contract expects `error` to be an OBJECT ({http_code, message}),
+    // not a bare string -- found 2026-12-10 while diagnosing why a real Resend failure (see the
+    // RESEND_FROM fix above) surfaced to the signed-in client as the opaque, contentless
+    // "Could not send invite: {}" instead of the real reason. With the string shape this function
+    // used before, GoTrue couldn't extract a message from the hook's error response at all, so
+    // ANY failure here -- not just this one -- was silently losing its real cause before it ever
+    // reached admin.js's `err.message`. This shape fixes that for every future failure, not just
+    // this specific sender bug.
+    const message = String((err as Error)?.message || err);
+    return new Response(JSON.stringify({ error: { http_code: 500, message } }), { status: 500 });
   }
 });

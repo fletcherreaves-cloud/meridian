@@ -491,7 +491,7 @@ describe('scopeMatches() — All -> State -> Patch -> Store hierarchy (dispatch 
   // genuinely finer grain -- two same-state/same-org stores can have DIFFERENT supervisors, which
   // 'state'/'org' could never isolate. 13113 and 5183 are both OK/mcdok but have different sup
   // values. (3708 -- this block's example before the 2026-10-05 supervisor reassignment -- moved
-  // to Zükarr Eaves; 13113 is Robert Spencer's patch now.)
+  // to ZuKarr Eaves; 13113 is Robert Spencer's patch now.)
   it('"patch" matches only stores under the same supervisor -- finer than the old org tier, not a renamed copy of it', () => {
     expect(scopeMatches('13113', { level: 'patch', value: 'Robert Spencer' })).toBe(true);
     expect(scopeMatches('5183', { level: 'patch', value: 'Robert Spencer' })).toBe(false); // same org/state as 13113, different sup
@@ -1465,7 +1465,7 @@ describe('SecurityPanel — dispatch #56 Part D: subject history, shape, and cor
 // now-removed Org tier -- but sit under DIFFERENT supervisors (Robert Spencer / Krystiana
 // Langford), which is exactly the finer-grained capability the Patch tier adds. (This block used
 // 3708 for the Robert Spencer example before the 2026-10-05 supervisor reassignment moved 3708 to
-// Zükarr Eaves; 13113 is Robert Spencer's patch now -- see scopeMatches' own describe block above.)
+// ZuKarr Eaves; 13113 is Robert Spencer's patch now -- see scopeMatches' own describe block above.)
 describe('SecurityPanel — dispatch #120: progressive LocationSelector (State -> Patch -> Store) reaches scopeMatches through the real UI', () => {
   let container, root;
   const RULES = [{ ruleId: 'CASH-001', domain: 'cash', method: 'Cash drawer over/short rate', description: 'desc', baselineType: 'personal', logicType: 'ratio', active: true, investigationAction: 'act' }];
