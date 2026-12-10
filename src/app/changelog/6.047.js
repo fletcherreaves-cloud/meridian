@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.046', date:'2026-12-10', changes:[
+export default {version:'6.047', date:'2026-12-10', changes:[
   'Panel access overrides: resolved the one open precedence question (decision ' +
   'dec-panel-override-admin-bypass-2026-12-05, resolved on The Pass) — should a per-user DENY ' +
   'override win even over admin/owner\'s unconditional role bypass, or should admin/owner stay ' +
