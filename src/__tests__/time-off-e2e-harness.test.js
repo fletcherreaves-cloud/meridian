@@ -681,9 +681,26 @@ describe('Time-Off-only restricted user (panel_access_overrides -> canSeePanel)'
     expect(testKitchenPanels(sees).map(p => p.id)).toEqual([]);
   });
 
-  it('the deny rows hold even if the user is later promoted to a level-1 role', () => {
+  // ⚠️ CORRECTED 2026-12-10 (decision dec-panel-override-admin-bypass-2026-12-05, resolved on The
+  // Pass) — this used to assert the deny rows hold even through a promotion to a level-1 role.
+  // The owner was given two options (DENY wins even over admin/owner, vs. admin/owner stay
+  // unconditionally un-restrictable) and picked the latter; canSeePanel's precedence was flipped
+  // to match, so a promotion to a level-1 role now DELIBERATELY unlocks everything -- the one
+  // named exception, not a regression. See the sibling assertion right after this one, which
+  // still holds: the deny rows DO survive a promotion to any role below the admin/owner tier.
+  it('a promotion to a level-1 role (admin/owner) deliberately unlocks everything -- the one named exception to the lockdown', () => {
     const u = fx.scenarios.restrictedUser;
-    expect(PANELS.filter(p => canSeePanel(p, ctx(u.id, 'owner', fx.panelAccessOverrides))).map(p => p.id)).toEqual(['time-off']);
+    const sees = (roleId) => PANELS.filter(p => canSeePanel(p, ctx(u.id, roleId, fx.panelAccessOverrides))).map(p => p.id);
+    expect(sees('owner')).toEqual(PANELS.map(p => p.id));
+    expect(sees('admin')).toEqual(PANELS.map(p => p.id));
+  });
+
+  it('the deny rows DO hold through a promotion to any role below the admin/owner tier', () => {
+    const u = fx.scenarios.restrictedUser;
+    const sees = (roleId) => PANELS.filter(p => canSeePanel(p, ctx(u.id, roleId, fx.panelAccessOverrides))).map(p => p.id);
+    for (const roleId of ['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager']) {
+      expect(sees(roleId), roleId).toEqual(['time-off']);
+    }
   });
 
   it('the overrides are user-scoped: a same-role colleague at the same store is unaffected', () => {

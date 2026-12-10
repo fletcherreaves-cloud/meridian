@@ -1649,7 +1649,10 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
     const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited from Employee Roster, Time Off only' });
     const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
     note += overrideErr
-      ? ` Time Off only lockdown could not be saved (${overrideErr}) -- apply it from Admin > Users > 🧩 Panel Access.`
+      // "🧩 Panel Access" is now is_developer-gated (2026-12-10) and may not be visible to
+      // whoever is reading this message -- naming a specific button they might not have access
+      // to would be more misleading than naming no button at all.
+      ? ` Time Off only lockdown could not be saved (${overrideErr}) -- it is NOT applied; this person sees everything their role allows until it is.`
       : ' Time Off only lockdown applied.';
   }
   if (grantAdmin) {
@@ -1768,7 +1771,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- applies to whoever you invite below'),
           h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
           access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
-            'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- independent of role.')),
+            'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner. Does nothing for an admin/owner role, who always see everything.')),
         div(null,
           div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
             h('input', { type: 'checkbox', id: 'roster-grant-admin', checked: grantAdmin, onChange: e => setGrantAdmin(e.target.checked), style: { width: 16, height: 16, cursor: 'pointer' } }),
@@ -2028,11 +2031,22 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
   // Admin (locked to Time Off for now)" -- a role of 'admin' PLUS "Time Off only" is a real,
   // supported combination, not a contradiction). This used to force-reset role to 'manager'
   // whenever "Time Off only" was picked, on the theory that the lockdown needed a low-privilege
-  // role as a defense-in-depth floor -- but buildTimeOffOnlyOverrideRows' DENY rows win even over
-  // a level-1 role's unconditional admin/owner bypass (permissions.js's own canSeePanel
-  // precedence), so the lockdown holds regardless of role. Forcing 'manager' was a stale
-  // "sane default" assumption, not a real requirement, and it was blocking exactly this
-  // legitimate request (an admin-tier Time Off Super Admin who should see only Time Off).
+  // role as a defense-in-depth floor -- removed because, AT THE TIME, buildTimeOffOnlyOverrideRows'
+  // DENY rows won even over a level-1 role's unconditional admin/owner bypass, so the lockdown
+  // held regardless of role.
+  //
+  // ⚠️ CORRECTED 2026-12-10 (decision dec-panel-override-admin-bypass-2026-12-05, resolved on The
+  // Pass) — canSeePanel's precedence was flipped: admin/owner's level-1 bypass now runs BEFORE
+  // the override lookup, so a DENY no longer reaches an admin/owner account AT ALL. The specific
+  // "Molly > Admin, locked to Time Off" combination this comment was written to support no
+  // longer actually locks her to Time Off — she would see everything, same as any other admin.
+  // Still NOT reverting the 2026-12-07 decision to leave role/access independently pickable (that
+  // remains correct for every role below admin/owner, and un-reverting it would be a product call
+  // this dispatch doesn't have standing to make) — instead the UI below now warns explicitly when
+  // admin/owner + "Time Off only" are picked together, so nobody re-learns this the hard way by
+  // onboarding someone and finding the lockdown silently didn't hold. If the real goal is "sees
+  // only Time Off," the role must be below admin/owner; if the role genuinely needs to be
+  // admin/owner, "Time Off only" cannot do anything for them.
 
   // Stage-then-send (owner ask, 2026-12-08: "is it possible to build the profile, then send the
   // invite... I don't want them waiting on me to be at console"). profiles.id is a foreign key to
@@ -2079,8 +2093,10 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         if (access === 'timeoff_only') {
           const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users, Time Off only' });
           const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+          // "🧩 Panel Access" is now is_developer-gated (2026-12-10) -- naming a button whoever
+          // is reading this may not have access to would be more misleading than naming none.
           applyNote += overrideErr
-            ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they may see more than Time Off until an admin re-applies it (Admin > Users > 🧩 Panel Access > Apply Time Off only lockdown).`
+            ? ` Time Off only lockdown could not be saved (${overrideErr}) -- they will see everything their role allows, not just Time Off, until this is applied.`
             : ` Time Off only lockdown applied (${rows.length} panel rules).`;
         }
         if (grantAdmin) {
@@ -2112,7 +2128,10 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         h('select', { value: role, onChange: e => setRole(e.target.value),
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
           MANUAL_ROLE_OPTIONS.map(r => h('option', { key: r.id, value: r.id }, r.label))),
-        access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Independent of "Time Off only" below -- any role can be combined with the lockdown (e.g. an admin-tier Super Admin who should only see Time Off).')),
+        access === 'timeoff_only' && (role === 'admin' || role === 'owner')
+          ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 3, fontWeight: 600 } },
+              '⚠️ Admin/owner are unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) -- the "Time Off only" lockdown below will NOT actually confine this person. If the goal is "sees only Time Off," pick a lower role instead; use admin/owner here only when the person genuinely needs full access.')
+          : access === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Independent of "Time Off only" below -- any role below admin/owner can be combined with the lockdown.')),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Store / scope'),
         // multi: true -- a business owner/operator or patch-spanning hire often needs an arbitrary
         // combination of stores that doesn't line up with any existing State/Patch grouping (owner
@@ -2131,7 +2150,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         div({ style: { fontSize: 11, color: 'var(--text2)', marginBottom: 4 } }, 'Account Access Type'),
         h(SegmentedPills, { value: access, onChange: setAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
         access === 'timeoff_only' && div({ style: { fontSize: 11, color: 'var(--text2)', marginTop: 6, lineHeight: 1.4 } },
-          '"Time Off only" writes an explicit Deny for every other panel in the app (not just a role-based narrowing) plus a guaranteed Allow for Time Off -- independent of whatever role they end up with, including later changes. One known limit: a panel added to the app after this is applied isn\'t covered until the lockdown is re-applied (Admin > Users > 🧩 Panel Access).')),
+          '"Time Off only" writes an explicit Deny for every other panel in the app (not just a role-based narrowing) plus a guaranteed Allow for Time Off -- holds through any later role change, EXCEPT a promotion to admin/owner specifically, which is always unconditionally un-restrictable (dec-panel-override-admin-bypass-2026-12-05) and overrides the lockdown. One other known limit: a panel added to the app after this is applied isn\'t covered until the lockdown is re-applied (Admin > Users > 🧩 Panel Access).')),
       div(null,
         // Separate from Account Access Type above -- that toggle confines WHICH PANELS this
         // person can see app-wide; this one grants Time Off Admin, a flat authority tier scoped
@@ -3245,8 +3264,11 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Account Access Type -- set BEFORE inviting, applies to whoever you invite below'),
         h(SegmentedPills, { value: inviteAccess, onChange: setInviteAccess, options: [{ id: 'full', label: 'Full Meridian access' }, { id: 'timeoff_only', label: 'Time Off only' }] }),
-        inviteAccess === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
-          'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- independent of role.')),
+        inviteAccess === 'timeoff_only' && (inviteRole === 'admin' || inviteRole === 'owner')
+          ? div({ style: { fontSize: 10.5, color: '#ef4444', marginTop: 4, fontWeight: 600 } },
+              '⚠️ Role above is admin/owner -- unconditionally un-restrictable, so "Time Off only" will NOT actually confine this person.')
+          : inviteAccess === 'timeoff_only' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } },
+              'Writes an explicit Deny for every other panel, plus a guaranteed Allow for Time Off -- holds for any role below admin/owner.')),
       div(null,
         div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
           h('input', { type: 'checkbox', id: 'sync-grant-admin', checked: inviteGrantAdmin, onChange: e => setInviteGrantAdmin(e.target.checked), style: { width: 16, height: 16, cursor: 'pointer' } }),

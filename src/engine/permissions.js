@@ -781,12 +781,14 @@ export function isPanelGloballyEnabled(panelId, globalList) {
 // own template to roles it manages. Both want the exact same primitive — a scoped ALLOW/DENY
 // override on top of the existing role-template check — so this is ONE mechanism serving both,
 // not two. Full design (exact Supabase schema, check-order rationale, admin-UI shape) is in
-// memory/plan-panel-access-overrides-2026-12-05.md; NOT run here — that's schema/DDL, Tier C per
-// CLAUDE.md's sweep policy, never applied unattended. This section is the safe, non-schema half:
-// a clean seam a future dispatch wires real rows into, once the owner approves the table.
+// memory/plan-panel-access-overrides-2026-12-05.md. ✅ The real table IS live now
+// (`supabase/schema-panel-access-overrides-2026-12-06.sql`, run live #2189) and this seam IS wired
+// into the real render path (App.js's `seesPanel`, #2191) — re-measured directly against the live
+// code 2026-12-10, not assumed; do not re-raise either as pending. What stayed open until this
+// dispatch was §6's one real precedence judgment call — see `canSeePanel`'s own header comment
+// below for the decision and its exact consequence.
 //
-// An override row's shape (matches the proposed `panel_access_overrides` table exactly, so wiring
-// real Supabase rows in later is a load, not a rewrite):
+// An override row's shape (matches the real `panel_access_overrides` table exactly):
 //   { scope_type: 'user'|'role', scope_id: <profiles.id or a role id>, panel_id: <panel-registry id>,
 //     mode: 'allow'|'deny' }
 export const PANEL_OVERRIDE_MODES = ['allow', 'deny'];
@@ -813,24 +815,41 @@ export function resolvePanelOverride(overrides, { panelId, roleId, userId } = {}
 // (so calling it with `overrides` omitted/empty changes NOTHING about current behavior — verified
 // by the "parity" tests alongside this function) while adding the one splice point both asks need.
 //
+// ⚠️ PRECEDENCE CORRECTED 2026-12-10 (decision dec-panel-override-admin-bypass-2026-12-05,
+// resolved on The Pass) — this used to have the DENY override win even over a level-1 role's
+// unconditional bypass (see the still-live `buildTimeOffOnlyOverrideRows`/`timeOffLockdownPanelIds`
+// comments below, and `memory/plan-panel-access-overrides-2026-12-05.md` §6, for the exact open
+// question this answers). Two designs were put to the owner: (1) a per-user DENY wins even over
+// admin/owner's unconditional bypass, or (2) admin/owner stay unconditionally un-restrictable,
+// with DENY (and any future ALLOW-beyond-template grant) only ever applying below that tier.
+// Owner's verbatim answer: "I think 2 is the better choice, if i am missing something, please
+// walk me through it further as to consequences" — OPTION 2 is what ships. The load-bearing
+// consequence, spelled out so a future reader doesn't have to re-derive it: a per-user "Time Off
+// only" lockdown (`buildTimeOffOnlyOverrideRows`) written while someone holds a role BELOW
+// admin/owner still holds through any later role change EXCEPT a promotion to admin/owner
+// specifically — that one promotion deliberately unlocks everything, by the same design that
+// makes admin/owner un-restrictable in the first place. There is no way to build "even admin/owner
+// can be denied this one panel" under option 2 — that was option 1, and the owner didn't pick it.
+//
 // Precedence, deliberately in this order (recorded here so the design doc and the code can never
 // drift on it):
-//   1. Systemwide kill switch (isPanelGloballyEnabled) — always wins, no bypass, unchanged.
-//   2. An explicit DENY override — wins even over a level-1 role's unconditional bypass. This is
-//      the load-bearing choice for ask #1: "restrict any panel for any specific person he
-//      chooses" has to mean even an admin-level login can be denied one specific panel, or the
-//      feature can't do the one thing it was asked for.
-//   3. An explicit ALLOW override — grants the panel even if the role's own template/perm key or
-//      disabledPanels would otherwise hide it. This is the load-bearing choice for ask #2: "grant
-//      additional panel access... beyond the fixed ladder" is meaningless if ALLOW can only ever
-//      narrow, the way disabledPanels does today.
-//   4. No override at all → fall through to exactly today's role-template logic, unchanged.
-// This function is NOT yet called from shell.js/App.js's render paths — wiring it in is a visible
-// behavior change (Tier B) that is also pointless before the table exists to feed it real rows.
-// That wiring is the explicit, separate follow-up this dispatch is asking the owner to approve.
+//   1. Systemwide kill switch (isPanelGloballyEnabled) — always wins, no bypass, unchanged. This
+//      is the one gate that still applies to admin/owner themselves (see its own header comment).
+//   2. Admin/owner's level-1 bypass — short-circuits to true BEFORE any override lookup happens.
+//      An unrecognized roleId does NOT get this (getRoleById returns null, level check fails
+//      closed, same direction hasPermission/isPanelEnabledForRole already fail in).
+//   3. An explicit DENY override, for every role below level 1 — restricts a specific person (or
+//      every holder of a specific role) regardless of what their role's own template says.
+//   4. An explicit ALLOW override, for every role below level 1 — grants the panel even if the
+//      role's own template/perm key or disabledPanels would otherwise hide it. This is the
+//      load-bearing choice for ask #2: "grant additional panel access... beyond the fixed ladder"
+//      is meaningless if ALLOW can only ever narrow, the way disabledPanels does today.
+//   5. No override at all → fall through to exactly today's role-template logic, unchanged.
 export function canSeePanel(panel, { roleId, userId, roles, overrides, globalList } = {}) {
   if (!panel) return false;
   if (!isPanelGloballyEnabled(panel.id, globalList)) return false;
+  const role = getRoleById(roleId, roles);
+  if (role && role.level <= 1) return true; // admin/owner — unconditionally un-restrictable
   const override = resolvePanelOverride(overrides, { panelId: panel.id, roleId, userId });
   if (override === 'deny') return false;
   if (override === 'allow') return true;
@@ -850,9 +869,18 @@ export function canSeePanel(panel, { roleId, userId, roles, overrides, globalLis
 // changed (promoted back, reassigned, a future bulk role-migration script), or if `manager`'s own
 // template is ever widened for an unrelated reason, there is nothing independently denying them
 // the rest of the app — the "restriction" was never its own fact, just a side effect of a role
-// choice. canSeePanel's own DENY-wins-even-over-a-level-1-bypass precedence (above) exists
+// choice. canSeePanel's own DENY-applies-below-the-admin/owner-tier precedence (above) exists
 // specifically to make a REAL per-person restriction possible; this is that mechanism applied to
-// every panel but one, so the restriction survives exactly the failure modes above.
+// every panel but one, so the restriction survives every failure mode above that does NOT involve
+// the admin/owner tier specifically — a role change to any OTHER role (including a promotion back
+// to e.g. `om`/`vp`/`do`, or `manager`'s own template being widened) leaves the lockdown exactly
+// as locked. ⚠️ One failure mode is deliberately NOT covered, per decision
+// dec-panel-override-admin-bypass-2026-12-05 (owner picked "admin/owner stay unconditionally
+// un-restrictable" over "DENY wins even over admin/owner"): a promotion to `admin` or `owner`
+// specifically unlocks everything, because canSeePanel's level-1 bypass now runs BEFORE the
+// override lookup. That is not a gap in this mechanism — it is the explicit, chosen behavior of
+// the tier above it; this mechanism still does everything it was asked to do for every role it
+// actually applies to.
 //
 // `timeOffLockdownPanelIds` is built from PANELS itself, not a hand-maintained list — matches
 // this file's own "derived, not hardcoded" convention (see ALL_PERMISSION_KEYS above) so a panel
@@ -870,10 +898,11 @@ export function timeOffLockdownPanelIds(panels) {
 }
 
 // The exact panel_access_overrides rows a "Time Off only" flag should write for one profile: an
-// explicit DENY for every other registered panel (closing the gap above — DENY wins even over a
-// level-1 role's unconditional bypass, so this holds even if the person's role is later changed to
-// admin/owner) plus a belt-and-suspenders ALLOW for 'time-off' itself (so they keep seeing it even
-// if some future role template narrows it, or panel_access_overrides' own table is ever cleared).
+// explicit DENY for every other registered panel (closing the gap above — this holds through any
+// role change EXCEPT a promotion to admin/owner specifically, which is the one tier canSeePanel's
+// level-1 bypass deliberately never lets a DENY reach, per dec-panel-override-admin-bypass-2026-12-05)
+// plus a belt-and-suspenders ALLOW for 'time-off' itself (so they keep seeing it even if some
+// future role template narrows it, or panel_access_overrides' own table is ever cleared).
 // Pure — callers (src/views/time-off.js's AddUserManuallyModal, src/views/admin.js's per-user
 // Panel Access editor) pass the result straight to a batch write
 // (src/lib/supabase.js's savePanelAccessOverridesBatch) rather than one round trip per panel.

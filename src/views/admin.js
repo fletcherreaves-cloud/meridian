@@ -81,7 +81,16 @@ const panelGroupLabelOf = (gid) => gid==='__tk' ? '⚗ Test Kitchen' : (SECTIONS
 // in case a rollback is ever needed, same as it would be for any other Tier-B behavior flip.
 const PANEL_OVERRIDES_UI_ENABLED = true;
 
-function UserPanelAccessModal({ user, onClose }) {
+function UserPanelAccessModal({ user, orgRoles, onClose }) {
+  // Admin/owner (level-1) are unconditionally un-restrictable -- decision
+  // dec-panel-override-admin-bypass-2026-12-05 (owner picked "admin/owner stay unconditionally
+  // un-restrictable" over "a per-user DENY wins even over them"), wired into canSeePanel's
+  // precedence (engine/permissions.js). A DENY/ALLOW row written for this person here is stored
+  // (RLS allows it — the table doesn't know this person's role) but never actually consulted for
+  // them, so the editor below says so rather than letting the owner write rows that silently do
+  // nothing.
+  const targetRole = getRoleById(user.role, orgRoles);
+  const isUnrestrictable = !!targetRole && targetRole.level <= 1;
   // `baseline` holds the user's EXISTING override rows, keyed by panel id -> {id, mode} -- null
   // while the initial load is in flight. `pending` holds only the panels whose DESIRED mode
   // differs from baseline (undefined = "no pending change" for that panel, not "inherit" — an
@@ -99,7 +108,8 @@ function UserPanelAccessModal({ user, onClose }) {
   // restriction for an EXISTING user, same mechanism src/views/time-off.js's AddUserManuallyModal
   // now applies at invite time (engine/permissions.js's buildTimeOffOnlyOverrideRows): an explicit
   // DENY for every other registered panel + ALLOW for 'time-off', written in one batch, holding
-  // regardless of this person's role or any later role change (canSeePanel's DENY-wins precedence).
+  // through any later role change -- EXCEPT a promotion to admin/owner specifically, which
+  // canSeePanel's level-1 bypass always wins over (dec-panel-override-admin-bypass-2026-12-05).
   // Separate saving/error state from the per-panel cycle-and-Save flow above -- this writes
   // immediately on click (it IS the save), rather than queuing into `pending` first.
   const [applyingLockdown, setApplyingLockdown] = useState(false);
@@ -211,6 +221,16 @@ function UserPanelAccessModal({ user, onClose }) {
   },
     loadError && div({ style: { fontSize: 11, color: '#ef4444', lineHeight: 1.6, marginBottom: 10, padding: 10,
       background: 'rgba(239,68,68,.08)', borderRadius: R, border: '1px solid rgba(239,68,68,.3)' } }, loadError),
+    // Admin/owner carve-out banner (dec-panel-override-admin-bypass-2026-12-05) -- shown instead
+    // of letting the owner write Deny/Allow rows for this person that canSeePanel will never
+    // actually consult. Informational only: the per-panel editor below still works (RLS doesn't
+    // know this person's role either), it just can't do anything for them while they hold this role.
+    isUnrestrictable && div({ style: { fontSize: 11, color: '#f5bc00', lineHeight: 1.6, marginBottom: 14, padding: 10,
+      background: 'rgba(245,188,0,.08)', borderRadius: R, border: '1px solid rgba(245,188,0,.35)' } },
+      `This person's role (${targetRole.label}) is unconditionally un-restrictable — `,
+      'per-panel Deny/Allow rows and the Time Off lockdown below can be saved, but every panel ',
+      'still resolves open for them regardless. Only someone below the admin/owner tier can ',
+      'actually be restricted this way.'),
     div({ style: { fontSize: 11, color: TEXT3, lineHeight: 1.6, marginBottom: 14, padding: 10,
       background: S2, borderRadius: R, border: `1px solid ${BDR}` } },
       'Click a panel to cycle Inherit → Deny → Allow → Inherit. "Inherit" means this person sees ',
@@ -219,14 +239,18 @@ function UserPanelAccessModal({ user, onClose }) {
     // "🔒 Apply Time Off only lockdown" -- see the state/handler comment above for the full
     // reasoning. Shown for every user (not just ones created via the Time Off "App access"
     // toggle) since any existing user can be locked down this same way, independent of role.
+    // Disabled for admin/owner targets -- "Applied" would be a lie; nothing would actually lock.
     !loading && div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14,
       padding: 10, borderRadius: R, border: `1px solid ${isFullyLockedToTimeOffOnly ? 'rgba(34,197,94,.4)' : BDR}`,
       background: isFullyLockedToTimeOffOnly ? 'rgba(34,197,94,.08)' : 'transparent' } },
       isFullyLockedToTimeOffOnly
         ? span({ style: { fontSize: 11, fontWeight: 700, color: '#22c55e', flex: 1 } }, '🔒 Time Off only — locked (every other panel denied)')
         : span({ style: { fontSize: 11, color: TEXT2, flex: 1, lineHeight: 1.5 } },
-            'Lock this person to Time Off only: writes an explicit Deny for every other panel in the app plus an Allow for Time Off — holds regardless of their role, including a later role change.'),
-      btn({ disabled: applyingLockdown, onClick: applyLockdown,
+            isUnrestrictable
+              ? 'Not available for admin/owner — their panels can never be locked down, by design.'
+              : 'Lock this person to Time Off only: writes an explicit Deny for every other panel in the app plus an Allow for Time Off — holds through any later role change (except a promotion to admin/owner).'),
+      btn({ disabled: applyingLockdown || isUnrestrictable, onClick: applyLockdown,
+        title: isUnrestrictable ? 'Admin/owner are unconditionally un-restrictable' : undefined,
         style: { padding: '6px 12px', background: applyingLockdown ? S2 : (isFullyLockedToTimeOffOnly ? 'transparent' : AMBER),
           color: applyingLockdown ? TEXT3 : (isFullyLockedToTimeOffOnly ? TEXT2 : '#000'),
           border: `1px solid ${isFullyLockedToTimeOffOnly ? BDR : AMBER}`, borderRadius: R, fontSize: 11, fontWeight: 700,
@@ -411,8 +435,13 @@ export function UserProfileReportModal({ user, orgRoles, userRole, onClose }) {
             span({ style: { fontSize: 9.5, fontWeight: 700, color: r.override === 'deny' ? '#ef4444' : '#22c55e' } },
               r.override === 'deny' ? 'DENY' : 'ALLOW'))))
     ),
+    // ⚠️ CORRECTED 2026-12-10 (dec-panel-override-admin-bypass-2026-12-05) — this used to claim a
+    // DENY wins even over the role bypass; the owner picked the opposite (admin/owner stay
+    // unconditionally un-restrictable) and canSeePanel's precedence was flipped to match.
     !loading && div({ style: { fontSize: 10, color: TEXT3, marginTop: 10, lineHeight: 1.5 } },
-      'Resolved via permissions.js\'s canSeePanel/resolvePanelOverride — a DENY wins even over an otherwise-unconditional role bypass; an ALLOW grants a panel the role template alone would hide. See "🧩 Panel Access" to change these.')
+      roleObj && roleObj.level <= 1
+        ? 'This role is unconditionally un-restrictable — any rows shown above are stored but never actually consulted for this person; every panel resolves open regardless. See "🧩 Panel Access" to edit rows anyway (e.g. in case the role changes later).'
+        : 'Resolved via permissions.js\'s canSeePanel/resolvePanelOverride — a DENY (below the admin/owner tier) overrides the role template; an ALLOW grants a panel the role template alone would hide. See "🧩 Panel Access" to change these.')
   );
 }
 
@@ -433,7 +462,7 @@ function LevelBadge({ level }) {
 }
 
 // ── Users Tab ─────────────────────────────────────────────────────────────────
-function UsersTab({ orgRoles, userRole }) {
+function UsersTab({ orgRoles, userRole, isDeveloper }) {
   const [users, setUsers]             = useState([]);
   const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState('');
@@ -644,7 +673,15 @@ function UsersTab({ orgRoles, userRole }) {
                 span({style:{fontSize:10,color:TEXT3,flexShrink:0}},'✎')
               ),
           PANEL_OVERRIDES_UI_ENABLED && div({style:{display:'flex',gap:6,flexWrap:'wrap'}},
-            btn({onClick:()=>setPanelAccessUser(user),
+            // "🧩 Panel Access" (WRITE) -- owner scope note, 2026-12-10: "For now, only me as
+            // developer have ability to restrict... I want to make sure once invited all they
+            // see are vetted and solid panels." Who can be the TARGET of a DENY is unchanged
+            // (never admin/owner, canSeePanel's own precedence) -- this is the OTHER axis, who
+            // can SET one. Gated to the same `profiles.is_developer` flag the Panel Manager kill
+            // switch / Dev tab / Feature-Request dev_notes already use (isDeveloper, threaded
+            // from App.js), NOT to fullAccess/role -- today that's effectively Fletcher alone.
+            // "📋 Report" stays open to any fullAccess admin -- it's read-only, not a write gate.
+            isDeveloper && btn({onClick:()=>setPanelAccessUser(user),
               style:{padding:'4px 9px',background:'none',color:TEXT2,
                 border:`1px solid ${BDR}`,borderRadius:R,fontSize:10.5,cursor:'pointer',flexShrink:0}},
               '🧩 Panel Access'),
@@ -661,7 +698,7 @@ function UsersTab({ orgRoles, userRole }) {
       onSave: (locs) => saveLocs(locsModalUser.id, locs),
     }),
     panelAccessUser && h(UserPanelAccessModal, {
-      user: panelAccessUser,
+      user: panelAccessUser, orgRoles,
       onClose: () => setPanelAccessUser(null),
     }),
     profileReportUser && h(UserProfileReportModal, {
@@ -1949,7 +1986,7 @@ export function AssignmentsTab() {
     ));
 }
 
-export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRoles, userRole }) {
+export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRoles, userRole, isDeveloper }) {
   const [orgRoles, setOrgRoles] = useState(() => initRoles || getOrgRoles());
   // Owner request 2026-11-02: "delegated sub-role management." App.js's own onOpenAdmin gate now
   // also admits a 'users.manage.lower' holder (e.g. a DO), not just 'users.manage.all' -- this
@@ -2010,7 +2047,7 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
         t.label))
     ),
   },
-    tab==='users' && fullAccess && h(UsersTab,{orgRoles,userRole}),
+    tab==='users' && fullAccess && h(UsersTab,{orgRoles,userRole,isDeveloper}),
     tab==='roles' && h(RolesTab,{orgRoles,setOrgRoles:handleSetRoles,userRole,fullAccess}),
     tab==='assignments' && fullAccess && h(AssignmentsTab),
     tab==='owners' && canOwnProjections && h(OwnersTab, { onAction: markAdminAction }),

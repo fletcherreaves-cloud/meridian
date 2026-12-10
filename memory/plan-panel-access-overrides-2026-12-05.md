@@ -1,11 +1,25 @@
 # Plan: reconciled panel-access overrides (per-user + per-role-beyond-ladder)
 
-**Status: ✅ LIVE — designed, schema run, and wired into the real render path (2026-12-06).** The
-owner approved §2's schema and §3's precedence (including the DENY-wins-over-level-1 call) and
-ran it live 2026-12-06 (`supabase/schema-panel-access-overrides-2026-12-06.sql`, committed via
-PR #2189 after the migration had already been run — see that PR for the "ran it live, forgot to
-commit the file" correction). The wiring dispatch (2026-12-06, same day) is what this status line
-now describes: §5 below is done, not just planned — `src/lib/supabase.js`'s three new functions,
+**Status: ✅ LIVE — designed, schema run, and wired into the real render path (2026-12-06);
+§6's precedence question was RESOLVED 2026-12-10, and the answer is the OPPOSITE of what this
+file's own status line used to claim.** The schema (§2) and the general go-ahead to run it live
+were real and are unchanged. But this status line previously also said *"the owner approved...
+§3's precedence (including the DENY-wins-over-level-1 call)"* — **that overclaimed §6's own open
+question as settled when it was not.** §6 itself (below, never edited) still correctly recorded
+this as a flagged recommendation awaiting a real yes/no, not a decision already made — the status
+banner and §6 had drifted apart, and the banner was the wrong one. Walked through properly via a
+decision card on The Pass (`dec-panel-override-admin-bypass-2026-12-05`), given both options
+spelled out, the owner picked the OPPOSITE of §3.2's recommendation, verbatim: *"I think 2 is the
+better choice, if i am missing something, please walk me through it further as to consequences"*
+— i.e. **admin/owner stay unconditionally un-restrictable; DENY (and ALLOW) only ever apply below
+that tier.** `canSeePanel` (`src/engine/permissions.js`) was corrected to match 2026-12-10 — see
+`memory/finding-panel-override-admin-bypass-decision-2026-12-10.md` for exactly what changed and
+why no schema change was needed. §3 below is now HISTORICAL — it documents what shipped between
+2026-12-06 and 2026-12-10, not the current behavior; do not implement against it without reading
+the correction above first.
+
+The wiring dispatch (2026-12-06, same day as the schema) is what the rest of this status line
+describes: §5 below is done, not just planned — `src/lib/supabase.js`'s three new functions,
 `App.js`'s `seesPanel`, `panel-registry.js`'s `panelsForSection`/`testKitchenPanels` threading, and
 `admin.js`'s live per-user editor are all merged. See the bottom of §5 for exactly what shipped,
 what was deliberately left for later, and the one thing worth a second look (a GM who can open
@@ -127,6 +141,10 @@ mirrors it rather than inventing a new pattern.
 ---
 
 ## 3. Check-order / precedence (the part that's a real product decision, not just code)
+
+**⚠️ HISTORICAL — point 2 below was overridden 2026-12-10, see this file's status banner at the
+top.** The owner picked the opposite of this section's recommendation. Kept as-written for the
+record of what shipped 2026-12-06 through 2026-12-10, not as current behavior.
 
 Implemented today in `src/engine/permissions.js`'s new `canSeePanel(panel, {roleId, userId,
 roles, overrides, globalList})` (§4) exactly in this order:
@@ -281,6 +299,12 @@ value (there's nothing for it to resolve).
 ---
 
 ## 6. The specific decision this is asking the owner for
+
+**✅ RESOLVED 2026-12-10 — see this file's status banner at the top and
+`memory/finding-panel-override-admin-bypass-decision-2026-12-10.md`.** Point 1 below was answered
+NO (the owner picked the opposite of this dispatch's recommendation); point 2 remains genuinely
+open (not addressed by this dispatch, since it's about the RLS write policy's own precision, not
+the app-layer precedence question).
 
 **Not** "what do you think of this" — a concrete yes/no plus one open sub-question:
 
