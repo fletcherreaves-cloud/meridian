@@ -858,7 +858,13 @@ function EOMScoreboardTile({ ds, onOpenModal }) {
   const freshTs = (rows || []).reduce((m, r) => Math.max(m, r.lastActivityAt ? new Date(r.lastActivityAt).getTime() : 0), 0);
   const freshLbl = freshTs ? new Date(freshTs).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
 
-  const card = (...kids) => h('div', { onClick: () => onOpenModal && onOpenModal('eom-dashboard'), style: { background: 'var(--surf2,#151821)', border: '.5px solid ' + (readyN > 0 ? 'rgba(245,188,0,.5)' : 'var(--bdr,#2a2f3a)'), borderRadius: RC, overflow: 'hidden', cursor: 'pointer' }, title: 'Open the EOM Dashboard scoreboard' }, ...kids);
+  // Daybreak solid-fill follow-up (2026-12-10): was a whole-border rgba(245,188,0,.5) wash when
+  // readyN>0 -- the same "tint the whole box" anti-pattern as the Action Checklist rows before
+  // their own conversion. The 'N ready' StatusPill in the header already carries this signal
+  // solidly; the border now echoes it as a solid 3px left accent bar (same shape as the Scanner
+  // Pulse/Today's Movers banners and shift-scoreboard-view.js's FlagBadge) instead of a second,
+  // weaker wash around the whole card.
+  const card = (...kids) => h('div', { onClick: () => onOpenModal && onOpenModal('eom-dashboard'), style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderLeft: readyN > 0 ? '3px solid var(--warn-fill)' : '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden', cursor: 'pointer' }, title: 'Open the EOM Dashboard scoreboard' }, ...kids);
   const head = cardHead({ icon: '📦', title: 'EOM Count Progress',
     subtitle: [freshnessDot(ds, 'onHand'), 'Last 3 days · ' + (freshLbl ? 'last count ' + freshLbl : 'tap to open the scoreboard')],
     // Daybreak: was a hand-rolled pill with its own hardcoded #111/#f5bc00 colors (shape -- 10px
@@ -2026,10 +2032,22 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     );
   };
 
+  // Daybreak solid-fill follow-up (2026-12-10) -- one shared helper, ~15+ call sites across the
+  // Sales/Labor/Service/Controls/FOB/Digital sections, all fixed here at once rather than at each
+  // site (CLAUDE.md's "check whether a helper exists before writing one" -- it already is one).
+  // Was a .15-alpha text-on-wash pair (blue/green). OK/FL are a STATE identity, not a severity --
+  // same reasoning Task Queue's TypeBadge/the Four Decks' scopeTag write-ups used for declining a
+  // StatusPill tone -- so this stays its own hardcoded identity-color pair (OK=blue, FL=green),
+  // same colors this file's org-identity tags already use elsewhere (StoreRow's org pill, the
+  // District Projections table), not promoted into the good/warn/crit/muted severity ladder.
+  // FL's existing green IS literally --good-fill's own base color, so it reuses that shipped
+  // pair verbatim; OK's blue needed a darker shade for a solid fill to clear AA at this font size
+  // -- measured (not assumed) before picking it: #2563eb/white = 5.17:1, #3b82f6/white (the
+  // original wash's own base hex) would have been 3.68:1, below the 4.5:1 floor for 9px text.
   const MktBadge=({ok,fl,fmt})=>div({style:{display:'flex',gap:6,marginTop:4,flexWrap:'wrap'}},
-    ok!=null&&span({style:{fontSize:'9px',background:'rgba(59,130,246,.15)',color:'#60a5fa',borderRadius:3,padding:'1px 5px'}},
+    ok!=null&&span({style:{fontSize:'9px',fontWeight:700,background:'#2563eb',color:'#fff',borderRadius:3,padding:'1px 5px'}},
       'OK: '+(fmt?fmt(ok):ok.toFixed(1))),
-    fl!=null&&span({style:{fontSize:'9px',background:'rgba(16,185,129,.15)',color:'#34d399',borderRadius:3,padding:'1px 5px'}},
+    fl!=null&&span({style:{fontSize:'9px',fontWeight:700,background:'var(--good-fill)',color:'var(--on-good-fill)',borderRadius:3,padding:'1px 5px'}},
       'FL: '+(fmt?fmt(fl):fl.toFixed(1)))
   );
 
@@ -3118,10 +3136,17 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           // showed a merged date range that could hide a dead stream behind a fresh sibling —
           // see groupFreshness()'s own header for the full "why" (same #171 pooling bug, one
           // layer up). worstSeverity below is the WORST member of the category, never masked.
+          // Daybreak solid-fill follow-up (2026-12-10, memory/plan-daybreak-rollout-2026-12-09.md):
+          // was a .08-alpha wash + .2/.3-alpha border per tone, colored text only for warn/crit --
+          // the exact pre-StatusPill "pale wash" shape. 'ok' has nothing wrong to flag, so it's now
+          // plain neutral chrome (no color at all); warn/crit are real solid fills using the SAME
+          // shipped --warn-fill/--crit-fill + --on-*-fill pair StatusPill itself uses, not a new
+          // token, so a stream-freshness badge can never land on a contrast pairing StatusPill's
+          // own measurement didn't already clear.
           const SEV_STYLE={
-            ok:{bg:'rgba(16,185,129,.08)',bdr:'rgba(16,185,129,.2)',fg:'var(--text)'},
-            warn:{bg:'rgba(245,158,11,.08)',bdr:'rgba(245,158,11,.3)',fg:'var(--warn)'},
-            crit:{bg:'rgba(239,68,68,.08)',bdr:'rgba(239,68,68,.3)',fg:'var(--crit)'},
+            ok:{bg:'var(--surf2)',bdr:'var(--bdr)',fg:'var(--text3)'},
+            warn:{bg:'var(--warn-fill)',bdr:'transparent',fg:'var(--on-gold-fill)'},
+            crit:{bg:'var(--crit-fill)',bdr:'transparent',fg:'var(--on-crit-fill)'},
           };
           const fmt=d=>d?d.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'2-digit'}):'?';
           return groupFreshness(ds).map(g=>{
@@ -3145,14 +3170,22 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         div(null,'Upload Operations Report to see your At a Glance dashboard.')
       ),
 
+      // Daybreak solid-fill follow-up (2026-12-10): was a .08-alpha wash + .25-alpha border, and
+      // the whole banner's TEXT (not just the accent) was a hardcoded light-blue hex (#93c5fd) --
+      // a latent light-mode-contrast risk of its own (not caught by the white-alpha ratchet test,
+      // since the hardcode wasn't a white-on-white value, but the same "built for one dark
+      // background" bug class). Now a neutral surface + a solid 3px left accent bar in this file's existing
+      // digital/auto-sync identity blue (#60a5fa, the same hex Digital Sales uses below -- a
+      // feature-identity color, not a severity token), same shape as the Scanner Pulse/Today's
+      // Movers banners just above. Body copy moves onto real text tokens.
       !noData&&usingQsrFallback&&div({style:{
         margin:'0 0 10px',padding:'8px 12px',borderRadius:6,
-        background:'rgba(96,165,250,.08)',border:'.5px solid rgba(96,165,250,.25)',
-        display:'flex',alignItems:'center',gap:8,fontSize:'10px',color:'#93c5fd',
+        background:'var(--surf2)',border:'.5px solid var(--bdr)',borderLeft:'3px solid #60a5fa',
+        display:'flex',alignItems:'center',gap:8,fontSize:'10px',color:'var(--text2)',
       }},
         span({style:{fontSize:'14px'}},'⚡'),
         div(null,
-          span({style:{fontWeight:700}},'Showing auto-synced QSRSoft data'),
+          span({style:{fontWeight:700,color:'#60a5fa'}},'Showing auto-synced QSRSoft data'),
           span({style:{color:'var(--text3)'}},' — sales & guest counts from daily QSRSoft sync (last 35 days). Upload an Operations Report to add labor, service, and controls data.')
         )
       ),
@@ -3250,12 +3283,17 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              nav:()=>onOpenModal&&onOpenModal('ranking:oepe')},
           ].filter(Boolean);
 
-          return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden',
-            // Gold accent on top border for "command center" visual weight
-            boxShadow:'inset 0 1px 0 rgba(245,188,0,.3)'}},
+          // Daybreak solid-fill follow-up (2026-12-10): the inset highlight was a .3-alpha gold
+          // wash on the whole card's top edge, and the header behind it was a .06-alpha gold
+          // gradient fading into var(--surf2) -- both the same "wash the whole surface" shape the
+          // Scanner Pulse/Today's Movers banners already moved off of. Now a solid 3px left
+          // accent bar (var(--amber), the real per-theme token, same as Today's Movers) carries
+          // the "command center" visual weight instead, and the header is flat var(--surf2).
+          return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',
+            borderLeft:'3px solid var(--amber)',borderRadius:RC,overflow:'hidden'}},
             // Header
             div({style:{display:'flex',alignItems:'center',gap:6,padding:'8px 12px',
-              background:'linear-gradient(90deg,var(--surf2) 0%,rgba(245,188,0,.06) 100%)',
+              background:'var(--surf2)',
               borderBottom:'.5px solid var(--bdr)'}},
               span({style:{fontSize:'14px'}},'🧠'),
               div({style:{flex:1}},
@@ -3264,11 +3302,18 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   'District morning brief · '+dateRange.label+' · '+(noData?'Load data files to populate':''+allLocs.length+' locations'))
               ),
               noData&&span({style:{fontSize:'9px',color:'var(--text3)',fontStyle:'italic'}},'No data loaded'),
+              // Daybreak solid-fill follow-up (2026-12-10): was 3 hand-rolled .12-alpha-wash
+              // badges, each with its own hardcoded hex pair (red/amber/purple) -- exactly the
+              // StatusPill-shaped badge StatusPill itself now exists for. 'declining' is the
+              // genuinely worst signal (crit); 'labor'/'MAPE' both collapse onto 'warn' the same
+              // lossy-but-net-positive way Task Queue's StatusBadge already maps >2 states onto
+              // StatusPill's 4-tone enum -- the label text still carries which is which, only the
+              // (purple vs amber) color distinction is lost.
               !noData&&it&&(it.declineSt+it.laborSt+it.mapeSt>0)&&
                 div({style:{display:'flex',gap:4}},
-                  it.declineSt>0&&span({style:{fontSize:'8px',padding:'2px 6px',borderRadius:3,fontWeight:700,background:'rgba(239,68,68,.12)',color:'#ef4444',border:'.5px solid rgba(239,68,68,.3)'}},it.declineSt+' declining'),
-                  it.laborSt>0&&span({style:{fontSize:'8px',padding:'2px 6px',borderRadius:3,fontWeight:700,background:'rgba(245,158,11,.12)',color:'#f59e0b',border:'.5px solid rgba(245,158,11,.3)'}},it.laborSt+' labor ↑'),
-                  it.mapeSt>0&&span({style:{fontSize:'8px',padding:'2px 6px',borderRadius:3,fontWeight:700,background:'rgba(139,92,246,.12)',color:'#a78bfa',border:'.5px solid rgba(139,92,246,.3)'}},it.mapeSt+' MAPE ↑')
+                  it.declineSt>0&&h(StatusPill,{label:it.declineSt+' declining',tone:'crit'}),
+                  it.laborSt>0&&h(StatusPill,{label:it.laborSt+' labor ↑',tone:'warn'}),
+                  it.mapeSt>0&&h(StatusPill,{label:it.mapeSt+' MAPE ↑',tone:'warn'})
                 ),
               collBtn('intelligence')
             ),
@@ -3279,9 +3324,16 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             !noData&&it&&it.storeAlerts.length>0&&div({style:{padding:'6px 12px',borderTop:'.5px solid var(--bdr)',
               background:'var(--surf2)',display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}},
               span({style:{fontSize:'8px',color:'var(--text3)',marginRight:2}},'Needs attention:'),
+              // Daybreak solid-fill follow-up (2026-12-10): was a .08-alpha crit wash per chip --
+              // found in the same Intelligence Summary card already being touched above, so
+              // fixed here too rather than leaving one corner of the same card still washed.
+              // This one keeps the left-accent-bar shape (not a full solid chip) since it carries
+              // several independently-colored nested spans (the store name in gold, the issue
+              // list in plain text) that a solid crit fill would need to re-derive contrast for;
+              // the accent bar carries the severity signal without touching those.
               it.storeAlerts.slice(0,8).map(a=>
                 div({key:a.loc,style:{fontSize:'8px',padding:'2px 7px',borderRadius:3,cursor:'pointer',
-                  background:'rgba(239,68,68,.08)',border:'.5px solid rgba(239,68,68,.2)',
+                  background:'var(--surf2)',border:'.5px solid var(--bdr)',borderLeft:'3px solid var(--crit-fill)',
                   color:'var(--text2)',display:'flex',gap:4,alignItems:'center'},
                   onClick:()=>onOpenStore&&onOpenStore(a.loc),title:'Click to open '+a.loc},
                   span({style:{fontWeight:700,color:'var(--gold)'}},sName(a.loc).split(',')[0].trim()),
@@ -3541,16 +3593,21 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 MktBadge({ok:laborSec.okTpphAvg,fl:laborSec.flTpphAvg,fmt:v=>(v||0).toFixed(1)})
               )
             ),
+            // Daybreak solid-fill follow-up (2026-12-10): both cells were a .08-alpha good/crit
+            // wash across the WHOLE cell -- the same shape the Action Checklist rows carried
+            // before their own conversion. Background is now always neutral var(--surf2); the
+            // status lives in a solid 3px left accent bar (var(--good-fill)/var(--crit-fill)),
+            // same pattern as the EOM Scoreboard card's readyN border just above.
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}},
-              div({style:{textAlign:'center',padding:'6px',borderRadius:5,
-                background:laborSec.avn!=null?(laborSec.avn>=-2?'rgba(16,185,129,.08)':'rgba(244,63,94,.08)'):'var(--surf2)'}},
+              div({style:{textAlign:'center',padding:'6px',borderRadius:5,background:'var(--surf2)',
+                borderLeft:'3px solid '+(laborSec.avn!=null?(laborSec.avn>=-2?'var(--good-fill)':'var(--crit-fill)'):'var(--bdr)')}},
                 div({style:{fontSize:'14px',fontWeight:700,fontFamily:'var(--mono)',
                   color:laborSec.avn!=null?(laborSec.avn>=-2?'#10b981':'var(--crit)'):'var(--text3)'}},
                   laborSec.avn!=null?(laborSec.avn>0?'+':'')+laborSec.avn.toFixed(1):'—'),
                 div({style:{fontSize:'8px',color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.5px'}},'Avg Act vs Need')
               ),
-              div({style:{textAlign:'center',padding:'6px',borderRadius:5,
-                background:laborSec.otHrs>0?'rgba(244,63,94,.08)':'rgba(16,185,129,.08)'}},
+              div({style:{textAlign:'center',padding:'6px',borderRadius:5,background:'var(--surf2)',
+                borderLeft:'3px solid '+(laborSec.otHrs>0?'var(--crit-fill)':'var(--good-fill)')}},
                 div({style:{fontSize:'14px',fontWeight:700,fontFamily:'var(--mono)',
                   color:laborSec.otHrs>0?'var(--crit)':'#10b981'}},
                   laborSec.otHrs.toFixed(1)+'h'),
@@ -3653,8 +3710,11 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           !collapsedSecs['fob']&&(fobSec?div({style:{padding:'10px 12px'}},
             // Big FOB%, Food Cost%, Base Food%
             div({style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:6,marginBottom:8}},
-              div({style:{textAlign:'center',padding:'8px',borderRadius:5,
-                background:fobSec.fobPct!=null?(fobSec.fobPct<.035?'rgba(16,185,129,.08)':fobSec.fobPct<.055?'rgba(245,158,11,.08)':'rgba(244,63,94,.08)'):'var(--surf2)'}},
+              // Daybreak solid-fill follow-up (2026-12-10): was a 3-tier .08-alpha whole-cell
+              // wash (good/warn/crit); now a neutral var(--surf2) cell with the tier carried by a
+              // solid 3px left accent bar, same conversion as the Labor section cells above.
+              div({style:{textAlign:'center',padding:'8px',borderRadius:5,background:'var(--surf2)',
+                borderLeft:'3px solid '+(fobSec.fobPct!=null?(fobSec.fobPct<.035?'var(--good-fill)':fobSec.fobPct<.055?'var(--warn-fill)':'var(--crit-fill)'):'var(--bdr)')}},
                 div({style:{fontSize:'16px',fontWeight:800,fontFamily:'var(--mono)',
                   color:fobSec.fobPct!=null?(fobSec.fobPct<.035?'#10b981':fobSec.fobPct<.055?'var(--warn)':'var(--crit)'):'var(--text3)'}},
                   fobSec.fobPct!=null?((fobSec.fobPct||0)*100).toFixed(2)+'%':'—'),
@@ -3694,9 +3754,11 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   {l:'Emp Meal',v:fobSec.empMeal,ok:fobSec.okEmpMeal,fl:fobSec.flEmpMeal,prior:fobSec.priorEmpMeal,tgt:fobSec.tgts&&fobSec.tgts.empMeal},
                   {l:'Stat Var',v:fobSec.statVar,ok:fobSec.okStatVar,fl:fobSec.flStatVar,prior:fobSec.priorStatVar,tgt:fobSec.tgts&&fobSec.tgts.statVar},
                 ].map((item,i)=>
+                  // Daybreak solid-fill follow-up (2026-12-10): was a boolean .08-alpha crit wash
+                  // on the whole row; now a neutral row + a solid 3px left accent bar when alert.
                   div({key:i,style:{display:'flex',flexDirection:'column',
-                    padding:'2px 5px',borderRadius:3,
-                    background:item.alert?'rgba(244,63,94,.08)':'var(--surf2)'}},
+                    padding:'2px 5px',borderRadius:3,background:'var(--surf2)',
+                    borderLeft:item.alert?'3px solid var(--crit-fill)':'none'}},
                     div({style:{display:'flex',justifyContent:'space-between',alignItems:'center'}},
                       span({style:{fontSize:'8px',color:'var(--text3)',display:'flex',alignItems:'center',gap:2}},item.l,item.articleKey&&h(InfoIcon,{articleKey:item.articleKey})),
                       span({style:{fontSize:'9px',fontFamily:'var(--mono)',fontWeight:600,
@@ -3797,9 +3859,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               ))
             ),
             // ── Strategy note ──────────────────────────────────────────
-            div({style:{padding:'5px 8px',borderRadius:4,background:'rgba(96,165,250,.05)',
-              border:'.5px solid rgba(96,165,250,.15)'}},
-              div({style:{fontSize:'8px',color:'rgba(96,165,250,.7)',lineHeight:1.5}},
+            // Daybreak solid-fill follow-up (2026-12-10): was a .05-alpha wash with .15-alpha
+            // border and .7-alpha blue text -- the alpha text itself risked the same "built for
+            // one dark background" contrast trap the usingQsrFallback banner above just had
+            // fixed. Neutral surface + solid left accent bar in the same digital-blue identity
+            // hex, body text onto a real token.
+            div({style:{padding:'5px 8px',borderRadius:4,background:'var(--surf2)',
+              border:'.5px solid var(--bdr)',borderLeft:'3px solid #60a5fa'}},
+              div({style:{fontSize:'8px',color:'var(--text2)',lineHeight:1.5}},
                 '\uD83D\uDCA1 McDonald\'s digital strategy targets 40%+ digital mix system-wide. '+
                 'MOP & Kiosk drive higher avg check. McDelivery expands trade area beyond 3-mile radius.')
             )
@@ -3839,7 +3906,13 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           ];
           const overallScore=Math.round(METRICS.reduce((a,m)=>a+m.score,0)/METRICS.length*100);
           const scoreClr=overallScore>=75?'#10b981':overallScore>=50?'var(--warn)':'var(--crit)';
-          const scoreBg=overallScore>=75?'rgba(16,185,129,.12)':overallScore>=50?'rgba(245,158,11,.12)':'rgba(244,63,94,.12)';
+          // Daybreak solid-fill follow-up (2026-12-10): scoreBg was a 3-tier .12-alpha wash behind
+          // the center-score circle; now the circle itself is a real solid fill, using the same
+          // shipped tone-fill + on-fill-text pair StatusPill uses, so the number inside stays
+          // legible against the stronger background rather than keeping scoreClr-on-wash.
+          const scoreTone=overallScore>=75?'good':overallScore>=50?'warn':'crit';
+          const scoreFill={good:'var(--good-fill)',warn:'var(--warn-fill)',crit:'var(--crit-fill)'}[scoreTone];
+          const scoreFillText={good:'var(--on-good-fill)',warn:'var(--on-gold-fill)',crit:'var(--on-crit-fill)'}[scoreTone];
           const cx=100,cy=100,maxR=68;
           const RAD=d=>d*Math.PI/180;
           const pt=(a,r)=>[cx+r*Math.cos(RAD(a)),cy+r*Math.sin(RAD(a))];
@@ -3893,10 +3966,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                     );
                   }),
                   // Center score
-                  h('circle',{cx:100,cy:100,r:16,fill:scoreBg,stroke:scoreClr,strokeWidth:.5}),
+                  h('circle',{cx:100,cy:100,r:16,fill:scoreFill,stroke:scoreClr,strokeWidth:.5}),
                   h('text',{x:100,y:98,textAnchor:'middle',dominantBaseline:'middle',
-                    fontSize:13,fontWeight:700,fill:scoreClr,fontFamily:'monospace'},overallScore),
-                  h('text',{x:100,y:111,textAnchor:'middle',fontSize:4.5,style:{fill:'var(--text3)'}},'SCORE')
+                    fontSize:13,fontWeight:700,fill:scoreFillText,fontFamily:'monospace'},overallScore),
+                  h('text',{x:100,y:111,textAnchor:'middle',fontSize:4.5,opacity:.8,style:{fill:scoreFillText}},'SCORE')
                 )
               ),
               // Metric legend
