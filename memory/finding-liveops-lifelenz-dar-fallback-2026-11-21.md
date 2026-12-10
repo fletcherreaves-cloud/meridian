@@ -95,7 +95,7 @@ mapping, the exact algebraic labor-dollar recovery, the "never fabricate" guaran
 non-equivalent field reads `undefined`, never 0), the store-level transaction-weighted rollup, and
 the mixed-day real-wins-over-fallback guard. Full suite + build both clean.
 
-## Scope not covered (deliberately)
+## Scope not covered (deliberately, as of 2026-11-21)
 
 - `features/morning-brief.js`'s `useBriefDarByLoc` hook has its OWN direct `qsr_daily_activity`
   query for historical (non-today) brief dates when the shared `darRows` state doesn't match the
@@ -106,3 +106,55 @@ the mixed-day real-wins-over-fallback guard. Full suite + build both clean.
   but not identical) `qsr_daily_activity` SELECT column lists — that duplication is pre-existing
   and already flagged in `refreshDar()`'s own comment (the #343-class drift risk); fixing it was a
   separate, larger refactor this pass didn't take on.
+
+## ✅ 2026-12-10 — completed to a real 3-tier chain, and the morning-brief gap above is now closed
+
+Owner report: Speed of Service showing "No DT data found" for 12/09/2026. Re-measured directly
+(not re-derived): `qsr_daily_activity`'s own pull has had nothing since 2026-11-17 — the exact same
+compliance pause this file describes, now ~3.5 weeks old, still a deliberate pause (do not
+re-enable `qsrsoft-dar-pull.yml`/`scripts/qsrsoft-dar-pull.mjs` to "fix" this — that workflow is read
+here purely as a source that may legitimately be empty).
+
+**What was actually wrong:** the 2-tier fallback this file documents (QSRSoft → LifeLenz DAR) was
+real, but it lived as two separate hand-written call sites (`loadDailyActivity()`, App.js's
+`refreshDar()`) — it was never a shared helper, and it never had a THIRD tier. 13+ other direct
+`qsr_daily_activity` readers in `src/lib/supabase.js` had no fallback of any kind, `loadDtHistory`
+(Speed of Service's own loader) among them — the panel the owner was actually looking at.
+
+**The fix:** `src/lib/supabase.js`'s `withDarAutoFallback(tier1Rows, {startDt,endDt,locs,hourSlots})`
+is now the one shared 3-tier chain. Tier 1 is unchanged (the caller's own already-run
+`qsr_daily_activity` query — this helper never queries it itself, and never dispatches/nudges the
+paused pull). Tier 2 is unchanged (`lifelenz_dar` via the existing `lifelenzDarToDailyActivityShape`
+this file documents). **Tier 3 is new:** `dar_rows` (the in-app Data Manager's manual DAR upload,
+also dual-written by the email-parse watcher's `'dar-manual'` handler per
+`memory/finding-pmix-save-and-dar-rows-reconcile-2026-12-03.md` task #53), converted via the new
+`darRowsToDailyActivityShape()` — same non-fabrication rule as tier 2's converter: only Product Net
+Sales, GC, and three already-FINISHED per-hour averages (OEPE, R2P, Avg CTP — no Kitchen/MFY
+equivalent exists in this upload at all) are mapped; the raw `dt_*`/`fc_*`/`mfy*_*` legs are left
+unset, not fabricated.
+
+Wired into every panel-facing hour-slot reader the audit found, not just `loadDtHistory`:
+`loadDailyActivity` (completed to 3 tiers), `loadDtHistory`, `loadDaypartActivity`,
+`loadOepeHourlyActivity`, `loadDailyActivityRange`, `loadDailyActivityRangeForStore`, App.js's
+`refreshDar` (completed to 3 tiers), and — closing this file's own "Scope not covered" item above —
+`morning-brief.js`'s `useBriefDarByLoc`. Left alone, with reasons: the `qsr_daily_activity_rollup`
+daily-aggregate readers (a separate table/problem shape) and the Launch Planner's sales-only
+single-store readers (comparable-store historical ramp shaping for brand-new stores, not live ops
+monitoring).
+
+**Consumer-side fix, not just the loader:** `dt-speedofservice.js` (the panel actually reported
+broken) needed its OWN fix on top of the loader — a fallback-tier row carries only already-finished
+per-hour seconds (`_llOepeSec`/`_llR2pSec`/`_llKvsSec`, `_mdOepeSec`/`_mdR2pSec`), never the raw
+`dt_untilserve`/`dt_trans_cnt`-style legs this panel's `stationAvgSec`/the per-bucket sums were
+built around — without this, `loadDtHistory` would return real rows and the panel would still show
+nothing, exactly the "engine fixed but never wired to the actual consumer" trap CLAUDE.md's own
+"would this verification still pass if reverted?" rule exists to catch. Fixed with the same
+transaction-weighted fallback this file's own `signals.js`/`aggregateByStore` precedent already
+uses (`accumulateStation`/`stationAvgSec` in `dt-speedofservice.js`), plus a banner naming which
+fallback source is in view, same spirit as this file's own `HourlyDetail` disclaimer line.
+
+Full detail (which call sites got the chain and why, which were deliberately left alone, before/
+after build size): the shipping PR description. Tests: `src/__tests__/dispatch-dar-3tier-fallback-
+2026-12-10.test.js` (17, the helper + shape converter + 2 real call sites) and
+`src/__tests__/dispatch-dt-speedofservice-fallback-tier-2026-12-10.test.js` (5, the real panel
+against fallback-tagged rows).
