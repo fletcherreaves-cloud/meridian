@@ -1,50 +1,41 @@
 // @ts-nocheck
 export default {version:'6.027', date:'2026-12-10', changes:[
-  'Daybreak visual-design rollout, app top bar pass (src/app/shell.js, src/components/PersonBadge.js, ' +
-  'memory/plan-daybreak-rollout-2026-12-09.md). Owner, after the At A Glance 5th pass: "getting ' +
-  'closer! dont forget title bar" -- the app-wide shell chrome (AppTopbar/AppSidebar), not AAG. ' +
-  'Same "convert what genuinely matches, document what\'s declined and why" discipline as the first ' +
-  '4 AAG passes, read against the real mockup markup (Main.dc.html AND Admin.dc.html, the latter ' +
-  'confirming the segmented-toggle spec is a constant, not a page-density artifact) rather than a ' +
-  'remembered impression of it. ' +
-  'Converted: the All/OK/FL location-scope filter (previously 3 independently-bordered, per-button ' +
-  'amber-tint pills) now renders through the existing `CapsuleToggle` component (already shipped for ' +
-  'Time Off\'s Report-tier/view-mode toggles) -- a genuine, not forced, match: the mockup\'s own ' +
-  'segmented toggle (Main.dc.html\'s Desktop/Mobile switch, Admin.dc.html\'s Employee/Admin switch) ' +
-  'is exactly this shape (one var(--surf2) outer capsule, no individual button borders, a solid- ' +
-  'filled active option), and `CapsuleToggle` already maps that spec onto this app\'s own tokens. ' +
-  'Reused the existing component rather than writing a second copy, per the standing "check whether ' +
-  'a helper exists before writing one" rule. The data-tour="scope-filter" hook and its wrapping div ' +
-  'are unchanged. ' +
-  'Also extracted `circleToggleStyle()`, a small shared-chrome helper for the 26x26 circular icon ' +
-  'toggle shape NotificationBell, the settings gear, and ProfileMenu\'s avatar button each hand- ' +
-  'rolled separately (a prior pass\'s own comment already called these three out as deliberately ' +
-  'matching each other) -- a pure style-object merge, byte-identical rendered output, so the three ' +
-  'can\'t silently drift apart again. ' +
-  'Checked against the mockup and deliberately left alone, with the reason recorded in the code: ' +
-  'NotificationBell\'s own chip shape (mockup: 38px rounded-SQUARE, border-radius:10px) -- converting ' +
-  'just this one button to a square would undo the 2026-12-08 audit\'s own deliberate result that ' +
-  'the bell/gear/profile all match each other as circles, trading a small outside mismatch for a ' +
-  'bigger internal one; its unread badge (mockup: a bare 8px dot) -- this app\'s badge renders the ' +
-  'real unread count, strictly more informative, not a regression to fix. The bare view-title text ' +
-  '(plain amber text, no card/chip) -- a single line sharing a 44px bar with the week label and ' +
-  'every right-side action; going two-line (Eyebrow+PageTitle\'s own shape) would either double the ' +
-  'bar\'s height or force the title illegibly small, for a label that already reads clearly. The ' +
-  'logo/wordmark question -- already shipped, in AppSidebar, not AppTopbar: a 30x30 var(--amber) ' +
-  'icon chip next to the "Meridian" wordmark + district name, structurally the same icon-chip + ' +
-  'bold-wordmark lockup Admin.dc.html\'s own top bar carries. Left as-is; re-deriving a second one ' +
-  'in the top bar would be a duplicate, not a fix. ' +
-  'No data-fetching, RBAC/permission gating, or nav wiring touched anywhere -- every edit is a style ' +
-  'object or a markup swap to an existing shared component. ' +
-  'Verified visually, not just by code review: a scratch Playwright/Chromium harness mounted the ' +
-  'real AppSidebar + AppTopbar components (not a re-implementation) at 1440x900 (desktop) and ' +
-  '390x844 (phone), both light and dark Daybreak mode. Confirmed directly from the images: the ' +
-  'scope filter renders as one rounded capsule with a solid-filled active option in both modes, ' +
-  'readable in dark mode (white-fill/dark-text, no washed-out or invisible state); at phone width ' +
-  'the right-actions group still scrolls (measured programmatically -- scrolling it to its end ' +
-  'brings the Account button fully on-screen, right edge within the 390px viewport) -- the ' +
-  '2026-11-10 mobile-reachability fix (`overflowX:\'auto\'`/`minWidth:0` on that group) still holds ' +
-  'with the wider capsule control in place. Scratch harness files deleted before committing. ' +
-  'npm run build clean, eager-payload budget 786.54 KB of 850 KB (flat vs. v6.026\'s 786.54 KB -- ' +
-  'reuses an already-loaded shared component), full vitest suite green (1090 files / 10343 tests).',
+  'Legal docs (legal/TERMS_OF_USE.md, legal/PRIVACY_POLICY.md, src/views/legal.js) -- owner review ' +
+  'and decision, 2026-12-10. Owner: "love the terms and privacy... all other reference in the red ' +
+  'block can be removed. No reason it should not be binding or appear to be. Maybe change from ' +
+  'draft to subject to change without notice." Removed the "prepared by Claude Code / not yet ' +
+  'reviewed by a licensed attorney / do not treat as binding" banner from both .md files, ' +
+  'replaced with a standard "Effective date: 2026-12-09. Subject to change without notice" line -- ' +
+  'these two documents are now live and binding by owner decision (legal/README.md records the ' +
+  'decision and that it does not mean an attorney has reviewed them). DATA_PROCESSING_ADDENDUM.md ' +
+  'and COPYRIGHT_REGISTRATION.md were not part of this decision and keep their own draft framing. ' +
+  'The in-app LegalPanel (src/views/legal.js) carried its OWN separate, hardcoded draft banner, ' +
+  'never sourced from the .md files -- removed there too, for the same reason, rather than leaving ' +
+  'the panel visibly contradicting the documents it summarizes. ' +
+  'Owner, same message: "the .md file references, we will need those accessible. no user will ' +
+  'have access to that data. figure that part out please." True: the panel\'s plain-language ' +
+  'summary ended with "See legal/TERMS_OF_USE.md in the repository for the complete text," and no ' +
+  'signed-in user of the deployed app can reach a file in the GitHub repository. Fixed by ' +
+  'importing the real .md text at build time (Vite\'s ?raw import of legal/*.md, a sibling of ' +
+  'src/ under the repo root) and rendering it in full inside a "Read the full Terms of Use / ' +
+  'Privacy Policy" expander below each plain-language summary (renderLegalMarkdown(), a bounded ' +
+  'hand-written renderer for exactly the constructs these two documents use -- headings, a rule, ' +
+  'bullet lists with wrapped continuation lines, and **bold**/`code` inline spans -- not a general ' +
+  'markdown library). The summary stays the fast read; the complete document (data-on-termination, ' +
+  'confidentiality, sub-processors, governing law, etc.) is now one click away in-app instead of a ' +
+  'dead-end repository reference. ' +
+  'Also fixed, found while touching this file: legal.js\'s own `p`/`h3` helpers passed their style ' +
+  'object straight through as the element\'s raw props (`h(\'p\', styleObject, ...)`) instead of ' +
+  'nesting it under `style` -- the same class of bug as PillIcon\'s flexShrink (fixed separately, ' +
+  'same day): none of sectionStyle/headingStyle\'s font-size/color/line-height/margin had ever ' +
+  'actually applied to this panel\'s text. Fixed at the helper level so every existing call site ' +
+  '(the hand-written summary, not just the new full-text renderer) now renders with its intended ' +
+  'styling, no call-site changes needed. ' +
+  '5 new tests (src/__tests__/legal-panel-full-text.test.js): renders the real LegalPanel and ' +
+  'clicks the actual toggle button (not renderLegalMarkdown() in isolation) to confirm the full ' +
+  'text is absent until expanded and present after, for both tabs independently; confirms the ' +
+  'retired draft banner text is gone; two direct renderLegalMarkdown() unit cases for the heading/ ' +
+  'list/inline and italic-paragraph constructs. ' +
+  'npm run build clean, eager-payload budget unchanged at 786.56 KB of 850 KB (LegalPanel is lazy- ' +
+  'loaded, not part of the eager entry). Full vitest suite green (1091 files / 10348 tests).',
 ]}

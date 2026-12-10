@@ -38,7 +38,9 @@ const STATUS_PILL_COLORS = { good: 'var(--good)', warn: 'var(--warn)', crit: 'va
 // so the glyph always matches the pill's own tone color with zero extra color plumbing.
 const PILL_ICON_PATHS = { check: 'M20 6 9 17l-5-5', x: 'M18 6 6 18M6 6l12 12' };
 function PillIcon({ icon }) {
-  const svgProps = { width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 3, strokeLinecap: 'round', strokeLinejoin: 'round', flexShrink: 0 };
+  // flexShrink is CSS, not an SVG attribute -- it has to live inside `style`, not spread as a
+  // top-level prop, or React warns about an unrecognized DOM attribute on every StatusPill icon.
+  const svgProps = { width: 10, height: 10, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 3, strokeLinecap: 'round', strokeLinejoin: 'round', style: { flexShrink: 0 } };
   // Clock is a real circle + hands, same as the mockup's own pending-icon, not a single path --
   // drawn as its own two-element case rather than forced into PILL_ICON_PATHS' one-path shape.
   if (icon === 'clock') return h('svg', svgProps, h('circle', { cx: 12, cy: 12, r: 9 }), h('path', { d: 'M12 7v5l4 2' }));
