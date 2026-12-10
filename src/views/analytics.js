@@ -29,7 +29,7 @@ import { dedupeKeyFor, outcomeDueAtForMonth, gradeOutcome } from '../engine/reco
 import { COACHING_METRICS, openCoachingCycles } from '../engine/coaching-loop.js';
 import { detectAropJumps } from '../engine/pay-events.js';
 import { PayEventModal } from './pay-event-modal.js';
-import { metricSeries, metricAvg, metricDaily, ensureLazyFill, isLazyFillPending, isLazyFillError } from '../engine/metric-source.js';
+import { metricSeries, metricAvg, metricDaily, metricSumRatio, ensureLazyFill, isLazyFillPending, isLazyFillError } from '../engine/metric-source.js';
 import { fobSnapshotByStore, pLFoodCostFromRow } from '../engine/eom-inventory.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { computeStoreDataDiscipline, disciplineSummary } from '../engine/waste-discipline.js';
@@ -3301,6 +3301,27 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
   },[fobRowsEff,allTargets,selLoc,selMonth,fobActiveLocs]);
   const auditResult=React.useMemo(()=>fobAudit(metrics),[metrics]);
 
+  // ── Meal Discount % — cash-controls crossover (owner ask, 2026-12-10) ─────────────────────
+  // metricSumRatio gives the true district-wide Σ(empMealAmt+mgrMealAmt)/Σsales for the selected
+  // month/scope, through the SAME auto-first chain (glimpseRows -> ctrlRows -> auditRows) the
+  // Controls/Signals registry already uses — never a raw-row read, per the standing "source
+  // through metric-source.js" rule. Deliberately NOT folded into FOB_COMP/computeFOBMetrics
+  // above: those operate on fobRowsEff's own per-row %-fields (the FOB report's OWN component
+  // shape, from qsr_fob/manual fobRows), a different data source entirely from the cash-controls
+  // streams this crossover reads — mixing the two into one array would make FOB_COMP's `aboveCount`/
+  // checklist/print-report logic (which assumes every row is a true FOB component summing into
+  // Food Over Base) silently wrong. This stays a separate, clearly-labeled reference line instead.
+  const mealDiscCross=React.useMemo(()=>{
+    if(!selMonth) return null;
+    const m=/^(\d{4})-(\d{2})$/.exec(selMonth);
+    if(!m) return null;
+    const y=+m[1],mo=+m[2];
+    const range={s:new Date(y,mo-1,1),e:new Date(y,mo,0)};
+    // fobActiveLocs already resolves 'all'/'ok'/'fl'/a single store to the right loc list
+    // (see its own useMemo above) — no need to re-derive scope here.
+    return metricSumRatio(ds,fobActiveLocs,range,'mealDiscPct');
+  },[ds,selMonth,fobActiveLocs]);
+
   // Dispatch #129 — lifted out of the on-screen IIFE (was recomputed inline in JSX) so the print
   // report below can reuse the EXACT same top-8 list rather than re-deriving it a second time —
   // same reasoning as this file's own "never average an average" / single-source-of-truth rule.
@@ -3716,6 +3737,33 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
           h('tfoot',null,tr(null,td({colSpan:8,style:{padding:'6px 16px',fontSize:'8px',color:'var(--text3)',
             borderTop:'.5px solid var(--bdr)',fontStyle:'italic'}},
             'Difference $ = (Actual% − Target%) × Net Sales. Negative = favorable (money below target). Positive = unfavorable (over target).')))
+        ),
+        // ── Meal Discount % crossover (owner ask, 2026-12-10) ──────────────────────────
+        // A reference line, not a FOB component — comp'd/discounted employee & manager
+        // meals as tracked by CASH CONTROLS: opsCashRows' own `mealDiscAmt` (qsr_cash_sheet,
+        // the auto QSRSoft ops-pull API stream) first, falling back to Daily Glimpse then the
+        // manual Controls upload then Register Audit — the same auto-first chain Signals'
+        // metric registry already tracks (empMealAmt+mgrMealAmt), never pulled into this
+        // report before. Shown next to the FOB report's own Emp/Mgr Meals % so the two
+        // independent measurements of the same real-world dollars are finally visible
+        // side by side.
+        div({style:{margin:'10px 16px 0',padding:'10px 14px',borderRadius:'var(--r)',
+          border:'.5px solid rgba(251,146,60,.3)',background:'rgba(251,146,60,.05)',display:'flex',
+          alignItems:'center',gap:14,flexWrap:'wrap'}},
+          div({style:{fontSize:'9px',fontWeight:700,color:'#fb923c',textTransform:'uppercase',letterSpacing:'.5px'}},
+            '🍔 Meal Discount % · Cash Controls (cloud)'),
+          mealDiscCross
+            ? [
+                span({key:'v',style:{fontFamily:'var(--mono)',fontSize:'15px',fontWeight:700,color:'var(--text)'}},
+                  pFmtA(mealDiscCross.value)),
+                span({key:'s',style:{fontSize:'9px',color:'var(--text3)'}},
+                  dFmt(mealDiscCross.numSum)+' meal $ ÷ '+dFmt(mealDiscCross.denSum)+' sales · '+mealDiscCross.n+' store-day'+(mealDiscCross.n!==1?'s':'')),
+              ]
+            : span({style:{fontSize:'9px',color:'var(--text3)',fontStyle:'italic'}},
+                'No cash-controls meal data for this scope/period — not a zero, no row resolved both legs.'),
+          span({title:'Employee + Manager meal $ from opsCashRows (qsr_cash_sheet, auto QSRSoft API pull) first, falling back to Daily Glimpse (auto/emailed) then the manual Controls upload then Register Audit — the SAME cash-controls atom Signals’ metric registry already tracks (empMealAmt+mgrMealAmt), never pulled into this report before. Compare against the Emp / Mgr Meals row above, which is the FOB report’s OWN food-cost-side figure (qsr_fob/manual FOB Excel) — two independent systems tracking the same real-world comp’d meals; a persistent gap between them is worth a look, not a bug in either.',
+            style:{fontSize:'9px',color:'var(--text3)',marginLeft:'auto',cursor:'help',maxWidth:360}},
+            'vs. "Emp / Mgr Meals" above (FOB/food-cost side) — ⓘ')
         )
       )
     ); // ── end scroll region (#116) ──
