@@ -3,7 +3,7 @@ import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, EVENT_TYPES, whoRan, supervisorGroups, getStoreOrg } from '../constants.js';
 import { CONTACTS, STORE_STAFF, setLiveStoreStaff, setLiveContacts, getReportRecipients, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM } from '../engine/contact-directory.js';
 import { dKey, addD } from '../utils/date.js';
-import { supabase, loadLifeLenzShiftAssignments } from '../lib/supabase.js';
+import { supabase, loadLifeLenzShiftAssignments, withDarAutoFallback } from '../lib/supabase.js';
 import { metricDaily, metricAvg, metricSeries, ensureLazyFill } from '../engine/metric-source.js';
 import { autoFirstDaily } from '../engine/vs-ly.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
@@ -861,10 +861,19 @@ export function useBriefDarByLoc(briefDate, darRows){
   const [ownDarRows, setOwnDarRows] = uSt([]);
   uE(()=>{
     if(sharedMatch || !briefDateStr || !supabase) return;
+    let cancelled = false;
+    // Dispatch 2026-12-10 -- this hook's own direct qsr_daily_activity query (for a historical
+    // brief date that doesn't match the shared darRows state) had no fallback at all, flagged as
+    // a known leftover gap in memory/finding-liveops-lifelenz-dar-fallback-2026-11-21.md's own
+    // "Scope not covered" section when App.js's refreshDar/loadDailyActivity got their fallback.
+    // withDarAutoFallback completes the same 3-tier chain here (LifeLenz DAR, then the dar_rows
+    // manual upload) rather than re-deriving a third copy of the fallback logic.
     supabase.from('qsr_daily_activity')
       .select('loc,dt,hour_slot,product_sales,proj_sales_dollars,dt_untilserve,dt_untilstore,dt_heldtime,dt_trans_cnt,actual_punched_hours,total_needed_hours')
       .eq('dt', briefDateStr)
-      .then(({data})=>setOwnDarRows(data||[]));
+      .then(({data}) => withDarAutoFallback(data, { startDt: briefDateStr, endDt: briefDateStr }))
+      .then(rows => { if (!cancelled) setOwnDarRows(rows || []); });
+    return () => { cancelled = true; };
   },[briefDateStr, sharedMatch]);
 
   const activeDarRows = sharedMatch ? darRows : ownDarRows;
