@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory } from '../lib/supabase.js';
+import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
 import {
@@ -1567,6 +1567,175 @@ function OwnersTab({ onAction } = {}) {
       grantList));
 }
 
+// ── Announcements Tab (owner ask 2026-12-10, prompted by a real LifeLenz outage) ───────────────
+// "I will need a way to send out mass communication via a splash screen or popup for future use
+// for when similar things happen and i discover them so i can let the users know it in progress
+// of being updated or fixed. Kind of like a bulletin alert or form." Reference point: LifeLenz's
+// own MFA notice bar (dismissible bar, pinned top, close button) -- src/app/shell.js's
+// AnnouncementBanner renders exactly that, scoped/polled by src/lib/announcements.js. This tab is
+// the authoring side: plain text + severity + optional role/store scope + optional expiry,
+// nothing fancier, per this dispatch's own brief. Admin/owner only (fullAccess, same gate as
+// Users/Roles & Assignments) -- a systemwide broadcast tool is not something a DO/lower-access
+// admin-panel holder should reach, unlike Roles & Permissions which already scopes itself per
+// viewer via canManageRole.
+const ANNOUNCEMENT_SEVERITIES = [
+  { id: 'info', label: 'Info' },
+  { id: 'warn', label: 'Warning' },
+  { id: 'critical', label: 'Critical' },
+];
+const ANNOUNCEMENT_STATUS_COLOR = { info: '#93c5fd', warn: 'var(--amber)', critical: '#ef4444' };
+
+function emptyAnnouncementForm() {
+  return { id: null, message: '', severity: 'info', roleScope: [], locScope: { level: 'all', id: null }, expiresAt: '' };
+}
+
+function AnnouncementsTab({ orgRoles } = {}) {
+  const roleOptions = orgRoles?.length ? orgRoles : DEFAULT_ROLES;
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [form, setForm] = useState(() => emptyAnnouncementForm());
+  const [showForm, setShowForm] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true); setError('');
+    setRows(await loadAllAnnouncements());
+    setLoading(false);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const startNew = () => { setForm(emptyAnnouncementForm()); setShowForm(true); };
+  const startEdit = (a) => {
+    setForm({
+      id: a.id, message: a.message, severity: a.severity,
+      roleScope: a.targetRoles || [],
+      locScope: a.targetLocs?.length ? { level: 'multi', ids: a.targetLocs } : { level: 'all', id: null },
+      expiresAt: a.expiresAt ? a.expiresAt.slice(0, 10) : '',
+    });
+    setShowForm(true);
+  };
+
+  const toggleRole = (roleId) => setForm(f => ({
+    ...f, roleScope: f.roleScope.includes(roleId) ? f.roleScope.filter(r => r !== roleId) : [...f.roleScope, roleId],
+  }));
+
+  const save = async () => {
+    if (!form.message.trim()) { setError('Message is required.'); return; }
+    setBusy(true); setError('');
+    const locs = form.locScope.level === 'all' ? null : locationSelectorLocs(form.locScope, ALL_LOCS_TREE);
+    // Editing an existing row must NOT silently reactivate a deactivated one -- Deactivate/
+    // Reactivate (toggleActive, below) is the one place `active` changes outside of creation.
+    // Carry the row's current active state through unchanged on edit; default true only for a
+    // brand-new announcement.
+    const existing = form.id ? rows.find(r => r.id === form.id) : null;
+    const res = await saveAnnouncement({
+      id: form.id, message: form.message.trim(), severity: form.severity,
+      targetRoles: form.roleScope.length ? form.roleScope : null,
+      targetLocs: locs?.length ? locs : null,
+      expiresAt: form.expiresAt ? new Date(form.expiresAt + 'T23:59:59').toISOString() : null,
+      active: existing ? existing.active : true,
+    });
+    setBusy(false);
+    if (res.error) { setError('Save failed: ' + res.error); return; }
+    setShowForm(false);
+    load();
+  };
+
+  const toggleActive = async (a) => {
+    setBusy(true);
+    const res = await setAnnouncementActive(a.id, !a.active);
+    setBusy(false);
+    if (res.error) { alert('Update failed: ' + res.error); return; }
+    load();
+  };
+
+  const remove = async (a) => {
+    if (!confirm('Permanently delete this announcement? This cannot be undone.')) return;
+    setBusy(true);
+    const res = await deleteAnnouncement(a.id);
+    setBusy(false);
+    if (res.error) { alert('Delete failed: ' + res.error); return; }
+    load();
+  };
+
+  const statusOf = (a) => {
+    if (!a.active) return { label: 'Inactive', color: TEXT3 };
+    if (a.expiresAt && new Date(a.expiresAt).getTime() < Date.now()) return { label: 'Expired', color: TEXT3 };
+    return { label: 'Live', color: '#34d399' };
+  };
+
+  const scopeLabel = (a) => {
+    const parts = [];
+    parts.push(a.targetRoles?.length ? a.targetRoles.join(', ') : 'all roles');
+    parts.push(a.targetLocs?.length ? a.targetLocs.length + ' store(s)' : 'all stores');
+    return parts.join(' · ');
+  };
+
+  const rowItems = rows.map(a => {
+    const st = statusOf(a);
+    return div({ key: a.id, style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', background: S2, border: `1px solid ${BDR}`, borderRadius: R } },
+      div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
+        span({ style: { fontSize: 9, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.4px', color: ANNOUNCEMENT_STATUS_COLOR[a.severity] || TEXT3, border: `1px solid ${ANNOUNCEMENT_STATUS_COLOR[a.severity] || BDR}`, borderRadius: 4, padding: '1px 6px' } }, a.severity),
+        span({ style: { fontSize: 9, fontWeight: 700, color: st.color } }, '● ' + st.label),
+        span({ style: { fontSize: 10, color: TEXT3, marginLeft: 'auto' } }, new Date(a.createdAt).toLocaleDateString() + (a.createdByEmail ? ' · ' + a.createdByEmail : ''))),
+      div({ style: { fontSize: 12.5, color: TEXT, lineHeight: 1.5 } }, a.message),
+      div({ style: { fontSize: 10.5, color: TEXT3 } },
+        scopeLabel(a) + (a.expiresAt ? ' · expires ' + new Date(a.expiresAt).toLocaleDateString() : ' · no expiry')),
+      div({ style: { display: 'flex', gap: 8, marginTop: 2 } },
+        btn({ className: 'btn btn-sm', onClick: () => startEdit(a), disabled: busy }, 'Edit'),
+        btn({ className: 'btn btn-sm', onClick: () => toggleActive(a), disabled: busy }, a.active ? 'Deactivate' : 'Reactivate'),
+        btn({ className: 'btn btn-sm', style: { color: '#ef4444' }, onClick: () => remove(a), disabled: busy }, 'Delete')));
+  });
+
+  const formPanel = showForm && div({ style: { display: 'flex', flexDirection: 'column', gap: 12, padding: 14, background: S2, border: `1px solid ${BDR}`, borderRadius: R } },
+    div({ style: { fontSize: 12, fontWeight: 700, color: TEXT } }, form.id ? 'Edit Announcement' : 'New Announcement'),
+    div(null,
+      div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Message'),
+      h('textarea', { value: form.message, onChange: e => setForm(f => ({ ...f, message: e.target.value })), rows: 3,
+        placeholder: 'e.g. LifeLenz is currently down for maintenance — labor data may be delayed until it is restored.',
+        style: { ...inputStyle, width: '100%', resize: 'vertical', fontFamily: 'inherit' } })),
+    div(null,
+      div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Severity'),
+      h(SegmentedPills, { value: form.severity, onChange: v => setForm(f => ({ ...f, severity: v })), options: ANNOUNCEMENT_SEVERITIES })),
+    div(null,
+      div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Role scope (blank = everyone)'),
+      div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+        ...roleOptions.map(r => btn({
+          key: r.id, onClick: () => toggleRole(r.id),
+          style: { padding: '4px 10px', borderRadius: 999, fontSize: 10.5, cursor: 'pointer',
+            border: `1px solid ${form.roleScope.includes(r.id) ? AMBER : BDR}`,
+            background: form.roleScope.includes(r.id) ? 'rgba(245,188,0,.12)' : 'none',
+            color: form.roleScope.includes(r.id) ? AMBER : TEXT2 },
+        }, r.label)))),
+    div(null,
+      div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope (blank = every store)'),
+      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: form.locScope, onChange: v => setForm(f => ({ ...f, locScope: v })) })),
+    div(null,
+      div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Expires (blank = no expiry)'),
+      inp({ type: 'date', value: form.expiresAt, onChange: e => setForm(f => ({ ...f, expiresAt: e.target.value })), style: { ...inputStyle } })),
+    error && div({ style: { color: '#ef4444', fontSize: 12 } }, error),
+    div({ style: { display: 'flex', gap: 8 } },
+      btn({ className: 'btn btn-sm btn-a', onClick: save, disabled: busy }, busy ? 'Saving…' : (form.id ? 'Save Changes' : 'Publish')),
+      btn({ className: 'btn btn-sm', onClick: () => { setShowForm(false); setError(''); }, disabled: busy }, 'Cancel')));
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+    div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.5 } },
+      'Push a dismissible bulletin to all or scoped users without a code deploy — same bar shown ' +
+      'for data-load failures and update notices. A user who dismisses one never sees it again, ' +
+      'but a NEW announcement always reaches everyone regardless of what was dismissed before.'),
+    error && !showForm && div({ style: { color: '#ef4444', fontSize: 12 } }, error),
+    !showForm && div({ style: { display: 'flex', justifyContent: 'flex-end' } },
+      btn({ className: 'btn btn-sm btn-a', onClick: startNew }, '+ New Announcement')),
+    formPanel,
+    div(null,
+      div({ style: { fontSize: 10, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.4px', marginBottom: 6 } },
+        'All Announcements (' + rows.length + ')'),
+      loading ? div({ style: { fontSize: 12, color: TEXT3 } }, 'Loading…')
+        : !rows.length ? div({ style: { fontSize: 12, color: TEXT3 } }, 'No announcements yet.')
+        : div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, ...rowItems)));
+}
+
 // ── Roles & Assignments Tab (dual-role RBAC fix, 2026-11-13) ───────────────────────────────────
 // Owner report: "When viewing as Ops Manager, (Ashley) it only shows her supervisor patch
 // locations... Brad Denley as DO and Supervisor" has the same gap. Root cause: the live "View as
@@ -1821,6 +1990,10 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
     // to Users, not behind a bespoke new permission.
     ...(fullAccess ? [{ key:'assignments', label:'Roles & Assignments' }] : []),
     ...(canOwnProjections ? [{ key:'owners', label:'Projections & Targets Owners' }] : []),
+    // Admin-authored bulletin announcements (owner ask 2026-12-10) -- fullAccess-gated, same tier
+    // as Users above: a systemwide broadcast tool is not something a lower-access admin-panel
+    // holder (e.g. a 'users.manage.lower' DO) should reach.
+    ...(fullAccess ? [{ key:'announcements', label:'Announcements' }] : []),
   ];
 
   return h(ModalShell,{
@@ -1841,5 +2014,6 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
     tab==='roles' && h(RolesTab,{orgRoles,setOrgRoles:handleSetRoles,userRole,fullAccess}),
     tab==='assignments' && fullAccess && h(AssignmentsTab),
     tab==='owners' && canOwnProjections && h(OwnersTab, { onAction: markAdminAction }),
+    tab==='announcements' && fullAccess && h(AnnouncementsTab, { orgRoles }),
   );
 }
