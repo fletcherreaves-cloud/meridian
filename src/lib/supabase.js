@@ -5185,6 +5185,38 @@ export async function loadAppAccessLog(limit = 500) {
   return data || [];
 }
 
+// ── Panel view-session durations (owner request, live 2026-12-10) ────────────────────────────
+// Separate table from app_access_log on purpose — see supabase/schema-app-panel-sessions.sql's
+// header comment for why a duration/active/idle row doesn't fit that table's narrow, point-in-
+// time event CHECK constraint. `writePanelSession` is an UPSERT keyed on the caller-supplied
+// `row.id` (a client-generated uuid, stable for the life of one panel-view session) — the same
+// id is written once per periodic flush and again, final, on panel close, so each flush simply
+// overwrites the row with the latest cumulative totals rather than inserting a new one.
+export async function writePanelSession(row) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const uid = await getCachedUserId();
+  if (!uid) return { error: 'Not signed in' };
+  const payload = { ...row, actor_id: uid };
+  const { error } = await supabase.from('app_panel_sessions').upsert(payload, { onConflict: 'id' });
+  if (error) { console.warn('[app_panel_sessions] upsert error (non-fatal):', error.message); return { error: error.message }; }
+  return { error: null };
+}
+
+// Admin/owner-only read, enforced by RLS (same relationship as loadAppAccessLog above). `limit`
+// caps how many of the most recent sessions come back — Access Log's aggregation views (per-
+// panel totals, repeat-view cadence, role breakdown) all work off this one load, so the default
+// is higher than loadAppAccessLog's 500 (this is session rows, not login events, and the
+// aggregations need real history to be useful).
+export async function loadAppPanelSessions(limit = 5000) {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('app_panel_sessions')
+    .select('id, actor_id, panel_id, started_at, ended_at, active_seconds, idle_seconds, hidden_seconds, action_taken')
+    .order('started_at', { ascending: false })
+    .limit(limit);
+  if (error) { console.warn('[app_panel_sessions] load error:', error.message); return []; }
+  return data || [];
+}
+
 // ── EOM digest schedule config (dispatch #217) ────────────────────────────────
 // App-WIDE (not per-user) setting — which roll-up levels the daily scheduled EOM digest
 // emails, and at what UTC hour — so it lives in org_config, not user_settings, matching how

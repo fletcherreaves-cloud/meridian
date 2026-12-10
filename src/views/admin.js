@@ -1,6 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact } from '../lib/supabase.js';
+import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
 import {
   PERMISSION_GROUPS, DEFAULT_ROLES,
@@ -1410,7 +1411,7 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
 // Projections lock/edit, Smart Targets Apply-as-Official, and Monthly/Yearly Targets saves --
 // "the same zone" per the owner. Visible only to an existing owner (role baseline or an active
 // grant), so a non-owner can never see or reach this tab.
-function OwnersTab() {
+function OwnersTab({ onAction } = {}) {
   const [users, setUsers] = useState([]);
   const [grants, setGrants] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -1442,6 +1443,7 @@ function OwnersTab() {
     const res = await grantPanelOwnership('projections', pickUserId, u ? (u.name || u.email) : null);
     setBusy(false);
     if (res.error) { alert('Grant failed: ' + res.error); return; }
+    onAction?.();
     setPickUserId('');
     load();
   };
@@ -1451,6 +1453,7 @@ function OwnersTab() {
     const res = await revokePanelOwnership(grantId);
     setBusy(false);
     if (res.error) { alert('Revoke failed: ' + res.error); return; }
+    onAction?.();
     load();
   };
 
@@ -1717,6 +1720,12 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
   // perm('users.manage.all')||perm('users.manage.lower') gate has already passed, so logging on
   // mount needs no internal permState dance like Security's.
   useEffect(() => { logAppAccess('panel_view', 'admin-panel').catch(() => {}); }, []);
+  // Panel-view duration (owner request, live 2026-12-10) -- admin-panel is NOT route:true, so it
+  // gets the same explicit hook call as Settings/Panel Manager. `markAdminAction` is also one of
+  // the small, deliberately-scoped set of panels wired for action_taken (CLAUDE.md "measure it"
+  // standing rule -- this is a real primary CTA, not a stand-in): a grant/revoke of Projection/
+  // Targets ownership on the Owners tab (OwnersTab, below), threaded in as `onAction`.
+  const markAdminAction = usePanelViewSession('admin-panel');
 
   const handleSetRoles = (roles) => {
     setOrgRoles(roles);
@@ -1752,6 +1761,6 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
     tab==='users' && fullAccess && h(UsersTab,{orgRoles,userRole}),
     tab==='roles' && h(RolesTab,{orgRoles,setOrgRoles:handleSetRoles,userRole,fullAccess}),
     tab==='assignments' && fullAccess && h(AssignmentsTab),
-    tab==='owners' && canOwnProjections && h(OwnersTab),
+    tab==='owners' && canOwnProjections && h(OwnersTab, { onAction: markAdminAction }),
   );
 }

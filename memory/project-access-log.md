@@ -121,3 +121,146 @@ default range out from under a test written against a specific prior "now". Fixe
 `Date.now()` with `vi.useFakeTimers()`/`vi.setSystemTime()` in each date-dependent test (the same
 established pattern already used in 10 other files in this suite), not by touching
 ReportShell/resolveDatePreset themselves — those were never the bug.
+
+## Extension 2 (live, 2026-12-10) — panel-view DURATION + active/idle, broadened to every route panel
+
+Owner, verbatim, looking at this same panel: "can we add what panels are viewed and how much time
+spent on them and if possible how much active time vs idle time." A direct, live ask, not a
+backlog item — explicit authorization to broaden past the original narrow scope, per this file's
+own Extension 1 framing ("pivot later if a real need shows up").
+
+### Why a new table, not a widened `app_access_log`
+
+`app_access_log` is a narrow, tamper-evident, point-in-time AUDIT event log — `event_type` is a
+2-value CHECK constraint, no update/delete policy at all, by design. A session row has a
+fundamentally different shape: it has a START and an END that legitimately need to be written,
+then EXTENDED while the panel stays open (the periodic-flush design below). Forcing that into
+`app_access_log` would mean either breaking its append-only guarantee or shoehorning duration
+into a model that was never built to carry it. New table: `app_panel_sessions`
+(`supabase/schema-app-panel-sessions.sql`). `app_access_log` itself is completely unchanged.
+
+### Idle threshold and the active/idle/hidden model
+
+No existing idle-detection pattern was found anywhere in this app (grepped mousemove/inactivity/
+auto-logout/session-timeout/visibilitychange across `src/` before writing anything — the only
+timeout-shaped mechanisms in the repo, AuthGate's `force_relogin_at`/`timeoff_only` session-
+security gates, answer "should this session require a fresh sign-in," a different question
+entirely). So this is a new, first-of-its-kind pattern, documented here rather than assumed to
+exist. **IDLE_THRESHOLD_MS = 60s** (`src/lib/panel-tracking.js`) — the conventional default for
+this class of engagement measurement, long enough that reading a dense power-user panel without
+touching the mouse for a beat doesn't misclassify as idle, short enough that "opened it and
+walked away" reads as mostly idle. **Three mutually-exclusive buckets per session, summing to
+elapsed wall-clock time:** `active_seconds` (real input within the threshold), `idle_seconds`
+(visible, no recent input), `hidden_seconds` (`document.hidden` was true). Hidden time is tracked
+SEPARATELY, never folded into either active or idle — a backgrounded tab says nothing about
+engagement either way, so counting it as either would misstate it; it gets its own column so a
+reader of the data decides what it means for their question.
+
+### Write path
+
+One write per mousemove would violate CLAUDE.md's "keep write volume genuinely low" rule. Chosen
+shape: accumulate locally in a ref for the life of the mount, write ONE row on close with final
+totals, AND flush the same row (upsert by a stable client-generated uuid) every
+**FLUSH_INTERVAL_MS = 90s** while the panel stays open — so a crashed tab or an abandoned/
+forgotten-open panel loses at most one interval instead of the whole session. Local engagement
+classification ticks far more often than that (every real activity event, throttled to ~1/s, plus
+a 15s no-network heartbeat) so the active/idle split stays fine-grained between network flushes —
+only the WRITE is throttled to 90s, not the classification.
+
+### Instrumentation scope — what's covered and what's deliberately not
+
+**One `useEffect` in `App.js`, keyed on `routePanel`** (the single state variable every
+route:true panel already funnels through — 98 of 148 registry ids, `panel-registry.js`)
+instruments ALL of them generically, with zero per-view-file edits, today and for any future
+route:true panel. This is the only way broadening to "every panel" was tractable in one pass —
+editing ~98 individual view files was never going to happen in one session.
+
+The 3 modal-driven (non-route:true) panels that were ALREADY instrumented for `app_access_log`
+(Settings/`management.js`, Admin Panel/`admin.js`, Panel Manager/inline in `App.js`) each get an
+explicit `usePanelViewSession(panelId)` call alongside their existing `logAppAccess` mount effect
+— same precedent, now carrying duration too. Pay Rate History and Security were also on that
+original list but are BOTH `route:true`, so they're already covered by the generic hook; no
+separate wiring needed for them.
+
+**Deliberately NOT tracked, with reasons:**
+- **The top-level view screens** (`command`/`district`/`org`/`patch`/`store`) — these are an
+  always-on canvas underneath whatever panel is open, not something a user opens/closes the way a
+  panel is. Treating "At-A-Glance left open all morning" as a tracked panel-view session would
+  conflate idle-dashboard-left-open with real panel engagement and dominate the data with noise.
+- **The remaining ~25 legacy `showX`-boolean-driven modal panels** that were never previously
+  instrumented at all (dialedin/pvsa/model-assign/forms-reviews/forecast-audit/revintel/compare/
+  district-lens/opportunity-dollars/priority-brief/data-manager/aiscan/why-engine/about/targets/
+  workflow/troubleshoot/kb/email-digests/…). App.js has no single state variable for "which modal
+  is open" the way `routePanel` is for route panels — each is its own independent `showX` boolean
+  — so covering these needs one `usePanelViewSession` call added per file, the same mechanical
+  edit repeated ~25 times. Named explicitly here as a bounded, well-scoped follow-up (a spawned
+  task), not silently dropped.
+
+### Same-session scope addition (owner-approved, live) — never-opened / bounces / cadence / roles / action-taken
+
+All five read from the SAME `app_panel_sessions` rows already being written — no second schema,
+no second instrumentation pass. Pure aggregation functions in `src/engine/panel-usage.js`:
+
+- **`buildPanelSummary`** — cross-joins EVERY live registry id (not just ids with sessions) so a
+  never-opened panel shows up as an honest zero row. `neverOpenedRecently` flags a panel with zero
+  sessions ever, or none in the last 30 days.
+- **`buildBounceReport`** — sessions under **`BOUNCE_THRESHOLD_MS` = 5s**, a deliberately separate
+  signal from low average time (a panel can have a fine median visit and still have a bounce
+  problem). 5s chosen as below the time it takes to register any real content, above the time a
+  genuinely fast-but-real glance takes.
+- **`buildUserPanelCadence`** — per (user, panel), distinct CALENDAR days viewed in a rolling
+  28-day window. This is a named approximation of "business days" (the owner's own framing,
+  "18 of the last 20 business days") — a true business-day count needs a holiday/weekend-aware
+  calendar this function doesn't have, so it reports calendar days and says so in the UI rather
+  than silently passing one off for the other.
+- **`buildRoleBreakdown`** — per panel, view counts by the viewer's role, resolved via the same
+  `profiles` lookup Access Log's Timeline tab already does for actor identity — not a second way
+  of answering "who is this."
+- **`buildActionTakenSummary`** — `action_taken` is `null` (not `false`) for every panel never
+  wired to call `markAction()`; a real `true`/`false` only exists for the small, named set that
+  IS wired: Admin Panel's Owners-tab grant/revoke ownership, and Panel Manager's per-panel
+  visibility toggle. Settings was deliberately left out — it has dozens of independent
+  save-as-you-go toggles, no single primary CTA an "did they act" signal could honestly attach to.
+
+**Explicitly declined by the owner and NOT built:** correlating usage with store performance
+metrics — too easy to draw a wrong causal conclusion from at this stage.
+
+**Lower priority, not pursued this pass:** day-of-week/time-of-day usage patterns — would fall out
+naturally from `started_at` if someone wants it later, but no extra instrumentation was added
+chasing it now.
+
+### Schema + RLS — run live, verified by direct read-back
+
+`supabase/schema-app-panel-sessions.sql`, applied via the Supabase Management API in this live
+session (CLAUDE.md's standing schema/DDL authorization) and verified two ways, not just "the SQL
+didn't error": (1) `information_schema.columns` read back all 11 columns with their real types/
+defaults; (2) `pg_policy` read back all 4 policies with their real `USING`/`WITH CHECK`
+expressions (`app_panel_sessions: tenant` permissive, `: self insert` / `: self update` /
+`: role` all restrictive, `: role` reading `get_my_role() in ('admin','owner')` — the same
+narrower-than-`payroll.view` reasoning as `app_access_log`'s own read policy). The one deliberate
+departure from `app_access_log`'s "no update policy at all" stance: a narrow self-update policy
+(`actor_id = auth.uid()` on both `USING` and `WITH CHECK`), justified by the periodic-flush write
+pattern above — a session's end time and running totals legitimately need to be written and then
+extended while the panel stays open, which an insert-only table can't represent without either a
+new row per flush (defeats the low-write-volume goal) or losing append-only semantics somewhere.
+Still only ever touches the caller's OWN rows, same trust level as `app_access_log`'s self-insert.
+
+### UI
+
+`src/views/access-log.js` gained 4 tabs alongside the existing Timeline: **Panels**, **Bounces**,
+**Cadence**, **Roles** — same admin/owner-only RLS boundary as before, no new access surface, same
+dense/sortable-table style as the rest of this app's admin panels (CLAUDE.md UI Conventions).
+
+### Verification
+
+38 new tests, 3 new files: `panel-tracking.test.js` (19 — the pure accumulator with plain
+millisecond timestamps, plus the React hook with fake timers: mount/unmount flush, periodic
+flush reusing one session id, panelId-switch flushing the old session, `markAction` semantics, a
+swallowed write failure), `panel-usage.test.js` (13 — every aggregation function against plain
+fixture arrays), `access-log-panel-sessions.test.js` (6 — the REAL `AccessLogPanel` component's 4
+new tabs against real-shaped rows, not the engine in isolation, per this repo's "would this still
+pass if reverted" standing rule). Pre-existing `access-log-panel.test.js` updated for the new
+`loadAppPanelSessions` call (empty-array mock, Timeline-tab assertions unaffected).
+
+Live DDL verification detail (exact queries/results) and the full file list are in the PR this
+shipped in — see the PR description for the Management API read-backs.
