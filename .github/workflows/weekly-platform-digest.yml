@@ -1,0 +1,74 @@
+name: Weekly Platform Digest
+
+# Owner-liked suggestion (coordinator, live session, 2026-12-10) — one weekly rollup of Stream
+# Health, Crash Reporting, and the bundle-size trend, instead of checking each separately.
+# Full writeup: memory/project-weekly-platform-digest.md.
+#
+# Runs ONCE a week (unlike the hourly self-gating eom/weekly-cycle digests — there's no
+# per-day condition to re-check here, so a weekly cron is the whole schedule). Two jobs in one
+# run, in order:
+#   1. record-bundle-size.mjs — builds the app and appends ONE line to the committed
+#      memory/bundle-size-history.jsonl log (mirrors qsrsoft-kb-analyze.yml's own
+#      "commit the result back" pattern). Committed under memory/ so this bot-only commit is
+#      skipped by vercel.json's ignoreCommand (no Vercel deployment spent on a non-code change).
+#   2. weekly-platform-digest-send.mjs — reads that (freshly updated) log plus Stream Health +
+#      Crash Reporting straight from Supabase, and emails ONE digest via the same Resend path
+#      every other scheduled digest in this repo already uses (owner-only gate still applies).
+on:
+  schedule:
+    - cron: '17 13 * * 1'   # Monday 13:17 UTC — off the top of the hour, after the morning pulls
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build and print the digest only — never call Resend (1 = on)'
+        required: false
+        default: '0'
+
+concurrency:
+  group: weekly-platform-digest-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Record this week's bundle size
+        run: node scripts/record-bundle-size.mjs
+        env:
+          VITE_SUPABASE_URL:      ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+
+      - name: Commit bundle-size history
+        run: |
+          git config user.name  "meridian-bot"
+          git config user.email "bot@meridianbi.local"
+          git add memory/bundle-size-history.jsonl
+          if git diff --cached --quiet; then
+            echo "No bundle-size-history changes."
+          else
+            git commit -m "chore: weekly bundle-size history entry [skip ci]"
+            git push
+          fi
+
+      - name: Send Weekly Platform Digest
+        run: node scripts/weekly-platform-digest-send.mjs
+        env:
+          RESEND_API_KEY:            ${{ secrets.RESEND_API_KEY }}
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PLATFORM_DIGEST_DRY_RUN:   ${{ github.event.inputs.dry_run || '0' }}

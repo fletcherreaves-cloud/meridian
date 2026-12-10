@@ -64,7 +64,7 @@ describe('PULL_CATALOG stays in step with the real workflow files', () => {
     // in a GitHub issue -- not a pull that writes a Supabase stream, so offering pause/cadence
     // control over it from the Data Pulls panel would mischaracterize what it does. See
     // memory/plan-stream-reconciliation-watchdog-2026-12-10.md.
-    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml', 'stream-reconciliation.yml']);
+    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml', 'stream-reconciliation.yml', 'weekly-platform-digest.yml']);
     const allWorkflows = readdirSync(WF_DIR).filter(f => f.endsWith('.yml'));
     const catalogued = new Set([...PULL_CATALOG.map(s => s.workflowFile), ...COMPLIANCE_PAUSED_WORKFLOWS, ...EXCLUDED]);
     const uncovered = allWorkflows.filter(f => {
