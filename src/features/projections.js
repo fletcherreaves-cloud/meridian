@@ -530,7 +530,7 @@ function PreForecastBrief({stores,ds,settings,userEvents,weekStart,projPeriod,lo
 // PROJECTION WORKSPACE — Enterprise One-Stop Projection Hub
 // Wed-Tue work week | Group toggles | Inline overrides | Lock workflow
 function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections, onSaveLocked,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners, onOpenYearly}) {
+  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners, onOpenYearly, onWeeklyCommitted}) {
   const ALL_LOCS = (stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc);
 
   // ── State ──────────────────────────────────────────────
@@ -1490,8 +1490,17 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
       }
     } finally { setCommittingWeek(false); }
     await loadDriftRows();
+    // Found live 2026-12-10: committed rows land in Supabase correctly (confirmed directly —
+    // all 28 stores' forecast_commits rows exist for the real target week), but At A Glance's
+    // "N stores missing this week's projection commit" checklist item kept showing all 28 as
+    // still due, because App.js's weeklyCommittedLocs state is loaded ONCE at session start
+    // (_stWeeklyCommits) and nothing ever re-fetched it after a commit — this component only
+    // refreshed its OWN local DriftPanel rows (loadDriftRows above), never App.js's copy. Owner
+    // had to reload the whole app to see the checklist clear. Fixed by calling back up to
+    // App.js so it re-queries forecast_commits and updates weeklyCommittedLocs immediately.
+    if(committed>0&&onWeeklyCommitted)onWeeklyCommitted();
     alert(`Committed ${committed} store(s) to this week's live forecast`+(skipped?` — ${skipped} store(s) skipped (no forecast captured yet for this week, try again after the next daily capture run)`:'')+'.');
-  },[ALL_LOCS.join(','),thisWeekMonday,settings,loadDriftRows]);
+  },[ALL_LOCS.join(','),thisWeekMonday,settings,loadDriftRows,onWeeklyCommitted]);
 
   // ── Layered plan-vs-effective status, by patch × week (v4.195, Concept C) ──
   // Only meaningful in Month view (projWeeks holds the month's weekly buckets

@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.037', date:'2026-12-10', changes:[
+export default {version:'6.038', date:'2026-12-10', changes:[
   'Back arrow now actually goes back (owner ask: "when clicking the back arrow in app can we ' +
   'wire it to always go right back to the previous panel the user was on rather than straight to ' +
   'home"). Every close/back handler in App.js was hardcoded to the same destination regardless of ' +
