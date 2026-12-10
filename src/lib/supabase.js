@@ -2042,6 +2042,119 @@ export function lifelenzDarToDailyActivityShape(rows) {
   });
 }
 
+// Converts loadDarRows()'s coarse per-(loc,date,hour) manual-upload shape (dar_rows -- the
+// in-app Data Manager's own DAR Excel upload, and, as of the 2026-12-03 reconciliation
+// (memory/finding-pmix-save-and-dar-rows-reconcile-2026-12-03.md task #53), also dual-written by
+// the Node email-parse watcher's 'dar-manual' handler) into the qsr_daily_activity darRows shape
+// -- the last-resort tier of withDarAutoFallback below, used only when BOTH auto tiers (QSRSoft's
+// own pull AND LifeLenz DAR) come back empty for the window, per CLAUDE.md's standing
+// "auto/emailed-first, freshest-wins... manual uploads are last-resort fill only" rule. `hour` is
+// already an "End Time" string (parseDARData's own 'End Time'/'Hour' column) -- the exact same
+// end-of-interval convention qsr_daily_activity.hour_slot uses, so no slot-number/timezone math
+// is needed here, unlike LifeLenz's UTC start_time conversion above. Maps only fields with a
+// genuine 1:1 source in this coarse upload (Product Net Sales, GC, and three already-FINISHED
+// per-hour averages -- OEPE w/o Parked, R2P, Avg CTP) -- deliberately does NOT fabricate the raw
+// dt_*/fc_*/mfy*_* station legs this upload never carries at all, same non-fabrication rule
+// lifelenzDarToDailyActivityShape's own comment states above. KVS (kitchen/MFY) has no
+// equivalent anywhere in this shape (Avg CTP is a DT-cycle figure, not Kitchen/MFY) and is left
+// unset, not approximated from CTP. qsr_dar_manual (the OTHER, newer manual-upload table,
+// loadDarManual) is deliberately NOT read here -- same reconciliation finding established that
+// its rows are now dual-written into dar_rows too, and dar_rows is the one with the broader,
+// already-reconciled consumer base (~8 panels read ds.darRows directly); reading both would just
+// double-count the same upload.
+export function darRowsToDailyActivityShape(rows) {
+  return (rows || []).map(r => ({
+    _src: 'manual',
+    loc: r.loc,
+    dt: r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10),
+    hour_slot: r.hour,
+    product_sales: r.sales, prod_sales_scrubbed: r.sales,
+    trans_scrubbed: r.gc,
+    _mdOepeSec: r.oepe, _mdR2pSec: r.r2p, _mdCtpSec: r.ctp,
+  }));
+}
+
+// `dar_rows`' loc convention is unpadded ("3708", same reconciliation finding) -- normalize
+// either padded or unpadded to compare against a caller-supplied loc list.
+function _unpadLocStr(l) { return String(parseInt(l, 10)); }
+
+function _inDarDateWindow(dateVal, startDt, endDt) {
+  const dk = dateVal instanceof Date ? dateVal.toISOString().slice(0, 10) : String(dateVal).slice(0, 10);
+  if (startDt && dk < startDt) return false;
+  if (endDt && dk > endDt) return false;
+  return true;
+}
+
+// loadDarRows() only takes a `daysBack` cutoff (no explicit end), so size it off the real
+// requested start date with a small safety margin -- never less than 90 (this table's own
+// pre-existing default) so a near-today startDt still gets a sane window.
+function _darManualDaysBack(startDt) {
+  if (!startDt) return 90;
+  const start = new Date(startDt + 'T00:00:00');
+  const days = Math.ceil((Date.now() - start.getTime()) / 86400000);
+  return Math.max(90, days + 2);
+}
+
+// ── Shared 3-tier auto-first fallback for qsr_daily_activity-SHAPED hour-slot reads ──────────
+// (loadDailyActivity / loadDtHistory / loadDaypartActivity / loadOepeHourlyActivity /
+// loadDailyActivityRange / loadDailyActivityRangeForStore / App.js's refreshDar — every
+// panel-facing reader of qsr_daily_activity's own hour-slot DT/FC/Kitchen/Beverage station data).
+//
+// Tier 1 -- qsr_daily_activity (QSRSoft's own credential-login DAR pull). The caller runs its OWN
+// tier-1 query (selects/pagination strategy differ per call site -- see each loader) and passes
+// the result in as `tier1Rows`; this helper never queries qsr_daily_activity itself. qsr_daily_activity's own pull
+// (qsrsoft-dar-pull.yml) is schedule-paused since 2026-11-16 for QSRSoft Operator Security Notice
+// compliance (CLAUDE.md, memory/finding-qsrsoft-security-notice-2026-11-16.md) -- a DELIBERATE,
+// owner-directed pause, not an outage to fix. This helper treats the table purely as a READ
+// source that may legitimately be empty going forward: it never logs, alerts on, or otherwise
+// treats tier 1 coming back empty as something needing remediation, and it must never be changed
+// to dispatch, nudge, or otherwise re-trigger that workflow -- kept as the first-choice READ only
+// so that if rows already exist there (history, or a future owner-approved resumption) they are
+// always preferred over the coarser fallback tiers.
+//
+// Tier 2 -- lifelenz_dar, via loadLifeLenzDar() + lifelenzDarToDailyActivityShape() (task #187,
+// the vendor's own compliant stand-in while tier 1 is paused). Tagged `_src:'lifelenz'`; carries
+// only product_sales/trans_scrubbed/punched hours+$ and three pre-averaged per-hour service times
+// (_llOepeSec/_llR2pSec/_llKvsSec) -- NOT the raw dt_*/fc_*/mfy*_* station legs (see that
+// function's own comment). A consumer that needs a per-station seconds number must special-case
+// `_src==='lifelenz'` and read the `_ll*Sec` fields directly, same as signals.js's
+// aggregateByStore/HourlyDetail already do -- forcing dt_trans_cnt-style math over an
+// always-undefined leg produces null forever, not a close approximation.
+//
+// Tier 3 (manual, last resort, CLAUDE.md's "Auto/emailed-first, freshest-wins... manual uploads
+// are last-resort fill only... must never override auto/emailed data") -- dar_rows, the in-app
+// Data Manager's own manual DAR Excel upload, via loadDarRows() + darRowsToDailyActivityShape().
+// Tagged `_src:'manual'`. Coarser still than tier 2: one row per (loc,date,hour) carrying only
+// already-computed OEPE/R2P/CTP averages and Product Net Sales/GC -- no KVS, no raw per-station
+// legs either.
+//
+// Each tier is used only when every tier before it comes back EMPTY for the requested window --
+// never merged/blended, matching loadDailyActivity's/App.js's refreshDar's pre-existing two-tier
+// precedent. `hourSlots`, when given, filters tiers 2 and 3's results down to that set (tier 1's
+// own query already filters hour_slot itself where a caller needs that) -- lifelenz/manual rows
+// carry a real hour_slot/`hour` value, just not restricted to any fixed list, so a caller that
+// only wants specific dayparts/hours (loadDaypartActivity, loadOepeHourlyActivity) must still
+// narrow the fallback tiers the same way it narrows tier 1, or it would silently widen its own
+// payload promise once a fallback tier is actually in use.
+export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hourSlots } = {}) {
+  if (tier1Rows && tier1Rows.length) return tier1Rows;
+  if (!supabase) return tier1Rows || [];
+  const locSet = locs && locs.length ? new Set(locs.map(_unpadLocStr)) : null;
+  const slotSet = hourSlots && hourSlots.length ? new Set(hourSlots) : null;
+
+  const llRows = lifelenzDarToDailyActivityShape(await loadLifeLenzDar({ start: startDt, end: endDt, locs }))
+    .filter(r => !slotSet || slotSet.has(r.hour_slot));
+  if (llRows.length) return llRows;
+
+  const manualRaw = await loadDarRows({ daysBack: _darManualDaysBack(startDt) });
+  const filtered = manualRaw.filter(r =>
+    _inDarDateWindow(r.date, startDt, endDt)
+    && (!locSet || locSet.has(_unpadLocStr(r.loc)))
+    && (!slotSet || slotSet.has(r.hour))
+  );
+  return darRowsToDailyActivityShape(filtered);
+}
+
 // ── Pay-rate history (owner request 2026-10-15) ───────────────────────────────────────────────
 // Both tables below are role-gated at the RLS layer (get_my_role() in ('admin','owner','do') --
 // schema-lifelenz-shift-pay.sql / schema-employee-pay-rate-changes.sql), NOT just by the app's
@@ -3447,16 +3560,14 @@ export async function loadDailyActivity({ date, daysBack = 1 } = {}) {
     .order('loc')
     .order('hour_slot');
   if (error) { console.error('loadDailyActivity:', error); return []; }
-  if (data && data.length) return data;
   // QSRSoft's DAR pull has been schedule-paused since 2026-11-16 (compliance triage) with no
   // backfill since (CLAUDE.md) — qsr_daily_activity has nothing for any date after 2026-11-17, so
-  // an empty result here is now the expected case for any recent date, not a transient gap. Fall
-  // back to LifeLenz DAR, the vendor's own stand-in pull for exactly this (App.js's
-  // _stLifelenzDar), so Live Ops/Morning Brief/Curated Home aren't just silently blank for every
-  // day since the pause. See lifelenzDarToDailyActivityShape's own comment for what this can and
-  // can't honestly reconstruct.
-  const llRows = await loadLifeLenzDar({ start: target, end: target });
-  return lifelenzDarToDailyActivityShape(llRows);
+  // an empty result here is now the expected case for any recent date, not a transient gap. Falls
+  // through withDarAutoFallback's tier 2 (LifeLenz DAR, the vendor's own stand-in pull for exactly
+  // this, task #187) then tier 3 (dar_rows manual upload, last resort) so Live Ops/Morning
+  // Brief/Curated Home aren't just silently blank for every day since the pause. See that
+  // function's own header comment for the full 3-tier contract.
+  return withDarAutoFallback(data, { startDt: target, endDt: target });
 }
 
 // ── Daypart (3 Peaks) activity — auto-first replacement for the manual peaks_rows upload ──
@@ -3471,7 +3582,7 @@ export async function loadDaypartActivity(daysBack = 60) {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - daysBack);
   const cutoffStr = cutoff.toISOString().slice(0, 10);
-  return _pagedParallel({
+  const data = await _pagedParallel({
     table: 'qsr_daily_activity',
     select: 'loc,dt,hour_slot,product_sales,transactions,dt_untilserve,dt_untilstore,dt_heldtime,dt_trans_cnt,dt_carsheld,fc_untilserve,fc_untilclosedrawer,fc_trans_cnt,mfy1_untilserve,mfy1_trans_cnt,mfy2_untilserve,mfy2_trans_cnt,actual_punched_hours',
     gteCol: 'dt', gteVal: cutoffStr,
@@ -3479,6 +3590,11 @@ export async function loadDaypartActivity(daysBack = 60) {
     orderCol: 'dt', ascending: false,
     label: 'daypart activity (3 Peaks auto)',
   });
+  // withDarAutoFallback (tier 2 LifeLenz DAR, tier 3 dar_rows manual) — same compliance-pause gap
+  // as every other qsr_daily_activity reader. hourSlots keeps the fallback tiers scoped to the
+  // same 7 daypart slots tier 1 is filtered to, so a fallback hit doesn't silently widen this
+  // loader's own small-payload promise.
+  return withDarAutoFallback(data, { startDt: cutoffStr, hourSlots: ALL_DAYPART_HOUR_SLOTS });
 }
 
 // ── OEPE w/o Parked by Daypart report (owner request, 2026-11-18) — separate from "DT OEPE w/o
@@ -3504,7 +3620,7 @@ export async function loadDaypartActivity(daysBack = 60) {
 export async function loadOepeHourlyActivity(startDate, endDate, hourSlots) {
   if (!supabase) return [];
   if (!hourSlots || !hourSlots.length) return [];
-  return _pagedParallel({
+  const data = await _pagedParallel({
     table: 'qsr_daily_activity',
     select: 'loc,dt,hour_slot,dt_untilserve,dt_untilstore,dt_heldtime,dt_trans_cnt',
     gteCol: 'dt', gteVal: startDate,
@@ -3513,6 +3629,9 @@ export async function loadOepeHourlyActivity(startDate, endDate, hourSlots) {
     orderCol: 'dt', ascending: false,
     label: 'OEPE w/o parked hourly activity',
   });
+  // withDarAutoFallback, scoped to the same hourSlots this loader's own tier-1 query already
+  // filters to — see that function's header comment for the full 3-tier contract.
+  return withDarAutoFallback(data, { startDt: startDate, endDt: endDate, hourSlots });
 }
 
 export async function loadDailyActivityRange(startDate, endDate) {
@@ -3524,7 +3643,7 @@ export async function loadDailyActivityRange(startDate, endDate) {
   // legs that tell a scheduling problem (padded when written) apart from an execution one
   // (written fine, doesn't show up); this loader was missing it entirely, so both would have
   // silently resolved to a punchedHrs/0 = null ratio for every caller until this fix.
-  return fetchAll((lo, hi) => supabase
+  const data = await fetchAll((lo, hi) => supabase
     .from('qsr_daily_activity')
     // dt_transactions/is_transactions added (Task #73) -- src/engine/vlh-guide.js's
     // guideNeededHoursForRow() reads these two guest-count legs (distinct from dt_trans_cnt,
@@ -3537,6 +3656,9 @@ export async function loadDailyActivityRange(startDate, endDate) {
     .order('loc')
     .order('hour_slot')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  // withDarAutoFallback — same compliance-pause gap as every other qsr_daily_activity reader
+  // (labor-allocation.js's Labor Allocation panel is this loader's one production caller).
+  return withDarAutoFallback(data, { startDt: startDate, endDt: endDate });
 }
 
 // Single-store hourly range (dispatch #204, Store Cockpit Labor & Scheduling tab) — same
@@ -3547,7 +3669,7 @@ export async function loadDailyActivityRange(startDate, endDate) {
 export async function loadDailyActivityRangeForStore(loc, startDate, endDate) {
   if (!supabase) return [];
   const locPadded = String(loc).padStart(7, '0');
-  return fetchAll((lo, hi) => supabase
+  const data = await fetchAll((lo, hi) => supabase
     .from('qsr_daily_activity')
     .select('loc,dt,hour_slot,dt_trans_cnt,actual_punched_hours,total_needed_hours,total_scheduled_hours')
     .eq('loc', locPadded)
@@ -3556,6 +3678,9 @@ export async function loadDailyActivityRangeForStore(loc, startDate, endDate) {
     .order('dt')
     .order('hour_slot')
     .range(lo, hi), 1000, 'qsr_daily_activity');
+  // withDarAutoFallback, scoped to this one store — same compliance-pause gap as every other
+  // qsr_daily_activity reader (Store Cockpit's Labor & Scheduling tab is this loader's caller).
+  return withDarAutoFallback(data, { startDt: startDate, endDt: endDate, locs: [loc] });
 }
 
 // ── Hourly Projection Accuracy (2026-08-09) ──────────────────────────────────
@@ -3621,7 +3746,7 @@ export async function loadDtHistory(range = 90) {
   // unreachable. A failed page still surfaces _recordDataError under the 'dtHistory' label
   // (dispatch's explicit partial-failure ask), and dt_trans_cnt > 0 reaches the head-count query
   // and the fetchAll fallback path via the extraFilter param.
-  return _pagedParallel({
+  const data = await _pagedParallel({
     table: 'qsr_daily_activity',
     // dt_untilstore/dt_heldtime added (dispatch #128) — dt-speedofservice.js's DT number was
     // summing raw dt_untilserve/dt_trans_cnt directly instead of the shared, reconciled
@@ -3638,6 +3763,13 @@ export async function loadDtHistory(range = 90) {
     orderCol: 'dt', ascending: true, extraOrder: ['loc', 'hour_slot'],
     pageSize: 1000, label: 'dtHistory',
   });
+  // withDarAutoFallback (owner-reported gap, 2026-12-10: Speed of Service showing "No DT data
+  // found" for 12/09/2026 — qsr_daily_activity's own pull has had nothing since 2026-11-17, the
+  // SAME compliance pause loadDailyActivity's own fallback already handles above, just never
+  // wired into this loader). The `dt_trans_cnt > 0` filter above only applies to tier 1's own
+  // query -- tier 2/3 rows never carry that column at all, so they are never run through it; a
+  // fallback hit is filtered only by date/hour_slot, not by a column it structurally can't have.
+  return withDarAutoFallback(data, { startDt, endDt });
 }
 
 // ── eBOS monthly op supplies by store ────────────────────────────────────────

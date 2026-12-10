@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact } from '../lib/supabase.js';
+import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory } from '../lib/supabase.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
 import {
@@ -17,7 +17,7 @@ import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle } from '../components/PersonBadge.js';
-import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
 import {
   loadStaffAssignments, saveStaffAssignment, deleteStaffAssignment, setPrimaryStaffAssignment,
@@ -25,6 +25,7 @@ import {
 import { resolveScope, AssignmentCycleError } from '../engine/assignment-graph.js';
 import { isSyntheticLifelenzEmail } from '../engine/time-off.js';
 import { BulkImportTool } from './bulk-import.js';
+import { buildOrgStructureSuggestion } from '../engine/org-structure-match.js';
 
 const h    = React.createElement;
 const div  = (p,...c) => h('div',p,...c);
@@ -741,7 +742,10 @@ function RolePicker({ roles, value, onChange }) {
     }));
 }
 
-function InviteUserWizard({ orgRoles, onClose, onInvited }) {
+// Exported for direct testing (same reasoning as LocationsEditorModal's own export comment) —
+// UsersTab itself short-circuits to an empty "Connect Supabase" state when the `supabase` client
+// is null in the test environment, so mounting the wizard directly with fake props is simpler.
+export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
   const [step, setStep] = useState(1);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -756,6 +760,79 @@ function InviteUserWizard({ orgRoles, onClose, onInvited }) {
   const [sendError, setSendError] = useState('');
   const [sentTo, setSentTo] = useState(null); // null until a real invite has gone out
   const [applyNote, setApplyNote] = useState('');
+
+  // ── Org Structure pre-population (backlog item, 2026-12-10) — a SUGGESTION only, never
+  // applied until the admin clicks it. See src/engine/org-structure-match.js's own header for
+  // the full matching heuristic/confidence-tier writeup. Loaded once per wizard open; the admin
+  // isn't expected to re-upload the Org Structure workbook mid-invite, so no re-fetch on typing.
+  const [orgDirectory, setOrgDirectory] = useState([]);
+  useEffect(() => { loadOrgEmailDirectory().then(setOrgDirectory).catch(() => {}); }, []);
+  // Keyed on the typed name+email so dismissing a suggestion only hides THIS suggestion — typing
+  // a different name/email brings suggestions back.
+  const [suggestionDismissedFor, setSuggestionDismissedFor] = useState('');
+  const suggestionKey = name.trim().toLowerCase() + '|' + email.trim().toLowerCase();
+  const orgSuggestion = useMemo(() => {
+    if (suggestionKey === '|') return { type: 'none' };
+    return buildOrgStructureSuggestion({
+      name, email, directory: orgDirectory,
+      groups: { supervisorGroups: supervisorGroups(), doGroups: doGroups(), omGroups: omGroups(), operatorGroups: operatorGroups() },
+    });
+  }, [name, email, orgDirectory]);
+  const suggestionLive = orgSuggestion.type !== 'none' && suggestionDismissedFor !== suggestionKey;
+
+  const matchConfidenceLabel = (c) => c.tier === 'fuzzy'
+    ? 'fuzzy match — verify spelling'
+    : c.matchedVia.some(m => m.basis === 'email') ? 'exact email match' : 'exact name match';
+
+  // Applies one matched candidate's ROLE (+ position tag, only if that field is still blank —
+  // never overwrites something the admin already typed) to the wizard's own state. Pure UI
+  // wiring, not a save — nothing is persisted until "Send Invite" on step 5, same as every other
+  // field in this wizard.
+  const applyRoleSuggestion = (c) => {
+    if (c.roleId) setRole(c.roleId);
+    if (c.positionTag && !positionTag.trim()) setPositionTag(c.positionTag);
+  };
+  const applyStoreSuggestion = (c) => {
+    if (!c.locs || !c.locs.length) return;
+    setLocValue(c.locs.length === 1 ? { level: 'store', id: c.locs[0] } : { level: 'multi', ids: c.locs });
+  };
+
+  // One suggestion card, reused for both the Role step (field:'role') and the Stores step
+  // (field:'stores') — shows exactly what matched and how confidently (CLAUDE.md: "measure it,
+  // don't reason about it" — never claim exact when it's fuzzy, never silently pick among an
+  // ambiguous set). Returns null (renders nothing) when there's nothing actionable for THIS
+  // field, e.g. a directory_contact match has no role to suggest at all.
+  const renderOrgSuggestion = (field) => {
+    if (!suggestionLive) return null;
+    const actionable = (c) => field === 'role' ? !!c.roleId : !!(c.locs && c.locs.length);
+    const applyFor = (c) => field === 'role' ? applyRoleSuggestion(c) : applyStoreSuggestion(c);
+    const describe = (c) => field === 'role'
+      ? (orgRoles.find(r => r.id === c.roleId)?.label || c.roleId)
+      : (c.locs.length === 1 ? (STORE_NAMES[c.locs[0]] || c.locs[0]) : c.locs.length + ' stores');
+
+    if (orgSuggestion.type === 'ambiguous') {
+      const candidates = orgSuggestion.candidates.filter(actionable);
+      if (!candidates.length) return null;
+      return div({ style: { background: 'rgba(245,188,0,.08)', border: `1px solid ${AMBER}`, borderRadius: R, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: TEXT, display: 'flex', justifyContent: 'space-between' } },
+          span(null, `⚠ Multiple possible Org Structure matches for "${field === 'role' ? name || email : name || email}" — pick one, or ignore`),
+          btn({ type: 'button', onClick: () => setSuggestionDismissedFor(suggestionKey), style: { background: 'none', border: 'none', color: TEXT3, cursor: 'pointer', fontSize: 12 } }, '✕')),
+        ...candidates.map((c, i) => div({ key: i, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11, color: TEXT2, borderTop: i > 0 ? `1px solid ${BDR}` : 'none', paddingTop: i > 0 ? 6 : 0 } },
+          span(null, h('b', null, c.name), ' — ', describe(c), ' (', matchConfidenceLabel(c), ')'),
+          btn({ type: 'button', onClick: () => applyFor(c), style: { padding: '3px 9px', background: 'none', color: AMBER, border: `1px solid ${AMBER}`, borderRadius: R, fontSize: 10, fontWeight: 700, cursor: 'pointer', flexShrink: 0 } }, 'Use this'))));
+    }
+
+    const c = orgSuggestion.candidate;
+    if (!actionable(c)) return null;
+    return div({ style: { background: 'rgba(245,188,0,.08)', border: `1px solid ${AMBER}`, borderRadius: R, padding: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
+      div({ style: { fontSize: 11.5, color: TEXT2, lineHeight: 1.5 } },
+        '✨ Prefill from Org Structure: ', h('b', null, describe(c)), ' for ', h('b', null, c.name),
+        ' (', orgSuggestion.type === 'fuzzy' ? '⚠ ' : '', matchConfidenceLabel(c), ')',
+        orgSuggestion.type === 'fuzzy' && div({ style: { fontSize: 10, color: TEXT3, marginTop: 2 } }, c.matchedVia[0]?.detail)),
+      div({ style: { display: 'flex', gap: 6, flexShrink: 0 } },
+        btn({ type: 'button', onClick: () => applyFor(c), style: { padding: '5px 10px', background: AMBER, color: '#000', border: 'none', borderRadius: R, fontSize: 11, fontWeight: 700, cursor: 'pointer' } }, 'Apply'),
+        btn({ type: 'button', onClick: () => setSuggestionDismissedFor(suggestionKey), style: { padding: '5px 8px', background: 'none', color: TEXT3, border: `1px solid ${BDR}`, borderRadius: R, fontSize: 11, cursor: 'pointer' } }, '✕')));
+  };
 
   const roleObj = orgRoles.find(r => r.id === role);
   const emailValid = EMAIL_RE.test(email.trim());
@@ -896,6 +973,7 @@ function InviteUserWizard({ orgRoles, onClose, onInvited }) {
         h(Eyebrow, null, 'Step 2 of 5'),
         h(PageTitle, null, 'Role'),
         div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Sets their permission template — which panels and actions they can reach.'),
+        renderOrgSuggestion('role'),
         h(RolePicker, { roles: orgRoles, value: role, onChange: setRole })),
 
       // ── Step 3: Store / Location Scope ──────────────────────────────────────
@@ -906,6 +984,7 @@ function InviteUserWizard({ orgRoles, onClose, onInvited }) {
           ? div({ style: { fontSize: 11.5, color: TEXT3, lineHeight: 1.6, background: S2, borderRadius: R, padding: 10, border: `1px solid ${BDR}` } },
               `${roleObj?.label || role} always sees every store, regardless of this setting — level-1 roles bypass store scoping entirely. Leave this blank unless you want it on record for later.`)
           : div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Which stores’ data this person can see. Leave blank for every store — pick specific stores, or a whole patch at once, to restrict it.'),
+        renderOrgSuggestion('stores'),
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Accessible Stores (blank = all)'),
           h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue }))),
