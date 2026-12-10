@@ -13,6 +13,7 @@ import {
   SCOREBOARD_METRICS, DEFAULT_VISIBLE_METRIC_IDS, computeShiftScoreboardTiles,
   computeShiftPaceVsPlan, shiftDivergenceFlag, shiftCashIntegrityFlag,
 } from '../engine/shift-scoreboard.js';
+import { Eyebrow, PageTitle } from '../components/PersonBadge.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -42,6 +43,15 @@ function tileStatus(tile) {
 }
 const STATUS_COLOR = { good: 'var(--good,#10b981)', watch: 'var(--amber,#f59e0b)', neutral: 'var(--text3,#6b7280)' };
 
+// Daybreak pass (2026-12-10): checked against `StatusPill` and declined. The on-target/off-
+// target read here is a LEFT-BORDER accent on a label+number stat card, not a pill-shaped status
+// badge -- the same "stat card" idiom AAG's own write-up repeatedly declined collapsing into
+// `StatusPill` (that would mean replacing the real number with a pill, or bolting a redundant
+// pill onto a tile that already colors its own border). The label line above the number is
+// already the exact small-uppercase-text3 shape this file's own `Eyebrow` conversion above uses,
+// but it has no bold title paired after it here (the thing paired after it is a colored NUMBER,
+// not a title) -- same reasoning the real `Eyebrow`+`PageTitle` conversion above does NOT apply
+// to `RollupStat`-shaped label+number tiles elsewhere in this file-family.
 function MetricTile({ tile }) {
   const status = tileStatus(tile);
   return div({ style: {
@@ -160,8 +170,13 @@ export function ShiftScoreboardFormat({ ds, loc, storeName }) {
   return div(null,
     div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, position: 'relative' } },
       div(null,
-        div({ style: { fontSize: 11, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--text3,#6b7280)' } }, 'Shift Scoreboard'),
-        div({ style: { fontSize: 18, fontWeight: 800, color: 'var(--text,#111827)', marginTop: 2 } }, storeName || loc),
+        // Daybreak pass (2026-12-10) -- a genuine 1:1 match, converted (same reasoning as the
+        // altitude-view header in curated-home.js's own generic Checklist/Bullets/Narrative
+        // branch): a small uppercase label directly above a big bold title is the exact shape
+        // every real `Eyebrow`+`PageTitle` call site in the codebase uses, in that order.
+        // `size:18`/explicit `color` preserve this card's own existing sizing/color.
+        h(Eyebrow, null, 'Shift Scoreboard'),
+        h(PageTitle, { size: 18, color: 'var(--text,#111827)' }, storeName || loc),
         div({ style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 } },
           span({ style: {
             width: 6, height: 6, borderRadius: '50%', background: 'var(--good,#10b981)', flex: '0 0 auto',

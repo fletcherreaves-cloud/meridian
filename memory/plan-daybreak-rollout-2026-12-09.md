@@ -37,7 +37,8 @@ idioms; forcing a shared component onto markup that is a different, already-esta
 | **At A Glance (`src/views/at-a-glance.js`)** | **done (5th pass, full redesign)** | First panel outside the Time Off cluster. First pass was a narrow 1:1 swap the owner correctly called invisible on a live screenshot; 2nd pass extended `PageTitle` and restructured the 9 tile section headers (owner: "i want to do this"); 3rd pass pulled the real mockup spec from its source markup and restyled the one front-door tile that genuinely fit the hero-number shape (`VisitReadinessTile`); 4th pass went back through the other 6 front-door tiles at the sub-tile level and found 3 genuine smaller `StatusPill` conversions. 5th pass (below) is the full redesign the owner asked for after seeing the 4th pass live — a new shared radius token applied to all 20 top-level cards, and a shared card-header renderer unifying the front-door tiles' header shape with the section headers'. Owner, after the 2nd pass: **"still much more to do on aag to match mockup though. i really want to do this."** Owner, after the 3rd pass: **"keep going on the remaining 6 tiles."** Owner, after the 4th pass: **"can you take a step back on aag and reenvision it based on the mockup... redesign the whole thing from scratch if you need too. i feel like we are trying to save the existing painfully a litle at a time."** |
 | **Task Queue (`src/views/task-queue.js`)** | **done (narrow)** | v6.023. See write-up below — 2 of 4 badge functions converted, the tab bar converted, the rest checked and left with reasons recorded. |
 | **App top bar (`src/app/shell.js`, `AppTopbar`/`NotificationBell`/`ProfileMenu`)** | **done (narrow)** | v6.027. Owner, after the AAG 5th pass: "getting closer! dont forget title bar" — the app-wide shell chrome, not AAG. See write-up below — scope-filter pills converted to `CapsuleToggle`, a shared circular-icon-toggle helper extracted, 3 things checked and declined with reasons. |
-| Everything else (~90 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
+| **"Four Decks" home screens (`src/views/curated-home.js` + `game-plan-view.js`/`patch-plan-view.js`/`bridge-view.js`/`operator-ledger-view.js`/`shift-scoreboard-view.js`)** | **done (narrow)** | v6.031. See write-up below — 2 genuine `Eyebrow`+`PageTitle` conversions, 1 structural decision flagged for the owner (not made unilaterally), everything else checked and declined with reasons recorded in code. |
+| Everything else (~89 other panels) | not started | Convert opportunistically, next time one of them is already being touched for its own reason — not a queue to work through. |
 
 ## At A Glance — what actually matched, and what didn't (2026-12-09)
 
@@ -761,3 +762,156 @@ pixel, and three honest declines with the mockup-vs-existing-decision reasoning 
 site rather than silently skipped. The sidebar's own logo/wordmark lockup was confirmed to already
 exist and already match the idiom, so nothing needed to be added there. No data-fetching, RBAC/
 permission gating, or nav wiring touched anywhere in this pass.
+
+## "Four Decks" home screens — what converted, what didn't, and what's flagged for the owner (2026-12-10, v6.031)
+
+Target: `src/views/curated-home.js` (the daily landing screen most roles see first after login,
+including its own generic Checklist/Bullets/Narrative branch) and the 5 format components it
+dispatches to — `game-plan-view.js` (GM/SM/AM/DM), `patch-plan-view.js` (DO/OM/Area Supervisor),
+`bridge-view.js` (District/VP/Owner/Admin), `operator-ledger-view.js` (self-identified Operator),
+and `shift-scoreboard-view.js` (SM/AM/DM shift-level, a 5th dispatched format alongside the 4
+named "Decks" — included since `curated-home.js` dispatches to it the exact same way, confirmed by
+grepping its own `FORMATS`/import list before scoping this pass). No owner live-feedback loop
+running this pass (owner signed off for the evening) — per the dispatch's own instruction, this
+stayed a bounded opportunistic pass, not an AAG-5th-pass-style from-scratch redesign.
+
+All 6 files were read in full before any change — this surface had zero Daybreak component
+imports going in (confirmed: grepping `at-a-glance.js`/`shell.js`-style Daybreak names against
+these 6 files returned nothing before this pass).
+
+**Converted (2 genuine `Eyebrow`+`PageTitle` matches):**
+
+- `curated-home.js`'s own generic Checklist/Bullets/Narrative header (the `altitudeLabel + ' view'`
+  line + `'Today's focus'` line, rendered when no altitude-specific Deck format is active). A
+  small uppercase context line directly above a big bold title, in that exact order — the precise
+  pairing every real `h(Eyebrow` call site in the whole codebase already uses (verified by
+  grepping every one before converting, not assumed: every single site is immediately followed by
+  `h(PageTitle`). `size:20`/explicit `color` preserve the card's own existing sizing/color, the
+  same backward-compatible props the AAG hero-title conversion added to `PageTitle` for exactly
+  this reason.
+- `shift-scoreboard-view.js`'s own card header ("Shift Scoreboard" eyebrow + store name title) —
+  same shape, same reasoning. `size:18`.
+
+Both conversions were checked against their own tests first: `curated-home-panel.test.js` and
+`curated-home-shift-scoreboard.test.js` both assert on `container.textContent` (e.g. `toContain('Store
+view')`, `toContain('Shift Scoreboard')`), never on the exact DOM tag or inline style — `Eyebrow`/
+`PageTitle` still render that same text as a `<div>`'s children, so both pass unchanged.
+
+**Flagged for the owner, not converted (a genuine shape match blocked by color, not shape):**
+
+- `curated-home.js`'s `formatPicker` (Game Plan / Shift Scoreboard / The Patch / The Bridge / The
+  Ledger / Checklist-or-Bullets-or-Narrative) and its smaller sibling `dataViewPicker`
+  (Checklist/Bullets/Narrative). Structurally these ARE `CapsuleToggle`: one shared neutral pill
+  container, borderless buttons, only the active one filled — not the "each option its own
+  always-filled chip" idiom AAG's write-up declined elsewhere (verified: the container itself
+  carries the background, inactive buttons are `transparent`, matching `CapsuleToggle`'s
+  contract, not the AAG-declined one). What blocks a real conversion is color: `CapsuleToggle` is
+  hardcoded to the mockup's literal black/white active fill (`var(--text)`/`var(--surf)`, no tone
+  prop), while both of these pickers deliberately fill their active chip with
+  `var(--gold,#f5bc00)` — this app's real, shipped brand accent (CLAUDE.md: "Accent #f5bc00
+  (McDonald's gold)") — used consistently as the "this one is selected" cue in both pickers.
+  Grepped the whole codebase for this exact gold-active-fill shape before deciding: it appears
+  nowhere outside these two call sites, so it is not a second widely-established idiom to defer
+  to, but forcing `CapsuleToggle` on would silently swap the brand-gold selection cue for black/
+  white here while every OTHER "what's selected" cue in this same file (`scopeTag`'s amber
+  border) stays gold — a real, visible regression, not a tidy-up — and converting only one of the
+  two identical siblings would create a NEW mismatch between them that doesn't exist today.
+  Recorded directly in the code at both call sites rather than decided silently either way. Two
+  honest options for the owner, neither taken here: (a) add an optional tone/accent prop to
+  `CapsuleToggle` so a caller can request the gold fill without losing the shared component, or
+  (b) treat this gold-pill selector as this file's own established idiom (same status
+  `PanelControls.js`'s bordered-amber-pill already has) and leave it alone.
+
+**Checked, deliberately NOT converted, reason recorded as a code comment at each site (not just
+here):**
+
+- **No `Avatar` conversions anywhere in this file-family.** Every row across all 6 files is
+  per-store or per-operator-GROUP — `operatorGroups()` (`constants.js`) maps an operator-group
+  name to a list of store locs, a franchise/business entity, never an individual person (checked
+  directly before deciding, not assumed). `operator-ledger-view.js`'s `PeerBar` ("You" vs. an
+  operator name) is the closest-looking candidate and is still a business-entity comparison, not
+  a person row. Same finding the AAG and Task Queue write-ups already recorded for their own
+  files — this whole "Four Decks" family inherits it too.
+- **~15 standalone small-uppercase section labels** ("Patch Standings", "Your patch, right now",
+  "Needs you today", "By state, right now", "Who needs coaching this week", "Needs attention
+  today", "Where you stand among the operators", "Your regions, right now", etc., across
+  `patch-plan-view.js`/`bridge-view.js`/`operator-ledger-view.js`) were checked against `Eyebrow`
+  and declined as a group, with one comment recorded in `patch-plan-view.js` covering the
+  pattern and shorter pointer-comments in the other two files. Grepped every real `Eyebrow` call
+  site in the codebase first: every one is immediately followed by `PageTitle` — `Eyebrow` is
+  always the small half of a two-line eyebrow-then-title PAIR, never used standalone. These
+  labels are a different, already-established idiom (a standalone section/card header with a
+  map, list, or number following it, never a bold title) used identically ~15+ times across this
+  whole file-family — converting them to a bare `Eyebrow` with nothing paired after it would be a
+  usage this component has never been asked to do anywhere else in the codebase, exactly the
+  "force a shared component onto a different shape" this dispatch's discipline warns against.
+- **The 4 main screen headers** (`game-plan-view.js`'s greeting line, `patch-plan-view.js`'s "Your
+  Patch", `bridge-view.js`'s "The Bridge", `operator-ledger-view.js`'s scope-label line) — each a
+  bold title FIRST, then a plain (non-uppercase) live stats sentence second. This is the INVERSE
+  order from `Eyebrow`+`PageTitle` (small-then-big), not a re-sizing of the same shape, and the
+  second line is a live, changing sentence ("Durant · Tue, Dec 10 · 2 flags"), never a fixed
+  context label the way every real `Eyebrow` call site is — forcing it through `Eyebrow` would
+  also uppercase a live sentence, a real readability regression, not a tidy-up. One comment
+  recorded in `game-plan-view.js` covers all 4 (same shape, same reasoning).
+- **`PriorityCard` (`game-plan-view.js`) and `TodaysPatternCard` (`bridge-view.js`)** — their
+  "small uppercase label above a big bold `<h2>`" shape looks close to `Eyebrow`+`PageTitle` at a
+  glance but fails on three real, independent differences: the label is SEVERITY-colored
+  (crit/amber/good), which `Eyebrow`'s fixed `var(--text3)` can't represent; the title uses a
+  responsive `clamp(17px,2.6vw,21px)` size at weight 700 (`PageTitle`'s `size` prop takes a plain
+  px number, not a clamp() string, and stretching it for one caller would be prop-per-caller
+  creep); and it's a semantic `<h2>`, while `PageTitle` always renders a `<div>` (a real, if
+  small, heading-semantics regression to swap). One comment, two sites.
+- **`StatTile` (`curated-home.js`) and `MetricTile` (`shift-scoreboard-view.js`)** — label+number
+  stat cards (the AAG-declined "stat card" idiom, not `StatusPill`/`Eyebrow`): the label is
+  severity-colored or paired with a colored NUMBER rather than a bold title, so neither a pill
+  nor an eyebrow-title pair applies without dropping real information.
+- **Per-row severity dots** (`patch-plan-view.js`'s `NeedsAttentionList`/`TerritoryMap`) — bare
+  colored dots with no label text beside them to put inside a `StatusPill`; the row's own name/
+  `why` text already carries the reason. Same "would mean inventing a label the markup doesn't
+  have" reasoning the AAG 4th pass used for `ManualPullTriggersTile`'s own bare dot.
+- **Store-identity chips** (`curated-home.js`'s `ItemCard`) and **the View-As-Role `scopeTag`
+  badge** — pill-shaped, but identify a STORE or a simulated scope, never a good/warn/crit/muted
+  state; `StatusPill`'s tone enum has nothing real to map an identity tag onto (same reasoning
+  Task Queue's `TypeBadge`/`CategoryBadge` write-up used), and `StatusPill` also forces
+  `textTransform:'uppercase'`, which would turn "Durant" into "DURANT" for no reason.
+- **`WeekLegend` (`game-plan-view.js`)** — a static 3-entry legend (dot + plain text, never a
+  pill background) explaining what the week-bar colors mean, not a status badge on a specific
+  row. Different, already-established "legend key" idiom.
+- **The "reviewed" toggle (`game-plan-view.js`'s `ActionsCard`)** — checked against `IconButton`
+  and declined: `IconButton` is a circle that fires a one-shot action; this is a rounded-SQUARE
+  checkbox (a deliberate checkbox metaphor) whose fill toggles to reflect PERSISTED state across
+  renders — different shape, different semantics, not a variant of the same component.
+- **Panel contract:** already compliant. `curated-home` is `route:true` in `panel-registry.js`;
+  the one modal in this family (`SpotCheckRulerModal`) already uses `ModalShell`, no hand-rolled
+  backdrop anywhere; no `<table>` element anywhere in these 6 files, so no wide-table mobile-
+  scroll fix is needed; no `rgba(255,255,255,X)` hardcodes found (grepped all 6 files). Nothing
+  to fix opportunistically here.
+
+**Net effect:** 2 real, non-forced structural conversions reusing existing components exactly as
+built for the AAG hero-title case; 1 genuine shape-match blocked by a missing color-tone option on
+`CapsuleToggle`, flagged for the owner rather than decided unilaterally either way; roughly a
+dozen other checked candidates declined with the specific reason recorded as a code comment at
+each exact spot, not only here. No data-fetching, RBAC/`accessible_locs` scoping, or nav/drill-
+through wiring touched anywhere in this pass — every edit is a header/label render change.
+
+**Verification:** `npm run build` clean; eager-payload budget **786.52 KB of 850 KB** (v6.030's
+baseline was 786.54 KB — effectively flat; both conversions reuse `Eyebrow`/`PageTitle`, already
+loaded by the eager entry chunk via `at-a-glance.js`'s own prior use of them, so neither adds a
+new eager dependency). Full `npx vitest run` green, **1091 test files / 10348 tests** (one
+expected, unrelated failure along the way — `changelog-latest-sync.test.js` flagged
+`changelog-latest.js` as stale after this version's own changelog entry was added; fixed by
+running `node scripts/gen-changelog-latest.mjs --write`, then re-confirmed green on a second full
+run). **Visual verification, not code review alone:** `npm run dev` + a scratch Playwright/
+Chromium harness (`/opt/pw-browsers/chromium`, headless, `--no-sandbox`) mounted the REAL
+`CuratedHomePanel` (`role:'gm'`, `ds:{}`, clicking through to its Checklist/Bullets/Narrative
+branch, the same recipe `curated-home-panel.test.js` already uses) and the REAL
+`ShiftScoreboardFormat` — not reimplementations — at 1440×1400 (desktop) and 390×1400 (phone),
+`data-theme="daybreak"`, both `data-mode="light"` and `"dark"`. Confirmed directly from the
+images: both converted headers render the small-uppercase-eyebrow-then-bold-title shape
+correctly in all 4 combinations, no washed-out or invisible text in dark mode, no horizontal
+overflow at phone width, and the flagged gold-active-fill format/data-view pickers render exactly
+as described (a shared neutral pill with one solid gold-filled active chip), visually confirming
+the CapsuleToggle finding above. One benign `404` console message (an unrelated static asset, not
+from either converted component). Scratch harness files (`__daybreak_harness.jsx`,
+`__daybreak_verify.html`, a throwaway shoot script) were deleted before committing — never part
+of the diff.

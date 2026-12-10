@@ -59,6 +59,7 @@ import { BridgeFormat } from './bridge-view.js';
 import { OperatorLedgerFormat, stateLabel } from './operator-ledger-view.js';
 import { freshCountSessionPrompts } from '../engine/spot-check-ruler.js';
 import { SpotCheckRulerModal } from './spot-check-ruler-view.js';
+import { Eyebrow, PageTitle } from '../components/PersonBadge.js';
 
 const h = React.createElement;
 const div  = (p, ...c) => h('div', p, ...c);
@@ -146,6 +147,14 @@ const SEV_DOT   = { RED: '!', AMBER: '~', GREEN: '✓' };
 
 // ── Phase 2 shared pieces: summary header + item tile ───────────────────────────────────────
 
+// Daybreak pass (2026-12-10, memory/plan-daybreak-rollout-2026-12-09.md): checked against
+// `Eyebrow` and declined. `label` here is severity-COLORED (red/amber/green, matching the dot
+// beside it), not `Eyebrow`'s fixed muted `var(--text3)` -- forcing it through `Eyebrow` would
+// drop the color cue that's the whole point of this tile (same reasoning the AAG 4th pass used
+// for not collapsing a colored stat number into a pill). Also no paired `PageTitle` follows it
+// (the big number below is a bare `span`, not styled as a title) -- see the real Eyebrow+PageTitle
+// conversion lower in this file (the altitude-view header) for the shape this one is NOT.
+//
 // Real store counts, not just a colored icon -- CLAUDE.md's "Voice by role" rule requires the
 // exact number to stay visible next to any plain-language/graphical framing.
 function StatTile({ sev, count, label }) {
@@ -193,6 +202,17 @@ function DrillLink({ ruleId, onNav }) {
   }, 'Go to ' + RULE_PANEL_LABEL[panelId] + ' →');
 }
 
+// Daybreak pass (2026-12-10): the store-name chips below were checked against `StatusPill` and
+// declined -- they identify a STORE, not a status/severity (no good/warn/crit/muted meaning),
+// so `StatusPill`'s tone enum has nothing real to map them onto (same "category tag, not a
+// severity" reasoning Task Queue's `TypeBadge`/`CategoryBadge` write-up used). `StatusPill` also
+// forces `textTransform:'uppercase'`, which would turn a mixed-case store name like "Durant"
+// into "DURANT" for no reason. Left as a plain identity tag. The icon badge just below (a 26px
+// rounded-square box holding an emoji/dot) was checked against `Avatar` too -- it's a severity
+// glyph, not a person's initials, and this whole panel has no per-person rows for `Avatar` to
+// attach to (same finding as At A Glance's and Task Queue's own write-ups: everything here is
+// per-store or per-operator-group, never per-person).
+//
 // One tile, reused by both Checklist and Bullets (the owner's "tiles/mini tiles" ask) -- severity
 // color as a left accent + tinted background, icon badge, store chips, optional drill-through.
 function ItemCard({ it, onNav, compact }) {
@@ -721,6 +741,25 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
   // without waiting on (or depending on) that network round trip.
   const effectiveFormat = formatFitsAltitude(format) ? format : defaultFormat;
   const visibleFormats = FORMATS.filter(f => formatFitsAltitude(f.id));
+  // Daybreak pass (2026-12-10) -- FLAGGED, NOT CONVERTED, per that dispatch's own instruction to
+  // surface a structural call rather than make it unilaterally. `formatPicker` (and
+  // `dataViewPicker` just below it) are STRUCTURALLY a close match for `CapsuleToggle`: one
+  // shared neutral pill container, borderless buttons, only the active one filled -- not the
+  // "each option its own always-filled chip" idiom AAG's write-up declined elsewhere. The thing
+  // that blocks a real conversion is color, not shape: `CapsuleToggle` hardcodes its active fill
+  // to `var(--text)`/`var(--surf)` (the mockup's literal black-on-white, confirmed byte-for-byte
+  // in the App-top-bar pass) with no prop to choose a different tone, while this picker (and its
+  // sibling below) deliberately fills the active chip with `var(--gold,#f5bc00)` -- this app's
+  // actual shipped brand accent (CLAUDE.md: "Accent #f5bc00 (McDonald's gold)"), used here as the
+  // "this one is selected" cue, consistently, in BOTH of this file's own pill-selectors. Grepped
+  // the whole codebase for this exact gold-active-fill shape before deciding: it appears nowhere
+  // else, so it's not a second widely-established idiom to defer to -- but forcing `CapsuleToggle`
+  // on would silently swap the brand-gold selection cue for a black/white one here, while every
+  // other "what's currently selected" cue in this same file (`scopeTag`'s amber border, the format
+  // picker's own active state) stays gold -- a real, visible regression, not a tidy-up. This is a
+  // genuine decision for the owner: either (a) add an optional tone/accent prop to `CapsuleToggle`
+  // so a caller can request the gold fill without losing the shared component, or (b) treat this
+  // gold-pill selector as this file's own established idiom and leave it alone. Not decided here.
   const formatPicker = div({ style: { display: 'flex', alignItems: 'center', gap: 6, background: 'var(--surf2,#f3f4f6)', border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 999, padding: '4px' } },
     ...visibleFormats.map(f => h('button', {
       key: f.id, type: 'button', onClick: () => pickFormat(f.id),
@@ -736,6 +775,9 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
   // Checklist/Bullets/Narrative is ever on screen at once; this is how they change which one.
   // Deliberately small/secondary styling vs. formatPicker above -- this is a sub-choice within the
   // single "dataview" entry, not a peer of Game Plan/The Patch/The Ledger.
+  // Same CapsuleToggle shape-match / gold-color-block flagged on formatPicker above applies here
+  // too (not re-explained) -- the two must stay in sync, so a future answer to that flagged
+  // question has to cover both or it creates a new mismatch between them.
   const dataViewPicker = div({ style: { display: 'flex', justifyContent: 'flex-end', marginBottom: 10 } },
     div({ style: { display: 'flex', alignItems: 'center', gap: 4, background: 'var(--surf2,#f3f4f6)', border: '1px solid var(--bdr,#e5e7eb)', borderRadius: 999, padding: '3px', fontSize: 10 } },
       span({ style: { fontSize: 10, color: 'var(--text3,#6b7280)', fontWeight: 600, padding: '0 6px' } }, 'View'),
@@ -783,6 +825,10 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
   // confirming exactly which real store/patch this view has been narrowed to, alongside the
   // global ViewAsBanner (shell.js) that already names the simulated ROLE. Renders nothing when
   // viewAsScope isn't set (every real, non-simulated login).
+  // Daybreak pass (2026-12-10): checked against `StatusPill` and declined -- this tag identifies
+  // WHICH store/patch is being simulated (an identity badge), not a good/warn/crit/muted state,
+  // so there's no tone to map it onto. Same "category tag, not a severity" reasoning as the
+  // ItemCard store chips above.
   const scopeTag = viewAsScope && (altitude === 'store' || altitude === 'patch') && span({
     style: { fontSize: 11, fontWeight: 700, color: 'var(--amber,#f5bc00)', background: 'var(--surf2,#f3f4f6)',
       border: '1px solid var(--amber,#f5bc00)', borderRadius: 999, padding: '3px 10px' },
@@ -931,9 +977,18 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
     renderRulerPrompt(), rulerModal,
     div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 10, marginBottom: 16 } },
       div(null,
-        div({ style: { fontSize: 11, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--text3,#6b7280)' } },
-          altitudeLabel + ' view'),
-        div({ style: { fontSize: 20, fontWeight: 800, color: 'var(--text,#111827)', marginTop: 2 } }, 'Today’s focus'),
+        // Daybreak pass (2026-12-10) -- a genuine 1:1 match, converted. This is a small uppercase
+        // context line directly above a big bold title: the exact pairing every real `Eyebrow`
+        // call site in the codebase uses (verified by grepping every `h(Eyebrow` site before
+        // converting, not assumed -- every one of them is immediately followed by `h(PageTitle`).
+        // Nowhere else in this file-family has that same paired shape: the Game Plan/Patch/
+        // Bridge/Ledger headers below put the big bold title FIRST and a plain (non-uppercase)
+        // descriptive sentence second -- inverted order, not this shape, correctly left alone
+        // (see each format file's own header for that reasoning). `size:20`/explicit `color` keep
+        // this card's own existing sizing/color -- the same backward-compatible props the AAG
+        // hero-title conversion (2026-12-09) added to `PageTitle` for exactly this reason.
+        h(Eyebrow, null, altitudeLabel + ' view'),
+        h(PageTitle, { size: 20, color: 'var(--text,#111827)' }, 'Today’s focus'),
         div({ style: { fontSize: 12, color: 'var(--text3,#6b7280)', marginTop: 3 } },
           bodyReady
             ? summary.totalFlags + ' flag' + (summary.totalFlags !== 1 ? 's' : '') + ' · ' + items.length + ' item' + (items.length !== 1 ? 's' : '') + ' at ' + altitudeLabel.toLowerCase() + ' altitude'

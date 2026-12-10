@@ -33,6 +33,12 @@ const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 
+// Daybreak pass (2026-12-10): this file's own standalone section labels ("By state, right now",
+// "Who needs coaching this week", "Needs attention today") were checked against `Eyebrow` and
+// declined for the same reason recorded once in patch-plan-view.js (grepped every real `Eyebrow`
+// call site -- always paired with a `PageTitle` right after; these have no paired title, a map/
+// list/card grid follows instead -- not re-explained per-instance here).
+//
 // A real stream name + its own measured age, or nothing at all when every loaded stream is
 // healthy — reuses worstStream() verbatim (via districtDataHealth), never a second, possibly-
 // disagreeing freshness read. Drills to the real Stream Health panel (v5.908), not a summary.
@@ -62,6 +68,9 @@ function DataHealthBanner({ stream, onNav }) {
 // stores flagging Staffed-Slow"), or an honest all-clear with the one real district number
 // (today's dollar-weighted vs-LY) when nothing is flagged. Never invents a problem, never
 // claims a time window (e.g. "this week") the underlying number doesn't actually cover.
+// Same colored-label / clamp()-title / <h2>-vs-<div> three-way mismatch against `Eyebrow`+
+// `PageTitle` recorded once on game-plan-view.js's `PriorityCard` applies here verbatim -- this
+// card shares that exact shape (checked and declined, not re-explained here).
 function TodaysPatternCard({ item, rollup, onNav }) {
   if (item) {
     const panelId = RULE_PANEL[item.ruleId];

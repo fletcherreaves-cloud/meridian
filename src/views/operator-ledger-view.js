@@ -38,6 +38,15 @@ export function RegionCard({ region, onPick }) {
   );
 }
 
+// Daybreak pass (2026-12-10): checked against `Avatar` and declined. Each row here (`'You'` or
+// an operator name) identifies an OPERATOR GROUP -- a franchise/business entity from
+// `constants.js`'s `operatorGroups()` map (operator name -> list of store locs), never an
+// individual person -- confirmed by reading `operatorGroups()`'s own shape before deciding, not
+// assumed. Same finding as every other file in this family (At A Glance's and Task Queue's own
+// write-ups): this whole screen is per-store/per-operator-group, with no per-person row for
+// `Avatar` to attach to. This file's own standalone section labels ("Where you stand among the
+// operators", "Your regions, right now", "Needs you today") were checked against `Eyebrow` and
+// declined for the same reason recorded in patch-plan-view.js.
 function PeerBar({ peers }) {
   if (!peers.length) return null;
   const maxPct = Math.max(1, ...peers.map(p => p.vsLYPct ?? 0));
