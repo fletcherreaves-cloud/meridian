@@ -351,6 +351,10 @@ import { MetricLineagePanel } from '../views/metric-lineage.js';
 // exports. Either way, one-pager.js never reaches the entry chunk.
 const FormsLibraryPanel = lazyPanel(() => import('../views/forms-library.js').then(m => ({ default: m.FormsLibraryPanel })), 'forms-library');
 const SignalsPanel = lazyPanel(() => import('../views/signals.js').then(m => ({ default: m.SignalsPanel })), 'signals');
+// Live Ops -- relocated out of Signals into its own panel (2026-12-11, owner decision). Lazy
+// like every other routed panel; live-ops.js itself re-imports LiveOpsTab from signals.js, so
+// this stays a separate chunk from Signals' own.
+const LiveOpsPanel = lazyPanel(() => import('../views/live-ops.js').then(m => ({ default: m.LiveOpsPanel })), 'live-ops');
 import { SmartTargetsPanel } from '../views/smart-targets.js';
 import { LaborAnalysisPanel } from '../views/labor-analysis.js';
 // #232: PaceToTargetPanel's only real weight is CurrentMonthPaceSection (analytics.js) — a
@@ -1628,8 +1632,10 @@ function App() {
   // showSchedHub — Dispatch #55 Part B: replaced by routePanel==='sched-hub' (see routePanel above).
   const [schedTab, setSchedTab] = useState('scheduling');
   // signalsTab (dispatch #195, 2026-08-28) — same lifted-tab pattern as schedTab/planningTab
-  // above. The retired corr-explorer id redirects into Signals' 'corr' tab via this.
-  const [signalsTab, setSignalsTab] = useState('liveops');
+  // above. The retired corr-explorer id redirects into Signals' 'corr' tab via this. Default
+  // changed 'liveops' -> 'projacc' (2026-12-11, Live Ops relocation) — 'liveops' no longer
+  // exists as a Signals tab at all (see signals.js's SIGNALS_TAB_IDS).
+  const [signalsTab, setSignalsTab] = useState('projacc');
   // crewTab (dispatch #197, 2026-08-28) — same lifted-tab pattern as schedTab/signalsTab above,
   // for the merged Crew Schedule/Time Punches page. 'time-punches' was its own route:true
   // registry entry before this dispatch folded it into 'crew-schedule' as a Punches tab (see
@@ -5583,7 +5589,12 @@ function App() {
         // panel-registry.js's comment on this id.
         if(modal==='corr-explorer')  perm('analytics.store')&&(setSignalsTab('corr'),goRoute('signals'));
         if(modal==='unified-targets') perm('analytics.store')&&(setPlanningTab('targets'),goRoute('planning'));
-        if(modal==='signals')        perm('analytics.store')&&(setSignalsTab('liveops'),goRoute('signals'));
+        // 'signals' used to force the Live Ops tab open (setSignalsTab('liveops')) -- Live Ops
+        // moved to its own standalone panel (owner decision 2026-12-11: it's a real-time
+        // operational tool, not a correlation-discovery one, and didn't belong in Signals), so
+        // this now just opens Signals at its own (now 'projacc') default landing tab.
+        if(modal==='signals')        perm('analytics.store')&&goRoute('signals');
+        if(modal==='live-ops')       perm('analytics.store')&&goRoute('live-ops');
         if(modal==='smart-targets-v2')perm('analytics.store')&&(setPlanningTab('smart'),goRoute('planning'));
         if(modal==='labor-analysis')  perm('analytics.store')&&(setSchedTab('analysis'),goRoute('sched-hub'));
         if(modal==='labor-allocation') perm('analytics.store')&&(setSchedTab('allocation'),goRoute('sched-hub'));
@@ -5973,6 +5984,14 @@ function App() {
         title:'📡 Signals',
         onBack:()=>goBack(),
       }, h(SignalsPanel,{ds,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab,canSeeAnalystTabs:perm('analytics.signalsLab')})),
+      // Live Ops -- relocated out of Signals (2026-12-11, owner decision) into its own routed
+      // panel. darRows/refreshDar are the SAME variables App.js already keeps in scope for the
+      // Signals case just above (and for MorningBriefPanel/CuratedHomePanel below) -- no new
+      // prop plumbing needed.
+      routePanel==='live-ops'&&h(RoutePanelShell,{
+        title:'⚡ Live Ops',
+        onBack:()=>goBack(),
+      }, h(LiveOpsPanel,{darRows,refreshDar})),
       routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',

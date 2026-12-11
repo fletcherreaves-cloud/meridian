@@ -15,19 +15,18 @@ const SHELL = readFileSync(new URL('../app/shell.js', import.meta.url), 'utf8');
 
 const dispatchIds = () => {
   const i = APP.indexOf('onOpenModal: (modal) => {');
-  // Window bumped 20000 -> 22000 (2026-12-06, RBAC audit task #88): same trap the 16000->20000
-  // bump's own comment already warned about, hit again -- explanatory comments added to three
-  // existing dispatch lines (data-manager/stream-health's perm rename, priority-brief's perm
-  // fix) pushed 'forms-library' (end offset 20320) out of the 20000-char window, failing this
-  // test with the same misleading "unopenable" message. Measured this time (bounded correctly by
-  // the SECOND, unrelated 'onOpenModal: (modal) => {' occurrence at relative offset 22346, not by
-  // scanning to EOF, which would wrongly sweep in later/nested onOpenModal handlers' own
-  // modal==='...' branches): the dispatcher's last real branch ('forms-library') ends at offset
-  // 20320 -- 22000 leaves ~1,680 chars of headroom, not a re-measured exact fit either.
+  // Window bumped 22000 -> 24000 (2026-12-11, Live Ops relocation): same trap the previous two
+  // bumps' own comments already warned about, hit again -- the new 'live-ops' dispatch line
+  // (plus its explanatory comment) added to the 'signals' handler pushed the dispatcher's last
+  // real branch ('forms-library') to end offset 22367, out of the 22000-char window, failing
+  // this test with the same misleading "unopenable" message. Measured this time (bounded
+  // correctly by the SECOND, unrelated 'onOpenModal: (modal) => {' occurrence, not by scanning
+  // to EOF, which would wrongly sweep in later/nested onOpenModal handlers' own modal==='...'
+  // branches): 24000 leaves ~1,600 chars of headroom, not a re-measured exact fit either.
   // Re-measure (see the node snippet this comment summarizes: find i and the NEXT
   // 'onOpenModal: (modal) => {' occurrence, slice between them, matchAll `modal\s*===\s*'...'`,
   // check the last match's end offset) before assuming this headroom still holds.
-  const seg = APP.slice(i, i + 22000);
+  const seg = APP.slice(i, i + 24000);
   return new Set([...seg.matchAll(/modal\s*===\s*'([a-z0-9:_-]+)'/g)].map(m => m[1]));
 };
 // Dispatch #54 Job A moved most nav items from literal onOpenModal('id') call sites to
@@ -405,10 +404,16 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // 73 -> 74 (re-measured programmatically against the array below, not trusted from this
     // comment's own prior running tally, which had already drifted from the real count before
     // this edit -- see CLAUDE.md's standing warning about narrative comments like this one).
+    // 2026-12-11: 'live-ops' (Live Ops) is a brand-new route:true/kind:'nav' panel-registry
+    // entry -- NOT a new feature, a relocation: the real LiveOpsTab component (src/views/
+    // signals.js, unchanged) moved out from under the Signals panel into its own standalone
+    // panel (owner decision -- see src/views/live-ops.js's header comment). route:true/
+    // kind:'nav' from day one, matching what it already effectively was as Signals' default
+    // landing tab (74 -> 75).
     expect(ROUTE_IDS.slice().sort()).toEqual([
       'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
       'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-exceptions', 'forecast-reports', 'forms-completion', 'graded-visits',
-      'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'legal', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
+      'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'legal', 'live-ops', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
       'operator-summary', 'pay-rate-history', 'perf-reviews', 'planning', 'price-change-impact', 'pricing-engine', 'proj', 'promo-roi', 'ranking',
       'report', 'role-explainer', 'sched-hub', 'security', 'signals', 'smg-voice', 'spot-check-ruler-report', 'squadle-checklist', 'store-assessments', 'stream-health', 'targets-vs-actual', 'task-queue', 'time-off', 'trend-report', 'trends', 'visit-readiness',
       'weather-impact', 'weekly-count-status', 'yoy-trends',

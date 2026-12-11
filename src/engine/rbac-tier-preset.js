@@ -90,6 +90,11 @@ const STORE_IN = [
   // Signals: the PANEL is IN at every tier (§2: "LiveOps tab stays IN"); its Scanner/Signal Lab
   // tabs are gated separately by the `analytics.signalsLab` permission key, not by this list.
   'signals',
+  // Live Ops: relocated OUT of Signals into its own standalone panel (2026-12-11) -- listed here
+  // explicitly, same tier, so §2's original "LiveOps tab stays IN" intent (above) keeps holding
+  // for its new home too. Pure relocation, not a widen/narrow -- same perm (analytics.store) it
+  // always had as a Signals tab.
+  'live-ops',
 ];
 // Listed in §2's Store IN with an explicit precondition not yet met as of 2026-12-06 (measured
 // -- see memory file). OUT of the Store default until it ships; delete the line to promote.

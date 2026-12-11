@@ -363,6 +363,22 @@ export const PANELS = [
   { id:'labor-allocation', label:'Labor Allocation', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
   { id:'labor-analysis', label:'Labor Analysis', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
   { id:'labor-analytics', label:'Labor Analytics', icon:'', perm:'analytics.labor', kind:'hub-tab', section:'scheduling' },
+  // Live Ops -- relocated OUT of the Signals panel into its own standalone panel (owner
+  // decision 2026-12-11, verbatim: "Live Ops really doesn't belong in Signals... That's how
+  // it is generally used in restaurants. no one will look for it in Signals."). Signals' whole
+  // mission is correlation discovery (Scanner, Signal Lab); Live Ops is the real-time
+  // "what's happening right now" hour-by-hour operational table (sales pace vs plan, OEPE/
+  // R2P/KVS by station, DT parked%, labor vs need, TPPH, baseline anomalies) a GM checks
+  // mid-shift -- an unrelated job that happened to share one panel. Pure relocation, not an
+  // RBAC change: same perm as Signals itself (analytics.store) -- Live Ops was already in
+  // every tier's default Signals tab set (see SIGNALS_ANALYST_TAB_IDS's own comment in
+  // signals.js), so this neither widens nor narrows who can see it. section:'daily' (not
+  // 'analytics', where Signals itself lives) -- it groups with Needs Attention/Daily Brief/
+  // Curated Home/Date-Range Report, the other "check this now, today" panels, not with the
+  // correlation-discovery tools. The real component (LiveOpsTab) is unchanged, still defined in
+  // src/views/signals.js and imported into src/views/live-ops.js's LiveOpsPanel wrapper --
+  // only where/how it renders moved, not its internals.
+  { id:'live-ops', label:'Live Ops', icon:'⚡', perm:'analytics.store', kind:'nav', section:'daily', route:true },
   // 'leader-one-pager' (Leadership One-Pager) retired here (dispatch #190, owner-approved
   // 2026-08-10 decision list) — merged into 'above-store' (Above-Store One-Pager) below, behind
   // a Rollup/Leadership scope selector inside AboveStoreOnePager. Its content (cascade selector,
