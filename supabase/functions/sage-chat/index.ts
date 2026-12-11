@@ -13,6 +13,7 @@ import { fetchAllRows } from './paginate.js';
 import { applyStreamEvent } from './stream-events.js';
 import { appendFinalRoundNudge } from './final-round-nudge.js';
 import { aggregateDailyActivity, DAILY_ACTIVITY_NOTE } from './daily-activity-agg.js';
+import { lifelenzDarRowToDailyActivityShape, darManualRowToDailyActivityShape, DAR_FALLBACK_NOTE_BY_TIER } from './dar-fallback.js';
 import { aggregateStaffingPresence, STAFFING_PRESENCE_NOTE } from './staffing-presence.js';
 import { PROMO_ROI_METHOD_NOTE, DISCOUNT_ROI_NO_SIGNAL_NOTE } from './promo-roi-note.js';
 import { EOM_RECOUNT_NOTE } from './eom-recount-note.js';
@@ -593,24 +594,69 @@ async function runTool(name: string, input: Record<string, unknown>, allowed: Se
       return q;
     });
     if (error) return `Database error: ${error.message}`;
-    if (!data?.length) return `No sales data found for ${startDate}${endDate !== startDate ? ` to ${endDate}` : ''}${hourSlotMin || hourSlotMax ? ' in the requested time-of-day window' : ''}. The data may not be available yet for this date range.`;
 
-    const stores = aggregateDailyActivity(data, STORE_NAMES);
+    // Stale-pull protection (owner-reported 2026-12-10, AI Insights sales-reconciliation gap):
+    // qsr_daily_activity's own pull is schedule-paused (CLAUDE.md, QSRSoft Operator Security
+    // Notice), so an empty tier 1 here used to mean "no data" even when fresher data existed
+    // elsewhere. Same 3-tier fallback src/lib/supabase.js's withDarAutoFallback already gives the
+    // client -- reimplemented here (dar-fallback.js) since Deno can't import that module. Each
+    // tier is tried only when every tier before it came back empty; never merged/blended.
+    let rows = data;
+    let sourceTier = 'qsrsoft';
+    if (!rows?.length) {
+      const padLocs = locs?.length ? locs.map(l => String(parseInt(l, 10)).padStart(7, '0')) : null;
+      const { data: llData } = await fetchAllRows(() => {
+        let q = sb.from('lifelenz_dar').select('loc,dt,start_time,net_sales').gte('dt', startDate).lte('dt', endDate)
+          .order('dt').order('loc').order('start_time'); // total order required for offset paging, see paginate.js
+        if (padLocs && !allowed) q = q.in('loc', padLocs);
+        return q;
+      });
+      if (llData?.length) {
+        rows = llData.map(lifelenzDarRowToDailyActivityShape);
+        if (hourSlotMin || hourSlotMax) rows = rows.filter(r =>
+          (!hourSlotMin || r.hour_slot >= hourSlotMin) && (!hourSlotMax || r.hour_slot <= hourSlotMax));
+        sourceTier = 'lifelenz';
+      }
+      if (!rows?.length) {
+        // dar_rows' loc column is unpadded ("3708", not "0003708" -- same convention
+        // src/lib/supabase.js's loadDarRows/_unpadLocStr document), unlike qsr_daily_activity and
+        // lifelenz_dar above, so this tier filters by loc client-side after the fetch rather than
+        // via `.in('loc', padLocs)` -- matching loadDarRows' own precedent, which takes no locs
+        // param at all for the same reason.
+        const unpaddedLocs = locs?.length ? new Set(locs.map(l => String(parseInt(l, 10)))) : null;
+        const { data: manualData } = await fetchAllRows(() =>
+          sb.from('dar_rows').select('loc,date,hour,sales').gte('date', startDate).lte('date', endDate)
+            .order('date').order('loc').order('hour')); // total order required for offset paging, see paginate.js
+        const scopedManual = (manualData || []).filter(r =>
+          !unpaddedLocs || allowed || unpaddedLocs.has(String(parseInt(r.loc, 10))));
+        if (scopedManual.length) {
+          rows = scopedManual.map(darManualRowToDailyActivityShape);
+          if (hourSlotMin || hourSlotMax) rows = rows.filter(r =>
+            (!hourSlotMin || r.hour_slot >= hourSlotMin) && (!hourSlotMax || r.hour_slot <= hourSlotMax));
+          sourceTier = 'manual';
+        }
+      }
+    }
+    if (!rows?.length) return `No sales data found for ${startDate}${endDate !== startDate ? ` to ${endDate}` : ''}${hourSlotMin || hourSlotMax ? ' in the requested time-of-day window' : ''} in any source (QSRSoft DAR, LifeLenz DAR, or manual upload). The data may not be available yet for this date range.`;
+
+    const stores = aggregateDailyActivity(rows, STORE_NAMES);
 
     const totalSales = stores.reduce((s, r) => s + r.sales, 0);
     const totalProj  = stores.reduce((s, r) => s + r.qsr_proj, 0);
 
     const sc = applyScope(stores, allowed);
+    const fallbackNote = DAR_FALLBACK_NOTE_BY_TIER[sourceTier];
     return JSON.stringify({
       date_range: startDate === endDate ? startDate : `${startDate} to ${endDate}`,
       ...(hourSlotMin || hourSlotMax ? { hour_slot_window: `${hourSlotMin || '05:00'}-${hourSlotMax || '28:00'}` } : {}),
+      data_source: sourceTier,
       district_total_sales:    totalSales,
       district_total_proj:     totalProj,
       district_vs_proj_pct:    totalProj > 0 ? +((totalSales / totalProj - 1) * 100).toFixed(1) : null,
       district_store_count:    stores.length,
       stores: sc.stores,
       ...(sc.restricted ? { access: 'restricted', hidden_stores: sc.hidden, scope_note: SCOPE_NOTE } : {}),
-      note: DAILY_ACTIVITY_NOTE,
+      note: fallbackNote ? `${DAILY_ACTIVITY_NOTE} ${fallbackNote}` : DAILY_ACTIVITY_NOTE,
     });
   }
 

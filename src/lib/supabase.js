@@ -3694,7 +3694,13 @@ export async function loadHourlyProjectionAccuracy(startDate, endDate, loc = nul
     let q = supabase.from('hourly_projection_accuracy')
       .select('dt,hour_slot,loc,actual_sales,proj_sales,actual_gc,proj_gc')
       .gte('dt', startDate).lte('dt', endDate).order('dt').order('hour_slot').range(lo, hi);
-    if (loc) q = q.eq('loc', String(loc));
+    // 2026-12-10 fix (owner report: not populating when 1 location selected) -- the loc on
+    // this row is copied verbatim from qsr_daily_activity by compute-hourly-projection-
+    // accuracy.mjs (zero-padded, e.g. 0010422), but ProjectionAccuracyTab per-store dropdown
+    // passes the short UI-facing loc (STORE_NAMES own key, e.g. 10422) -- the exact recurring
+    // loc-padding trap CLAUDE.md warns about, this time with no padStart at all (every sibling
+    // loader in this file already pads before an .eq()/.in() on loc; this one was the outlier).
+    if (loc) q = q.eq('loc', String(loc).padStart(7, '0'));
     return q;
   }, 1000, 'hourly_projection_accuracy');
 }
@@ -7286,6 +7292,28 @@ export async function loadQsrSecurityEventsFreshness() {
   return [{ date: data[0].event_dt }];
 }
 
+// Supabase-REACHABILITY heartbeat (2026-12-11, see memory/finding-supabase-spend-cap-outage-
+// and-resilience-2026-12-11.md). Deliberately NOT part of the streamFreshness()/STREAMS family
+// above — those all answer "is this DATA current"; this answers "is Supabase ITSELF reachable
+// right now", written every ~30 min by scripts/supabase-health-check.mjs (schema-supabase-
+// health-checks-2026-12-11.sql's singleton `supabase_health_checks` row, id='latest'). Returns
+// a single object, not an array (there is only ever one row), or null when unset/unreadable —
+// a null here just means "no verdict yet", same contract every other freshness loader uses for
+// a session where the field was never populated.
+export async function loadSupabaseHealthStatus() {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from('supabase_health_checks')
+    .select('status,latency_ms,probe_table,error,checked_at').eq('id', 'latest').maybeSingle();
+  if (error || !data) return null;
+  return {
+    status: data.status,
+    latencyMs: data.latency_ms,
+    probeTable: data.probe_table,
+    error: data.error,
+    checkedAt: data.checked_at,
+  };
+}
+
 // ── Per-store EOM status (dashboard + notification + comms verification) ───────
 export async function saveEomCountStatus(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
@@ -9732,12 +9760,20 @@ export async function markPendingInviteSent(email) {
 // untouched, every time, no exceptions. Returns {applied:true} on a real write,
 // {applied:false, skipped:'manual'} when a human's value was correctly left alone, or
 // {error} on a real failure.
-export async function applyAutoGrant({ personId, loc, bucket, year, grantedDays }) {
+//
+// `dryRun` (owner ask, 2026-12-11: a "practice mode" rehearsal of the year-end Bulk Apply flow,
+// first exercised live for the 2026->2027 rollover, ahead of 2027->2028) runs the EXACT same
+// existing-row read and the same manual-skip guard, so a preview can never claim "will apply"
+// for a row the real run would actually skip -- it only omits the upsert + audit-log write.
+// Still a live read (not pure computation) because the manual/auto distinction depends on what's
+// already in the database, not just on autoGrantForRosterRow's math.
+export async function applyAutoGrant({ personId, loc, bucket, year, grantedDays, dryRun = false }) {
   if (!supabase) return { error: 'Supabase not configured', applied: false };
   const { data: existing, error: selErr } = await supabase.from('time_off_balances')
     .select('grant_source').eq('person_id', personId).eq('bucket', bucket).eq('year', year).maybeSingle();
   if (selErr) return { error: selErr.message, applied: false };
   if (existing && existing.grant_source === 'manual') return { error: null, applied: false, skipped: 'manual' };
+  if (dryRun) return { error: null, applied: false, wouldApply: true };
   const row = {
     person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket, year,
     granted_days: grantedDays, grant_source: 'auto', updated_at: new Date().toISOString(),

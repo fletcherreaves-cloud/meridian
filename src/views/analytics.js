@@ -28,6 +28,7 @@ import { PERFORMER_METRICS } from '../engine/top-bottom-performers.js';
 import { dedupeKeyFor, outcomeDueAtForMonth, gradeOutcome } from '../engine/recommendation-ledger.js';
 import { COACHING_METRICS, openCoachingCycles } from '../engine/coaching-loop.js';
 import { detectAropJumps } from '../engine/pay-events.js';
+import { classifyObviousPair } from '../engine/signal-registry.js';
 import { PayEventModal } from './pay-event-modal.js';
 import { metricSeries, metricAvg, metricDaily, metricSumRatio, ensureLazyFill, isLazyFillPending, isLazyFillError, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError } from '../engine/metric-source.js';
 import { fobSnapshotByStore, pLFoodCostFromRow } from '../engine/eom-inventory.js';
@@ -932,12 +933,6 @@ function StoreOnePager({stores, ds, settings, onClose}) {
   }
 </style>
 </head><body>
-<div class="no-print" style="background:#1e293b;padding:12px 24px;display:flex;align-items:center;gap:12px">
-  <span style="color:#f59e0b;font-weight:800;font-size:16px">Meridian</span>
-  <span style="color:#94a3b8;font-size:13px">Store One-Pager — ${store}</span>
-  <button onclick="window.print()" style="margin-left:auto;background:#f59e0b;border:none;color:#000;padding:7px 20px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px">🖨 Print / Save as PDF</button>
-  <button onclick="window.close()" style="background:transparent;border:1px solid #475569;color:#94a3b8;padding:7px 14px;border-radius:6px;cursor:pointer">Close</button>
-</div>
 <div class="page" style="max-width:900px;margin:24px auto;background:white;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.10);overflow:hidden">
   <!-- Header -->
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 100%);padding:28px 32px;color:white">
@@ -9689,7 +9684,12 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
 
     // ── Signal influence strip ────────────────────────────────────────────────
     (()=>{
-      const projSigs = (customSignalDefs||[]).filter(d=>d.status!=='graveyard'&&d.promoted_to?.includes('projections')&&d.latest_r!=null&&Math.abs(d.latest_r)>=0.30);
+      // Owner-directed 2026-12-11 (same obviousness pass as Signal Watch/Scanner): this strip is a
+      // transient heads-up at the top of the workspace, same spot the Brief's old Signal Watch
+      // sat -- so the fix is the same: filter obvious pairs out rather than show them. Signal Lab
+      // is the one reference library across the app (📚 given badge there); no need to duplicate
+      // a collapsed section into every consumer.
+      const projSigs = (customSignalDefs||[]).filter(d=>d.status!=='graveyard'&&d.promoted_to?.includes('projections')&&d.latest_r!=null&&Math.abs(d.latest_r)>=0.30&&!classifyObviousPair(d.xMetric,d.yMetric));
       if(!projSigs.length) return null;
       return div({style:{flexShrink:0,padding:'6px 20px',borderBottom:'1px solid rgba(96,165,250,.2)',
         background:'rgba(96,165,250,.04)',display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}},

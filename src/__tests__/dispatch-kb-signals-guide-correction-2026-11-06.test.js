@@ -10,6 +10,14 @@
 // article) that Signals never contained. See
 // memory/finding-kb-panel-guide-2026-11-03.md's batch-12 section for the original finding and
 // the "2026-11-06 content correction" section this fix adds.
+//
+// ⚠️ UPDATED 2026-12-11 (Live Ops relocation) — Live Ops (and its Baseline Anomalies strip) is
+// no longer a Signals tab at all; it moved to its own standalone panel (owner decision -- see
+// src/views/live-ops.js). Signals is now a 9-tab panel (Projection Accuracy / Park × OEPE /
+// Store Controls / Built-in / Signal Lab / Scanner / Correlations / CSAT Drivers / Graveyard),
+// and signals_guide's title changed from "Signals — Live Alerts and Correlation Discovery" to
+// "Signals — Correlation Discovery". The assertions below were updated to match -- this is not
+// re-litigating the 2026-11-06 fix, which still holds for the 9 tabs that stayed.
 import { describe, it, expect, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -36,9 +44,9 @@ function openArticle(matchText) {
 }
 
 describe('Knowledge Base — signals_guide correction (task #75)', () => {
-  it('names all 10 real tabs, including the 5 the old article omitted', () => {
+  it('names all 9 real remaining tabs', () => {
     mount();
-    openArticle('Signals — Live Alerts and Correlation Discovery');
+    openArticle('Signals — Correlation Discovery');
     expect(container.textContent).toContain('Projection Accuracy');
     expect(container.textContent).toContain('Park × OEPE');
     expect(container.textContent).toContain('Store Controls');
@@ -47,10 +55,12 @@ describe('Knowledge Base — signals_guide correction (task #75)', () => {
     expect(container.textContent).toContain('Graveyard');
   });
 
-  it('places Baseline Anomalies correctly inside Live Ops and excludes Speed of Service as a tab', () => {
+  // Live Ops relocation (2026-12-11): it's no longer one of Signals' tabs at all, so this test
+  // now checks the article explains the move rather than describing Live Ops as still inside.
+  it('explains Live Ops moved out, and excludes Speed of Service as a tab', () => {
     mount();
-    openArticle('Signals — Live Alerts and Correlation Discovery');
-    expect(container.textContent).toContain('inside this same tab, not a separate one');
+    openArticle('Signals — Correlation Discovery');
+    expect(container.textContent).toContain('Live Ops moved out');
     expect(container.textContent).toContain('Speed of Service itself is a separate panel with its own KB article');
   });
 });

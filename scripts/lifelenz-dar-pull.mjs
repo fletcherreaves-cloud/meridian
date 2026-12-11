@@ -15,13 +15,23 @@
 // first, falls back to a direct REST SignIn GraphQL mutation on a session-expired signal — see
 // lifelenz-pull.mjs's reauth()/getAuthTokenDirect(), ported verbatim here and in the probe).
 //
-// Window strategy: each run re-pulls the last LOOKBACK_HOURS hours (default 6), ending at the
-// most recently COMPLETED hour (never the current in-progress one, whose actuals are still
-// accumulating — same "don't trust a partial bucket" caution the probe used for date selection).
-// Upserting the same trailing window on every run is deliberate self-healing: an hour that came
-// back with missingActuals=true because this ran too soon gets corrected by the next run once
-// LifeLenz has settled it, without needing a separate backfill pass. LIFELENZ_DAR_START/
-// LIFELENZ_DAR_END (ISO datetimes) override the window entirely for a manual backfill.
+// Window strategy: each run re-pulls at least the last LOOKBACK_HOURS hours (default 6), ending
+// at the most recently COMPLETED hour (never the current in-progress one, whose actuals are
+// still accumulating — same "don't trust a partial bucket" caution the probe used for date
+// selection). Upserting the same trailing window on every run is deliberate self-healing: an
+// hour that came back with missingActuals=true because this ran too soon gets corrected by the
+// next run once LifeLenz has settled it, without needing a separate backfill pass.
+//
+// LOOKBACK_HOURS is a FLOOR, not the window — the window always widens to cover back to
+// getLatestStartTime() too (capped at MAX_LOOKBACK_HOURS), because this workflow's `5 * * * *`
+// cron does not actually fire hourly in practice: measured 2026-12-11 over two weeks of real run
+// history, GitHub's scheduler fires it every 6-12+ hours despite the hourly schedule, not a
+// one-off blip. A fixed 6h lookback left a permanent hole for every gap wider than 6h (the exact
+// cause of a stale "no data for today" Live Ops banner, re-measured live that day) -- the script
+// never knew it had under-covered because it never checked what it actually had on hand. Now it
+// does: every run backfills everything since the last row this table actually has, regardless of
+// how erratically the trigger fires. LIFELENZ_DAR_START/LIFELENZ_DAR_END (ISO datetimes) still
+// override the window entirely for an explicit manual backfill.
 //
 // Scope note (see supabase/schema-lifelenz-dar.sql's table comment): as of 2026-11-17 this pull
 // writes a derived `dt` business-date column (4am Central cutover — see businessDateChicago()
@@ -38,7 +48,8 @@
 //
 // Required env vars: VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, LIFELENZ_TOKEN
 // Optional: LIFELENZ_USERNAME/LIFELENZ_PASSWORD (SignIn fallback), LIFELENZ_DAR_LOOKBACK_HOURS
-// (default 6), LIFELENZ_DAR_START/LIFELENZ_DAR_END (ISO datetime override), LIFELENZ_DEBUG.
+// (floor, default 6), LIFELENZ_DAR_MAX_LOOKBACK_HOURS (self-heal ceiling, default 168 = 7 days),
+// LIFELENZ_DAR_START/LIFELENZ_DAR_END (ISO datetime override), LIFELENZ_DEBUG.
 
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
@@ -51,6 +62,11 @@ const BUSINESS_ID  = '01979dbf-a166-759b-8702-aba9915c578e';
 const GQL_URL      = `${BASE}/manager/graphql`;
 const DEBUG        = process.env.LIFELENZ_DEBUG === '1';
 const LOOKBACK_HOURS = parseInt(process.env.LIFELENZ_DAR_LOOKBACK_HOURS || '6', 10);
+// Hard ceiling on the self-heal widening below, so a never-yet-seeded table (latestStartTime
+// null, or implausibly old) can't trigger an unbounded pull -- a dedicated backfill script is
+// the right tool for that, not an inflated routine run. 7 days comfortably covers any real gap
+// this cron has ever shown (the worst measured run-to-run gap was well under 24h).
+const MAX_LOOKBACK_HOURS = parseInt(process.env.LIFELENZ_DAR_MAX_LOOKBACK_HOURS || '168', 10);
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36';
 
 const supabase = safeCreateClient(
@@ -278,6 +294,22 @@ export async function shouldSkipRun(supabaseClient, latestStartTime, env = proce
   return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
 }
 
+// Pure window computation, exported for direct unit testing (same reasoning as shouldSkipRun
+// above: testable without mocking auth/fetch/upsert). `windowEnd` is injected (not computed via
+// mostRecentlyCompletedHour() internally) so a test can pin it.
+export function computeWindow(windowEnd, latestStartTime, { lookbackHours = LOOKBACK_HOURS, maxLookbackHours = MAX_LOOKBACK_HOURS } = {}) {
+  const floorStart = new Date(windowEnd.getTime() - lookbackHours * 3_600_000);
+  const ceilingStart = new Date(windowEnd.getTime() - maxLookbackHours * 3_600_000);
+  // Widen the floor back to the last row this table actually has, so a cron that fired late (or
+  // not at all for several ticks) still gets fully backfilled in one run -- never narrower than
+  // lookbackHours, never wider than maxLookbackHours.
+  const sinceLatest = latestStartTime ? new Date(latestStartTime) : null;
+  const windowStart = sinceLatest && sinceLatest < floorStart
+    ? (sinceLatest < ceilingStart ? ceilingStart : sinceLatest)
+    : floorStart;
+  return { windowStart, windowEnd };
+}
+
 async function main() {
   const latestStartTime = await getLatestStartTime();
 
@@ -297,8 +329,7 @@ async function main() {
     windowStart = new Date(process.env.LIFELENZ_DAR_START);
     windowEnd = new Date(process.env.LIFELENZ_DAR_END);
   } else {
-    windowEnd = mostRecentlyCompletedHour();
-    windowStart = new Date(windowEnd.getTime() - LOOKBACK_HOURS * 3_600_000);
+    ({ windowStart, windowEnd } = computeWindow(mostRecentlyCompletedHour(), latestStartTime));
   }
   console.log(`[lifelenz-dar-pull] window: ${windowStart.toISOString()} → ${windowEnd.toISOString()}`);
 

@@ -511,12 +511,6 @@ function buildDtPrintHtml({ rows, activeLocs, station, rangeLabel, trendLabel, s
   }
 </style>
 </head><body>
-<div class="no-print" style="background:#1e293b;padding:12px 24px;display:flex;align-items:center;gap:12px">
-  <span style="color:#f59e0b;font-weight:800;font-size:16px">Meridian</span>
-  <span style="color:#94a3b8;font-size:13px">Speed of Service — District Report</span>
-  <button onclick="window.print()" style="margin-left:auto;background:#f59e0b;border:none;color:#000;padding:7px 20px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px">🖨 Print / Save as PDF</button>
-  <button onclick="window.close()" style="background:transparent;border:1px solid #475569;color:#94a3b8;padding:7px 14px;border-radius:6px;cursor:pointer">Close</button>
-</div>
 <div class="page" style="max-width:1000px;margin:24px auto;background:white;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.10);overflow:hidden">
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 100%);padding:28px 32px;color:white">
     <div style="display:flex;justify-content:space-between;align-items:flex-start">
@@ -609,6 +603,91 @@ function HmeTodayStrip({ hmeRows, activeLocs }) {
     ));
 }
 
+// ── Drive-Thru Lane (owner ask 2026-12-10, "build the drive-thru lane next") ──────────────────
+// Alternate view for Store Ranking: every store in scope queues along a single track by how far
+// off ITS OWN target it is -- the real drive-thru-queue metaphor this panel is already named
+// for, and unlike Bullseye's gauge/scatter choice this fits every station here (all four are
+// speed-in-seconds metrics, never a %-based one). Validated as a standalone interactive mockup
+// before building it in: stores landing at nearly the same spot stack into a second depth lane
+// instead of their labels colliding, so density degrades by adding lanes, never by compressing
+// illegible text -- the exact failure mode a sibling scatter-style chart (Bullseye's darts
+// exploration) hit at district-wide scope. Reuses the SAME stationBands()/dtColor() the table
+// view uses, so switching views never shows a different verdict for the same store.
+export function laneXFrac(avg, green, amber) {
+  if (avg == null) return null;
+  const scaleMin = green * 0.5, scaleMax = amber + (amber - green); // half-target..one-more-buffer-past-amber
+  return Math.max(0, Math.min(1, (avg - scaleMin) / (scaleMax - scaleMin)));
+}
+function DriveThruLane({ sorted, station, activeLocs }) {
+  const trackW = 640, minGap = 62, laneH = 46, pad = 30;
+
+  const groups = React.useMemo(() => {
+    const anyFL = sorted.some(s => FL_LOCS.has(s.loc));
+    const anyOK = sorted.some(s => !FL_LOCS.has(s.loc));
+    if (anyFL && anyOK) {
+      return [
+        { key: 'FL', members: sorted.filter(s => FL_LOCS.has(s.loc)) },
+        { key: 'OK', members: sorted.filter(s => !FL_LOCS.has(s.loc)) },
+      ].filter(g => g.members.length);
+    }
+    return [{ key: null, members: sorted }];
+  }, [sorted]);
+
+  if (!sorted.length) return null;
+
+  return div({ style:{ display:'flex', flexDirection:'column', gap:14 }},
+    ...groups.map(g => {
+      const placed = g.members.map(s => {
+        const b = stationBands(station, s.loc);
+        const xFrac = laneXFrac(s.avg, b.green, b.amber);
+        return { s, b, x: xFrac == null ? null : pad + xFrac * (trackW - 2 * pad) };
+      }).filter(p => p.x != null).sort((a, b) => a.x - b.x);
+
+      if (!placed.length) return null;
+
+      const lanes = []; // last-placed x per lane
+      placed.forEach(p => {
+        let laneIdx = lanes.findIndex(lastX => p.x - lastX >= minGap);
+        if (laneIdx === -1) { laneIdx = lanes.length; lanes.push(p.x); } else lanes[laneIdx] = p.x;
+        p.lane = laneIdx;
+      });
+      const svgH = 30 + Math.max(1, lanes.length) * laneH;
+
+      // Pickup-window shading -- the scope-averaged green/amber boundary, drawn once as a shared
+      // visual reference even though each car is scored against its OWN store's band.
+      const sb = scopeBands(station, activeLocs);
+      const scaleMin = sb.green * 0.5, scaleMax = sb.amber + (sb.amber - sb.green);
+      const frac = v => Math.max(0, Math.min(1, (v - scaleMin) / (scaleMax - scaleMin)));
+      const xGreen = pad + frac(sb.green) * (trackW - 2 * pad);
+      const xAmber = pad + frac(sb.amber) * (trackW - 2 * pad);
+
+      return div({ key: g.key || 'all' },
+        g.key && div({ style:{ fontSize:'9px', fontWeight:700, color:'var(--text3)',
+          textTransform:'uppercase', letterSpacing:'.04em', marginBottom:4 }},
+          g.key + ' (' + g.members.length + ')'),
+        h('svg', { viewBox:`0 0 ${trackW} ${svgH}`, style:{ width:'100%', height:'auto', display:'block' }},
+          h('rect', { x:xGreen, y:0, width:Math.max(0, xAmber - xGreen), height:svgH, fill:'#f59e0b', opacity:.08 }),
+          h('line', { x1:xGreen, y1:0, x2:xGreen, y2:svgH, stroke:'#f59e0b', strokeWidth:1, strokeDasharray:'3,3', opacity:.5 }),
+          h('line', { x1:xAmber, y1:0, x2:xAmber, y2:svgH, stroke:'#f59e0b', strokeWidth:1, strokeDasharray:'3,3', opacity:.5 }),
+          h('text', { x:(xGreen + xAmber) / 2, y:11, textAnchor:'middle', fontSize:8, fontWeight:700, fill:'#f59e0b' }, 'PICKUP WINDOW'),
+          ...placed.map(p => {
+            const cy = 26 + p.lane * laneH + laneH / 2, cx = p.x;
+            const color = dtColor(p.s.avg, p.b.green, p.b.amber);
+            return h('g', { key:p.s.loc, title:`${sName(p.s.loc)} — ${fmtDT(p.s.avg)} vs ${Math.round(p.b.green)}s target` },
+              h('rect', { x:cx - 13, y:cy - 7, width:26, height:13, rx:3, fill:color }),
+              h('rect', { x:cx - 8, y:cy - 12, width:16, height:7, rx:2, fill:color, opacity:.75 }),
+              h('circle', { cx:cx - 7, cy:cy + 7, r:3.2, fill:'var(--surf2)' }),
+              h('circle', { cx:cx + 7, cy:cy + 7, r:3.2, fill:'var(--surf2)' }),
+              h('text', { x:cx, y:cy - 15, textAnchor:'middle', fontSize:7.3, fontWeight:600, fill:color },
+                sName(p.s.loc).slice(0, 10) + ' ' + fmtDT(p.s.avg)),
+            );
+          }),
+        ),
+      );
+    }),
+  );
+}
+
 // ── Main panel ───────────────────────────────────────────────────────────────
 export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   // Dispatch #110 item 3 -- was a hardcoded PERIODS=[30d,60d,90d] <select>; now the shared
@@ -630,6 +709,9 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   // "Speed of Service by Station" boxes double as this selector (click to switch), so every
   // station gets DT's full interactive treatment, not just static avg boxes.
   const [station,   setStation]   = React.useState('dt'); // 'dt' | 'fc' | 'kitchen' | 'bev'
+  // Owner ask 2026-12-10 ("build the drive-thru lane next") -- Store Ranking's alternate view.
+  // 'table' stays the default (unchanged behavior); 'lane' is opt-in. See DriveThruLane below.
+  const [storeViewMode, setStoreViewMode] = React.useState('table'); // 'table' | 'lane'
   const [loading,   setLoading]   = React.useState(true);
   const [rows,      setRows]      = React.useState([]);
 
@@ -982,11 +1064,24 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
               // split). By Hour now carries two bars per row (Avg DT + Trans) instead of one, so
               // it needs more room; rebalanced to a ~3:2 split rather than the old ~2:1.
               div({ style:{ flex:'3 1 380px', background:'var(--surf2)', border:'.5px solid var(--bdr)',
-                borderRadius:'var(--r)', overflow:'hidden', overflowX:'auto' }},
+                borderRadius:'var(--r)', overflow:'hidden', overflowX: storeViewMode === 'table' ? 'auto' : 'visible' }},
                 div({ style:{ padding:'8px 12px', borderBottom:'.5px solid var(--bdr)',
-                  fontSize:'10px', fontWeight:800, color:'var(--text)' }},
-                  `Store Ranking — ${shortLabel} — ${sorted.length} stores`),
-                h('table', { style:{ width:'max-content', minWidth:'100%', borderCollapse:'collapse' }},
+                  display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }},
+                  div({ style:{ fontSize:'10px', fontWeight:800, color:'var(--text)' }},
+                    `Store Ranking — ${shortLabel} — ${sorted.length} stores`),
+                  div({ style:{ display:'flex', gap:2, marginLeft:'auto', background:'var(--surf)',
+                    borderRadius:20, padding:2, border:'.5px solid var(--bdr)' }},
+                    ...['table', 'lane'].map(v => btn({
+                      key:v, onClick:()=>setStoreViewMode(v),
+                      style:{ fontSize:'9px', fontWeight:700, padding:'3px 10px', borderRadius:18,
+                        border:'none', cursor:'pointer',
+                        background: storeViewMode===v ? '#60a5fa' : 'transparent',
+                        color: storeViewMode===v ? '#08121f' : 'var(--text3)' },
+                    }, v === 'table' ? 'Table' : '🚗 Lane'))),
+                ),
+                storeViewMode === 'lane'
+                  ? div({ style:{ padding:'12px' }}, h(DriveThruLane, { sorted, station, activeLocs }))
+                  : h('table', { style:{ width:'max-content', minWidth:'100%', borderCollapse:'collapse' }},
                   h('thead', null,
                     h('tr', null,
                       h('th', { style:{ ...thS('name'), textAlign:'left', cursor:'default' }}, 'Store'),

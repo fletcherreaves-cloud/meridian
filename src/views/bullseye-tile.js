@@ -171,6 +171,32 @@ function radiusFor(pct, maxR) {
 
 const RAD = d => d * Math.PI / 180;
 
+// ── Gauge view (2026-12-10, owner: "lots of white space here... let's incorporate" the gauge-
+// cluster mockup) ── a second, density-safe way to read the same per-store pct: a small
+// semicircle speedometer per store, needle angle = signedPct mapped linearly across
+// [MIN_BAD, MAX_GOOD] onto [-90°,+90°] (0° = straight up = on target), with the same three
+// equal-... no, here NOT equal-area (a linear instrument scale, not the scatter's equal-area
+// rings) -- background arc segments drawn at the real TOL/MAX_GOOD/MIN_BAD boundaries so the
+// gauge's "at target" zone is visually true to the same thresholds the scatter's rings use.
+// Unlike the scatter (one shared circle, angular room is a scarce, shared resource), each
+// gauge is its own small-multiple with its own label slot -- adding a 28th store adds a grid
+// cell, never fights the other 27 for space. Verified in a standalone mockup against district-
+// wide (27), single-state (7/20) and single-patch (~5) scope before building this in.
+function gaugePolar(cx, cy, r, angleDeg) {
+  const rad = angleDeg * Math.PI / 180;
+  return { x: cx + r * Math.sin(rad), y: cy - r * Math.cos(rad) };
+}
+function gaugeArcPath(cx, cy, r, a0, a1) {
+  const p0 = gaugePolar(cx, cy, r, a0), p1 = gaugePolar(cx, cy, r, a1);
+  const large = Math.abs(a1 - a0) > 180 ? 1 : 0;
+  return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
+}
+function gaugeAngleFor(pct) {
+  if (pct == null) return 0;
+  const c = clamp(pct, MIN_BAD, MAX_GOOD);
+  return -90 + 180 * (c - MIN_BAD) / (MAX_GOOD - MIN_BAD);
+}
+
 // Even angular spread across an arc, centred spacing so no dot sits exactly on the arc edge.
 function spreadAngles(n, start, span) {
   if (n <= 0) return [];
@@ -182,6 +208,7 @@ export function BullseyeTile({ stores, onOpenStore }) {
   const [metricKey, setMetricKey] = useState('oepe');
   const [scope, setScope] = useState({ level: 'all' }); // {level:'all'} | {level:'state',state} | {level:'patch',state,patch}
   const [hoverLoc, setHoverLoc] = useState(null);
+  const [view, setView] = useState('scatter'); // 'scatter' | 'gauges' -- see gaugeAngleFor's header comment
 
   const patchByLoc = useMemo(() => {
     let groups = {};
@@ -328,8 +355,51 @@ export function BullseyeTile({ stores, onOpenStore }) {
           () => setScope({ level: 'state', state: st }))),
         scope.level !== 'all' && patchesInState.map(p => scopePill(p, scope.level === 'patch' && scope.patch === p,
           () => setScope({ level: 'patch', state: scope.state, patch: p }))),
+        // View toggle (2026-12-10) -- Scatter is the original equal-area distribution-gestalt
+        // view; Gauges is the small-multiples alternative that scales by grid instead of by
+        // shared circumference (see gaugeAngleFor's header comment for why this exists).
+        h('div', { style: { display: 'flex', gap: 2, marginLeft: 'auto', background: 'var(--surf3)', borderRadius: 20, padding: 2 } },
+          ['scatter', 'gauges'].map(v => btn({
+            key: v, onClick: () => setView(v),
+            style: {
+              fontSize: '9px', fontWeight: 700, padding: '3px 10px', borderRadius: 18, border: 'none', cursor: 'pointer',
+              background: view === v ? 'var(--amber)' : 'transparent',
+              color: view === v ? 'var(--navy)' : 'var(--text3)',
+            },
+          }, v === 'scatter' ? 'Scatter' : 'Gauges'))
+        ),
       ),
-      div({ style: { position: 'relative', width: '100%', maxWidth: 340, margin: '0 auto' } },
+      view === 'gauges' && div({ style: { padding: '2px 0 4px' } },
+        sectors.map(sec => div({ key: sec.key, style: { marginBottom: 12 } },
+          sectors.length > 1 && div({ style: { fontSize: '9px', fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 6 } },
+            sec.key + ' (' + sec.members.length + ')'),
+          div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(76px, 1fr))', gap: 8 } },
+            sec.members.map(c => {
+              const gr = 34, gcx = 40, gcy = 46;
+              const aAtStart = gaugeAngleFor(-TOL), aAtEnd = gaugeAngleFor(TOL);
+              const needleA = gaugeAngleFor(c.pct);
+              const tip = gaugePolar(gcx, gcy, gr - 8, needleA);
+              return div({
+                key: c.loc, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, cursor: 'pointer' },
+                onClick: () => onOpenStore && onOpenStore(c.loc),
+                title: `${c.name} (${c.loc}) — ${c.value != null ? metric.fmt(c.value) : '—'} vs ${c.target != null ? metric.fmt(c.target) : '—'} target`,
+              },
+                h('svg', { viewBox: '0 0 80 54', style: { width: '100%', maxWidth: 80, display: 'block' } },
+                  h('path', { d: gaugeArcPath(gcx, gcy, gr, -90, aAtStart), fill: 'none', stroke: CRIT_COLOR, strokeWidth: 6, strokeLinecap: 'round' }),
+                  h('path', { d: gaugeArcPath(gcx, gcy, gr, aAtStart, aAtEnd), fill: 'none', stroke: WARN_COLOR, strokeWidth: 6, strokeLinecap: 'round' }),
+                  h('path', { d: gaugeArcPath(gcx, gcy, gr, aAtEnd, 90), fill: 'none', stroke: GOOD_COLOR, strokeWidth: 6, strokeLinecap: 'round' }),
+                  c.pct != null && h('line', { x1: gcx, y1: gcy, x2: tip.x.toFixed(1), y2: tip.y.toFixed(1), stroke: 'var(--text)', strokeWidth: 2, strokeLinecap: 'round' }),
+                  h('circle', { cx: gcx, cy: gcy, r: 2.8, fill: 'var(--text)' }),
+                ),
+                span({ style: { fontSize: '8.5px', color: 'var(--text2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 76 } }, c.name),
+                span({ style: { fontSize: '9.5px', fontWeight: 700, color: bandColor(c.band) } },
+                  c.pct != null ? (c.pct >= 0 ? '+' : '') + (c.pct * 100).toFixed(1) + '%' : '—'),
+              );
+            })
+          )
+        ))
+      ),
+      view === 'scatter' && div({ style: { position: 'relative', width: '100%', maxWidth: 340, margin: '0 auto' } },
         h('svg', { viewBox: '0 0 340 340', style: { width: '100%', height: 'auto', display: 'block' } },
           // Equal-area ring guides. #295: these were hardcoded rgba(255,255,255,X) -- a
           // white-on-white wash that's invisible against the light theme's own light surface.

@@ -351,6 +351,10 @@ import { MetricLineagePanel } from '../views/metric-lineage.js';
 // exports. Either way, one-pager.js never reaches the entry chunk.
 const FormsLibraryPanel = lazyPanel(() => import('../views/forms-library.js').then(m => ({ default: m.FormsLibraryPanel })), 'forms-library');
 const SignalsPanel = lazyPanel(() => import('../views/signals.js').then(m => ({ default: m.SignalsPanel })), 'signals');
+// Live Ops -- relocated out of Signals into its own panel (2026-12-11, owner decision). Lazy
+// like every other routed panel; live-ops.js itself re-imports LiveOpsTab from signals.js, so
+// this stays a separate chunk from Signals' own.
+const LiveOpsPanel = lazyPanel(() => import('../views/live-ops.js').then(m => ({ default: m.LiveOpsPanel })), 'live-ops');
 import { SmartTargetsPanel } from '../views/smart-targets.js';
 import { LaborAnalysisPanel } from '../views/labor-analysis.js';
 // #232: PaceToTargetPanel's only real weight is CurrentMonthPaceSection (analytics.js) — a
@@ -391,7 +395,7 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory } from '../lib/supabase.js';
+import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
@@ -1628,8 +1632,10 @@ function App() {
   // showSchedHub — Dispatch #55 Part B: replaced by routePanel==='sched-hub' (see routePanel above).
   const [schedTab, setSchedTab] = useState('scheduling');
   // signalsTab (dispatch #195, 2026-08-28) — same lifted-tab pattern as schedTab/planningTab
-  // above. The retired corr-explorer id redirects into Signals' 'corr' tab via this.
-  const [signalsTab, setSignalsTab] = useState('liveops');
+  // above. The retired corr-explorer id redirects into Signals' 'corr' tab via this. Default
+  // changed 'liveops' -> 'projacc' (2026-12-11, Live Ops relocation) — 'liveops' no longer
+  // exists as a Signals tab at all (see signals.js's SIGNALS_TAB_IDS).
+  const [signalsTab, setSignalsTab] = useState('projacc');
   // crewTab (dispatch #197, 2026-08-28) — same lifted-tab pattern as schedTab/signalsTab above,
   // for the merged Crew Schedule/Time Punches page. 'time-punches' was its own route:true
   // registry entry before this dispatch folded it into 'crew-schedule' as a Punches tab (see
@@ -3558,6 +3564,19 @@ function App() {
           console.log(`[Meridian] ✓ Security Events freshness probe — latest ${qsrSecurityEventsFreshnessRows[0].date}`);
         }
       }catch(e){console.warn('[Meridian] Security Events freshness probe failed:',e);} };
+      // Supabase-reachability heartbeat (2026-12-11, see memory/finding-supabase-spend-cap-
+      // outage-and-resilience-2026-12-11.md) — NOT a data-freshness probe like the ones above.
+      // Reads the single row scripts/supabase-health-check.mjs writes every ~30 min
+      // (healthy/degraded/unreachable + latency), surfaced by stream-health.js as a status
+      // line that is deliberately kept visually separate from the per-stream freshness rows.
+      const _stSupabaseHealth = async () => {
+      try{
+        const supabaseHealth=await loadSupabaseHealthStatus();
+        if(supabaseHealth){
+          setDs(prev=>{if(!prev)return prev;return{...prev,supabaseHealth};});
+          console.log(`[Meridian] ✓ Supabase health: ${supabaseHealth.status} (checked ${supabaseHealth.checkedAt})`);
+        }
+      }catch(e){console.warn('[Meridian] Supabase health probe failed:',e);} };
       // Precomputed weekly forecast (dispatch22, Workstream A) — written daily by
       // scripts/forecast-week-precompute.mjs. at-a-glance.js's weekProjections reads this
       // and only falls back to live forecastDay() calls for a store when the cache is
@@ -3915,6 +3934,7 @@ function App() {
         _timedStage('T2 onHandFreshness', _stOnHandFreshness, _t2Start),
         _timedStage('T2 varianceFreshness', _stVarianceFreshness, _t2Start),
         _timedStage('T2 securityEventsFreshness', _stSecurityEventsFreshness, _t2Start),
+        _timedStage('T2 supabaseHealth', _stSupabaseHealth, _t2Start),
         _timedStage('T2 forecastWeekCache', _stForecastWeekCache, _t2Start),
         _timedStage('T2 peopleReports', _stPeopleReports, _t2Start),
         _timedStage('T2 digitalDeliveryShiftmgr', _stDigitalDeliveryShiftmgr, _t2Start),
@@ -5583,7 +5603,12 @@ function App() {
         // panel-registry.js's comment on this id.
         if(modal==='corr-explorer')  perm('analytics.store')&&(setSignalsTab('corr'),goRoute('signals'));
         if(modal==='unified-targets') perm('analytics.store')&&(setPlanningTab('targets'),goRoute('planning'));
-        if(modal==='signals')        perm('analytics.store')&&(setSignalsTab('liveops'),goRoute('signals'));
+        // 'signals' used to force the Live Ops tab open (setSignalsTab('liveops')) -- Live Ops
+        // moved to its own standalone panel (owner decision 2026-12-11: it's a real-time
+        // operational tool, not a correlation-discovery one, and didn't belong in Signals), so
+        // this now just opens Signals at its own (now 'projacc') default landing tab.
+        if(modal==='signals')        perm('analytics.store')&&goRoute('signals');
+        if(modal==='live-ops')       perm('analytics.store')&&goRoute('live-ops');
         if(modal==='smart-targets-v2')perm('analytics.store')&&(setPlanningTab('smart'),goRoute('planning'));
         if(modal==='labor-analysis')  perm('analytics.store')&&(setSchedTab('analysis'),goRoute('sched-hub'));
         if(modal==='labor-allocation') perm('analytics.store')&&(setSchedTab('allocation'),goRoute('sched-hub'));
@@ -5973,6 +5998,14 @@ function App() {
         title:'📡 Signals',
         onBack:()=>goBack(),
       }, h(SignalsPanel,{ds,stores:scopedStores,signals,customSignalDefs,onCustomDefsChange:setCustomSignalDefs,darRows,refreshDar,initialTab:signalsTab,canSeeAnalystTabs:perm('analytics.signalsLab')})),
+      // Live Ops -- relocated out of Signals (2026-12-11, owner decision) into its own routed
+      // panel. darRows/refreshDar are the SAME variables App.js already keeps in scope for the
+      // Signals case just above (and for MorningBriefPanel/CuratedHomePanel below) -- no new
+      // prop plumbing needed.
+      routePanel==='live-ops'&&h(RoutePanelShell,{
+        title:'⚡ Live Ops',
+        onBack:()=>goBack(),
+      }, h(LiveOpsPanel,{darRows,refreshDar})),
       routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',

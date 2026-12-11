@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { computeInsights, normLoc } from '../engine/insights.js';
-import { METRIC_CATEGORIES, findMetric, computeCustomSignal, shouldRetire, getConditionLabel, scanAllPairs, SEEDED_SIGNALS, pmixItemsIndex, pmixItemKey, isPmixItemKey } from '../engine/signal-registry.js';
+import { METRIC_CATEGORIES, findMetric, computeCustomSignal, shouldRetire, getConditionLabel, scanAllPairs, SEEDED_SIGNALS, pmixItemsIndex, pmixItemKey, isPmixItemKey, classifyObviousPair, partitionByObviousness } from '../engine/signal-registry.js';
 import { scanCsatDrivers, CSAT_OUTCOME_KEYS, describeDriver, tierWord } from '../engine/csat-signals.js';
 import { saveCustomSignal, updateCustomSignal, loadDailyActivity, triggerDarSync, loadLifelenzDarFreshness, loadSavedCorrelations, saveSavedCorrelation, updateSavedCorrelation, deleteSavedCorrelation, loadHourlyProjectionAccuracy, loadQsrStoreControls, loadQsrStoreSettings, loadAuditRowsWindow } from '../lib/supabase.js';
 import { districtHourlyRatios, perStoreHourlyRatios, hourlyBiasTable } from '../engine/projection-accuracy.js';
@@ -82,12 +82,6 @@ function reportShell(title, subtitle, bodyHtml) {
   }
 </style>
 </head><body>
-<div class="no-print" style="background:#1e293b;padding:12px 24px;display:flex;align-items:center;gap:12px">
-  <span style="color:#f59e0b;font-weight:800;font-size:16px">Meridian</span>
-  <span style="color:#94a3b8;font-size:13px">${esc(title)}</span>
-  <button onclick="window.print()" style="margin-left:auto;background:#f59e0b;border:none;color:#000;padding:7px 20px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px">🖨 Print / Save as PDF</button>
-  <button onclick="window.close()" style="background:transparent;border:1px solid #475569;color:#94a3b8;padding:7px 14px;border-radius:6px;cursor:pointer">Close</button>
-</div>
 <div class="page" style="max-width:1000px;margin:24px auto;background:white;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.10);overflow:hidden">
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 100%);padding:28px 32px;color:white">
     <div style="display:flex;justify-content:space-between;align-items:flex-start">
@@ -618,6 +612,10 @@ function CustomSignalCard({ sig, def, expanded, onToggle, onPromote, onRetire, o
   const retireProposed = shouldRetire(def, sig?.r, sig?.n);
   const xMeta = findMetric(def.xMetric);
   const yMeta = findMetric(def.yMetric);
+  // Owner-directed 2026-12-11: extend the Scanner's noteworthy/given split to "a glance" here too
+  // -- the same classifyObviousPair reason, so Signal Lab's own active/promoted list shows which
+  // of your tracked signals are a recorded given vs an actual finding, without a separate pass.
+  const obviousReason = classifyObviousPair(def.xMetric, def.yMetric);
 
   return h('div', { style: {
     border: `1px solid ${thr === 'Out of range' ? 'rgba(16,185,129,.3)' : canPromote ? 'rgba(245,158,11,.3)' : retireProposed ? 'rgba(239,68,68,.25)' : bdr}`,
@@ -634,6 +632,7 @@ function CustomSignalCard({ sig, def, expanded, onToggle, onPromote, onRetire, o
           h('span', { style: { fontWeight: 700, fontSize: 13 } }, def.name),
           h(StatusChip, { r: sig?.r, n: sig?.n, confirmed: sig?.confirmed }),
           def.status === 'promoted' && h('span', { style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: '99px', background: 'rgba(96,165,250,.15)', color: blue, border: '1px solid rgba(96,165,250,.3)' } }, '▲ PROMOTED'),
+          obviousReason && h('span', { title: obviousReason, style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: '99px', background: 'rgba(107,114,128,.12)', color: muted, border: `1px solid ${bdr}` } }, '📚 given'),
           retireProposed && h('span', { style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: '99px', background: 'rgba(239,68,68,.12)', color: red } }, 'Retire?'),
           h('span', { style: { fontSize: 9, padding: '1px 5px', borderRadius: '99px', background: 'var(--surf2)', color: muted } }, def.granularity),
         ),
@@ -674,6 +673,7 @@ function CustomSignalCard({ sig, def, expanded, onToggle, onPromote, onRetire, o
         ),
       ),
       def.note && h('div', { style: { fontSize: 11, color: amber, marginBottom: 8, padding: '6px 10px', background: 'rgba(245,158,11,.08)', borderRadius: 6 } }, def.note),
+      obviousReason && h('div', { style: { fontSize: 11, color: muted, fontStyle: 'italic', marginBottom: 8, padding: '6px 10px', background: 'rgba(107,114,128,.06)', borderRadius: 6 } }, '📚 ' + obviousReason),
       // Action buttons
       h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
         h('button', { onClick: () => onVote(def), style: { padding: '5px 12px', borderRadius: 6, border: `1px solid ${bdr}`, background: 'transparent', color: muted, fontSize: 11, cursor: 'pointer' } },
@@ -731,6 +731,11 @@ function PromoteModal({ def, sig, onConfirm, onCancel }) {
     { key: 'morning_brief', label: '🌅 Morning Brief', desc: 'Flag this relationship in the daily store summary' },
     { key: 'sage', label: '🧠 SAGE', desc: 'Let the SAGE assistant use this link when it answers questions' },
   ];
+  // Owner-directed 2026-12-10: Morning Brief's Signal Watch list had drifted to 100%
+  // mechanically-expected pairs (live audit found all 19 then-promoted correlations fell into
+  // this bucket) -- warn here, at the point a new one gets promoted, rather than only cleaning up
+  // after the fact.
+  const obviousReason = classifyObviousPair(def.xMetric, def.yMetric);
   return h(ModalShell, {
     title: '▲ Promote Signal', onClose: onCancel, maxWidth: 420, closeOnBackdrop: true,
     footer: h('div', { style: { display: 'flex', gap: 10, justifyContent: 'flex-end' } },
@@ -741,6 +746,8 @@ function PromoteModal({ def, sig, onConfirm, onCancel }) {
   },
     h('div', { style: { fontSize: 11, color: muted, marginBottom: 16, lineHeight: 1.5 } },
       `"${def.name}" is a confirmed link (strength ${sig?.r != null ? Math.abs(sig.r).toFixed(2) : '?'} out of 1). Promoting puts it to work across Meridian.`),
+    obviousReason && h('div', { style: { fontSize: 11, color: '#f59e0b', background: 'rgba(245,158,11,.08)', border: '1px solid rgba(245,158,11,.25)', borderRadius: 7, padding: '8px 12px', marginBottom: 16, lineHeight: 1.5 } },
+      '⚠ This pair reads as mechanically expected, not a discovery: ' + obviousReason + ' Still useful for Projections/SAGE to reason with, but likely not worth a Morning Brief slot.'),
     h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
       options.map(opt => h('div', { key: opt.key, onClick: () => toggle(opt.key), style: {
         padding: '10px 14px', borderRadius: 8, cursor: 'pointer',
@@ -2067,6 +2074,7 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
   const [scan, setScan] = uSt(null);
   const [tracked, setTracked] = uSt({});
   const [sel, setSel] = uSt({}); // multi-select map: { 'xKey|yKey': true }
+  const [showGivens, setShowGivens] = uSt(false); // owner-directed 2026-12-11: the givens library is a curated reference, not front-and-center -- collapsed by default
   const keyOf = (row) => row.xKey + '|' + row.yKey;
 
   // All known stores (2026-09-07, backlog `labor_rows` sweep) -- see SignalBuilder's identical
@@ -2133,7 +2141,17 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
   // the exportData memo below and would have re-fired its effect (and the parent's setState) on
   // every render forever.
   const results = uM(() => scan?.results || [], [scan]);
-  const shown = results.slice(0, 40);
+  // ── Curated library of givens (owner-directed 2026-12-11) ──────────────────────────────────
+  // "Let's just figure out how to differentiate between them for optics and still account for
+  // the obvious just not have it front and center." The scan itself is unchanged -- every pair
+  // is still compared, nothing is skipped -- but classifyObviousPair (signal-registry.js) splits
+  // the RESULTS into what actually earns a spot at the top (noteworthy) vs what's mechanically
+  // expected and belongs in a reference library instead (givens): recorded, browsable, not
+  // competing with real findings for attention. A row keeps its obviousReason when given, so the
+  // library section can show WHY, not just that it was filtered.
+  const { noteworthy, givens } = uM(() => partitionByObviousness(results), [results]);
+  const shown = noteworthy.slice(0, 40);
+  const shownGivens = givens.slice(0, 40);
 
   // Dispatch #143 -- reports this tab's current results up to the parent for print/export
   // (Signals: "Scanner results table... with the underlying numbers present"). Memoized so the
@@ -2180,13 +2198,16 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
 
     // Summary
     scan && !scan.error && h('div', { style: { fontSize: 11, color: muted, marginBottom: 12 } },
-      `Compared ${scan.tested} pairs across ${scan.metricsUsed} metrics · ${results.length} move together strongly · `,
+      `Compared ${scan.tested} pairs across ${scan.metricsUsed} metrics · ${results.length} move together strongly `,
+      givens.length > 0 ? `(${noteworthy.length} noteworthy, ${givens.length} already-known) · ` : '· ',
       h('span', { style: { color: grn, fontWeight: 700 } }, `${scan.fdrCount} unlikely to be a fluke`),
-      results.length > 40 ? ` · showing the top 40` : '',
+      noteworthy.length > 40 ? ` · showing the top 40` : '',
       scan.itemsUsed > 0 ? ` · includes ${scan.itemsUsed} product-mix items × Friday/Weekend/weather` : ''),
     scan?.error && h('div', { style: { fontSize: 12, color: red, marginBottom: 12 } }, 'Scan error: ' + scan.error),
     scan && !scan.error && !results.length && h('div', { style: { textAlign: 'center', padding: 32, color: muted, fontSize: 12, border: `1px dashed ${bdr}`, borderRadius: 8 } },
       scan.metricsUsed < 2 ? 'Not enough data loaded to compare yet — sync or upload more.' : `Nothing reached strength ${minAbsR}. Try lowering the minimum.`),
+    scan && !scan.error && results.length > 0 && !noteworthy.length && h('div', { style: { textAlign: 'center', padding: 32, color: muted, fontSize: 12, border: `1px dashed ${bdr}`, borderRadius: 8 } },
+      `Everything that reached strength ${minAbsR} is already a known, mechanically-expected relationship (see the library below) — nothing new to surface right now.`),
 
     // Bulk-select action bar (Note 8) — appears once results are shown
     shown.length > 0 && (() => {
@@ -2231,6 +2252,46 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
           color: tracked[row.xKey + '|' + row.yKey] === 'done' ? grn : tracked[row.xKey + '|' + row.yKey] === 'error' ? red : muted },
       }, tracked[row.xKey + '|' + row.yKey] === 'done' ? '✓ Tracked' : tracked[row.xKey + '|' + row.yKey] === 'saving' ? '…' : tracked[row.xKey + '|' + row.yKey] === 'error' ? 'Retry' : '+ Track'),
     )),
+
+    // ── Givens Library (owner-directed 2026-12-11) ───────────────────────────────────────────
+    // Every pair that reached minAbsR but reads as mechanically expected (classifyObviousPair) --
+    // recorded here, not thrown away, but collapsed by default so it never competes with a real
+    // finding for attention. This is the "curated library of givens": still scanned, still
+    // browsable, still trackable if you want it elsewhere, just not front-and-center.
+    givens.length > 0 && h('div', { style: { marginTop: 20 } },
+      h('button', {
+        onClick: () => setShowGivens(s => !s),
+        style: { display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '10px 12px',
+          background: surf2, border: `1px solid ${bdr}`, borderRadius: 8, cursor: 'pointer', color: muted, fontSize: 11, fontWeight: 700, textAlign: 'left' },
+      },
+        h('span', null, showGivens ? '▾' : '▸'),
+        h('span', null, `📚 Known relationships (${givens.length})`),
+        h('span', { style: { fontWeight: 400, color: 'rgba(107,114,128,.8)' } }, '— mechanically expected, recorded for reference, not a new finding'),
+      ),
+      showGivens && h('div', { style: { marginTop: 8 } },
+        h('div', { style: { fontSize: 10, color: muted, marginBottom: 10, lineHeight: 1.5 } },
+          'These moved together strongly too, but each one has a known, mechanical reason — the correlation was guaranteed before the data existed, same as "more guests, more sales." Kept here so the reasoning is recorded, not lost.'),
+        shownGivens.map((row, i) => h('div', { key: i, style: {
+          display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 5,
+          background: 'transparent', border: `1px solid ${bdr}`, borderRadius: 8, flexWrap: 'wrap', opacity: 0.75,
+        } },
+          h('div', { style: { flex: 1, minWidth: 220 } },
+            h('div', { style: { fontSize: 12, fontWeight: 600 } }, `${row.xLabel}  &  ${row.yLabel}`),
+            h('div', { style: { fontSize: 10, color: muted, marginTop: 2, fontStyle: 'italic' } }, row.obviousReason),
+            h('div', { style: { fontSize: 10, color: muted, marginTop: 2 } }, `${row.xCat} · ${row.yCat} · based on ${row.n} data points`),
+          ),
+          h('div', { style: { textAlign: 'right', minWidth: 70 } },
+            h('div', { style: { fontSize: 13, fontWeight: 700, color: muted, fontFamily: 'monospace' } }, fmtR(row.r)),
+          ),
+          h('button', {
+            onClick: () => handleTrack(row), disabled: !!tracked[row.xKey + '|' + row.yKey],
+            style: { padding: '4px 10px', borderRadius: 6, fontSize: 10, cursor: 'pointer', border: `1px solid ${bdr}`, background: 'transparent',
+              color: tracked[row.xKey + '|' + row.yKey] === 'done' ? grn : tracked[row.xKey + '|' + row.yKey] === 'error' ? red : muted },
+          }, tracked[row.xKey + '|' + row.yKey] === 'done' ? '✓ Tracked' : tracked[row.xKey + '|' + row.yKey] === 'saving' ? '…' : tracked[row.xKey + '|' + row.yKey] === 'error' ? 'Retry' : '+ Track'),
+        )),
+        givens.length > 40 && h('div', { style: { fontSize: 10, color: muted, textAlign: 'center', marginTop: 4 } }, `showing the first 40 of ${givens.length}`),
+      ),
+    ),
 
     // Predefined signals
     h('div', { style: { marginTop: 24, marginBottom: 10, fontSize: 11, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '.07em' } }, 'Predefined signals'),
@@ -2827,7 +2888,10 @@ function scannerPrintHtml(data) {
 }
 
 // ── LiveOps tab -- data lifted from LiveOpsTab via onExportReady (see that component) ──
-function liveOpsExportSpec(data) {
+// Exported (2026-12-11, Live Ops relocation) so the new standalone src/views/live-ops.js panel
+// can reuse these verbatim for its own export/print toolbar instead of duplicating the logic --
+// LiveOpsTab itself stays here too, unmoved, so both files import it from this one source.
+export function liveOpsExportSpec(data) {
   const today = new Date().toISOString().slice(0, 10);
   const rows = (data.stores || []).map(s => ({
     Store: s.storeName, 'Product Sales': s.salesTotal != null ? Math.round(s.salesTotal) : '—',
@@ -2844,7 +2908,7 @@ function liveOpsExportSpec(data) {
   return { rows, columns: ['Store', 'Product Sales', 'Sales Pace %', 'OEPE (s)', 'R2P (s)', 'KVS (s)', 'DT Parked %', 'Labor vs Need %', 'Labor %', 'TPPH', '2nd Side Usage %', 'Alerts'].map(k => ({ key: k, label: k })),
     title: `Signals — Live Ops — ${data.date}`, filename: `signals-liveops-${data.date}` };
 }
-function liveOpsPrintHtml(data) {
+export function liveOpsPrintHtml(data) {
   const rows = [...(data.stores || [])].sort((a, b) => alertCount(b) - alertCount(a) || a.storeName.localeCompare(b.storeName)).map(s => {
     const r2pBands = secBands('tR2p', s.key);
     const kvsBands = secBands('tKvst', s.key);
@@ -2885,15 +2949,20 @@ function liveOpsPrintHtml(data) {
 // Valid Signals tabs, for the initialTab guard below — same "validate against a known list"
 // pattern as PlanningHubPanel/SchedulingHubPanel's initialTab (App.js). 'corr' added dispatch
 // #195: the retired corr-explorer panel redirects here via App.js's signalsInitialTab.
-const SIGNALS_TAB_IDS = ['liveops', 'projacc', 'parkoepe', 'controls', 'builtin', 'lab', 'scanner', 'corr', 'csat', 'graveyard'];
+// 'liveops' REMOVED 2026-12-11 -- Live Ops relocated to its own standalone panel
+// (src/views/live-ops.js / panel-registry.js id 'live-ops'); it is no longer a Signals tab at
+// all. 'projacc' (Projection Accuracy) is now the default/fallback landing tab below -- the next
+// tab in the row, and an actual correlation/analytics tab, unlike Live Ops ever was.
+const SIGNALS_TAB_IDS = ['projacc', 'parkoepe', 'controls', 'builtin', 'lab', 'scanner', 'corr', 'csat', 'graveyard'];
 
 // Analyst-grade tabs gated by the `analytics.signalsLab` permission key (task #88 Stage 2,
 // owner-approved 2026-12-06 -- memory/master-rbac-release-recommendation-2026-12-05.md §2): Store
-// and Patch keep the Signals panel (LiveOps is in every tier's default set) but not Scanner /
-// Signal Lab, which §2 puts at District/Executive altitude. Graveyard is Signal Lab's own archive
-// (retired custom signal defs) -- showing it without Lab would be a tab of orphaned Lab output, so
-// it rides the same gate. A whole-panel disabledPanels entry can't express this split, which is
-// exactly why §1/§4.4 called for a tab-level gate here.
+// and Patch keep the Signals panel (Projection Accuracy/Park×OEPE/Store Controls/Correlations/
+// CSAT Drivers are in every tier's default set) but not Scanner / Signal Lab, which §2 puts at
+// District/Executive altitude. Graveyard is Signal Lab's own archive (retired custom signal
+// defs) -- showing it without Lab would be a tab of orphaned Lab output, so it rides the same
+// gate. A whole-panel disabledPanels entry can't express this split, which is exactly why
+// §1/§4.4 called for a tab-level gate here.
 export const SIGNALS_ANALYST_TAB_IDS = ['lab', 'scanner', 'graveyard'];
 
 /** The tabs a caller may open. `canSeeAnalystTabs` defaults to FALSE (fail closed, same direction
@@ -2905,11 +2974,12 @@ export function visibleSignalsTabIds(canSeeAnalystTabs) {
 export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSignals, onCustomDefsChange, darRows, refreshDar, initialTab, canSeeAnalystTabs = false }) {
   const allowedTabs = visibleSignalsTabIds(canSeeAnalystTabs);
   // An initialTab the caller can't see (e.g. App.js's modal==='scanner' deep link for a GM) lands
-  // on LiveOps instead -- same fallback an unknown tab id already got.
+  // on Projection Accuracy instead (was Live Ops before its 2026-12-11 relocation) -- same
+  // fallback an unknown tab id already got.
   // `tab` is DERIVED, not the raw state, so a permission that drops mid-session (View-As-Role
   // switching from VP to GM with Scanner open) can never keep rendering a now-forbidden tab.
-  const [tabState, setTab] = uSt(allowedTabs.includes(initialTab) ? initialTab : 'liveops');
-  const tab = allowedTabs.includes(tabState) ? tabState : 'liveops';
+  const [tabState, setTab] = uSt(allowedTabs.includes(initialTab) ? initialTab : 'projacc');
+  const tab = allowedTabs.includes(tabState) ? tabState : 'projacc';
   const [expanded, setExpanded] = uSt(null);
   const [filterDomain, setFilterDomain] = uSt(null);
   const [filterLoc, setFilterLoc] = uSt(null);
@@ -3026,23 +3096,24 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     color: active ? (danger ? red : amber) : muted,
   });
 
-  // Dispatch #143 -- print/export, scoped to whichever tab is currently active. Scanner/LiveOps
-  // report their own current data up via onExportReady (those tabs' internal state isn't lifted
-  // here otherwise); Built-in/Signal Lab/Graveyard read directly from state already computed in
-  // this component's own scope. exportSpec/printHtml are null on a tab with no export builder
-  // (Projection Accuracy/Park×OEPE/CSAT Drivers) or before a tab has reported data yet (Scanner
-  // before a scan has run, LiveOps before its first fetch) -- the toolbar below hides itself then.
+  // Dispatch #143 -- print/export, scoped to whichever tab is currently active. Scanner reports
+  // its own current data up via onExportReady (its internal state isn't lifted here otherwise);
+  // Built-in/Signal Lab/Graveyard read directly from state already computed in this component's
+  // own scope. exportSpec/printHtml are null on a tab with no export builder (Projection
+  // Accuracy/Park×OEPE/CSAT Drivers) or before a tab has reported data yet (Scanner before a
+  // scan has run) -- the toolbar below hides itself then.
+  // liveOpsData/liveOps* branches REMOVED 2026-12-11 -- Live Ops (and its own export/print
+  // toolbar) moved to the standalone src/views/live-ops.js panel; see panel-registry.js's
+  // 'live-ops' entry.
   const [scannerData, setScannerData] = uSt(null);
-  const [liveOpsData, setLiveOpsData] = uSt(null);
 
   const exportSpec = uM(() => {
     if (tab === 'builtin') return displaySignals.length ? builtinExportSpec(displaySignals, filterDomain, filterLoc) : null;
     if (tab === 'lab') return activeDefs.length ? labExportSpec(activeDefs, labSignals) : null;
     if (tab === 'graveyard') { const defs = localDefs.filter(d => d.status === 'graveyard'); return defs.length ? graveyardExportSpec(defs) : null; }
     if (tab === 'scanner') return scannerData && scannerData.results.length ? scannerExportSpec(scannerData) : null;
-    if (tab === 'liveops') return liveOpsData && liveOpsData.stores.length ? liveOpsExportSpec(liveOpsData) : null;
     return null;
-  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData, liveOpsData]);
+  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData]);
 
   const handlePrintReport = uCB(() => {
     let html = null;
@@ -3050,10 +3121,9 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     else if (tab === 'lab') html = labPrintHtml(activeDefs, labSignals);
     else if (tab === 'graveyard') html = graveyardPrintHtml(localDefs.filter(d => d.status === 'graveyard'));
     else if (tab === 'scanner' && scannerData) html = scannerPrintHtml(scannerData);
-    else if (tab === 'liveops' && liveOpsData) html = liveOpsPrintHtml(liveOpsData);
     if (!html) return;
     printHtml(html, { autoPrint: false });
-  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData, liveOpsData]);
+  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData]);
 
   return h('div', { style: { padding: 16, maxWidth: 920, margin: '0 auto' } },
     promoteTarget && h(PromoteModal, { def: promoteTarget.def, sig: promoteTarget.sig, onConfirm: confirmPromote, onCancel: () => setPromoteTarget(null) }),
@@ -3068,8 +3138,9 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     ),
 
     // Tab bar
+    // ⚡ Live Ops button REMOVED 2026-12-11 -- relocated to its own standalone panel (see the
+    // 'live-ops' panel-registry entry and src/views/live-ops.js's header comment).
     h('div', { style: { display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' } },
-      h('button', { onClick: () => setTab('liveops'), style: TAB_STYLE(tab === 'liveops') }, '⚡ Live Ops'),
       h('button', { onClick: () => setTab('projacc'), style: TAB_STYLE(tab === 'projacc') }, '📐 Projection Accuracy'),
       h('button', { onClick: () => setTab('parkoepe'), style: TAB_STYLE(tab === 'parkoepe') }, '🅿️ Park × OEPE'),
       h('button', { onClick: () => setTab('controls'), style: TAB_STYLE(tab === 'controls') }, '🎛️ Store Controls'),
@@ -3093,7 +3164,10 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     ),
 
     // ── LIVE OPS TAB ─────────────────────────────────────────────────────────
-    tab === 'liveops' && h(LiveOpsTab, { darRows, refreshDar, onExportReady: setLiveOpsData }),
+    // REMOVED 2026-12-11 -- relocated to the standalone 'live-ops' panel
+    // (src/views/live-ops.js's LiveOpsPanel, routed via App.js's routePanel==='live-ops' case).
+    // LiveOpsTab itself is unmoved (still defined above in this file) and is now imported
+    // directly by live-ops.js instead of rendered here.
 
     // ── PROJECTION ACCURACY TAB ──────────────────────────────────────────────
     tab === 'projacc' && h(ProjectionAccuracyTab, { stores: availLocs }),
@@ -3151,7 +3225,12 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
         h('div', { style: { fontWeight: 700, marginBottom: 6 } }, 'No custom signals yet'),
         'Use the builder above to set up your first one.',
       ),
-      activeDefs.length > 0 && h('div', { style: { marginBottom: 12, fontSize: 11, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '.07em' } }, `Your signals (${activeDefs.length})`),
+      activeDefs.length > 0 && (() => {
+        const givenCount = activeDefs.filter(d => classifyObviousPair(d.xMetric, d.yMetric)).length;
+        return h('div', { style: { marginBottom: 12, fontSize: 11, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '.07em' } },
+          `Your signals (${activeDefs.length})`,
+          givenCount > 0 && h('span', { style: { fontWeight: 400, textTransform: 'none', letterSpacing: 'normal' } }, ` — ${activeDefs.length - givenCount} noteworthy, ${givenCount} known (📚)`));
+      })(),
       activeDefs.map(def => h(CustomSignalCard, {
         key: def.id, def, sig: labSignals[def.id] || null, expanded,
         onToggle: () => setExpanded(expanded === def.id ? null : def.id),

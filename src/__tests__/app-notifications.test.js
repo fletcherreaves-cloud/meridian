@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildAppNotification, isNotificationVisible, isNotificationForUser, resolvedKeys, SEVERITY_COLOR, SEVERITIES }
+import { buildAppNotification, isNotificationVisible, isNotificationForUser, resolvedKeys, newlyOpenedKeys, SEVERITY_COLOR, SEVERITIES }
   from '../engine/app-notifications.js';
 
 describe('buildAppNotification', () => {
@@ -116,6 +116,40 @@ describe('resolvedKeys — the auto-clear primitive, proven generic with a synth
   it('de-duplicates when the same resolve_key appears on more than one prior row', () => {
     const prior = [row('a'), row('a')];
     expect(resolvedKeys(prior, [])).toEqual(['a']);
+  });
+});
+
+// newlyOpenedKeys is resolvedKeys' pure counterpart: given the producer's current still-open
+// keys and its own prior open rows, returns the keys that need a brand-new row inserted.
+describe('newlyOpenedKeys — the insert primitive, symmetric with resolvedKeys', () => {
+  const row = (key, extra = {}) => ({ type: 'sync_failure', resolve_key: key, ...extra });
+
+  it('flags a key with no matching prior open row', () => {
+    const prior = [row('sync_failure:lifelenz')];
+    expect(newlyOpenedKeys(['sync_failure:lifelenz', 'sync_failure:qsrsoft'], prior))
+      .toEqual(['sync_failure:qsrsoft']);
+  });
+
+  it('flags nothing when every current key already has an open prior row', () => {
+    const prior = [row('a'), row('b')];
+    expect(newlyOpenedKeys(['a', 'b'], prior)).toEqual([]);
+  });
+
+  it('flags everything when there are no prior rows at all', () => {
+    expect(newlyOpenedKeys(['a', 'b'], [])).toEqual(['a', 'b']);
+  });
+
+  it('treats a dismissed or cleared prior row as not open -- re-flags its key as new', () => {
+    const prior = [row('a', { dismissed_at: '2026-10-12T00:00:00Z' }), row('b', { cleared_at: '2026-10-12T00:00:00Z' })];
+    expect(newlyOpenedKeys(['a', 'b'], prior)).toEqual(['a', 'b']);
+  });
+
+  it('de-duplicates when the same current key appears twice', () => {
+    expect(newlyOpenedKeys(['a', 'a'], [])).toEqual(['a']);
+  });
+
+  it('returns nothing when the producer reports no current keys', () => {
+    expect(newlyOpenedKeys([], [row('a')])).toEqual([]);
   });
 });
 

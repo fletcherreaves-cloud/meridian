@@ -148,12 +148,6 @@ function buildAtAGlancePrintHtml({ scopeStr, rangeStr, ruleComment, dataAge, lat
   }
 </style>
 </head><body>
-<div class="no-print" style="background:#1e293b;padding:12px 24px;display:flex;align-items:center;gap:12px">
-  <span style="color:#f59e0b;font-weight:800;font-size:16px">Meridian</span>
-  <span style="color:#94a3b8;font-size:13px">At A Glance — District Report</span>
-  <button onclick="window.print()" style="margin-left:auto;background:#f59e0b;border:none;color:#000;padding:7px 20px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px">🖨 Print / Save as PDF</button>
-  <button onclick="window.close()" style="background:transparent;border:1px solid #475569;color:#94a3b8;padding:7px 14px;border-radius:6px;cursor:pointer">Close</button>
-</div>
 <div class="page" style="max-width:1000px;margin:24px auto;background:white;border-radius:12px;box-shadow:0 4px 24px rgba(0,0,0,.10);overflow:hidden">
   <div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 100%);padding:28px 32px;color:white">
     <div style="display:flex;justify-content:space-between;align-items:flex-start">
@@ -4090,7 +4084,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 // own mockup-spec bar upsize (6->8px tall / 3->5px radius) to this much smaller
                 // per-row context. The tint itself (green/red wash) is UNCHANGED -- it's the real
                 // top-3/bottom-3 grouping signal, per the 3rd pass's own reasoning above.
-                return div({style:{marginBottom:5,padding:'4px 6px',borderRadius:8,
+                return div({className:'flip-row',style:{marginBottom:5,padding:'4px 6px',borderRadius:8,
                   background:isTop?'rgba(16,185,129,.06)':'rgba(244,63,94,.06)',
                   border:'.5px solid '+(isTop?'rgba(16,185,129,.15)':'rgba(244,63,94,.15)')}},
                   div({style:{display:'flex',alignItems:'center',gap:5,marginBottom:3}},
@@ -4119,14 +4113,16 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               return div(null,
                 div({style:{fontSize:'8px',color:'#10b981',fontWeight:700,letterSpacing:'.5px',
                   textTransform:'uppercase',marginBottom:4}},'▲ Top 3 — '+label),
-                ...top3.map((s,i)=>h(StoreRow,{key:'t'+s.loc,s,rank:i,isTop:true})),
+                // Keyed by metric too (not just loc) so switching the metric tab -- the
+                // leaderboard's own "redraw" moment -- remounts every row and replays flip-row.
+                ...top3.map((s,i)=>h(StoreRow,{key:'t'+s.loc+':'+lbMetric,s,rank:i,isTop:true})),
                 avg!=null&&div({style:{textAlign:'center',fontSize:'8px',color:'var(--text3)',
                   padding:'4px 0',borderTop:'.5px dashed var(--bdr)',
                   borderBottom:'.5px dashed var(--bdr)',margin:'4px 0'}},
                   'District Avg: '+fmt(avg)+' ('+data.length+' stores)'),
                 div({style:{fontSize:'8px',color:'var(--crit)',fontWeight:700,letterSpacing:'.5px',
                   textTransform:'uppercase',margin:'4px 0'}},'▼ Bottom 3 — '+label),
-                ...bot3.map((s,i)=>h(StoreRow,{key:'b'+s.loc,s,rank:i,isTop:false}))
+                ...bot3.map((s,i)=>h(StoreRow,{key:'b'+s.loc+':'+lbMetric,s,rank:i,isTop:false}))
               );
             })()
           )

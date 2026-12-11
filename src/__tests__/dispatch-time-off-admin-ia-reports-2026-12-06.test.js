@@ -41,7 +41,13 @@ const stagePendingInvite = vi.fn().mockResolvedValue({ ok: true });
 const savePanelAccessOverridesBatch = vi.fn().mockResolvedValue({ error: null, rows: [] });
 // Auto grant-calculation + balance-change requests (2026-12-06 follow-on dispatch) -- spied the
 // same way as the mocks above, so individual tests can assert call args / override resolution.
-const applyAutoGrant = vi.fn().mockResolvedValue({ error: null, applied: true });
+// Bulk Apply "practice mode" preview (2026-12-11 follow-on) -- "Apply Auto Grants" now opens a
+// dry-run preview first (dryRun:true, nothing written) before the modal's own confirm button
+// fires the real apply (dryRun:false/undefined). The mock has to honor that flag the same way
+// the real applyAutoGrant does (wouldApply:true on a dry run, applied:true on a real write) or
+// the preview modal -- which reads `wouldApply` to decide what to show -- would see nothing.
+const applyAutoGrant = vi.fn().mockImplementation(({ dryRun } = {}) =>
+  Promise.resolve(dryRun ? { error: null, applied: false, wouldApply: true } : { error: null, applied: true }));
 const proposeBalanceChange = vi.fn().mockResolvedValue({ error: null, id: 'bcr1' });
 const decideBalanceChangeRequest = vi.fn().mockResolvedValue({ error: null });
 const grantTimeOffAdmin = vi.fn().mockResolvedValue({ error: null });
@@ -138,7 +144,8 @@ beforeEach(() => {
   savePanelAccessOverridesBatch.mockClear();
   savePanelAccessOverridesBatch.mockResolvedValue({ error: null, rows: [] });
   applyAutoGrant.mockClear();
-  applyAutoGrant.mockResolvedValue({ error: null, applied: true });
+  applyAutoGrant.mockImplementation(({ dryRun } = {}) =>
+    Promise.resolve(dryRun ? { error: null, applied: false, wouldApply: true } : { error: null, applied: true }));
   proposeBalanceChange.mockClear();
   decideBalanceChangeRequest.mockClear();
   grantTimeOffAdmin.mockClear();
@@ -426,7 +433,10 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     expect(container.querySelector('[data-grant-source-badge]')).toBe(null);
   });
 
-  it('"Apply Auto Grants" computes from job code + hire date and calls applyAutoGrant per bucket, never for someone with no personId', async () => {
+  // "Apply Auto Grants" now opens a dry-run preview first (practice-mode rehearsal, 2026-12-11
+  // follow-on) -- nothing is written until the modal's own "Apply N Grants" confirm button fires
+  // the real bulk apply.
+  it('"Apply Auto Grants" previews first (dry run, no write), then the confirm button applies for real -- per bucket, never for someone with no personId', async () => {
     const roster2 = [
       ...autoRoster,
       { key: 'p2', personId: null, name: 'No Login Yet', role: null, loc: '3708', provenance: 'lifelenz', jobTitleCode: '00647' },
@@ -440,17 +450,28 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     const applyBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants'));
     expect(applyBtn).toBeTruthy();
     await act(async () => { applyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    // Only p1 (has a personId, matched job code, has a hire date) gets written -- vacation + PTO,
-    // never p2 (no personId at all).
+    // Preview computed via dry run only -- only p1 (personId, matched job code, has a hire date)
+    // produces a bucket, never p2 (no personId at all); nothing written yet.
     expect(applyAutoGrant).toHaveBeenCalledTimes(2);
-    expect(applyAutoGrant.mock.calls.every(c => c[0].personId === 'p1')).toBe(true);
+    expect(applyAutoGrant.mock.calls.every(c => c[0].personId === 'p1' && c[0].dryRun === true)).toBe(true);
     expect(applyAutoGrant.mock.calls.some(c => c[0].bucket === 'vacation')).toBe(true);
     expect(applyAutoGrant.mock.calls.some(c => c[0].bucket === 'pto')).toBe(true);
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Review Auto Grants');
+    expect(container.textContent).toContain('Alex Rivera');
+
+    // Confirm from the preview modal -- the real, writing bulk apply fires now.
+    applyAutoGrant.mockClear();
+    const confirmBtn = [...container.querySelectorAll('button')].find(b => /^Apply \d+ Grants?$/.test(b.textContent));
+    expect(confirmBtn).toBeTruthy();
+    await act(async () => { confirmBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(applyAutoGrant).toHaveBeenCalledTimes(2);
+    expect(applyAutoGrant.mock.calls.every(c => c[0].personId === 'p1' && !c[0].dryRun)).toBe(true);
     expect(onChanged).toHaveBeenCalled();
     expect(container.textContent).toContain('Applied');
   });
 
-  it('a row with an unmapped job code or no hire date is silently skipped by the bulk apply -- no error, no write', async () => {
+  it('a row with an unmapped job code or no hire date previews as "nothing to apply" -- no write even if confirmed', async () => {
     const roster2 = [{ key: 'p3', personId: 'p3', name: 'Unmapped Person', role: 'manager', loc: '3708', provenance: 'both', jobTitleCode: '00650' }];
     const { container } = await mount(h(AdminUsersTab, {
       roster: roster2, balances: [], admins: [], onChanged: () => {}, onGoToSync: () => {},
@@ -458,8 +479,10 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     }));
     const applyBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Apply Auto Grants'));
     await act(async () => { applyBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(applyAutoGrant).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Applied 0 auto grants');
+    expect(applyAutoGrant).not.toHaveBeenCalled(); // ineligible row never even reaches the dry-run read
+    expect(container.textContent).toContain('Nothing to apply');
+    const confirmBtn = [...container.querySelectorAll('button')].find(b => /^Apply \d+ Grants?$/.test(b.textContent));
+    expect(confirmBtn.disabled).toBe(true);
   });
 });
 

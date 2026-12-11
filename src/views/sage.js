@@ -11,6 +11,7 @@ import { fobSnapshotByStore } from '../engine/eom-inventory.js';
 import { metricSeries, metricAvg, metricRate } from '../engine/metric-source.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { altitudeForRole } from '../engine/curated-home.js';
+import { classifyObviousPair } from '../engine/signal-registry.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { aggregateLifelenzLabor } from '../../supabase/functions/sage-chat/lifelenz-labor-agg.js';
 // Cross-device cloud persistence (dispatch #187): reuse the SAME generic {data,savedAt}
@@ -525,13 +526,25 @@ export function buildSystemPrompt(ds, signals, customSignalDefs, activeContext, 
     .map(s => `  • ${s.name}: r=${s.r?.toFixed(2)}`)
     .join('\n');
 
-  const promotedCustom = (customSignalDefs || [])
-    .filter(d => d.status !== 'graveyard' && d.promoted_to?.includes('sage') && d.latest_r != null)
+  // Owner-directed 2026-12-11 (same obviousness pass as Signal Watch/Scanner/Projections): a
+  // promoted-to-sage pair that's mechanically expected (classifyObviousPair) still belongs in
+  // SAGE's context -- it's real, verified data -- but must never be handed over framed the same
+  // way as a genuine finding, or SAGE will present "more guests, more sales" back to the owner as
+  // if it discovered something. Split into two labeled blocks instead of one.
+  const promotedCustomAll = (customSignalDefs || [])
+    .filter(d => d.status !== 'graveyard' && d.promoted_to?.includes('sage') && d.latest_r != null);
+  const promotedCustom = promotedCustomAll
+    .filter(d => !classifyObviousPair(d.xMetric, d.yMetric))
     .map(d => {
       const dir = d.latest_r > 0 ? 'positive' : 'negative';
       const strength = Math.abs(d.latest_r) >= 0.50 ? 'strong' : 'moderate';
       return `  • "${d.name}": r=${d.latest_r.toFixed(2)} (${strength} ${dir}, n=${d.latest_n || '?'})`;
     })
+    .join('\n');
+  const knownGivenCustom = promotedCustomAll
+    .map(d => ({ d, reason: classifyObviousPair(d.xMetric, d.yMetric) }))
+    .filter(({ reason }) => reason)
+    .map(({ d, reason }) => `  • "${d.name}": r=${d.latest_r.toFixed(2)} (n=${d.latest_n || '?'}) -- ${reason}`)
     .join('\n');
 
   const graveyardCustom = (customSignalDefs || [])
@@ -677,6 +690,7 @@ ${dataSections ? `CURRENT OPERATIONAL DATA (auto-first sourced — cloud/emailed
 ${confirmedSigs ? `\nCONFIRMED SIGNALS (statistically meaningful correlations, |r|≥0.50):\n${confirmedSigs}` : ''}
 ${plausibleSigs ? `\nPLAUSIBLE SIGNALS (emerging patterns, |r| 0.30–0.49):\n${plausibleSigs}` : ''}
 ${promotedCustom ? `\nCUSTOM SIGNALS (user-promoted to SAGE):\n${promotedCustom}` : ''}
+${knownGivenCustom ? `\nKNOWN/EXPECTED RELATIONSHIPS (user-promoted, but mechanically obvious -- real data, never present these as a new finding or discovery; the reason each is expected is given after the dash):\n${knownGivenCustom}` : ''}
 ${graveyardCustom ? `\nDOCUMENTED NULL RELATIONSHIPS (no meaningful correlation found):\n${graveyardCustom}` : ''}
 
 OUTPUT FORMAT — Apply this structure whenever presenting operational data:

@@ -15,6 +15,7 @@ import {
   businessDateChicago,
   FIELD_CODES,
   shouldSkipRun,
+  computeWindow,
 } from '../../scripts/lifelenz-dar-pull.mjs';
 
 describe('lifelenz-dar-pull: businessDateChicago', () => {
@@ -54,6 +55,38 @@ describe('lifelenz-dar-pull: mostRecentlyCompletedHour', () => {
     const now = new Date('2026-11-17T00:12:00Z');
     const r = mostRecentlyCompletedHour(now);
     expect(r.toISOString()).toBe('2026-11-16T23:00:00.000Z');
+  });
+});
+
+// Regression coverage for the 2026-12-11 stale-data finding: this cron's actual GitHub-scheduled
+// cadence runs every 6-12+ hours despite its `5 * * * *` hourly schedule (measured live over two
+// weeks of run history), and a fixed LOOKBACK_HOURS window left a permanent hole for any gap
+// wider than it -- the exact cause of a "no data for today" Live Ops banner. computeWindow must
+// always widen back to the last row this table actually has, never narrower than lookbackHours,
+// never wider than maxLookbackHours.
+describe('lifelenz-dar-pull: computeWindow (self-heal widening)', () => {
+  const windowEnd = new Date('2026-12-11T04:00:00Z');
+
+  it('uses the plain lookback floor when the table is already fresh (gap <= lookbackHours)', () => {
+    const latestStartTime = new Date('2026-12-11T01:00:00Z').toISOString(); // 3h gap
+    const r = computeWindow(windowEnd, latestStartTime, { lookbackHours: 6, maxLookbackHours: 168 });
+    expect(r.windowStart.toISOString()).toBe('2026-12-10T22:00:00.000Z'); // windowEnd - 6h
+    expect(r.windowEnd).toBe(windowEnd);
+  });
+
+  it('widens past the floor to cover a real gap larger than lookbackHours (the actual bug)', () => {
+    // 18.4h gap, matching the live-measured run that produced the stale banner.
+    const latestStartTime = new Date('2026-12-10T09:36:00Z').toISOString();
+    const r = computeWindow(windowEnd, latestStartTime, { lookbackHours: 6, maxLookbackHours: 168 });
+    expect(r.windowStart.toISOString()).toBe('2026-12-10T09:36:00.000Z'); // exactly the last row, not 6h
+  });
+
+  it('never widens past maxLookbackHours, even with a very stale or missing latestStartTime', () => {
+    const r = computeWindow(windowEnd, null, { lookbackHours: 6, maxLookbackHours: 168 });
+    expect(r.windowStart.toISOString()).toBe('2026-12-10T22:00:00.000Z'); // falls back to the floor
+    const ancient = new Date('2026-01-01T00:00:00Z').toISOString();
+    const r2 = computeWindow(windowEnd, ancient, { lookbackHours: 6, maxLookbackHours: 168 });
+    expect(r2.windowStart.toISOString()).toBe('2026-12-04T04:00:00.000Z'); // windowEnd - 168h, not Jan 1
   });
 });
 
