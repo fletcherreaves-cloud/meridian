@@ -1117,6 +1117,12 @@ const OUTCOME_METRICS = new Set(['sales','gc','avgCheck','laborPct','fobPct','ba
 export function getProjectionInfluence(customSig, def, currentXValue) {
   if (!def?.promoted_to?.includes('projections')) return null;
   if (!OUTCOME_METRICS.has(def.yMetric)) return null;
+  // Owner-directed 2026-12-11 (same obviousness pass as Signal Watch/Scanner): an obvious pair
+  // (e.g. X and Y that are mechanically the same transaction volume) produces a "prediction" that
+  // is really just restating Y from a near-identity of itself -- not a wrong adjustment, a
+  // circular one. Block it here rather than only hiding it from display, since this function
+  // feeds a real projection delta, not just a UI badge.
+  if (classifyObviousPair(def.xMetric, def.yMetric)) return null;
   if (!customSig?.regression || !customSig.confirmed) return null;
   const { slope, mx, my } = customSig.regression;
   const predictedY = slope * currentXValue + (my - slope * mx);

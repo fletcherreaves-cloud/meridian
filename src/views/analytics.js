@@ -28,6 +28,7 @@ import { PERFORMER_METRICS } from '../engine/top-bottom-performers.js';
 import { dedupeKeyFor, outcomeDueAtForMonth, gradeOutcome } from '../engine/recommendation-ledger.js';
 import { COACHING_METRICS, openCoachingCycles } from '../engine/coaching-loop.js';
 import { detectAropJumps } from '../engine/pay-events.js';
+import { classifyObviousPair } from '../engine/signal-registry.js';
 import { PayEventModal } from './pay-event-modal.js';
 import { metricSeries, metricAvg, metricDaily, metricSumRatio, ensureLazyFill, isLazyFillPending, isLazyFillError, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError } from '../engine/metric-source.js';
 import { fobSnapshotByStore, pLFoodCostFromRow } from '../engine/eom-inventory.js';
@@ -9683,7 +9684,12 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
 
     // ── Signal influence strip ────────────────────────────────────────────────
     (()=>{
-      const projSigs = (customSignalDefs||[]).filter(d=>d.status!=='graveyard'&&d.promoted_to?.includes('projections')&&d.latest_r!=null&&Math.abs(d.latest_r)>=0.30);
+      // Owner-directed 2026-12-11 (same obviousness pass as Signal Watch/Scanner): this strip is a
+      // transient heads-up at the top of the workspace, same spot the Brief's old Signal Watch
+      // sat -- so the fix is the same: filter obvious pairs out rather than show them. Signal Lab
+      // is the one reference library across the app (📚 given badge there); no need to duplicate
+      // a collapsed section into every consumer.
+      const projSigs = (customSignalDefs||[]).filter(d=>d.status!=='graveyard'&&d.promoted_to?.includes('projections')&&d.latest_r!=null&&Math.abs(d.latest_r)>=0.30&&!classifyObviousPair(d.xMetric,d.yMetric));
       if(!projSigs.length) return null;
       return div({style:{flexShrink:0,padding:'6px 20px',borderBottom:'1px solid rgba(96,165,250,.2)',
         background:'rgba(96,165,250,.04)',display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}},

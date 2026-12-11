@@ -612,6 +612,10 @@ function CustomSignalCard({ sig, def, expanded, onToggle, onPromote, onRetire, o
   const retireProposed = shouldRetire(def, sig?.r, sig?.n);
   const xMeta = findMetric(def.xMetric);
   const yMeta = findMetric(def.yMetric);
+  // Owner-directed 2026-12-11: extend the Scanner's noteworthy/given split to "a glance" here too
+  // -- the same classifyObviousPair reason, so Signal Lab's own active/promoted list shows which
+  // of your tracked signals are a recorded given vs an actual finding, without a separate pass.
+  const obviousReason = classifyObviousPair(def.xMetric, def.yMetric);
 
   return h('div', { style: {
     border: `1px solid ${thr === 'Out of range' ? 'rgba(16,185,129,.3)' : canPromote ? 'rgba(245,158,11,.3)' : retireProposed ? 'rgba(239,68,68,.25)' : bdr}`,
@@ -628,6 +632,7 @@ function CustomSignalCard({ sig, def, expanded, onToggle, onPromote, onRetire, o
           h('span', { style: { fontWeight: 700, fontSize: 13 } }, def.name),
           h(StatusChip, { r: sig?.r, n: sig?.n, confirmed: sig?.confirmed }),
           def.status === 'promoted' && h('span', { style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: '99px', background: 'rgba(96,165,250,.15)', color: blue, border: '1px solid rgba(96,165,250,.3)' } }, '▲ PROMOTED'),
+          obviousReason && h('span', { title: obviousReason, style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: '99px', background: 'rgba(107,114,128,.12)', color: muted, border: `1px solid ${bdr}` } }, '📚 given'),
           retireProposed && h('span', { style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: '99px', background: 'rgba(239,68,68,.12)', color: red } }, 'Retire?'),
           h('span', { style: { fontSize: 9, padding: '1px 5px', borderRadius: '99px', background: 'var(--surf2)', color: muted } }, def.granularity),
         ),
@@ -668,6 +673,7 @@ function CustomSignalCard({ sig, def, expanded, onToggle, onPromote, onRetire, o
         ),
       ),
       def.note && h('div', { style: { fontSize: 11, color: amber, marginBottom: 8, padding: '6px 10px', background: 'rgba(245,158,11,.08)', borderRadius: 6 } }, def.note),
+      obviousReason && h('div', { style: { fontSize: 11, color: muted, fontStyle: 'italic', marginBottom: 8, padding: '6px 10px', background: 'rgba(107,114,128,.06)', borderRadius: 6 } }, '📚 ' + obviousReason),
       // Action buttons
       h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
         h('button', { onClick: () => onVote(def), style: { padding: '5px 12px', borderRadius: 6, border: `1px solid ${bdr}`, background: 'transparent', color: muted, fontSize: 11, cursor: 'pointer' } },
@@ -3206,7 +3212,12 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
         h('div', { style: { fontWeight: 700, marginBottom: 6 } }, 'No custom signals yet'),
         'Use the builder above to set up your first one.',
       ),
-      activeDefs.length > 0 && h('div', { style: { marginBottom: 12, fontSize: 11, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '.07em' } }, `Your signals (${activeDefs.length})`),
+      activeDefs.length > 0 && (() => {
+        const givenCount = activeDefs.filter(d => classifyObviousPair(d.xMetric, d.yMetric)).length;
+        return h('div', { style: { marginBottom: 12, fontSize: 11, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '.07em' } },
+          `Your signals (${activeDefs.length})`,
+          givenCount > 0 && h('span', { style: { fontWeight: 400, textTransform: 'none', letterSpacing: 'normal' } }, ` — ${activeDefs.length - givenCount} noteworthy, ${givenCount} known (📚)`));
+      })(),
       activeDefs.map(def => h(CustomSignalCard, {
         key: def.id, def, sig: labSignals[def.id] || null, expanded,
         onToggle: () => setExpanded(expanded === def.id ? null : def.id),
