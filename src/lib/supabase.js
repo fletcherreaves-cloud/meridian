@@ -10210,21 +10210,25 @@ export async function deleteTimeOffBlackoutDate(id) {
 export async function loadTimeOffBenefitTiers() {
   if (!supabase) return [];
   const { data, error } = await supabase.from('time_off_benefit_tiers')
-    .select('id, label, job_title_codes, vacation_schedule, pto_days_per_year, holiday_days_per_year').order('label', { ascending: true });
+    .select('id, label, job_title_codes, vacation_schedule, pto_days_per_year, holiday_days_per_year, roles').order('label', { ascending: true });
   if (error) { console.warn('[time_off_benefit_tiers] load error:', error.message); return []; }
   return (data || []).map(r => ({
     id: r.id, label: r.label, jobTitleCodes: r.job_title_codes || [],
     vacationSchedule: r.vacation_schedule || [], ptoDaysPerYear: Number(r.pto_days_per_year) || 0,
-    holidaysPerYear: Number(r.holiday_days_per_year) || 0,
+    holidaysPerYear: Number(r.holiday_days_per_year) || 0, roles: r.roles || [],
   }));
 }
 
-export async function saveTimeOffBenefitTier({ id, label, jobTitleCodes, vacationSchedule, ptoDaysPerYear, holidayDaysPerYear }) {
+// `roles` (owner ask, live, 2026-12-11) -- RBAC role ids (e.g. 'area_supervisor') that match this
+// tier directly, bypassing job_title_code/hire_date -- see time-off-grants.js's roleTableFromTiers
+// for why: above-store positions are never tracked in the LifeLenz roster, so never carry a job
+// code, and the owner confirmed a hire date isn't needed for this path either.
+export async function saveTimeOffBenefitTier({ id, label, jobTitleCodes, vacationSchedule, ptoDaysPerYear, holidayDaysPerYear, roles }) {
   if (!supabase) return { error: 'Supabase not configured' };
   const row = {
     label, job_title_codes: jobTitleCodes || [], vacation_schedule: vacationSchedule || [],
     pto_days_per_year: Number(ptoDaysPerYear) || 0, holiday_days_per_year: Number(holidayDaysPerYear) || 0,
-    updated_at: new Date().toISOString(),
+    roles: roles || [], updated_at: new Date().toISOString(),
   };
   if (id) row.id = id;
   const { error } = await supabase.from('time_off_benefit_tiers').upsert(row, { onConflict: 'id' });
