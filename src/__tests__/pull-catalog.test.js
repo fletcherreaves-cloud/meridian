@@ -64,7 +64,16 @@ describe('PULL_CATALOG stays in step with the real workflow files', () => {
     // in a GitHub issue -- not a pull that writes a Supabase stream, so offering pause/cadence
     // control over it from the Data Pulls panel would mischaracterize what it does. See
     // memory/plan-stream-reconciliation-watchdog-2026-12-10.md.
-    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml', 'stream-reconciliation.yml', 'weekly-platform-digest.yml']);
+    // supabase-health-check.yml (2026-12-11) is the same exclusion for an even stronger
+    // version of the same reason: it is a reachability PROBE, not a pull that ingests vendor
+    // data into a Supabase stream, and its own pause/cadence state would itself live in a
+    // Supabase-backed table (pull_schedule_config) -- offering cadence control over "check
+    // whether Supabase is reachable" through a control surface that itself depends on Supabase
+    // being reachable is circular, and pausing/slowing it defeats its whole purpose (catching
+    // the exact spend-cap-throttle outage this was built for; see memory/finding-supabase-
+    // spend-cap-outage-and-resilience-2026-12-11.md). Watched for failure via the existing
+    // sync-failure-watch.yml mechanism instead, same as every other workflow here.
+    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml', 'stream-reconciliation.yml', 'weekly-platform-digest.yml', 'supabase-health-check.yml']);
     const allWorkflows = readdirSync(WF_DIR).filter(f => f.endsWith('.yml'));
     const catalogued = new Set([...PULL_CATALOG.map(s => s.workflowFile), ...COMPLIANCE_PAUSED_WORKFLOWS, ...EXCLUDED]);
     const uncovered = allWorkflows.filter(f => {

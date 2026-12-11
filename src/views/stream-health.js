@@ -42,6 +42,7 @@
 // its own job: "is the PULL healthy", not "how much data does store X have") attempt to offer.
 import * as React from 'react';
 import { STREAMS, GROUPS, streamFreshness, severityColor } from '../engine/stream-freshness.js';
+import { healthColor, healthLabel } from '../engine/supabase-health.js';
 import { triggerSync } from '../lib/supabase.js';
 
 const h = React.createElement;
@@ -93,6 +94,69 @@ export function ageLabel(f) {
     return 'today';
   }
   return `${f.staleDays}d ago`;
+}
+
+// "Ngo how long ago" for the Supabase-reachability heartbeat's own checked_at — a much finer
+// grain than ageLabel() above (minutes, not days), since this check runs every ~30 min, not
+// daily. Deliberately a SEPARATE function from ageLabel(), not a shared one, because the two
+// read different shapes of input (a STREAMS freshness entry vs. a plain ISO timestamp) and
+// exist to answer different questions (data current? vs. database reachable?) — see this
+// file's supabase-health.js import comment and memory/finding-supabase-spend-cap-outage-and-
+// resilience-2026-12-11.md for why the two are never merged.
+export function healthAgeText(checkedAt) {
+  if (!checkedAt) return null;
+  const ms = Date.now() - new Date(checkedAt).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const mins = Math.max(0, Math.round(ms / 60000));
+  if (mins < 1) return 'moments ago';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ${mins % 60}m ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+// The checker itself runs every ~30 min (supabase-health-check.yml). A heartbeat row older
+// than this is itself a warning sign independent of its stored `status` — either the scheduled
+// workflow stopped firing, or (the exact 2026-12-11 shape) a real outage kept it from writing
+// its own result. 90 min = 3x the cadence, the same 1x-cadence-plus-grace shape stream-
+// freshness.js's WARN_GRACE_HOURS uses, loosened slightly for GitHub Actions' own best-effort
+// scheduling jitter (see scheduled-pull-watchdog.yml's header on dropped cron triggers).
+const HEALTH_STALE_MINUTES = 90;
+
+function DbReachabilityBanner({ health }) {
+  if (!health) {
+    return div({
+      style: {
+        padding: '8px 10px', borderRadius: 8, border: '.5px solid var(--bdr)',
+        background: 'var(--surf2)', fontSize: '10px', color: 'var(--text3)',
+      },
+    }, '⬤ Database reachability: not checked yet this session.');
+  }
+  const color = healthColor(health.status);
+  const label = healthLabel(health.status);
+  const ageText = healthAgeText(health.checkedAt);
+  const ms = Date.now() - new Date(health.checkedAt).getTime();
+  const heartbeatStale = Number.isFinite(ms) && ms / 60000 > HEALTH_STALE_MINUTES;
+  return div({
+    'data-health-status': health.status,
+    style: {
+      padding: '8px 10px', borderRadius: 8, border: `.5px solid ${color}55`,
+      background: `${color}14`, fontSize: '10px', color: 'var(--text)',
+      display: 'flex', flexDirection: 'column', gap: 3,
+    },
+  },
+    div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
+      span({ style: { display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 } }),
+      span({ style: { fontWeight: 700 } }, `Database: ${label}`),
+      health.latencyMs != null && span({ style: { color: 'var(--text3)' } }, `· responded in ${health.latencyMs}ms`),
+      ageText && span({ style: { color: 'var(--text3)' } }, `· checked ${ageText}`),
+    ),
+    health.status === 'unreachable' && health.error &&
+      div({ style: { fontSize: '9px', color: 'var(--text3)' } }, health.error),
+    heartbeatStale &&
+      div({ style: { fontSize: '9px', color: '#f59e0b' } },
+        `⚠ Last checked ${ageText} — the checker runs every ~30 min, so this is overdue. It may not be running, or (same symptom as 2026-12-11) a real outage is also blocking the check's own write-back.`),
+  );
 }
 
 function severityLabel(sev) {
@@ -175,6 +239,11 @@ export function StreamHealthPanel({ ds, onClose }) {
   const pausedCount = STREAMS.filter(s => s.paused && !DISPATCH_WF[s.key]).length;
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    // Database reachability — deliberately its own banner, visually separate from the
+    // per-stream rows below, so "is Supabase itself up" is never mistaken for "is this one
+    // data stream fresh." See src/engine/supabase-health.js and memory/finding-supabase-
+    // spend-cap-outage-and-resilience-2026-12-11.md.
+    h(DbReachabilityBanner, { health: ds?.supabaseHealth || null }),
     div({ style: { fontSize: '10px', color: 'var(--text3)' } },
       `${STREAMS.length} data streams tracked · ${critCount} stale · ${warnCount} aging · ${pausedCount} schedule-paused (QSRSoft compliance, no refresh available).`),
     ...GROUPS.map(g => {

@@ -1,0 +1,54 @@
+name: Supabase Health Check
+
+# WHY THIS EXISTS: on 2026-12-11 the owner's Supabase Pro Plan spend cap was hit, and the
+# project's own Fair Use Policy throttle made every service-role query that touched a real
+# table hang for 10s+ with a Cloudflare 522 — while the bare REST edge endpoint still answered
+# fine. Nothing in the app or its monitoring caught this; it was found by hand, mid-
+# investigation, with a manual curl. See memory/finding-supabase-spend-cap-outage-and-
+# resilience-2026-12-11.md for the exact repro.
+#
+# This is NOT a data pull, and it is deliberately separate from the DATA-freshness checks
+# (src/engine/stream-freshness.js's STREAMS, watched by scheduled-pull-watchdog.yml): a stream
+# can read "fresh as of 2 hours ago" while the database itself is unreachable for any NEW query
+# right now, which stream-freshness.js has no way to see. scripts/supabase-health-check.mjs
+# runs a single, cheap, bounded-timeout query (10s cap — matches the hang duration measured
+# live in the incident) against org_config (small, always populated, already read on every
+# login) and classifies it healthy / degraded / unreachable.
+#
+# Cadence: every 30 minutes. Deliberately light — this repo already dialed its Scheduled-Run
+# Reliability Watchdog BACK from 30 min to 2h (2026-11-20, owner request) specifically to
+# contain Supabase usage, because that watchdog runs 21+ freshness queries per invocation. This
+# check runs exactly ONE HEAD/count-only query per run (plus one small upsert to record the
+# result) — a different order of magnitude of load, and the thing this check exists to catch is
+# itself a usage/billing throttle, so keeping its own footprint minimal matters more here than
+# for most scheduled jobs in this repo. 30 min keeps detection latency low (an outage is found
+# within half an hour, not up to 2h later) without meaningfully adding to usage.
+#
+# A failure here (process.exit(1), 'unreachable' only — 'degraded' logs a warning but does not
+# fail the run) is picked up by the EXISTING sync-failure-watch.yml mechanism (this workflow's
+# exact `name:` is listed in its `workflows:` block) rather than building a second failure-
+# watch path — CLAUDE.md's "adding a new automated pull" checklist item 1, applied here even
+# though this isn't a pull.
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Probe Supabase reachability
+        run: node scripts/supabase-health-check.mjs
+        env:
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

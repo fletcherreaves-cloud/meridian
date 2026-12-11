@@ -114,6 +114,38 @@ describe('StreamHealthPanel', () => {
     expect(row.textContent).toMatch(/no refresh/i);
   });
 
+  // Supabase-reachability banner (2026-12-11) — deliberately distinct from the per-stream rows
+  // above, so "is the database itself up" is never confused with "is this one data stream
+  // fresh". See src/engine/supabase-health.js and memory/finding-supabase-spend-cap-outage-
+  // and-resilience-2026-12-11.md.
+  it('with no ds.supabaseHealth yet (never checked this session), shows a neutral "not checked" banner, not a false healthy/unreachable', async () => {
+    await mount({});
+    expect(container.textContent).toMatch(/not checked yet this session/i);
+  });
+
+  it('a healthy ds.supabaseHealth renders Reachable with its measured latency', async () => {
+    await mount({ supabaseHealth: { status: 'healthy', latencyMs: 180, error: null, checkedAt: new Date().toISOString() } });
+    const banner = container.querySelector('[data-health-status="healthy"]');
+    expect(banner, 'reachability banner not found').toBeTruthy();
+    expect(banner.textContent).toMatch(/Reachable/);
+    expect(banner.textContent).toMatch(/180ms/);
+  });
+
+  it('an unreachable ds.supabaseHealth renders the real error text — the exact 2026-12-11 symptom this check exists to catch', async () => {
+    await mount({ supabaseHealth: { status: 'unreachable', latencyMs: 10000, error: 'timed out after 10000ms (no response)', checkedAt: new Date().toISOString() } });
+    const banner = container.querySelector('[data-health-status="unreachable"]');
+    expect(banner).toBeTruthy();
+    expect(banner.textContent).toMatch(/Unreachable/);
+    expect(banner.textContent).toMatch(/timed out after 10000ms/);
+  });
+
+  it('a stale heartbeat (checker overdue) shows its own warning, independent of the stored status', async () => {
+    const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(); // 3h ago
+    await mount({ supabaseHealth: { status: 'healthy', latencyMs: 150, error: null, checkedAt: old } });
+    const banner = container.querySelector('[data-health-status="healthy"]');
+    expect(banner.textContent).toMatch(/overdue/i);
+  });
+
   it('a dispatch error from the Edge Function renders the real error text, not a generic failure', async () => {
     triggerSyncMock = vi.fn(async () => ({ error: 'GitHub API error 502' }));
     await mount({ schedRows: [{ updatedAt: new Date().toISOString() }] });

@@ -7292,6 +7292,28 @@ export async function loadQsrSecurityEventsFreshness() {
   return [{ date: data[0].event_dt }];
 }
 
+// Supabase-REACHABILITY heartbeat (2026-12-11, see memory/finding-supabase-spend-cap-outage-
+// and-resilience-2026-12-11.md). Deliberately NOT part of the streamFreshness()/STREAMS family
+// above — those all answer "is this DATA current"; this answers "is Supabase ITSELF reachable
+// right now", written every ~30 min by scripts/supabase-health-check.mjs (schema-supabase-
+// health-checks-2026-12-11.sql's singleton `supabase_health_checks` row, id='latest'). Returns
+// a single object, not an array (there is only ever one row), or null when unset/unreadable —
+// a null here just means "no verdict yet", same contract every other freshness loader uses for
+// a session where the field was never populated.
+export async function loadSupabaseHealthStatus() {
+  if (!supabase) return null;
+  const { data, error } = await supabase.from('supabase_health_checks')
+    .select('status,latency_ms,probe_table,error,checked_at').eq('id', 'latest').maybeSingle();
+  if (error || !data) return null;
+  return {
+    status: data.status,
+    latencyMs: data.latency_ms,
+    probeTable: data.probe_table,
+    error: data.error,
+    checkedAt: data.checked_at,
+  };
+}
+
 // ── Per-store EOM status (dashboard + notification + comms verification) ───────
 export async function saveEomCountStatus(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
