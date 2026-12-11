@@ -352,6 +352,11 @@ documents all 14 explicitly so SAGE calls them proactively — that file had als
 (claimed "nine tools" but only wrote up 8, missing `search_project_memory` entirely); re-verify
 both lists against the real code before
 trusting either, same standing warning as the top of this paragraph.
+⚠️ **Stale again by 2026-12-11 ([sweep:kb-accuracy]) — re-measured directly against `index.ts`'s
+real `TOOLS` array, 15 tools, not 14.** Missing from the list above: `check_delivery_tax_rates`
+(checks Uber Eats delivery orders against each store's own sales-tax rate, same engine the
+Delivery Reconciliation panel uses). `sage.js`'s `buildSystemPrompt` was NOT stale this time —
+already documents all 15 correctly.
 
 **Self-instrumenting + prompt library (v4.487):** every SAGE answer has a **🐞 Log** action → opens a modal that turns the response into a **Task Queue** ticket (data-pull failures) or **Feature Request** (capability gaps) — auto-suggested by failure-language + data-source detection (`query_daily_activity`/`query_lifelenz_labor`/`query_forecast_snapshots`), pre-filled with the Q+A context AND a ready-to-paste **troubleshooting prompt** for Claude Code. Header **📚 Prompts** = saved-prompt library (`sage_prompts` table): save the current input, Use/Run/Delete saved prompts, and **⏰ Schedule** each to auto-run (daily/weekly at a UTC hour). **Phase 2 shipped (v4.488):** `scripts/sage-run.mjs` (hourly GitHub Action `.github/workflows/sage-run.yml`) signs in the `SAGE_RUNNER` service account → mints a user JWT → calls `sage-chat` for each due prompt → writes `sage_prompt_runs`, surfaced by the **first At-A-Glance tile "SAGE Scheduled Runs"** (`SageRunsTile` in analytics.js; added as `DEF_SECS[0]` + first grid child). `send`→`sendMessage(text)` refactor enables the headless call.
 
