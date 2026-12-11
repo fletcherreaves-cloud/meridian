@@ -546,6 +546,24 @@ export function classifyObviousPair(xKey, yKey) {
   return null;
 }
 
+// Splits a Scanner result array (rows carrying xKey/yKey, Scanner's own row shape) into
+// { noteworthy, givens } via classifyObviousPair above -- the "curated library of givens" split
+// (owner-directed 2026-12-11). Every row is still scanned and kept, just sorted into what
+// deserves top billing vs what's a recorded, known relationship; a given row carries
+// `obviousReason` (the classifier's reason string) so a consumer can show WHY, not just that it
+// was set aside. Extracted as its own function rather than inlined in signals.js's ScannerTab so
+// the split is directly testable -- ScannerTab itself isn't exported for render-testing, same
+// convention this repo already uses for its other signals.js helpers.
+export function partitionByObviousness(rows) {
+  const noteworthy = [], givens = [];
+  for (const row of (rows || [])) {
+    const reason = classifyObviousPair(row.xKey, row.yKey);
+    if (reason) givens.push({ ...row, obviousReason: reason });
+    else noteworthy.push(row);
+  }
+  return { noteworthy, givens };
+}
+
 // ── Period helpers ────────────────────────────────────────────────────────────
 function _normLoc(l) { return String(parseInt(String(l||'').replace(/\D/g,''),10)||''); }
 function _mKey(d) {

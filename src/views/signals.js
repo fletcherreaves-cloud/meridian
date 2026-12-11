@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { computeInsights, normLoc } from '../engine/insights.js';
-import { METRIC_CATEGORIES, findMetric, computeCustomSignal, shouldRetire, getConditionLabel, scanAllPairs, SEEDED_SIGNALS, pmixItemsIndex, pmixItemKey, isPmixItemKey, classifyObviousPair } from '../engine/signal-registry.js';
+import { METRIC_CATEGORIES, findMetric, computeCustomSignal, shouldRetire, getConditionLabel, scanAllPairs, SEEDED_SIGNALS, pmixItemsIndex, pmixItemKey, isPmixItemKey, classifyObviousPair, partitionByObviousness } from '../engine/signal-registry.js';
 import { scanCsatDrivers, CSAT_OUTCOME_KEYS, describeDriver, tierWord } from '../engine/csat-signals.js';
 import { saveCustomSignal, updateCustomSignal, loadDailyActivity, triggerDarSync, loadLifelenzDarFreshness, loadSavedCorrelations, saveSavedCorrelation, updateSavedCorrelation, deleteSavedCorrelation, loadHourlyProjectionAccuracy, loadQsrStoreControls, loadQsrStoreSettings, loadAuditRowsWindow } from '../lib/supabase.js';
 import { districtHourlyRatios, perStoreHourlyRatios, hourlyBiasTable } from '../engine/projection-accuracy.js';
@@ -2068,6 +2068,7 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
   const [scan, setScan] = uSt(null);
   const [tracked, setTracked] = uSt({});
   const [sel, setSel] = uSt({}); // multi-select map: { 'xKey|yKey': true }
+  const [showGivens, setShowGivens] = uSt(false); // owner-directed 2026-12-11: the givens library is a curated reference, not front-and-center -- collapsed by default
   const keyOf = (row) => row.xKey + '|' + row.yKey;
 
   // All known stores (2026-09-07, backlog `labor_rows` sweep) -- see SignalBuilder's identical
@@ -2134,7 +2135,17 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
   // the exportData memo below and would have re-fired its effect (and the parent's setState) on
   // every render forever.
   const results = uM(() => scan?.results || [], [scan]);
-  const shown = results.slice(0, 40);
+  // ── Curated library of givens (owner-directed 2026-12-11) ──────────────────────────────────
+  // "Let's just figure out how to differentiate between them for optics and still account for
+  // the obvious just not have it front and center." The scan itself is unchanged -- every pair
+  // is still compared, nothing is skipped -- but classifyObviousPair (signal-registry.js) splits
+  // the RESULTS into what actually earns a spot at the top (noteworthy) vs what's mechanically
+  // expected and belongs in a reference library instead (givens): recorded, browsable, not
+  // competing with real findings for attention. A row keeps its obviousReason when given, so the
+  // library section can show WHY, not just that it was filtered.
+  const { noteworthy, givens } = uM(() => partitionByObviousness(results), [results]);
+  const shown = noteworthy.slice(0, 40);
+  const shownGivens = givens.slice(0, 40);
 
   // Dispatch #143 -- reports this tab's current results up to the parent for print/export
   // (Signals: "Scanner results table... with the underlying numbers present"). Memoized so the
@@ -2181,13 +2192,16 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
 
     // Summary
     scan && !scan.error && h('div', { style: { fontSize: 11, color: muted, marginBottom: 12 } },
-      `Compared ${scan.tested} pairs across ${scan.metricsUsed} metrics · ${results.length} move together strongly · `,
+      `Compared ${scan.tested} pairs across ${scan.metricsUsed} metrics · ${results.length} move together strongly `,
+      givens.length > 0 ? `(${noteworthy.length} noteworthy, ${givens.length} already-known) · ` : '· ',
       h('span', { style: { color: grn, fontWeight: 700 } }, `${scan.fdrCount} unlikely to be a fluke`),
-      results.length > 40 ? ` · showing the top 40` : '',
+      noteworthy.length > 40 ? ` · showing the top 40` : '',
       scan.itemsUsed > 0 ? ` · includes ${scan.itemsUsed} product-mix items × Friday/Weekend/weather` : ''),
     scan?.error && h('div', { style: { fontSize: 12, color: red, marginBottom: 12 } }, 'Scan error: ' + scan.error),
     scan && !scan.error && !results.length && h('div', { style: { textAlign: 'center', padding: 32, color: muted, fontSize: 12, border: `1px dashed ${bdr}`, borderRadius: 8 } },
       scan.metricsUsed < 2 ? 'Not enough data loaded to compare yet — sync or upload more.' : `Nothing reached strength ${minAbsR}. Try lowering the minimum.`),
+    scan && !scan.error && results.length > 0 && !noteworthy.length && h('div', { style: { textAlign: 'center', padding: 32, color: muted, fontSize: 12, border: `1px dashed ${bdr}`, borderRadius: 8 } },
+      `Everything that reached strength ${minAbsR} is already a known, mechanically-expected relationship (see the library below) — nothing new to surface right now.`),
 
     // Bulk-select action bar (Note 8) — appears once results are shown
     shown.length > 0 && (() => {
@@ -2232,6 +2246,46 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
           color: tracked[row.xKey + '|' + row.yKey] === 'done' ? grn : tracked[row.xKey + '|' + row.yKey] === 'error' ? red : muted },
       }, tracked[row.xKey + '|' + row.yKey] === 'done' ? '✓ Tracked' : tracked[row.xKey + '|' + row.yKey] === 'saving' ? '…' : tracked[row.xKey + '|' + row.yKey] === 'error' ? 'Retry' : '+ Track'),
     )),
+
+    // ── Givens Library (owner-directed 2026-12-11) ───────────────────────────────────────────
+    // Every pair that reached minAbsR but reads as mechanically expected (classifyObviousPair) --
+    // recorded here, not thrown away, but collapsed by default so it never competes with a real
+    // finding for attention. This is the "curated library of givens": still scanned, still
+    // browsable, still trackable if you want it elsewhere, just not front-and-center.
+    givens.length > 0 && h('div', { style: { marginTop: 20 } },
+      h('button', {
+        onClick: () => setShowGivens(s => !s),
+        style: { display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '10px 12px',
+          background: surf2, border: `1px solid ${bdr}`, borderRadius: 8, cursor: 'pointer', color: muted, fontSize: 11, fontWeight: 700, textAlign: 'left' },
+      },
+        h('span', null, showGivens ? '▾' : '▸'),
+        h('span', null, `📚 Known relationships (${givens.length})`),
+        h('span', { style: { fontWeight: 400, color: 'rgba(107,114,128,.8)' } }, '— mechanically expected, recorded for reference, not a new finding'),
+      ),
+      showGivens && h('div', { style: { marginTop: 8 } },
+        h('div', { style: { fontSize: 10, color: muted, marginBottom: 10, lineHeight: 1.5 } },
+          'These moved together strongly too, but each one has a known, mechanical reason — the correlation was guaranteed before the data existed, same as "more guests, more sales." Kept here so the reasoning is recorded, not lost.'),
+        shownGivens.map((row, i) => h('div', { key: i, style: {
+          display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', marginBottom: 5,
+          background: 'transparent', border: `1px solid ${bdr}`, borderRadius: 8, flexWrap: 'wrap', opacity: 0.75,
+        } },
+          h('div', { style: { flex: 1, minWidth: 220 } },
+            h('div', { style: { fontSize: 12, fontWeight: 600 } }, `${row.xLabel}  &  ${row.yLabel}`),
+            h('div', { style: { fontSize: 10, color: muted, marginTop: 2, fontStyle: 'italic' } }, row.obviousReason),
+            h('div', { style: { fontSize: 10, color: muted, marginTop: 2 } }, `${row.xCat} · ${row.yCat} · based on ${row.n} data points`),
+          ),
+          h('div', { style: { textAlign: 'right', minWidth: 70 } },
+            h('div', { style: { fontSize: 13, fontWeight: 700, color: muted, fontFamily: 'monospace' } }, fmtR(row.r)),
+          ),
+          h('button', {
+            onClick: () => handleTrack(row), disabled: !!tracked[row.xKey + '|' + row.yKey],
+            style: { padding: '4px 10px', borderRadius: 6, fontSize: 10, cursor: 'pointer', border: `1px solid ${bdr}`, background: 'transparent',
+              color: tracked[row.xKey + '|' + row.yKey] === 'done' ? grn : tracked[row.xKey + '|' + row.yKey] === 'error' ? red : muted },
+          }, tracked[row.xKey + '|' + row.yKey] === 'done' ? '✓ Tracked' : tracked[row.xKey + '|' + row.yKey] === 'saving' ? '…' : tracked[row.xKey + '|' + row.yKey] === 'error' ? 'Retry' : '+ Track'),
+        )),
+        givens.length > 40 && h('div', { style: { fontSize: 10, color: muted, textAlign: 'center', marginTop: 4 } }, `showing the first 40 of ${givens.length}`),
+      ),
+    ),
 
     // Predefined signals
     h('div', { style: { marginTop: 24, marginBottom: 10, fontSize: 11, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: '.07em' } }, 'Predefined signals'),
