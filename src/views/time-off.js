@@ -53,7 +53,7 @@ import {
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
 } from '../engine/time-off.js';
 import {
-  autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, scheduleTextOf,
+  autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE,
 } from '../engine/time-off-grants.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
@@ -2726,6 +2726,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // Admin-managed benefit-guide tiers (owner ask, 2026-12-07) win over the hardcoded constant the
   // moment any exist -- see jobCodeTableFromTiers' own header in time-off-grants.js.
   const jobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
+  // Role-based match (owner ask, live, 2026-12-11) for above-store positions with no job code --
+  // see roleTableFromTiers' own header. Empty for the hardcoded fallback (GRANT_TABLE_BY_JOB_CODE
+  // has no role concept), same as jobCodeTable's own fallback semantics above.
+  const roleTable = useMemo(() => roleTableFromTiers(benefitTiers), [benefitTiers]);
 
   // Computes AND applies the suggested grant for one row -- a no-op (but never an error) for a
   // row with no personId (no login yet -- nothing to write a balance against) or an ineligible
@@ -2742,7 +2746,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   async function applyAutoGrantsTo(row, { dryRun = false } = {}) {
     if (!row.personId) return { applied: 0, buckets: [] };
     const auto = autoGrantForRosterRow(row, {
-      hireDateByKey, profileDatesByPersonId, asOfYear: year, jobCodeTable,
+      hireDateByKey, profileDatesByPersonId, asOfYear: year, jobCodeTable, roleTable,
       fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
     });
     if (!auto.eligible) return { applied: 0, buckets: [], auto };
@@ -4076,7 +4080,7 @@ export function AdminBlackoutsTab({ blackouts, onChanged, readOnly = false }) {
 // A blank benefit-tier edit form -- one vacation-schedule step by default (most tiers have one;
 // "+ Add vacation step" grows it for a stepped tier like Salaried Assistant Manager's 1wk/1yr,
 // then 2wk/5yr).
-function _emptyTierForm() { return { label: '', jtcText: '', vacationSchedule: [{ afterYears: '1', weeks: '1' }], ptoDaysPerYear: '0', holidayDaysPerYear: '0' }; }
+function _emptyTierForm() { return { label: '', jtcText: '', rolesText: '', vacationSchedule: [{ afterYears: '1', weeks: '1' }], ptoDaysPerYear: '0', holidayDaysPerYear: '0' }; }
 
 // `readOnly` (added 2026-12-08, approver settings-visibility dispatch -- see
 // memory/finding-approver-settings-visibility-2026-12-08.md) -- same posture as
@@ -4139,7 +4143,9 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
             borderBottom: idx < benefitRows.length - 1 ? '.5px solid var(--bdr)' : 'none',
             background: idx % 2 ? 'var(--surf2)' : 'transparent',
           } },
-            div(null, div({ style: { fontWeight: 700 } }, g.label), div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
+            div(null, div({ style: { fontWeight: 700 } }, g.label),
+              div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, g.jobTitleCodes.length ? `JTC ${g.jobTitleCodes.join(', ')}` : null),
+              g.roles?.length ? div({ style: { fontSize: 10.5, color: 'var(--steel)' } }, `Roles: ${g.roles.join(', ')}`) : null),
             span({ style: { color: 'var(--text2)' } }, g.scheduleText),
             span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear),
             span({ style: { fontWeight: 700, color: g.holidaysPerYear > 0 ? 'var(--text)' : 'var(--text3)' } }, g.holidaysPerYear || '—'),
@@ -4178,6 +4184,7 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
     setTierForm({
       label: g.label,
       jtcText: (g.jobTitleCodes || []).join(', '),
+      rolesText: (g.roles || []).join(', '),
       vacationSchedule: (g.vacationSchedule && g.vacationSchedule.length ? g.vacationSchedule : [{ afterYears: 1, weeks: 1 }])
         .map(t => ({ afterYears: String(t.afterYears), weeks: String(t.weeks) })),
       ptoDaysPerYear: String(g.ptoDaysPerYear ?? 0),
@@ -4196,14 +4203,18 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
     const label = tierForm.label.trim();
     if (!label) { setTierMsg('Give this category a name.'); return; }
     const jobTitleCodes = tierForm.jtcText.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
-    if (!jobTitleCodes.length) { setTierMsg('Enter at least one job title code (JTC).'); return; }
+    // `roles` (owner ask, live, 2026-12-11) -- an alternative to job title codes, for above-store
+    // positions (area_supervisor/om/do/vp/owner/admin) that never carry a job code. A tier needs
+    // EITHER at least one job code OR at least one role, not necessarily both.
+    const roles = tierForm.rolesText.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+    if (!jobTitleCodes.length && !roles.length) { setTierMsg('Enter at least one job title code (JTC) or role.'); return; }
     const vacationSchedule = tierForm.vacationSchedule
       .filter(s => s.afterYears !== '' && s.weeks !== '')
       .map(s => ({ afterYears: Number(s.afterYears), weeks: Number(s.weeks) }))
       .sort((a, b) => a.afterYears - b.afterYears);
     setTierSaving(true); setTierMsg('');
     const { error } = await saveTimeOffBenefitTier({
-      id: editingTierId || undefined, label, jobTitleCodes, vacationSchedule,
+      id: editingTierId || undefined, label, jobTitleCodes, roles, vacationSchedule,
       ptoDaysPerYear: Number(tierForm.ptoDaysPerYear) || 0,
       holidayDaysPerYear: Number(tierForm.holidayDaysPerYear) || 0,
     });
@@ -4289,7 +4300,8 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
         } },
           div(null,
             div({ style: { fontWeight: 700 } }, g.label),
-            div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`)),
+            g.jobTitleCodes.length ? div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, `JTC ${g.jobTitleCodes.join(', ')}`) : null,
+            g.roles?.length ? div({ style: { fontSize: 10.5, color: 'var(--steel)' } }, `Roles: ${g.roles.join(', ')}`) : null),
           span({ style: { color: 'var(--text2)' } }, g.scheduleText),
           span({ style: { fontWeight: 700 } }, g.ptoDaysPerYear),
           span({ style: { fontWeight: 700, color: g.holidaysPerYear > 0 ? 'var(--text)' : 'var(--text3)' } }, g.holidaysPerYear || '—'),
@@ -4312,6 +4324,10 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Job title codes (JTC) -- comma or space separated'),
         h('input', { type: 'text', value: tierForm.jtcText, placeholder: 'e.g. 00845, 00846, 00847',
           onChange: e => setTierForm({ ...tierForm, jtcText: e.target.value }), style: inputStyle })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Roles -- for above-store positions with no job code (comma separated)'),
+        h('input', { type: 'text', value: tierForm.rolesText, placeholder: 'e.g. area_supervisor, om, do, vp, owner, admin',
+          onChange: e => setTierForm({ ...tierForm, rolesText: e.target.value }), style: inputStyle }),
+        div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 3 } }, 'Matches by profiles.role directly -- no job code or start date needed, full entitlement applies immediately.')),
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Vacation schedule'),
         div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
@@ -5697,6 +5713,8 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
   // Admin-managed benefit-guide tiers (owner ask, 2026-12-07) win over the hardcoded constant the
   // moment any exist -- see jobCodeTableFromTiers' own header in time-off-grants.js.
   const jobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
+  // Role-based match (owner ask, live, 2026-12-11), same as AdminUsersTab's own applyAutoGrantsTo.
+  const roleTable = useMemo(() => roleTableFromTiers(benefitTiers), [benefitTiers]);
 
   const scoped = useMemo(() => roster.filter(r => {
     if (scopePersonId) return r.personId === scopePersonId;
@@ -5706,12 +5724,14 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
 
   const rows = useMemo(() => scoped.map(row => {
     const auto = autoGrantForRosterRow(row, {
-      hireDateByKey, profileDatesByPersonId, asOfYear: year, jobCodeTable,
+      hireDateByKey, profileDatesByPersonId, asOfYear: year, jobCodeTable, roleTable,
       fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
     });
     const vacBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'vacation' && b.year === year) : null;
     const ptoBal = row.personId ? balances.find(b => b.personId === row.personId && b.bucket === 'pto' && b.year === year) : null;
-    const jobTitleLabel = resolveJobTitleByCode(auto.jobTitleCode) || (auto.jobTitleCode ? `Job ${auto.jobTitleCode}` : '—');
+    // matchedByRole (2026-12-11) -- an above-store role (area_supervisor/om/do/vp/owner/admin)
+    // has no jobTitleCode at all; show the tier label it matched by role instead of a blank '—'.
+    const jobTitleLabel = auto.matchedByRole ? auto.label : (resolveJobTitleByCode(auto.jobTitleCode) || (auto.jobTitleCode ? `Job ${auto.jobTitleCode}` : '—'));
     const hasOverride = !!(vacBal || ptoBal);
     const statusLabel = hasOverride ? 'Granted'
       : !auto.matched ? (auto.usedFallback ? 'Org-wide default' : 'Not in benefit guide')
@@ -5723,7 +5743,7 @@ function AdminEligibilityTab({ roster, balances, policies, hireDates = [], profi
       : auto.reason === 'not_yet_eligible' ? 'warn'
       : auto.eligible ? 'good' : 'muted';
     return { row, auto, vacBal, ptoBal, jobTitleLabel, statusLabel, statusTone };
-  }), [scoped, hireDateByKey, profileDatesByPersonId, year, policies, balances, jobCodeTable]);
+  }), [scoped, hireDateByKey, profileDatesByPersonId, year, policies, balances, jobCodeTable, roleTable]);
 
   const sorted = useMemo(() => rows.slice().sort((a, b) =>
     (a.row.loc || '').localeCompare(b.row.loc || '') || a.row.name.localeCompare(b.row.name)), [rows]);

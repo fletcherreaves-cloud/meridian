@@ -60,11 +60,17 @@ export const VACATION_DAYS_PER_WEEK = 5;
 // bullet list in the same document and NONE of them mention holidays. So `holidaysPerYear: 3` is
 // added ONLY to the three JTCs already sharing the "GM / Area Supervisor (Dept 30)" label; every
 // other tier is left with holidaysPerYear:0 (the default when the field is omitted).
-// ⚠️ OM/DO/VP are NOT independently named anywhere in this document -- "other designated salary
-// employees" is the vaguest possible phrase and never resolves to a distinct JTC/tier bullet the
-// way every other group does. Stated plainly rather than guessed: this engine does NOT grant
-// holidays to OM/DO/VP. If they should also be covered, that's a real policy question for the
-// owner to confirm, not something to infer from this phrase.
+// ✅ RESOLVED 2026-12-11 -- the OM/DO/VP question above is answered. Owner, live, verbatim: "for
+// above store (supervisor and up)... if they are in app or org structure chart as supervisor, do,
+// om, owner, etc. they will not [have] a valid job code" -- so job-code matching was never going
+// to cover them, by design of the source system, not a benefit-guide gap. He also said hire dates
+// aren't needed for this path. See roleTableFromTiers/computeAutoGrantEntitlement's `role`/
+// `roleTable` params below: an above-store role (area_supervisor/om/do/vp/owner/admin) matches a
+// tier directly by `profiles.role`, bypassing job_title_code AND hire_date entirely -- eligible
+// immediately, full entitlement, no years-of-service curve. Wired to the existing GM/Area
+// Supervisor tier (the only one with a holiday allotment) via its new `roles` column
+// (schema-time-off-benefit-tier-roles-2026-12-11.sql); admin-editable in the Benefit Guide same as
+// job title codes, not re-hardcoded here.
 // ⚠️ Judgment call, flagged rather than silently assumed: the document never states a tenure
 // requirement for the holiday benefit specifically (vacation/PTO each explicitly say "after 1
 // year of service"; the holiday section doesn't repeat that phrase). This engine nonetheless
@@ -186,6 +192,26 @@ export function jobCodeTableFromTiers(tiers) {
   return table;
 }
 
+// roleTableFromTiers: the same shape as jobCodeTableFromTiers, keyed by RBAC role id
+// (profiles.role, e.g. 'area_supervisor') instead of job title code -- for above-store positions
+// that are never tracked in the LifeLenz roster and so never carry a job_title_code (owner,
+// 2026-12-11: "if they are in app or org structure chart as supervisor, do, om, owner, etc. they
+// will not [have] a valid job code"). A tier opts into role-matching by listing role ids in its
+// `roles` array (schema-time-off-benefit-tier-roles-2026-12-11.sql); most tiers leave it empty and
+// are never role-matched. computeAutoGrantEntitlement checks a role match FIRST, ahead of any job
+// code, and -- per the owner's own instruction that a hire date "is not necessary" for this path --
+// grants the tier's full entitlement unconditionally, never gated on years of service.
+export function roleTableFromTiers(tiers) {
+  const table = {};
+  for (const t of tiers || []) {
+    for (const role of t.roles || []) {
+      const r = String(role).trim();
+      if (r) table[r] = { label: t.label, vacationSchedule: t.vacationSchedule || [], ptoDaysPerYear: Number(t.ptoDaysPerYear) || 0, holidaysPerYear: Number(t.holidaysPerYear) || 0 };
+    }
+  }
+  return table;
+}
+
 // Deliberately NOT implemented: the manual's separate "Hourly managers (unspecified JTC, PTO
 // policy page) -- 2 PTO" catch-all row. Which job codes that row is meant to cover (any hourly
 // management code not individually named above? every code tierForJobCode() calls a management
@@ -232,8 +258,29 @@ function _yearOf(dateLike) {
 // caller that doesn't pass this behaves EXACTLY as before; a caller with admin-managed
 // time_off_benefit_tiers rows passes jobCodeTableFromTiers(tiers) instead to read the live,
 // editable table.
-export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
+// `role` + `roleTable` (owner ask, live, 2026-12-11) -- an above-store RBAC role
+// (area_supervisor/om/do/vp/owner/admin) that matches an entry in `roleTable` (built by
+// roleTableFromTiers() above) is granted that tier's FULL entitlement immediately: no job code
+// needed, no hire-date gate, no years-of-service curve -- the owner's own words were "if I need to
+// go and find start dates, I can, but don't think they are necessary here." Checked BEFORE job
+// code matching, since an above-store role structurally never has a meaningful job code to begin
+// with (see this file's header, "JTC confirmation") -- a role match should never lose to an
+// 'unmapped_job_code' fallback. `vacationWeeks` takes the RICHEST step in the tier's
+// vacationSchedule regardless of afterYears, since there is no years-of-service figure to gate on.
+export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE, role = null, roleTable = null } = {}) {
   const year = asOfYear == null ? new Date().getUTCFullYear() : asOfYear;
+  const roleKey = role == null ? null : String(role).trim();
+  const roleMatch = roleKey && roleTable ? roleTable[roleKey] : null;
+  if (roleMatch) {
+    const weeks = (roleMatch.vacationSchedule || []).reduce((max, s) => Math.max(max, Number(s.weeks) || 0), 0);
+    return {
+      matched: true, eligible: true, usedFallback: false, reason: null, yearsOfService: null,
+      label: roleMatch.label, jobTitleCode: null, matchedByRole: true,
+      vacationWeeks: weeks, vacationDays: weeks * VACATION_DAYS_PER_WEEK,
+      ptoDaysPerYear: roleMatch.ptoDaysPerYear, holidaysPerYear: roleMatch.holidaysPerYear || 0,
+    };
+  }
+
   const code = jobTitleCode == null ? null : String(jobTitleCode).trim();
   const table = code ? jobCodeTable[code] : null;
 
@@ -284,7 +331,7 @@ export function computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, 
 // because profiles is readable broadly (any admin session) where lifelenz_employee_roster
 // (hireDateByKey's source) is Owner/Admin/DO only, and jobTitleStartedAt because it has no other
 // source at all. Backward compatible -- omit it and this behaves exactly as it always has.
-export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear, fallback = null, profileDatesByPersonId = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
+export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear, fallback = null, profileDatesByPersonId = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE, roleTable = null } = {}) {
   if (!row) return { matched: false, eligible: false, hireDate: null, vacationDays: 0, ptoDaysPerYear: 0 };
   const get = k => (hireDateByKey instanceof Map ? hireDateByKey.get(k) : hireDateByKey[k]);
   const fallbackHireDate = (row.lifelenzPersonKey && get(row.lifelenzPersonKey))
@@ -297,7 +344,7 @@ export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear
     hireDate: profDates?.hireDate || fallbackHireDate,
     jobTitleStartedAt: profDates?.jobTitleStartedAt || null,
   });
-  return { ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable }), hireDate };
+  return { ...computeAutoGrantEntitlement({ jobTitleCode, hireDate, asOfYear, fallback, jobCodeTable, role: row.role, roleTable }), hireDate };
 }
 
 // ── Eligibility anchor date (owner ask, 2026-12-07: "job title start dates... keep track of
