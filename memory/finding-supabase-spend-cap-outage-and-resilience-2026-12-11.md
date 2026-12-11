@@ -117,3 +117,94 @@ in case this is revisited later:
   personally. Self-hosting would make sense if there were a dedicated ops capacity or the
   Supabase bill itself became the dominant cost driver — neither is true today. Revisit if either
   of those change, not as a reaction to this one incident.
+
+## Addendum (same day) — was this session's own activity making the outage worse?
+
+Owner asked directly whether this session's own agents/test runs were contributing to the
+continued unavailability and the new "Disk IO Budget about to deplete" warning. Measured, not
+reasoned about:
+
+**Confirmed real mechanism, caught live:** several test files carry a comment asserting *"this
+sandbox has no SUPABASE_SERVICE_ROLE_KEY/VITE_SUPABASE_URL"* and are written to exercise a
+no-config fallback path — but that assumption is **false in this specific session's container**,
+which (unlike CI, and unlike most contributor laptops) has real production credentials in its
+env. `src/__tests__/dispatch-215-fob-targets.test.js`'s own top-of-file comment says exactly
+this, then calls `resolveFobTargets('9999999', …)` assuming it hits a null-client fallback —
+instead, because real creds are present, `safeCreateClient()` builds a real `SupabaseClient` and
+the call fires a genuine query against the production `monthly_targets` table.
+`dispatch-141-retention-rollup.test.js` is the clean confirmation: a test literally named *"with
+no Supabase configured (test env), the rollup loads (empty marks) rather than hanging or
+throwing"* was re-run during this investigation and **failed with a real `happy-dom` fetch
+`AbortError`** — a genuine in-flight network request that got aborted at vitest's 5s default
+`testTimeout`, not a mock. A repo-wide grep for this same "no Supabase configured / degrades
+gracefully" phrasing found **7 test files** with this exact shape
+(`attention-feed`, `dispatch-141-retention-rollup`, `dispatch-smart-targets-backtest-2026-09-14`,
+`eom-report-build`, `smart-targets`, `weekly-platform-digest-send`, `yearly-targets-persistence`).
+
+**So yes — every full-suite run in this session (or in any dispatched agent's worktree, since
+they share this same container's env vars) issues several genuine queries against the live
+production database**, not simulated ones. Under today's spend-cap/Disk-IO-degraded state these
+don't fail fast — they hang toward the 5s timeout exactly like the live `curl` reproduction did —
+meaning Postgres was genuinely doing work (or holding a connection) for each one, not silently
+rejecting it.
+
+**Scale, honestly bounded, not inflated:** this session ran the full suite at least twice
+directly, plus the two background-dispatched agents (the Supabase health-check build and the
+Live Ops relocation) each independently ran build+test verification in their own worktrees —
+conservatively 4-5 full-suite invocations today, each carrying ~7-10 of these real-network tests
+at up to 5s apiece ≈ a few minutes of cumulative real DB engine time across the day. That is
+real and avoidable, but it is **not** the dominant contributor next to two other things that
+happened today: (a) my own manual `workflow_dispatch` retry of the LifeLenz DAR 24h backfill,
+which ran for a full 15 minutes continuously hammering upserts across 28 stores before its job
+timeout killed it — almost certainly a larger single contributor than all the test-suite leakage
+combined; and (b) Meridian's own normal automated pipeline (intraday DAR every 15 min across 27
+stores 7a-11p CT, hourly SAGE runs, daily LifeLenz/QSRSoft syncs) kept running on its regular
+schedule the entire time, independent of anything this session did. The repeated manual `curl`
+reachability probes (bare single-row `org_config` reads, ~6-8 of them over 45+ minutes) are
+negligible by comparison — a few hundred bytes each. The new `supabase-health.js`/health-check
+workflow built earlier today is **not yet deployed to production**, so it contributed zero
+traffic today; it will add one tiny probe query every 30 minutes once merged and live.
+
+**Re-measured at the time of this writing:** still unreachable (`curl` to `org_config` timed out
+at 8s, `HTTP 000`) — the underlying Disk IO Budget/spend-cap state had not yet recovered on its
+own at that point.
+
+### Management plan going forward
+
+1. **Structural fix (the real one — do this, not just "run fewer tests"):** the 7 files above
+   assume no real client when they actually got one. Either gate them behind an explicit
+   `LIVE_SUPABASE=1` opt-in env var (mirroring the pattern `dispatch-215` already uses correctly
+   for its one genuinely-live assertion), or — better, since this traps every future
+   session/contributor that happens to have real creds in its env, not just this one — make the
+   handful of pull-script functions these tests exercise (`resolveFobTargets` et al.) accept an
+   injectable client so the test can pass a `null`/mock client explicitly instead of relying on
+   `process.env` being absent. Filing this as a scoped follow-up task rather than doing it
+   unprompted mid-incident, since it touches pull-script signatures and deserves its own
+   verified PR, not an incident-response patch.
+2. **During a live Supabase incident specifically:** don't run the full suite repeatedly as a
+   generic "did I break anything" check — run only the targeted test file(s) for the change at
+   hand. A full run's ~7-10 real-network tests each cost nothing when Supabase is healthy
+   (sub-ms, functionally mocked by the absence of real creds on a normal machine) but cost up to
+   5s of genuine held-open query time apiece when it's degraded, in this credentialed sandbox.
+3. **Coordinate parallel dispatches during an incident:** when dispatching more than one
+   background agent at once, don't have each one independently run a full-suite verification
+   against the live backend around the same time. Today's two dispatches (Supabase health check,
+   Live Ops relocation) each did this once — harmless in isolation, worth avoiding when several
+   run concurrently during an active incident.
+4. **Stop manual `curl` reachability polling** once the already-built `supabase-health.js`
+   check is actually deployed (schema migration run + workflow merged) — it performs the same
+   check on its own 30-minute cadence, in bytes, which is strictly less load than human-paced
+   `curl` polling.
+5. **Don't retry a `workflow_dispatch` backfill while Supabase is in a confirmed degraded
+   state.** The 15-minute hammering retry earlier today is the single costliest thing this
+   session did, and it happened *before* the spend-cap root cause was confirmed. Once a degraded
+   state is confirmed (via the health check above, once live), hold backfills/retries until it
+   clears rather than retrying blind.
+
+**Bottom line for the owner:** this session's test-running pattern was a real, measured,
+fixable contributor to today's load — not imagined — but a secondary one next to the 15-minute
+backfill retry and Meridian's own regular automated pull cadence, both of which ran independent
+of anything agent-related. None of this fully explains the Disk IO Budget warning on its own;
+Supabase's own usage dashboard (Reports → Database, or the Disk IO panel itself) is the only
+source that can actually attribute bytes to a cause — this addendum states what's measurable
+from this session's side only.
