@@ -192,7 +192,7 @@ describe.each([
 });
 
 // ── Signals tab-level gate ──────────────────────────────────────────────────────────────────────
-describe('Signals: LiveOps for every tier, Scanner/Signal Lab only at District/Executive', () => {
+describe('Signals: Scanner/Signal Lab only at District/Executive', () => {
   it('analytics.signalsLab: false for Store/Patch, true for District/Executive', () => {
     for (const r of ['gm', 'sm_am_dm', 'manager', 'area_supervisor']) expect(hasPermission(r, 'analytics.signalsLab', ROLES), r).toBe(false);
     for (const r of ['om', 'do', 'vp', 'admin', 'owner']) expect(hasPermission(r, 'analytics.signalsLab', ROLES), r).toBe(true);
@@ -200,11 +200,16 @@ describe('Signals: LiveOps for every tier, Scanner/Signal Lab only at District/E
     for (const r of Object.keys(TIER_OF_ROLE)) expect(sees(r, 'signals'), r).toBe(true);
   });
 
+  // Live Ops relocated out of Signals entirely (owner decision, 2026-12-11 -- see
+  // src/views/live-ops.js's header comment) -- it is no longer one of Signals' tabs for ANY
+  // tier, so 'liveops' is asserted absent here, not present. visibleSignalsTabIds' job is now
+  // just the analyst-tab split (Scanner/Signal Lab/Graveyard at District/Executive only).
   it('visibleSignalsTabIds fails closed and strips exactly the analyst tabs', () => {
     expect(visibleSignalsTabIds(undefined)).not.toContain('scanner');
     expect(visibleSignalsTabIds(false).some(t => SIGNALS_ANALYST_TAB_IDS.includes(t))).toBe(false);
-    expect(visibleSignalsTabIds(false)).toContain('liveops');
-    expect(visibleSignalsTabIds(true)).toEqual(expect.arrayContaining(['liveops', 'lab', 'scanner', 'graveyard', 'corr']));
+    expect(visibleSignalsTabIds(false)).not.toContain('liveops');
+    expect(visibleSignalsTabIds(true)).not.toContain('liveops');
+    expect(visibleSignalsTabIds(true)).toEqual(expect.arrayContaining(['projacc', 'lab', 'scanner', 'graveyard', 'corr']));
   });
 
   it('App.js passes perm(\'analytics.signalsLab\') into SignalsPanel', () => {
@@ -226,17 +231,17 @@ describe('Signals: LiveOps for every tier, Scanner/Signal Lab only at District/E
     return [...container.querySelectorAll('button')].map(b => b.textContent);
   };
 
-  it.each(['gm', 'area_supervisor'])('%s: tab bar has Live Ops but no Scanner / Signal Lab / Graveyard', async (roleId) => {
+  it.each(['gm', 'area_supervisor'])('%s: tab bar has no Live Ops (relocated) and no Scanner / Signal Lab / Graveyard', async (roleId) => {
     const btns = await renderSignals(roleId, 'projacc');
-    expect(btns).toContain('⚡ Live Ops');
+    expect(btns.some(t => t.includes('Live Ops'))).toBe(false);
     expect(btns.some(t => t.includes('Scanner'))).toBe(false);
     expect(btns.some(t => t.startsWith('Signal Lab'))).toBe(false);
     expect(btns.some(t => t.includes('Graveyard'))).toBe(false);
   });
 
-  it.each(['om', 'vp'])('%s: tab bar includes Scanner and Signal Lab', async (roleId) => {
+  it.each(['om', 'vp'])('%s: tab bar includes Scanner and Signal Lab, but no Live Ops (relocated)', async (roleId) => {
     const btns = await renderSignals(roleId, 'projacc');
-    expect(btns).toContain('⚡ Live Ops');
+    expect(btns.some(t => t.includes('Live Ops'))).toBe(false);
     expect(btns).toContain('🔎 Scanner');
     expect(btns.some(t => t.startsWith('Signal Lab'))).toBe(true);
   });

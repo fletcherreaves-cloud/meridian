@@ -2888,7 +2888,10 @@ function scannerPrintHtml(data) {
 }
 
 // ── LiveOps tab -- data lifted from LiveOpsTab via onExportReady (see that component) ──
-function liveOpsExportSpec(data) {
+// Exported (2026-12-11, Live Ops relocation) so the new standalone src/views/live-ops.js panel
+// can reuse these verbatim for its own export/print toolbar instead of duplicating the logic --
+// LiveOpsTab itself stays here too, unmoved, so both files import it from this one source.
+export function liveOpsExportSpec(data) {
   const today = new Date().toISOString().slice(0, 10);
   const rows = (data.stores || []).map(s => ({
     Store: s.storeName, 'Product Sales': s.salesTotal != null ? Math.round(s.salesTotal) : '—',
@@ -2905,7 +2908,7 @@ function liveOpsExportSpec(data) {
   return { rows, columns: ['Store', 'Product Sales', 'Sales Pace %', 'OEPE (s)', 'R2P (s)', 'KVS (s)', 'DT Parked %', 'Labor vs Need %', 'Labor %', 'TPPH', '2nd Side Usage %', 'Alerts'].map(k => ({ key: k, label: k })),
     title: `Signals — Live Ops — ${data.date}`, filename: `signals-liveops-${data.date}` };
 }
-function liveOpsPrintHtml(data) {
+export function liveOpsPrintHtml(data) {
   const rows = [...(data.stores || [])].sort((a, b) => alertCount(b) - alertCount(a) || a.storeName.localeCompare(b.storeName)).map(s => {
     const r2pBands = secBands('tR2p', s.key);
     const kvsBands = secBands('tKvst', s.key);
@@ -2946,15 +2949,20 @@ function liveOpsPrintHtml(data) {
 // Valid Signals tabs, for the initialTab guard below — same "validate against a known list"
 // pattern as PlanningHubPanel/SchedulingHubPanel's initialTab (App.js). 'corr' added dispatch
 // #195: the retired corr-explorer panel redirects here via App.js's signalsInitialTab.
-const SIGNALS_TAB_IDS = ['liveops', 'projacc', 'parkoepe', 'controls', 'builtin', 'lab', 'scanner', 'corr', 'csat', 'graveyard'];
+// 'liveops' REMOVED 2026-12-11 -- Live Ops relocated to its own standalone panel
+// (src/views/live-ops.js / panel-registry.js id 'live-ops'); it is no longer a Signals tab at
+// all. 'projacc' (Projection Accuracy) is now the default/fallback landing tab below -- the next
+// tab in the row, and an actual correlation/analytics tab, unlike Live Ops ever was.
+const SIGNALS_TAB_IDS = ['projacc', 'parkoepe', 'controls', 'builtin', 'lab', 'scanner', 'corr', 'csat', 'graveyard'];
 
 // Analyst-grade tabs gated by the `analytics.signalsLab` permission key (task #88 Stage 2,
 // owner-approved 2026-12-06 -- memory/master-rbac-release-recommendation-2026-12-05.md §2): Store
-// and Patch keep the Signals panel (LiveOps is in every tier's default set) but not Scanner /
-// Signal Lab, which §2 puts at District/Executive altitude. Graveyard is Signal Lab's own archive
-// (retired custom signal defs) -- showing it without Lab would be a tab of orphaned Lab output, so
-// it rides the same gate. A whole-panel disabledPanels entry can't express this split, which is
-// exactly why §1/§4.4 called for a tab-level gate here.
+// and Patch keep the Signals panel (Projection Accuracy/Park×OEPE/Store Controls/Correlations/
+// CSAT Drivers are in every tier's default set) but not Scanner / Signal Lab, which §2 puts at
+// District/Executive altitude. Graveyard is Signal Lab's own archive (retired custom signal
+// defs) -- showing it without Lab would be a tab of orphaned Lab output, so it rides the same
+// gate. A whole-panel disabledPanels entry can't express this split, which is exactly why
+// §1/§4.4 called for a tab-level gate here.
 export const SIGNALS_ANALYST_TAB_IDS = ['lab', 'scanner', 'graveyard'];
 
 /** The tabs a caller may open. `canSeeAnalystTabs` defaults to FALSE (fail closed, same direction
@@ -2966,11 +2974,12 @@ export function visibleSignalsTabIds(canSeeAnalystTabs) {
 export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSignals, onCustomDefsChange, darRows, refreshDar, initialTab, canSeeAnalystTabs = false }) {
   const allowedTabs = visibleSignalsTabIds(canSeeAnalystTabs);
   // An initialTab the caller can't see (e.g. App.js's modal==='scanner' deep link for a GM) lands
-  // on LiveOps instead -- same fallback an unknown tab id already got.
+  // on Projection Accuracy instead (was Live Ops before its 2026-12-11 relocation) -- same
+  // fallback an unknown tab id already got.
   // `tab` is DERIVED, not the raw state, so a permission that drops mid-session (View-As-Role
   // switching from VP to GM with Scanner open) can never keep rendering a now-forbidden tab.
-  const [tabState, setTab] = uSt(allowedTabs.includes(initialTab) ? initialTab : 'liveops');
-  const tab = allowedTabs.includes(tabState) ? tabState : 'liveops';
+  const [tabState, setTab] = uSt(allowedTabs.includes(initialTab) ? initialTab : 'projacc');
+  const tab = allowedTabs.includes(tabState) ? tabState : 'projacc';
   const [expanded, setExpanded] = uSt(null);
   const [filterDomain, setFilterDomain] = uSt(null);
   const [filterLoc, setFilterLoc] = uSt(null);
@@ -3087,23 +3096,24 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     color: active ? (danger ? red : amber) : muted,
   });
 
-  // Dispatch #143 -- print/export, scoped to whichever tab is currently active. Scanner/LiveOps
-  // report their own current data up via onExportReady (those tabs' internal state isn't lifted
-  // here otherwise); Built-in/Signal Lab/Graveyard read directly from state already computed in
-  // this component's own scope. exportSpec/printHtml are null on a tab with no export builder
-  // (Projection Accuracy/Park×OEPE/CSAT Drivers) or before a tab has reported data yet (Scanner
-  // before a scan has run, LiveOps before its first fetch) -- the toolbar below hides itself then.
+  // Dispatch #143 -- print/export, scoped to whichever tab is currently active. Scanner reports
+  // its own current data up via onExportReady (its internal state isn't lifted here otherwise);
+  // Built-in/Signal Lab/Graveyard read directly from state already computed in this component's
+  // own scope. exportSpec/printHtml are null on a tab with no export builder (Projection
+  // Accuracy/Park×OEPE/CSAT Drivers) or before a tab has reported data yet (Scanner before a
+  // scan has run) -- the toolbar below hides itself then.
+  // liveOpsData/liveOps* branches REMOVED 2026-12-11 -- Live Ops (and its own export/print
+  // toolbar) moved to the standalone src/views/live-ops.js panel; see panel-registry.js's
+  // 'live-ops' entry.
   const [scannerData, setScannerData] = uSt(null);
-  const [liveOpsData, setLiveOpsData] = uSt(null);
 
   const exportSpec = uM(() => {
     if (tab === 'builtin') return displaySignals.length ? builtinExportSpec(displaySignals, filterDomain, filterLoc) : null;
     if (tab === 'lab') return activeDefs.length ? labExportSpec(activeDefs, labSignals) : null;
     if (tab === 'graveyard') { const defs = localDefs.filter(d => d.status === 'graveyard'); return defs.length ? graveyardExportSpec(defs) : null; }
     if (tab === 'scanner') return scannerData && scannerData.results.length ? scannerExportSpec(scannerData) : null;
-    if (tab === 'liveops') return liveOpsData && liveOpsData.stores.length ? liveOpsExportSpec(liveOpsData) : null;
     return null;
-  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData, liveOpsData]);
+  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData]);
 
   const handlePrintReport = uCB(() => {
     let html = null;
@@ -3111,10 +3121,9 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     else if (tab === 'lab') html = labPrintHtml(activeDefs, labSignals);
     else if (tab === 'graveyard') html = graveyardPrintHtml(localDefs.filter(d => d.status === 'graveyard'));
     else if (tab === 'scanner' && scannerData) html = scannerPrintHtml(scannerData);
-    else if (tab === 'liveops' && liveOpsData) html = liveOpsPrintHtml(liveOpsData);
     if (!html) return;
     printHtml(html, { autoPrint: false });
-  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData, liveOpsData]);
+  }, [tab, displaySignals, filterDomain, filterLoc, activeDefs, labSignals, localDefs, scannerData]);
 
   return h('div', { style: { padding: 16, maxWidth: 920, margin: '0 auto' } },
     promoteTarget && h(PromoteModal, { def: promoteTarget.def, sig: promoteTarget.sig, onConfirm: confirmPromote, onCancel: () => setPromoteTarget(null) }),
@@ -3129,8 +3138,9 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     ),
 
     // Tab bar
+    // ⚡ Live Ops button REMOVED 2026-12-11 -- relocated to its own standalone panel (see the
+    // 'live-ops' panel-registry entry and src/views/live-ops.js's header comment).
     h('div', { style: { display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' } },
-      h('button', { onClick: () => setTab('liveops'), style: TAB_STYLE(tab === 'liveops') }, '⚡ Live Ops'),
       h('button', { onClick: () => setTab('projacc'), style: TAB_STYLE(tab === 'projacc') }, '📐 Projection Accuracy'),
       h('button', { onClick: () => setTab('parkoepe'), style: TAB_STYLE(tab === 'parkoepe') }, '🅿️ Park × OEPE'),
       h('button', { onClick: () => setTab('controls'), style: TAB_STYLE(tab === 'controls') }, '🎛️ Store Controls'),
@@ -3154,7 +3164,10 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
     ),
 
     // ── LIVE OPS TAB ─────────────────────────────────────────────────────────
-    tab === 'liveops' && h(LiveOpsTab, { darRows, refreshDar, onExportReady: setLiveOpsData }),
+    // REMOVED 2026-12-11 -- relocated to the standalone 'live-ops' panel
+    // (src/views/live-ops.js's LiveOpsPanel, routed via App.js's routePanel==='live-ops' case).
+    // LiveOpsTab itself is unmoved (still defined above in this file) and is now imported
+    // directly by live-ops.js instead of rendered here.
 
     // ── PROJECTION ACCURACY TAB ──────────────────────────────────────────────
     tab === 'projacc' && h(ProjectionAccuracyTab, { stores: availLocs }),
