@@ -2498,6 +2498,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   }
   const [autoBusyKey, setAutoBusyKey] = useState(null); // 'bulk' or a single row key, while applying
   const [autoMsg, setAutoMsg] = useState('');
+  // Bulk Apply "practice mode" (owner ask, 2026-12-11): a dry-run preview ahead of every real
+  // bulk apply, first exercised live for the 2026->2027 year-end rollover. `autoPreview` holds
+  // the computed-but-not-written result per visible row; null means the preview modal is closed.
+  const [autoPreview, setAutoPreview] = useState(null); // { rows: [{row, result}], busy }
   // Sort/group control (owner ask, 2026-12-06): flat A-Z (the long-standing default) or grouped by
   // management tier (engine/time-off.js's rosterTierOf/groupRosterByTier -- the classification
   // and its order live there, not here).
@@ -2730,22 +2734,34 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // `fallback` (owner report, 2026-12-07) is the Grant & Carryover screen's own vacation/PTO
   // numbers -- previously read nowhere at all; now the one place they actually do something, for
   // the one case the benefit guide's job-title table doesn't cover.
-  async function applyAutoGrantsTo(row) {
-    if (!row.personId) return { applied: 0 };
+  // `dryRun` (owner ask, 2026-12-11 -- the Bulk Apply "practice mode" rehearsal) threads straight
+  // through to applyAutoGrant's own dry-run branch: same eligibility computation, same existing-
+  // row/manual-skip read, just no write. `buckets` is the per-bucket detail (name, days, and
+  // whether it would actually apply or got correctly skipped) a preview needs to show; the
+  // aggregate `applied`/`errors` shape stays exactly as it was for the real-apply call sites.
+  async function applyAutoGrantsTo(row, { dryRun = false } = {}) {
+    if (!row.personId) return { applied: 0, buckets: [] };
     const auto = autoGrantForRosterRow(row, {
       hireDateByKey, profileDatesByPersonId, asOfYear: year, jobCodeTable,
       fallback: { vacationDaysPerYear: policies?.vacationDaysPerYear, ptoDaysPerYear: policies?.ptoDaysPerYear },
     });
-    if (!auto.eligible) return { applied: 0 };
-    const results = await Promise.all([
-      applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'vacation', year, grantedDays: auto.vacationDays }),
-      applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'pto', year, grantedDays: auto.ptoDaysPerYear }),
+    if (!auto.eligible) return { applied: 0, buckets: [], auto };
+    const bucketPlan = [
+      { bucket: 'vacation', grantedDays: auto.vacationDays },
+      { bucket: 'pto', grantedDays: auto.ptoDaysPerYear },
       // Holiday (owner ask, 2026-12-08) -- only for a tier the benefit guide actually names
       // (auto.holidaysPerYear > 0, GM/Area Supervisor today); never written as a 0-day grant for
       // every other tier, which would just be noise next to a real "ineligible" absence of a row.
-      ...(auto.holidaysPerYear > 0 ? [applyAutoGrant({ personId: row.personId, loc: row.loc, bucket: 'holiday', year, grantedDays: auto.holidaysPerYear })] : []),
-    ]);
-    return { applied: results.filter(r => r.applied).length, errors: results.filter(r => r.error).map(r => r.error) };
+      ...(auto.holidaysPerYear > 0 ? [{ bucket: 'holiday', grantedDays: auto.holidaysPerYear }] : []),
+    ];
+    const results = await Promise.all(bucketPlan.map(({ bucket, grantedDays }) =>
+      applyAutoGrant({ personId: row.personId, loc: row.loc, bucket, year, grantedDays, dryRun })
+        .then(r => ({ bucket, grantedDays, ...r }))));
+    return {
+      applied: results.filter(r => r.applied).length,
+      errors: results.filter(r => r.error).map(r => r.error),
+      buckets: results, auto,
+    };
   }
 
   async function applyAutoGrantsOne(row) {
@@ -2771,6 +2787,26 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     setAutoBusyKey(null);
     setAutoMsg(`Applied ${applied} auto grant${applied === 1 ? '' : 's'} across ${filtered.length} visible people (${skipped} had no matched/eligible suggestion, or already had a manual value -- never overwritten).` + (errors.length ? ` ${errors.length} error(s), e.g. ${errors[0]}` : ''));
     onChanged();
+  }
+
+  // "Preview Auto Grants" -- the practice-mode rehearsal (owner ask, 2026-12-11). Runs the exact
+  // same per-row computation + existing-row read as a real bulk apply (dryRun:true, so nothing is
+  // written), over the same `filtered` scope, and opens a review modal before anyone commits.
+  // Clicking "Apply Auto Grants" always lands here first now -- the modal's own "Apply N Grants"
+  // button is the only thing that calls the real, writing applyAutoGrantsBulk.
+  async function previewAutoGrants() {
+    setAutoPreview({ rows: [], busy: true });
+    const rows = [];
+    for (const row of filtered) {
+      const result = await applyAutoGrantsTo(row, { dryRun: true });
+      rows.push({ row, result });
+    }
+    setAutoPreview({ rows, busy: false });
+  }
+
+  async function confirmAutoGrantsFromPreview() {
+    setAutoPreview(null);
+    await applyAutoGrantsBulk();
   }
 
   // IA pass (owner ask, 2026-12-07): this tab is for MANAGING USERS -- accounts, roles, admin
@@ -2811,10 +2847,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
         // own grant_source guard) -- never a bulk overwrite. Title says so explicitly so this
         // isn't mistaken for a reset-everything action.
         div({ style: { display: 'flex', alignItems: 'center', gap: 2 } },
-          btn({ onClick: applyAutoGrantsBulk, disabled: autoBusyKey === 'bulk',
-            title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand',
-            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoBusyKey === 'bulk' ? .6 : 1 } },
-            autoBusyKey === 'bulk' ? 'Applying…' : 'Apply Auto Grants'),
+          btn({ onClick: previewAutoGrants, disabled: !!autoPreview,
+            title: 'Computes a suggested vacation/PTO grant from job title + hire date for everyone shown below -- never overwrites a value an admin already set by hand. Shows a preview to review before anything is written.',
+            style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: autoPreview ? .6 : 1 } },
+            'Apply Auto Grants'),
           // Owner ask, 2026-12-08: a reachable how-to for the onboarding sequence itself (stage
           // vs invite vs logged-in, and when Apply Auto Grants actually takes effect) --
           // KB_ARTICLES' 'timeoff_onboarding_guide' (src/engine/forecast.js), same InfoIcon every
@@ -3026,6 +3062,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           ));
         }))),
     )),
+    autoPreview && h(AutoGrantPreviewModal, {
+      preview: autoPreview, year,
+      onConfirm: confirmAutoGrantsFromPreview, onClose: () => setAutoPreview(null),
+    }),
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
@@ -3036,6 +3076,52 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     partialDayTarget && h(LogPartialDayModal, {
       row: partialDayTarget, me, onSaved: onChanged, onClose: () => setPartialDayTarget(null),
     }),
+  );
+}
+
+// "Practice mode" preview for Bulk Apply Auto Grants (owner ask, 2026-12-11) -- shows exactly
+// what applyAutoGrantsBulk WOULD do, computed via the same dryRun:true path (same eligibility
+// math, same existing-row/manual-skip read), before anything is written. First exercised live
+// for the real 2026->2027 year-end rollover; the same modal, unchanged, is the rehearsal for
+// 2027->2028 a year later.
+function AutoGrantPreviewModal({ preview, year, onConfirm, onClose }) {
+  const { rows, busy } = preview;
+  const grantCount = rows.reduce((n, { result }) => n + (result.buckets?.filter(b => b.wouldApply).length || 0), 0);
+  const peopleWithGrants = rows.filter(({ result }) => result.buckets?.some(b => b.wouldApply)).length;
+  const peopleSkipped = rows.length - peopleWithGrants;
+  const bucketLabel = { vacation: 'Vacation', pto: 'PTO', holiday: 'Holiday' };
+
+  return h(ModalShell, {
+    title: `Review Auto Grants — ${year}`,
+    subtitle: busy ? 'Computing…' : `${rows.length} people reviewed, nothing written yet`,
+    onClose, maxWidth: 720,
+    footer: div({ style: { display: 'flex', gap: 10, justifyContent: 'flex-end' } },
+      btn({ onClick: onClose, style: { padding: '8px 16px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontSize: 12, cursor: 'pointer' } }, 'Cancel'),
+      btn({ onClick: onConfirm, disabled: busy || grantCount === 0,
+        style: { padding: '8px 16px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', fontSize: 12, fontWeight: 700, cursor: (busy || grantCount === 0) ? 'default' : 'pointer', opacity: (busy || grantCount === 0) ? .6 : 1 } },
+        `Apply ${grantCount} Grant${grantCount === 1 ? '' : 's'}`)),
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+      busy
+        ? div({ style: { textAlign: 'center', padding: '32px 0', color: 'var(--text3)', fontSize: 12 } }, 'Computing what each person would be granted…')
+        : div(null,
+          div({ style: { fontSize: 11.5, color: 'var(--text2)', marginBottom: 10, padding: '8px 12px', background: 'var(--surf2)', borderRadius: 8 } },
+            `${grantCount} grant${grantCount === 1 ? '' : 's'} across ${peopleWithGrants} people would be written. ${peopleSkipped} ${peopleSkipped === 1 ? 'person has' : 'people have'} no change (already set manually, unmapped job code, no hire date, or not yet eligible).`),
+          grantCount === 0 && div({ style: { fontSize: 11.5, color: 'var(--text3)', textAlign: 'center', padding: '12px 0' } }, 'Nothing to apply — every visible person is already covered or ineligible.'),
+          div({ style: { display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 420, overflowY: 'auto' } },
+            rows.filter(({ result }) => result.buckets?.some(b => b.wouldApply)).map(({ row, result }) =>
+              div({ key: row.key, style: { padding: '8px 10px', borderRadius: 8, background: 'var(--surf2)' } },
+                div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 } },
+                  h(Avatar, { name: row.name, color: roleColor(row.role), size: 24 }),
+                  div({ style: { fontWeight: 700, fontSize: 12 } }, row.name),
+                  div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, row.loc ? sName(row.loc) : 'District/patch')),
+                div({ style: { fontSize: 11, color: 'var(--text2)', marginLeft: 34, display: 'flex', gap: 14, flexWrap: 'wrap' } },
+                  result.buckets.filter(b => b.wouldApply).map(b =>
+                    span({ key: b.bucket }, `${bucketLabel[b.bucket] || b.bucket}: `, h('b', null, `${b.grantedDays} day${b.grantedDays === 1 ? '' : 's'}`)))))
+            )
+          ),
+        ),
+    ),
   );
 }
 

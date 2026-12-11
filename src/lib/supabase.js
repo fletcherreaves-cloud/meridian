@@ -9738,12 +9738,20 @@ export async function markPendingInviteSent(email) {
 // untouched, every time, no exceptions. Returns {applied:true} on a real write,
 // {applied:false, skipped:'manual'} when a human's value was correctly left alone, or
 // {error} on a real failure.
-export async function applyAutoGrant({ personId, loc, bucket, year, grantedDays }) {
+//
+// `dryRun` (owner ask, 2026-12-11: a "practice mode" rehearsal of the year-end Bulk Apply flow,
+// first exercised live for the 2026->2027 rollover, ahead of 2027->2028) runs the EXACT same
+// existing-row read and the same manual-skip guard, so a preview can never claim "will apply"
+// for a row the real run would actually skip -- it only omits the upsert + audit-log write.
+// Still a live read (not pure computation) because the manual/auto distinction depends on what's
+// already in the database, not just on autoGrantForRosterRow's math.
+export async function applyAutoGrant({ personId, loc, bucket, year, grantedDays, dryRun = false }) {
   if (!supabase) return { error: 'Supabase not configured', applied: false };
   const { data: existing, error: selErr } = await supabase.from('time_off_balances')
     .select('grant_source').eq('person_id', personId).eq('bucket', bucket).eq('year', year).maybeSingle();
   if (selErr) return { error: selErr.message, applied: false };
   if (existing && existing.grant_source === 'manual') return { error: null, applied: false, skipped: 'manual' };
+  if (dryRun) return { error: null, applied: false, wouldApply: true };
   const row = {
     person_id: personId, loc: String(loc || '').replace(/^0+/, '') || String(loc || ''), bucket, year,
     granted_days: grantedDays, grant_source: 'auto', updated_at: new Date().toISOString(),
