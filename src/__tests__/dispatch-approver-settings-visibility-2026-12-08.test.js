@@ -150,7 +150,8 @@ describe('visibleTimeOffTabs -- settings now visible to a non-admin overseer (pu
 
   it('an admin is unaffected -- still gets every flat peer tab', () => {
     const tabs = visibleTimeOffTabs({ isAdmin: true, iOversee: false });
-    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'users', 'reports', 'settings']);
+    // 'announcements' added 2026-12-12 (Time Off Announcements dispatch) -- same isAdmin-only tier as users/reports.
+    expect(tabs.map(t => t.id)).toEqual(['request', 'calendar', 'approvals', 'users', 'reports', 'announcements', 'settings']);
   });
 });
 

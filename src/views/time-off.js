@@ -38,6 +38,7 @@ import {
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
   saveFeatureRequest, stagePendingInvite,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
+  loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
   mergeProfiles,
 } from '../lib/supabase.js';
 import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } from '../engine/profile-dedup.js';
@@ -59,6 +60,7 @@ import {
   GRANT_TABLE_BY_JOB_CODE,
 } from '../engine/time-off-grants.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
+import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS } from '../constants.js';
@@ -6327,6 +6329,11 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     iManageHierarchy && { id: 'my-people', label: 'My People' },
     isAdmin && { id: 'users', label: 'Users' },
     isAdmin && { id: 'reports', label: 'Reports' },
+    // Announcements (owner ask, live, 2026-12-12) -- admin-only, same tier as Users/Reports, not
+    // the approver's lighter (isAdmin || iOversee) tier Settings gets: composing a forced-splash
+    // broadcast is a strictly stronger action than reviewing a request, so it stays at the same
+    // trust tier as Users & Balances/Reports rather than widening to every approver.
+    isAdmin && { id: 'announcements', label: 'Announcements' },
     (isAdmin || iOversee) && { id: 'settings', label: 'Settings' },
   ].filter(Boolean);
 }
@@ -6637,6 +6644,213 @@ export function TimeOffPinGate({ children }) {
         : div({ style: { textAlign: 'center' } },
             btn({ type: 'button', onClick: startRecovery, style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontSize: 11.5, cursor: 'pointer', textDecoration: 'underline' } }, 'Forgot PIN?')),
     )
+  );
+}
+
+// ============================================================================
+// Announcements (owner ask, live, 2026-12-12) -- admin-only authoring surface inside Time Off,
+// not a general Settings/Admin area feature (see this task's own brief + the general
+// app_announcements banner's header comment in src/lib/announcements.js for the distinction).
+// Placed as a flat peer tab next to Users/Reports (visibleTimeOffTabs above), the same IA the
+// 2026-12-06 flat-tabs pass already established for every other admin-only surface in this panel
+// -- there is no separate standalone panel/route for this, by design, same as every other Time
+// Off admin tab.
+// ============================================================================
+
+// Compose form -- a ModalShell (closable; this is the AUTHORING side, not the forced-recipient
+// splash in src/features/time-off-announcement-gate.js, which deliberately is NOT closable).
+// `roster`: the live eligibleRoster this whole panel already loaded (TimeOffPanel's own
+// buildEligibleRoster() call) -- never re-fetched here, so the live "N will receive this" preview
+// and the real send can never resolve a different population than what the admin was looking at.
+function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
+  const [audienceType, setAudienceType] = useState('bulk');
+  const [groupRoles, setGroupRoles] = useState(new Set());
+  const [groupLocValue, setGroupLocValue] = useState({ level: 'all', id: null });
+  const [individualSearch, setIndividualSearch] = useState('');
+  const [individualSelected, setIndividualSelected] = useState(new Set());
+  const [sending, setSending] = useState(false);
+  const [err, setErr] = useState('');
+
+  // Every role actually present in the live eligible roster -- not DEFAULT_ROLES wholesale, so
+  // this picker can never offer a role (e.g. admin/owner) that buildEligibleRoster() already
+  // excludes from the audience pool entirely; offering it would be a dead checkbox that silently
+  // resolves to nobody.
+  const availableRoles = useMemo(() => [...new Set(roster.map(r => r.role).filter(Boolean))].sort(), [roster]);
+  const roleLabel = (id) => DEFAULT_ROLES.find(r => r.id === id)?.label || id;
+
+  const individualCandidates = useMemo(() => roster
+    .filter(r => !individualSearch || r.name.toLowerCase().includes(individualSearch.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name)), [roster, individualSearch]);
+
+  const audienceValue = useMemo(() => {
+    if (audienceType === 'bulk') return null;
+    if (audienceType === 'individual') return { personIds: [...individualSelected] };
+    const locs = groupLocValue.level === 'all' ? null : locationSelectorLocs(groupLocValue, _locTree);
+    return { roles: groupRoles.size ? [...groupRoles] : null, locs: locs?.length ? locs : null };
+  }, [audienceType, individualSelected, groupRoles, groupLocValue]);
+
+  // Live preview -- the SAME resolveAnnouncementAudience() the real send uses, so this count is
+  // never a separate, potentially-drifting estimate.
+  const preview = useMemo(() => resolveAnnouncementAudience({ audienceType, audienceValue }, { roster }),
+    [audienceType, audienceValue, roster]);
+
+  async function send() {
+    setErr('');
+    if (!title.trim() || !body.trim()) { setErr('Title and message are both required.'); return; }
+    if (!preview.eligible.length) { setErr('No eligible recipients with an account resolved from this audience -- adjust it before sending.'); return; }
+    setSending(true);
+    const res = await createTimeOffAnnouncement({ title: title.trim(), body: body.trim(), audienceType, audienceValue, roster });
+    setSending(false);
+    if (res.error) { setErr(res.error); return; }
+    onSent?.();
+  }
+
+  return h(ModalShell, {
+    title: 'New Announcement', subtitle: 'Admin only -- forces a splash on next login for everyone it resolves to', onClose,
+    maxWidth: 640,
+    footer: div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+      div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+        preview.matchedCount
+          ? `${preview.eligible.length} will receive this` + (preview.noAccount.length ? ` -- ${preview.noAccount.length} matched but cannot receive it (no account yet)` : '')
+          : 'Nothing matches this audience yet'),
+      btn({
+        onClick: send, disabled: sending || !preview.eligible.length,
+        style: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 13, cursor: 'pointer', opacity: (sending || !preview.eligible.length) ? .6 : 1 },
+      }, sending ? 'Sending…' : `Send to ${preview.eligible.length}`),
+    ),
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 12 } },
+      div(null,
+        div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Title'),
+        h('input', { type: 'text', value: title, onChange: e => setTitle(e.target.value), placeholder: 'e.g. Holiday schedule reminder',
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontSize: 13 } })),
+      div(null,
+        div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Message'),
+        h('textarea', { value: body, onChange: e => setBody(e.target.value), rows: 5, placeholder: 'What every recipient needs to see, forced on their next login…',
+          style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontSize: 13, resize: 'vertical', fontFamily: 'inherit' } })),
+      div({ style: { background: 'var(--surf2)', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 } },
+        div(null,
+          div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Audience'),
+          h(SegmentedPills, { value: audienceType, onChange: setAudienceType, options: [
+            { id: 'individual', label: 'Individual' }, { id: 'group', label: 'Group' }, { id: 'bulk', label: 'Everyone' },
+          ] })),
+        audienceType === 'bulk' && div({ style: { fontSize: 10.5, color: 'var(--text3)' } },
+          'Every Time-Off-eligible employee with an account -- the same population Users & Balances shows.'),
+        audienceType === 'group' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          div(null,
+            div({ style: { fontSize: 10.5, color: 'var(--text3)', marginBottom: 4 } }, 'Role(s) -- leave none checked to match every role'),
+            div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+              availableRoles.map(r => {
+                const on = groupRoles.has(r);
+                return btn({
+                  key: r, type: 'button',
+                  onClick: () => setGroupRoles(s => { const n = new Set(s); n.has(r) ? n.delete(r) : n.add(r); return n; }),
+                  style: { padding: '5px 10px', borderRadius: 999, border: '.5px solid var(--bdr)', fontSize: 11.5, cursor: 'pointer',
+                    background: on ? 'var(--accent,#f5bc00)' : 'var(--surf)', color: on ? '#000' : 'var(--text2)', fontWeight: on ? 700 : 500 },
+                }, roleLabel(r));
+              }))),
+          div(null,
+            div({ style: { fontSize: 10.5, color: 'var(--text3)', marginBottom: 4 } }, 'Store(s) -- leave on "All Stores" to match every store'),
+            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'checklist', multi: true, value: groupLocValue, onChange: setGroupLocValue })),
+          !groupRoles.size && groupLocValue.level === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)' } },
+            'Neither axis is set -- this will match nobody. Pick at least a role or a store, or switch to "Everyone".')),
+        audienceType === 'individual' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          h('input', { type: 'text', value: individualSearch, onChange: e => setIndividualSearch(e.target.value), placeholder: 'Search by name…',
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 13 } }),
+          div({ style: { maxHeight: 220, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 } },
+            individualCandidates.map(r => {
+              const receivable = canReceiveAnnouncement(r);
+              const on = r.personId && individualSelected.has(r.personId);
+              return div({
+                key: r.key, onClick: () => { if (!receivable) return; setIndividualSelected(s => { const n = new Set(s); n.has(r.personId) ? n.delete(r.personId) : n.add(r.personId); return n; }); },
+                style: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6,
+                  background: on ? 'var(--surf3,var(--surf2))' : 'transparent', cursor: receivable ? 'pointer' : 'default', opacity: receivable ? 1 : .5 },
+              },
+                h('input', { type: 'checkbox', checked: !!on, disabled: !receivable, readOnly: true, style: { width: 15, height: 15 } }),
+                div({ style: { flex: 1, minWidth: 0, fontSize: 12.5, color: 'var(--text)' } }, r.name),
+                div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, receivable ? roleLabel(r.role) : 'cannot receive -- no account yet'),
+              );
+            }),
+            !individualCandidates.length && div({ style: { fontSize: 11.5, color: 'var(--text3)', padding: 8 } }, 'No match.')))),
+      err && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, err),
+    ),
+  );
+}
+
+// `audienceSummary` -- one-line human description of an announcement's audience_type/
+// audience_value, for the list view below. Pure/local (not worth promoting to the engine file --
+// it's a display string, not a resolution decision).
+function _audienceSummary(a) {
+  if (a.audienceType === 'bulk') return 'Everyone';
+  if (a.audienceType === 'individual') return `${a.audienceValue?.personIds?.length || 0} individual${a.audienceValue?.personIds?.length === 1 ? '' : 's'}`;
+  const roles = a.audienceValue?.roles;
+  const locs = a.audienceValue?.locs;
+  const parts = [];
+  if (roles?.length) parts.push(roles.map(r => DEFAULT_ROLES.find(d => d.id === r)?.label || r).join(', '));
+  if (locs?.length) parts.push(`${locs.length} store${locs.length === 1 ? '' : 's'}`);
+  return parts.length ? parts.join(' · ') : 'Group (unresolved)';
+}
+
+export function AdminAnnouncementsTab({ roster = [] }) {
+  const [announcements, setAnnouncements] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [showCompose, setShowCompose] = useState(false);
+  const [statsById, setStatsById] = useState({});
+  const [busyId, setBusyId] = useState(null);
+
+  const load = useCallback(async () => {
+    setAnnouncements(await loadTimeOffAnnouncements());
+    setLoading(false);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function toggleStats(id) {
+    if (statsById[id]) { setStatsById(s => { const n = { ...s }; delete n[id]; return n; }); return; }
+    const stats = await loadTimeOffAnnouncementReadStats(id);
+    setStatsById(s => ({ ...s, [id]: stats }));
+  }
+  async function toggleActive(a) {
+    setBusyId(a.id);
+    await setTimeOffAnnouncementActive(a.id, !a.active);
+    await load();
+    setBusyId(null);
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+    div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+      div(null,
+        h(PageTitle, null, 'Announcements'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, 'Forces a splash screen on next login for whoever it resolves to -- individual, group, or everyone eligible.')),
+      btn({ onClick: () => setShowCompose(true),
+        style: { padding: '9px 16px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#000', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } },
+        '+ New Announcement')),
+    loading ? div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'Loading…')
+      : !announcements.length ? div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } }, 'No announcements sent yet.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          announcements.map(a => {
+            const stats = statsById[a.id];
+            return div({ key: a.id, style: { border: '.5px solid var(--bdr)', borderRadius: 8, padding: 12, background: 'var(--surf)' } },
+              div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 } },
+                div({ style: { flex: 1, minWidth: 0 } },
+                  div({ style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 2 } },
+                    div({ style: { fontSize: 13, fontWeight: 700, color: 'var(--text)' } }, a.title),
+                    h(StatusPill, { tone: a.active ? 'good' : 'muted', label: a.active ? 'Live' : 'Inactive' })),
+                  div({ style: { fontSize: 11.5, color: 'var(--text2)', whiteSpace: 'pre-wrap', marginBottom: 4 } }, a.body),
+                  div({ style: { fontSize: 10.5, color: 'var(--text3)' } },
+                    `${_audienceSummary(a)} · ${new Date(a.createdAt).toLocaleDateString()}`)),
+                div({ style: { display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' } },
+                  btn({ onClick: () => toggleStats(a.id), style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontSize: 11, cursor: 'pointer', textDecoration: 'underline', padding: 0 } },
+                    stats ? 'Hide delivery' : 'Show delivery'),
+                  btn({ onClick: () => toggleActive(a), disabled: busyId === a.id,
+                    style: { background: 'none', border: '.5px solid var(--bdr)', borderRadius: 6, color: 'var(--text2)', fontSize: 11, cursor: 'pointer', padding: '4px 8px' } },
+                    busyId === a.id ? 'Working…' : a.active ? 'Deactivate' : 'Reactivate'))),
+              stats && div({ style: { marginTop: 8, paddingTop: 8, borderTop: '.5px solid var(--bdr)', fontSize: 11, color: 'var(--text3)' } },
+                `Delivered to ${stats.delivered} · Acknowledged by ${stats.acknowledged} · Pending ${stats.delivered - stats.acknowledged}`),
+            );
+          })),
+    showCompose && h(ComposeAnnouncementModal, { roster, onClose: () => setShowCompose(false), onSent: async () => { setShowCompose(false); await load(); } }),
   );
 }
 
@@ -7025,6 +7239,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
       tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
+      tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'
       // own comment and AdminSettingsTab's `readOnly` prop above. `onChanged` is intentionally

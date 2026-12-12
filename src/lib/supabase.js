@@ -12,6 +12,7 @@ import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 // zero-import pure logic, also used by scripts/lifelenz-pull.mjs's own post-pull cleanup. See
 // that file's header comment for the full root cause.
 import { resolveCurrentLocForDuplicates, resolveManualRosterRows } from '../engine/lifelenz-roster-dedup.js';
+import { resolveAnnouncementAudience } from '../engine/time-off-announcements.js';
 
 const URL  = import.meta.env.VITE_SUPABASE_URL;
 const KEY  = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -10611,6 +10612,176 @@ export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs,
     .upsert({ loc: strippedLoc, year, month, manual_inputs: merged, updated_at: new Date().toISOString(), updated_by: updatedBy || null }, { onConflict: 'loc,year,month' });
   if (error) return { error: error.message };
   return { ok: true, manualInputs: merged };
+}
+
+// ── Time Off Announcements (owner ask, live, 2026-12-12; supabase/schema-time-off-announcements-
+// 2026-12-12.sql) ───────────────────────────────────────────────────────────────────────────────
+// Admin-authored, individual/group/bulk-targeted, forced-ack-on-login messages scoped to Time
+// Off's own eligible-roster population only -- NOT the same feature as the app_announcements
+// bulletin banner just below this block (see that block's own header, and this schema file's,
+// for the full distinction: that one is dismissible/role-loc-scoped/app-wide; this one is
+// forced-until-acknowledged/named-person-scoped/Time-Off-only).
+//
+// `audience` row shapes mirror resolveAnnouncementAudience()'s own header comment
+// (src/engine/time-off-announcements.js) exactly -- that function is the ONE place "who does this
+// resolve to" is decided, so the authoring UI's live preview and the actual send can never
+// disagree about who gets a row.
+function _mapTimeOffAnnouncementRow(r) {
+  return {
+    id: r.id, title: r.title, body: r.body,
+    audienceType: r.audience_type, audienceValue: r.audience_value || null,
+    createdBy: r.created_by, createdAt: r.created_at,
+    active: !!r.active, expiresAt: r.expires_at || null,
+  };
+}
+
+// Admin authoring list -- every row regardless of active/expiry (same "stays editable" reasoning
+// loadAllAnnouncements() uses for the general banner), newest first.
+export async function loadTimeOffAnnouncements() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('time_off_announcements')
+    .select('*').order('created_at', { ascending: false });
+  if (error) {
+    if (_isMissingTable(error)) {
+      console.error('[time_off_announcements] Table does not exist in Supabase. Run supabase/schema-time-off-announcements-2026-12-12.sql.');
+    } else {
+      console.warn('[time_off_announcements] load error:', error.message);
+    }
+    return [];
+  }
+  return (data || []).map(_mapTimeOffAnnouncementRow);
+}
+
+// Per-announcement delivery/ack rollup (admin reporting -- "N delivered, M acknowledged") --
+// separate read from loadTimeOffAnnouncements() itself since a plain authoring list rarely needs
+// every target's row, only the counts.
+export async function loadTimeOffAnnouncementReadStats(announcementId) {
+  if (!supabase || !announcementId) return { delivered: 0, acknowledged: 0 };
+  const { data, error } = await supabase.from('time_off_announcement_reads')
+    .select('acknowledged_at').eq('announcement_id', announcementId);
+  if (error) { console.warn('[time_off_announcement_reads] stats load error:', error.message); return { delivered: 0, acknowledged: 0 }; }
+  const rows = data || [];
+  return { delivered: rows.length, acknowledged: rows.filter(r => r.acknowledged_at).length };
+}
+
+// The forced-login gate's own read -- every row for THIS person that is still pending
+// (acknowledged_at null), joined to its announcement (title/body/active). `active=true` filtered
+// here, not just at send time -- an admin deactivating a mistaken send stops it blocking anyone
+// not yet acknowledged, without touching anyone's read history (CLAUDE.md's own "active/
+// soft-disable, never hard-delete" convention). Returns [] (never throws) on any failure or in
+// local-only mode -- a broken fetch here must never itself become the reason nobody can log in.
+export async function loadPendingTimeOffAnnouncements(userId) {
+  if (!supabase || !userId) return [];
+  try {
+    const { data: reads, error } = await supabase.from('time_off_announcement_reads')
+      .select('id, announcement_id, delivered_at')
+      .eq('person_id', userId).is('acknowledged_at', null)
+      .order('delivered_at', { ascending: true });
+    if (error) {
+      if (_isMissingTable(error)) {
+        console.error('[time_off_announcement_reads] Table does not exist in Supabase. Run supabase/schema-time-off-announcements-2026-12-12.sql.');
+      } else {
+        console.warn('[time_off_announcement_reads] pending load error:', error.message);
+      }
+      return [];
+    }
+    if (!reads?.length) return [];
+    // Two plain queries, not an embedded-resource join -- this file's own established style
+    // (no other loader here joins across tables), and simpler to reason about than a PostgREST
+    // `!inner` filter on the embedded side. `active=true` filtered here, not in the first query,
+    // for the same reason it's commented at this function's own header: an admin deactivating a
+    // mistaken send must stop it blocking anyone not yet acknowledged.
+    const ids = [...new Set(reads.map(r => r.announcement_id))];
+    const { data: anns, error: annErr } = await supabase.from('time_off_announcements')
+      .select('id, title, body, active').in('id', ids).eq('active', true);
+    if (annErr) { console.warn('[time_off_announcements] pending-join load error:', annErr.message); return []; }
+    const byId = new Map((anns || []).map(a => [a.id, a]));
+    return reads
+      .filter(r => byId.has(r.announcement_id))
+      .map(r => {
+        const a = byId.get(r.announcement_id);
+        return { readId: r.id, announcementId: r.announcement_id, deliveredAt: r.delivered_at, title: a.title, body: a.body };
+      });
+  } catch (e) {
+    console.warn('[time_off_announcement_reads] pending load exception:', e?.message || e);
+    return [];
+  }
+}
+
+// Acknowledge ONE pending row -- the forced splash's "I've read this" button. Never throws (the
+// caller advances its own in-memory queue regardless; a failed write here just means this same
+// announcement reappears next login, which is the safe direction to fail in for a FORCED gate).
+export async function acknowledgeTimeOffAnnouncement(readId) {
+  if (!supabase || !readId) return { error: 'readId is required' };
+  const { error } = await supabase.from('time_off_announcement_reads')
+    .update({ acknowledged_at: new Date().toISOString() }).eq('id', readId);
+  if (error) { console.warn('[time_off_announcement_reads] acknowledge error:', error.message); return { error: error.message }; }
+  return { error: null };
+}
+
+// The send flow. Resolves the audience against the SAME eligibleRoster the admin UI's own live
+// preview used (passed in, never re-fetched here -- this file is I/O only, per the engine/lib
+// split), writes the announcement row, writes one time_off_announcement_reads row per resolved
+// target (skipping anyone already-pending for the exact same announcement is moot here -- this is
+// always a brand-new announcement id), and fires the best-effort push/email channel for each
+// target via the SAME notifyTimeOffEvent/sendPushForNotification pipeline every other Time Off
+// lifecycle event already uses -- never a parallel push mechanism. The push is additive and
+// non-blocking: the forced splash's guarantee comes entirely from the reads rows just written,
+// not from whether any push succeeds.
+export async function createTimeOffAnnouncement({ title, body, audienceType, audienceValue, roster = [] }) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  const t = String(title || '').trim();
+  const b = String(body || '').trim();
+  if (!t) return { error: 'title is required' };
+  if (!b) return { error: 'body is required' };
+  const { eligible } = resolveAnnouncementAudience({ audienceType, audienceValue }, { roster });
+  if (!eligible.length) return { error: 'No eligible recipients with an account resolved from this audience -- nothing was sent.' };
+
+  const user = await getCachedUser();
+  const row = {
+    title: t, body: b, audience_type: audienceType,
+    audience_value: audienceType === 'bulk' ? null : (audienceValue || null),
+    created_by: user?.id || null,
+  };
+  const { data, error } = await supabase.from('time_off_announcements').insert(row).select('id').maybeSingle();
+  if (error) {
+    if (_isMissingTable(error)) {
+      console.error('[time_off_announcements] Table does not exist in Supabase. Run supabase/schema-time-off-announcements-2026-12-12.sql.');
+    } else {
+      console.error('[time_off_announcements] insert error:', error.message);
+    }
+    return { error: error.message };
+  }
+  const announcementId = data?.id;
+
+  const readRows = eligible.map(r => ({ announcement_id: announcementId, person_id: r.personId }));
+  const { error: readsError } = await supabase.from('time_off_announcement_reads').insert(readRows);
+  if (readsError) {
+    console.error('[time_off_announcement_reads] insert error (announcement was created but delivery rows were not):', readsError.message);
+    return { error: readsError.message, id: announcementId };
+  }
+
+  await writeTimeOffAuditLog({ action: 'announcement.send', targetType: 'time_off_announcements', targetId: announcementId, after: { ...row, targetCount: eligible.length } });
+
+  // Best-effort push/email, one per target -- fire-and-forget (notifyTimeOffEvent already never
+  // throws), same "never block the real state change on the notification channel" discipline
+  // every other Time Off notify call site in this file follows.
+  for (const r of eligible) {
+    notifyTimeOffEvent({ userId: r.personId, title: `New announcement: ${t}`, detail: b, loc: r.loc }).catch(() => {});
+  }
+
+  return { error: null, id: announcementId, targetCount: eligible.length };
+}
+
+// Fast on/off toggle, same shape as setAnnouncementActive() below -- stops the forced splash from
+// blocking anyone not-yet-acknowledged without touching any read/ack history.
+export async function setTimeOffAnnouncementActive(id, active) {
+  if (!supabase || !id) return { error: 'id is required' };
+  const { error } = await supabase.from('time_off_announcements')
+    .update({ active: !!active }).eq('id', id);
+  if (error) { console.error('[time_off_announcements] active-toggle error:', error.message); return { error: error.message }; }
+  await writeTimeOffAuditLog({ action: active ? 'announcement.reactivate' : 'announcement.deactivate', targetType: 'time_off_announcements', targetId: id });
+  return { error: null };
 }
 
 // ── Admin-authored bulletin announcements (owner ask 2026-12-10, prompted by a real LifeLenz
