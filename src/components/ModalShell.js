@@ -102,6 +102,13 @@ export function ModalShell({
   backdropClassName,
   cardClassName,
   headerClassName,
+  // Genuinely unclosable variant (Time Off forced-announcement splash, 2026-12-12) -- omits the
+  // header's '✕' button entirely. `closeOnBackdrop` already defaults to false, so the only other
+  // thing standing between this and "truly cannot be dismissed" is App.js's own universal Escape
+  // hatch -- which only ever resets showX state this caller doesn't use, so it's a no-op for a
+  // modal that has none. Default false: every one of the ~40 existing ModalShell callers keeps
+  // its close button unchanged.
+  hideClose = false,
   children,
 }) {
   return div(
@@ -139,7 +146,7 @@ export function ModalShell({
           subtitle != null ? div({ style: { fontSize: '9px', color: 'var(--text3)' } }, subtitle) : null,
         ),
         headerExtra || null,
-        btn({ className: 'btn btn-sm', style: CLOSE_STYLE, onClick: onClose, 'aria-label': 'Close' }, '✕'),
+        !hideClose && btn({ className: 'btn btn-sm', style: CLOSE_STYLE, onClick: onClose, 'aria-label': 'Close' }, '✕'),
       ),
       subHeader || null,
       div({ style: { flex: 1, overflowY: 'auto', ...bodyStyle } }, children),
