@@ -36,7 +36,7 @@ import {
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
-  saveFeatureRequest, stagePendingInvite,
+  saveFeatureRequest, stagePendingInvite, loadPendingInvites, loadQsrPayPeriods,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
   mergeProfiles,
@@ -49,6 +49,7 @@ import {
   daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
+  inviteAcceptanceReport, payrollManualEntryList, currentOpenPayPeriod,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
@@ -4913,7 +4914,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, hireDates = [], profileRosterDates = [], benefitTiers = [] }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [] }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -4959,6 +4960,12 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // owner ask, 2026-12-06: "need to be able to see where i denied it in a report so it can be
   // managed, undone or just reviewed."
   const deniedCount = requests.filter(r => r.status === 'denied').length;
+  // Live stale-invite count for the Invite Status sub-nav label -- same join inviteAcceptanceReport
+  // itself does, computed once here off the already-loaded pendingInvites/profiles/lastLogins
+  // rather than a second ad-hoc pass, so the label can never disagree with what the tab shows.
+  const inviteReport = useMemo(() => inviteAcceptanceReport({ pendingInvites, profiles, lastLogins }),
+    [pendingInvites, profiles, lastLogins]);
+  const staleInviteCount = inviteReport.counts.stale;
   const REPORTS_SECTIONS = [
     { id: 'snapshot', label: 'Snapshot' },
     { id: 'eligibility', label: 'Eligibility' },
@@ -4974,6 +4981,14 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     { id: 'detail', label: 'Detail' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
+    // Invite Status (owner ask, 2026-12-07, built 2026-12-12) -- who's been invited, who's
+    // accepted, who's overdue. Label flags a live stale-invite count the same way Denied
+    // Requests/Sync Exceptions already flag theirs, so there's a reason to open the tab without
+    // having to check it "just in case."
+    { id: 'invites', label: staleInviteCount ? `Invite Status · ${staleInviteCount}` : 'Invite Status' },
+    // Payroll Entry List (owner ask, 2026-12-07, built 2026-12-12) -- the per-pay-period
+    // approved-request list Molly keys into LifeLenz by hand.
+    { id: 'payroll', label: 'Payroll Entry List' },
     { id: 'audit', label: 'Audit Log' },
   ];
 
@@ -5402,6 +5417,8 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
+    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson }),
+    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
   );
 }
@@ -6149,6 +6166,213 @@ function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpen
 // so a store/patch/district picker would silently hide the common case rather than meaningfully
 // narrow it. The "by person" filter below is the honest substitute for the actions that DO have
 // one.
+// Invite Status (owner ask, 2026-12-07, fell through a context boundary -- built 2026-12-12).
+// `report` is inviteAcceptanceReport()'s own result, computed once in AdminReportsTab (so the
+// sub-nav's live count and this tab's rows can never disagree) -- this component is purely
+// presentational: search + status-filter chips over rows the engine already joined/sorted.
+const _INVITE_STATUS_LABEL = {
+  accepted: 'Accepted', stale: 'Overdue', pending: 'Invited', not_sent: 'Not sent yet', no_record: 'No invite record',
+};
+const _INVITE_STATUS_TONE = { accepted: 'good', stale: 'crit', pending: 'warn', not_sent: 'muted', no_record: 'muted' };
+const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr';
+// One row, factored out of the main component below purely to keep the JSX-as-function-calls
+// nesting shallow enough to read (and to get its parens right) -- same reasoning AdminAuditLogTab's
+// own per-row rendering keeps a named local var for `expanded`/`fieldDiff` rather than inlining.
+function _inviteRow(r, idx, isLast, onOpenPerson) {
+  const who = r.profileId
+    ? btn({
+        onClick: () => onOpenPerson && onOpenPerson(r.profileId), type: 'button',
+        style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit' },
+      },
+        h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
+        div({ style: { minWidth: 0, overflow: 'hidden' } },
+          div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
+          r.name ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email) : null))
+    : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+        h(Avatar, { name: r.email, color: roleColor(r.role), size: 22 }),
+        div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email));
+  const statusCell = div(null,
+    h(StatusPill, { label: _INVITE_STATUS_LABEL[r.status] || r.status, tone: _INVITE_STATUS_TONE[r.status] || 'muted' }),
+    r.daysSinceInvite != null
+      ? div({ style: { fontSize: 10.5, color: r.status === 'stale' ? 'var(--crit)' : 'var(--text3)', marginTop: 2 } },
+          `${r.daysSinceInvite} day${r.daysSinceInvite === 1 ? '' : 's'} since invite`)
+      : null);
+  return div({
+    key: r.email, style: {
+      display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, alignItems: 'center', padding: '9px 14px', minWidth: 720,
+      borderBottom: isLast ? 'none' : '.5px solid var(--bdr)', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+    },
+  },
+    who,
+    span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, r.invitedAt ? fmtDate(String(r.invitedAt).slice(0, 10)) : (r.hasInviteRecord ? 'Not yet' : '—')),
+    span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, r.acceptedAt ? fmtDate(String(r.acceptedAt).slice(0, 10)) : '—'),
+    span({ style: { fontSize: 11.5, color: 'var(--text2)' }, title: r.lastLogin ? new Date(r.lastLogin).toLocaleString() : undefined }, fmtLastLogin(r.lastLogin)),
+    statusCell,
+  );
+}
+function AdminInviteStatusTab({ report, onOpenPerson }) {
+  const [statusFilter, setStatusFilter] = useState(null); // null = all
+  const [search, setSearch] = useState('');
+  const rows = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return report.rows
+      .filter(r => !statusFilter || r.status === statusFilter)
+      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term));
+  }, [report.rows, statusFilter, search]);
+  const chips = [
+    { id: null, label: `All · ${report.counts.total}` },
+    { id: 'stale', label: `Overdue · ${report.counts.stale}` },
+    { id: 'pending', label: `Invited, not yet accepted · ${report.counts.pending}` },
+    { id: 'not_sent', label: `Staged, not sent · ${report.counts.notSent}` },
+    { id: 'accepted', label: `Accepted · ${report.counts.accepted}` },
+    { id: 'no_record', label: `No invite record · ${report.counts.noRecord}` },
+  ];
+  const filterBar = card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
+    div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, chips.map(c =>
+      btn({
+        key: String(c.id), type: 'button', onClick: () => setStatusFilter(c.id),
+        style: {
+          padding: '6px 12px', borderRadius: 999, border: `1px solid ${statusFilter === c.id ? 'var(--accent,#f5bc00)' : 'var(--bdr)'}`,
+          background: statusFilter === c.id ? 'var(--accent,#f5bc00)' : 'transparent', color: statusFilter === c.id ? '#1a1300' : 'var(--text2)',
+          fontWeight: 700, fontSize: 11.5, cursor: 'pointer', whiteSpace: 'nowrap',
+        },
+      }, c.label)
+    )),
+    h('input', {
+      type: 'text', placeholder: 'Search by name or email…', value: search, onChange: e => setSearch(e.target.value),
+      style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5, width: '100%', maxWidth: 320 },
+    }),
+  ));
+  const headerRow = div({
+    style: {
+      display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 720,
+      fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
+    },
+  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'));
+  const listBody = !rows.length
+    ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+        report.rows.length ? 'No invites match these filters.' : 'No invites staged yet.')
+    : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+        headerRow,
+        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson)),
+      ));
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Onboarding'), h(PageTitle, null, 'Invite Status'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+        `Who's been invited, who's accepted, and who's overdue (more than ${report.staleDays} days with no sign-in yet).`)),
+    filterBar,
+    listBody,
+  );
+}
+
+// Payroll Entry List (owner ask, 2026-12-07, fell through a context boundary -- built 2026-12-12).
+// For a chosen pay period, every approved Time Off request that overlaps it -- the exact list
+// Molly keys into LifeLenz by hand. Loads qsr_employee_pay_period_history's real period
+// boundaries itself (loadQsrPayPeriods) to default the picker to "whichever period is currently
+// open" (currentOpenPayPeriod, engine/time-off.js) -- Deputy's own payroll reports default the
+// same way. That table is wage-gated RLS (admin/owner/do only); a caller outside that role gets
+// [] back and this tab falls back to a plain manual Start/End date picker instead (never a
+// guessed/computed biweekly anchor -- see this dispatch's own explicit instruction not to build
+// one), so the report still works, just without the auto-default.
+function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
+  const [periods, setPeriods] = useState([]);
+  const [loadingPeriods, setLoadingPeriods] = useState(true);
+  const [periodStart, setPeriodStart] = useState('');
+  const [periodEnd, setPeriodEnd] = useState('');
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    loadQsrPayPeriods().then(rows => {
+      if (!alive) return;
+      setPeriods(rows);
+      setLoadingPeriods(false);
+      if (!touched) {
+        const open = currentOpenPayPeriod(rows);
+        if (open) { setPeriodStart(open.start); setPeriodEnd(open.end || ''); }
+      }
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function pickPeriod(key) {
+    setTouched(true);
+    if (!key) return;
+    const p = periods.find(x => `${x.start}|${x.end || ''}` === key);
+    if (p) { setPeriodStart(p.start); setPeriodEnd(p.end || ''); }
+  }
+
+  const list = useMemo(() => payrollManualEntryList({ requests, periodStart, periodEnd: periodEnd || null }),
+    [requests, periodStart, periodEnd]);
+
+  // Grouped by store, people A-Z within each -- same grouping/sort convention Balances Report's
+  // own per-store detail (balanceDetailGroups, above) already uses, so this never invents a
+  // second "how to order a store-scoped list" rule. District/patch (no loc) sorts last.
+  const groups = useMemo(() => {
+    const m = new Map();
+    for (const r of list.rows) {
+      const key = r.loc || '__district';
+      if (!m.has(key)) m.set(key, { loc: r.loc, rows: [] });
+      m.get(key).rows.push(r);
+    }
+    const ordered = [...m.values()].sort((a, b) => (a.loc ? storeLabelOf(a.loc) : '￿').localeCompare(b.loc ? storeLabelOf(b.loc) : '￿'));
+    for (const g of ordered) g.rows.sort((a, b) => nameOf(a.personId).localeCompare(nameOf(b.personId)) || a.startDate.localeCompare(b.startDate));
+    return ordered;
+  }, [list.rows, nameOf, storeLabelOf]);
+
+  const COLS = '1.5fr 1.1fr .9fr 1.3fr .8fr';
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div(null, h(Eyebrow, null, 'Payroll'), h(PageTitle, null, 'Payroll Entry List'),
+      div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+        'Every approved Time Off request for the chosen pay period -- the list to key into LifeLenz manually, since Time Off isn’t auto-synced there yet.')),
+    card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
+      !loadingPeriods && !periods.length && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } },
+        'No real pay-period data visible to this account (pay-period history is wage-gated to Owner/Admin/DO) -- enter the period\'s start and end dates directly below.'),
+      div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
+        !!periods.length && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Jump to a recent pay period'),
+          h('select', {
+            value: `${periodStart}|${periodEnd || ''}`, onChange: e => pickPeriod(e.target.value),
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' },
+          },
+            h('option', { value: '' }, '— choose a period —'),
+            periods.map(p => h('option', { key: `${p.start}|${p.end || ''}`, value: `${p.start}|${p.end || ''}` },
+              `${fmtDate(p.start)} – ${p.end ? fmtDate(p.end) : '(open)'}`)))),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
+          h('input', { type: 'date', value: periodStart, onChange: e => { setTouched(true); setPeriodStart(e.target.value); },
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
+          h('input', { type: 'date', value: periodEnd, onChange: e => { setTouched(true); setPeriodEnd(e.target.value); },
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      ),
+    )),
+    !periodStart ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Choose a start date to see the list.')
+    : !list.rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+        'No approved Time Off requests overlap this pay period.')
+    : div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `${list.count} approved request${list.count === 1 ? '' : 's'} to key in.`),
+        groups.map(g => card(div(null,
+          div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } },
+            g.loc ? storeLabelOf(g.loc) : 'District/patch'),
+          div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+            div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 640,
+              fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+              span(null, 'Name'), span(null, 'Type'), span(null, 'Amount'), span(null, 'Dates'), span(null, 'Requested')),
+            g.rows.map((r, idx) => div({ key: r.id, style: {
+              display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 640,
+              borderBottom: idx < g.rows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            } },
+              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, BUCKET_LABEL[r.bucket] || r.bucket),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.daysRequested != null ? fmtDaysCount(r.daysRequested, policies, r.bucket) : '—'),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.startDate === r.endDate ? fmtDate(r.startDate) : `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
+              span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
+            )),
+          ),
+        ))),
+      ),
+  );
+}
+
 // Generous -- the live table is 65 rows total as of this build; this just gives real headroom
 // before anyone has to think about pagination.
 const _AUDIT_LOAD_LIMIT = 2000;
@@ -6977,6 +7201,11 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // just above/below -- a non-admin session never sees the Users & Balances tab that uses this,
   // and the function itself 403s a non-admin caller regardless).
   const [lastLogins, setLastLogins] = useState({});
+  // Invite-acceptance report (owner ask, 2026-12-07, built 2026-12-12) -- every staged/sent
+  // invite from pending_invites, admin-only fetch (RLS already scopes this table to admin/owner;
+  // see schema-pending-invites-2026-12-08.sql's own policy -- a non-admin caller would just get
+  // its own [] back, same fail-soft shape loadPendingInvites() already has).
+  const [pendingInvites, setPendingInvites] = useState([]);
   // Shared "click a name" drill-down (2026-12-06) -- one piece of state at the shell level so
   // Admin Users & Balances, Sync Exceptions, Approvals, and the new Team Calendar tab can all open
   // the SAME modal instead of each rolling its own. See PersonDrilldownModal's own header for why
@@ -7046,6 +7275,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // bl-20: last-login map for Users & Balances -- admin-only fetch, same reasoning as
       // hireDates immediately above (loadTimeOffLastLogins already fails soft to {} on its own).
       setLastLogins(amIAdmin ? await loadTimeOffLastLogins() : {});
+      // Invite-acceptance report's own data -- admin-only fetch, same gate (loadPendingInvites
+      // already fails soft to [] on its own, and its RLS policy is admin/owner-only anyway).
+      setPendingInvites(amIAdmin ? await loadPendingInvites() : []);
     } catch (e) {
       setError('Failed to load Time Off data: ' + (e?.message || String(e)));
     }
@@ -7265,7 +7497,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'
