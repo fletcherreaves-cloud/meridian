@@ -64,12 +64,24 @@ beforeEach(() => {
 describe('sendRosterInvite -- own-store default (owner ask 2026-12-08)', () => {
   const row = { key: 'k1', name: 'Dana GM', loc: '0003708', personKey: 'p1', preferredEmail: 'dana@example.com' };
 
+  // ⚠️ CORRECTED 2026-12-12 (real near-miss found while verifying a roster of above-store invites
+  // before sending them): sendRosterInvite no longer collapses an omitted role/accessibleLocs/
+  // positionTag to a concrete default before calling stagePendingInvite -- doing that made the
+  // bare one-click Invite path (no options at all) indistinguishable from an admin who genuinely
+  // meant "clear this field", so clicking it on someone who already had a correctly staged
+  // pending_invites row (a real role, a scoped store list, "Time Off only") silently wiped it back
+  // to role:null/accessType:'full'. Now role/accessibleLocs/positionTag pass through as `undefined`
+  // when the caller doesn't supply them, and stagePendingInvite itself (src/lib/supabase.js) falls
+  // back to whatever is ALREADY staged for that email, not a hardcoded default -- a genuinely new
+  // invite (no existing row) still gets the same own-store safety net as before, now carried via
+  // the new `fallbackAccessibleLocs` param (used only when nothing is already staged).
   it('defaults accessible_locs to the candidate\'s own store when no scope is passed (the one-click Invite path)', async () => {
     const res = await sendRosterInvite(row);
     expect(res.ok).toBe(true);
     expect(stagePendingInvite).toHaveBeenCalledTimes(1);
     expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({
-      email: 'dana@example.com', role: null, accessibleLocs: ['0003708'], positionTag: null,
+      email: 'dana@example.com', role: undefined, accessibleLocs: undefined, positionTag: undefined,
+      fallbackAccessibleLocs: ['0003708'],
     });
   });
 
@@ -85,7 +97,7 @@ describe('sendRosterInvite -- own-store default (owner ask 2026-12-08)', () => {
 
   it('falls back to null (not an empty array) when the candidate row has no loc at all', async () => {
     await sendRosterInvite({ ...row, loc: null });
-    expect(stagePendingInvite.mock.calls[0][0].accessibleLocs).toBeNull();
+    expect(stagePendingInvite.mock.calls[0][0].fallbackAccessibleLocs).toBeNull();
   });
 
   it('does NOT call signInWithOtp when staging fails -- never sends an invite it can\'t guarantee is scoped', async () => {
@@ -112,7 +124,10 @@ describe('RosterInviteModal -- Role + Store scope controls (owner ask 2026-12-08
     const inviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Invite');
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(stagePendingInvite).toHaveBeenCalledTimes(1);
-    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ accessibleLocs: ['0003708'], role: 'manager' });
+    // storeScope 'own' (the default) passes accessibleLocs as undefined on purpose -- a single
+    // modal-level scope can't represent "each candidate's own store" for a multi-candidate
+    // picklist, so sendRosterInvite's own per-row fallback (fallbackAccessibleLocs) carries it.
+    expect(stagePendingInvite.mock.calls[0][0]).toMatchObject({ accessibleLocs: undefined, fallbackAccessibleLocs: ['0003708'], role: 'manager' });
   });
 
   it('"All stores" pill switches the staged scope to explicit null', async () => {
@@ -152,7 +167,7 @@ describe('AdminSyncTab -- same Role + Store scope controls ported (owner ask 202
     expect(inviteBtn).toBeTruthy();
     await act(async () => { inviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(stagePendingInvite).toHaveBeenCalledTimes(1);
-    expect(stagePendingInvite.mock.calls[0][0].accessibleLocs).toEqual(['0005183']);
+    expect(stagePendingInvite.mock.calls[0][0].fallbackAccessibleLocs).toEqual(['0005183']);
   });
 });
 

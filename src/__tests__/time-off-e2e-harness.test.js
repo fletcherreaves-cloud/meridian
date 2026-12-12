@@ -541,7 +541,10 @@ describe('utilization report reflects the live flow', () => {
   it('district/patch people: in the org total and the "District/patch" row, never in a store row or a store scope', async () => {
     const balances = await lib.loadTimeOffBalances({ year: 2026 });
     const org = timeOffUtilizationReport({ balances, policies: fx.policies, year: 2026 });
-    const districtIds = new Set(fx.profiles.filter(p => ['area_supervisor', 'om', 'do', 'vp'].includes(p.role)).map(p => p.id));
+    // 'owner' added 2026-12-12 -- now Time-Off eligible (see ELIGIBLE_ROLES' own comment,
+    // src/engine/time-off.js) and, like vp/do/om/area_supervisor, carries accessible_locs:null,
+    // so the fixture `owner` profile lands in this same district/patch bucket, not a store row.
+    const districtIds = new Set(fx.profiles.filter(p => ['area_supervisor', 'om', 'do', 'vp', 'owner'].includes(p.role)).map(p => p.id));
     const districtRow = org.byStore.find(g => g.loc == null);
     expect(districtRow.peopleCount).toBe(districtIds.size);
     const allLocs = fx.org.stores.map(s => s.loc);

@@ -240,6 +240,20 @@ const MAINTENANCE_PERMS     = { ...MANAGER_PERMS };
 const IT_TECH_PERMS         = { ...MANAGER_PERMS };
 const PEOPLE_TRAINING_PERMS = { ...MANAGER_PERMS };
 
+// ── Store Support (owner ask, live, 2026-12-12) ─────────────────────────────────
+// Mario Reeves -- a dedicated, full-time above-store role with no org-chart peer: solely
+// responsible for preparing every Oklahoma location for its annual RGR (Running Great
+// Restaurants) graded visit, ~20 visits/year, 2+ weeks prep each. Owner's own framing: "You can
+// make him simply above store, if you'd like or Store Support" -- picked Store Support since his
+// job is a genuine cross-store operational function (closer to AS/OM territory than an
+// office/admin department), not a store-level or coaching-authority role. Same conservative
+// baseline as office_staff/maintenance/it_tech/people_training above -- a straight MANAGER_PERMS
+// copy, flagged as a judgment call rather than hand-tuned, since the only spec given is the job
+// description, not a permission list. If Store Support should see MORE than a manager (deeper
+// Visit Readiness / Graded Visits access across every OK store, which is literally this role's
+// whole job) that's a follow-up one-line override here, not a reason to hold this baseline back.
+const STORE_SUPPORT_PERMS = { ...MANAGER_PERMS };
+
 // ── The 7-rung review-hierarchy ladder (dispatch #148) ─────────────────────────
 // SM/AM/DM (bottom, level 7) → GM → AS (`area_supervisor`, id reused from the old 3-tier stub --
 // same concept, same real profiles.role values) → OM → DO → VP → Owner/Developer (top, level 1).
@@ -375,6 +389,7 @@ export const ROLE_PERMISSION_TEMPLATES = {
   maintenance:     MAINTENANCE_PERMS,
   it_tech:         IT_TECH_PERMS,
   people_training: PEOPLE_TRAINING_PERMS,
+  store_support:   STORE_SUPPORT_PERMS,
 };
 
 // ── Built-in roles ─────────────────────────────────────────────────────────────
@@ -448,6 +463,14 @@ export const DEFAULT_ROLES = applyTierPreset([
   { id: 'maintenance',     label: 'Maintenance Department',      level: 7, color: '#eab308', system: false, permissions: MAINTENANCE_PERMS },
   { id: 'it_tech',         label: 'IT/Tech Department',          level: 7, color: '#06b6d4', system: false, permissions: IT_TECH_PERMS },
   { id: 'people_training', label: 'People and Training Department', level: 7, color: '#ec4899', system: false, permissions: PEOPLE_TRAINING_PERMS },
+  // Store Support -- owner ask, live, 2026-12-12 (see STORE_SUPPORT_PERMS' own comment above).
+  // level:7, same placement reasoning as the department roles directly above: this role has no
+  // reports and reports to no one (never a staff_assignments target, never in
+  // rbac-tier-preset.js's TIER_OF_ROLE map), so it sits outside the store/district ladder entirely
+  // rather than being given a level that would imply it outranks or reports into an operational
+  // tier. Real operational reach (all 27 stores vs. all OK stores vs. one store) is carried by
+  // `accessible_locs` at invite time, not by this role's `level`.
+  { id: 'store_support',   label: 'Store Support',    level: 7, color: '#8b5cf6', system: false, permissions: STORE_SUPPORT_PERMS },
 ]);
 
 // ── "N levels above" resolver (dispatch #148) ──────────────────────────────────
