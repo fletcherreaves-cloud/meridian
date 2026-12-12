@@ -194,10 +194,22 @@ export const RECAP_LINE_ITEMS = [
     score: (pass, _t, max) => (pass == null ? null : (pass ? max : 0)),
   },
   {
-    id: 'digital', label: 'Digital % Trans (vs last month)', maxPoints: 3, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
-    metricKey: 'digitalPctSales', vsLastMonth: true, fixedTarget: 0,
-    note: 'Owner ask, 2026-12-12 -- "we should be able to work that number out to 2 decimals as well". Result is this month\'s digital-%-of-sales MINUS last month\'s (a signed percentage-point delta, per the line\'s own "vs last month" label) -- not the form\'s separate, unresolved "20% goal" absolute-threshold reading, which stays an open question (growth vs absolute threshold was already ambiguous before this change and still is; this implementation picked the literal "vs last month" comparison, not a guess at the 20% figure). Scored as a plain hit/miss against 0 -- full points for flat-or-improved digital mix month over month. Sourced from daily_glimpse_daily (glimpseRows.digitalPctSales) only -- ds.digitalAppRows\' own pull stays PAUSED under the QSRSoft Operator Security Notice (CLAUDE.md) and is deliberately not used here. A store with no Glimpse coverage for one or both months (e.g. a store Glimpse\'s emailed-report pipeline never reached) resolves null, same as any other auto metric with no data -- never a guess.',
-    score: (result, target, max) => hitMissHigher(result, target, max),
+    // Scoring rule RESOLVED by owner declaration, 2026-12-12 (Phase 2 clarification, the one
+    // explicit exception to the Phase-1 "manual Operations Report covers everything" ruling
+    // below): "Goal being to Beat last month or better than last month and >=20% result" -- a
+    // COMBINED test, both legs required, not an either/or. `result` is this month's plain
+    // digital-%-of-sales (NOT a delta -- the delta framing from the first pass of this change is
+    // superseded by this declaration); `target` is the 20% absolute floor; the "beat last month"
+    // leg is computed separately in computeMonthlyRecap (below) as `prevResult` and passed into
+    // this item's own score() as a 4th argument, since no other line item needs a second month's
+    // value to grade itself.
+    id: 'digital', label: 'Digital % Trans (vs Last Month, ≥20%)', maxPoints: 3, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
+    metricKey: 'digitalPctSales', vsLastMonth: true, fixedTarget: 0.20,
+    note: 'Owner ask, 2026-12-12 -- "the percents out to 2 decimals as well", and scoring rule declared same day: "Goal being to Beat last month or better than last month and >=20% result." Full points only when BOTH hold: this month\'s digital % >= last month\'s, AND this month\'s digital % >= 20%. Sourced from daily_glimpse_daily (glimpseRows.digitalPctSales) only -- ds.digitalAppRows\' own pull stays PAUSED under the QSRSoft Operator Security Notice (CLAUDE.md) and is deliberately not used here. Null (never a guess) when either month has no Glimpse coverage for this store.',
+    score: (result, target, max, { prevResult } = {}) => {
+      if (result == null || prevResult == null) return null;
+      return (result >= prevResult && result >= target) ? max : 0;
+    },
   },
   {
     id: 'oepe', label: 'OEPE', maxPoints: 7, resultSource: 'auto', inputKind: 'seconds', fmt: secFmt,
@@ -231,22 +243,30 @@ export const RECAP_LINE_ITEMS = [
   {
     // Renamed from "Second Side % (above goal)" (owner ask, 2026-12-12 -- "Second Side %...is KVS
     // Healthy Usage. You can auto populate it"). `id` deliberately left unchanged, same settled-
-    // snapshot-compatibility reason as cash_minus above. Now wired to metric-source.js's existing
-    // `kvsHealthy` metric (glimpseRows/opsServiceRows/qsrActSummaryRows/opsRows.kvsu, in that
-    // auto-first priority order) -- a real, already-registered metric this file simply hadn't been
-    // pointed at before, not a new one built for this change.
-    // Target changed from the old Second-Side-%'s 60% to 90% -- 60% was never a Healthy-Usage
-    // figure (it belonged to a differently-named, differently-scoped line item on the original
-    // form) and this codebase's own at-a-glance.js already displays a 90% target for this exact
-    // metric (`tgt:.90`, src/views/at-a-glance.js). That said, 90% itself is NOT a confirmed
-    // workbook-sourced figure either -- src/views/performance-reviews.js's own Hourly Manager
-    // Review explicitly treats "2nd Side Healthy Usage" as "reference only -- not scored" with no
-    // target at all (an earlier, deliberate owner call, per that file's own comment) -- so the
-    // SCORING bar here (not the auto-populated result, which is real) is a judgment call pending
-    // owner confirmation, flagged here rather than silently asserted as settled.
+    // snapshot-compatibility reason as cash_minus above.
+    // SOURCING -- authoritative owner declaration, 2026-12-12 (Phase 1): "For everything I
+    // identified to check in monthly recap, the Manual Operations Report covers it" (KVS Healthy
+    // Usage named explicitly among the five). `ops_rows.kvsu` is the only field in either manual
+    // table (ops_rows: oepe/park/kvst/kvsu/r2p; ctrl_rows: no healthy-usage-shaped field at all --
+    // both checked directly) that matches "KVS Healthy Usage" -- wired here as the primary source,
+    // same manualOpsAvgFor pattern as labor/oepe/kvs/cash/promo above, falling back to the
+    // pre-existing auto `kvsHealthy` chain (glimpseRows/opsServiceRows/qsrActSummaryRows/
+    // opsRows.kvsu) only when no manual upload covers the month.
+    // ⚠️ MEASURED GAP, reported rather than forced (store 10034/November 2026): ops_rows.kvsu's
+    // plain day-mean is 2.40% (29 of 30 days are exactly 0, two days ~0.36) vs the owner's stated
+    // check figure of 3.72% -- a 1.3pp gap, the largest of the five Phase-1 items by far (Labor is
+    // the next-largest at 0.32pp). This does NOT block wiring it per the owner's explicit
+    // instruction to use whichever manual field carries it, but the gap means `kvsu` may not
+    // actually be the field the owner has in mind for "Healthy Usage" (its near-all-zero shape
+    // reads more like a rare exception flag than a usage %) -- worth the owner double-checking
+    // against his own paper source before trusting this line on a real payout.
+    // Target 90% carried over unchanged from the prior auto-chain version of this item -- matches
+    // at-a-glance.js's own displayed figure (`tgt:.90`) but is NOT a confirmed workbook target
+    // (performance-reviews.js's Hourly Manager Review treats this same metric as reference-only,
+    // unscored) -- still a judgment call pending confirmation, independent of the sourcing gap above.
     id: 'second_side', label: 'KVS Healthy Usage', maxPoints: 2, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
-    metricKey: 'kvsHealthy', fixedTarget: 0.90,
-    note: 'Auto-populated from the same KVS Healthy Usage metric At A Glance already tracks (healthy ÷ (healthy + unhealthy) order-health counts). Target shown is 90%, matching At A Glance\'s own displayed figure -- NOT a confirmed workbook target (see this item\'s own header comment above); confirm with the owner before trusting the resulting points on a real payout.',
+    metricKey: 'kvsHealthy', fixedTarget: 0.90, manualSource: { table: 'ops', field: 'kvsu' },
+    note: 'Sourced from the manual Operations Report upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header; measured gap for store 10034/Nov 2026: 2.40% vs owner-stated 3.72%, flagged above for owner confirmation), falling back to the auto-pulled kvsHealthy chain only when no manual upload covers this month. Target shown is 90%, matching At A Glance\'s own displayed figure -- not a confirmed workbook target either.',
     score: (result, target, max) => hitMissHigher(result, target, max),
   },
 ];
@@ -290,15 +310,12 @@ export function autoResultFor(item, { ds, loc, range }) {
     const m = manualOpsAvgFor(ds, loc, range, item.manualSource.table, item.manualSource.field);
     if (m) return item.sumNotRate ? m.sum : m.avg;
   }
-  // vsLastMonth (digital %, owner ask 2026-12-12) -- a signed percentage-point delta between this
-  // month's and the immediately-prior month's own metricRate result; null unless BOTH resolve
-  // (never a guess at a missing side's value, same "partial inputs -> no value" convention
-  // metric-source.js's own derive() resolution follows).
-  if (item.vsLastMonth) {
-    const thisV = metricRate(ds, loc, range, item.metricKey);
-    const prevV = metricRate(ds, loc, lastMonthRange(range), item.metricKey);
-    return (thisV == null || prevV == null) ? null : thisV - prevV;
-  }
+  // vsLastMonth (digital %) no longer changes what RESULT is -- superseded 2026-12-12 by the
+  // owner's combined-test scoring declaration (see the `digital` item's own comment above).
+  // `result` here is just this month's plain metricRate, same as any other auto item; the prior
+  // month's own value is computed separately, in computeMonthlyRecap below, as `prevResult` and
+  // passed to item.score() as a 4th argument -- the only item that needs a second month's number
+  // to grade itself.
   if (item.sumNotRate) {
     const series = metricSeries(ds, loc, range, item.metricKey);
     const vals = Object.values(series);
@@ -362,8 +379,14 @@ export function computeMonthlyRecap({ ds, loc, year, month, manualInputs = {}, s
       visitDate = v ? v.dateISO : null;
     }
 
-    const points = item.score(result, target, item.maxPoints);
-    return { ...item, result, target, visitDate, points, isOverride: override != null };
+    // prevResult (Digital % Trans only, owner's combined-test declaration, 2026-12-12) -- the
+    // immediately-prior month's own plain metricRate result, computed independently of `result`
+    // above (never from an override -- the "beat last month" leg always grades against the
+    // real prior month's auto-pulled figure, even when THIS month's result was hand-overridden).
+    const prevResult = item.vsLastMonth ? metricRate(ds, loc, lastMonthRange(range), item.metricKey) : undefined;
+
+    const points = item.score(result, target, item.maxPoints, { prevResult });
+    return { ...item, result, target, prevResult, visitDate, points, isOverride: override != null };
   });
 
   const earned = lines.reduce((s, l) => s + (l.points || 0), 0);
@@ -390,14 +413,17 @@ export function computeMonthlyRecap({ ds, loc, year, month, manualInputs = {}, s
 // every RECAP_LINE_ITEMS id is always written at settle time -- but see the Dev Rules' own "don't
 // guess" standing rule) renders as unresolved (null result/points), never a crash.
 export function buildRecapSnapshot(recap) {
-  return (recap?.lines || []).map(l => ({ id: l.id, result: l.result, target: l.target, points: l.points, visitDate: l.visitDate ?? null }));
+  // prevResult (owner's combined digital-% test, 2026-12-12) is carried into the snapshot too --
+  // `points` alone already freezes the payout-determining outcome, but a settled month's display
+  // would otherwise silently lose the "vs last month" context it showed before settling.
+  return (recap?.lines || []).map(l => ({ id: l.id, result: l.result, target: l.target, prevResult: l.prevResult ?? null, points: l.points, visitDate: l.visitDate ?? null }));
 }
 
 function applySnapshotToLines(snapshot) {
   const byId = new Map((snapshot || []).map(s => [s.id, s]));
   return RECAP_LINE_ITEMS.map(item => {
     const s = byId.get(item.id);
-    return { ...item, result: s ? s.result : null, target: s ? s.target : null, visitDate: s ? (s.visitDate ?? null) : null, points: s ? s.points : null, isOverride: false };
+    return { ...item, result: s ? s.result : null, target: s ? s.target : null, prevResult: s ? (s.prevResult ?? null) : null, visitDate: s ? (s.visitDate ?? null) : null, points: s ? s.points : null, isOverride: false };
   });
 }
 

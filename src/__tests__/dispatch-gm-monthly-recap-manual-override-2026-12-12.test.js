@@ -18,6 +18,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   RECAP_LINE_ITEMS, autoResultFor, computeMonthlyRecap, rateForScore,
+  buildRecapSnapshot, recapFromSnapshot,
 } from '../engine/gm-monthly-recap.js';
 
 const byId = Object.fromEntries(RECAP_LINE_ITEMS.map(i => [i.id, i]));
@@ -38,17 +39,18 @@ describe('RECAP_LINE_ITEMS -- manual-override wiring (owner ask, 2026-12-12)', (
     expect(byId.second_side.label).toBe('KVS Healthy Usage');
   });
 
-  it('KVS Healthy Usage is wired to the existing kvsHealthy metric, not a bespoke one, at a 90% target', () => {
+  it('KVS Healthy Usage is sourced manual-first too (owner Phase-1 declaration, 2026-12-12), with the pre-existing auto kvsHealthy chain as its fallback', () => {
+    expect(byId.second_side.manualSource).toEqual({ table: 'ops', field: 'kvsu' });
     expect(byId.second_side.metricKey).toBe('kvsHealthy');
     expect(byId.second_side.fixedTarget).toBe(0.90);
     expect(byId.second_side.resultSource).toBe('auto');
   });
 
-  it('Digital % Trans is now auto + vs-last-month, not a manual point entry', () => {
+  it('Digital % Trans is auto + vs-last-month, scored on the owner\'s combined test (Phase-2 declaration, 2026-12-12): beat last month AND >=20%', () => {
     expect(byId.digital.resultSource).toBe('auto');
     expect(byId.digital.metricKey).toBe('digitalPctSales');
     expect(byId.digital.vsLastMonth).toBe(true);
-    expect(byId.digital.fixedTarget).toBe(0);
+    expect(byId.digital.fixedTarget).toBe(0.20);
   });
 });
 
@@ -66,9 +68,9 @@ describe('autoResultFor -- manual Operations Report/Controls upload takes priori
       { loc: '0010034', date: '2026-11-03', laborPct: 0.2673, cashOSAmt: 0.00, promoPct: 0.0469 },
     ],
     opsRows: [
-      { loc: '10034', date: '2026-11-01', oepe: 190, kvst: 84 },
-      { loc: '10034', date: '2026-11-02', oepe: 186, kvst: 87 },
-      { loc: '10034', date: '2026-11-03', oepe: 188, kvst: 85 },
+      { loc: '10034', date: '2026-11-01', oepe: 190, kvst: 84, kvsu: 0 },
+      { loc: '10034', date: '2026-11-02', oepe: 186, kvst: 87, kvsu: 0.36 },
+      { loc: '10034', date: '2026-11-03', oepe: 188, kvst: 85, kvsu: 0 },
     ],
     // A partial, out-of-range-for-this-loc auto-chain fixture so a wrongly-falling-through
     // implementation would read a VISIBLY different (and wrong) number instead of silently
@@ -96,6 +98,11 @@ describe('autoResultFor -- manual Operations Report/Controls upload takes priori
     expect(result).toBeCloseTo((0.0454 + 0.0516 + 0.0469) / 3, 6);
   });
 
+  it('second_side (KVS Healthy Usage): plain day-mean of opsRows.kvsu (owner Phase-1 declaration, 2026-12-12)', () => {
+    const result = autoResultFor(byId.second_side, { ds, loc: '0010034', range });
+    expect(result).toBeCloseTo((0 + 0.36 + 0) / 3, 6);
+  });
+
   it('a store/month with no manual Operations Report/Controls upload falls through to the normal auto-first chain, never returns null outright just because manualSource is set', () => {
     const emptyManualDs = { glimpseRows: [{ loc: '0010034', date: '2026-11-05', laborPct: 0.21 }] };
     const result = autoResultFor(byId.labor, { ds: emptyManualDs, loc: '0010034', range });
@@ -111,49 +118,101 @@ describe('autoResultFor -- manual Operations Report/Controls upload takes priori
   });
 });
 
-describe('autoResultFor -- vsLastMonth (Digital % Trans)', () => {
-  const thisMonth = { s: '2026-11-01', e: '2026-11-30' };
-  it('is this month\'s metricRate minus last month\'s, a signed delta', () => {
-    const ds = {
-      glimpseRows: [
-        { loc: '3708', date: '2026-11-10', digitalPctSales: 0.30 },
-        { loc: '3708', date: '2026-10-10', digitalPctSales: 0.25 },
-      ],
-    };
-    const result = autoResultFor(byId.digital, { ds, loc: '3708', range: thisMonth });
-    expect(result).toBeCloseTo(0.30 - 0.25, 6);
-  });
+describe('computeMonthlyRecap -- Digital % Trans combined test (owner declaration, 2026-12-12: "Beat last month or better than last month and >=20% result")', () => {
+  const baseManual = { pac: 0, clean_walk: false, food_safety_walk: false, weekly_gm_sheet: 0, crew_accounts: 7, contacts_800: 0 };
 
-  it('returns null, never a guess, when either month has no data at all', () => {
-    const dsThisOnly = { glimpseRows: [{ loc: '3708', date: '2026-11-10', digitalPctSales: 0.30 }] };
-    expect(autoResultFor(byId.digital, { ds: dsThisOnly, loc: '3708', range: thisMonth })).toBe(null);
-    expect(autoResultFor(byId.digital, { ds: {}, loc: '3708', range: thisMonth })).toBe(null);
-  });
-
-  it('January correctly looks back to the PRIOR YEAR\'s December, not month 0', () => {
-    const janRange = { s: '2026-01-01', e: '2026-01-31' };
-    const ds = {
-      glimpseRows: [
-        { loc: '3708', date: '2026-01-10', digitalPctSales: 0.40 },
-        { loc: '3708', date: '2025-12-10', digitalPctSales: 0.35 },
-      ],
-    };
-    const result = autoResultFor(byId.digital, { ds, loc: '3708', range: janRange });
-    expect(result).toBeCloseTo(0.40 - 0.35, 6);
-  });
-
-  it('scores hit/miss against 0 -- flat-or-improved digital mix earns full points, a decline earns none', () => {
+  function digitalLineFor(thisV, prevV) {
     const out = computeMonthlyRecap({
       ds: { glimpseRows: [
-        { loc: '3708', date: '2026-11-10', digitalPctSales: 0.30 },
-        { loc: '3708', date: '2026-10-10', digitalPctSales: 0.25 },
+        { loc: '3708', date: '2026-11-10', digitalPctSales: thisV },
+        { loc: '3708', date: '2026-10-10', digitalPctSales: prevV },
       ] },
-      loc: '3708', year: 2026, month: 11,
-      manualInputs: { pac: 0, clean_walk: false, food_safety_walk: false, weekly_gm_sheet: 0, crew_accounts: 7, contacts_800: 0 },
+      loc: '3708', year: 2026, month: 11, manualInputs: baseManual,
     });
-    const digitalLine = out.lines.find(l => l.id === 'digital');
-    expect(digitalLine.result).toBeCloseTo(0.05, 6);
-    expect(digitalLine.points).toBe(byId.digital.maxPoints);
+    return out.lines.find(l => l.id === 'digital');
+  }
+
+  it('full points when BOTH legs hold: beats last month AND >=20%', () => {
+    const line = digitalLineFor(0.25, 0.20);
+    expect(line.result).toBeCloseTo(0.25, 6);
+    expect(line.prevResult).toBeCloseTo(0.20, 6);
+    expect(line.points).toBe(byId.digital.maxPoints);
+  });
+
+  it('zero points when it beats last month but is still under the 20% floor', () => {
+    const line = digitalLineFor(0.15, 0.10);
+    expect(line.points).toBe(0);
+  });
+
+  it('zero points when it clears 20% but DECLINED from last month', () => {
+    const line = digitalLineFor(0.22, 0.28);
+    expect(line.points).toBe(0);
+  });
+
+  it('a flat (equal) month counts as "beat or better" -- >= on both legs, not strictly >', () => {
+    const line = digitalLineFor(0.20, 0.20);
+    expect(line.points).toBe(byId.digital.maxPoints);
+  });
+
+  it('returns null, never a guess, when either month has no Glimpse coverage at all', () => {
+    const out1 = computeMonthlyRecap({
+      ds: { glimpseRows: [{ loc: '3708', date: '2026-11-10', digitalPctSales: 0.30 }] },
+      loc: '3708', year: 2026, month: 11, manualInputs: baseManual,
+    });
+    const line1 = out1.lines.find(l => l.id === 'digital');
+    expect(line1.result).toBeCloseTo(0.30, 6);
+    expect(line1.prevResult).toBe(null);
+    expect(line1.points).toBe(null);
+
+    const out2 = computeMonthlyRecap({ ds: {}, loc: '3708', year: 2026, month: 11, manualInputs: baseManual });
+    const line2 = out2.lines.find(l => l.id === 'digital');
+    expect(line2.points).toBe(null);
+  });
+
+  it('a manual override on `result` still grades the "beat last month" leg against the REAL auto-pulled prior month, never a guessed/overridden prevResult', () => {
+    const out = computeMonthlyRecap({
+      ds: { glimpseRows: [{ loc: '3708', date: '2026-10-10', digitalPctSales: 0.30 }] }, // only last month has data
+      loc: '3708', year: 2026, month: 11,
+      manualInputs: { ...baseManual, digital: 0.25 }, // admin overrides THIS month's result to 25%
+    });
+    const line = out.lines.find(l => l.id === 'digital');
+    expect(line.isOverride).toBe(true);
+    expect(line.result).toBe(0.25);
+    expect(line.prevResult).toBeCloseTo(0.30, 6); // real prior-month figure, not derived from the override
+    expect(line.points).toBe(0); // 0.25 >= 0.20 (floor OK) but 0.25 < 0.30 (did not beat last month)
+  });
+
+  it('January correctly looks back to the PRIOR YEAR\'s December for prevResult, not month 0', () => {
+    const out = computeMonthlyRecap({
+      ds: { glimpseRows: [
+        { loc: '3708', date: '2026-01-10', digitalPctSales: 0.40 },
+        { loc: '3708', date: '2025-12-10', digitalPctSales: 0.35 },
+      ] },
+      loc: '3708', year: 2026, month: 1, manualInputs: baseManual,
+    });
+    const line = out.lines.find(l => l.id === 'digital');
+    expect(line.prevResult).toBeCloseTo(0.35, 6);
+    expect(line.points).toBe(byId.digital.maxPoints); // 0.40 >= 0.35 and 0.40 >= 0.20
+  });
+
+  it('buildRecapSnapshot/recapFromSnapshot preserve prevResult, not just the final points', () => {
+    const live = digitalLineViaFullRecap();
+    function digitalLineViaFullRecap() {
+      const out = computeMonthlyRecap({
+        ds: { glimpseRows: [
+          { loc: '3708', date: '2026-11-10', digitalPctSales: 0.25 },
+          { loc: '3708', date: '2026-10-10', digitalPctSales: 0.20 },
+        ] },
+        loc: '3708', year: 2026, month: 11, manualInputs: baseManual,
+      });
+      return out;
+    }
+    const snapshot = buildRecapSnapshot(live);
+    const restored = recapFromSnapshot(snapshot, { year: 2026, month: 11, loc: '3708' });
+    const liveLine = live.lines.find(l => l.id === 'digital');
+    const restoredLine = restored.lines.find(l => l.id === 'digital');
+    expect(restoredLine.prevResult).toBeCloseTo(liveLine.prevResult, 6);
+    expect(restoredLine.points).toBe(liveLine.points);
   });
 });
 
