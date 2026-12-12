@@ -74,6 +74,12 @@ function mockProfileRow(profileRow) {
   });
 }
 
+// profiles.merged_into/disabled_at (2026-12-12) is NOT in the mock row objects used by every
+// pre-existing test above unless passed explicitly — `mockProfileRow({ role: 'manager',
+// force_relogin_at: null })` resolves to `{..., merged_into: undefined, disabled_at: undefined}`,
+// both falsy, so none of those tests exercise the new branch, and the new tests below pass
+// merged_into/disabled_at explicitly rather than relying on an implicit default.
+
 beforeEach(() => {
   fromMock.mockReset();
   loadPanelAccessOverridesMock.mockReset().mockResolvedValue([]);
@@ -134,6 +140,32 @@ describe('resolveSessionSecurityGate — the boot-time check for a RESTORED sess
 
   it('no profile row at all (deleted account) resolves to false, not a crash', async () => {
     mockProfileRow(null);
+    const res = await resolveSessionSecurityGate('u1');
+    expect(res.mustReauth).toBe(false);
+  });
+
+  // ── Profile merge/dedup (2026-12-12) — #0, checked before force_relogin_at/timeoff_only ──────
+  it('true, reason merged, when merged_into is set — wins outright, no overrides needed', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null, merged_into: 'canonical-1', disabled_at: '2026-12-12T00:00:00Z' });
+    const res = await resolveSessionSecurityGate('u1');
+    expect(res).toEqual({ mustReauth: true, reason: 'merged' });
+    expect(loadPanelAccessOverridesMock).not.toHaveBeenCalled();
+  });
+
+  it('true, reason merged, when disabled_at is set even with no merged_into (a disabled-but-not-merged profile, if that ever exists)', async () => {
+    mockProfileRow({ role: 'admin', force_relogin_at: null, merged_into: null, disabled_at: '2026-12-12T00:00:00Z' });
+    const res = await resolveSessionSecurityGate('u1');
+    expect(res.reason).toBe('merged');
+  });
+
+  it('merged wins over force_relogin_at too — reason is still "merged", not "admin_force_relogin"', async () => {
+    mockProfileRow({ role: 'admin', force_relogin_at: '2026-12-08T10:00:00Z', merged_into: 'canonical-1', disabled_at: '2026-12-12T00:00:00Z' });
+    const res = await resolveSessionSecurityGate('u1');
+    expect(res.reason).toBe('merged');
+  });
+
+  it('an ordinary, unmerged profile is unaffected (merged_into/disabled_at both null)', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null, merged_into: null, disabled_at: null });
     const res = await resolveSessionSecurityGate('u1');
     expect(res.mustReauth).toBe(false);
   });
@@ -254,5 +286,38 @@ describe('AuthGate — session-security gate wired into INITIAL_SESSION/SIGNED_I
     expect(signOutMock).not.toHaveBeenCalled();
     expect(c.querySelector('[data-testid="app"]')).not.toBeNull();
     expect(hasFreshLoginProof('u1')).toBe(true);
+  });
+
+  // ── Profile merge/dedup (2026-12-12) — a PERMANENT block, unlike the two reasons above, so it
+  // has to hold on BOTH event types, not just INITIAL_SESSION. ───────────────────────────────────
+  it('a RESTORED session (INITIAL_SESSION) for a merged profile is signed out and shown the merged-block screen, not the app', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null, merged_into: 'canonical-1', disabled_at: '2026-12-12T00:00:00Z' });
+    const c = await mount();
+    await act(async () => { getAuthStateCallback()('INITIAL_SESSION', { user: { id: 'u1' } }); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(signOutMock).toHaveBeenCalledTimes(1);
+    expect(c.querySelector('[data-testid="app"]')).toBeNull();
+    expect(c.textContent).toContain('no longer active');
+  });
+
+  it('a GENUINE FRESH sign-in (SIGNED_IN) with valid credentials for a merged profile is STILL rejected -- the one real gap a one-shot mustReauth check would have', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null, merged_into: 'canonical-1', disabled_at: '2026-12-12T00:00:00Z' });
+    const c = await mount();
+    await act(async () => { getAuthStateCallback()('SIGNED_IN', { user: { id: 'u1' } }); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(signOutMock).toHaveBeenCalledTimes(1);
+    expect(c.querySelector('[data-testid="app"]')).toBeNull();
+    expect(c.textContent).toContain('no longer active');
+    // and the per-tab fresh-login proof is never recorded for a rejected sign-in
+    expect(hasFreshLoginProof('u1')).toBe(false);
+  });
+
+  it('an ordinary (non-merged) fresh sign-in is completely unaffected by the new check', async () => {
+    mockProfileRow({ role: 'manager', force_relogin_at: null, merged_into: null, disabled_at: null });
+    const c = await mount();
+    await act(async () => { getAuthStateCallback()('SIGNED_IN', { user: { id: 'u1' } }); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(signOutMock).not.toHaveBeenCalled();
+    expect(c.querySelector('[data-testid="app"]')).not.toBeNull();
   });
 });

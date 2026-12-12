@@ -79,6 +79,17 @@ create table if not exists public.profiles (
   timeoff_pin_fail_count    int not null default 0,
   timeoff_pin_locked_until  timestamptz,
   force_relogin_at          timestamptz,
+  -- merged_into/disabled_at: owner ask 2026-12-12 (profile merge/dedup -- a manually-invited
+  -- account and a LifeLenz-roster/bulk-onboarding-created account both real-logging-in for the
+  -- same human, "bound to happen"). The real ALTER TABLEs live in
+  -- schema-profile-merge-2026-12-12.sql, same "live-table touch in its own file, declared here
+  -- for the schema-drift test" convention as every column just above. See that migration's own
+  -- header for the full design: merge_profiles() reassigns every FK reference onto the
+  -- canonical profile, then sets these two here and disables the duplicate's login
+  -- (AuthGate.js + get_my_role()/my_locs() both deny a profile with either set, not just the
+  -- client UI).
+  merged_into      uuid references public.profiles(id),
+  disabled_at      timestamptz,
   created_at       timestamptz default now()
 );
 
