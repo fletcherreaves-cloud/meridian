@@ -10597,14 +10597,22 @@ export async function loadLifelenzRosterStatusChanges() {
 // ── GM Monthly Recap (owner ask, 2026-12-08) -- src/engine/gm-monthly-recap.js owns the scoring
 // logic; this is the plain I/O half (load/save the manual_inputs jsonb blob for one store/month,
 // schema-gm-monthly-recap-2026-12-08.sql). ──────────────────────────────────────────────────────
+const _GM_RECAP_COLS = 'id, loc, year, month, manual_inputs, updated_at, updated_by, settled_at, settled_by, computed_snapshot';
+function _mapGmRecapRow(r) {
+  return {
+    id: r.id, loc: r.loc, year: r.year, month: r.month, manualInputs: r.manual_inputs || {},
+    updatedAt: r.updated_at, updatedBy: r.updated_by,
+    settledAt: r.settled_at, settledBy: r.settled_by, computedSnapshot: r.computed_snapshot || null,
+  };
+}
 export async function loadGmMonthlyRecap({ loc, year, month }) {
   if (!supabase || !loc || !year || !month) return null;
   const { data, error } = await supabase.from('gm_monthly_recaps')
-    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .select(_GM_RECAP_COLS)
     .eq('loc', String(loc).replace(/^0+/, '') || String(loc)).eq('year', year).eq('month', month).maybeSingle();
   if (error) { console.warn('[gm_monthly_recaps] load error:', error.message); return null; }
   if (!data) return null;
-  return { id: data.id, loc: data.loc, year: data.year, month: data.month, manualInputs: data.manual_inputs || {}, updatedAt: data.updated_at, updatedBy: data.updated_by };
+  return _mapGmRecapRow(data);
 }
 
 // Bulk loader for a list of stores over a year -- the Monthly Recap list/roll-up view (seeing
@@ -10613,26 +10621,70 @@ export async function loadGmMonthlyRecapsForLocs(locs, year) {
   if (!supabase || !locs?.length || !year) return [];
   const stripped = locs.map(l => String(l).replace(/^0+/, '') || String(l));
   const { data, error } = await supabase.from('gm_monthly_recaps')
-    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .select(_GM_RECAP_COLS)
     .in('loc', stripped).eq('year', year);
   if (error) { console.warn('[gm_monthly_recaps] bulk load error:', error.message); return []; }
-  return (data || []).map(r => ({ id: r.id, loc: r.loc, year: r.year, month: r.month, manualInputs: r.manual_inputs || {}, updatedAt: r.updated_at, updatedBy: r.updated_by }));
+  return (data || []).map(_mapGmRecapRow);
 }
 
 // Merge-upsert -- writes ONLY the keys passed in `manualInputs`, merged onto whatever is already
 // saved (never a blind overwrite of the whole jsonb blob), so "ongoing tracking throughout the
 // month" (owner ask) works: a GM enters crew-account reds on the 10th, a supervisor enters the
 // clean-walk result on the 20th, and neither overwrites the other's earlier entry.
-export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs, updatedBy }) {
+//
+// Settle guard (owner ask, 2026-12-12, "guard against it being changed after the numbers are
+// committed and settled") -- refuses the write once `settled_at` is set, UNLESS the caller passes
+// `allowWhenSettled: true` (the view only does this from its own explicit "Unsettle" flow, never
+// silently) -- a settled month's manual inputs are just as frozen as its auto/visit ones.
+export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs, updatedBy, allowWhenSettled = false }) {
   if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
   const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
   const { data: existing } = await supabase.from('gm_monthly_recaps')
-    .select('manual_inputs').eq('loc', strippedLoc).eq('year', year).eq('month', month).maybeSingle();
+    .select('manual_inputs, settled_at').eq('loc', strippedLoc).eq('year', year).eq('month', month).maybeSingle();
+  if (existing?.settled_at && !allowWhenSettled) {
+    return { error: 'This month is settled and locked -- unsettle it first to make a correction.' };
+  }
   const merged = { ...(existing?.manual_inputs || {}), ...(manualInputs || {}) };
   const { error } = await supabase.from('gm_monthly_recaps')
     .upsert({ loc: strippedLoc, year, month, manual_inputs: merged, updated_at: new Date().toISOString(), updated_by: updatedBy || null }, { onConflict: 'loc,year,month' });
   if (error) return { error: error.message };
   return { ok: true, manualInputs: merged };
+}
+
+// Settle/lock (owner ask, 2026-12-12) -- freezes `computedSnapshot` (the caller's own
+// computeMonthlyRecap() output for this store/month, compacted to {id,result,target,points} per
+// line by the view -- see gm-monthly-recap.js's settle()) and stamps settled_at/settled_by. Once
+// set, saveGmMonthlyRecapInputs() above refuses further writes and the view renders from this
+// frozen snapshot instead of re-running computeMonthlyRecap() against current (and potentially
+// later-corrected) `ds`.
+export async function settleGmMonthlyRecap({ loc, year, month, computedSnapshot, settledBy }) {
+  if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
+  const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
+  // upsert, not update -- a month with zero manual entries ever saved (every line auto/visit,
+  // no overrides) has no row in this table yet (saveGmMonthlyRecapInputs only creates one on its
+  // own first write), so Settle must be able to create the row too, not silently no-op against a
+  // WHERE clause that matches nothing. manual_inputs is deliberately left out of the payload so a
+  // genuine existing row's own manual_inputs is never clobbered on conflict -- only this call's
+  // own columns get upserted; the column default ('{}'::jsonb) covers the fresh-insert case.
+  const { error } = await supabase.from('gm_monthly_recaps')
+    .upsert({ loc: strippedLoc, year, month, settled_at: new Date().toISOString(), settled_by: settledBy || null, computed_snapshot: computedSnapshot || null }, { onConflict: 'loc,year,month' });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+// Unsettle (owner ask, 2026-12-12, the explicit override for a genuine correction after settling)
+// -- clears settled_at/settled_by/computed_snapshot, returning the month to the normal
+// live-tracking state. Deliberately a separate, named action (never implied by any other call) so
+// it always shows up on its own in whatever audit trail later reads this table's own updated_by/
+// settled_by columns.
+export async function unsettleGmMonthlyRecap({ loc, year, month }) {
+  if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
+  const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
+  const { error } = await supabase.from('gm_monthly_recaps')
+    .update({ settled_at: null, settled_by: null, computed_snapshot: null })
+    .eq('loc', strippedLoc).eq('year', year).eq('month', month);
+  if (error) return { error: error.message };
+  return { ok: true };
 }
 
 // ── Time Off Announcements (owner ask, live, 2026-12-12; supabase/schema-time-off-announcements-

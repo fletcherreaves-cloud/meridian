@@ -55,7 +55,7 @@
 // row -- that may mean the 60% breakpoint is being raised to 65% this year; implemented AS WRITTEN
 // (60%) rather than guessed, flagged here and in the UI for the owner to confirm.
 import { metricRate, metricSeries } from './metric-source.js';
-import { DEFAULT_TARGETS } from '../constants.js';
+import { DEFAULT_TARGETS, unpadLoc } from '../constants.js';
 import { QUARTER_MONTHS, H1_MONTHS, H2_MONTHS } from './review-engine.js';
 
 export const RECAP_TOTAL_POINTS = 100;
@@ -63,10 +63,58 @@ export const RECAP_TOTAL_POINTS = 100;
 // Month numbers the form's "Memorial Day/Thanksgiving/Christmas" style fixed-category rows don't
 // apply here -- this file has nothing to do with the Time Off holiday bucket; shares nothing.
 
-function pctFmt(v) { return v == null ? '—' : `${(v * 100).toFixed(1)}%`; }
+// 2 decimals on every percent (owner ask, 2026-12-12 -- "the percents out to 2 decimals please").
+// secFmt is unchanged (already integer seconds, no decimals -- "no need for decimals on service
+// level timing" was already true here; the visible-but-wrong values the owner was reconciling
+// against were a SOURCING problem, not a formatting one -- see manualOpsAvgFor's own header below.
+function pctFmt(v) { return v == null ? '—' : `${(v * 100).toFixed(2)}%`; }
 function secFmt(v) { return v == null ? '—' : `${v.toFixed(0)}s`; }
 function dollarFmt(v) { return v == null ? '—' : `$${v.toFixed(2)}`; }
 function countFmt(v) { return v == null ? '—' : String(Math.round(v)); }
+
+// ── Manual Operations Report / Controls override (owner ask, 2026-12-12) ───────────────────────
+// Labor %/OEPE/KVS/Cash +/- are reconciled by the owner against the MANUAL Operations Report /
+// Controls Excel upload specifically: "I would look to the manual operations report uploads for
+// the data as this is the source being used to actually do this manually currently." This is a
+// deliberate, SCOPED exception to this app's usual auto-first standing rule, verified against the
+// owner's own reconciliation case (store 10034/Bonifay, November 2026) before being applied:
+//   - Cash +/-: SUM(ctrl_rows.cash_os_amt) over the month = -2.99, an EXACT match to the owner's
+//     figure.
+//   - OEPE: plain day-mean of ops_rows.oepe = 188.03s vs the owner's 189 -- within 1s, consistent
+//     with ordinary rounding.
+//   - KVS: plain day-mean of ops_rows.kvst = 85.23s vs the owner's 86 -- same, within 1s.
+//   - Labor %: plain day-mean of ctrl_rows.labor_pct = 23.27% vs the owner's 22.95% -- the least
+//     exact of the four (0.32pp gap). A sales-weighted variant (joined against DAR product_sales
+//     for the same days) was ALSO tried and read 24.09% -- further from the target, not closer --
+//     so the plain day-mean stays the better of the two tried, not a claim that it's exact. The
+//     residual gap's cause is still open; flagged here rather than silently forced to match.
+// ROOT CAUSE for why the shared metric-source.js auto-first chains (laborPct/oepe/kvst/cashOSAmt)
+// read differently: they resolve PER DAY from whichever cloud stream has data that day, and for
+// store 10034/November 2026 the auto-pulled qsr_labor_summary stream only covered 17 of the
+// month's 30 days -- metricSumRatio/metricRate happily compute a Sum/Sum or mean over just that
+// PARTIAL subset and return it as if it were the whole month, which reads as a real number but
+// isn't the same figure a GM's manual paper reconciliation produces from a complete 30-day upload.
+// This does NOT touch metric-source.js's shared laborPct/oepe/kvst/cashOSAmt chains, which stay
+// auto-first for every other consumer in the app (At A Glance, Labor Analytics, EOM Supervisor,
+// etc.) -- this is a GM-Monthly-Recap-specific override, not a codebase-wide reordering of a
+// standing rule that holds everywhere else for good reason.
+// Falls back to the normal auto-first metricKey chain (autoResultFor's existing path) when the
+// manual table has no rows at all for this loc/range -- a month nobody uploaded a manual Ops
+// Report/Controls sheet for still gets the best available auto-pulled figure, not a blank.
+function manualOpsAvgFor(ds, loc, range, table, field) {
+  const rows = (table === 'ctrl' ? ds?.ctrlRows : ds?.opsRows) || [];
+  const locKey = unpadLoc(loc);
+  let sum = 0, n = 0;
+  for (const r of rows) {
+    if (unpadLoc(r.loc) !== locKey) continue;
+    const dk = r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10);
+    if (dk < range.s || dk > range.e) continue;
+    const v = r[field];
+    if (v == null) continue;
+    sum += v; n++;
+  }
+  return n ? { sum, avg: sum / n } : null;
+}
 
 // `better:'lower'` metrics (OEPE/KVS/Labor%/FOB%) score full points when the result is AT OR
 // BELOW the target, 0 otherwise -- a plain hit/miss, matching the form's own "HIT 10PTS / MISS 0"
@@ -89,8 +137,8 @@ export const RECAP_LINE_ITEMS = [
   },
   {
     id: 'labor', label: 'Labor %', maxPoints: 10, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
-    metricKey: 'laborPct', targetField: 'tLabor',
-    note: '"Hit 10pts / Miss 0" per the form -- a plain hit/miss against the store\'s own labor % target.',
+    metricKey: 'laborPct', targetField: 'tLabor', manualSource: { table: 'ctrl', field: 'laborPct' },
+    note: '"Hit 10pts / Miss 0" per the form -- a plain hit/miss against the store\'s own labor % target. Sourced from the manual Operations Report/Controls upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header for the measured reconciliation and the one open gap), falling back to the auto-pulled cloud chain only when no manual upload covers this month.',
     score: (result, target, max) => hitMissLower(result, target, max),
   },
   {
@@ -146,35 +194,59 @@ export const RECAP_LINE_ITEMS = [
     score: (pass, _t, max) => (pass == null ? null : (pass ? max : 0)),
   },
   {
-    id: 'digital', label: 'Digital % Trans (vs last month)', maxPoints: 3, resultSource: 'manual', inputKind: 'points', fmt: v => v,
-    note: '20% goal, vs last month, per the form. ds.digitalAppRows exists but its pull is PAUSED under the QSRSoft Operator Security Notice (CLAUDE.md) -- real data, just not current -- and the exact "vs last month / 20% goal" formula is ambiguous (a growth target vs an absolute threshold), so this is a direct points entry for now.',
-    score: (points, _t, max) => (points == null ? null : Math.max(0, Math.min(max, points))),
+    id: 'digital', label: 'Digital % Trans (vs last month)', maxPoints: 3, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
+    metricKey: 'digitalPctSales', vsLastMonth: true, fixedTarget: 0,
+    note: 'Owner ask, 2026-12-12 -- "we should be able to work that number out to 2 decimals as well". Result is this month\'s digital-%-of-sales MINUS last month\'s (a signed percentage-point delta, per the line\'s own "vs last month" label) -- not the form\'s separate, unresolved "20% goal" absolute-threshold reading, which stays an open question (growth vs absolute threshold was already ambiguous before this change and still is; this implementation picked the literal "vs last month" comparison, not a guess at the 20% figure). Scored as a plain hit/miss against 0 -- full points for flat-or-improved digital mix month over month. Sourced from daily_glimpse_daily (glimpseRows.digitalPctSales) only -- ds.digitalAppRows\' own pull stays PAUSED under the QSRSoft Operator Security Notice (CLAUDE.md) and is deliberately not used here. A store with no Glimpse coverage for one or both months (e.g. a store Glimpse\'s emailed-report pipeline never reached) resolves null, same as any other auto metric with no data -- never a guess.',
+    score: (result, target, max) => hitMissHigher(result, target, max),
   },
   {
     id: 'oepe', label: 'OEPE', maxPoints: 7, resultSource: 'auto', inputKind: 'seconds', fmt: secFmt,
-    metricKey: 'oepe', targetField: 'tOepe',
+    metricKey: 'oepe', targetField: 'tOepe', manualSource: { table: 'ops', field: 'oepe' },
+    note: 'Sourced from the manual Operations Report upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header), falling back to the auto-pulled cloud chain (already the w/o-parked semantic -- see metric-source.js\'s own `oepe` entry) only when no manual upload covers this month.',
     score: (result, target, max) => hitMissLower(result, target, max),
   },
   {
     id: 'kvs', label: 'KVS', maxPoints: 5, resultSource: 'auto', inputKind: 'seconds', fmt: secFmt,
-    metricKey: 'kvst', targetField: 'tKvst',
+    metricKey: 'kvst', targetField: 'tKvst', manualSource: { table: 'ops', field: 'kvst' },
+    note: 'Sourced from the manual Operations Report upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header), falling back to the auto-pulled cloud chain only when no manual upload covers this month.',
     score: (result, target, max) => hitMissLower(result, target, max),
   },
   {
     id: 'promo_refund', label: 'Cash Refund / Promo', maxPoints: 2, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
-    metricKey: 'promoPct', fixedTarget: 0.04,
-    note: 'Promo daily average over 4% leg is auto-pulled; the "cash refund 2/day" leg has no confident metric mapping yet and is folded into this same manual-adjustable score for now.',
+    metricKey: 'promoPct', fixedTarget: 0.04, manualSource: { table: 'ctrl', field: 'promoPct' },
+    note: 'Sourced from the manual Operations Report upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header; measured match for store 10034/Nov 2026: 3.56% day-mean vs owner-stated 3.53%, same partial-coverage story as Labor/OEPE/KVS/Cash -- qsr_cash_sheet only covers 17/30 days for this store-month, the manual upload covers all 30), falling back to the auto-pulled cloud chain only when no manual upload covers this month. The "cash refund 2/day" leg has no confident metric mapping yet and is folded into this same manual-adjustable score for now.',
     score: (result, target, max) => hitMissLower(result, target, max),
   },
   {
-    id: 'cash_minus', label: 'Cash Minus (month)', maxPoints: 2, resultSource: 'auto', inputKind: 'dollars', fmt: dollarFmt,
-    metricKey: 'cashOSAmt', fixedTarget: -65, sumNotRate: true,
-    note: 'Over $65 short for the month per the form -- summed across the month\'s daily cash-over/short dollars, not averaged.',
+    // Renamed from "Cash Minus (month)" (owner ask, 2026-12-12 -- "poor wording on the original
+    // form, you did right, i just don't like it"). `id` deliberately left unchanged -- it's the
+    // persistence key a settled snapshot (buildRecapSnapshot/recapFromSnapshot, below) stores an
+    // already-paid-out month under; renaming it would strand any existing settled "cash_minus"
+    // snapshot as unresolved.
+    id: 'cash_minus', label: 'Cash +/-', maxPoints: 2, resultSource: 'auto', inputKind: 'dollars', fmt: dollarFmt,
+    metricKey: 'cashOSAmt', fixedTarget: -65, sumNotRate: true, manualSource: { table: 'ctrl', field: 'cashOSAmt' },
+    note: 'Over $65 short for the month per the form -- summed across the month\'s daily cash-over/short dollars, not averaged. Sourced from the manual Operations Report/Controls upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header; this one matched the owner\'s reconciled figure EXACTLY), falling back to the auto-pulled cloud chain only when no manual upload covers this month.',
     score: (result, target, max) => (result == null ? null : (result >= target ? max : 0)), // target is -65; result >= -65 means not more than $65 short
   },
   {
-    id: 'second_side', label: 'Second Side % (above goal)', maxPoints: 2, resultSource: 'manual', inputKind: 'percent', fixedTarget: 0.60, fmt: pctFmt,
-    note: 'Handwritten goal ">=60%" per the form -- no matching metric found under a confident name, so the result is entered by hand, but the 60% threshold itself is real and applied here.',
+    // Renamed from "Second Side % (above goal)" (owner ask, 2026-12-12 -- "Second Side %...is KVS
+    // Healthy Usage. You can auto populate it"). `id` deliberately left unchanged, same settled-
+    // snapshot-compatibility reason as cash_minus above. Now wired to metric-source.js's existing
+    // `kvsHealthy` metric (glimpseRows/opsServiceRows/qsrActSummaryRows/opsRows.kvsu, in that
+    // auto-first priority order) -- a real, already-registered metric this file simply hadn't been
+    // pointed at before, not a new one built for this change.
+    // Target changed from the old Second-Side-%'s 60% to 90% -- 60% was never a Healthy-Usage
+    // figure (it belonged to a differently-named, differently-scoped line item on the original
+    // form) and this codebase's own at-a-glance.js already displays a 90% target for this exact
+    // metric (`tgt:.90`, src/views/at-a-glance.js). That said, 90% itself is NOT a confirmed
+    // workbook-sourced figure either -- src/views/performance-reviews.js's own Hourly Manager
+    // Review explicitly treats "2nd Side Healthy Usage" as "reference only -- not scored" with no
+    // target at all (an earlier, deliberate owner call, per that file's own comment) -- so the
+    // SCORING bar here (not the auto-populated result, which is real) is a judgment call pending
+    // owner confirmation, flagged here rather than silently asserted as settled.
+    id: 'second_side', label: 'KVS Healthy Usage', maxPoints: 2, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
+    metricKey: 'kvsHealthy', fixedTarget: 0.90,
+    note: 'Auto-populated from the same KVS Healthy Usage metric At A Glance already tracks (healthy ÷ (healthy + unhealthy) order-health counts). Target shown is 90%, matching At A Glance\'s own displayed figure -- NOT a confirmed workbook target (see this item\'s own header comment above); confirm with the owner before trusting the resulting points on a real payout.',
     score: (result, target, max) => hitMissHigher(result, target, max),
   },
 ];
@@ -195,12 +267,38 @@ export function rateForScore(scorePct) {
   return 0;
 }
 
+// The calendar month immediately before `range` (range.s is always "YYYY-MM-01" -- see
+// computeMonthlyRecap's own range construction). Used only by the `vsLastMonth` item (digital %).
+function lastMonthRange(range) {
+  const [y, m] = range.s.split('-').map(Number);
+  const py = m === 1 ? y - 1 : y;
+  const pm = m === 1 ? 12 : m - 1;
+  return { s: `${py}-${String(pm).padStart(2, '0')}-01`, e: new Date(Date.UTC(py, pm, 0)).toISOString().slice(0, 10) };
+}
+
 // Pulls one 'auto' line item's raw RESULT # for a store/month range, using the SAME metric-source
 // helpers (metricRate) and DEFAULT_TARGETS every other panel in this app already reads through --
 // never a bespoke query. Returns null (never a guess) when the metric genuinely has no data this
 // range, or when the item isn't 'auto' at all.
 export function autoResultFor(item, { ds, loc, range }) {
   if (item.resultSource !== 'auto' || !item.metricKey) return null; // smgField items resolve separately, below
+  // manualSource (owner ask, 2026-12-12) -- see manualOpsAvgFor's own header for why this form
+  // specifically prefers the manual Operations Report/Controls upload over the auto-first cloud
+  // chain. Falls through to the normal auto path below when the manual table has nothing for this
+  // loc/range at all (no upload that month), rather than returning null outright.
+  if (item.manualSource) {
+    const m = manualOpsAvgFor(ds, loc, range, item.manualSource.table, item.manualSource.field);
+    if (m) return item.sumNotRate ? m.sum : m.avg;
+  }
+  // vsLastMonth (digital %, owner ask 2026-12-12) -- a signed percentage-point delta between this
+  // month's and the immediately-prior month's own metricRate result; null unless BOTH resolve
+  // (never a guess at a missing side's value, same "partial inputs -> no value" convention
+  // metric-source.js's own derive() resolution follows).
+  if (item.vsLastMonth) {
+    const thisV = metricRate(ds, loc, range, item.metricKey);
+    const prevV = metricRate(ds, loc, lastMonthRange(range), item.metricKey);
+    return (thisV == null || prevV == null) ? null : thisV - prevV;
+  }
   if (item.sumNotRate) {
     const series = metricSeries(ds, loc, range, item.metricKey);
     const vals = Object.values(series);
@@ -273,6 +371,39 @@ export function computeMonthlyRecap({ ds, loc, year, month, manualInputs = {}, s
   // (the form's own wording), so a near-perfect base score plus the bonus can and should cross
   // 100%, same as any real bonus-point structure. Only floored at 0 (a 1800#-complaints penalty
   // can't drive the score negative).
+  const scorePct = Math.max(0, earned / RECAP_TOTAL_POINTS);
+  const unresolvedCount = lines.filter(l => l.points == null).length;
+  return { lines, earnedPoints: earned, scorePct, ratePct: rateForScore(scorePct), unresolvedCount, year, month, loc };
+}
+
+// ── Settle snapshot (owner ask, 2026-12-12) ─────────────────────────────────────────────────────
+// computeMonthlyRecap() is a pure function of whatever `ds` currently holds -- its auto/visit
+// results were never frozen anywhere, so a later correction/backfill to any underlying stream
+// would silently move an already-paid-out month's numbers the next time anyone opened it. These
+// three functions are the freeze/thaw pair the "Settle" action (src/views/gm-monthly-recap.js)
+// uses: buildRecapSnapshot compacts a live compute()'s lines down to the bare {id,result,target,
+// points,visitDate} needed to reconstruct them later (dropping `fmt`/`score`/every other static
+// RECAP_LINE_ITEMS field, which never changes and is re-merged back in on read); recapFromSnapshot
+// rebuilds the exact same {lines,earnedPoints,scorePct,ratePct,unresolvedCount} shape
+// computeMonthlyRecap() itself returns, purely from a frozen snapshot, so the view can render
+// either one through the same code path. A line with no entry in the snapshot (shouldn't happen --
+// every RECAP_LINE_ITEMS id is always written at settle time -- but see the Dev Rules' own "don't
+// guess" standing rule) renders as unresolved (null result/points), never a crash.
+export function buildRecapSnapshot(recap) {
+  return (recap?.lines || []).map(l => ({ id: l.id, result: l.result, target: l.target, points: l.points, visitDate: l.visitDate ?? null }));
+}
+
+function applySnapshotToLines(snapshot) {
+  const byId = new Map((snapshot || []).map(s => [s.id, s]));
+  return RECAP_LINE_ITEMS.map(item => {
+    const s = byId.get(item.id);
+    return { ...item, result: s ? s.result : null, target: s ? s.target : null, visitDate: s ? (s.visitDate ?? null) : null, points: s ? s.points : null, isOverride: false };
+  });
+}
+
+export function recapFromSnapshot(snapshot, { year, month, loc } = {}) {
+  const lines = applySnapshotToLines(snapshot);
+  const earned = lines.reduce((s, l) => s + (l.points || 0), 0);
   const scorePct = Math.max(0, earned / RECAP_TOTAL_POINTS);
   const unresolvedCount = lines.filter(l => l.points == null).length;
   return { lines, earnedPoints: earned, scorePct, ratePct: rateForScore(scorePct), unresolvedCount, year, month, loc };

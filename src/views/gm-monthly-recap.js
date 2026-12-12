@@ -22,10 +22,14 @@ function card(children, style) {
 import {
   STORE_NAMES, sName, supervisorGroups, omGroups, doGroups, operatorGroups,
 } from '../constants.js';
-import { loadGmMonthlyRecap, saveGmMonthlyRecapInputs, loadGmMonthlyRecapsForLocs } from '../lib/supabase.js';
+import {
+  loadGmMonthlyRecap, saveGmMonthlyRecapInputs, loadGmMonthlyRecapsForLocs,
+  settleGmMonthlyRecap, unsettleGmMonthlyRecap,
+} from '../lib/supabase.js';
 import {
   RECAP_LINE_ITEMS, RECAP_TOTAL_POINTS, computeMonthlyRecap,
   RECAP_PERIODS, rollupStorePeriod, rollupGroupPeriod,
+  buildRecapSnapshot, recapFromSnapshot,
 } from '../engine/gm-monthly-recap.js';
 import { shareOrCopy } from '../utils/share.js';
 
@@ -37,19 +41,19 @@ const SOURCE_BADGE = {
   manual: { label: 'Manual', color: 'var(--text3)' },
 };
 
-function pctInput(value, onChange) {
-  return h('input', { type: 'number', step: '0.1', value: value == null ? '' : (value * 100).toFixed(1),
+function pctInput(value, onChange, disabled = false) {
+  return h('input', { type: 'number', step: '0.01', value: value == null ? '' : (value * 100).toFixed(2), disabled,
     onChange: e => onChange(e.target.value === '' ? null : Number(e.target.value) / 100),
-    style: { width: 80, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } });
+    style: { width: 80, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: disabled ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)' } });
 }
-function numInput(value, onChange, width = 80) {
-  return h('input', { type: 'number', value: value == null ? '' : value,
+function numInput(value, onChange, width = 80, disabled = false) {
+  return h('input', { type: 'number', value: value == null ? '' : value, disabled,
     onChange: e => onChange(e.target.value === '' ? null : Number(e.target.value)),
-    style: { width, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } });
+    style: { width, padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: disabled ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)' } });
 }
-function passFailInput(value, onChange) {
-  return h('select', { value: value == null ? '' : (value ? 'pass' : 'fail'), onChange: e => onChange(e.target.value === '' ? null : e.target.value === 'pass'),
-    style: { padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } },
+function passFailInput(value, onChange, disabled = false) {
+  return h('select', { value: value == null ? '' : (value ? 'pass' : 'fail'), disabled, onChange: e => onChange(e.target.value === '' ? null : e.target.value === 'pass'),
+    style: { padding: 6, borderRadius: 6, border: '.5px solid var(--bdr)', background: disabled ? 'var(--surf2)' : 'var(--surf)', color: 'var(--text)' } },
     h('option', { value: '' }, '—'), h('option', { value: 'pass' }, 'Pass'), h('option', { value: 'fail' }, 'Fail'));
 }
 
@@ -75,14 +79,18 @@ function buildRecapShareText(storeName, monthLabel, recap) {
   return lines.join('\n');
 }
 
-function resultEditor(line, onChange) {
+// `disabled` (owner ask, 2026-12-12) -- true once the month is settled/locked; every input kind
+// renders read-only rather than hiding the control, so a settled month's values stay visible and
+// comparable to a later correction, same "never just disappear a value" convention the rest of
+// this panel already follows (an unresolved line shows "—", never a blank cell).
+function resultEditor(line, onChange, disabled = false) {
   switch (line.inputKind) {
-    case 'passfail': return passFailInput(line.result, onChange);
-    case 'percent': return pctInput(line.result, onChange);
-    case 'weeks': return numInput(line.result, v => onChange(v == null ? null : Math.max(0, Math.min(4, v))), 60);
-    case 'dollars': return numInput(line.result, onChange, 90);
-    case 'seconds': return numInput(line.result, onChange, 70);
-    default: return numInput(line.result, onChange, 70);
+    case 'passfail': return passFailInput(line.result, onChange, disabled);
+    case 'percent': return pctInput(line.result, onChange, disabled);
+    case 'weeks': return numInput(line.result, v => onChange(v == null ? null : Math.max(0, Math.min(4, v))), 60, disabled);
+    case 'dollars': return numInput(line.result, onChange, 90, disabled);
+    case 'seconds': return numInput(line.result, onChange, 70, disabled);
+    default: return numInput(line.result, onChange, 70, disabled);
   }
 }
 
@@ -91,11 +99,15 @@ function MonthlyEntryTab({ ds, userId }) {
   const [loc, setLoc] = useState(ALL_LOCS[0] || '');
   const [year, setYear] = useState(today.getFullYear());
   const [month, setMonth] = useState(today.getMonth() + 1);
-  const [saved, setSaved] = useState(null); // {manualInputs, updatedAt} from Supabase
+  const [saved, setSaved] = useState(null); // {manualInputs, updatedAt, settledAt, settledBy, computedSnapshot} from Supabase
   const [draftInputs, setDraftInputs] = useState({});
   const [saving, setSaving] = useState(false);
+  const [settling, setSettling] = useState(false);
   const [msg, setMsg] = useState('');
   const [shareMsg, setShareMsg] = useState('');
+  // Bumped by refresh() to force the live recompute below to re-run even though none of its own
+  // real dependencies changed -- see refresh()'s own comment for exactly what it does and doesn't do.
+  const [refreshTick, setRefreshTick] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -108,12 +120,21 @@ function MonthlyEntryTab({ ds, userId }) {
     return () => { cancelled = true; };
   }, [loc, year, month]);
 
-  const recap = useMemo(() => computeMonthlyRecap({
+  // Settled/locked (owner ask, 2026-12-12) -- `isSettled` is the one gate every input/action below
+  // checks. `liveRecap` always recomputes from current `ds` (same as before this change, and still
+  // needed to drive the Settle action itself); `recap` -- what's actually rendered -- switches to
+  // the FROZEN snapshot once settled, so a later correction to any underlying data stream can never
+  // move an already-settled month's numbers. See gm-monthly-recap.js's buildRecapSnapshot/
+  // recapFromSnapshot for the freeze/thaw shape.
+  const isSettled = !!saved?.settledAt;
+  const liveRecap = useMemo(() => computeMonthlyRecap({
     ds, loc, year, month, manualInputs: draftInputs,
     smgRows: ds?.smgRows || [], gradedVisits: ds?.gradedVisits || ds?.graded_visits || [],
-  }), [ds, loc, year, month, draftInputs]);
+  }), [ds, loc, year, month, draftInputs, refreshTick]);
+  const recap = isSettled ? recapFromSnapshot(saved.computedSnapshot, { year, month, loc }) : liveRecap;
 
   function setInput(itemId, value) {
+    if (isSettled) return; // belt-and-suspenders -- every input is already rendered disabled
     setDraftInputs(cur => ({ ...cur, [itemId]: value }));
   }
 
@@ -132,12 +153,67 @@ function MonthlyEntryTab({ ds, userId }) {
   }
 
   async function save() {
+    if (isSettled) { setMsg('Could not save: this month is settled and locked.'); return; }
     setSaving(true); setMsg('');
     const res = await saveGmMonthlyRecapInputs({ loc, year, month, manualInputs: draftInputs, updatedBy: userId });
     setSaving(false);
     if (res.error) { setMsg('Could not save: ' + res.error); return; }
-    setSaved({ loc, year, month, manualInputs: res.manualInputs, updatedAt: new Date().toISOString() });
+    setSaved(cur => ({ ...cur, loc, year, month, manualInputs: res.manualInputs, updatedAt: new Date().toISOString() }));
     setMsg('Saved.');
+  }
+
+  // Refresh (owner ask, 2026-12-12: "add in... a refresh button that fires based on the current
+  // month") -- `liveRecap` above already recomputes automatically whenever `ds` itself changes
+  // (it's a plain useMemo), so this button's real job is two things a passive recompute can't do:
+  // (1) re-pull this store/month's saved row from Supabase, in case another admin's edit landed
+  // since this page loaded, and (2) give an explicit, visible "yes, I want the latest" action with
+  // its own confirmation, for a GM/supervisor who wants to be sure before trusting what's on
+  // screen. It does NOT force a network re-fetch of the underlying QSRSoft/Glimpse/graded-visits
+  // streams `ds` is built from -- those are owned and refreshed by the app's own data-load layer
+  // (App.js), not this panel; if `ds` itself is stale, reloading the app is still the real fix.
+  // Disabled once settled -- see isSettled's own comment above for why.
+  const [refreshing, setRefreshing] = useState(false);
+  async function refresh() {
+    if (isSettled) return;
+    setRefreshing(true); setMsg('');
+    const row = await loadGmMonthlyRecap({ loc, year, month });
+    setSaved(row);
+    setDraftInputs(row?.manualInputs || {});
+    setRefreshTick(t => t + 1);
+    setRefreshing(false);
+    setMsg('Refreshed.');
+    setTimeout(() => setMsg(m => (m === 'Refreshed.' ? '' : m)), 2500);
+  }
+
+  // Settle/lock (owner ask, 2026-12-12: "guard against it being changed after the numbers are
+  // committed and settled on after pac numbers come back") -- freezes the CURRENT liveRecap as
+  // this month's permanent record. A real, one-way-feeling action (window.confirm, same house
+  // convention every other destructive-feeling action in this app already uses, e.g.
+  // time-off.js's force-fresh-login/revoke-admin confirms) -- "Unsettle" below is the explicit,
+  // deliberate escape hatch for a genuine correction, never silent.
+  async function settle() {
+    if (isSettled) return;
+    if (typeof window !== 'undefined' && window.confirm &&
+        !window.confirm(`Settle ${sName(loc)}'s ${monthLabel} recap? This freezes the current numbers (score ${(liveRecap.scorePct * 100).toFixed(2)}%, payout rate ${liveRecap.ratePct == null ? '—' : (liveRecap.ratePct * 100).toFixed(0) + '%'}) and locks every field -- a later data correction upstream will never change them again. Use "Unsettle" afterward if you need to make a real correction.`)) return;
+    setSettling(true); setMsg('');
+    const snapshot = buildRecapSnapshot(liveRecap);
+    const res = await settleGmMonthlyRecap({ loc, year, month, computedSnapshot: snapshot, settledBy: userId });
+    setSettling(false);
+    if (res.error) { setMsg('Could not settle: ' + res.error); return; }
+    setSaved(cur => ({ ...cur, loc, year, month, settledAt: new Date().toISOString(), settledBy: userId, computedSnapshot: snapshot }));
+    setMsg('Settled and locked.');
+  }
+
+  async function unsettle() {
+    if (!isSettled) return;
+    if (typeof window !== 'undefined' && window.confirm &&
+        !window.confirm(`Unsettle ${sName(loc)}'s ${monthLabel} recap? This unlocks it for a correction -- it goes back to live-tracking current data until you settle it again.`)) return;
+    setSettling(true); setMsg('');
+    const res = await unsettleGmMonthlyRecap({ loc, year, month });
+    setSettling(false);
+    if (res.error) { setMsg('Could not unsettle: ' + res.error); return; }
+    setSaved(cur => ({ ...cur, settledAt: null, settledBy: null, computedSnapshot: null }));
+    setMsg('Unsettled -- open for editing again.');
   }
 
   function navMonth(delta) {
@@ -155,6 +231,12 @@ function MonthlyEntryTab({ ds, userId }) {
     div({ style: { fontSize: 11.5, color: 'var(--text3)', background: 'var(--surf2)', borderRadius: 8, padding: '8px 12px' } },
       'Digitized from the real paper "Monthly Recaps" form. Items marked ', h('b', null, 'Auto'), ' or ', h('b', null, 'Visit'),
       ' are pulled live from Meridian data and can still be overridden; everything marked ', h('b', null, 'Manual'), ' has no live source yet and is entered by hand -- see each line\'s own note for why.'),
+
+    // Settled banner (owner ask, 2026-12-12) -- shown only once this store/month is locked, so
+    // it's never ambiguous whether what's on screen is still live-tracking or a frozen record.
+    isSettled && div({ style: { fontSize: 11.5, color: 'var(--text)', background: 'var(--surf2)', border: '.5px solid var(--good)', borderRadius: 8, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 8 } },
+      span({ style: { fontWeight: 800 } }, '🔒 Settled'),
+      span(null, `Locked ${new Date(saved.settledAt).toLocaleString()} -- every field is frozen and will not change even if underlying data is corrected later. Use "Unsettle" below to make a real correction.`)),
 
     div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap' } },
       div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
@@ -183,7 +265,7 @@ function MonthlyEntryTab({ ds, userId }) {
             span({ style: { fontSize: 10.5, color: 'var(--text3)', marginLeft: 6 } },
               `(${line.penalty ? '−1/ea' : line.bonus ? 'bonus ' : ''}${line.maxPoints}pt${line.maxPoints === 1 ? '' : 's'})`)),
           span({ style: { fontSize: 10.5, fontWeight: 700, color: badge.color, border: `.5px solid ${badge.color}`, borderRadius: 999, padding: '2px 8px', textAlign: 'center', width: 'fit-content' } }, badge.label),
-          resultEditor(line, v => setInput(line.id, v)),
+          resultEditor(line, v => setInput(line.id, v), isSettled),
           span({ style: { fontSize: 12, color: 'var(--text3)' } }, line.target == null ? '—' : line.fmt(line.target)),
           span({ style: { fontSize: 13, fontWeight: 800, color: line.points == null ? 'var(--text3)' : line.points < 0 ? 'var(--crit)' : 'var(--text)' } },
             line.points == null ? '—' : (line.points > 0 && !line.penalty ? '+' : '') + line.points),
@@ -213,13 +295,26 @@ function MonthlyEntryTab({ ds, userId }) {
         btn({ onClick: shareRecap, title: 'Share this store’s recap via your device’s share sheet, or copy it as text',
           style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontWeight: 700, cursor: 'pointer' } },
           '📤 Share'),
-        btn({ onClick: save, disabled: saving,
+        // Refresh -- hidden once settled (nothing to refresh: the panel is rendering the frozen
+        // snapshot, not a live recompute). See refresh()'s own comment for exactly what it does.
+        !isSettled && btn({ onClick: refresh, disabled: refreshing, title: 'Re-check this store/month against the latest saved data',
+          style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', fontWeight: 700, cursor: 'pointer', opacity: refreshing ? .6 : 1 } },
+          refreshing ? 'Refreshing…' : '🔄 Refresh'),
+        !isSettled && btn({ onClick: save, disabled: saving,
           style: { padding: '10px 20px', borderRadius: 8, border: 'none', background: 'var(--accent,#f5bc00)', color: '#fff', fontWeight: 700, cursor: 'pointer', opacity: saving ? .6 : 1 } },
-          saving ? 'Saving…' : 'Save progress')),
+          saving ? 'Saving…' : 'Save progress'),
+        // Settle/Unsettle (owner ask, 2026-12-12) -- see settle()/unsettle()'s own comments for
+        // the full guard this implements.
+        !isSettled && btn({ onClick: settle, disabled: settling, title: 'Freeze this month\'s numbers permanently -- for once PAC has come back and the GM has been paid out',
+          style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--good)', background: 'transparent', color: 'var(--good)', fontWeight: 700, cursor: 'pointer', opacity: settling ? .6 : 1 } },
+          settling ? 'Settling…' : '🔒 Settle'),
+        isSettled && btn({ onClick: unsettle, disabled: settling, title: 'Unlock this month to make a correction',
+          style: { padding: '10px 16px', borderRadius: 8, border: '.5px solid var(--warn)', background: 'transparent', color: 'var(--warn)', fontWeight: 700, cursor: 'pointer', opacity: settling ? .6 : 1 } },
+          settling ? 'Unsettling…' : '🔓 Unsettle to correct')),
     ),
 
     div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic' } },
-      'PAC % typically arrives 2-3 weeks after month-end and is paid out to managers ~3 weeks after month-end -- a recap staying "in progress" for most of that window is expected, not a problem.'),
+      'PAC % typically arrives 2-3 weeks after month-end and is paid out to managers ~3 weeks after month-end -- a recap staying "in progress" for most of that window is expected, not a problem. Once PAC is in and the GM has been paid, use "Settle" to lock the month\'s numbers permanently.'),
   );
 }
 
