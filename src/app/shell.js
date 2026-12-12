@@ -1584,6 +1584,28 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
     return ()=>window.removeEventListener('resize',check);
   },[]);
 
+  // Load-status toast (owner report, 2026-12-12: unwanted vertical scroll on the top bar
+  // whenever this toast appeared) -- same root cause and same established fix as
+  // NotificationBell's/ProfileMenu's own dropdowns just below (task #119's ActionMenu fix):
+  // the right-actions row is overflowX:'auto', and per the CSS Overflow spec, a non-'visible'
+  // value on one axis forces the OTHER axis's 'visible' to compute as 'auto' too, regardless of
+  // what's explicitly declared -- the row's own overflowY:'visible' pin doesn't survive that
+  // coercion. This toast used to render via position:'absolute' nested INSIDE that row, so the
+  // moment it appeared (taller than the row's own box) the row grew an internal vertical
+  // scrollbar to reveal it, instead of the toast overlaying below the bar as intended. Portal to
+  // document.body, positioned from the anchor's own screen coordinates, same as every other
+  // absolutely-positioned overlay in this bar.
+  const loadMsgAnchorRef = React.useRef(null);
+  const [loadMsgCoords, setLoadMsgCoords] = React.useState(null);
+  // useLayoutEffect, not useEffect -- computed synchronously before paint (and before act()
+  // returns in tests), so the toast never flashes unpositioned for a frame the way a passive
+  // effect could.
+  React.useLayoutEffect(() => {
+    if (!loadMsg || !loadMsgAnchorRef.current) { setLoadMsgCoords(null); return; }
+    const r = loadMsgAnchorRef.current.getBoundingClientRect();
+    setLoadMsgCoords({ top: r.bottom + 4, right: window.innerWidth - r.right });
+  }, [loadMsg]);
+
   // View title
   const viewTitle = view==='command'?'Home':
     view==='district'?'District Overview':
@@ -1709,12 +1731,17 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
       ),
       // Date range picker — controls all views
       h(DatePicker,{value:dateRange,onChange:onDateChange}),
-      // Load-status toast (the Load button itself now lives in the profile menu — Notes 27 #8)
-      loadMsg&&div({style:{position:'relative'}},
-        div({style:{position:'absolute',top:'calc(100% + 4px)',right:0,
+      // Load-status toast (the Load button itself now lives in the profile menu — Notes 27 #8).
+      // Portaled to document.body (see loadMsgAnchorRef/loadMsgCoords above) -- a plain nested
+      // position:'absolute' div here got clipped into the right-actions row's own vertical
+      // scrollbar instead of overlaying below the bar.
+      div({ ref: loadMsgAnchorRef, style: { width: 0, height: 0 } }),
+      loadMsg&&loadMsgCoords&&createPortal(
+        div({style:{position:'fixed',top:loadMsgCoords.top,right:loadMsgCoords.right,
           background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
           padding:'4px 8px',fontSize:'9px',color:'var(--text2)',whiteSpace:'nowrap',
-          zIndex:50}},loadMsg)
+          zIndex:90}},loadMsg),
+        document.body,
       ),
       // Count-completion notification bell (dispatch #209) — glanceable from anywhere, same
       // "persistent, always one tap away" placement as SAGE above (Pre-Brief, formerly
