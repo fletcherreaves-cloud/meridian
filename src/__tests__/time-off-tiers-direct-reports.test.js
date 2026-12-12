@@ -53,15 +53,29 @@ beforeEach(() => { signInWithOtp.mockClear(); dismissTimeOffException.mockClear(
 
 // ============================================================================
 describe('tierForJobCode -- confirmed codes only, everything else Unclassified', () => {
-  it('maps the 4 confirmed management codes to their tiers', () => {
+  it('maps the GM/SM/DM codes whose own name unambiguously says so', () => {
     expect(tierForJobCode('00641')).toBe('General Manager');
+    expect(tierForJobCode('00045')).toBe('General Manager');
+    expect(tierForJobCode('00541')).toBe('General Manager');
     expect(tierForJobCode('00647')).toBe('Shift Manager');
     expect(tierForJobCode('00739')).toBe('Shift Manager');
+    expect(tierForJobCode('00845')).toBe('Department Manager');
+    expect(tierForJobCode('00846')).toBe('Department Manager');
+    expect(tierForJobCode('00847')).toBe('Department Manager');
     expect(tierForJobCode('10001')).toBe('Department Manager');
+    expect(tierForJobCode('10002')).toBe('Department Manager');
+    expect(tierForJobCode('20107')).toBe('Department Manager');
     expect(tierForJobCode(' 00641 ')).toBe('General Manager');
   });
-  it('the two real-but-unnamed codes, crew codes, unknown codes and null are Unclassified -- never guessed', () => {
-    for (const c of ['00671', '10002', '00650', '00648', '00670', 'ZZ999', null, undefined, '']) {
+  it('maintenance codes, crew codes, and names that read "manager-ish" without a clear GM/SM/DM rung stay Unclassified -- never guessed', () => {
+    // '00670'/'00671' are real, now-named maintenance codes (owner confirmed 2026-12-12) --
+    // included in the roster report's MAINTENANCE_JOB_CODES, but never tiered as GM/SM/DM.
+    // '00644'/'00646'/'00653'/'00681' are real, now-named codes the owner included in the
+    // roster report's MANAGEMENT_JOB_CODES, but their names alone ("Store Mgr Trainee-F",
+    // "Floor Supervisor", "Manager OJE", "Administrative Assistant") don't say which of
+    // GM/SM/DM they are, so they stay Unclassified here -- a different, lower-stakes decision
+    // (who's in a roster report) than this app's Time Off approval-hierarchy tier.
+    for (const c of ['00670', '00671', '00644', '00646', '00653', '00681', '00650', '00648', 'ZZ999', null, undefined, '']) {
       expect(tierForJobCode(c)).toBe(JOB_TIER.UNCLASSIFIED);
     }
   });
@@ -81,10 +95,12 @@ describe('rosterTierOf -- role for AS/OM/DO, job code for store level, role fall
   it('profile-only people (no job code) fall back to role: gm -> General Manager', () => {
     expect(rosterTierOf({ role: 'gm', jobTitleCode: null })).toBe('General Manager');
   });
-  it('an unmapped code with a known gm role still uses the role; with no role it is Unclassified', () => {
+  it('an unmapped (maintenance) code with a known gm role still uses the role; with no role it is Unclassified', () => {
     expect(rosterTierOf({ role: 'gm', jobTitleCode: '00671' })).toBe('General Manager');
     expect(rosterTierOf({ role: null, jobTitleCode: '00671' })).toBe('Unclassified');
-    expect(rosterTierOf({ role: null, jobTitleCode: '10002' })).toBe('Unclassified');
+  });
+  it('10002 is now a confirmed DM-tier code (owner confirmed 2026-12-12) -- it wins over no role', () => {
+    expect(rosterTierOf({ role: null, jobTitleCode: '10002' })).toBe('Department Manager');
   });
   it('sm_am_dm and manager have no single tier -- Unclassified rather than guessed', () => {
     expect(rosterTierOf({ role: 'sm_am_dm' })).toBe('Unclassified');
