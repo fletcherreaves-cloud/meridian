@@ -158,8 +158,18 @@ export function hasFreshLoginProof(userId) {
 export async function resolveSessionSecurityGate(userId) {
   if (!supabase || !userId) return { mustReauth: false };
   try {
-    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at').eq('id', userId).maybeSingle();
+    const { data: prof } = await supabase.from('profiles').select('role, force_relogin_at, merged_into, disabled_at').eq('id', userId).maybeSingle();
     if (!prof) return { mustReauth: false };
+
+    // #0 — profile merge/dedup (2026-12-12): this profile was the DUPLICATE side of a merge, or
+    // was otherwise disabled. Unlike #1/#2 below, this is NOT a "require a fresh login" nudge —
+    // it is a PERMANENT block, so the caller must check for `reason === 'merged'` on BOTH a
+    // restored session (INITIAL_SESSION) AND a genuine fresh sign-in (SIGNED_IN); the other two
+    // reasons below are only ever meaningful for a restored session, since a fresh sign-in IS
+    // the fresh login they exist to require. `mustReauth: true` here is a convenience for a
+    // caller that only checks mustReauth (it still correctly signs the session out either way),
+    // but the real signal to act on is `reason`.
+    if (prof.merged_into || prof.disabled_at) return { mustReauth: true, reason: 'merged' };
 
     // #2 — one-shot admin flag always wins outright; it's cleared the instant a fresh sign-in
     // happens (onFreshSignIn below), so by definition reaching here with it still set means no
@@ -485,6 +495,13 @@ export function AuthGate({ children }) {
   // NOT shown on every login — only this exact first-sign-in path, which is how new accounts
   // are onboarded today (see this file's own header: "Access controlled by your administrator").
   const [pendingConsent,    setPendingConsent] = useState(false);
+  // mergedBlocked: this profile was the DUPLICATE side of a profile merge (or otherwise
+  // disabled) — src/engine/profile-dedup.js + schema-profile-merge-2026-12-12.sql. Deliberately
+  // its own state, separate from `screen`/'login': unlike every other not-authenticated state
+  // here, this one is NOT recoverable by trying again (a correct password/OTP for a disabled
+  // account still re-triggers this, every time — see the SIGNED_IN branch below), so it gets its
+  // own explanatory screen instead of silently bouncing back to a blank login form.
+  const [mergedBlocked,     setMergedBlocked] = useState(false);
 
   useEffect(() => {
     if (!supabase) { setLoading(false); return; }
@@ -508,6 +525,14 @@ export function AuthGate({ children }) {
         if (_event === 'INITIAL_SESSION' && s) {
           const gate = await resolveSessionSecurityGate(s.user.id);
           if (cancelled) return;
+          if (gate.reason === 'merged') {
+            await supabase.auth.signOut().catch(() => {});
+            if (cancelled) return;
+            setSession(null);
+            setMergedBlocked(true);
+            setLoading(false);
+            return;
+          }
           if (gate.mustReauth) {
             await supabase.auth.signOut().catch(() => {});
             if (cancelled) return;
@@ -516,6 +541,22 @@ export function AuthGate({ children }) {
             return;
           }
         } else if (_event === 'SIGNED_IN' && s) {
+          // Profile merge/dedup (2026-12-12): a disabled/merged account that signs in FRESH with
+          // genuinely valid credentials must still be rejected — this is the one real gap the
+          // existing mustReauth gate above has, since it only ever ran on INITIAL_SESSION (right
+          // for a one-shot "require a fresh login" nudge, wrong for a PERMANENT block). Checked
+          // here, before onFreshSignIn's bookkeeping, so a merged account never gets a session at
+          // all, not even a fleeting one.
+          const gate = await resolveSessionSecurityGate(s.user.id);
+          if (cancelled) return;
+          if (gate.reason === 'merged') {
+            await supabase.auth.signOut().catch(() => {});
+            if (cancelled) return;
+            setSession(null);
+            setMergedBlocked(true);
+            setLoading(false);
+            return;
+          }
           onFreshSignIn(s.user.id);
         }
         if (cancelled) return;
@@ -542,6 +583,22 @@ export function AuthGate({ children }) {
       style: { display: 'flex', alignItems: 'center', justifyContent: 'center',
         height: '100vh', background: 'var(--bg,#090e18)', color: TEXT3, fontSize: 12 }
     }, 'Loading Meridian…');
+  }
+
+  // Merged/disabled account (2026-12-12) — a permanent block, shown instead of silently bouncing
+  // back to a blank login form. "Try again" deliberately just re-shows the ordinary login screen
+  // rather than claiming anything will be different — a correct sign-in re-triggers this exact
+  // screen every time (see the SIGNED_IN handler above), so the real next step is contacting an
+  // admin, same "contact your supervisor" framing LoginCard already gives every blocked user.
+  if (mergedBlocked) {
+    return h(LoginCard, null,
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+        div({ style: { fontSize: 15, fontWeight: 700, color: TEXT } }, 'This account is no longer active'),
+        div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.6 } },
+          'It was merged into another account. Sign in with that account instead, or ask your administrator for help.'),
+        h(ActionBtn, { onClick: () => setMergedBlocked(false) }, 'Back to sign in')
+      )
+    );
   }
 
   // Authenticated + password-set interstitial (OTP verified, need password before entering app)

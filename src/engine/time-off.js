@@ -154,6 +154,12 @@ export function buildEligibleRoster({
   const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff']);
   for (const p of profiles) {
     if (!ELIGIBLE_ROLES.has(p.role)) continue;
+    // Merged/disabled (profile-merge dedup, 2026-12-12): a duplicate profile that's been merged
+    // into another stops appearing in the roster at all -- its real data (balances, requests,
+    // etc.) now lives under the canonical profile's row, surfaced there instead; leaving the
+    // duplicate's row visible too would show the same person twice again, the exact problem
+    // the merge exists to fix.
+    if (p.merged_into || p.disabled_at) continue;
     const key = p.person ? `person:${_key(p.person)}` : `profile:${p.id}`;
     profileRowKeyByPersonId.set(p.id, key);
     // Third fallback (Task 2): an admin-confirmed identity link for THIS profile, tried only
