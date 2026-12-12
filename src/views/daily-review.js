@@ -7,7 +7,7 @@
 // GM-only for now (Supervisor/OM notes are still pending from the owner); store-grain today,
 // designed so a later patch/district rollup can reuse the same engine rather than a rewrite.
 import * as React from 'react';
-import { buildDailyReview, buildServiceDaypartBreakdown, findDailyWin, buildPatchDailyReview, buildPatchHotspots, buildTicketsCalendar } from '../engine/daily-review.js';
+import { buildDailyReview, buildServiceDaypartBreakdown, findDailyWin, buildPatchDailyReview, buildPatchHotspots, buildTicketsCalendar, buildPatchTicketsCalendar } from '../engine/daily-review.js';
 import { getTargetsForDate } from './store-dash.js';
 import { DEFAULT_TARGETS, STORE_NAMES, supervisorGroups } from '../constants.js';
 import { lastClosedBusinessDay, addD, dFmt, dFmtShort, dFmtDow, dKey, weekStartOf } from '../utils/date.js';
@@ -116,10 +116,20 @@ function impactLabel(e) {
   if (!parts.length && e.impact?.magnitude) parts.push(e.impact.magnitude + ' impact');
   return parts.length ? parts.join(' · ') : 'Impact not yet estimated';
 }
-function CalendarEventRow({ e }) {
+// `locsLabel` (patch rollup only): which stores this merged promo/event row applies to, e.g.
+// "Store A, Store B" or "Store A +2 more" — omitted entirely for the single-store card, where
+// which store it's for is already the whole panel's context.
+function storesLabel(locs) {
+  if (!locs?.length) return '';
+  const names = locs.map(l => STORE_NAMES[l] || l);
+  return names.length <= 3 ? names.join(', ') : names.slice(0, 2).join(', ') + ` +${names.length - 2} more`;
+}
+function CalendarEventRow({ e, locsLabel }) {
   return div({ key: e.dk + e.label, style: { display: 'flex', alignItems: 'center', gap: 10, padding: '6px 10px' } },
     span({ style: { fontSize: 14, flexShrink: 0 } }, e.icon),
-    div({ style: { flex: 1, minWidth: 0, fontSize: 12, fontWeight: 600, color: 'var(--text,#111827)' } }, e.label),
+    div({ style: { flex: 1, minWidth: 0 } },
+      div({ style: { fontSize: 12, fontWeight: 600, color: 'var(--text,#111827)' } }, e.label),
+      locsLabel && div({ style: { fontSize: 10, color: 'var(--text3,#6b7280)', marginTop: 1 } }, locsLabel)),
     span({ style: { fontSize: 10, color: 'var(--text3,#6b7280)', flexShrink: 0 } }, eventDateLabel(e)),
     span({ style: { fontSize: 10, fontFamily: 'var(--mono)', color: 'var(--text2,#9aa0aa)', flexShrink: 0, minWidth: 90, textAlign: 'right' } }, impactLabel(e)),
   );
@@ -154,6 +164,45 @@ function TicketsCalendarCard({ tc }) {
       events.map(e => h(CalendarEventRow, { key: e.dk + e.label, e }))),
     (promos.length === 0 && events.length === 0) && div({ style: { padding: '8px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', borderTop: '.5px solid var(--bdr,#2a2f3a)' } },
       'No promotions or events in the next 21 days.'),
+  );
+}
+
+// Patch-grain version of the same card (task: extend Tickets/Calendar to Supervisor/OM, the one
+// piece of #155 that was still store-only) — same shape, but payroll is a single company-wide
+// schedule (no per-store variant needed) and truck orders are grouped by the stores that share
+// an order-day pattern rather than shown once per store.
+function PatchTicketsCalendarCard({ tc }) {
+  if (!tc) return null;
+  const { maintenanceTickets, promos, events, payrollRelease, truckOrderGroups } = tc;
+  const payrollSoon = payrollRelease.isToday || payrollRelease.isTomorrow;
+  return div({ style: { border: '1px solid var(--bdr,#2a2f3a)', borderRadius: 10, background: 'var(--surf2,#151821)', overflow: 'hidden' } },
+    div({ style: { padding: '10px 14px', borderBottom: '.5px solid var(--bdr,#2a2f3a)', display: 'flex', alignItems: 'center', gap: 8 } },
+      span({ style: { fontSize: 13, fontWeight: 800, color: 'var(--text,#e8eaed)' } }, 'Tickets / Calendar — Patch')),
+    div({ style: { padding: '8px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', display: 'flex', alignItems: 'center', gap: 6 } },
+      span({ style: { fontWeight: 700 } }, '🔧 Maintenance/Technology Tickets: '),
+      'Not available — ' + maintenanceTickets.reason),
+    div({ style: { padding: '8px 14px', borderTop: '.5px solid var(--bdr,#2a2f3a)' } },
+      div({ style: { padding: '2px 0 6px', borderRadius: 8, background: payrollSoon ? withAlpha('#FFBC0D', '14') : 'transparent' } },
+        div({ style: { fontSize: 9, fontWeight: 800, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text3,#6b7280)' } }, '💰 Payroll Released (all stores)'),
+        div({ style: { fontSize: 12, fontWeight: 700, color: 'var(--text,#e8eaed)', marginTop: 2 } },
+          payrollRelease.isToday ? 'Releases today' : payrollRelease.isTomorrow ? 'Releases tomorrow' : 'Next: ' + dFmtShort(new Date(payrollRelease.nextReleaseDk + 'T12:00:00')))),
+      div({ style: { fontSize: 9, fontWeight: 800, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--text3,#6b7280)', marginTop: 8 } }, '🚚 Truck Orders (Martin Brower)'),
+      div({ style: { display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 } },
+        truckOrderGroups.map(g => {
+          const soon = g.isToday || g.isTomorrow;
+          return div({ key: g.raw || 'none', style: { display: 'flex', alignItems: 'center', gap: 8, padding: '4px 8px', borderRadius: 6, background: soon ? withAlpha('#FFBC0D', '14') : 'transparent' } },
+            span({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text,#e8eaed)', minWidth: 90 } },
+              g.days.length ? (g.isToday ? 'Today' : g.isTomorrow ? 'Tomorrow' : g.days.join('/')) : '—'),
+            span({ style: { fontSize: 11, color: 'var(--text3,#6b7280)', flex: 1, minWidth: 0 } }, storesLabel(g.locs)));
+        }))),
+    (promos.length > 0) && div({ style: { borderTop: '.5px solid var(--bdr,#2a2f3a)' } },
+      div({ style: { padding: '6px 14px 2px', fontSize: 10, fontWeight: 800, color: 'var(--text3,#6b7280)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Promotions'),
+      promos.map(e => h(CalendarEventRow, { key: e.dk + e.label, e, locsLabel: storesLabel(e.locs) }))),
+    (events.length > 0) && div({ style: { borderTop: '.5px solid var(--bdr,#2a2f3a)' } },
+      div({ style: { padding: '6px 14px 2px', fontSize: 10, fontWeight: 800, color: 'var(--text3,#6b7280)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Events'),
+      events.map(e => h(CalendarEventRow, { key: e.dk + e.label, e, locsLabel: storesLabel(e.locs) }))),
+    (promos.length === 0 && events.length === 0) && div({ style: { padding: '8px 14px', fontSize: 11, color: 'var(--text3,#6b7280)', borderTop: '.5px solid var(--bdr,#2a2f3a)' } },
+      'No promotions or events in the next 21 days across this patch.'),
   );
 }
 
@@ -200,6 +249,7 @@ function PatchDailyReview({ ds, locs, date, onPickStore }) {
 
   const review = React.useMemo(() => (ds?.loaded ? buildPatchDailyReview(ds, locs, range, targetsByLoc) : null), [ds, locs, range, targetsByLoc]);
   const hotspots = React.useMemo(() => (ds?.loaded ? buildPatchHotspots(ds, locs, date, targetsByLoc) : []), [ds, locs, date, targetsByLoc]);
+  const ticketsCalendar = React.useMemo(() => (ds?.loaded ? buildPatchTicketsCalendar(ds, locs) : null), [ds, locs]);
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { display: 'flex', gap: 6 } },
@@ -214,6 +264,7 @@ function PatchDailyReview({ ds, locs, date, onPickStore }) {
         review.sections.map(s => h(SectionCard, { key: s.key, section: s, daypartNote: null })),
       ),
     h(HotspotTable, { hotspots, onPick: onPickStore }),
+    h(PatchTicketsCalendarCard, { tc: ticketsCalendar }),
     div({ style: { fontSize: 10, color: 'var(--text3,#6b7280)', textAlign: 'center' } },
       locs.length + ' store' + (locs.length === 1 ? '' : 's') + ' in this patch · dollar/hours lines are a true sum, rate/% lines a true Σ/Σ ratio — never a mean of store percentages.'),
   );

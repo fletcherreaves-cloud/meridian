@@ -79,4 +79,20 @@ describe('DailyReviewPanel — Patch scope toggle', () => {
     expect(container.textContent).not.toContain('Stores — worst first');
     expect(container.textContent).not.toContain('WTD');
   });
+
+  // The Tickets/Calendar section (task #155) used to render ONLY in the Store branch
+  // (buildTicketsCalendar/TicketsCalendarCard) — Patch scope rendered the scorecard and hotspot
+  // table but silently dropped it. Exercises the real PatchTicketsCalendarCard call site, not
+  // just buildPatchTicketsCalendar() in isolation, so a revert of either half would fail this.
+  it('switching to Patch scope also renders the patch-level Tickets/Calendar card', async () => {
+    await mount();
+    const patchBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Patch');
+    await act(async () => { patchBtn.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(container.textContent).toContain('Tickets / Calendar — Patch');
+    expect(container.textContent).toContain('Maintenance/Technology Tickets');
+    expect(container.textContent).toContain('Payroll Released (all stores)');
+    expect(container.textContent).toContain('Truck Orders (Martin Brower)');
+  });
 });
