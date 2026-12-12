@@ -9516,6 +9516,33 @@ export async function loadTimeOffLastLogins() {
   }
 }
 
+// Payroll-cycle manual-entry report (owner ask, 2026-12-07) -- real (period_start, period_end)
+// pay-period boundaries from QSRSoft's own employee pay-period history, most recent first, for
+// the Reports > Payroll Entry List tab's "default to whichever period is currently open" picker
+// (currentOpenPayPeriod, src/engine/time-off.js). qsr_employee_pay_period_history's RLS is
+// wage-gated (admin/owner/do only, schema-qsr-employee-pay-history.sql) -- a caller outside that
+// role legitimately gets [] back here, same as every other wage table this app reads; the tab
+// falls back to a plain manual date-range picker in that case (never a guessed biweekly anchor).
+//
+// Only period_start/period_end are selected (a narrow two-column payload) and only the most
+// recent `limit` rows are read -- the table's real grain is one row per (loc, geid, pay_type,
+// period_start), so a recent period repeats across every employee/pay-type combo at that store,
+// and a bounded recent-row read already covers several real distinct periods without a
+// SELECT DISTINCT (plain PostgREST has none). Deduped client-side.
+export async function loadQsrPayPeriods({ limit = 6000 } = {}) {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('qsr_employee_pay_period_history')
+    .select('period_start, period_end').order('period_start', { ascending: false }).limit(limit);
+  if (error) { console.warn('[qsr_employee_pay_period_history] load error:', error.message); return []; }
+  const seen = new Map();
+  for (const r of (data || [])) {
+    if (!r.period_start) continue;
+    const key = `${r.period_start}|${r.period_end || ''}`;
+    if (!seen.has(key)) seen.set(key, { start: r.period_start, end: r.period_end || null });
+  }
+  return [...seen.values()].sort((a, b) => b.start.localeCompare(a.start));
+}
+
 // ── Session security (owner ask, live, 2026-12-08) ──────────────────────────────────────────────
 // Two independent mechanisms, see schema-time-off-pin-2026-12-08.sql / schema-force-relogin-
 // 2026-12-08.sql for the full design writeup:

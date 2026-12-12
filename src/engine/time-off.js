@@ -1537,6 +1537,128 @@ export function timeOffDetailReportCsvRows(report, { nameOf = (id) => id, storeL
 }
 
 // ============================================================================
+// Invite-acceptance / account-creation report (owner ask, 2026-12-07, fell through a context
+// boundary -- built 2026-12-12). Per invited person: when invited, whether/when they accepted
+// (created their real account), and their last login -- so an admin can see who hasn't onboarded
+// yet. Pure: joins loadPendingInvites()'s rows (already loaded by the panel) to the profiles list
+// (by lower(email)) and to the lastLogins map (keyed by profile id, from the time-off-last-logins
+// Edge Function) -- no new query of its own.
+//
+// Real gap this has to handle, not paper over: `pending_invites` only exists for invites sent
+// through the staged-invite flow (schema-pending-invites-2026-12-08.sql, live 2026-12-08).
+// Anyone invited earlier, or through a path that bypassed staging, has a real `profiles` row
+// (they clearly finished signing up) but NO matching `pending_invites` row at all -- those are
+// folded in as their own `status:'no_record'` rows (every existing profile email not claimed by
+// a pending_invites row), rather than silently left off the report or misreported as "never
+// invited." A merged-away duplicate profile (`merged_into` set -- see profile-dedup.js) is
+// excluded; it is not a distinct person.
+//
+// `status` per row: 'accepted' (consumed_at set -- a real first sign-in happened), 'stale'
+// (invited_at set, not yet consumed, more than `staleDays` ago -- the one state that actually
+// needs a follow-up nudge), 'pending' (invited_at set, not yet consumed, still within the window),
+// 'not_sent' (staged in pending_invites but invited_at never set -- nobody clicked Send yet), or
+// 'no_record' (a real account with no pending_invites row to join at all -- see above).
+export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], lastLogins = {}, now = null, staleDays = 7 } = {}) {
+  const today = now ? new Date(now) : new Date();
+  const profileByEmail = new Map();
+  const mergedAwayEmails = new Set();
+  for (const p of profiles) {
+    if (!p?.email) continue;
+    const email = String(p.email).trim().toLowerCase();
+    if (p.mergedInto || p.merged_into) { mergedAwayEmails.add(email); continue; }
+    profileByEmail.set(email, p);
+  }
+  const claimedEmails = new Set();
+  const daysSince = (iso) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (isNaN(+d)) return null;
+    return Math.floor((+today - +d) / 86400000);
+  };
+
+  const rows = [];
+  for (const inv of pendingInvites) {
+    if (!inv?.email) continue;
+    const email = String(inv.email).trim().toLowerCase();
+    // A pending_invites row left pointing at a now-merged-away duplicate (an orphan reference,
+    // not a real distinct person) -- skip it the same way the profiles loop below skips the
+    // duplicate profile itself.
+    if (mergedAwayEmails.has(email)) continue;
+    claimedEmails.add(email);
+    const profile = profileByEmail.get(email) || null;
+    const accepted = !!inv.consumedAt;
+    const daysSinceInvite = (!accepted && inv.invitedAt) ? daysSince(inv.invitedAt) : null;
+    const stale = daysSinceInvite != null && daysSinceInvite > staleDays;
+    const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
+    rows.push({
+      email: inv.email, profileId: profile?.id || null, name: profile?.name || null,
+      role: inv.role || null, hasInviteRecord: true,
+      invitedAt: inv.invitedAt || null, acceptedAt: inv.consumedAt || null,
+      lastLogin: profile?.id ? (lastLogins[profile.id] ?? null) : null,
+      daysSinceInvite, status,
+    });
+  }
+  for (const p of profiles) {
+    if (!p?.email || p.mergedInto || p.merged_into) continue;
+    const email = String(p.email).trim().toLowerCase();
+    if (claimedEmails.has(email)) continue;
+    rows.push({
+      email: p.email, profileId: p.id, name: p.name || null, role: p.role || null,
+      hasInviteRecord: false, invitedAt: null, acceptedAt: null,
+      lastLogin: lastLogins[p.id] ?? null, daysSinceInvite: null, status: 'no_record',
+    });
+  }
+
+  const _PRIORITY = { stale: 0, pending: 1, not_sent: 2, no_record: 3, accepted: 4 };
+  rows.sort((a, b) => (_PRIORITY[a.status] - _PRIORITY[b.status]) || (b.daysSinceInvite || 0) - (a.daysSinceInvite || 0)
+    || String(b.invitedAt || '').localeCompare(String(a.invitedAt || '')));
+
+  const counts = { total: rows.length, accepted: 0, stale: 0, pending: 0, notSent: 0, noRecord: 0 };
+  for (const r of rows) {
+    if (r.status === 'accepted') counts.accepted++;
+    else if (r.status === 'stale') counts.stale++;
+    else if (r.status === 'pending') counts.pending++;
+    else if (r.status === 'not_sent') counts.notSent++;
+    else if (r.status === 'no_record') counts.noRecord++;
+  }
+  return { staleDays, counts, rows };
+}
+
+// ============================================================================
+// Payroll-cycle LifeLenz-manual-entry list (owner ask, 2026-12-07, same dispatch as the report
+// above). For a given pay period, every APPROVED Time Off request whose dates overlap it -- the
+// exact list Molly has to key into LifeLenz by hand, since Time Off isn't auto-synced there.
+// Deliberately NOT a fourth parallel request-join -- reuses timeOffDetailReport's own
+// status-filtered rows (same decision-join logic, so this can never disagree with Detail/
+// Denied Requests on what counts as "approved") and only adds the date-overlap filter on top.
+// `periodEnd` may be null (qsr_employee_pay_period_history.period_end is nullable for an
+// in-progress period) -- treated as open-ended (every row from periodStart forward still counts).
+export function payrollManualEntryList({ requests = [], auditLog = [], periodStart = null, periodEnd = null } = {}) {
+  if (!periodStart) return { periodStart: null, periodEnd: periodEnd || null, count: 0, rows: [] };
+  const detail = timeOffDetailReport({ requests, auditLog, statusFilter: ['approved'] });
+  const endBound = periodEnd || '9999-12-31';
+  const rows = detail.rows.filter(r => r.startDate <= endBound && r.endDate >= periodStart);
+  return { periodStart, periodEnd: periodEnd || null, count: rows.length, rows };
+}
+
+// Pure: real (start, end) pay-period boundaries (from qsr_employee_pay_period_history, e.g.
+// loadQsrPayPeriods()) -> the one Deputy's own payroll reports would default to -- "the period
+// currently open." Never computes a biweekly anchor date; only picks among periods the real data
+// already produced. `periods` need not be sorted or deduped -- this does both. Returns null only
+// when `periods` is empty (no pay-period data visible to this caller at all -- e.g. RLS blocked a
+// non-admin/owner/do role reading the wage-gated table; the caller falls back to a plain manual
+// date-range picker in that case, per this dispatch's own "do NOT invent a calculator" rule).
+export function currentOpenPayPeriod(periods = [], todayStr = null) {
+  const today = todayStr || new Date().toISOString().slice(0, 10);
+  const clean = periods.filter(p => p?.start).map(p => ({ start: p.start, end: p.end || null }));
+  if (!clean.length) return null;
+  const sorted = [...clean].sort((a, b) => a.start.localeCompare(b.start));
+  const pastOrCurrent = sorted.filter(p => p.start <= today);
+  if (pastOrCurrent.length) return pastOrCurrent[pastOrCurrent.length - 1]; // latest start <= today
+  return sorted[0]; // every period is still in the future -- nearest upcoming one
+}
+
+// ============================================================================
 // PTO Summary report (backlog item, no surviving written spec beyond its one-line title --
 // "Build comprehensive scoped PTO report" -- re-measured 2026-12-08 against everything the
 // 2026-12-06/07 Reports push already shipped before writing this: Balances Report
