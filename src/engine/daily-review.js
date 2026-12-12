@@ -408,6 +408,52 @@ export function buildTicketsCalendar(ds, loc, today = new Date()) {
   };
 }
 
+// ── Patch-level Tickets/Calendar rollup (Area Supervisor / OM) — the one piece of task #155 that
+// was still store-grain only (confirmed: DailyReviewPanel only ever rendered TicketsCalendarCard
+// inside the 'store' branch, never 'patch'). Maintenance tickets stay unavailable for the same
+// reason as the store-grain version above (no source, patch-wide or otherwise) — not re-stated
+// per store. Payroll Released is a single company-wide schedule (payrollReleaseInfo takes no
+// loc), so it's computed once, not per store. Promotions/events and truck-order days DO vary by
+// store, so each is collapsed across the patch rather than repeated once per store:
+//   - promos/events: deduped by (type, label, start, end) — a multi-store campaign/event shows
+//     ONE row naming every store it touches, not N near-identical rows.
+//   - truck orders: grouped by the store's own Martin Brower delivery-day string (INV_ORG_COORDS
+//     .del), since stores on the same patch don't always share an order-day pattern.
+function mergeKeyFor(e) { return [e.type, e.label, e.dk, e.dkEnd].join('|'); }
+
+export function buildPatchTicketsCalendar(ds, locs, today = new Date()) {
+  const list = (locs || []).map(String);
+  const merged = new Map();
+  for (const loc of list) {
+    const { promos, events } = calendarEventsFor(ds, loc, today);
+    for (const e of [...promos, ...events]) {
+      const key = mergeKeyFor(e);
+      if (!merged.has(key)) merged.set(key, { ...e, locs: [] });
+      merged.get(key).locs.push(loc);
+    }
+  }
+  const rows = [...merged.values()].sort((a, b) => a.dk.localeCompare(b.dk) || a.label.localeCompare(b.label));
+  const promos = rows.filter(r => r.type === 'promo');
+  const events = rows.filter(r => r.type !== 'promo');
+
+  const truckGroupsByKey = new Map();
+  for (const loc of list) {
+    const info = truckOrderInfo(loc, today);
+    const key = info.raw || '—';
+    if (!truckGroupsByKey.has(key)) truckGroupsByKey.set(key, { ...info, locs: [] });
+    truckGroupsByKey.get(key).locs.push(loc);
+  }
+  const truckOrderGroups = [...truckGroupsByKey.values()]
+    .sort((a, b) => (b.isToday - a.isToday) || (b.isTomorrow - a.isTomorrow) || a.locs.length - b.locs.length);
+
+  return {
+    maintenanceTickets: { available: false, reason: 'No automated or manual data source — QSRSoft Equipment/Tickets is WAF-blocked to every tested auth path.' },
+    promos, events,
+    payrollRelease: payrollReleaseInfo(today),
+    truckOrderGroups,
+  };
+}
+
 // ── Patch-level rollup (Area Supervisor / OM) ───────────────────────────────────────────────────
 // Owner spec, memory/plan-role-based-panel-gating-2026-11-03.md §6 (2026-11-13 night, the
 // Supervisor/OM notes this file's own header flagged as "still pending"): "largely the same

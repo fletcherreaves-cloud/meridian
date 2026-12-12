@@ -18,7 +18,7 @@ vi.mock('../engine/vs-ly.js', () => ({
   autoFirstDaily: (...a) => autoFirstDailyMock(...a),
 }));
 
-const { buildDailyReview, buildServiceDaypartBreakdown, buildTicketsCalendar } = await import('../engine/daily-review.js');
+const { buildDailyReview, buildServiceDaypartBreakdown, buildTicketsCalendar, buildPatchTicketsCalendar } = await import('../engine/daily-review.js');
 
 const LOC = '10422';
 const DATE = new Date(2026, 10, 11); // 2026-11-11
@@ -306,5 +306,56 @@ describe('buildTicketsCalendar()', () => {
     const r = buildTicketsCalendar({ orgEventRows: [] }, '00000', TODAY);
     expect(r.truckOrders.days).toEqual([]);
     expect(r.truckOrders.raw).toBeNull();
+  });
+});
+
+// Patch-level rollup (Area Supervisor / OM) — extends task #155 to the one scope it was still
+// missing. '10422' and '13113' both carry del:'Wed/Sun' in constants.js; '5183' carries
+// del:'Tue/Fri' — a real, pre-existing grouping split, not a fixture invented for this test.
+describe('buildPatchTicketsCalendar()', () => {
+  const TODAY = new Date(2026, 10, 14); // 2026-11-14, a Saturday
+  const PATCH = ['10422', '13113', '5183'];
+
+  it('maintenanceTickets stays explicitly unavailable, same as the store-grain version', () => {
+    const r = buildPatchTicketsCalendar({ orgEventRows: [] }, PATCH, TODAY);
+    expect(r.maintenanceTickets.available).toBe(false);
+    expect(r.maintenanceTickets.reason).toMatch(/WAF/);
+  });
+
+  it('payrollRelease is computed once, loc-independent, matching the store-grain result', () => {
+    const r = buildPatchTicketsCalendar({ orgEventRows: [] }, PATCH, TODAY);
+    const single = buildTicketsCalendar({ orgEventRows: [] }, PATCH[0], TODAY);
+    expect(r.payrollRelease).toEqual(single.payrollRelease);
+  });
+
+  it('groups truck-order days by the stores that actually share a delivery pattern', () => {
+    const r = buildPatchTicketsCalendar({ orgEventRows: [] }, PATCH, TODAY);
+    const byRaw = Object.fromEntries(r.truckOrderGroups.map(g => [g.raw, g.locs.slice().sort()]));
+    expect(byRaw['Wed/Sun']).toEqual(['10422', '13113']);
+    expect(byRaw['Tue/Fri']).toEqual(['5183']);
+  });
+
+  it('a promo at one store in the patch is NOT reported as patch-wide — locs lists only who it actually touches', () => {
+    const ds = { orgEventRows: [
+      { id: 1, loc: '10422', scope: 'store', dateStart: '2026-11-16', dateEnd: '2026-11-16', type: 'promo', label: 'McRib LTO' },
+    ] };
+    const r = buildPatchTicketsCalendar(ds, PATCH, TODAY);
+    expect(r.promos).toHaveLength(1);
+    expect(r.promos[0].locs).toEqual(['10422']);
+  });
+
+  it('the SAME promo at every store in the patch collapses to ONE row naming all of them, not one row per store', () => {
+    const ds = { orgEventRows: [
+      { id: 1, loc: '*ALL*', scope: 'all', scopeLocs: PATCH, dateStart: '2026-11-16', dateEnd: '2026-11-16', type: 'promo', label: 'District-wide LTO' },
+    ] };
+    const r = buildPatchTicketsCalendar(ds, PATCH, TODAY);
+    expect(r.promos).toHaveLength(1);
+    expect(r.promos[0].locs.slice().sort()).toEqual(['10422', '13113', '5183'].sort());
+  });
+
+  it('with no calendar events anywhere in the patch, promos/events are both empty (not a crash)', () => {
+    const r = buildPatchTicketsCalendar({ orgEventRows: [] }, PATCH, TODAY);
+    expect(r.promos).toEqual([]);
+    expect(r.events).toEqual([]);
   });
 });
