@@ -83,11 +83,31 @@ function countFmt(v) { return v == null ? '—' : String(Math.round(v)); }
 //   - OEPE: plain day-mean of ops_rows.oepe = 188.03s vs the owner's 189 -- within 1s, consistent
 //     with ordinary rounding.
 //   - KVS: plain day-mean of ops_rows.kvst = 85.23s vs the owner's 86 -- same, within 1s.
-//   - Labor %: plain day-mean of ctrl_rows.labor_pct = 23.27% vs the owner's 22.95% -- the least
-//     exact of the four (0.32pp gap). A sales-weighted variant (joined against DAR product_sales
-//     for the same days) was ALSO tried and read 24.09% -- further from the target, not closer --
-//     so the plain day-mean stays the better of the two tried, not a claim that it's exact. The
-//     residual gap's cause is still open; flagged here rather than silently forced to match.
+// ✅ RESOLVED 2026-12-12 (same session, re-measured live against ctrl_rows for store 10034/
+// November 2026 via service-role REST) -- Labor %'s 0.32pp gap was a dollar-weighting bug, not a
+// sourcing/field problem. `ctrl_rows.labor_pct` is itself already PUNCHED labor % -- confirmed by
+// reading `parseCtrlData` (the parser that populates this exact table): it reads
+// `C.punchLabor`/`C.actLabor` and standardizes on Punched Labor % for every location, Actual as
+// fallback only when a sheet has no Punched column, per the owner-verified 2026-08-03 correction
+// documented in `memory/project-labor-pct-punched-vs-crew.md`. So the coordinator's "make sure
+// you're mapped to punched labor%" clue is already satisfied by the existing field -- nothing to
+// re-point there. The actual bug: a plain day-mean of a daily RATIO is "averaging averages"
+// (CLAUDE.md's own standing rule), which silently weights a $2k-sales Tuesday the same as a
+// $10k-sales Saturday. The first "sales-weighted variant" tried (comment used to read 24.09%,
+// further from target) joined ctrl_rows against a DIFFERENT table's sales (DAR `qsr_daily_activity.
+// product_sales`), and that table only has 17 of November's 30 days for this store (measured
+// directly: `qsr_daily_activity` loc=0010034 Nov 2026 returns rows for 11-01..11-17 only, cnt=17)
+// -- an incomplete-weight-base bug stacked on top of the averaging bug. Dollar-weighting instead
+// with ctrl_rows' OWN per-row sales proxy (`spph` [sales per productive hour] * `actHrs`), which
+// has full 30/30 coverage because it's the same manual-upload row as `labor_pct` itself, gives
+// sum(labor_pct_i * spph_i * actHrs_i) / sum(spph_i * actHrs_i) = 22.9401% -- a 0.0099pp gap from
+// the owner's hand-checked 22.95%, i.e. the same "within rounding" tier as OEPE/KVS/Cash above,
+// not a residual discrepancy. (Cross-checked: summing `avgRate * actHrs` as an independent labor-
+// dollar leg instead of `labor_pct * sales` gives 22.9405% -- the same answer to 3 decimals,
+// confirming this isn't an artifact of which leg is used as the dollar numerator.)
+//   - KVS Healthy Usage: see the `second_side` item's own note below -- still an OPEN, unresolved
+//     gap; the other two candidate fields in this codebase were checked and neither reconciles
+//     better than `ops_rows.kvsu`, so this one is reported, not forced.
 // ROOT CAUSE for why the shared metric-source.js auto-first chains (laborPct/oepe/kvst/cashOSAmt)
 // read differently: they resolve PER DAY from whichever cloud stream has data that day, and for
 // store 10034/November 2026 the auto-pulled qsr_labor_summary stream only covered 17 of the
@@ -101,10 +121,14 @@ function countFmt(v) { return v == null ? '—' : String(Math.round(v)); }
 // Falls back to the normal auto-first metricKey chain (autoResultFor's existing path) when the
 // manual table has no rows at all for this loc/range -- a month nobody uploaded a manual Ops
 // Report/Controls sheet for still gets the best available auto-pulled figure, not a blank.
-function manualOpsAvgFor(ds, loc, range, table, field) {
+// `weightFields`, when given, dollar-weights `field` by the product of those row fields (e.g.
+// `['spph','actHrs']` reconstructs each day's sales$ from the SAME manual-upload row) instead of
+// returning a plain unweighted day-mean -- see the Labor % resolution above for why this matters
+// for any field that is itself a day-level RATIO (a %, not a $ or hrs total).
+function manualOpsAvgFor(ds, loc, range, table, field, weightFields) {
   const rows = (table === 'ctrl' ? ds?.ctrlRows : ds?.opsRows) || [];
   const locKey = unpadLoc(loc);
-  let sum = 0, n = 0;
+  let sum = 0, n = 0, wsum = 0, wtot = 0;
   for (const r of rows) {
     if (unpadLoc(r.loc) !== locKey) continue;
     const dk = r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10);
@@ -112,8 +136,14 @@ function manualOpsAvgFor(ds, loc, range, table, field) {
     const v = r[field];
     if (v == null) continue;
     sum += v; n++;
+    if (weightFields) {
+      const w = weightFields.reduce((acc, f) => (acc == null || r[f] == null) ? null : acc * r[f], 1);
+      if (w != null) { wsum += v * w; wtot += w; }
+    }
   }
-  return n ? { sum, avg: sum / n } : null;
+  if (!n) return null;
+  const avg = (weightFields && wtot > 0) ? wsum / wtot : sum / n;
+  return { sum, avg };
 }
 
 // `better:'lower'` metrics (OEPE/KVS/Labor%/FOB%) score full points when the result is AT OR
@@ -137,8 +167,9 @@ export const RECAP_LINE_ITEMS = [
   },
   {
     id: 'labor', label: 'Labor %', maxPoints: 10, resultSource: 'auto', inputKind: 'percent', fmt: pctFmt,
-    metricKey: 'laborPct', targetField: 'tLabor', manualSource: { table: 'ctrl', field: 'laborPct' },
-    note: '"Hit 10pts / Miss 0" per the form -- a plain hit/miss against the store\'s own labor % target. Sourced from the manual Operations Report/Controls upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header for the measured reconciliation and the one open gap), falling back to the auto-pulled cloud chain only when no manual upload covers this month.',
+    metricKey: 'laborPct', targetField: 'tLabor',
+    manualSource: { table: 'ctrl', field: 'laborPct', weightFields: ['spph', 'actHrs'] },
+    note: '"Hit 10pts / Miss 0" per the form -- a plain hit/miss against the store\'s own labor % target. Sourced from the manual Operations Report/Controls upload first (owner ask, 2026-12-12 -- see manualOpsAvgFor\'s own header for the full resolution), dollar-weighted by the SAME upload\'s own spph*actHrs sales proxy (not a plain day-mean -- a daily %  must be dollar-weighted across days of different sales volume, not averaged flat) -- confirmed within 0.01pp of the owner\'s hand-checked figure for store 10034/Nov 2026. Falls back to the auto-pulled cloud chain only when no manual upload covers this month.',
     score: (result, target, max) => hitMissLower(result, target, max),
   },
   {
@@ -255,11 +286,25 @@ export const RECAP_LINE_ITEMS = [
     // ⚠️ MEASURED GAP, reported rather than forced (store 10034/November 2026): ops_rows.kvsu's
     // plain day-mean is 2.40% (29 of 30 days are exactly 0, two days ~0.36) vs the owner's stated
     // check figure of 3.72% -- a 1.3pp gap, the largest of the five Phase-1 items by far (Labor is
-    // the next-largest at 0.32pp). This does NOT block wiring it per the owner's explicit
-    // instruction to use whichever manual field carries it, but the gap means `kvsu` may not
-    // actually be the field the owner has in mind for "Healthy Usage" (its near-all-zero shape
-    // reads more like a rare exception flag than a usage %) -- worth the owner double-checking
-    // against his own paper source before trusting this line on a real payout.
+    // the next-largest, and was RESOLVED -- see manualOpsAvgFor's own header). This does NOT block
+    // wiring it per the owner's explicit instruction to use whichever manual field carries it, but
+    // the gap means `kvsu` may not actually be the field the owner has in mind for "Healthy Usage"
+    // (its near-all-zero shape reads more like a rare exception flag than a usage %) -- worth the
+    // owner double-checking against his own paper source before trusting this line on a real payout.
+    // ✅ CHECKED, NOT SWAPPED (2026-12-12, same session) -- both other candidate fields this
+    // codebase already claims represent the same real-world metric were pulled live for store
+    // 10034/November 2026 (service-role REST) and NEITHER reconciles better than `ops_rows.kvsu`:
+    //   - `daily_glimpse_daily.kvs_healthy` (glimpseRows.kvsHealthy): rows exist for all 30 days but
+    //     `kvs_healthy` is NULL on every single one -- zero coverage, can't even be compared.
+    //   - `qsr_mcp_service_time_stats.healthy_use_pct` (qsrMcpServiceTimeStatsRows.healthyUsePct):
+    //     only 21/30 days covered (starts 11-10), nearly all 0 with one 0.3571 spike (11-25) --
+    //     day-mean ~1.70% over its covered days, FURTHER from the owner's 3.72% than kvsu's 2.40%,
+    //     not closer, and on a partial month besides.
+    // So this is a real, unresolved discrepancy, not a wrong-field mapping this codebase already
+    // has the fix for -- every candidate "healthy usage" field in the app reads near-zero for this
+    // store/month, which argues either the owner's 3.72% check figure uses a 4th source/definition
+    // entirely outside this codebase, or all three live fields undercapture the same real thing.
+    // Flagged for the owner rather than guessed at a fourth time.
     // Target 90% carried over unchanged from the prior auto-chain version of this item -- matches
     // at-a-glance.js's own displayed figure (`tgt:.90`) but is NOT a confirmed workbook target
     // (performance-reviews.js's Hourly Manager Review treats this same metric as reference-only,
@@ -307,7 +352,7 @@ export function autoResultFor(item, { ds, loc, range }) {
   // chain. Falls through to the normal auto path below when the manual table has nothing for this
   // loc/range at all (no upload that month), rather than returning null outright.
   if (item.manualSource) {
-    const m = manualOpsAvgFor(ds, loc, range, item.manualSource.table, item.manualSource.field);
+    const m = manualOpsAvgFor(ds, loc, range, item.manualSource.table, item.manualSource.field, item.manualSource.weightFields);
     if (m) return item.sumNotRate ? m.sum : m.avg;
   }
   // vsLastMonth (digital %) no longer changes what RESULT is -- superseded 2026-12-12 by the
