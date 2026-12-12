@@ -144,13 +144,52 @@ function CriticalSwing({ item, onAck, onOpenStore, context = [], metricContext =
         }, 'Acknowledge'))));
 }
 
+const _fmtFreshDate = (d) => d instanceof Date
+  ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  : '';
+
+// Staleness banner for the alarm's own underlying feed (Wren's finding #1, 2026-12-12 —
+// memory/finding-dar-pause-ripple-audit-2026-12-12.md). Pure observability: this does not
+// change what the alarm reads, it only says out loud when the rows it's already reading
+// haven't advanced in a while, same "as of"/fallback-warning convention at-a-glance.js's
+// `_spanTag` already uses (amber, italic, a tooltip with the full explanation) so this reads
+// as the same kind of note a Meridian user has already seen elsewhere, not a new idiom.
+function SwingFreshnessBanner({ freshness }) {
+  if (!freshness || freshness.severity === 'ok') return null;
+  const dateStr = _fmtFreshDate(freshness.latestDate);
+  const crit = freshness.severity === 'crit';
+  const headline = crit
+    ? `🧊 Swing Alarm data frozen since ${dateStr}`
+    : `⚠ Swing Alarm data last updated ${dateStr}`;
+  const detail = crit
+    ? `may be missing swings since then — nothing newer than ${dateStr} has been checked`
+    : 'may be missing events since then';
+  return div({
+    style: {
+      display: 'flex', alignItems: 'center', gap: 8, padding: '5px 12px',
+      background: 'rgba(245,158,11,.13)', borderBottom: '.5px solid rgba(245,158,11,.45)',
+      fontSize: 11, color: '#f59e0b', fontStyle: 'italic', fontFamily: 'var(--mono)',
+    },
+    title: `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
+      + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. The alarm keeps `
+      + `showing the most recent complete week it has — it cannot see anything that happened `
+      + `after ${dateStr}.`,
+  },
+    span({ style: { fontWeight: 700, fontStyle: 'normal' } }, headline),
+    span(null, '— ' + detail));
+}
+
 /**
  * Top-level alarm. Renders a modal for the first unacknowledged critical swing and a
  * bar for everything else outstanding.
  *
- * props: { items, acks, onAck(item), onOpenStore(loc), onOpenPanel() }
+ * props: { items, acks, onAck(item), onOpenStore(loc), onOpenPanel(), freshness }
+ * `freshness` (optional): swingFeedFreshness()'s return — { latestDate, staleDays, severity }
+ * — rendered as a standing banner whenever the alarm's own underlying rows are stale, visible
+ * whether or not there happen to be any pending swing items right now.
  */
-export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null }) {
+export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null, freshness = null }) {
+  const staleBanner = h(SwingFreshnessBanner, { freshness });
   const pending = (items || []).filter(i => !acks || !acks[ackKey(i)]);
   const crits = pending.filter(i => i.requiresAck);
   const rest = pending.filter(i => !i.requiresAck);
@@ -158,6 +197,7 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
   // One at a time — acknowledging should be a decision per store, not a bulk dismissal.
   if (crits.length) {
     return h(React.Fragment, null,
+      staleBanner,
       h(CriticalSwing, { item: crits[0], onAck, onOpenStore,
         context: contextFor ? contextFor(crits[0]) : [],
         metricContext: metricContextFor ? metricContextFor(crits[0]) : [] }),
@@ -168,22 +208,24 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
         : null);
   }
 
-  if (!rest.length) return null;
+  if (!rest.length) return staleBanner;
 
   const worst = rest[0];
-  return div({
-    style: {
-      display: 'flex', alignItems: 'center', gap: 10, padding: '5px 12px',
-      background: 'rgba(245,158,11,.13)', borderBottom: '.5px solid rgba(245,158,11,.45)',
-      fontSize: 11, color: '#fcd34d', fontFamily: 'var(--mono)', cursor: onOpenPanel ? 'pointer' : 'default',
+  return h(React.Fragment, null,
+    staleBanner,
+    div({
+      style: {
+        display: 'flex', alignItems: 'center', gap: 10, padding: '5px 12px',
+        background: 'rgba(245,158,11,.13)', borderBottom: '.5px solid rgba(245,158,11,.45)',
+        fontSize: 11, color: '#fcd34d', fontFamily: 'var(--mono)', cursor: onOpenPanel ? 'pointer' : 'default',
+      },
+      onClick: () => onOpenPanel && onOpenPanel(),
+      title: rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
     },
-    onClick: () => onOpenPanel && onOpenPanel(),
-    title: rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
-  },
-    span({ style: { fontWeight: 700 } }, '📉 SWING WATCH'),
-    span(null, rest.length === 1
-      ? worst.title
-      : `${rest.length} stores moving sharply vs LY — worst: ${worst.title}`),
-    div({ style: { flex: 1 } }),
-    span({ style: { opacity: .8 } }, 'view →'));
+      span({ style: { fontWeight: 700 } }, '📉 SWING WATCH'),
+      span(null, rest.length === 1
+        ? worst.title
+        : `${rest.length} stores moving sharply vs LY — worst: ${worst.title}`),
+      div({ style: { flex: 1 } }),
+      span({ style: { opacity: .8 } }, 'view →')));
 }

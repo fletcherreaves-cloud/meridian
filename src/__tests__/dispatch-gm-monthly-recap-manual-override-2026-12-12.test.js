@@ -25,7 +25,10 @@ const byId = Object.fromEntries(RECAP_LINE_ITEMS.map(i => [i.id, i]));
 
 describe('RECAP_LINE_ITEMS -- manual-override wiring (owner ask, 2026-12-12)', () => {
   it('labor/oepe/kvs/cash_minus/promo_refund each declare a manualSource pointing at the real ctrl_rows/ops_rows field names', () => {
-    expect(byId.labor.manualSource).toEqual({ table: 'ctrl', field: 'laborPct' });
+    // labor also carries weightFields (2026-12-12, same-session resolution of the 0.32pp gap --
+    // see manualOpsAvgFor's own header): a plain day-mean of a daily %  is "averaging averages",
+    // dollar-weighted by the SAME upload's own spph*actHrs sales proxy instead.
+    expect(byId.labor.manualSource).toEqual({ table: 'ctrl', field: 'laborPct', weightFields: ['spph', 'actHrs'] });
     expect(byId.oepe.manualSource).toEqual({ table: 'ops', field: 'oepe' });
     expect(byId.kvs.manualSource).toEqual({ table: 'ops', field: 'kvst' });
     expect(byId.cash_minus.manualSource).toEqual({ table: 'ctrl', field: 'cashOSAmt' });
@@ -78,9 +81,29 @@ describe('autoResultFor -- manual Operations Report/Controls upload takes priori
     glimpseRows: [{ loc: '0010034', date: '2026-11-15', laborPct: 0.50 }],
   };
 
-  it('labor: plain day-mean of ctrlRows.laborPct over the whole range, loc padding-insensitive', () => {
+  it('labor: falls back to a plain day-mean of ctrlRows.laborPct when the fixture has no spph/actHrs to weight by (loc padding-insensitive)', () => {
+    // This fixture's ctrlRows rows carry no spph/actHrs, so manualOpsAvgFor's weighted-sum stays
+    // at 0 and it falls back to the unweighted mean -- same number as before this dispatch.
     const result = autoResultFor(byId.labor, { ds, loc: '0010034', range });
     expect(result).toBeCloseTo((0.2233 + 0.2480 + 0.2673) / 3, 6);
+  });
+
+  it('labor: dollar-weights by spph*actHrs when present, NOT a plain day-mean (2026-12-12 resolution of the owner\'s measured 0.32pp gap)', () => {
+    // Reproduces the real store-10034/Nov-2026 shape at 3 days: two low-sales days and one much
+    // higher-sales day with a different labor_pct -- a plain mean and a dollar-weighted mean must
+    // disagree, or this test can't tell the two implementations apart.
+    const weightedDs = {
+      ctrlRows: [
+        { loc: '0010034', date: '2026-11-01', laborPct: 0.20, spph: 50, actHrs: 100 },  // sales $5,000
+        { loc: '0010034', date: '2026-11-02', laborPct: 0.20, spph: 50, actHrs: 100 },  // sales $5,000
+        { loc: '0010034', date: '2026-11-03', laborPct: 0.40, spph: 100, actHrs: 400 }, // sales $40,000
+      ],
+    };
+    const result = autoResultFor(byId.labor, { ds: weightedDs, loc: '0010034', range });
+    const plainMean = (0.20 + 0.20 + 0.40) / 3; // 0.2667 -- what the old, un-weighted code would return
+    const dollarWeighted = (0.20 * 5000 + 0.20 * 5000 + 0.40 * 40000) / (5000 + 5000 + 40000); // 0.36
+    expect(result).toBeCloseTo(dollarWeighted, 6);
+    expect(result).not.toBeCloseTo(plainMean, 2);
   });
 
   it('oepe/kvs: plain day-mean of opsRows, matched even though ds rows are unpadded ("10034") and the lookup loc is padded ("0010034")', () => {

@@ -416,7 +416,7 @@ import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../c
 import { TimeOffAnnouncementGate } from '../features/time-off-announcement-gate.js';
 import { parseRoute, pushRoute, onRouteChange, readDefaultLandingPanel } from './routing.js';
 import { createNavHistory } from './nav-history.js';
-import { buildSwingFeed, acknowledge, pruneAcks, ACK_SETTING_KEY } from '../engine/swing-feed.js';
+import { buildSwingFeed, swingFeedFreshness, acknowledge, pruneAcks, ACK_SETTING_KEY } from '../engine/swing-feed.js';
 import { newsContextFor, metricContextFor } from '../engine/swing-context.js';
 // LocationIntelligence — dispatch #206: was a static top-level import; lazy-wrapped as part of
 // the route:true conversion (same "lazy-wrap + route conversion together" bundling dispatch #192
@@ -4398,6 +4398,16 @@ function App() {
     }
     catch (e) { console.warn('[swing]', e); return []; }
   }, [ds?.qsrActSummaryRows, viewAsAltitude, viewAsScope]);
+  // Pure observability (Wren's finding #1, 2026-12-12, memory/finding-dar-pause-ripple-audit-
+  // 2026-12-12.md) -- buildSwingFeed above has no recency check against today, so a paused/dead
+  // qsrActSummaryRows feed silently keeps rendering the same "most recent complete week"
+  // forever with nothing distinguishing a frozen alarm from a live one. Does NOT change the
+  // source or add a fallback (owner-only sourcing-authority call) -- only measures how stale
+  // the SAME rows the alarm already reads are, so SwingAlarm can show it on screen.
+  const swingFreshness = React.useMemo(() => {
+    try { return swingFeedFreshness(ds?.qsrActSummaryRows || []); }
+    catch (e) { console.warn('[swing:freshness]', e); return null; }
+  }, [ds?.qsrActSummaryRows]);
   // Local news for the alarm. Loaded ONLY when a critical swing actually exists — a
   // store in trouble is rare, so this must not cost anything on a normal login.
   const [swingNews, setSwingNews] = React.useState([]);
@@ -5690,7 +5700,7 @@ function App() {
     div({style:{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',minWidth:0}},
 
       h(SwingAlarm, { items: swingItems, acks: swingAcks, onAck: ackSwing, contextFor: swingContextFor,
-        metricContextFor: swingMetricContextFor,
+        metricContextFor: swingMetricContextFor, freshness: swingFreshness,
         onOpenStore: (loc) => { const st=(stores||[]).find(x=>String(x.loc)===String(loc)); if(st) goStore(st); },
         onOpenPanel: () => goRoute('signals') }),
 
