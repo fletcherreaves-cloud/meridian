@@ -14,7 +14,7 @@
 // from asserting their absence to asserting their presence. SSN/DOB/address/emergency-contact
 // are unaffected and still must never appear in a parsed row.
 import { describe, it, expect } from 'vitest';
-import { parseEmployeeRosterCSV, resolveRosterPersonKeys, normalizeRosterName } from '../../scripts/lifelenz-pull.mjs';
+import { parseEmployeeRosterCSV, resolveRosterPersonKeys, normalizeRosterName, mergeEmploymentEdges } from '../../scripts/lifelenz-pull.mjs';
 
 // Matches the real employee_roster_report CSV shape 1:1 (confirmed via a live owner-captured
 // DevTools request, 2026-11-05): row0 "...,Store,NNNNNNN", row1 the full real header (including
@@ -218,5 +218,68 @@ describe('resolveRosterPersonKeys() -- job-code-assisted matching (Task 1, 2026-
       [{ firstName: 'Married', lastName: 'Name', jobTitleCode: '00641', hireDate: null }], nameToId, rosterInfoById,
     );
     expect(rows[0]).toMatchObject({ personKey: 'emp-real-id-2', resolved: true, matchedBy: 'job_code' });
+  });
+});
+
+// mergeEmploymentEdges() -- dispatch 2026-12-12, closing the "salaried GMs silently missing
+// from lifelenz_employee_roster" gap (measured live: a real active GM at store 0003708 has ZERO
+// lifelenz_shift_assignments rows, ever, so the shift-history-only employee-id source never
+// requested her from employee_roster_report at all). This merges in LifeLenz's own
+// employmentsInScheduleTimeRange ("schedulable employments for period") roster, the SAME
+// GraphQL query/function pullShiftAssignments already calls live, daily, to add anyone real who
+// has no recent shift but IS a schedulable employment at the store.
+describe('mergeEmploymentEdges() -- the fix for salaried/unscheduled employees missing from the roster pull', () => {
+  it('adds a brand-new employment id + name with no prior shift history (a salaried GM with zero shifts)', () => {
+    const employeeIds = new Set(['hourly-emp-1']);
+    const nameToId = new Map([['crew person', 'hourly-emp-1']]);
+    const added = mergeEmploymentEdges(employeeIds, nameToId, [
+      { node: { id: 'gm-emp-1', computedName: 'Cinthya Armendariz', firstName: 'Cinthya', lastName: 'Armendariz' } },
+    ]);
+    expect(added).toBe(1);
+    expect(employeeIds.has('gm-emp-1')).toBe(true);
+    expect(nameToId.get('cinthya armendariz')).toBe('gm-emp-1');
+    // The pre-existing shift-history entry is untouched.
+    expect(nameToId.get('crew person')).toBe('hourly-emp-1');
+  });
+
+  it('does not double-count or overwrite an id already known from shift history', () => {
+    const employeeIds = new Set(['emp-1']);
+    const nameToId = new Map([['pat rivera', 'emp-1']]);
+    const added = mergeEmploymentEdges(employeeIds, nameToId, [
+      { node: { id: 'emp-1', computedName: 'Pat Rivera' } },
+    ]);
+    expect(added).toBe(0);
+    expect(employeeIds.size).toBe(1);
+    expect(nameToId.get('pat rivera')).toBe('emp-1');
+  });
+
+  it('marks a name AMBIGUOUS when the GraphQL edge names a different id than shift history already resolved for that name', () => {
+    const employeeIds = new Set(['emp-shift-1']);
+    const nameToId = new Map([['jamie lee', 'emp-shift-1']]);
+    mergeEmploymentEdges(employeeIds, nameToId, [
+      { node: { id: 'emp-schedule-2', computedName: 'Jamie Lee' } },
+    ]);
+    expect(nameToId.get('jamie lee')).toBe('AMBIGUOUS');
+    expect(employeeIds.has('emp-schedule-2')).toBe(true); // the id itself is still added
+  });
+
+  it('skips a node with no id, and falls back to firstName+lastName when computedName is absent', () => {
+    const employeeIds = new Set();
+    const nameToId = new Map();
+    const added = mergeEmploymentEdges(employeeIds, nameToId, [
+      { node: { id: null, computedName: 'Nobody' } },
+      { node: { id: 'emp-x', firstName: 'Jordan', lastName: 'Rivera' } },
+    ]);
+    expect(added).toBe(1);
+    expect(employeeIds.has('emp-x')).toBe(true);
+    expect(nameToId.get('jordan rivera')).toBe('emp-x');
+  });
+
+  it('handles empty/missing edges without throwing', () => {
+    const employeeIds = new Set(['a']);
+    const nameToId = new Map([['x', 'a']]);
+    expect(mergeEmploymentEdges(employeeIds, nameToId, [])).toBe(0);
+    expect(mergeEmploymentEdges(employeeIds, nameToId, null)).toBe(0);
+    expect(employeeIds.size).toBe(1);
   });
 });

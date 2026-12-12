@@ -1431,7 +1431,47 @@ async function fetchEmployeeRosterReport(token, scheduleId, employeeIds) {
 // `employeeIds` (never the whole table) so this stays a small, cheap, per-store query -- the same
 // "scope the read to what this batch actually needs" discipline detectAndRecordLifelenzRoster
 // Changes() below already applies to its own prior-row read.
-async function getRecentShiftIdentities(loc, sinceDate) {
+// ── dispatch 2026-12-12: salaried/non-scheduled employees (GMs especially) were silently
+// missing from every lifelenz_employee_roster pull -- measured live via Supabase, not guessed:
+// a real active GM (Cinthya V Armendariz, store 0003708, confirmed via qsr_employee_tenure's
+// job_title_code '45' "GENERAL MANAGER W/ MGR PUNCHES") has ZERO rows in
+// lifelenz_shift_assignments for this store, ever -- she's never been put on the hourly shift
+// grid. Root cause: this function's candidate employee-id list came ONLY from
+// lifelenz_shift_assignments, so anyone LifeLenz has no shift history for (typically a salaried
+// manager clocked in outside the hourly schedule builder) was never even requested from
+// employee_roster_report, let alone saved. A measured spot-check across the 28-store roster
+// found ~50 such people, mostly GMs. Fix: ALSO pull employmentsInScheduleTimeRange (the same
+// GraphQL query/function pullShiftAssignments already uses live, daily, successfully, to
+// resolve shift names -- see fetchEmploymentsForSchedule's own header) for the identical
+// [sinceDate, today] window, and union its employment ids/names in. "Schedulable employments
+// for period" is each store's active employment roster for that window, not "has an actual
+// posted shift" -- the same distinction that leaves a salaried GM off lifelenz_shift_assignments
+// but should still surface her here. Additive only: a token/API failure here degrades back to
+// the pre-fix shift-history-only behavior (logged once), never throws, never drops what shift
+// history already found.
+// Pure merge step, pulled out of getRecentShiftIdentities() specifically so it's unit-testable
+// without mocking supabase or fetch (same "test the pure logic, not the I/O" convention this
+// file's own existing tests already use for parseEmployeeRosterCSV/resolveRosterPersonKeys).
+// Mutates `employeeIds`/`nameToId` in place (adding any new GraphQL employment not already
+// known from shift history, same ambiguous-name-collision handling as the shift-history loop
+// above) and returns how many NEW employment ids were added.
+function mergeEmploymentEdges(employeeIds, nameToId, edges) {
+  let added = 0;
+  for (const edge of (edges || [])) {
+    const node = edge && edge.node;
+    if (!node || !node.id) continue;
+    if (!employeeIds.has(node.id)) { employeeIds.add(node.id); added++; }
+    const name = node.computedName || `${node.firstName || ''} ${node.lastName || ''}`.trim();
+    if (!name) continue;
+    const key = name.toLowerCase().replace(/\s+/g, ' ');
+    const existing = nameToId.get(key);
+    if (existing === undefined) nameToId.set(key, node.id);
+    else if (existing !== 'AMBIGUOUS' && existing !== node.id) nameToId.set(key, 'AMBIGUOUS');
+  }
+  return added;
+}
+
+async function getRecentShiftIdentities(loc, sinceDate, token, scheduleId, today = new Date()) {
   const { data, error } = await supabase
     .from('lifelenz_shift_assignments')
     .select('assigned_employment_id,employee_name')
@@ -1449,6 +1489,16 @@ async function getRecentShiftIdentities(loc, sinceDate) {
     const existing = nameToId.get(key);
     if (existing === undefined) nameToId.set(key, r.assigned_employment_id);
     else if (existing !== 'AMBIGUOUS' && existing !== r.assigned_employment_id) nameToId.set(key, 'AMBIGUOUS');
+  }
+
+  if (token && scheduleId) {
+    try {
+      const edges = await fetchEmploymentsForSchedule(token, scheduleId, sinceDate, today);
+      const added = mergeEmploymentEdges(employeeIds, nameToId, edges);
+      if (added) console.log(`  [employee-roster] ${loc}: +${added} employment id(s) from the schedulable-employments roster (no recent shift history -- likely salaried/unscheduled)`);
+    } catch (e) {
+      console.warn(`[employee-roster] schedulable-employments lookup failed for ${loc} (falling back to shift-history-only ids): ${e.message}`);
+    }
   }
 
   const rosterInfoById = new Map(); // real employment id -> { jobTitleCode, hireDate }
@@ -1791,7 +1841,7 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     if (!loc) continue;
     touchedLocs.push(loc);
 
-    const { employeeIds, nameToId, rosterInfoById } = await getRecentShiftIdentities(loc, since);
+    const { employeeIds, nameToId, rosterInfoById } = await getRecentShiftIdentities(loc, since, token, scheduleId, today);
     if (!employeeIds.length) continue;
 
     let rawRows;
@@ -2051,4 +2101,5 @@ export {
   buildLeadTimeCaptures, getLatestDate, parsePunchEditCSV, parsePunchDateTime,
   parseEmployeeRosterCSV, resolveRosterPersonKeys, normalizeRosterName,
   parseCSV, reconcileRosterLocDuplicates, upsertEmployeeRoster, ROSTER_ALLOWED_HEADERS,
+  mergeEmploymentEdges,
 };
