@@ -26,6 +26,29 @@
 // which this engine deliberately does not model -- see the PR body for why that's a separate,
 // optional item).
 //
+// ✅ RECONCILED 2026-12-13 against the "2027 MCDOK Manager Benefit Guide" PDF (owner-supplied,
+// described as containing "updated revisions"). Verdict: no numeric change needed anywhere in
+// GRANT_TABLE_BY_JOB_CODE -- every vacation-schedule step, PTO-days figure, and the GM/AS-only
+// 3-holiday allotment in the new PDF matches what's already coded here exactly. The one thing
+// worth recording is the owner's own clarification of the Jan-1 timing above (live, verbatim,
+// 2026-12-13): "every reference to vacation and pto belong[s] eligible after 1 year of service
+// plays out like this. They will [be] awarded their pto, regardless of their start date or
+// promotion date[,] at the beginning of the year on Jan 1." That is exactly the
+// `yearsOfService = asOfYear - hireYear` cliff this file already implements (see the comment
+// block above and `not_yet_eligible`/eligible branches below) -- confirming existing behavior,
+// not changing it. He also flagged a related policy, NOT yet found anywhere in the PDF text
+// itself and NOT modeled anywhere in this app: "if they take the time prior to being officially
+// eligible and quit prior to that time, then the paid time [is] deducted from their final check."
+// That is a PAYROLL-side clawback on termination, outside anything Meridian computes or stores --
+// this engine's own `enforce_time_off_balance()` gate (see time-off.js) already keeps entitlement
+// at 0 until the Jan-1 cliff, so the scenario can only arise from a manual admin balance override
+// (`balance.adjust`) predating eligibility, not from anything this file's math would produce on
+// its own. Flagged here for the record, not built -- there is no Meridian-side feature request
+// behind it yet. Full reconciliation (including two PDF items -- Shoe Benefit and Bereavement Pay,
+// real benefits but outside this engine's vacation/PTO/holiday scope -- plus an internal $-amount
+// inconsistency found in the PDF itself) is in
+// memory/finding-benefit-guide-reconciliation-2026-12-13.md.
+//
 // ── JTC confirmation (measured, not guessed) ──────────────────────────────────────────────────────
 // Service-role read against live `lifelenz_employee_roster.job_title_code`, 2026-12-06 (1924 rows
 // total): 00647 (289 rows), 10001 (11), 10002 (2), 00846 (1), 00045 (1), 00641 (27) are all REAL,
