@@ -17,7 +17,7 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import {
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions,
-  auditEntrySubjectPersonId, timeOffAuditCompactChange,
+  auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
 } from '../engine/time-off.js';
 
 // Setting a controlled <input>'s `.value` directly then dispatching 'input' is a no-op in this
@@ -326,5 +326,50 @@ describe('AdminReportsTab > Audit Log section (rendered)', () => {
     const { container } = await mount(h(AdminReportsTab, baseProps()));
     const tabBtn = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Audit Log');
     expect(tabBtn).toBeTruthy();
+  });
+});
+
+// One level deeper than the one-line summary (owner ask, 2026-12-12 follow-up): a field-by-field
+// plain-English diff, for the expanded Details block -- ABOVE the raw before/after JSON, which
+// stays exactly as it was (owner's own ask: "keep the context verbatim").
+describe('timeOffAuditFieldDiff', () => {
+  it('reports only the fields that actually changed, with friendly labels -- the policy.edit case from the owner\'s own screenshot', () => {
+    const entry = {
+      action: 'policy.edit',
+      before: { grantDay: 1, grantMonth: 1, carryoverCapDays: null, vacationDaysPerYear: 10, unitsByBucket: { pto: { hoursPerDay: 8 } } },
+      after:  { grantDay: 1, grantMonth: 1, carryoverCapDays: 15,   vacationDaysPerYear: 10, unitsByBucket: { pto: { hoursPerDay: 8 } } },
+    };
+    const diff = timeOffAuditFieldDiff(entry);
+    expect(diff).toEqual([{ key: 'carryoverCapDays', label: 'Carryover cap (days)', before: '(none)', after: '15' }]);
+  });
+
+  it('flattens one level of nested object (unitsByBucket.pto.displayUnit) into a readable path', () => {
+    const entry = {
+      action: 'policy.edit',
+      before: { unitsByBucket: { pto: { displayUnit: 'days' } } },
+      after:  { unitsByBucket: { pto: { displayUnit: 'hours' } } },
+    };
+    const diff = timeOffAuditFieldDiff(entry);
+    expect(diff).toEqual([{ key: 'unitsByBucket.pto.displayUnit', label: 'PTO display unit', before: 'days', after: 'hours' }]);
+  });
+
+  it('resolves a known id-shaped field (approver_person_id) to a real name via the injected nameOf', () => {
+    const entry = { action: 'routing.edit', before: { approver_person_id: 'p1' }, after: { approver_person_id: 'p2' } };
+    const diff = timeOffAuditFieldDiff(entry, { nameOf: id => ({ p1: 'Alex Rivera', p2: 'Jamie Lee' }[id] || id) });
+    expect(diff).toEqual([{ key: 'approver_person_id', label: 'Approver', before: 'Alex Rivera', after: 'Jamie Lee' }]);
+  });
+
+  it('returns an empty array when nothing differs, and for an entry with no structured payload at all', () => {
+    expect(timeOffAuditFieldDiff({ action: 'policy.edit', before: { a: 1 }, after: { a: 1 } })).toEqual([]);
+    expect(timeOffAuditFieldDiff({ action: 'admin.force_relogin', before: null, after: null })).toEqual([]);
+    expect(timeOffAuditFieldDiff(null)).toEqual([]);
+  });
+
+  it('formats booleans as Yes/No and arrays as a joined list, never raw JSON, for a plain field', () => {
+    const entry = { action: 'benefit_tier.edit', before: { roles: ['gm'], vacationSelfServiceLocked: false }, after: { roles: ['gm', 'om'], vacationSelfServiceLocked: true } };
+    const diff = timeOffAuditFieldDiff(entry);
+    const byKey = Object.fromEntries(diff.map(d => [d.key, d]));
+    expect(byKey.roles).toEqual({ key: 'roles', label: 'Eligible roles', before: 'gm', after: 'gm, om' });
+    expect(byKey.vacationSelfServiceLocked).toEqual({ key: 'vacationSelfServiceLocked', label: 'Vacation self-service locked', before: 'No', after: 'Yes' });
   });
 });

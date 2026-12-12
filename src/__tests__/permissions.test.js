@@ -31,7 +31,10 @@ describe('permissions.js — DEFAULT_ROLES shape', () => {
     expect(ids).toContain('maintenance');
     expect(ids).toContain('it_tech');
     expect(ids).toContain('people_training');
-    expect(ids.length).toBe(13); // 7 ladder rungs + admin + manager + office_staff + 3 new department roles, no duplicates
+    // store_support added 2026-12-12 (owner ask, live) -- Mario Reeves' dedicated above-store
+    // RGR-prep role, same shape as office_staff: not one of the 7 ladder rungs.
+    expect(ids).toContain('store_support');
+    expect(ids.length).toBe(14); // 7 ladder rungs + admin + manager + office_staff + 4 new non-ladder roles, no duplicates
     expect(new Set(ids).size).toBe(ids.length); // every id is unique
   });
 

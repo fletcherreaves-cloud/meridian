@@ -63,7 +63,13 @@ function idMaker() {
 }
 
 export const ESCALATION_WINDOW_HOURS = 48;
-export const DISTRICT_ROLES = new Set(['area_supervisor', 'om', 'do', 'vp']);
+// 'owner' added 2026-12-12 -- the fixture `owner` profile below carries accessible_locs:null, same
+// unrestricted-scope shape as area_supervisor/om/do/vp, now that 'owner' is Time-Off eligible too
+// (Fletcher's own "separate employee login" ask) -- without it, locOf() below would try
+// unpadLoc(null[0]) and crash. Test-only set, independent of the real engine's own private
+// _DISTRICT_ROLES (src/engine/time-off.js), which has its own separate reasons not to include vp
+// or owner -- do not conflate the two.
+export const DISTRICT_ROLES = new Set(['area_supervisor', 'om', 'do', 'vp', 'owner']);
 
 // Real org structure, derived -- never re-typed. { stores, patches, states }.
 export function realOrgStructure(storeLocs = null) {
@@ -174,6 +180,14 @@ export function buildTimeOffFixture(opts = {}) {
   const peopleTrainingUser = mkProfile('people_training', [peopleTrainingHome], `G${geid++}`);
   storeStaff[peopleTrainingHome].push(peopleTrainingUser);
 
+  // store_support (added 2026-12-12) -- same shape/same reason as the department roles above:
+  // Mario Reeves' dedicated above-store RGR-prep role, not a store/district org-chart tier, so a
+  // single ordinary store-scoped login is enough to keep the "covers every role in DEFAULT_ROLES"
+  // completeness check true.
+  const storeSupportHome = org.stores[0].loc;
+  const storeSupportUser = mkProfile('store_support', [storeSupportHome], `G${geid++}`);
+  storeStaff[storeSupportHome].push(storeSupportUser);
+
   // ── staff_assignments (engine shape: start/end, not start_date/end_date) ──
   // Store targets carry ONE holder each (the GM) -- assignment-graph.js's own one-holder-per-target
   // model. AS/OM/DO/VP are linked through person-type targets (the reports-to graph):
@@ -208,7 +222,10 @@ export function buildTimeOffFixture(opts = {}) {
   ];
 
   // ── balances + requests (balances' usedDays DERIVED from approved requests, never typed) ──
-  const eligible = profiles.filter(p => p.role !== 'admin' && p.role !== 'owner');
+  // 'owner' dropped from this exclusion 2026-12-12 -- it's real-eligible now (see ELIGIBLE_ROLES'
+  // own comment, src/engine/time-off.js) so the fixture `owner` profile gets a balance too, same
+  // as every other eligible role. 'admin' stays excluded -- still never eligible.
+  const eligible = profiles.filter(p => p.role !== 'admin');
   const isDistrict = p => DISTRICT_ROLES.has(p.role);
   const locOf = p => (isDistrict(p) ? '' : unpadLoc(p.accessible_locs[0]));
   const balances = [];

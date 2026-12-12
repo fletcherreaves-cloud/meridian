@@ -9696,23 +9696,44 @@ export async function loadProfileRosterDates() {
 // step afterward. Omit it (the default) and nothing changes from before: the account is created
 // with no balances staged, same as today, and Apply Auto Grants after they log in is still the
 // normal path for anyone whose entitlement couldn't be resolved yet at invite time.
-export async function stagePendingInvite({ email, role, accessibleLocs, positionTag, accessType = 'full', grantAdmin = false, superAdmin = false, createdBy, stagedGrant = null } = {}) {
+// Preserve-if-unspecified (owner ask, 2026-12-12, after a real near-miss found while verifying a
+// roster of above-store invites before sending them): the plain per-row "Invite" button in Users &
+// Balances (inviteRow -> sendRosterInvite(row), no options at all) and this function's own
+// pre-fix defaults (accessType='full', grantAdmin/superAdmin=false) meant clicking that ONE button
+// for someone who already had a carefully-staged row (a real role, a scoped accessible_locs list,
+// "Time Off only", a Time Off Admin grant) would silently UPSERT right over it with the generic
+// defaults -- wiping the staging the instant anyone clicked Invite, no warning, no undo (short of
+// re-staging by hand). buildEligibleRoster has no knowledge of what's in this table at all (this
+// data lives ONLY here), so sendRosterInvite's bare caller genuinely cannot supply the right
+// values -- the fix belongs here: read the existing unconsumed row first, and for every field this
+// call didn't explicitly specify (`undefined`, not merely falsy -- a caller DOES sometimes mean to
+// set a real `null`/`false`), fall back to what's already staged rather than a hardcoded default.
+// A genuinely new email (no existing row) behaves exactly as before: `existing` is null and every
+// field falls back to the same defaults this function always had.
+export async function stagePendingInvite({ email, role, accessibleLocs, positionTag, accessType, grantAdmin, superAdmin, createdBy, stagedGrant } = {}) {
   if (!supabase || !email) return { error: 'No email given.' };
+  const emailNorm = email.trim().toLowerCase();
+  const { data: existing } = await supabase.from('pending_invites').select('*').eq('email', emailNorm).is('consumed_at', null).maybeSingle();
+  const sg = stagedGrant !== undefined ? stagedGrant : null;
   const row = {
-    email: email.trim().toLowerCase(),
-    role: role || null,
-    accessible_locs: accessibleLocs && accessibleLocs.length ? accessibleLocs : null,
-    position_tag: positionTag || null,
-    access_type: accessType,
-    grant_admin: !!grantAdmin,
-    super_admin: !!superAdmin,
-    created_by: createdBy || null,
+    email: emailNorm,
+    role: role !== undefined ? (role || null) : (existing?.role ?? null),
+    accessible_locs: accessibleLocs !== undefined
+      ? (accessibleLocs && accessibleLocs.length ? accessibleLocs : null)
+      : (existing?.accessible_locs ?? null),
+    position_tag: positionTag !== undefined ? (positionTag || null) : (existing?.position_tag ?? null),
+    access_type: accessType !== undefined ? accessType : (existing?.access_type ?? 'full'),
+    grant_admin: grantAdmin !== undefined ? !!grantAdmin : !!(existing?.grant_admin),
+    super_admin: superAdmin !== undefined ? !!superAdmin : !!(existing?.super_admin),
+    created_by: createdBy !== undefined ? (createdBy || null) : (existing?.created_by ?? null),
     consumed_at: null,
-    staged_loc: stagedGrant?.loc ? String(stagedGrant.loc).replace(/^0+/, '') || String(stagedGrant.loc) : null,
-    staged_grant_year: stagedGrant?.year ?? null,
-    staged_vacation_days: stagedGrant?.vacationDays ?? null,
-    staged_pto_days: stagedGrant?.ptoDays ?? null,
-    staged_holiday_days: stagedGrant?.holidayDays ?? null,
+    staged_loc: sg
+      ? (sg.loc ? String(sg.loc).replace(/^0+/, '') || String(sg.loc) : null)
+      : (stagedGrant === undefined ? (existing?.staged_loc ?? null) : null),
+    staged_grant_year: sg ? (sg.year ?? null) : (stagedGrant === undefined ? (existing?.staged_grant_year ?? null) : null),
+    staged_vacation_days: sg ? (sg.vacationDays ?? null) : (stagedGrant === undefined ? (existing?.staged_vacation_days ?? null) : null),
+    staged_pto_days: sg ? (sg.ptoDays ?? null) : (stagedGrant === undefined ? (existing?.staged_pto_days ?? null) : null),
+    staged_holiday_days: sg ? (sg.holidayDays ?? null) : (stagedGrant === undefined ? (existing?.staged_holiday_days ?? null) : null),
   };
   const { error } = await supabase.from('pending_invites').upsert(row, { onConflict: 'email' });
   if (error) return { error: error.message };
@@ -10576,14 +10597,22 @@ export async function loadLifelenzRosterStatusChanges() {
 // ── GM Monthly Recap (owner ask, 2026-12-08) -- src/engine/gm-monthly-recap.js owns the scoring
 // logic; this is the plain I/O half (load/save the manual_inputs jsonb blob for one store/month,
 // schema-gm-monthly-recap-2026-12-08.sql). ──────────────────────────────────────────────────────
+const _GM_RECAP_COLS = 'id, loc, year, month, manual_inputs, updated_at, updated_by, settled_at, settled_by, computed_snapshot';
+function _mapGmRecapRow(r) {
+  return {
+    id: r.id, loc: r.loc, year: r.year, month: r.month, manualInputs: r.manual_inputs || {},
+    updatedAt: r.updated_at, updatedBy: r.updated_by,
+    settledAt: r.settled_at, settledBy: r.settled_by, computedSnapshot: r.computed_snapshot || null,
+  };
+}
 export async function loadGmMonthlyRecap({ loc, year, month }) {
   if (!supabase || !loc || !year || !month) return null;
   const { data, error } = await supabase.from('gm_monthly_recaps')
-    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .select(_GM_RECAP_COLS)
     .eq('loc', String(loc).replace(/^0+/, '') || String(loc)).eq('year', year).eq('month', month).maybeSingle();
   if (error) { console.warn('[gm_monthly_recaps] load error:', error.message); return null; }
   if (!data) return null;
-  return { id: data.id, loc: data.loc, year: data.year, month: data.month, manualInputs: data.manual_inputs || {}, updatedAt: data.updated_at, updatedBy: data.updated_by };
+  return _mapGmRecapRow(data);
 }
 
 // Bulk loader for a list of stores over a year -- the Monthly Recap list/roll-up view (seeing
@@ -10592,26 +10621,70 @@ export async function loadGmMonthlyRecapsForLocs(locs, year) {
   if (!supabase || !locs?.length || !year) return [];
   const stripped = locs.map(l => String(l).replace(/^0+/, '') || String(l));
   const { data, error } = await supabase.from('gm_monthly_recaps')
-    .select('id, loc, year, month, manual_inputs, updated_at, updated_by')
+    .select(_GM_RECAP_COLS)
     .in('loc', stripped).eq('year', year);
   if (error) { console.warn('[gm_monthly_recaps] bulk load error:', error.message); return []; }
-  return (data || []).map(r => ({ id: r.id, loc: r.loc, year: r.year, month: r.month, manualInputs: r.manual_inputs || {}, updatedAt: r.updated_at, updatedBy: r.updated_by }));
+  return (data || []).map(_mapGmRecapRow);
 }
 
 // Merge-upsert -- writes ONLY the keys passed in `manualInputs`, merged onto whatever is already
 // saved (never a blind overwrite of the whole jsonb blob), so "ongoing tracking throughout the
 // month" (owner ask) works: a GM enters crew-account reds on the 10th, a supervisor enters the
 // clean-walk result on the 20th, and neither overwrites the other's earlier entry.
-export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs, updatedBy }) {
+//
+// Settle guard (owner ask, 2026-12-12, "guard against it being changed after the numbers are
+// committed and settled") -- refuses the write once `settled_at` is set, UNLESS the caller passes
+// `allowWhenSettled: true` (the view only does this from its own explicit "Unsettle" flow, never
+// silently) -- a settled month's manual inputs are just as frozen as its auto/visit ones.
+export async function saveGmMonthlyRecapInputs({ loc, year, month, manualInputs, updatedBy, allowWhenSettled = false }) {
   if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
   const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
   const { data: existing } = await supabase.from('gm_monthly_recaps')
-    .select('manual_inputs').eq('loc', strippedLoc).eq('year', year).eq('month', month).maybeSingle();
+    .select('manual_inputs, settled_at').eq('loc', strippedLoc).eq('year', year).eq('month', month).maybeSingle();
+  if (existing?.settled_at && !allowWhenSettled) {
+    return { error: 'This month is settled and locked -- unsettle it first to make a correction.' };
+  }
   const merged = { ...(existing?.manual_inputs || {}), ...(manualInputs || {}) };
   const { error } = await supabase.from('gm_monthly_recaps')
     .upsert({ loc: strippedLoc, year, month, manual_inputs: merged, updated_at: new Date().toISOString(), updated_by: updatedBy || null }, { onConflict: 'loc,year,month' });
   if (error) return { error: error.message };
   return { ok: true, manualInputs: merged };
+}
+
+// Settle/lock (owner ask, 2026-12-12) -- freezes `computedSnapshot` (the caller's own
+// computeMonthlyRecap() output for this store/month, compacted to {id,result,target,points} per
+// line by the view -- see gm-monthly-recap.js's settle()) and stamps settled_at/settled_by. Once
+// set, saveGmMonthlyRecapInputs() above refuses further writes and the view renders from this
+// frozen snapshot instead of re-running computeMonthlyRecap() against current (and potentially
+// later-corrected) `ds`.
+export async function settleGmMonthlyRecap({ loc, year, month, computedSnapshot, settledBy }) {
+  if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
+  const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
+  // upsert, not update -- a month with zero manual entries ever saved (every line auto/visit,
+  // no overrides) has no row in this table yet (saveGmMonthlyRecapInputs only creates one on its
+  // own first write), so Settle must be able to create the row too, not silently no-op against a
+  // WHERE clause that matches nothing. manual_inputs is deliberately left out of the payload so a
+  // genuine existing row's own manual_inputs is never clobbered on conflict -- only this call's
+  // own columns get upserted; the column default ('{}'::jsonb) covers the fresh-insert case.
+  const { error } = await supabase.from('gm_monthly_recaps')
+    .upsert({ loc: strippedLoc, year, month, settled_at: new Date().toISOString(), settled_by: settledBy || null, computed_snapshot: computedSnapshot || null }, { onConflict: 'loc,year,month' });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+// Unsettle (owner ask, 2026-12-12, the explicit override for a genuine correction after settling)
+// -- clears settled_at/settled_by/computed_snapshot, returning the month to the normal
+// live-tracking state. Deliberately a separate, named action (never implied by any other call) so
+// it always shows up on its own in whatever audit trail later reads this table's own updated_by/
+// settled_by columns.
+export async function unsettleGmMonthlyRecap({ loc, year, month }) {
+  if (!supabase || !loc || !year || !month) return { error: 'Missing loc/year/month' };
+  const strippedLoc = String(loc).replace(/^0+/, '') || String(loc);
+  const { error } = await supabase.from('gm_monthly_recaps')
+    .update({ settled_at: null, settled_by: null, computed_snapshot: null })
+    .eq('loc', strippedLoc).eq('year', year).eq('month', month);
+  if (error) return { error: error.message };
+  return { ok: true };
 }
 
 // ── Time Off Announcements (owner ask, live, 2026-12-12; supabase/schema-time-off-announcements-

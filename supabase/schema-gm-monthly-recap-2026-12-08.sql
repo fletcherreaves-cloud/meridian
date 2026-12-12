@@ -17,6 +17,9 @@
 -- one freshness signal the UI needs (no separate "finalized" flag yet -- PAC alone decides when a
 -- recap is practically complete, and the owner's own 2-3 week PAC delay means "open all month,
 -- then settling for ~3 weeks" is the expected lifecycle, not a bug to design around).
+-- settled_at/settled_by/computed_snapshot added 2026-12-12 (schema-gm-monthly-recap-settle-
+-- 2026-12-12.sql) -- see that file's own header for why. Included directly here too so a fresh
+-- install gets the full current shape in one pass, not two.
 create table if not exists public.gm_monthly_recaps (
   id              uuid primary key default gen_random_uuid(),
   loc             text not null,  -- zero-stripped, same convention every other Time Off/roster table uses
@@ -25,6 +28,9 @@ create table if not exists public.gm_monthly_recaps (
   manual_inputs   jsonb not null default '{}'::jsonb,
   updated_at      timestamptz not null default now(),
   updated_by      uuid references public.profiles(id),
+  settled_at      timestamptz,
+  settled_by      uuid references public.profiles(id),
+  computed_snapshot jsonb,
   unique (loc, year, month)
 );
 alter table public.gm_monthly_recaps enable row level security;

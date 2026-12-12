@@ -5,7 +5,7 @@ import { describe, it, expect } from 'vitest';
 import {
   RECAP_LINE_ITEMS, RECAP_TOTAL_POINTS, rateForScore, autoTargetFor, districtSmgAverage,
   mostRecentVisit, computeMonthlyRecap, RECAP_PERIODS, recapPeriodByKey,
-  rollupStorePeriod, rollupGroupPeriod,
+  rollupStorePeriod, rollupGroupPeriod, buildRecapSnapshot, recapFromSnapshot,
 } from '../engine/gm-monthly-recap.js';
 
 describe('RECAP_LINE_ITEMS', () => {
@@ -118,7 +118,7 @@ describe('computeMonthlyRecap', () => {
   it('computes a full recap with auto, visit, and manual lines, and the earned/score roll-up', () => {
     const out = computeMonthlyRecap({
       ds, loc: '3708', year: 2026, month: 5, smgRows, gradedVisits,
-      manualInputs: { pac: 10, clean_walk: true, food_safety_walk: true, weekly_gm_sheet: 4, crew_accounts: 0, contacts_800: 0, digital: 3, second_side: 0.65 },
+      manualInputs: { pac: 10, clean_walk: true, food_safety_walk: true, weekly_gm_sheet: 4, crew_accounts: 0, contacts_800: 0, digital: 3, second_side: 0.95 },
     });
     const byId = Object.fromEntries(out.lines.map(l => [l.id, l]));
     expect(byId.pac.points).toBe(10);
@@ -127,7 +127,7 @@ describe('computeMonthlyRecap', () => {
     expect(byId.op_excellence.points).toBe(5); // real CFV pass, no override needed
     expect(byId.ecosure.points).toBe(5); // real EcoSure pass
     expect(byId.voice.points).toBe(10); // 0.92 > district avg (weighted below 0.92)
-    expect(byId.second_side.points).toBe(2); // 0.65 >= 0.60 goal
+    expect(byId.second_side.points).toBe(2); // 0.95 >= 0.90 KVS Healthy Usage goal
     expect(out.earnedPoints).toBeGreaterThan(0);
     expect(out.scorePct).toBeGreaterThan(0);
     expect(out.scorePct).toBeLessThanOrEqual(1);
@@ -249,3 +249,45 @@ function rateForScoreOf(scorePct) {
   if (scorePct >= 0.60) return 0.03;
   return 0;
 }
+
+// ── Settle snapshot (owner ask, 2026-12-12) ─────────────────────────────────────────────────────
+describe('buildRecapSnapshot / recapFromSnapshot', () => {
+  it('round-trips a real computeMonthlyRecap() result -- same earnedPoints/scorePct/ratePct/unresolvedCount, every line\'s result/target/points preserved', () => {
+    const manualInputs = { pac: 10, clean_walk: true, food_safety_walk: true, weekly_gm_sheet: 4, contacts_800: 0, crew_accounts: 0, digital: 3, second_side: 0.65 };
+    const live = computeMonthlyRecap({ ds: {}, loc: '3708', year: 2026, month: 11, manualInputs });
+    const snapshot = buildRecapSnapshot(live);
+    expect(snapshot.length).toBe(RECAP_LINE_ITEMS.length);
+    const restored = recapFromSnapshot(snapshot, { year: 2026, month: 11, loc: '3708' });
+    expect(restored.earnedPoints).toBe(live.earnedPoints);
+    expect(restored.scorePct).toBeCloseTo(live.scorePct, 10);
+    expect(restored.ratePct).toBe(live.ratePct);
+    expect(restored.unresolvedCount).toBe(live.unresolvedCount);
+    expect(restored.year).toBe(2026); expect(restored.month).toBe(11); expect(restored.loc).toBe('3708');
+    for (const liveLine of live.lines) {
+      const restoredLine = restored.lines.find(l => l.id === liveLine.id);
+      expect(restoredLine.result).toBe(liveLine.result);
+      expect(restoredLine.target).toBe(liveLine.target);
+      expect(restoredLine.points).toBe(liveLine.points);
+      // Static metadata (label/fmt/maxPoints) comes back from RECAP_LINE_ITEMS, not the snapshot
+      // itself -- a snapshot only ever carries the 4 fields that can actually change per compute.
+      expect(restoredLine.label).toBe(liveLine.label);
+      expect(typeof restoredLine.fmt).toBe('function');
+    }
+  });
+
+  it('a line missing from the snapshot (should never happen, but never crashes) renders unresolved, not a thrown error', () => {
+    const partial = [{ id: 'labor', result: 0.22, target: 0.23, points: 10 }];
+    const restored = recapFromSnapshot(partial);
+    const laborLine = restored.lines.find(l => l.id === 'labor');
+    const oepeLine = restored.lines.find(l => l.id === 'oepe');
+    expect(laborLine.points).toBe(10);
+    expect(oepeLine.result).toBe(null);
+    expect(oepeLine.points).toBe(null);
+    expect(restored.unresolvedCount).toBe(RECAP_LINE_ITEMS.length - 1);
+  });
+
+  it('buildRecapSnapshot on an empty/null recap returns an empty array, never throws', () => {
+    expect(buildRecapSnapshot(null)).toEqual([]);
+    expect(buildRecapSnapshot({ lines: [] })).toEqual([]);
+  });
+});

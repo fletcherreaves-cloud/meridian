@@ -48,9 +48,21 @@ describe('buildEligibleRoster', () => {
     expect(om).toMatchObject({ loc: null, provenance: 'staff_assignment' });
   });
 
-  it('ineligible roles (admin/owner) in profiles are excluded -- they bypass Time Off entirely', () => {
-    const profiles = [{ id: 'u3', name: 'Fletcher', email: 'f@x.com', role: 'owner', accessible_locs: null, person: null }];
+  it('admin is excluded -- it bypasses Time Off entirely and never gets a balance row', () => {
+    const profiles = [{ id: 'u3', name: 'Fletcher (admin)', email: 'f@x.com', role: 'admin', accessible_locs: null, person: null }];
     expect(buildEligibleRoster({ profiles })).toHaveLength(0);
+  });
+
+  // 'owner' added 2026-12-12 (owner ask: "Let's keep me as admin/developer separate from me as
+  // employee, even if it means i need 2 logins") -- 'owner' is now eligible, unlike 'admin', which
+  // stays excluded (see ELIGIBLE_ROLES' own comment, src/engine/time-off.js). This is the exact
+  // scenario this change was built for: a second, separate 'owner'-role login for a real business
+  // owner/operator who wants their own vacation tracked, distinct from an 'admin' identity.
+  it('owner (widened 2026-12-12) IS eligible -- distinct from admin, which stays excluded', () => {
+    const profiles = [{ id: 'u3b', name: 'Fletcher (employee login)', email: 'f2@x.com', role: 'owner', accessible_locs: null, person: null }];
+    const roster = buildEligibleRoster({ profiles });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ role: 'owner', loc: null });
   });
 
   it('office_staff (added 2026-12-06) IS eligible -- an ordinary employee, not a bypass-everything role', () => {

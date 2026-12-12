@@ -465,6 +465,16 @@ export const METRIC_SOURCES = {
   // promo_amt above -- just never aliased to camelCase. Closed 2026-09-13, same fix as discCnt.
   promoCnt:       { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'promoCnt'], ['ctrlRows', 'promoCnt']] },
 
+  // Digital % of sales (owner ask, 2026-12-12, GM Monthly Recap's "Digital % Trans (vs last
+  // month)" line) — glimpseRows.digitalPctSales is the only source this value exists under
+  // anywhere in the app today (daily_glimpse_daily.digital_pct_sales, loadGlimpse()); no other
+  // auto/emailed stream carries a digital-mix percentage at all, and the recap's own note
+  // already documents ds.digitalAppRows' pull as paused under the QSRSoft Operator Security
+  // Notice, so that candidate source is deliberately NOT added here. 'any', not 'pos' — 0%
+  // digital on a given day is a real reading at a store with no digital/kiosk/app channel
+  // activity that day, not missing data.
+  digitalPctSales: { mode: 'any', direction: 'higher', srcs: [['glimpseRows', 'digitalPctSales']] },
+
   // T-Red Before/After COUNTS — the % versions already had chains to opsCashRows since
   // #37; the counts beside them did not, so the same tile could show a fresh % next to a
   // stale count.

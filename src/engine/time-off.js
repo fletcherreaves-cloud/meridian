@@ -146,14 +146,25 @@ export function buildEligibleRoster({
   }
 
   // 1) Profiles -- anyone who can already log in. Eligible roles only (store/district/patch
-  // manager tiers); 'admin'/'owner' excluded on purpose -- they bypass Time Off Admin entirely
+  // manager tiers); 'admin' stays excluded on purpose -- it bypasses Time Off Admin entirely
   // per the owner's own "my primary role should simply remain able to access everything" and
-  // don't need a balance row of their own to use the app. 'office_staff' added 2026-12-06 (owner
+  // doesn't need a balance row of its own to use the app. 'office_staff' added 2026-12-06 (owner
   // ask) -- outside the operational ladder entirely, but still an ordinary employee who should be
   // able to request/track their own Time Off like any manager-tier person. 'maintenance'/
   // 'it_tech'/'people_training' added 2026-12-12 (owner ask, live, same shape as office_staff --
-  // company-wide department teams, still ordinary employees who need Time Off).
-  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training']);
+  // company-wide department teams, still ordinary employees who need Time Off). 'store_support'
+  // added 2026-12-12 (owner ask) -- Mario Reeves' dedicated, full-time above-store RGR-prep role;
+  // same "still a real employee who needs Time Off" reasoning as the department roles.
+  //
+  // 'owner' added 2026-12-12 (owner ask: "Let's keep me as admin/developer separate from me as
+  // employee, even if it means i need 2 logins") -- 'owner' is the real business-owner/operator
+  // tier per the RBAC table (Ryan, Gary, etc. hold it), distinct from 'admin' which this app's own
+  // RBAC doc now treats as the engineering/developer-flavored top tier (see `is_developer`'s own
+  // separation, CLAUDE.md). A real owner/operator wanting their OWN vacation tracked -- a second,
+  // separate login from their 'admin' identity -- is exactly the scenario 'owner' being Time-Off
+  // eligible unlocks, with no change to how 'admin' behaves. 'admin' remains excluded; this is a
+  // one-role widening, not a reversal of the admin/owner bypass design.
+  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'owner']);
   for (const p of profiles) {
     if (!ELIGIBLE_ROLES.has(p.role)) continue;
     // Merged/disabled (profile-merge dedup, 2026-12-12): a duplicate profile that's been merged
@@ -1862,4 +1873,95 @@ export function timeOffAuditCompactChange(entry) {
   if (!before) return `Set: ${after}`;
   if (!after) return `Was: ${before}`;
   return `${before} → ${after}`;
+}
+
+// Per-field plain-English diff (owner ask, 2026-12-12 follow-up to the original "What Changed"
+// column, task #170): the one-line summary above answers "what kind of change was this" --
+// timeOffAuditEntrySummary's "Updated the time off policy settings" is accurate but doesn't say
+// WHICH setting moved or by how much, and the raw before/after JSON (JSON.stringify'd in
+// AdminAuditLogTab's expanded "Details" block) answers that exactly but only for someone willing
+// to read a dense object literal -- grantDay/carryoverRule/unitsByBucket.pto.hoursPerDay side by
+// side. Owner's own framing: keep the raw JSON exactly as it is (it's the real record, and some
+// actions carry fields this map doesn't know about yet -- never hide them), and add ONE LEVEL
+// DEEPER between the one-liner and the raw JSON: a field-by-field "Label: before → after" list,
+// shown only for the fields that actually changed (a 15-key policy payload where one number moved
+// should read as one line, not fifteen).
+//
+// Pure + dependency-injected (same convention as timeOffAuditEntrySummary) -- nameOf/storeLabelOf
+// resolve the handful of fields that are really an id in disguise (person/approver/covering-
+// person ids, a loc code) to a real name/store label instead of a raw uuid or zero-padded code.
+//
+// _flatten walks two levels deep past the top level (unitsByBucket.pto.displayUnit needs both --
+// unitsByBucket -> pto -> displayUnit) because policy.edit's real payload nests bucket-specific
+// display settings two levels down -- a shallow, top-level-only diff would just show
+// "unitsByBucket: {...} -> {...}" as a single unreadable blob, exactly the problem this function
+// exists to fix. It does not recurse past that depth; nothing in a real payload today nests
+// deeper than that, and a value that still is an object past this point falls back to
+// JSON.stringify via _fmtDiffVal, same honest "don't guess" fallback _compactPayload above already
+// uses.
+const _AUDIT_FIELD_LABELS = {
+  grantDay: 'Grant day (of month)', grantMonth: 'Grant month',
+  displayUnit: 'Display unit', hoursPerDay: 'Hours per day',
+  carryoverRule: 'Carryover rule', carryoverCapDays: 'Carryover cap (days)',
+  ptoDaysPerYear: 'PTO days per year', vacationDaysPerYear: 'Vacation days per year',
+  holidayDaysPerYear: 'Holiday days per year',
+  prorationMethod: 'Proration method',
+  vacationLockedMessage: 'Vacation-locked message', vacationSelfServiceLocked: 'Vacation self-service locked',
+  'unitsByBucket.pto.displayUnit': 'PTO display unit', 'unitsByBucket.pto.hoursPerDay': 'PTO hours per day',
+  'unitsByBucket.vacation.displayUnit': 'Vacation display unit', 'unitsByBucket.vacation.hoursPerDay': 'Vacation hours per day',
+  'unitsByBucket.holiday.displayUnit': 'Holiday display unit', 'unitsByBucket.holiday.hoursPerDay': 'Holiday hours per day',
+  label: 'Label', roles: 'Eligible roles', job_title_codes: 'Job title codes', jobTitleCodes: 'Job title codes',
+  vacation_schedule: 'Vacation schedule', vacationSchedule: 'Vacation schedule',
+  pto_days_per_year: 'PTO days per year', holiday_days_per_year: 'Holiday days per year',
+  step_order: 'Step order', approver_person_id: 'Approver', covering_person_id: 'Covering person',
+  start_date: 'Start date', end_date: 'End date', loc: 'Store', comment: 'Comment', reason: 'Reason',
+  grantedDays: 'Granted days', superAdmin: 'Super Admin', super_admin: 'Super Admin',
+};
+const _AUDIT_ID_FIELD_RESOLVER = {
+  approver_person_id: (v, { nameOf }) => nameOf(v),
+  covering_person_id: (v, { nameOf }) => nameOf(v),
+  person_id: (v, { nameOf }) => nameOf(v),
+  personId: (v, { nameOf }) => nameOf(v),
+  loc: (v, { storeLabelOf }) => storeLabelOf(v),
+};
+function _humanizeAuditKey(k) {
+  const last = String(k).split('.').pop();
+  const s = last.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ');
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+function _fmtDiffVal(v, key, opts) {
+  if (v === undefined) return '(not set)';
+  if (v === null) return '(none)';
+  const resolver = _AUDIT_ID_FIELD_RESOLVER[key] || _AUDIT_ID_FIELD_RESOLVER[key.split('.').pop()];
+  if (resolver) { try { const r = resolver(v, opts); if (r) return r; } catch { /* fall through to plain formatting */ } }
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  if (Array.isArray(v)) return v.length ? v.join(', ') : '(none)';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+}
+function _flattenAuditPayload(obj, prefix = '', depth = 0) {
+  const out = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return out;
+  for (const [k, v] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (depth < 2 && v && typeof v === 'object' && !Array.isArray(v)) Object.assign(out, _flattenAuditPayload(v, path, depth + 1));
+    else out[path] = v;
+  }
+  return out;
+}
+export function timeOffAuditFieldDiff(entry, { nameOf = String, storeLabelOf = String } = {}) {
+  if (!entry) return [];
+  const before = _flattenAuditPayload(entry.before);
+  const after = _flattenAuditPayload(entry.after);
+  const opts = { nameOf, storeLabelOf };
+  const out = [];
+  for (const k of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const a = before[k], b = after[k];
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    out.push({
+      key: k, label: _AUDIT_FIELD_LABELS[k] || _humanizeAuditKey(k),
+      before: _fmtDiffVal(a, k, opts), after: _fmtDiffVal(b, k, opts),
+    });
+  }
+  return out;
 }

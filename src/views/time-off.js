@@ -49,7 +49,7 @@ import {
   daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
-  timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange,
+  timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
   buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
@@ -1622,17 +1622,32 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // the real gap a one-click invite used to leave open (every roster-matched invite landed with
 // full, every-store data access until an admin separately fixed it). The richer RosterInviteModal
 // still lets an admin widen this (a DO/OM-tier invite isn't store-scoped) before sending.
-export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly = false, grantAdmin = false, superAdmin = false, createdBy, stagedGrant } = {}) {
+// `timeOffOnly`/`grantAdmin`/`superAdmin`/`role`/`accessibleLocs`/`positionTag` no longer default
+// to a concrete value here (owner ask, 2026-12-12, after a real near-miss found while verifying a
+// roster of above-store invites before sending them) -- the plain per-row "Invite" button in Users
+// & Balances (inviteRow) calls this with NO third argument at all, so every one of these used to
+// get coerced to a hardcoded default (role:null, accessType:'full', grantAdmin/superAdmin:false)
+// and handed to stagePendingInvite as a CONCRETE value -- indistinguishable from an admin who
+// genuinely meant "set this to nothing/off." stagePendingInvite's own preserve-if-unspecified logic
+// (its own header comment) can only work if `undefined` actually reaches it, so this function must
+// not collapse an omitted field to a default before that point. RosterInviteModal/the Sync
+// Exceptions modal are unaffected -- both always pass every one of these explicitly, from real UI
+// state, never omitted.
+export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly, grantAdmin, superAdmin, createdBy, stagedGrant } = {}) {
   const email = manualEmail || row?.preferredEmail || row?.email;
   if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
   if (manualEmail) {
     const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
     if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
   }
-  const locsToStage = accessibleLocs !== undefined ? accessibleLocs : (row.loc ? [row.loc] : null);
   const stageRes = await stagePendingInvite({
-    email, role: role || null, accessibleLocs: locsToStage, positionTag: positionTag || null,
-    accessType: timeOffOnly ? 'timeoff_only' : 'full', grantAdmin, superAdmin, createdBy, stagedGrant,
+    email, role, accessibleLocs, positionTag,
+    accessType: timeOffOnly === undefined ? undefined : (timeOffOnly ? 'timeoff_only' : 'full'),
+    grantAdmin, superAdmin, createdBy, stagedGrant,
+    // Safe default for a genuinely BRAND NEW invite with nothing staged yet (same behavior this
+    // function always had) -- stagePendingInvite only reaches for this when accessibleLocs is
+    // omitted AND no row is already staged; an already-staged scope always wins.
+    fallbackAccessibleLocs: row.loc ? [row.loc] : null,
   });
   if (stageRes?.error) return { ok: false, msg: `Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.` };
 
@@ -2668,7 +2683,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const presentRoles = useMemo(() => {
     const s = new Set();
     for (const r of roster) if (r.role) s.add(r.role);
-    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'om', 'do', 'vp'].filter(id => s.has(id));
+    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'om', 'do', 'vp', 'owner'].filter(id => s.has(id));
   }, [roster]);
   // Tier pills (owner ask, 2026-12-08: "need to add sort pill for department manager/assistant
   // manager and one for shift manager (cert. swing manager)") -- these are NOT the Meridian
@@ -6265,13 +6280,25 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
                     style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 11, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' } },
                     expanded ? 'Hide details' : 'Details')),
               ),
-              expanded && div({ style: { padding: '0 14px 12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text3)' } },
-                div(null, h('b', null, 'Target: '), `${r.targetType}${r.targetId ? ` · ${r.targetId}` : ''}`),
-                r.before != null && div(null, h('b', null, 'Before: '), JSON.stringify(r.before)),
-                r.after != null && div(null, h('b', null, 'After: '), JSON.stringify(r.after)),
-                r.deviceInfo && div(null, h('b', null, 'Device: '), r.deviceInfo),
-                hasCompact && div({ style: { fontStyle: 'italic' } }, "No plain-English summary for this action type yet -- showing the raw before/after above."),
-              ),
+              expanded && (() => {
+                // Field-level plain-English diff (owner ask, 2026-12-12 follow-up to task #170's
+                // one-line "What Changed" summary) -- ONE LEVEL DEEPER than r.summary above, and
+                // ABOVE the raw Target/Before/After lines, which stay exactly as they were: the
+                // owner's own ask was to keep that raw context verbatim, not replace it. Empty for
+                // an action with nothing that actually changed between before/after (or no
+                // structured payload at all) -- renders nothing extra in that case, same as today.
+                const fieldDiff = timeOffAuditFieldDiff(r, { nameOf, storeLabelOf });
+                return div({ style: { padding: '0 14px 12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text3)' } },
+                  div(null, h('b', null, 'Target: '), `${r.targetType}${r.targetId ? ` · ${r.targetId}` : ''}`),
+                  fieldDiff.length > 0 && div({ style: { display: 'flex', flexDirection: 'column', gap: 2, margin: '2px 0 4px', padding: '6px 8px', borderRadius: 6, background: 'var(--surf2)', border: '.5px solid var(--bdr)' } },
+                    div({ style: { fontWeight: 700, color: 'var(--text2)', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'What changed, field by field'),
+                    fieldDiff.map(f => div({ key: f.key }, h('b', null, `${f.label}: `), `${f.before} → ${f.after}`))),
+                  r.before != null && div(null, h('b', null, 'Before: '), JSON.stringify(r.before)),
+                  r.after != null && div(null, h('b', null, 'After: '), JSON.stringify(r.after)),
+                  r.deviceInfo && div(null, h('b', null, 'Device: '), r.deviceInfo),
+                  hasCompact && div({ style: { fontStyle: 'italic' } }, "No plain-English summary for this action type yet -- showing the raw before/after above."),
+                );
+              })(),
             );
           }))),
   );
