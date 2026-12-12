@@ -109,3 +109,26 @@ describe('NotificationBell / ProfileMenu dropdowns escape the scrollable right-a
     expect(container.contains(panel), 'profile panel must not be a descendant of the scrollable top bar').toBe(false);
   });
 });
+
+// Owner-reported 2026-12-12: unwanted vertical scroll on the top bar, traced to "the little strip
+// that pops up" -- the load-status toast (`loadMsg`). Same exact bug as the two cases above, one
+// case this file's own describe block titles didn't yet cover: the toast used to render via
+// position:'absolute' nested INSIDE the scrollable right-actions group, so the moment it appeared
+// (taller than the group's own box) the group grew its own internal vertical scrollbar to reveal
+// it, instead of overlaying below the bar. Fixed the same established way: portal to
+// document.body, position:'fixed', from the anchor's own screen coordinates.
+describe('Load-status toast (loadMsg) escapes the scrollable right-actions group (dispatch 2026-12-12)', () => {
+  it('renders outside the scrollable group, position:fixed, not absolute, when loadMsg is set', () => {
+    mount({ loadMsg: '✓ Data loaded' });
+    const toast = [...document.querySelectorAll('div')].find(d => d.textContent === '✓ Data loaded');
+    expect(toast, 'load-status toast not found in document').toBeTruthy();
+    expect(container.contains(toast), 'load toast must not be a descendant of the scrollable top bar').toBe(false);
+    expect(toast.style.position).toBe('fixed');
+  });
+
+  it('renders nothing extra when loadMsg is empty/falsy', () => {
+    mount({ loadMsg: '' });
+    const toast = [...document.querySelectorAll('div')].find(d => d.textContent.includes('Data loaded'));
+    expect(toast).toBeFalsy();
+  });
+});

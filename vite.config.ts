@@ -33,6 +33,12 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: false, // fall back to next available if 5173 is taken
+    // Same root cause the test config's own exclude list already documents (2026-08-31):
+    // .claude/worktrees/** holds dozens of leftover per-agent git worktrees, each a full repo
+    // checkout. Vite's dev server watches every file under the project root by default with no
+    // exclusion for them, which exhausts the sandbox's inotify watch limit (ENOSPC) and crashes
+    // `npm run dev` outright -- found 2026-12-12 trying to verify a shell.js change in a browser.
+    watch: { ignored: ['**/.claude/worktrees/**'] },
   },
   build: {
     rollupOptions: {
