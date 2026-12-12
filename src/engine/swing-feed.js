@@ -47,6 +47,8 @@ import { detectSwing, swingItem } from './swing-detect.js';
 // so this file's existing 13 importers don't need to change.
 import { businessDate, lastClosedBusinessDay } from '../utils/date.js';
 export { businessDate, lastClosedBusinessDay };
+// WARN_GRACE_DAYS/CRIT_GRACE_DAYS reused, not reinvented — see swingFeedFreshness below.
+import { WARN_GRACE_DAYS, CRIT_GRACE_DAYS } from './stream-freshness.js';
 
 export const ACK_SETTING_KEY = 'swing_acks';
 export const ATTENTION_ACK_SETTING_KEY = 'attention_acks';
@@ -108,6 +110,46 @@ export function buildSwingFeed(rows = [], { storeName = String, asOf = null, now
   const SEV = { crit: 3, warn: 2, info: 1 };
   return out.sort((a, b) => (SEV[b.severity] - SEV[a.severity]) ||
                             (Math.abs(b.dollars || 0) - Math.abs(a.dollars || 0)));
+}
+
+/**
+ * ── Swing-feed staleness (pure observability — Wren's finding #1, 2026-12-12) ──────────────
+ * `buildSwingFeed`/`weeklyBuckets` above read `ds.qsrActSummaryRows` with zero recency check
+ * against today. `qsr_daily_activity_rollup` (the table behind that field) has been
+ * QSR_COMPLIANCE_PAUSE-paused since 2026-11-17 (stream-freshness.js's STREAMS 'dar' entry) —
+ * the array stopped growing that day, so `weeklyBuckets()` has returned the exact same "most
+ * recent complete week" on every render since, with nothing distinguishing a frozen alarm from
+ * a live one. This does NOT change what the alarm reads or add a fallback source (both are
+ * sourcing-authority calls, the owner's alone per memory/plan-data-accuracy-auditor-2026-12-12.md)
+ * — it only measures how stale the rows the alarm already reads are, so the UI can say so.
+ *
+ * Deliberately reuses stream-freshness.js's WARN_GRACE_DAYS/CRIT_GRACE_DAYS (not a new
+ * threshold) with cadenceDays:1 — the same convention stream-freshness.js's own 'dar' STREAMS
+ * entry would use for this exact dsField if it weren't flagged `paused` there (a different,
+ * deliberate-silence concept — see that file's header — that has no bearing on whether THIS
+ * alarm's own underlying rows are fresh enough to trust right now).
+ *
+ * `rows` is the same array the alarm itself reads (ds.qsrActSummaryRows, already loc-scoped by
+ * the caller if applicable). Returns null when `rows` is empty (nothing loaded this session —
+ * no verdict, same "not yet loaded" contract streamFreshness() uses), else
+ * { latestDate, staleDays, severity }, severity one of 'ok' | 'warn' | 'crit'.
+ */
+export function swingFeedFreshness(rows = [], { now = null } = {}) {
+  let latestMs = null;
+  for (const r of (rows || [])) {
+    if (!r || !r.date) continue;
+    const ms = (r.date instanceof Date ? r.date : new Date(r.date)).getTime();
+    if (isNaN(ms)) continue;
+    if (latestMs === null || ms > latestMs) latestMs = ms;
+  }
+  if (latestMs === null) return null;
+  const closed = lastClosedBusinessDay(now || new Date());
+  const staleDays = Math.floor((closed.getTime() - latestMs) / 864e5);
+  const cadenceDays = 1; // same daily cadence as the paused 'dar' STREAMS entry
+  const warnAt = cadenceDays + WARN_GRACE_DAYS;
+  const critAt = cadenceDays + CRIT_GRACE_DAYS;
+  const severity = staleDays > critAt ? 'crit' : staleDays > warnAt ? 'warn' : 'ok';
+  return { latestDate: new Date(latestMs), staleDays, severity };
 }
 
 const defaultAckKey = (item) => item ? `${item.loc}:${item.swing?.to || ''}:${item.severity}` : '';
