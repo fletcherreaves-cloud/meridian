@@ -39,7 +39,9 @@ import {
   saveFeatureRequest, stagePendingInvite,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
+  mergeProfiles,
 } from '../lib/supabase.js';
+import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } from '../engine/profile-dedup.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
 import {
@@ -1916,6 +1918,114 @@ export function LinkIdentityModal({ roster, fixedSide, onChanged, onClose }) {
   );
 }
 
+// ── Merge Duplicate Profiles (owner ask, 2026-12-12) ────────────────────────────────────────────
+// Two REAL accounts (two profiles rows, each with its own Supabase auth login) for the same
+// human -- a manually-invited account and one picked up through LifeLenz roster/bulk-onboarding
+// (or either order). DIFFERENT problem from LinkIdentityModal just above, which links a
+// LifeLenz-only candidate that has NO login yet onto an existing profile. Here both sides already
+// have real accumulated history, so the fix is a real merge (merge_profiles(), schema-profile-
+// merge-2026-12-12.sql) that reassigns every FK reference onto whichever profile the admin keeps,
+// then disables the other's login. Gated admin/owner only -- the caller (AdminUsersTab) only
+// renders this for `canMergeProfiles`, and the RPC itself re-checks role server-side regardless.
+//
+// Two ways in, one modal: `pairs` (from findDuplicateProfiles -- exact/fuzzy name match, possibly
+// corroborated by same store or a shared unlinked LifeLenz identity) are listed first as one-click
+// suggestions; "Or merge two people you pick" below is the admin-only manual override for a case
+// the detector misses entirely or mismatches -- it needs no detected pair at all, just two
+// distinct profiles.
+function MergeDuplicateProfilesModal({ profiles, pairs, onChanged, onClose }) {
+  const [busyKey, setBusyKey]   = useState(null); // pairKey + '::a' or '::b' (which side is being KEPT)
+  const [msg, setMsg]           = useState('');
+  const [result, setResult]     = useState(null); // last successful merge's reassigned_counts, for a plain confirmation
+  // Manual picker state -- two independent search boxes, each resolving to a chosen profile.
+  const [searchA, setSearchA] = useState(''); const [pickA, setPickA] = useState(null);
+  const [searchB, setSearchB] = useState(''); const [pickB, setPickB] = useState(null);
+  const candidatesA = useMemo(() => !searchA.trim() ? [] : profiles
+    .filter(p => p.id !== pickB?.id && !p.merged_into && !p.disabled_at && p.name?.toLowerCase().includes(searchA.toLowerCase()))
+    .slice(0, 8), [profiles, searchA, pickB]);
+  const candidatesB = useMemo(() => !searchB.trim() ? [] : profiles
+    .filter(p => p.id !== pickA?.id && !p.merged_into && !p.disabled_at && p.name?.toLowerCase().includes(searchB.toLowerCase()))
+    .slice(0, 8), [profiles, searchB, pickA]);
+  const manualCheck = validateMergePair({ duplicate: pickB, canonical: pickA });
+
+  async function doMerge(duplicate, canonical, busyTag) {
+    const check = validateMergePair({ duplicate, canonical });
+    if (!check.ok) { setMsg(check.error); return; }
+    if (typeof window !== 'undefined' && window.confirm &&
+        !window.confirm(`Merge "${duplicate.name}" into "${canonical.name}"?\n\nEverything "${duplicate.name}" has on file (Time Off balances/requests, and every other record tied to their account) moves onto "${canonical.name}". "${duplicate.name}"'s own login is disabled right away. This cannot be fully undone -- it can only be reversed to the point of re-enabling the login.`)) return;
+    setBusyKey(busyTag); setMsg(''); setResult(null);
+    const { error, result: res } = await mergeProfiles({ duplicateId: duplicate.id, canonicalId: canonical.id });
+    setBusyKey(null);
+    if (error) { setMsg('Could not merge: ' + error); return; }
+    setResult({ duplicate, canonical, reassignedCounts: res?.reassigned_counts || {} });
+    setPickA(null); setPickB(null); setSearchA(''); setSearchB('');
+    onChanged();
+  }
+
+  const movedRowCount = counts => Object.values(counts || {}).reduce((s, n) => s + (Number(n) || 0), 0);
+
+  return h(ModalShell, {
+    title: 'Merge Duplicate Profiles', subtitle: 'Combine two accounts for the same person into one -- the other login is disabled',
+    onClose, maxWidth: 640,
+    headerExtra: h(InfoDot, { title: 'For when someone has a real login from two different paths -- e.g. manually invited AND later picked up by the LifeLenz roster sync. Merging moves every record (Time Off balances/requests, and everything else tied to a profile) onto the account you keep, then disables the other login. The merge itself is logged and reversible only as far as re-enabling the disabled login -- it does not walk every moved record back.' }),
+  },
+    div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 18 } },
+      result && div({ style: { padding: '10px 12px', borderRadius: 8, background: 'var(--surf2)', border: '.5px solid var(--good)', fontSize: 12, color: 'var(--text)' } },
+        h('strong', null, `✓ Merged "${result.duplicate.name}" into "${result.canonical.name}". `),
+        `${movedRowCount(result.reassignedCounts)} record${movedRowCount(result.reassignedCounts) === 1 ? '' : 's'} moved or combined. `,
+        `"${result.duplicate.name}"'s login is now disabled.`),
+      msg && div({ style: { fontSize: 11.5, color: 'var(--crit)' } }, msg),
+
+      div(null,
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 8 } },
+          `Possible duplicates (${pairs.length})`),
+        !pairs.length
+          ? div({ style: { fontSize: 12, color: 'var(--text3)' } }, 'None detected right now -- exact or close name matches will show up here automatically.')
+          : div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } }, pairs.map(pair =>
+            div({ key: pair.key, style: { padding: '10px 12px', borderRadius: 8, background: 'var(--surf2)', display: 'flex', flexDirection: 'column', gap: 8 } },
+              div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, describeDuplicateReason(pair)),
+              div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+                [{ keep: pair.a, drop: pair.b, tag: pair.key + '::a' }, { keep: pair.b, drop: pair.a, tag: pair.key + '::b' }].map(opt =>
+                  div({ key: opt.tag, style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                    h(Avatar, { name: opt.keep.name, color: roleColor(opt.keep.role), size: 22 }),
+                    div(null,
+                      div({ style: { fontSize: 12, fontWeight: 700 } }, opt.keep.name),
+                      div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, opt.keep.email || opt.keep.role || '')),
+                    btn({ onClick: () => doMerge(opt.drop, opt.keep, opt.tag), disabled: !!busyKey,
+                      title: `Keep "${opt.keep.name}", merge "${opt.drop.name}" into it`,
+                      style: { fontSize: 11, padding: '6px 10px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: busyKey ? .6 : 1 } },
+                      busyKey === opt.tag ? 'Merging…' : `Keep this one`))))))),
+      ),
+
+      div(null,
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 8 } },
+          'Or merge two people you pick'),
+        div({ style: { fontSize: 11, color: 'var(--text3)', marginBottom: 8 } }, 'For a case the detector missed, or mismatched -- pick any two profiles directly.'),
+        div({ style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
+          [{ label: 'Duplicate (will be disabled)', search: searchA, setSearch: setSearchA, pick: pickA, setPick: setPickA, cands: candidatesA },
+           { label: 'Keep (canonical)', search: searchB, setSearch: setSearchB, pick: pickB, setPick: setPickB, cands: candidatesB }].map(col =>
+            div({ key: col.label, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+              div({ style: { fontSize: 10.5, color: 'var(--text3)', fontWeight: 700 } }, col.label),
+              col.pick
+                ? div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, padding: '6px 10px', borderRadius: 6, background: 'var(--surf2)' } },
+                    div({ style: { fontSize: 12, fontWeight: 700 } }, col.pick.name),
+                    btn({ onClick: () => col.setPick(null), style: { background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', fontSize: 14 } }, '×'))
+                : h(React.Fragment, null,
+                    h('input', { type: 'text', value: col.search, onChange: e => col.setSearch(e.target.value), placeholder: 'Search by name…',
+                      style: { padding: '7px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12 } }),
+                    !!col.cands.length && div({ style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 140, overflowY: 'auto' } },
+                      col.cands.map(p => btn({ key: p.id, onClick: () => { col.setPick(p); col.setSearch(''); },
+                        style: { textAlign: 'left', padding: '5px 8px', borderRadius: 4, border: 'none', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 11.5 } },
+                        p.name + (p.email ? ` (${p.email})` : '')))))))),
+        div({ style: { marginTop: 10, display: 'flex', alignItems: 'center', gap: 10 } },
+          btn({ onClick: () => doMerge(pickA, pickB, 'manual'), disabled: !manualCheck.ok || !!busyKey,
+            style: { fontSize: 12, padding: '7px 14px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (!manualCheck.ok || busyKey) ? .6 : 1 } },
+            busyKey === 'manual' ? 'Merging…' : 'Merge these two'),
+          !manualCheck.ok && pickA && pickB && div({ style: { fontSize: 11, color: 'var(--text3)' } }, manualCheck.error))),
+    ),
+  );
+}
+
 // "+ Add User Manually" -- Full name / Email / Role / Store scope / App-access toggle, per the
 // mockup's second screenshot. Sends the SAME real magic-link invite admin.js's own Users tab
 // sends (supabase.auth.signInWithOtp) -- not a second, parallel user-creation path -- then makes
@@ -2477,6 +2587,11 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // every existing test fixture happened to set admins to a grant row and never exercised "admin
   // by role, no grant row at all."
   const mySuperAdmin = me?.role === 'admin' || me?.role === 'owner' || admins.some(a => a.personId === me?.id && a.superAdmin);
+  // Merge Duplicate Profiles (owner ask, 2026-12-12) -- deliberately STRICT admin/owner by role,
+  // not mySuperAdmin above (which also admits a Time Off Admin grant -- this app's own
+  // `role in ('admin','owner')` convention for a TOP-TIER, app-wide gate, same as merge_profiles()'
+  // own server-side check, which does not accept a time_off_admins grant either).
+  const canMergeProfiles = me?.role === 'admin' || me?.role === 'owner';
   // Force-relogin hierarchy widening (owner ask, live, 2026-12-08/09): "any approver... whether
   // they are primary approver or not. If the team is under their hierarchy, then they should be
   // able to reset." Deliberately NOT the routing table's primary/secondary escalation-step
@@ -2522,6 +2637,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   // (this component's own prop, loadTimeOffEligibleProfiles()'s raw rows) is reused directly for
   // duplicate detection -- no second profiles query.
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
+  const [dupMergeOpen, setDupMergeOpen] = useState(false);
   // Task 2 (2026-12-07) -- the "move to user" entry point: an admin looking at an existing
   // person's OWN row spots a LifeLenz-only candidate that's actually them (same underlying
   // action as Sync Exceptions' "Match to existing user", just started from the other side).
@@ -2645,6 +2761,15 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     const { newOrEligible, flaggedInactive } = detectSyncExceptions({ roster, statusChanges, accountStatus, dismissals });
     return newOrEligible.length + flaggedInactive.length;
   }, [roster, statusChanges, accountStatus, dismissals]);
+
+  // Possible duplicate accounts (owner ask, 2026-12-12) -- exact/fuzzy name match across every
+  // real profile, corroborated where possible by same store or by a still-unlinked LifeLenz
+  // roster identity matching both names (findDuplicateProfiles, src/engine/profile-dedup.js).
+  // `roster` here is this tab's own eligibleRoster rows -- rows with no personId yet ARE the
+  // "unlinked LifeLenz candidate" pool the corroborating signal reads; no second fetch needed.
+  const duplicatePairs = useMemo(() => canMergeProfiles
+    ? findDuplicateProfiles({ profiles, candidates: roster.filter(r => !r.personId) })
+    : [], [canMergeProfiles, profiles, roster]);
 
   // Direct reports + routing suggestions are derived over the WHOLE roster (a GM's reports are
   // still their reports when a filter hides them), then only rendered for visible rows.
@@ -2872,7 +2997,10 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
           '+ Add User Manually'),
         btn({ onClick: () => setBulkImportOpen(true),
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
-          '📥 Bulk Import')),
+          '📥 Bulk Import'),
+        canMergeProfiles && btn({ onClick: () => setDupMergeOpen(true),
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '🔗 Merge Duplicate Profiles')),
     ),
     autoMsg && div({ style: { fontSize: 11.5, color: 'var(--text2)', padding: '6px 2px' } }, autoMsg),
     exceptionCount > 0 && div({ style: {
@@ -2882,6 +3010,13 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
       span({ style: { fontSize: 12, color: 'var(--text)' } },
         span({ style: { fontWeight: 700 } }, 'LifeLenz roster sync'), ` — ${exceptionCount} exception${exceptionCount === 1 ? '' : 's'} found`),
       onGoToSync && btn({ onClick: onGoToSync, style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Review exceptions →')),
+    canMergeProfiles && duplicatePairs.length > 0 && div({ style: {
+      display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 14px',
+      borderRadius: 10, background: 'var(--surf2)', border: '.5px solid var(--warn)',
+    } },
+      span({ style: { fontSize: 12, color: 'var(--text)' } },
+        span({ style: { fontWeight: 700 } }, 'Possible duplicate accounts'), ` — ${duplicatePairs.length} pair${duplicatePairs.length === 1 ? '' : 's'} found`),
+      btn({ onClick: () => setDupMergeOpen(true), style: { fontSize: 12, fontWeight: 700, color: 'var(--warn)', background: 'none', border: 'none', cursor: 'pointer' } }, 'Review →')),
     div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
@@ -3075,6 +3210,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     rosterInviteOpen && h(RosterInviteModal, { roster, onChanged, onClose: () => setRosterInviteOpen(false), hireDateByKey, profileDatesByPersonId, jobCodeTable }),
     addUserOpen && h(AddUserManuallyModal, { onChanged, onClose: () => setAddUserOpen(false), roster, createdBy: me?.id }),
     bulkImportOpen && h(BulkImportTool, { profiles, onChanged, onClose: () => setBulkImportOpen(false), createdBy: me?.id }),
+    dupMergeOpen && canMergeProfiles && h(MergeDuplicateProfilesModal, { profiles, pairs: duplicatePairs, onChanged, onClose: () => setDupMergeOpen(false) }),
     linkFromPerson && h(LinkIdentityModal, { roster, fixedSide: { kind: 'person', row: linkFromPerson }, onChanged, onClose: () => setLinkFromPerson(null) }),
     roleStoresTarget && h(RoleStoresEditModal, {
       row: roleStoresTarget, profiles, onChanged, onClose: () => setRoleStoresTarget(null),

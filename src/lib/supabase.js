@@ -10366,13 +10366,51 @@ export async function undoTimeOffIdentityLink(id) {
   return { error: error ? error.message : null };
 }
 
+// ── Profile merge (owner ask, 2026-12-12) -- merging TWO REAL accounts (two profiles rows, each
+// with its own Supabase auth login) into one, app-wide, not the time_off_identity_links
+// "link a LifeLenz-only candidate with no login" case just above. schema-profile-merge-
+// 2026-12-12.sql has the full design (the exact FK table/column list merge_profiles() walks,
+// the disable-login mechanism, what undo can/can't restore). Admin/owner only, enforced inside
+// the RPC itself -- these wrappers don't duplicate that check, same posture as
+// adminForceRelogin() below not re-checking role client-side either.
+export async function loadProfileMerges() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('profile_merges')
+    .select('id, duplicate_profile_id, canonical_profile_id, merged_by, merged_at, undone_by, undone_at, reassigned_counts')
+    .order('merged_at', { ascending: false });
+  if (error) { console.warn('[profile_merges] load error:', error.message); return []; }
+  return (data || []).map(r => ({
+    id: r.id, duplicateProfileId: r.duplicate_profile_id, canonicalProfileId: r.canonical_profile_id,
+    mergedBy: r.merged_by, mergedAt: r.merged_at, undoneBy: r.undone_by, undoneAt: r.undone_at,
+    reassignedCounts: r.reassigned_counts || {},
+  }));
+}
+
+export async function mergeProfiles({ duplicateId, canonicalId }) {
+  if (!supabase) return { error: 'Supabase not configured', result: null };
+  if (!duplicateId || !canonicalId) return { error: 'duplicateId and canonicalId are both required', result: null };
+  const { data, error } = await supabase.rpc('merge_profiles', { p_duplicate_id: duplicateId, p_canonical_id: canonicalId });
+  return { error: error ? error.message : null, result: error ? null : data };
+}
+
+export async function undoProfileMerge(mergeId) {
+  if (!supabase) return { error: 'Supabase not configured' };
+  if (!mergeId) return { error: 'mergeId is required' };
+  const { error } = await supabase.rpc('undo_profile_merge', { p_merge_id: mergeId });
+  return { error: error ? error.message : null };
+}
+
 // Eligible-roster union sources (src/engine/time-off.js's buildEligibleRoster consumes all
 // three). loadLifelenzEmployeeRoster() legitimately returns [] for any caller who isn't
 // admin/owner/do -- that table's RLS is wage-data-gated (schema-lifelenz-employee-roster.sql),
 // not a bug in this loader; see that engine function's own header comment.
+// merged_into/disabled_at added 2026-12-12 (profile merge/dedup) -- additive; every existing
+// consumer of this loader (buildEligibleRoster, BulkImportTool, RoleStoresEditModal) ignores
+// fields it doesn't ask for, so this is safe to widen without touching those call sites. The new
+// Possible Duplicates detector (AdminUsersTab) is what actually reads these two.
 export async function loadTimeOffEligibleProfiles() {
   if (!supabase) return [];
-  const { data, error } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person, position_tag');
+  const { data, error } = await supabase.from('profiles').select('id, name, email, role, accessible_locs, person, position_tag, merged_into, disabled_at');
   if (error) { console.warn('[profiles] load error (time off eligible roster):', error.message); return []; }
   return data || [];
 }
