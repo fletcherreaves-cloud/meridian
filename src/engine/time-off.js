@@ -235,8 +235,22 @@ export function buildEligibleRoster({
   // roster the Users & Balances table itself reads, and it never had the same filter. An unknown/
   // unmapped job code still gets listed (same "possibly eligible, never silently dropped" policy
   // NON_MANAGER_JOB_CODES' own call site already documents), it just isn't excluded here either.
+  //
+  // Terminated-leak fix (owner ask, 2026-12-12): a LifeLenz-only row (branch 1/2 never added
+  // this person, i.e. no profile and no staff_assignments entry) whose LifeLenz status is
+  // Terminated/separated has NO OTHER reason to appear in the base Time Off roster -- there is
+  // no live account or org-chart assignment keeping them real. Excluded via normalizeLifelenzStatus
+  // (lifelenz-roster-status.js) so this stays consistent with Sync Exceptions' own "what counts
+  // as inactive" definition, rather than a second hand-rolled status comparison. A row whose
+  // status is 'leave' (LOA, still employed) or 'unknown' (an unrecognized/missing status string)
+  // is deliberately NOT excluded here -- same "never silently assume inactive" discipline as
+  // normalizeLifelenzStatus's own header comment. This does NOT touch branch 1/2 above: a person
+  // who already has a live profile or a current staff_assignments entry is never hidden just
+  // because their LifeLenz record happens to be stale or wrong -- the app's own assignment graph
+  // is the more authoritative signal for "do they still hold this position" there.
   for (const r of lifelenzRoster) {
     if (r.jobTitleCode && NON_MANAGER_JOB_CODES.has(String(r.jobTitleCode).trim())) continue;
+    if (normalizeLifelenzStatus(r.status) === 'inactive') continue;
     const key = `person:${_key(r.personKey)}`;
     if (byKey.has(key)) continue;
     // Task 2: this LifeLenz identity has been admin-linked to an existing person -- if that

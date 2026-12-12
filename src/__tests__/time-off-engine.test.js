@@ -95,6 +95,35 @@ describe('buildEligibleRoster', () => {
     expect(roster[0]).toMatchObject({ personKey: 'geid-99', provenance: 'lifelenz' });
   });
 
+  // Terminated-leak fix (owner ask, 2026-12-12): a LifeLenz-only row with no profile and no
+  // staff_assignments entry has no other reason to be in the base Time Off roster once LifeLenz
+  // itself says they're gone.
+  it('a LifeLenz-only row with status Terminated is excluded entirely', () => {
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'geid-term-1', fullName: 'Former Manager', jobTitleCode: '00641', status: 'Terminated' }];
+    expect(buildEligibleRoster({ lifelenzRoster })).toHaveLength(0);
+  });
+
+  it('a LifeLenz-only row on a leave of absence (still employed) is NOT excluded', () => {
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'geid-loa-1', fullName: 'On Leave', jobTitleCode: '00641', status: 'LOA' }];
+    const roster = buildEligibleRoster({ lifelenzRoster });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ personKey: 'geid-loa-1', provenance: 'lifelenz' });
+  });
+
+  it('a LifeLenz-only row with an unrecognized status string is NOT excluded -- never silently assumed inactive', () => {
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'geid-weird-1', fullName: 'Weird Status', jobTitleCode: '00641', status: 'Pending Review' }];
+    const roster = buildEligibleRoster({ lifelenzRoster });
+    expect(roster).toHaveLength(1);
+  });
+
+  it('a terminated LifeLenz status does NOT suppress a person already matched via profile/staff_assignment -- the app\'s own assignment graph wins when it disagrees with a stale/wrong LifeLenz record', () => {
+    const profiles = [{ id: 'u6', name: 'Still Employed', email: 'still@x.com', role: 'gm', accessible_locs: ['0003708'], person: 'geid-66' }];
+    const lifelenzRoster = [{ loc: '0003708', personKey: 'geid-66', fullName: 'Still Employed', jobTitleCode: '00641', status: 'Terminated' }];
+    const roster = buildEligibleRoster({ profiles, lifelenzRoster });
+    expect(roster).toHaveLength(1);
+    expect(roster[0]).toMatchObject({ personId: 'u6', provenance: 'both', lifelenzStatus: 'Terminated' });
+  });
+
   it('a crew job code does NOT suppress a person already matched via profile/staff_assignment (the filter only gates section 3)', () => {
     const profiles = [{ id: 'u5', name: 'Riley M.', email: 'riley@x.com', role: 'gm', accessible_locs: ['0003708'], person: 'geid-55' }];
     // Same person_key appears in the LifeLenz roster with a crew job code -- shouldn't happen in
