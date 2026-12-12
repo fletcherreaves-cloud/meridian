@@ -23,11 +23,12 @@ describe('resolveJobTitleByCode() — confirmed codes only, never a fabricated n
     expect(resolveJobTitleByCode('00641')).toBe('General Manager');
     expect(resolveJobTitleByCode('00650')).toBe('Crew Person');
   });
-  it('returns null for a real-but-unmapped code rather than guessing a name', () => {
-    // '00671'/'10002' are confirmed live values with no confirmed name -- see the map's own
-    // header comment. Must stay unresolved, not fabricated.
-    expect(resolveJobTitleByCode('00671')).toBeNull();
-    expect(resolveJobTitleByCode('10002')).toBeNull();
+  it('resolves the two codes this file used to flag as real-but-unconfirmed (owner confirmed the full code table, 2026-12-12)', () => {
+    expect(resolveJobTitleByCode('00671')).toBe('Primary Main. Person');
+    expect(resolveJobTitleByCode('10002')).toBe('Dept Mgr II w/ Crew Punches');
+  });
+  it('returns null for a code outside the confirmed table rather than guessing a name', () => {
+    expect(resolveJobTitleByCode('99999')).toBeNull();
   });
   it('returns null for a missing/empty code', () => {
     expect(resolveJobTitleByCode(null)).toBeNull();
@@ -75,8 +76,14 @@ describe('enrichRowsWithJobTitleByEmploymentId() — the real join, on shiftsFor
 
   it('leaves jobTitle null when the matched code has no confirmed name (never fabricates)', () => {
     const rows = [{ employmentId: 'emp-1', jobTitle: null }];
-    const rosterRows = [{ person_key: 'emp-1', job_title_code: '00671' }];
+    const rosterRows = [{ person_key: 'emp-1', job_title_code: '99999' }];
     expect(enrichRowsWithJobTitleByEmploymentId(rows, rosterRows)[0].jobTitle).toBeNull();
+  });
+
+  it('resolves a REAL, now-confirmed code to its real title (00671, confirmed 2026-12-12)', () => {
+    const rows = [{ employmentId: 'emp-1', jobTitle: null }];
+    const rosterRows = [{ person_key: 'emp-1', job_title_code: '00671' }];
+    expect(enrichRowsWithJobTitleByEmploymentId(rows, rosterRows)[0].jobTitle).toBe('Primary Main. Person');
   });
 
   it('handles empty/missing inputs without throwing', () => {

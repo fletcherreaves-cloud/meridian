@@ -81,33 +81,84 @@ export const LIFELENZ_JOB_TITLES = {
 // plain read of that table (one extra query, no new LifeLenz call, no change to either pull's own
 // GraphQL).
 //
-// Codes below are CONFIRMED against real `lifelenz_employee_roster.job_title_code` values
-// (service-role read, 2026-11-11: '00641','00647','00648','00650','00670','00671','10001','10002'
-// all appear in real data) cross-referenced against LIFELENZ_JOB_TITLES' own code comments above.
-// '00671' and '10002' are real, live codes with NO confirmed name -- deliberately left OUT rather
-// than guessed; an unmapped code resolves to null (no job_title, same as today), not a fabricated
-// title. Expand this map from a fresh employee_roster_report capture if those names are needed.
+// Codes below were originally CONFIRMED against real `lifelenz_employee_roster.job_title_code`
+// values (service-role read, 2026-11-11: '00641','00647','00648','00650','00670','00671','10001',
+// '10002' all appear in real data) cross-referenced against LIFELENZ_JOB_TITLES' own code
+// comments above -- that pass deliberately left '00671'/'10002' unmapped (real, live codes with
+// no confirmed name at the time). Both, plus every other code below, are now confirmed from the
+// owner's own LifeLenz job-title code table (2026-12-12) -- not derived or guessed. Same table is
+// also seeded into Supabase `lifelenz_job_titles` (supabase/schema-lifelenz-job-titles-2026-12-12.sql)
+// for any raw-SQL/Edge-Function consumer that wants it without this JS map; that table is NOT
+// wired into any app query path -- this constant is still what the app reads at runtime, same
+// "static config, rarely changes" posture as LIFELENZ_BUSINESS_ROLES/LIFELENZ_JOB_TITLES above.
+// Any FUTURE code this app encounters that isn't here still resolves to null -- not a fabricated
+// title -- same discipline as before, just a much larger confirmed set now.
 export const JOB_TITLE_CODE_NAMES = {
+  '00045': 'General Manager w/ Mgr Punches',
+  '00541': 'General Manager w/ Crew Punches',
   '00641': 'General Manager',
+  '00644': 'Store Mgr Trainee-F',
+  '00646': 'Floor Supervisor',
   '00647': 'Cert. Swing Mgr.',
   '00648': 'Crew Trainer',
   '00650': 'Crew Person',
-  '00670': 'Backup Maintenance',
+  '00653': 'Manager OJE',
+  '00669': 'Security Guard',
+  '00670': 'Backup Maintenance Person',
+  '00671': 'Primary Main. Person',
+  '00679': 'Intern-F',
+  '00681': 'Administrative Assistant',
   '00739': 'Shift Manager Trainee',
-  '10001': 'Dept Mgr I',
+  '00800': 'Dedicated OTP Pro (Hourly)',
+  '00801': 'Dedicated OTP Pro (Salary)',
+  '00845': 'Department Manager I',
+  '00846': 'Department Manager II',
+  '00847': 'Department Manager III',
+  '02103': 'Area Manager - Grill (CA)',
+  '02106': 'Guam Inventory Employee',
+  '02152': 'Intern - So Cal Region',
+  '02168': 'Profit Ctr Admin Assist',
+  '02176': 'LSM Coordinator',
+  '02647': 'Intern GSW',
+  '10001': 'Dept Mgr I w/ Crew Punches',
+  '10002': 'Dept Mgr II w/ Crew Punches',
+  '20107': 'Dept Mgr III w/ Crew Punches',
+  '30026': 'Intern-F',
 };
 
 export const resolveJobTitleByCode = code => (code && JOB_TITLE_CODE_NAMES[code]) || null;
 
+// ── Owner-specified MANAGEMENT / MAINTENANCE code sets, for roster-style reporting (owner ask,
+// 2026-12-12, management-roster-by-store report). Deliberately separate from JOB_TIER/
+// _TIER_BY_CODE below (that one stays conservative/name-driven, for Time Off's GM/SM/DM
+// approval-hierarchy classification specifically), tenure-roles.js's DM_AM_JOB_CODES
+// (review-eligibility), and time-off-grants.js's benefit-tier map -- each of those three is
+// calibrated to its own specific purpose and is left untouched here. This is just the owner's own
+// explicit answer to "which codes count as management" (plus a separate maintenance set) for a
+// roster report, not a new universal classification.
+export const MANAGEMENT_JOB_CODES = [
+  '00045', '00541', '00641', '00644', '00646', '00647', '00653', '00681',
+  '00739', '00845', '00846', '00847', '10001', '10002', '20107',
+];
+export const MAINTENANCE_JOB_CODES = ['00670', '00671'];
+
 // ── Management TIER per job code (owner ask, 2026-12-06: Time Off Users & Balances sort/group) ──
 // Collapses the confirmed MANAGEMENT codes above onto the three store-level tiers the owner
-// named. Only the 4 confirmed manager codes map to a named tier; everything else -- the three
-// confirmed crew codes, the two real-but-unnamed codes ('00671'/'10002', deliberately unmapped per
-// the comment above), any other unknown code, and null -- is 'Unclassified'. Never guessed into a
-// named tier. AS/OM/DO are NOT here on purpose: they are never LifeLenz job titles at all (Meridian
-// `profiles.role` only) -- see engine/time-off.js's rosterTierOf(), which layers role on top.
+// named. Only tiered where the code's OWN name unambiguously says GM/SM/DM -- every other real
+// code (crew, maintenance, admin, intern, security, etc.), plus any unknown code, and null, is
+// 'Unclassified'. Never guessed into a named tier: '00644' (Store Mgr Trainee-F) is deliberately
+// left Unclassified even though it reads "manager-ish" -- "Store Mgr" vs "Shift Manager Trainee"
+// (00739, tier SM) is a real distinction this name alone doesn't resolve, and it isn't even
+// present in live lifelenz_employee_roster data as of this writing. AS/OM/DO are NOT here on
+// purpose: they are never LifeLenz job titles at all (Meridian `profiles.role` only) -- see
+// engine/time-off.js's rosterTierOf(), which layers role on top.
 export const JOB_TIER = { GM: 'General Manager', SM: 'Shift Manager', DM: 'Department Manager', UNCLASSIFIED: 'Unclassified' };
-const _TIER_BY_CODE = { '00641': JOB_TIER.GM, '00647': JOB_TIER.SM, '00739': JOB_TIER.SM, '10001': JOB_TIER.DM };
+const _TIER_BY_CODE = {
+  '00045': JOB_TIER.GM, '00541': JOB_TIER.GM, '00641': JOB_TIER.GM,
+  '00647': JOB_TIER.SM, '00739': JOB_TIER.SM,
+  '00845': JOB_TIER.DM, '00846': JOB_TIER.DM, '00847': JOB_TIER.DM,
+  '10001': JOB_TIER.DM, '10002': JOB_TIER.DM, '20107': JOB_TIER.DM,
+};
 export const tierForJobCode = code => (code != null && _TIER_BY_CODE[String(code).trim()]) || JOB_TIER.UNCLASSIFIED;
 
 // Pure join: `rows` are shiftsForEmployeeSchedule()'s own output shape ({employmentId, jobTitle,
