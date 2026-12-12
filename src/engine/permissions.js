@@ -226,6 +226,20 @@ const MANAGER_PERMS = {
 // specific area, that is a one-line override here, not a reason to block shipping this baseline.
 const OFFICE_STAFF_PERMS = { ...MANAGER_PERMS };
 
+// ── Maintenance / IT-Tech / People & Training departments (owner ask, live, 2026-12-12) ────────
+// "I also have company maintenance team, it/tech team, people/training team and office staff" --
+// company-wide department teams, the same shape office_staff already is (a non-operational
+// utility role, not a store/district org-chart tier), so these three follow OFFICE_STAFF_PERMS'
+// own precedent exactly: a straight copy of MANAGER_PERMS as the conservative baseline, flagged
+// here (not asserted correct) because no permission spec beyond the team names was given. If any
+// of these three should see MORE or LESS than a manager in some specific area -- Maintenance
+// seeing FOB/inventory more broadly, IT/Tech seeing Data Manager/stream health, People & Training
+// seeing onboarding/roster tools -- that's a follow-up one-line override here, not a reason to
+// hold this baseline back.
+const MAINTENANCE_PERMS     = { ...MANAGER_PERMS };
+const IT_TECH_PERMS         = { ...MANAGER_PERMS };
+const PEOPLE_TRAINING_PERMS = { ...MANAGER_PERMS };
+
 // ── The 7-rung review-hierarchy ladder (dispatch #148) ─────────────────────────
 // SM/AM/DM (bottom, level 7) → GM → AS (`area_supervisor`, id reused from the old 3-tier stub --
 // same concept, same real profiles.role values) → OM → DO → VP → Owner/Developer (top, level 1).
@@ -358,6 +372,9 @@ export const ROLE_PERMISSION_TEMPLATES = {
   sm_am_dm:        SM_AM_DM_PERMS,
   manager:         MANAGER_PERMS,
   office_staff:    OFFICE_STAFF_PERMS,
+  maintenance:     MAINTENANCE_PERMS,
+  it_tech:         IT_TECH_PERMS,
+  people_training: PEOPLE_TRAINING_PERMS,
 };
 
 // ── Built-in roles ─────────────────────────────────────────────────────────────
@@ -422,6 +439,15 @@ export const DEFAULT_ROLES = applyTierPreset([
   // all) -- applyTierPreset above passes an unmapped role id through untouched, so this entry is
   // unaffected by the 5-tier preset, per this dispatch's own "don't touch that work" instruction.
   { id: 'office_staff',    label: 'Office Staff',     level: 7, color: '#94a3b8', system: false, permissions: OFFICE_STAFF_PERMS },
+  // Maintenance / IT-Tech / People & Training -- owner ask, live, 2026-12-12 (see
+  // MAINTENANCE_PERMS' own comment above for the judgment-call flag on their shared permission
+  // template). level:7, system:false -- same placement as office_staff immediately above: outside
+  // the store/district operational ladder entirely (never a staff_assignments target, never a
+  // buildDirectReports overseer/report, never in rbac-tier-preset.js's TIER_OF_ROLE map), company-
+  // wide department teams rather than a store/patch/district tier.
+  { id: 'maintenance',     label: 'Maintenance Department',      level: 7, color: '#eab308', system: false, permissions: MAINTENANCE_PERMS },
+  { id: 'it_tech',         label: 'IT/Tech Department',          level: 7, color: '#06b6d4', system: false, permissions: IT_TECH_PERMS },
+  { id: 'people_training', label: 'People and Training Department', level: 7, color: '#ec4899', system: false, permissions: PEOPLE_TRAINING_PERMS },
 ]);
 
 // ── "N levels above" resolver (dispatch #148) ──────────────────────────────────

@@ -150,8 +150,10 @@ export function buildEligibleRoster({
   // per the owner's own "my primary role should simply remain able to access everything" and
   // don't need a balance row of their own to use the app. 'office_staff' added 2026-12-06 (owner
   // ask) -- outside the operational ladder entirely, but still an ordinary employee who should be
-  // able to request/track their own Time Off like any manager-tier person.
-  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff']);
+  // able to request/track their own Time Off like any manager-tier person. 'maintenance'/
+  // 'it_tech'/'people_training' added 2026-12-12 (owner ask, live, same shape as office_staff --
+  // company-wide department teams, still ordinary employees who need Time Off).
+  const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training']);
   for (const p of profiles) {
     if (!ELIGIBLE_ROLES.has(p.role)) continue;
     // Merged/disabled (profile-merge dedup, 2026-12-12): a duplicate profile that's been merged

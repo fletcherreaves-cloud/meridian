@@ -61,11 +61,13 @@ describe('omGroups() -- seed default (real data, seeded 2026-12-08)', () => {
     expect(omGroups()).toBe(DEF_SETTINGS.omGroups);
   });
 
-  it('the seed has Ashley Podraza + Hugh Bonner (OK, 21 stores total) and Brad Denley (FL, 7 stores)', () => {
+  // 'Brad Denley' removed 2026-12-12 (owner, live) -- Florida structurally has no OM tier at all
+  // (unlike OK, which has both OM and AS layers below its DO); the real gap in FL is AS, which
+  // this map never represented in the first place. See omGroups' own seed comment.
+  it('the seed has Ashley Podraza + Hugh Bonner (OK, 21 stores total), no Florida entry', () => {
     const groups = DEF_SETTINGS.omGroups;
-    expect(Object.keys(groups).sort()).toEqual(['Ashley Podraza', 'Brad Denley', 'Hugh Bonner']);
+    expect(Object.keys(groups).sort()).toEqual(['Ashley Podraza', 'Hugh Bonner']);
     expect(groups['Ashley Podraza'].length + groups['Hugh Bonner'].length).toBe(21);
-    expect(groups['Brad Denley'].length).toBe(7);
   });
 });
 

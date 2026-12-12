@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.076', date:'2026-12-13', changes:[
+export default {version:'6.076', date:'2026-12-12', changes:[
   'Time Off: reconciled the newly-uploaded "2027 MCDOK Manager Benefit Guide" PDF against '
   + 'time-off-grants.js\'s GRANT_TABLE_BY_JOB_CODE. Verdict: every vacation-schedule step, '
   + 'PTO-days figure, and the GM/Area-Supervisor-only 3-holiday allotment already coded matches '

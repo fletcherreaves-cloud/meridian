@@ -17,7 +17,8 @@ create table if not exists public.profiles (
   email            text,
   role             text not null default 'manager'
                      check (role in ('admin', 'owner', 'vp', 'do', 'om', 'area_supervisor',
-                                      'gm', 'sm_am_dm', 'manager', 'office_staff')),
+                                      'gm', 'sm_am_dm', 'manager', 'office_staff',
+                                      'maintenance', 'it_tech', 'people_training')),
   -- accessible_locs: null = all stores; array = restrict to these store location codes
   accessible_locs  text[],
   org              text check (org in ('mcdok', 'emerald')),
@@ -106,7 +107,8 @@ alter table public.profiles add column if not exists person text;
 -- Idempotent: safe to re-run.
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check
-  check (role in ('admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff'));
+  check (role in ('admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff',
+                   'maintenance', 'it_tech', 'people_training'));
 
 -- Auto-create a profile row whenever a new user signs up
 create or replace function public.handle_new_user()
