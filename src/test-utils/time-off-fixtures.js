@@ -160,6 +160,20 @@ export function buildTimeOffFixture(opts = {}) {
   const officeStaffUser = mkProfile('office_staff', [officeStaffHome], `G${geid++}`);
   storeStaff[officeStaffHome].push(officeStaffUser);
 
+  // maintenance/it_tech/people_training (added 2026-12-12) -- same shape/same reason as
+  // office_staff immediately above: company-wide department teams, not store/district org-chart
+  // tiers, so a single ordinary store-scoped login each is enough to keep the "covers every role
+  // in DEFAULT_ROLES" completeness check true.
+  const maintenanceHome = org.stores[0].loc;
+  const maintenanceUser = mkProfile('maintenance', [maintenanceHome], `G${geid++}`);
+  storeStaff[maintenanceHome].push(maintenanceUser);
+  const itTechHome = org.stores[0].loc;
+  const itTechUser = mkProfile('it_tech', [itTechHome], `G${geid++}`);
+  storeStaff[itTechHome].push(itTechUser);
+  const peopleTrainingHome = org.stores[0].loc;
+  const peopleTrainingUser = mkProfile('people_training', [peopleTrainingHome], `G${geid++}`);
+  storeStaff[peopleTrainingHome].push(peopleTrainingUser);
+
   // ── staff_assignments (engine shape: start/end, not start_date/end_date) ──
   // Store targets carry ONE holder each (the GM) -- assignment-graph.js's own one-holder-per-target
   // model. AS/OM/DO/VP are linked through person-type targets (the reports-to graph):

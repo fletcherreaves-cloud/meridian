@@ -218,7 +218,10 @@ const DEF_SETTINGS={
     // Florida. The data below was always right; only the comment was wrong.)
     'Ryan Thorley':       ['3708','6972','10034','10915','24471','29760','31357','32525','33222','37566','43380','43701'],
     // '44689' added alongside predecessor 18213 -- same operator ("Owner" in the relocation
-    // instruction), per the supervisorGroups comment above.
+    // instruction), per the supervisorGroups comment above. '18213' stays listed here even though
+    // it closed (storeLifecycle 2026-11-10) -- per dispatch-224-operator-plumbing.test.js's own
+    // header, a closure is handled by storeLifecycle + operatorGroups()'s closed-store filtering
+    // (see constants.js's _filterClosedFromGroups), never by editing this seed.
     'Gary Mornhinweg':    ['5183','11657','18213','20475','33704','34222','44689'],
     'Rick/Kathy Thorley': ['5985','10422','13113','33109','35064'],
     // Emerald Arches — Florida (Jacob)
@@ -227,7 +230,9 @@ const DEF_SETTINGS={
   doGroups:{
     // MCDOK — Oklahoma (union of all 5 supervisorGroups OK patches)
     // '44689' added alongside predecessor 18213 (relocation, same DO), same reasoning as
-    // supervisorGroups/operators above.
+    // supervisorGroups/operators above. '18213' stays listed here even though it closed
+    // (storeLifecycle 2026-11-10) -- doGroups()'s closed-store filtering (see constants.js's
+    // _filterClosedFromGroups) handles that, never a seed edit.
     'Hugh Bonner':  ['3708','6972','24471','32525','5183','18213','29760','33222','5985','10422','13113','33109','43380','10915','33704','34222','35064','11657','20475','31357','44689'],
     // Emerald Arches — Florida. Brad Denley is ALSO a Supervisor for a 3-store subset of these
     // same 7 (see supervisorGroups above) — intentional dual role, not a bug to reconcile.
@@ -242,10 +247,16 @@ const DEF_SETTINGS={
     // current org chart, not a placeholder; do not "fix" it by removing the DO's own OM rows.
     // OK total (21) + FL total (7) = 28, matching doGroups' own 21+7 split exactly.
     'Ashley Podraza':['3708','5985','6972','10422','13113','24471','32525','33109','35064','43380'],
+    // '18213' stays listed here even though it closed (storeLifecycle 2026-11-10) -- omGroups()'s
+    // closed-store filtering (see constants.js's _filterClosedFromGroups) handles that, never a
+    // seed edit.
     'Hugh Bonner':    ['5183','10915','11657','18213','20475','29760','31357','33222','33704','34222','44689'],
-    // Emerald Arches — Florida. Brad Denley is ALSO the DO for all 7 of these same stores (see
-    // doGroups above) — vacant-OM-covered-by-DO, same pattern as the OK stores above.
-    'Brad Denley':    ['6178','6838','10034','35242','37566','38609','43701']
+    // 'Brad Denley' removed 2026-12-12 (owner, live) -- Florida structurally has no OM tier at
+    // all (unlike OK, which has both OM and AS layers below its DO). The real gap in FL is AS,
+    // not OM: Brad (DO) personally covers AS duty for 3 of the 7 FL stores (35242/38609/43701,
+    // the ones Mary Ratliff doesn't cover) -- hiring another AS for those 3 would let Brad be
+    // strictly DO. That's a different, lower tier than this omGroups map covers, so it's NOT
+    // represented here -- see supervisorGroups/orgAssignments for the real, current AS coverage.
   },
   // storeLifecycle (dispatch 2026-10-14, Lindsay 18213 -> 44689 relocation) -- {loc: 'YYYY-MM-DD'}
   // map of a store's LAST DAY OF OPERATION. Exact dates for this transition were not final when
@@ -920,7 +931,7 @@ function groupsAt(date, list) {
   return out;
 }
 // CURRENT org (as-of today) — what all the panels read.
-function supervisorGroups() { return groupsAt(_dstr(new Date()), orgAssignments()); }
+function supervisorGroups() { return _filterClosedFromGroups(groupsAt(_dstr(new Date()), orgAssignments())); }
 
 // Live-first supervisor-of-ONE-store lookup (dispatch #139 — "Mary missing in Crew Schedule").
 // Every patch-scoped filter/grouping/picker should resolve a store's current supervisor through
@@ -954,12 +965,14 @@ function isStoreClosedOn(loc, storeLifecycle, asOf) {
   return _dstr(asOf) >= closedDate;
 }
 // Filters a list of loc ids (or {loc,...} objects) down to stores not yet closed as of `asOf`.
-// Deliberately NOT wired into every store-roster call site in the app (STORE_NAMES/DEFAULT_TARGETS
-// are read directly via Object.keys(...) in ~50+ files) -- that sweep is unscoped follow-up work,
-// not part of this dispatch. Wired into src/features/smart-targets.js's roster as the first real
-// consumer; a closed store's full history stays visible everywhere else (Store Dashboard,
-// Analytics, drilldowns) since that data remains real and worth keeping, just excluded from
-// "current operations" rosters like this one.
+// NOT wired into every store-roster call site in the app (STORE_NAMES/DEFAULT_TARGETS are read
+// directly via Object.keys(...) in ~50+ files) -- that sweep is unscoped follow-up work. It IS
+// wired into src/features/smart-targets.js's roster, and (via _filterClosedFromGroups below) into
+// every "current org" accessor -- supervisorGroups()/doGroups()/omGroups()/operatorGroups() --
+// since those are explicitly documented as CURRENT-as-of-today answers, the same category this
+// function's own name describes. A closed store's full history stays visible everywhere else
+// (Store Dashboard, Analytics, drilldowns) since that data remains real and worth keeping, just
+// excluded from "current operations" rosters like these.
 function activeStoreIds(ids, storeLifecycle, asOf) {
   const cutoff = _dstr(asOf || new Date());
   return (ids || []).filter(x => !isStoreClosedOn(typeof x === 'string' ? x : x.loc, storeLifecycle, cutoff));
@@ -973,6 +986,36 @@ function isStoreNotYetOpenOn(loc, storeOpenDates, asOf) {
   return _dstr(asOf) < openDate;
 }
 
+// Live-synced storeLifecycle singleton (2026-12-12 follow-on to the above) -- mirrors
+// doGroups()/omGroups()'s own live-or-seed pattern exactly (App.js calls setLiveStoreLifecycle()
+// from the same settings-sync useEffect that already calls setLiveDoGroups/setLiveOmGroups/
+// setLiveOperators/setLiveSupervisorGroups). Exists so a store's real close date -- set once via
+// Settings -> Store Status -- is the SINGLE place that needs editing when a store closes.
+// Concretely, the chain this closes: the owner noted store 18213 (closed 2026-11-10,
+// storeLifecycle already correct) was still showing up in Hugh Bonner's OM/DO coverage and Gary
+// Mornhinweg's operator coverage -- and the right fix, per this file's own standing "closure lives
+// in storeLifecycle, not by editing the group maps" convention (see activeStoreIds' header and
+// dispatch-224-operator-plumbing.test.js's own comment on this exact point), is to filter the
+// CURRENT-org accessors by storeLifecycle, not to hand-edit each name's loc array -- a one-off
+// edit would silently need repeating for every future closure and every group map a person
+// happens to be listed under.
+let _liveStoreLifecycle = null;
+function setLiveStoreLifecycle(m) { if (m && typeof m === 'object' && Object.keys(m).length) _liveStoreLifecycle = m; }
+function _currentStoreLifecycle() { return _liveStoreLifecycle || DEF_SETTINGS.storeLifecycle; }
+// Shared by supervisorGroups()/doGroups()/omGroups()/operatorGroups(): filters every group's loc
+// array down to not-yet-closed stores, via the SAME activeStoreIds() smart-targets.js already
+// uses. Returns `groups` UNCHANGED (same object reference) when nothing is closed, so the existing
+// `toBe(DEF_SETTINGS.xGroups)` reference-equality tests these four accessors already had keep
+// passing unchanged in the (today, default) case where no store has closed.
+function _filterClosedFromGroups(groups) {
+  const lifecycle = _currentStoreLifecycle();
+  if (!lifecycle || !Object.keys(lifecycle).length) return groups;
+  const today = new Date();
+  const out = {};
+  for (const [name, locs] of Object.entries(groups || {})) out[name] = activeStoreIds(locs, lifecycle, today);
+  return out;
+}
+
 // ── Operator: live flat map (dispatch #224 Task 1) ────────────────────────────
 // Owner/operator groups mirror the SHAPE of supervisorGroups()/setLiveSupervisorGroups() above —
 // a flat { operator: [locs] } map, live-settable, seeded from DEF_SETTINGS.operators — but
@@ -984,8 +1027,8 @@ function isStoreNotYetOpenOn(loc, storeOpenDates, asOf) {
 // promote this to whoRan/groupsAt, not before.
 let _liveOperatorGroups = null;   // null = "use the DEF_SETTINGS.operators seed" (same convention as _liveSupervisorGroups)
 function setLiveOperators(g) { if (g && typeof g === 'object' && Object.keys(g).length) _liveOperatorGroups = g; }
-// CURRENT operator map (live-or-seed) — what every consumer reads.
-function operatorGroups() { return _liveOperatorGroups || DEF_SETTINGS.operators; }
+// CURRENT operator map (live-or-seed), closed stores filtered out — what every consumer reads.
+function operatorGroups() { return _filterClosedFromGroups(_liveOperatorGroups || DEF_SETTINGS.operators); }
 // Live-first operator-of-ONE-store lookup, mirroring supervisorOf()'s own resolution shape:
 // supervisorOf() scans an effective-dated assignment LIST (whoRan()); operators have no such list
 // (see the flat-map note above), so this linear-scans the flat { operator: [locs] } map directly —
@@ -1016,8 +1059,8 @@ let _liveDoGroups = null;
 let _liveOmGroups = null;
 function setLiveDoGroups(g) { if (g && typeof g === 'object' && Object.keys(g).length) _liveDoGroups = g; }
 function setLiveOmGroups(g) { if (g && typeof g === 'object' && Object.keys(g).length) _liveOmGroups = g; }
-function doGroups() { return _liveDoGroups || DEF_SETTINGS.doGroups; }
-function omGroups() { return _liveOmGroups || DEF_SETTINGS.omGroups; }
+function doGroups() { return _filterClosedFromGroups(_liveDoGroups || DEF_SETTINGS.doGroups); }
+function omGroups() { return _filterClosedFromGroups(_liveOmGroups || DEF_SETTINGS.omGroups); }
 
 // ── Store registry: Supabase-with-constants-fallback (Track-B onboarding plumbing) ──
 // STORE_NAMES/DEFAULT_TARGETS below are the seed (this owner's known-good values, and the
@@ -1043,4 +1086,4 @@ function setLiveDefaultTargets(targets) {
 // reviews.reviewee_loc/orgAssignments() are unpadded, e.g. "3708") -- reusing this one
 // definition rather than a second copy, per the standing "check whether a helper exists
 // before writing one" rule (dispatch16, 2026-08-17).
-export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };
+export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };

@@ -2668,7 +2668,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const presentRoles = useMemo(() => {
     const s = new Set();
     for (const r of roster) if (r.role) s.add(r.role);
-    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'om', 'do', 'vp'].filter(id => s.has(id));
+    return ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'om', 'do', 'vp'].filter(id => s.has(id));
   }, [roster]);
   // Tier pills (owner ask, 2026-12-08: "need to add sort pill for department manager/assistant
   // manager and one for shift manager (cert. swing manager)") -- these are NOT the Meridian

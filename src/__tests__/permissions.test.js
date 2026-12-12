@@ -26,7 +26,12 @@ describe('permissions.js — DEFAULT_ROLES shape', () => {
     // office_staff added 2026-12-06 (owner ask) -- a utility role outside the review-hierarchy
     // ladder, same shape as admin/manager, not one of the 7 ladder rungs.
     expect(ids).toContain('office_staff');
-    expect(ids.length).toBe(10); // 7 ladder rungs + admin + manager + office_staff, no duplicates
+    // maintenance/it_tech/people_training added 2026-12-12 (owner ask, live) -- same shape as
+    // office_staff: company-wide department teams, not ladder rungs.
+    expect(ids).toContain('maintenance');
+    expect(ids).toContain('it_tech');
+    expect(ids).toContain('people_training');
+    expect(ids.length).toBe(13); // 7 ladder rungs + admin + manager + office_staff + 3 new department roles, no duplicates
     expect(new Set(ids).size).toBe(ids.length); // every id is unique
   });
 

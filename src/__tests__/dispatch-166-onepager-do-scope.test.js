@@ -99,7 +99,10 @@ describe("dispatch #166 -- Leadership One-Pager's DO/OM scope tiers", () => {
   // skips rendering it while empty, same as the DO/Operator dropdowns would). Seeded with real
   // OM data 2026-12-08 from the owner's updated org structure file -- the guard now has
   // something to render, same shape as the DO dropdown test above.
-  it('renders an OM dropdown listing Ashley Podraza, Hugh Bonner, and Brad Denley', async () => {
+  // Brad Denley removed 2026-12-12 (owner, live) -- Florida structurally has no OM tier at all
+  // (unlike OK, which has both OM and AS layers below its DO); the real gap in FL is AS, which
+  // this OM dropdown never represented in the first place.
+  it('renders an OM dropdown listing Ashley Podraza and Hugh Bonner, no Florida entry', async () => {
     await renderPanel(root);
     const omSelect = [...container.querySelectorAll('select')]
       .find(s => [...s.options].some(o => o.textContent === 'OM…'));
@@ -107,6 +110,6 @@ describe("dispatch #166 -- Leadership One-Pager's DO/OM scope tiers", () => {
     const optionLabels = [...omSelect.options].map(o => o.textContent);
     expect(optionLabels).toContain('Ashley Podraza');
     expect(optionLabels).toContain('Hugh Bonner');
-    expect(optionLabels).toContain('Brad Denley');
+    expect(optionLabels).not.toContain('Brad Denley');
   });
 });
