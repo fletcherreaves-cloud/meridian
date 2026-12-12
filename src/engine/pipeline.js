@@ -9,7 +9,7 @@ import { analyzeRegisterAudit } from '../utils/register-audit.js';
 import { parseInventoryData, parseOnHandData, parseVarianceData } from '../parsers/inventory-parse.js';
 import { STORE_STAFF, CONTACTS } from '../features/morning-brief.js';
 import { fPct, f$ } from '../utils/fmt.js';
-import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor } from '../parsers/index.js';
+import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor, lastDateFromFilename } from '../parsers/index.js';
 import { saveMonthlyTargets, saveYearlyTargets } from '../lib/supabase.js';
 import { resolveLaborTarget } from './labor-basis.js';
 import { tolStatusesForStore } from './tolerance-status.js';
@@ -144,9 +144,19 @@ function buildDS(workbooks){
       else if(type==='register')ds.auditRows.push(...parseRegisterAudit(wb));
       else if(type==='trends') ds.trendsRows.push(...parseTrends(wb));
     else if(type==='dar') {
-      // Extract date from filename: Daily_Activity_Report_YYYYMMDD.xlsx
-      const dm = (filename||'').match(/(\d{8})/);
-      const dateHint = dm ? new Date(dm[1].slice(0,4)+'-'+dm[1].slice(4,6)+'-'+dm[1].slice(6,8)+'T12:00:00') : new Date();
+      // Extract date from filename. The real QSRSoft export name is
+      // 'Daily_Activity_Report_YYYY-MM-DD_<n>.xlsx' (hyphenated, trailing sequence number) --
+      // an older '...YYYYMMDD.xlsx' (no separators) form is also accepted for compatibility.
+      // lastDateFromFilename() already exists for exactly this and handles the real hyphenated
+      // name (and takes the LAST YYYY-MM-DD match, so a trailing '_1' never gets misread as a
+      // date); only fall further back to the legacy 8-digit form, then to today, if neither
+      // matches. Found 2026-12-12: this previously only matched the legacy form, so every
+      // hyphenated-name upload silently dated itself 'today' instead of the report's real date.
+      const iso = lastDateFromFilename(filename||'');
+      const dm = !iso && (filename||'').match(/(\d{8})/);
+      const dateHint = iso ? new Date(iso+'T12:00:00')
+        : dm ? new Date(dm[1].slice(0,4)+'-'+dm[1].slice(4,6)+'-'+dm[1].slice(6,8)+'T12:00:00')
+        : new Date();
       ds.darRows.push(...parseDARData(wb, dateHint));
     }
     else if(type==='pmix') {
@@ -781,8 +791,12 @@ function mergeDS(existing, wb, type, filename) {
     else if(type==='onhand'){if(!ds.onHandRows)ds.onHandRows=[];const or=parseOnHandData(wb,filename||'');if(or.length)ds.onHandRows.push(...or);}
     else if(type==='variance'){if(!ds.varianceRows)ds.varianceRows=[];const vr=parseVarianceData(wb,filename||'');if(vr.length)ds.varianceRows.push(...vr);}
     else if(type==='dar'){
-      const dm=(filename||'').match(/(\d{8})/);
-      const dh=dm?new Date(dm[1].slice(0,4)+'-'+dm[1].slice(4,6)+'-'+dm[1].slice(6,8)+'T12:00:00'):new Date();
+      // Same filename-date fix as the other 'dar' branch above -- see its comment.
+      const iso=lastDateFromFilename(filename||'');
+      const dm=!iso&&(filename||'').match(/(\d{8})/);
+      const dh=iso?new Date(iso+'T12:00:00')
+        :dm?new Date(dm[1].slice(0,4)+'-'+dm[1].slice(4,6)+'-'+dm[1].slice(6,8)+'T12:00:00')
+        :new Date();
       if(!ds.darRows)ds.darRows=[];
       ds.darRows.push(...parseDARData(wb,dh));
     }
