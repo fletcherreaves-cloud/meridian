@@ -378,7 +378,10 @@ export const PANELS = [
   // correlation-discovery tools. The real component (LiveOpsTab) is unchanged, still defined in
   // src/views/signals.js and imported into src/views/live-ops.js's LiveOpsPanel wrapper --
   // only where/how it renders moved, not its internals.
-  { id:'live-ops', label:'Live Ops', icon:'⚡', perm:'analytics.store', kind:'nav', section:'daily', route:true },
+  // Relabeled "Daily Activity Feed" (owner ask, 2026-12-13, "for consistency with users") --
+  // label-only, same precedent as Guest Voice's 2026-12-09 rename: the id/route/perm/section and
+  // every internal identifier (LiveOpsTab, LiveOpsPanel, liveOpsExportSpec, etc.) are unchanged.
+  { id:'live-ops', label:'Daily Activity Feed', icon:'⚡', perm:'analytics.store', kind:'nav', section:'daily', route:true },
   // 'leader-one-pager' (Leadership One-Pager) retired here (dispatch #190, owner-approved
   // 2026-08-10 decision list) — merged into 'above-store' (Above-Store One-Pager) below, behind
   // a Rollup/Leadership scope selector inside AboveStoreOnePager. Its content (cascade selector,

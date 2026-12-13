@@ -231,17 +231,17 @@ describe('Signals: Scanner/Signal Lab only at District/Executive', () => {
     return [...container.querySelectorAll('button')].map(b => b.textContent);
   };
 
-  it.each(['gm', 'area_supervisor'])('%s: tab bar has no Live Ops (relocated) and no Scanner / Signal Lab / Graveyard', async (roleId) => {
+  it.each(['gm', 'area_supervisor'])('%s: tab bar has no Daily Activity Feed (relocated) and no Scanner / Signal Lab / Graveyard', async (roleId) => {
     const btns = await renderSignals(roleId, 'projacc');
-    expect(btns.some(t => t.includes('Live Ops'))).toBe(false);
+    expect(btns.some(t => t.includes('Daily Activity Feed'))).toBe(false);
     expect(btns.some(t => t.includes('Scanner'))).toBe(false);
     expect(btns.some(t => t.startsWith('Signal Lab'))).toBe(false);
     expect(btns.some(t => t.includes('Graveyard'))).toBe(false);
   });
 
-  it.each(['om', 'vp'])('%s: tab bar includes Scanner and Signal Lab, but no Live Ops (relocated)', async (roleId) => {
+  it.each(['om', 'vp'])('%s: tab bar includes Scanner and Signal Lab, but no Daily Activity Feed (relocated)', async (roleId) => {
     const btns = await renderSignals(roleId, 'projacc');
-    expect(btns.some(t => t.includes('Live Ops'))).toBe(false);
+    expect(btns.some(t => t.includes('Daily Activity Feed'))).toBe(false);
     expect(btns).toContain('🔎 Scanner');
     expect(btns.some(t => t.startsWith('Signal Lab'))).toBe(true);
   });

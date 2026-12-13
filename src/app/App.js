@@ -6072,7 +6072,7 @@ function App() {
       // Signals case just above (and for MorningBriefPanel/CuratedHomePanel below) -- no new
       // prop plumbing needed.
       routePanel==='live-ops'&&h(RoutePanelShell,{
-        title:'⚡ Live Ops',
+        title:'⚡ Daily Activity Feed',
         onBack:()=>goBack(),
       }, h(LiveOpsPanel,{darRows,refreshDar,userRole:effectiveRole,isDeveloper})),
       routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goBack()}),
