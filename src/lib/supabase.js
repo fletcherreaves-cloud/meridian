@@ -547,18 +547,31 @@ export async function saveMonthlyTargets(targets, year, month) {
     data_source: null,
     updated_at: new Date().toISOString(),
   }));
-  let { error } = await supabase
-    .from('monthly_targets')
-    .upsert(rows, { onConflict: 'loc,year,month' });
-  // Resilient to a not-yet-migrated table: if data_source doesn't exist yet (owner hasn't run
-  // schema-monthly-targets-data-source-flag.sql), retry without it rather than let one missing
-  // column reject the whole batch — the exact "every upload silently failing" shape dispatch
-  // #164's labor_pct/fob_bonus_base_pct migration hit (see
-  // memory/finding-monthly-targets-save-silently-broken-2026-10-02.md). Self-heals once run.
-  if (error && /column .*data_source.* does not exist|'data_source' column|column "data_source"/i.test(error.message || '')) {
-    const rowsNoFlag = rows.map(({ data_source, ...rest }) => rest);
-    ({ error } = await supabase.from('monthly_targets').upsert(rowsNoFlag, { onConflict: 'loc,year,month' }));
-    if (!error) console.warn('[monthly_targets] saved WITHOUT data_source — run schema-monthly-targets-data-source-flag.sql to enable the reconstruction-flag UI');
+  // Resilient to a not-yet-migrated table: dispatch #164's labor_pct/fob_bonus_base_pct
+  // migration shipped in code before the matching ALTER TABLE was ever run against the live
+  // database, and because this upsert sends every row's full field set in ONE batch, PostgREST
+  // rejected the WHOLE batch for EVERY store the instant any row referenced a column the schema
+  // didn't have yet — every monthly-targets upload silently failed until the owner happened to
+  // notice October's numbers never showing up
+  // (memory/finding-monthly-targets-save-silently-broken-2026-10-02.md). The fix at the time
+  // only retried around `data_source` specifically; generalized here to retry around WHATEVER
+  // column PostgREST names (PGRST204's "Could not find the 'X' column of 'monthly_targets'"),
+  // looping (bounded) so more than one simultaneously-missing column still self-heals instead
+  // of failing the batch outright — the exact shape this has already broken in twice.
+  let rowsToSend = rows;
+  let error = null;
+  const droppedCols = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    ({ error } = await supabase.from('monthly_targets').upsert(rowsToSend, { onConflict: 'loc,year,month' }));
+    if (!error) break;
+    const m = /column\s+["']([a-z_]+)["']\s+of relation|find the\s+["']([a-z_]+)["']\s+column/i.exec(error.message || '');
+    const missingCol = m && (m[1] || m[2]);
+    if (!missingCol || !(missingCol in rowsToSend[0])) break; // not a self-healable column miss
+    droppedCols.push(missingCol);
+    rowsToSend = rowsToSend.map(r => { const { [missingCol]: _drop, ...rest } = r; return rest; });
+  }
+  if (!error && droppedCols.length) {
+    console.warn(`[monthly_targets] saved WITHOUT ${droppedCols.join(', ')} — run the matching schema-monthly-targets-*.sql migration(s) in Supabase to stop losing ${droppedCols.length===1?'this field':'these fields'}.`);
   }
   if (error) {
     if (error.message?.includes('relation') || error.code === '42P01') {

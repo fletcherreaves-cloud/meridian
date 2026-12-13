@@ -97,7 +97,12 @@ function scopeBands(stationKey, locs) {
 const STATION_FIELDS = [
   { key:'dt',      label:'Drive-Thru',    icon:'🚗', us:['dt_untilserve'], store:['dt_untilstore'], held:['dt_heldtime'], cnt:['dt_trans_cnt'] },
   { key:'fc',      label:'Front Counter', icon:'🧾', us:['fc_untilserve'], cnt:['fc_trans_cnt'] },
-  { key:'kitchen', label:'Kitchen (MFY)', icon:'🍔', us:['mfy1_untilserve','mfy2_untilserve'], cnt:['mfy1_trans_cnt','mfy2_trans_cnt'] },
+  // Panel Readiness triage Batch 1 (2026-12-13, owner note: real icons for Lane/Front
+  // Counter/KVS/Beverage) -- was 🍔 (generic food), which reads as "menu item" rather than
+  // "kitchen video/make-line system" the way DT's 🚗/Front Counter's 🧾/Beverage's 🥤 already
+  // read as their own station. 🖥️ matches KVS (Kitchen Video Screen) by name; label text
+  // itself ("Kitchen (MFY)") is unchanged -- icon only, per this item's own cosmetic scope.
+  { key:'kitchen', label:'Kitchen (MFY)', icon:'🖥️', us:['mfy1_untilserve','mfy2_untilserve'], cnt:['mfy1_trans_cnt','mfy2_trans_cnt'] },
   { key:'bev',     label:'Beverage',      icon:'🥤', us:['bev_untilserve'], cnt:['bev_trans_cnt'] },
 ];
 

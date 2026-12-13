@@ -10,7 +10,7 @@ import { InfoIcon, fetchWx, getForecastWeather, gcCrossCheck, locRows, _wxCache 
 import { computeSmartTarget, peerBaselinesFor } from '../engine/smart-targets-model.js';
 import { robustBaseline, dollarWeightedRatio, median as _median } from '../utils/stats.js';
 import { matchedVsLY, lyQuality } from '../engine/vs-ly.js';
-import { metricAvg, metricRate, metricSeries as _msSeries, ensureLazyFill } from '../engine/metric-source.js';
+import { metricAvg, metricRate, metricSeries as _msSeries, ensureLazyFill, ensureLazyFillWide } from '../engine/metric-source.js';
 import { diagnoseMiss, lookupMissEvent, CauseLinks } from '../engine/why.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
@@ -2651,6 +2651,20 @@ function RankingTab({stores, ds, settings, dateRange, onDateChange, defaultMetri
   const [groupDim, setGroupDim] = useState('store');   // store | patch | operator | state (Notes 25 #5)
   // Sync if defaultMetric changes (when opened from different nav sources)
   React.useEffect(()=>{if(defaultMetric)setMetric(defaultMetric);},[defaultMetric]);
+  // 2026-12-13 fix (Panel Readiness Triage Batch 3) — "🔰 New store" was showing on EVERY
+  // location on the GC-vs-LY ranking, not just genuinely new ones. Root cause: lyQuality()/
+  // firstRealTradingDate() (engine/vs-ly.js) look for a store's real grand-opening in
+  // ds.qsrActSummaryRows (eager-loaded only 60 days — App.js's own _stQsrsoftActSummary
+  // default) with laborRows as fallback, but that field is ALSO only eager-loaded 400 days
+  // (App.js's own wideLoaders comment on laborRows) unless something calls
+  // ensureLazyFillWide('laborRows') -- this panel never did. So for every established store,
+  // the earliest day found within that narrow window reads as "the grand opening" itself,
+  // computing monthsOld around 1-13 (the window's own width), always under the 24-month
+  // honeymoon threshold -- flagging literally everyone, old or new, as "New store." Mirrors
+  // the exact fix the Records panel already uses for the identical "needs real 2022+ depth"
+  // need (same wideLoaders.laborRows entry, same ensureLazyFillWide call) -- not a new
+  // mechanism. Scoped to metric==='gc' since that's the only place this comparison runs.
+  React.useEffect(()=>{ if(metric==='gc') ensureLazyFillWide('laborRows'); },[metric]);
   // Pre-compute GC vs LY per store using dateRange
   const addDR=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x;};
   // Self-contained local date range — NOT dependent on App-level dateRange round-trip

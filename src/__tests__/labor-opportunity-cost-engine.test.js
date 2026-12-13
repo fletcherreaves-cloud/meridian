@@ -20,7 +20,9 @@ function buildFixture() {
     // oppCostDollar = actVsNeed * avgRate = -5 * 25 = -$125/day
     // actVsSched = actHrs - schedHrs = 50 - 55 = -5 hrs/day; actVsSchedOpp = -5 * 25 = -$125/day
     // spph = sales / actHrs = 5000 / 50 = $100/hr
-    qsrActSummaryRows.push({ loc: '3708', date: D(i), actVsNeed: -5, actHrs: 50, sales: 5000 });
+    // tpph = gc / actHrs = 250 / 50 = 5.0 (derive-only, same as spph -- no precomputed tpph
+    // field on any source here, so this exercises metric-source.js's gc÷actHrs fallback).
+    qsrActSummaryRows.push({ loc: '3708', date: D(i), actVsNeed: -5, actHrs: 50, sales: 5000, gc: 250 });
     schedRows.push({ loc: '3708', date: D(i), schedTotHrs: 55 });
     laborRows.push({ loc: '3708', date: D(i), laborPct: 0.25 });
     opsLaborRows.push({ loc: '3708', date: D(i), otDollar: 80 });
@@ -46,7 +48,16 @@ describe('buildLaborOpportunityCostReport', () => {
     expect(r.actVsSchedOppTotal).toBeCloseTo(-500, 1); // -125 * 4
     expect(r.actVsNeedAvgHrs).toBeCloseTo(-5, 1); // mean, not summed
     expect(r.actVsSchedAvgHrs).toBeCloseTo(-5, 1);
+    expect(r.tpphAvg).toBeCloseTo(5, 1);
     expect(r.spphAvg).toBeCloseTo(100, 1);
+  });
+
+  // Panel Readiness triage Batch 1 (2026-12-13, owner note: "show TPPH ahead of SPPH") --
+  // tpphAvg must sit immediately before spphAvg in the documented column order, since that
+  // order is what the panel's table/CSV export and LABOR_OPP_DAILY_KEYS both render from.
+  it('orders tpphAvg immediately before spphAvg in LABOR_OPP_COLUMNS', () => {
+    const keys = LABOR_OPP_COLUMNS.map(c => c.key);
+    expect(keys.indexOf('tpphAvg')).toBe(keys.indexOf('spphAvg') - 1);
   });
 
   it('falls back to ds.storeIds when no locs given', () => {

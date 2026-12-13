@@ -68,13 +68,19 @@ export function DtOepeReportPanel({ ds, stores, onClose }) {
           h('table', { style: { width: '100%', borderCollapse: 'collapse', fontSize: '10px', minWidth: 680 } },
             h('thead', null, h('tr', null,
               h(SortTh, { label: 'Store', colKey: 'name', sortKey, sortDir, onSort, style: { position: 'sticky', left: 0, background: 'var(--surf)' } }),
-              ...DT_OEPE_WINDOW_COLS.map(c => h(SortTh, { key: c.key, label: c.label, colKey: c.key, sortKey, sortDir, onSort, align: 'right' })),
+              // Panel Readiness triage Batch 1 (2026-12-13, owner note: "bold the column for
+              // the currently-selected period") -- MTD is the one window still actively
+              // filling as of the report's "as of" date; the other five (LM/Last 30/45/90/YTD)
+              // are all completed/trailing comparison windows. Bolded, not re-colored, so it
+              // reads as "this is where we are right now" without implying a verdict.
+              ...DT_OEPE_WINDOW_COLS.map(c => h(SortTh, { key: c.key, label: c.label, colKey: c.key, sortKey, sortDir, onSort, align: 'right',
+                style: c.key === 'mtd' ? { color: 'var(--text)', fontWeight: 800 } : undefined })),
               h('th', { style: { padding: '5px 8px' } }, ''),
             )),
             h('tbody', null, ...sorted.map((r, i) =>
               tr({ key: r.loc, style: { borderBottom: '.5px solid var(--bdr)', background: i % 2 ? 'var(--surf2)' : 'transparent' } },
                 td({ style: { padding: '5px 8px', fontWeight: 600, color: 'var(--text)', whiteSpace: 'nowrap', position: 'sticky', left: 0, background: i % 2 ? 'var(--surf2)' : 'var(--surf)' } }, r.name),
-                ...DT_OEPE_WINDOW_COLS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: 'var(--text2)' } }, _fmtSec(r[c.key]))),
+                ...DT_OEPE_WINDOW_COLS.map(c => td({ key: c.key, style: { padding: '5px 8px', textAlign: 'right', fontFamily: 'var(--mono)', color: c.key === 'mtd' ? 'var(--text)' : 'var(--text2)', fontWeight: c.key === 'mtd' ? 700 : 400 } }, _fmtSec(r[c.key]))),
                 td({ style: { padding: '5px 8px' } }, btn({ className: 'btn btn-sm', onClick: () => setDrillLoc(drillLoc === r.loc ? null : r.loc) }, drillLoc === r.loc ? 'Hide days' : 'Days')),
               ),
             )),
