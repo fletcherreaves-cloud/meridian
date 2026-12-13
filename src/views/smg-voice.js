@@ -16,6 +16,7 @@ import { LocationSelector } from '../components/PanelControls.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { printHtml } from '../utils/print-html.js';
+import { statusFill } from '../components/PersonBadge.js';
 
 const h = React.createElement;
 
@@ -596,6 +597,20 @@ function vpColor(val, m) {
   return val <= (m.yellowAbove || 5) ? '#10b981' : val <= (m.redAbove || 10) ? '#f59e0b' : '#ef4444';
 }
 
+// Daybreak heatmap pass (2026-12-13) — this file's two metric grids (VoicePerfPanel's `tdNum`,
+// DaypartPanel's `cell` below) colored a cell by taking `vpColor`'s hex literal and concatenating
+// a hex alpha suffix onto it (`vpColor(val,m)+'18'`/`col+'22'`) — the exact "faded" 10-13% tint
+// look the owner flagged (Swing Alarm banners, then "anywhere else we are using the faded/pastel
+// look"). `vpColor` only ever returns one of 3 known hex literals or the literal string
+// 'var(--text3)' (see src/__tests__/ratchet-color-alpha-concat.test.js's own trace of this exact
+// function) — this maps those 3 literals onto StatusPill's tone vocabulary so both grids can use
+// `statusFill()` (PersonBadge.js) for a solid fill + matching on-fill text instead, same move
+// patch-heatmap.js's grid just made. Converting these also DROPS the two `+'18'`/`+'22'` concat
+// sites the ratchet above was counting — its own CEILING is lowered in the same commit, per
+// that test's documented self-upkeep contract.
+const VP_COLOR_TONE = { '#10b981': 'good', '#f59e0b': 'warn', '#ef4444': 'crit' };
+function vpTone(val, m) { return VP_COLOR_TONE[vpColor(val, m)] || null; }
+
 function VoicePerfPanel({ rows, stores, inScope, storeSel }) {
   const { useState, useMemo } = React;
   const scoped = rows.filter(r => (!inScope || inScope(r.loc)) && (!storeSel || storeSel === 'all' || _normLoc(r.loc) === _normLoc(storeSel)));
@@ -712,11 +727,14 @@ function VoicePerfPanel({ rows, stores, inScope, storeSel }) {
   const thStyle = { padding: '7px 6px', textAlign: 'center', fontSize: 9, fontWeight: 700,
     color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.3px',
     borderRight: '1px solid var(--bdr)', borderBottom: '2px solid var(--bdr)', cursor: 'pointer', whiteSpace: 'nowrap' };
-  const tdNum = (val, m) => h('td', {
-    style: { padding: '5px 6px', textAlign: 'center', fontSize: 11, fontWeight: 700,
-      color: vpColor(val, m), background: vpColor(val, m) === 'var(--text3)' ? 'transparent' : vpColor(val, m) + '18',
-      borderRight: '1px solid var(--bdr)' }
-  }, val != null ? val + '%' : '—');
+  const tdNum = (val, m) => {
+    const tone = vpTone(val, m);
+    const { bg, fg } = tone ? statusFill(tone) : { bg: 'transparent', fg: 'var(--text3)' };
+    return h('td', {
+      style: { padding: '5px 6px', textAlign: 'center', fontSize: 11, fontWeight: 700,
+        color: fg, background: bg, borderRight: '1px solid var(--bdr)' }
+    }, val != null ? val + '%' : '—');
+  };
 
   const TYPE_LABELS = { monthly: 'Monthly', trailing90: 'Trailing 90d', ytd: 'Year-to-Date' };
 
@@ -903,9 +921,10 @@ function DaypartPanel({ rows, stores, inScope, storeSel, nameOf }) {
   // Key by (metric, daypart) — NOT by value — so repeated %s across dayparts
   // don't collide into stray duplicate cells past the 6 columns.
   const cell = (val, m, d) => {
-    const col = vpColor(val, m);
+    const tone = vpTone(val, m);
+    const { bg, fg } = tone ? statusFill(tone) : { bg: 'transparent', fg: 'var(--text3)' };
     return h('td', { key: m.key + '|' + d, style: { padding: '7px 8px', textAlign: 'center', fontSize: 12, fontWeight: 700,
-      color: col, background: col === 'var(--text3)' ? 'transparent' : col + '22', borderRight: '1px solid var(--bdr)' } },
+      color: fg, background: bg, borderRight: '1px solid var(--bdr)' } },
       val != null ? val + '%' : '—');
   };
   const pfmt = p => { if (!p) return ''; const [y, m] = p.split('-'); return new Date(+y, +m - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }); };

@@ -24,16 +24,20 @@
 // DOWN from here (converted to withAlpha), never creep back up unnoticed with a new call site
 // that will silently break on the same day.
 //
-// src/views/smg-voice.js was investigated by name per this ratchet's own dispatch — it has two
+// src/views/smg-voice.js was investigated by name per this ratchet's own dispatch — it had two
 // sites shaped exactly like the dispatch's suspected-live-bug example (col === 'var(--text3)' ?
-// 'transparent' : col + '22', lines 670 and 857). Traced both to their color source
-// (metricColor/vpColor, lines 216-222 and 577-583): each returns EITHER a hex literal OR the
-// exact literal string 'var(--text3)' -- no other var() shape is reachable from either function.
-// The ternary already intercepts that one var() case before the concat runs, so `col`/
-// `vpColor(val, m)` is provably a hex literal on every path that reaches the `+ '18'`/`+ '22'`.
-// Confirmed false alarm, not a live bug -- left as two of the counted sites below rather than
-// "fixed," per this ratchet's own scope (a false alarm is counted like the rest, not
-// special-cased just because it was investigated).
+// 'transparent' : col + '22'). Traced both to their color source (vpColor): each returns EITHER a
+// hex literal OR the exact literal string 'var(--text3)' -- no other var() shape is reachable from
+// that function. The ternary already intercepted that one var() case before the concat ran, so
+// `col`/`vpColor(val, m)` was provably a hex literal on every path that reached the `+ '18'`/
+// `+ '22'`. Confirmed a false alarm, not a live bug, when first investigated (2026-08-18) -- left
+// as two of the counted sites at the time rather than "fixed," per this ratchet's own scope (a
+// false alarm is counted like the rest, not special-cased just because it was investigated).
+// ✅ Converted anyway 2026-12-13 (Daybreak alert-banner/heatmap pass, unrelated to this ratchet's
+// own concern) -- not because of a live #351/#368 risk, but because the owner flagged this exact
+// grid as a "faded/pastel" look needing the crisp solid-fill treatment; `vpColor`+concat became
+// `vpTone`+`statusFill()` (PersonBadge.js), which removes the concat shape (and thus these two
+// counted sites) as a side effect, not the goal.
 //
 // BOTH DIRECTIONS matter, same as sync-failure-watch.test.js and light-mode-white-alpha.test.js
 // (the only two ratchets in this repo whose class has never recurred):
@@ -53,7 +57,12 @@ const ROOT = 'src';
 // band/EcoSure badges converted from `b.c + '22'`/`fs.c + '18'` tints to the new bold-fill
 // `badgeFill()` lookup — removes 2 sites from the at-risk count, not a withAlpha() migration, but
 // the same net effect (one fewer hand-rolled concat to ever regress into the #351/#368 bug).
-const CEILING = 85;
+// Lowered 85->83 2026-12-13 (Daybreak alert-banner/heatmap pass): smg-voice.js's own two
+// `vpColor(val,m)+'18'`/`col+'22'` sites (the exact ones this file's own header already traced
+// and confirmed were a false alarm, not a live bug) were converted to PersonBadge.js's
+// `statusFill()` as part of the owner's "crisp, not faded/pastel" pass — a solid-fill lookup has
+// no hex-suffix concat to ever regress into the #351/#368 bug at all, not just a withAlpha() swap.
+const CEILING = 83;
 
 // Matches `<value> + '<2 hex chars>'` (any quote style). Two shapes for <value>, alternated:
 //   1. A literal var() reference — 'var(--crit)' + '18' — the dispatch's own #351/#368 example.

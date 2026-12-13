@@ -48,7 +48,15 @@ import { detectSwing, swingItem } from './swing-detect.js';
 import { businessDate, lastClosedBusinessDay } from '../utils/date.js';
 export { businessDate, lastClosedBusinessDay };
 // WARN_GRACE_DAYS/CRIT_GRACE_DAYS reused, not reinvented — see swingFeedFreshness below.
-import { WARN_GRACE_DAYS, CRIT_GRACE_DAYS } from './stream-freshness.js';
+// STREAMS imported too (2026-12-13) so swingFeedFreshness can tell an ALREADY-KNOWN staleness
+// (the dar stream's standing QSR_COMPLIANCE_PAUSE) from a genuinely new one — see that function's
+// own comment for why this matters.
+import { WARN_GRACE_DAYS, CRIT_GRACE_DAYS, STREAMS } from './stream-freshness.js';
+
+// swingFeedFreshness (below) tracks ds.qsrActSummaryRows specifically — that's stream-freshness.js's
+// 'dar' STREAMS entry (dsField:'qsrActSummaryRows'). Looked up BY dsField rather than hardcoded to
+// a specific array index, so a future re-ordering of STREAMS can't silently break this lookup.
+const DAR_STREAM = STREAMS.find(s => s.dsField === 'qsrActSummaryRows') || null;
 
 export const ACK_SETTING_KEY = 'swing_acks';
 export const ATTENTION_ACK_SETTING_KEY = 'attention_acks';
@@ -132,7 +140,22 @@ export function buildSwingFeed(rows = [], { storeName = String, asOf = null, now
  * `rows` is the same array the alarm itself reads (ds.qsrActSummaryRows, already loc-scoped by
  * the caller if applicable). Returns null when `rows` is empty (nothing loaded this session —
  * no verdict, same "not yet loaded" contract streamFreshness() uses), else
- * { latestDate, staleDays, severity }, severity one of 'ok' | 'warn' | 'crit'.
+ * { latestDate, staleDays, severity, explainedByPause, pausedReason }, severity one of
+ * 'ok' | 'warn' | 'crit'.
+ *
+ * ── explainedByPause (2026-12-13) ────────────────────────────────────────────────────────────
+ * Owner, live, looking at this exact banner: "we need to account for the fact that will remain
+ * that way until and if i can resolve auto pulls from qsrsoft. until then, no need to show that
+ * constantly." The staleness math above has no opinion on WHY the feed is stale — it's a pure
+ * measurement, same as before. `explainedByPause` is the answer to a different question: is this
+ * particular staleness already a known, owner-acknowledged standing condition (the dar stream's
+ * `paused:true` flag in stream-freshness.js's STREAMS, QSR_COMPLIANCE_PAUSE) rather than a new,
+ * unexplained break? The UI layer (SwingAlarm.js) reads this to decide loud-banner vs quiet-badge
+ * — this function doesn't downshift anything itself, it just names the fact the UI downshifts on.
+ * Read directly off DAR_STREAM's live `paused`/`pausedReason` fields (not cached/snapshotted) —
+ * the day the owner resolves the QSRSoft pause and that flag flips back to false, this flips back
+ * to loud with zero code change here, same as the rest of this file's "measure it don't assume
+ * it stays true" discipline.
  */
 export function swingFeedFreshness(rows = [], { now = null } = {}) {
   let latestMs = null;
@@ -149,7 +172,12 @@ export function swingFeedFreshness(rows = [], { now = null } = {}) {
   const warnAt = cadenceDays + WARN_GRACE_DAYS;
   const critAt = cadenceDays + CRIT_GRACE_DAYS;
   const severity = staleDays > critAt ? 'crit' : staleDays > warnAt ? 'warn' : 'ok';
-  return { latestDate: new Date(latestMs), staleDays, severity };
+  const paused = !!(DAR_STREAM && DAR_STREAM.paused);
+  return {
+    latestDate: new Date(latestMs), staleDays, severity,
+    explainedByPause: paused,
+    pausedReason: paused ? DAR_STREAM.pausedReason : null,
+  };
 }
 
 const defaultAckKey = (item) => item ? `${item.loc}:${item.swing?.to || ''}:${item.severity}` : '';
