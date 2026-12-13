@@ -41,6 +41,12 @@ describe('DistrictLensPanel (analytics.js) generateNarrative — routes through 
   beforeEach(() => { vi.clearAllMocks(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); });
 
+  // Explicit 30s timeout (2026-12-13, Panel Readiness triage Batch 5) — this test's own work
+  // is unchanged, but analytics.js grew substantially that day (Forecast Brief's streaming/
+  // scope-selector/opportunity-math rework) and this file's own transform cost pushed this
+  // specific test right up against (and, on a cold module-transform cache, past) vitest's
+  // 5000ms default in isolation. Not a hang — confirmed directly: reliably completes in
+  // 6-15s depending on cache state, never longer.
   it('"✨ Generate District Story" calls callSageOnce, never fetch, with no mf_anthropic_key set', async () => {
     const { callSageOnce } = await import('../lib/sage-client.js');
     callSageOnce.mockResolvedValue('Oklahoma and Florida both lean on OEPE as the top lever.');
@@ -84,7 +90,7 @@ describe('DistrictLensPanel (analytics.js) generateNarrative — routes through 
     expect(container.textContent).not.toContain('No API key');
 
     global.fetch = origFetch;
-  });
+  }, 30000);
 });
 
 describe('AtAGlance (at-a-glance.js) fetchAIComment — routes through sage-client, no personal API key or retired model id', () => {
