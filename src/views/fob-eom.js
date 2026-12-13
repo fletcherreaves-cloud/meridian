@@ -3,7 +3,7 @@ import * as React from 'react';
 import * as XLSX from 'xlsx';
 import { escapeHtml as esc } from '../utils/fmt.js';
 import { printHtml } from '../utils/print-html.js';
-import { loadQsrVarianceStat, loadQsrOnHand, loadQsrFob, loadQsrInventorySummary } from '../lib/supabase.js';
+import { loadQsrVarianceStat, loadQsrOnHand, loadQsrFob, loadQsrInventorySummary, saveOnHandManual, saveVarianceManual } from '../lib/supabase.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 import { periodKey, daysInPeriod, pLFoodCostFromRow, pLPaperCostFromRow } from '../engine/eom-inventory.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
@@ -144,6 +144,50 @@ function periodLabelToKey(label) {
   if (!m) return null;
   const idx = _MONTH_NAMES.findIndex(mo => mo.toLowerCase() === m[1].toLowerCase());
   return idx < 0 ? null : `${m[2]}-${String(idx + 1).padStart(2, '0')}`;
+}
+
+// ── Save-on-upload row mapping (2026-12-13 fix) — pure, exported for direct testing ──────────
+// On-Hand Inventory and Variance Stat are the only 2 of the 6 FOB EOM Troubleshooter file types
+// with a real Supabase table + a tested save function (saveOnHandManual/saveVarianceManual,
+// dispatch 2026-12-01) already wired into the general Data Manager upload path. This panel's own
+// UploadZone (below) never called either — every file dropped here only ever reached local React
+// state (`storeData`), so it looked like a successful upload but was pure session memory, lost on
+// reload or a different device/tab. This maps a parsed row (parseOnHand/parseVarianceStat's own
+// {wrin,desc,cls,...} shape) onto the exact input shape those save functions expect — `descr` not
+// `desc` is the only rename needed; everything else passes through untouched and either save
+// function already null-coalesces whatever it doesn't recognize.
+export function manualSaveRowsFor(data, loc, period) {
+  return (data || []).map(r => ({ ...r, loc, period, descr: r.descr ?? r.desc }));
+}
+
+// Fires the actual Supabase save for one uploaded file, when (and only when) its type has a
+// real table to land in. Returns null for every other type/condition (no-op, nothing to await) --
+// Contributors/Total P&L Cost have no table of their own (derived from qsr_fob only) and
+// Inventory History has no real parser yet, so those stay session-only exactly as before this
+// fix; 'unknown' storeNum means the filename didn't carry a parseable store number, so there is
+// no safe loc to key the row on. `onStatus(status, msg)` reports 'saving'/'saved'/'error' back to
+// the caller for the UI badge; both the save-fn dispatch and the status callback are pure enough
+// to unit test without any FileReader/XLSX/DOM simulation (this repo's own precedent for a
+// call-site fix like this — see dispatch-72-a2-fob-eom-period.test.js's header comment).
+export function maybeSaveManualFobEomUpload(type, storeNum, data, period, onStatus) {
+  if ((type !== 'onhand' && type !== 'variance') || storeNum === 'unknown' || !Array.isArray(data) || !data.length) return null;
+  const saveFn = type === 'onhand' ? saveOnHandManual : saveVarianceManual;
+  const rows = manualSaveRowsFor(data, storeNum, period);
+  onStatus && onStatus('saving');
+  return saveFn(rows).then(res => {
+    const ok = res && !(res.errors && res.errors.length);
+    const msg = ok
+      ? `Saved ${res.saved||0} item${res.saved===1?'':'s'} to Supabase for ${period}` +
+        (res.skippedAutoProtected ? ` (${res.skippedAutoProtected} left untouched — a real automated pull already covers ${res.skippedAutoProtected===1?'it':'them'})` : '')
+      : `Supabase save failed: ${(res&&res.errors&&res.errors[0])||'unknown error'}`;
+    onStatus && onStatus(ok ? 'saved' : 'error', msg);
+    if (!ok) console.error(`[FOBEOMPanel] ${type} Supabase save failed for store ${storeNum}:`, res && res.errors);
+    return res;
+  }).catch(e => {
+    console.error(`[FOBEOMPanel] ${type} Supabase save exception for store ${storeNum}:`, e);
+    onStatus && onStatus('error', e?.message || String(e));
+    throw e;
+  });
 }
 
 // Monthly target row for one store+period, same merge precedence as every other consumer of
@@ -812,7 +856,7 @@ const FILE_TYPES = [
   {key:'pl',           label:'Total P&L Cost',                 hint:'*_Total PL Cost_*.xlsx'},
 ];
 
-function UploadZone({loadedFiles, onLoad}) {
+function UploadZone({loadedFiles, onLoad, cloudStatus}) {
   const [drag, setDrag] = useState(false);
   const inpRef = useRef(null);
 
@@ -866,6 +910,17 @@ function UploadZone({loadedFiles, onLoad}) {
         const optional=f.key==='history';
         const borderCol=loaded?'rgba(16,185,129,.3)':optional?'rgba(107,114,128,.2)':'var(--bdr)';
         const bgCol=loaded?'rgba(16,185,129,.05)':optional?'rgba(107,114,128,.02)':'transparent';
+        // Cloud-save badge (2026-12-13 fix) — only onhand/variance have a real Supabase table +
+        // save function wired up (see onLoad's own comment); every other type stays explicitly
+        // labeled "session only" rather than implying a persistence it doesn't have.
+        const cs = cloudStatus && cloudStatus[f.key];
+        const cloudNote = (f.key==='onhand'||f.key==='variance')
+          ? (cs
+              ? (cs.status==='saving' ? span({style:{color:'var(--text3)'}},'☁ saving…')
+                 : cs.status==='saved' ? span({title:cs.msg,style:{color:'#10b981',cursor:'help'}},'☁ saved to Supabase')
+                 : span({title:cs.msg,style:{color:'#ef4444',cursor:'help'}},'⚠ cloud save failed'))
+              : (loaded ? span({style:{color:'var(--text3)'}},'☁ persists to Supabase') : null))
+          : (loaded ? span(null,'session only — re-upload each month') : null);
         return div({key:f.key,style:{padding:'6px 8px',borderRadius:5,border:`.5px solid ${borderCol}`,background:bgCol}},
           div({style:{display:'flex',gap:5,alignItems:'center',marginBottom:2}},
             span({style:{fontSize:'11px',color:loaded?'#10b981':'var(--text3)'}},(loaded?'✓':optional?'○':'○')+' '),
@@ -873,7 +928,8 @@ function UploadZone({loadedFiles, onLoad}) {
           ),
           div({style:{fontSize:'8px',color:'var(--text3)',paddingLeft:16}},
             loaded?span({style:{color:'#10b981'}},'Loaded'):span(null,optional?'Optional':f.hint)
-          )
+          ),
+          cloudNote&&div({style:{fontSize:'7.5px',paddingLeft:16,marginTop:1}},cloudNote)
         );
       })
     ),
@@ -991,6 +1047,19 @@ export function FOBEOMPanel({stores, ds, settings, onClose, embedded}) {
   // /`loadedFiles`), so a manual upload can never be silently clobbered by an auto-refresh and
   // the auto-refresh never has to special-case "is this field manual."
   const [storeData,    setStoreData]    = useState({});
+  // Cloud-save status per {storeNum: {type: {status:'saving'|'saved'|'skipped'|'error', msg}}} --
+  // On-Hand Inventory and Variance Stat both have a real Supabase table + a tested save-with-
+  // auto-priority function already (saveOnHandManual/saveVarianceManual, dispatch 2026-12-01 --
+  // same pattern On-Hand/Variance/Product Mix already use elsewhere in Data Manager). Until this
+  // fix, THIS panel's own drop zone only ever wrote to the `storeData` React state above --
+  // never called either save function -- so a file dropped here looked like a successful upload
+  // but was pure session memory: closing the tab or opening on another device lost it entirely.
+  // This is exactly the owner-reported "FOB EOM Troubleshooter files don't persist" bug (Panel
+  // Readiness Triage 2026-12-13, Batch 3). Contributors/Total P&L Cost have no Supabase table of
+  // their own (derived from qsr_fob only -- see Task #136's header comment above) and Inventory
+  // History has no real parser yet (`{raw:true}` placeholder) -- both stay session-only, same as
+  // before; this fix is scoped to the 2 file types that actually have somewhere real to go.
+  const [cloudSync, setCloudSync] = useState({});
   const [selStore,     setSelStore]     = useState('');
   const [errors,       setErrors]       = useState({});
   const [tab,          setTab]          = useState('recount');
@@ -1015,6 +1084,11 @@ export function FOBEOMPanel({stores, ds, settings, onClose, embedded}) {
     const list = recentPeriods(13);
     return list.includes(period) ? list : [period, ...list].sort().reverse();
   }, [period]);
+  // onLoad (below) is a stable useCallback([]) so it can't close over the live `period` state --
+  // mirrored into a ref purely so a manual upload whose filename carries no detectable period
+  // still saves against whatever period is currently selected, instead of a stale one.
+  const periodRef = useRef(period);
+  useEffect(() => { periodRef.current = period; }, [period]);
 
   // Store-scope picker — the shared LocationSelector (feedback-selector-ui-standard.md),
   // same 'progressive' mode + value/onChange shape as eom-dashboard.js's own locSelValue/
@@ -1044,6 +1118,16 @@ export function FOBEOMPanel({stores, ds, settings, onClose, embedded}) {
     // what's currently selected (same convenience the old filename-derived `period` gave).
     const detected = periodLabelToKey(parsePeriodFromFilename(name));
     if (detected) setPeriod(prev=>prev===detected?prev:detected);
+
+    // ── Save-on-upload (2026-12-13 fix) ──────────────────────────────────────────────────────
+    // On-Hand Inventory and Variance Stat persist to Supabase now, same as every other manual
+    // upload type in this app (CLAUDE.md's standing "every new persistent data type goes into
+    // Supabase" rule) -- see maybeSaveManualFobEomUpload's own header comment for the full
+    // reasoning and why the other 4 file types are untouched.
+    const savePeriod = detected || periodRef.current;
+    maybeSaveManualFobEomUpload(type, storeNum, data, savePeriod, (status, msg) => {
+      setCloudSync(prev => ({ ...prev, [storeNum]: { ...(prev[storeNum]||{}), [type]: { status, msg } } }));
+    });
   },[]);
 
   // ── Task #136 — automated pull: Variance Stat, On-Hand, and Inventory Summary & Usage come
@@ -1286,7 +1370,7 @@ export function FOBEOMPanel({stores, ds, settings, onClose, embedded}) {
             })
           )
         ),
-        h(UploadZone,{loadedFiles,onLoad}),
+        h(UploadZone,{loadedFiles,onLoad,cloudStatus:cloudSync[selStore]}),
         Object.entries(errors).length>0&&div({style:{marginTop:8}},
           ...Object.entries(errors).map(([k,e])=>div({key:k,style:{padding:'4px 8px',background:'rgba(239,68,68,.08)',color:'#ef4444',borderRadius:4,fontSize:'10px',marginBottom:4}},'Error: '+e))
         )

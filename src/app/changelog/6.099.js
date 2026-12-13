@@ -1,29 +1,27 @@
 // @ts-nocheck
 export default {version:'6.099', date:'2026-12-13', changes:[
-  '**Panel Readiness: 5 panels promoted out of hiding** (owner review, dec-panel-readiness-' +
-  'promotions) — GM Letters, Historical Sales Anomaly Scanner (renamed from Anomaly Scan), ' +
-  'What Happened? (renamed from Why Engine), Priority Actions, District Lens. Promotion is ' +
-  'more than a kind: flip when a panel is ALSO listed in constants.js\'s OPTIONAL_PANELS ' +
-  '(Panel Manager toggle list) — found and fixed that gap here: all 5 removed from that list ' +
-  'too, so they are not left double-registered (a stale toggle entry that, for anyone who\'d ' +
-  'previously switched its panelVis on, would double-render the panel).',
-  '**9 panel renames** (owner review, dec-panel-readiness-renames): Anomaly Scan -> ' +
-  'Historical Sales Anomaly Scanner, Why Engine -> What Happened?, Loss Prevention Summary -> ' +
-  'Controls Summary, Spot-Check Ruler -> Weekly Inventory Check, Date-Range Report -> Daily ' +
-  'Performance Scorecard, Inventory -> On-Hand and Product Usage, Signals -> Intelligence ' +
-  'Signals (AI), and the nav-label/on-screen-title mismatch fixed for two panels at once: ' +
-  '"Market Intelligence" (sidebar) opening a panel titled "Location Intelligence" and ' +
-  '"Forecast Brief" (sidebar) opening a panel titled "Intelligence Brief" both now read the ' +
-  'same name in both places — "Market Intelligence (AI)" and "Performance Brief (AI)". One ' +
-  'rename (FOB Reference Table vs. Targets vs Actual) held pending owner clarification — the ' +
-  'owner\'s description of what to rename didn\'t match the panel asked about.',
-  '**Workflow Guide help page re-gated on real permissions, not role level** (dec-panel-' +
-  'readiness-workflow-help-split). The WEEKLY/MONTHLY sections (locking a projection) used to ' +
-  'gate on a role-level cutoff (level<=4) as a proxy for "upload/projection-capable" — ' +
-  'measured against the real permission grid and found real drift: level<=4 showed those ' +
-  'steps to `manager` (data.upload:false, can\'t actually do them) and hid them from ' +
-  '`area_supervisor`/`gm` (data.upload:true, genuinely can). Re-gated on the real ' +
-  '`projections.own` permission (true only for admin/owner/vp/do, matching the owner\'s own ' +
-  '2026-11-07 "DO/VP and above" call); the AS-NEEDED automation-candidates section now checks ' +
-  '`data.upload` instead.',
-]};
+  'Panel Readiness Triage Batch 3 -- Leaderboards\' GC-vs-LY ranking showed "🔰 New store" next '
+  + 'to literally every location, not just genuinely new ones (owner report). Root cause: '
+  + 'lyQuality()/firstRealTradingDate() (engine/vs-ly.js) look for a store\'s real grand-opening '
+  + 'in ds.qsrActSummaryRows (App.js\'s own eager-load default: only 60 days) with ds.laborRows '
+  + 'as fallback -- but laborRows is ALSO only eager-loaded 400 days by default, and '
+  + 'store-dash.js\'s RankingTab (the real component behind Leaderboards) never called '
+  + 'ensureLazyFillWide(\'laborRows\') -- the exact tier the Records panel ("Best Day Sales," '
+  + '2026-09-15) already uses for the identical "needs real 2022+ depth" need -- to get real '
+  + 'breadth. So the earliest day inside that narrow ~400-day window read as "the grand opening" '
+  + 'for EVERY store, old or new: monthsOld computed to roughly the window\'s own width (~13 '
+  + 'months), always under the 24-month honeymoon threshold lyQuality() checks against. The '
+  + 'engine itself has no bug -- its own test suite already states the intended principle; the '
+  + 'gap was purely that its real caller never gave it the depth to tell the difference.',
+  'Fixed: RankingTab now calls ensureLazyFillWide(\'laborRows\') when the GC metric is selected '
+  + '(scoped -- it\'s the only mode this comparison runs in). gcLyQualityMap\'s existing useMemo '
+  + 'already depends on ds.laborRows, so it recomputes automatically once the wide fetch '
+  + 'replaces it.',
+  'New test: dispatch-leaderboards-new-store-badge-2026-12-13.test.js (3 tests) -- renders the '
+  + 'REAL RankingTab with the REAL lazy-fill wiring and an old, established store (a laborRows '
+  + 'fixture shaped exactly like the real eager default: a solid recent 400-day block, nothing '
+  + 'earlier, until the wide loader resolves with genuine ~10-year-old evidence): confirms the '
+  + 'badge wrongly shows on the narrow data alone (reproducing the exact reported bug) and '
+  + 'disappears once the wide fetch lands. Full writeup: '
+  + 'memory/finding-panel-readiness-batch3-persistence-2026-12-13.md.',
+]}

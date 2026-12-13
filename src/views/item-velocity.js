@@ -8,6 +8,7 @@ import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { buildItemVelocityReport, DEFAULT_TOP_N } from '../engine/item-velocity.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
+import { ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWidePending, isLazyFillWideError } from '../engine/metric-source.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -20,17 +21,45 @@ function fTrend(n) { return n == null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(
 const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
 
 export function ItemVelocityPanel({ ds, stores, onClose }) {
-  const { useState, useMemo } = React;
-  const [rows, setRows] = useState(null);
+  const { useState, useEffect, useMemo } = React;
+  const [params, setParams] = useState(null); // {locs, range}, set by Run Report
   const [search, setSearch] = useState(''); // minor: name search over the already-run top-N list
-  const q = search.trim().toLowerCase();
-  const filteredRows = useMemo(() => !rows ? rows : (!q ? rows : rows.filter(r => r.label.toLowerCase().includes(q))), [rows, q]);
-  const { sorted, sortKey, sortDir, onSort } = useSortedRows(filteredRows);
+
+  // 2026-12-13 fix (Panel Readiness Triage Batch 3, shared root cause with Price Change
+  // Impact) — this report reads ds.pmixRows directly but never triggered its own load.
+  // loadPmixRows() defaults to a bounded 40-day window and pmixRows is a LAZY_FILL_SOURCE that
+  // stays EMPTY until some other panel happens to open first this session — so a 180-day range
+  // here silently had nowhere near 180 days of real rows behind it, trend looked flat/empty, and
+  // a reprice elsewhere in the same window was invisible too (even though this report has no
+  // price-detection logic of its own, a stale/narrow pmixRows affects every pmix-reading report
+  // identically). See price-change-impact.js's own header comment for the full reproduction;
+  // same fix, same established pattern (pricing-engine.js's wide-tier wait).
+  const [wideState, setWideState] = useState(isLazyFillWideLoaded('pmixRows') ? 'loaded' : 'idle');
+  useEffect(() => {
+    if (isLazyFillWideLoaded('pmixRows')) { setWideState('loaded'); return; }
+    const stillPending = ensureLazyFillWide('pmixRows');
+    if (!stillPending) { setWideState(isLazyFillWideError('pmixRows') ? 'error' : 'loaded'); return; }
+    setWideState('pending');
+    const id = setInterval(() => {
+      if (!isLazyFillWidePending('pmixRows')) { setWideState(isLazyFillWideError('pmixRows') ? 'error' : 'loaded'); clearInterval(id); }
+    }, 300);
+    return () => clearInterval(id);
+  }, []);
 
   const run = async ({ locs, range }) => {
     setSearch('');
-    setRows(buildItemVelocityReport(ds, { locs, range }));
+    setParams({ locs, range });
   };
+  // Recomputes once the wide fetch resolves (ds.pmixRows's reference changes when setDs
+  // replaces it) -- a Run clicked before the wide load finished self-corrects instead of
+  // permanently showing a false "no product-mix data" from the narrow/empty array.
+  const rows = useMemo(() => {
+    if (!params || wideState === 'pending') return null;
+    return buildItemVelocityReport(ds, params);
+  }, [ds, params, wideState]);
+  const q = search.trim().toLowerCase();
+  const filteredRows = useMemo(() => !rows ? rows : (!q ? rows : rows.filter(r => r.label.toLowerCase().includes(q))), [rows, q]);
+  const { sorted, sortKey, sortDir, onSort } = useSortedRows(filteredRows);
 
   const getExportData = () => ({
     title: 'Item Velocity',
@@ -59,7 +88,10 @@ export function ItemVelocityPanel({ ds, stores, onClose }) {
         },
       })) : null,
     rows == null
-      ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Choose a date range and location, then Run Report.')
+      ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } },
+          params && wideState === 'pending' ? 'Loading full product-mix history…'
+          : params && wideState === 'error' ? 'Full product-mix history failed to load — try again, or reopen this panel.'
+          : 'Choose a date range and location, then Run Report.')
       : !rows.length
         ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'No product-mix data for this selection.')
         : !filteredRows.length

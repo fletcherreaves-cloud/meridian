@@ -37,6 +37,7 @@ import {
   ensureLazyFill, isLazyFillPending, isLazyFillError,
   ensureLazyFillWide, isLazyFillWidePending, isLazyFillWideError, isLazyFillWideLoaded,
 } from '../engine/metric-source.js';
+import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -850,6 +851,13 @@ export function PricingEnginePanel({ stores, ds, onClose }) {
   // reused below instead of repeating the guard at each call site.
   const pmixRows = (ds && ds.pmixRows) || [];
   const hasCloudPMix = !!pmixRows.length;
+  // Batch 4 / Wren, 2026-12-13 (owner: "need to work on reliable data stream" -- see Product
+  // Mix's own fix, labor-tools.js's ProductMixPanel, for the full root cause). This panel's
+  // subtitle used to claim "auto-pulled" unconditionally with only a small gray "Through
+  // <date>" label as any staleness signal -- 'pmix' is now a real STREAMS entry so this can
+  // show the real paused/last-updated verdict explicitly instead.
+  const pmixStream = streamByKey(ds, 'pmix');
+  const pmixPaused = pmixStream?.severity === 'paused';
 
   const [range, setRange] = uSt('30');
   const [wideState, setWideState] = uSt(isLazyFillWideLoaded('pmixRows') ? 'loaded' : 'idle');
@@ -1177,10 +1185,18 @@ export function PricingEnginePanel({ stores, ds, onClose }) {
   return h(RoutePanelShell, {
     title: '💲 Pricing Engine', onBack: onClose,
     subtitle: div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
-      span(null, 'Per-item margin (menu price vs. food + paper cost) — qsr_product_mix, auto-pulled'),
+      span(null, 'Per-item margin (menu price vs. food + paper cost) — qsr_product_mix' + (pmixPaused ? '' : ', auto-pulled')),
       h(InfoIcon, { articleKey: 'pricing_engine_guide' })),
     bodyStyle: { padding: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
   },
+    // Batch 4 / Wren, 2026-12-13 — explicit paused banner. Before this, the only staleness
+    // signal was the small gray "Through <date>" label in the Range row below, and the
+    // subtitle above claimed "auto-pulled" unconditionally — easy to read as current when the
+    // pull has actually been schedule-paused (QSRSoft compliance) since 2026-11-16.
+    pmixPaused && div({ style: { padding: '6px 14px', borderBottom: '.5px solid var(--bdr)', background: 'rgba(100,116,139,.1)', display: 'flex', alignItems: 'center', gap: 6 }, title: pmixStream.pausedReason },
+      span({ style: { display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: severityColor('paused'), flexShrink: 0 } }),
+      span({ style: { fontSize: 9, fontWeight: 700, color: 'var(--text2)' } },
+        '⏸ Auto-pull schedule-paused (QSRSoft compliance) — last real data ' + (pmixStream.latestDate ? pmixStream.latestDate.toISOString().slice(0, 10) : 'unknown') + '. Not a broken stream.')),
     div({ style: { padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' } },
       span({ style: { fontSize: 8, color: 'var(--text3)', marginRight: 2 } }, 'Range:'),
       ...RANGES.map(r => btn({

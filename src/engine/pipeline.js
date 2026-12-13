@@ -776,7 +776,18 @@ function mergeDS(existing, wb, type, filename) {
         ds.allMonthlyTargets[periodKey]={...ds.allMonthlyTargets[periodKey],...ds.monthlyTargets};
         ds.monthlyTargetsMeta={year:mtYear,month:mtMonth,label:mtLabel,storeCount:Object.keys(mtTargets).length};
         console.log('[pipeline] monthly targets: '+mtLabel+' → '+mtYear+'-'+mtMonth+' ('+Object.keys(mtTargets).length+' stores)');
-        saveMonthlyTargets(mtTargets,mtYear,mtMonth).then(r=>{
+        // 2026-12-13 fix (Panel Readiness Triage Batch 3): this save used to be pure fire-and-
+        // forget — a genuine Supabase failure (schema drift, RLS, network) only ever reached a
+        // console.error nobody was watching, while the Upload Summary still said "✓ loaded".
+        // That is EXACTLY the shape of the 2026-10-02 incident (finding-monthly-targets-save-
+        // silently-broken-2026-10-02.md): a column the live table didn't have rejected the
+        // whole batch, and the only way the owner found out was the October numbers never
+        // showing up, days later. The promise is now also stashed on `ds` so App.js's
+        // handleFiles can await it and fold a real failure into the same visible `saveErr` it
+        // already shows for the "couldn't detect the period" case just below — never silent.
+        const _mtSavePromise = saveMonthlyTargets(mtTargets,mtYear,mtMonth);
+        ds._monthlyTargetsSavePromise = _mtSavePromise;
+        _mtSavePromise.then(r=>{
           if(r&&r.errors&&r.errors.length) console.error('[pipeline] monthly targets Supabase save failed:',r.errors);
         }).catch(e=>console.error('[pipeline] monthly targets save exception:',e));
       } else if(Object.keys(mtTargets).length>0){

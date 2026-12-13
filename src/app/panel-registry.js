@@ -194,7 +194,7 @@ export const PANELS = [
   // not "upload your own store's file," which is what data.upload actually gates elsewhere.
   { id:'data-manager', label:'Data Manager', icon:'🗄', perm:'data.opsVisibility', kind:'nav', section:'admin' },
   { id:'delivery-mix', label:'3PO Delivery', icon:'🛵', perm:'analytics.store', kind:'nav', section:'operations', route:true },
-  { id:'dialedin', label:'DI Calibration', icon:'◎', perm:'analytics.forecasting', kind:'nav', section:'forecasting' },
+  { id:'dialedin', label:'DI Calibration', icon:'◎', perm:'analytics.forecasting', kind:'nav', section:'forecasting', route:true },
   { id:'dicompare', label:'DI Compare', icon:'⚡', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', route:true, tkOrder:7 },
   // Promoted out of hiding 2026-12-13 (owner review, dec-panel-readiness-promotions).
   { id:'district-lens', label:'District Lens', icon:'🌐', perm:'analytics.district', kind:'nav', section:'analytics' },
@@ -554,7 +554,7 @@ export const PANELS = [
   // becomes recoverable dollars" panel. kind:'test-kitchen' with its real eventual section:
   // 'analytics' set from day one (promotion is a `kind:` flip only, dispatch #61); it sits next
   // to the At-A-Glance headline tile that already links here (onOpenModal('opportunity-dollars')).
-  { id:'opportunity-dollars', label:'Opportunity $', icon:'💰', perm:'analytics.district', kind:'nav', section:'analytics', tkOrder:13 },
+  { id:'opportunity-dollars', label:'Opportunity $', icon:'💰', perm:'analytics.district', kind:'nav', section:'analytics', tkOrder:13, route:true },
   { id:'operator-summary', label:'Org Summary', icon:'📊', perm:'analytics.district', kind:'nav', section:'reports', route:true },
   { id:'pace-target', label:'Pace Target', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
   { id:'panel-manager', label:'Panel Manager', icon:'🧩', perm:'settings.view', kind:'nav', section:'admin' },
@@ -589,8 +589,10 @@ export const PANELS = [
   // real App.js dispatch-site check (App.js, modal==='priority-brief'). Promoted out of hiding
   // 2026-12-13 (owner review, dec-panel-readiness-promotions) -- the constants.js OPTIONAL_PANELS
   // twin entry this comment used to point to was removed in the same pass, since this panel no
-  // longer needs a Panel Manager toggle.
-  { id:'priority-brief', label:'Priority Actions', icon:'🎯', perm:'analytics.district', kind:'nav', section:'notifications' },
+  // longer needs a Panel Manager toggle. route:true added the same day by a separate Panel
+  // Readiness batch (RoutePanelShell conversion) -- kept; both changes compose cleanly now that
+  // kind:'nav' makes route:true meaningful again.
+  { id:'priority-brief', label:'Priority Actions', icon:'🎯', perm:'analytics.district', kind:'nav', section:'notifications', route:true },
   // Owner req 2026-09-01, verbatim: "allow anyone to sign up or opt in to whichever reports they
   // want emailed to them." perm:null -- deliberately open to any authenticated role, matching
   // that framing (this only lets a user manage their OWN subscription rows; it grants no new data
@@ -616,7 +618,7 @@ export const PANELS = [
   // embedded "📋 Brief & Refresh" button -- that flow uses its own separate `showPFBrief` local
   // state inside ProjectionWorkflow and never touched this id at all.
   { id:'promo-roi', label:'Promo / Discount ROI', icon:'🎟️', perm:'analytics.store', kind:'nav', section:'operations', route:true },
-  { id:'pvsa', label:'Proj vs Actuals', icon:'◑', perm:'analytics.forecasting', kind:'nav', section:'forecasting' },
+  { id:'pvsa', label:'Proj vs Actuals', icon:'◑', perm:'analytics.forecasting', kind:'nav', section:'forecasting', route:true },
   // Quick-Capture Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §1, task #101) -- the
   // "‼ Log something" top-bar button (AppTopbar, shell.js), same topbar-button-not-sidebar-link
   // treatment as 'sage' above. perm:null is deliberate and UNCHANGED by the 2026-12-08 topbar
@@ -648,7 +650,7 @@ export const PANELS = [
   // date-range export. Picked "Daily Performance Scorecard" on that description; owner asked for
   // help naming this one, so flag if it doesn't land right.
   { id:'report', label:'Daily Performance Scorecard', icon:'📅', perm:null, kind:'nav', section:'daily', route:true },
-  { id:'revintel', label:'Revenue', icon:'◈', perm:'analytics.store', kind:'optional', section:'analytics' },
+  { id:'revintel', label:'Revenue', icon:'◈', perm:'analytics.store', kind:'optional', section:'analytics', route:true },
   // perm 'analytics.sageBeta' as of 2026-12-08 (topbar/status-strip audit, owner-approved live)
   // -- was perm:null since day one, i.e. zero role gate on both the sidebar nav entry AND the
   // dedicated always-visible topbar button (App.js's modal router had no guard of its own

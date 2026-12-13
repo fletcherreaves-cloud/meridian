@@ -158,6 +158,29 @@ export function matchedLift(records, tagCoverage, opts = {}) {
     return { byStore: [], district: null, marginRate, nCandidates: 0, reason: 'no_exogenous_tag_data' };
   }
 
+  // Batch 4 / Wren, 2026-12-13 (owner: "not showing data, probably due to auto pulls — rewire or
+  // turn off") — ROOT-CAUSED: it is not an auto-pull problem at all. Measured live against
+  // production `org_events`: every 'promo' row written since the 2025-01-07 calendar import
+  // overlaps the next, so the merged national-promo calendar has covered EVERY SINGLE DAY of
+  // 2026 with no gap at all (and only four single-day gaps in all of 2025) — see
+  // memory/finding-promo-roi-near-universal-coverage-2026-12-13.md for the exact measurement.
+  // nCandidates above only checks that a calendar WINDOW exists per store (it does, for all 27);
+  // it says nothing about whether that window still contains any UNTAGGED ("light") day to
+  // compare a tagged day against. With near-continuous national promos, it increasingly does
+  // not — so every store's per-dow cell below fails the `light.length < minPerCell` guard and
+  // `byStore` comes back empty with NO `reason` set at all, which is exactly the silent-blank
+  // failure this file's own NO_DATA_COPY principle (dispatch-113.md item 4) exists to prevent:
+  // "never silently keep displaying 'not enough data' when the real reason is [more specific]".
+  // Track whether an untagged day exists ANYWHERE in the loaded, coverage-restricted data (not
+  // just among stores that clear `minDays` below) so an empty `byStore` can report WHICH honest
+  // reason applies, instead of looking identical to "not enough days loaded yet."
+  let anyLightDay = false;
+  for (const loc of Object.keys(byLoc)) {
+    const tagSet = tagged[loc] || new Set();
+    for (const { dk } of byLoc[loc]) { if (!tagSet.has(dk)) { anyLightDay = true; break; } }
+    if (anyLightDay) break;
+  }
+
   const byStore = [];
   for (const loc of Object.keys(byLoc)) {
     const rows = byLoc[loc];
@@ -216,7 +239,15 @@ export function matchedLift(records, tagCoverage, opts = {}) {
   } : null;
 
   byStore.sort((a, b) => (a.grossProfitDelta) - (b.grossProfitDelta)); // worst ROI first (coach these)
-  return { byStore, district, marginRate, nCandidates, coverage: { covStart, covEnd } };
+  // Same honest-reason principle as the `nCandidates===0` early return above, for the case a
+  // calendar window exists (nCandidates>0) but no store actually scored. `anyLightDay` (computed
+  // above, before any per-store filtering) distinguishes the two real causes so the panel can
+  // say something more useful than a blank table: either there is no untagged day anywhere in
+  // the loaded window to compare against ('no_light_days' — the near-universal-coverage case
+  // measured live 2026-12-13, see this function's own comment above), or untagged days exist but
+  // too few line up per store/day-of-week to clear minDays/minPerCell ('insufficient_matched_days').
+  const reason = byStore.length ? undefined : (anyLightDay ? 'insufficient_matched_days' : 'no_light_days');
+  return { byStore, district, marginRate, nCandidates, coverage: { covStart, covEnd }, ...(reason ? { reason } : {}) };
 }
 
 // An always-empty tag-coverage map, for a lever with no exogenous signal at all today (discount:

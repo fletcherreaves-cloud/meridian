@@ -909,6 +909,15 @@ export function aggregateByStore(rows) {
     const done = s.slots.filter(r => (r.product_sales || 0) > 0);
     const sales     = done.reduce((a, r) => a + (r.product_sales || 0), 0);
     const meanSales = done.reduce((a, r) => a + (r.mean_sales    || 0), 0);
+    // Batch 4 / Wren, 2026-12-13 -- true when every slot for this store today came from
+    // withDarAutoFallback's tier 2/3 (LifeLenz DAR / manual dar_rows), i.e. QSRSoft's real DAR
+    // pull contributed nothing (schedule-paused for compliance). Self-contained off the rows'
+    // own `_src` tag (set only by the fallback converters, see lib/supabase.js) rather than a
+    // new `ds`/stream-freshness prop threaded through live-ops.js -- LiveOpsTab never receives
+    // `ds` today. Used below to tell "blank because paused" apart from "blank, no idea why" for
+    // salesPct (no mean_sales baseline exists on the fallback shapes) and for the district-level
+    // Pace vs Plan cards (no proj_sales_dollars/proj_total_transactions on them either).
+    const allFallback = s.slots.length > 0 && s.slots.every(r => r._src === 'lifelenz' || r._src === 'manual');
     const mfyServe = s.mfy1UntilServe + s.mfy2UntilServe;
     const mfyCnt   = s.mfy1TransCnt   + s.mfy2TransCnt;
     return {
@@ -923,6 +932,7 @@ export function aggregateByStore(rows) {
       // own DAR pull is paused and every row is LifeLenz-sourced.
       salesTotal: sales,
       salesPct:  meanSales > 0 ? (sales / meanSales * 100)       : null,
+      allFallback,
       // OEPE W/O Parked -- sum the four raw components first, divide once via the shared,
       // reconciled oepeSeconds() (r=0.9958 against a real QSRSoft report). This REPLACES the old
       // dt_untilserve/dt_trans_cnt/1000 "DT TTL" formula, which never subtracted dt_untilstore or
@@ -1137,8 +1147,19 @@ function StoreRow({ store, expanded, onToggle, date, userRole, isDeveloper }) {
       h('div', { style: { display: 'flex', alignItems: 'center', gap: 16, overflowX: 'auto', flex: '1 1 auto', paddingBottom: 2 } },
         h(MetricCell, { label: 'Product Sales', value: store.salesTotal != null ? `$${Math.round(store.salesTotal).toLocaleString('en-US')}` : '—',
           color: muted, title: 'Today so far -- sum of completed hours, real on both QSRSoft-DAR and LifeLenz-fallback paths' }),
-        h(MetricCell, { label: 'Sales Pace', value: store.salesPct != null ? `${store.salesPct.toFixed(2)}%` : '—',
-          color: paceColor(store.salesPct), bold: store.salesPct != null && store.salesPct < PACE_AMB }),
+        // Batch 4 / Wren, 2026-12-13 -- "paused" (not a bare "—") when salesPct is blank
+        // specifically because this store's hours are all LifeLenz/manual-fallback (no
+        // mean_sales baseline exists on those shapes, see `allFallback` above) -- a bare dash
+        // read as "no pace data" with no hint it's a known, store-wide QSRSoft-compliance gap
+        // rather than a per-store data problem.
+        h(MetricCell, {
+          label: 'Sales Pace',
+          value: store.salesPct != null ? `${store.salesPct.toFixed(2)}%` : (store.allFallback ? 'paused' : '—'),
+          color: store.salesPct != null ? paceColor(store.salesPct) : (store.allFallback ? muted : muted),
+          bold: store.salesPct != null && store.salesPct < PACE_AMB,
+          title: store.salesPct != null ? undefined
+            : (store.allFallback ? 'QSRSoft DAR pull schedule-paused (compliance) -- no trailing-average baseline on the LifeLenz-fallback data to pace against' : undefined),
+        }),
         h(MetricCell, { label: 'OEPE', value: store.oepeSec != null ? fmtSecs(store.oepeSec) : '—',
           color: speedColor(store.oepeSec), bold: store.oepeSec != null && store.oepeSec > OEPE_AMB,
           title: 'Order-End → Present, excluding parked wait' }),
@@ -1330,6 +1351,20 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
   const planPace = uM(() => intradayPace(rows), [rows]);
   const money = n => `$${Math.round(n).toLocaleString('en-US')}`;
   const num = n => Math.round(n).toLocaleString('en-US');
+  // Batch 4 / Wren, 2026-12-13 (owner: DAR-pause ripple audit, finding #3 -- "Signals LiveOps
+  // 'Pace vs Plan' card has silently vanished since Nov 17"). intradayPace() correctly returns
+  // null once every row is LifeLenz/manual-fallback (neither fallback shape carries QSRSoft's
+  // own proj_sales_dollars/proj_total_transactions -- no fabricated plan number is substituted,
+  // deliberately, per that finding's own recommendation not to guess a replacement baseline).
+  // But `!loading && rows.length > 0 && planPace && ...` below used to render NOTHING at all in
+  // that case -- no error, no placeholder, indistinguishable from "nothing to show today." This
+  // flag lets the render show an explicit reason instead of silence, same "hide/explain, never
+  // show blank with no context" instruction as the Product Mix/Promo ROI fixes in this same
+  // batch. Self-contained off the rows' own `_src` tag -- see the matching `allFallback` note
+  // on the per-store aggregation above for why this doesn't need a `ds`/stream-freshness prop.
+  const planUnavailableReason = (!planPace && rows.length > 0 && rows.every(r => r._src === 'lifelenz' || r._src === 'manual'))
+    ? "QSRSoft's own hourly sales/guest-count PLAN isn't carried by the LifeLenz/manual fallback feeding today's data (DAR pull schedule-paused for QSRSoft Operator Security Notice compliance) -- actual sales above are real, there is just no plan baseline to pace them against right now."
+    : null;
 
   const colHdr = { fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.06em', color: muted, textAlign: 'right' };
 
@@ -1389,6 +1424,19 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
           card('Full-Day Plan', money(planPace.fullProj), muted, planPace.hasGC ? num(planPace.fullProjGC) + ' guests projected' : 'QSRSoft projected sales'),
         ];
       })()
+    ),
+
+    // Batch 4 / Wren, 2026-12-13 -- explicit stand-in for the card block above when it has
+    // nothing to show specifically because the plan baseline is paused, not because there's no
+    // data at all (actual sales ARE showing, above, via the LifeLenz/manual fallback). Replaces
+    // what used to be total silence (planPace null → the whole block above simply isn't there).
+    !loading && rows.length > 0 && !planPace && planUnavailableReason && h('div', {
+      style: { marginBottom: 14, padding: '9px 12px', borderRadius: 8, background: 'rgba(100,116,139,.08)', border: '1px solid rgba(100,116,139,.25)', display: 'flex', alignItems: 'flex-start', gap: 8 },
+    },
+      h('span', { style: { fontSize: 14, flexShrink: 0 } }, '⏸'),
+      h('div', { style: { fontSize: 11, color: muted, lineHeight: 1.5 } },
+        h('span', { style: { fontWeight: 700, color: 'var(--text2)' } }, 'Pace vs Plan unavailable — '),
+        planUnavailableReason),
     ),
 
     !loading && rows.length > 0 && anomalies.length > 0 && h('div', { style: { marginBottom: 14, padding: '9px 12px', borderRadius: 8, background: 'rgba(245,188,0,.05)', border: `1px solid rgba(245,188,0,.2)` } },

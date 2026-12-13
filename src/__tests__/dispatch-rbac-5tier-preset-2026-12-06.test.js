@@ -56,17 +56,33 @@ describe('5-tier preset — transcription integrity', () => {
     }
   });
 
-  it('only nav/test-kitchen kinds ever go into disabledPanels (optional = Panel Manager stays reachable; hub-tab/internal = inert)', () => {
+  it('only nav/test-kitchen kinds ever go into disabledPanels VIA THE TIER PRESET (optional = Panel Manager stays reachable; hub-tab/internal = inert)', () => {
     for (const tier of TIERS) for (const id of tierDisabledPanels(tier)) {
       expect(['nav', 'test-kitchen'], `${tier}: ${id}`).toContain(PANEL_BY_ID[id].kind);
     }
-    // No optional panel is ever disabled by the preset for any role.
+  });
+
+  // One deliberate, named exception to "no optional panel is ever disabled" (Panel Readiness
+  // triage, 2026-12-13): district-lens is kind:'optional', so the tier-preset mechanism checked
+  // just above can never suppress it for Patch even though §2's own PATCH_OUT text calls it out
+  // by name ("district-lens (too abstract at this altitude despite having the permission)" --
+  // master-rbac-release-recommendation-2026-12-05.md). area_supervisor's analytics.district
+  // permission is itself correct and unchanged (priority-brief, a real Patch-tier panel, needs
+  // it) -- the gap was that an optional panel's OWN Panel Manager toggle runs through the exact
+  // same canSeePanel() this disabledPanels entry feeds, so nothing had ever actually closed this
+  // one "despite having the permission" finding. A hand-added literal entry on the PRE-preset
+  // baseline (permissions.js's DEFAULT_ROLES, not routed through tierDisabledPanels/
+  // EXPRESSIBLE_KINDS at all) is exactly the escape hatch this suite's own prior comment named
+  // ("only allowed if it was in the pre-preset literal") -- so this is an intentional, explained
+  // update to that allow-list, not a weakening of the invariant: every OTHER optional panel for
+  // every OTHER role is still asserted clean below.
+  it('district-lens is the one named optional-panel exception on area_supervisor; no other role/optional-panel pair is ever disabled', () => {
     for (const r of ROLES) for (const id of r.disabledPanels || []) {
-      if (PANEL_BY_ID[id]?.kind === 'optional') {
-        // only allowed if it was in the pre-preset literal (none today)
-        throw new Error(`${r.id} disables optional panel ${id}`);
-      }
+      if (PANEL_BY_ID[id]?.kind !== 'optional') continue;
+      const allowed = r.id === 'area_supervisor' && id === 'district-lens';
+      if (!allowed) throw new Error(`${r.id} disables optional panel ${id} (not the named exception)`);
     }
+    expect((ROLES.find(r => r.id === 'area_supervisor').disabledPanels || [])).toContain('district-lens');
   });
 
   it('data-manager / stream-health are gated by the data.opsVisibility perm key, never by disabledPanels', () => {

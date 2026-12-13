@@ -547,18 +547,31 @@ export async function saveMonthlyTargets(targets, year, month) {
     data_source: null,
     updated_at: new Date().toISOString(),
   }));
-  let { error } = await supabase
-    .from('monthly_targets')
-    .upsert(rows, { onConflict: 'loc,year,month' });
-  // Resilient to a not-yet-migrated table: if data_source doesn't exist yet (owner hasn't run
-  // schema-monthly-targets-data-source-flag.sql), retry without it rather than let one missing
-  // column reject the whole batch — the exact "every upload silently failing" shape dispatch
-  // #164's labor_pct/fob_bonus_base_pct migration hit (see
-  // memory/finding-monthly-targets-save-silently-broken-2026-10-02.md). Self-heals once run.
-  if (error && /column .*data_source.* does not exist|'data_source' column|column "data_source"/i.test(error.message || '')) {
-    const rowsNoFlag = rows.map(({ data_source, ...rest }) => rest);
-    ({ error } = await supabase.from('monthly_targets').upsert(rowsNoFlag, { onConflict: 'loc,year,month' }));
-    if (!error) console.warn('[monthly_targets] saved WITHOUT data_source — run schema-monthly-targets-data-source-flag.sql to enable the reconstruction-flag UI');
+  // Resilient to a not-yet-migrated table: dispatch #164's labor_pct/fob_bonus_base_pct
+  // migration shipped in code before the matching ALTER TABLE was ever run against the live
+  // database, and because this upsert sends every row's full field set in ONE batch, PostgREST
+  // rejected the WHOLE batch for EVERY store the instant any row referenced a column the schema
+  // didn't have yet — every monthly-targets upload silently failed until the owner happened to
+  // notice October's numbers never showing up
+  // (memory/finding-monthly-targets-save-silently-broken-2026-10-02.md). The fix at the time
+  // only retried around `data_source` specifically; generalized here to retry around WHATEVER
+  // column PostgREST names (PGRST204's "Could not find the 'X' column of 'monthly_targets'"),
+  // looping (bounded) so more than one simultaneously-missing column still self-heals instead
+  // of failing the batch outright — the exact shape this has already broken in twice.
+  let rowsToSend = rows;
+  let error = null;
+  const droppedCols = [];
+  for (let attempt = 0; attempt < 6; attempt++) {
+    ({ error } = await supabase.from('monthly_targets').upsert(rowsToSend, { onConflict: 'loc,year,month' }));
+    if (!error) break;
+    const m = /column\s+["']([a-z_]+)["']\s+of relation|find the\s+["']([a-z_]+)["']\s+column/i.exec(error.message || '');
+    const missingCol = m && (m[1] || m[2]);
+    if (!missingCol || !(missingCol in rowsToSend[0])) break; // not a self-healable column miss
+    droppedCols.push(missingCol);
+    rowsToSend = rowsToSend.map(r => { const { [missingCol]: _drop, ...rest } = r; return rest; });
+  }
+  if (!error && droppedCols.length) {
+    console.warn(`[monthly_targets] saved WITHOUT ${droppedCols.join(', ')} — run the matching schema-monthly-targets-*.sql migration(s) in Supabase to stop losing ${droppedCols.length===1?'this field':'these fields'}.`);
   }
   if (error) {
     if (error.message?.includes('relation') || error.code === '42P01') {
@@ -2172,11 +2185,32 @@ export async function loadLifeLenzShiftPay({ start, end, locs } = {}) {
   if (!supabase) return [];
   // No direct date column on this table (joined to lifelenz_shift_assignments by shift_id) --
   // callers filter by date/loc themselves after joining, same as any other keyed-join loader.
-  const data = await fetchAll((from, to) => {
-    let q = supabase.from('lifelenz_shift_pay').select('*').range(from, to);
-    if (locs && locs.length) q = q.in('loc', locs.map(l => String(l).padStart(7, '0')));
-    return q;
-  }, 1000, 'lifelenz_shift_pay');
+  //
+  // Batch 5 (Panel Readiness triage, 2026-12-13) -- Pay Rate History owner report: flagged
+  // slow to load. Measured directly (service-role count against production): this table has
+  // 70,262 rows tenant-wide, EVERY one of them pulled unconditionally on every panel open --
+  // this loader has no date filter to apply (no date column exists, per the comment above) and
+  // no live caller was passing `locs` either. The old fetchAll() call pages SEQUENTIALLY (one
+  // page, await, then the next) -- 1000 rows/page means ~71 sequential round trips, exactly the
+  // kind of cumulative-latency pattern loadLaborRows' own 2026-xx fix (`_pagedParallel`) already
+  // exists to fix, and which 10 other large-table loaders in this file already use (qsr_fob,
+  // labor_rows, peaks_rows, audit_rows, ops_rows, ctrl_rows, ...). Switched to it here --
+  // `_pagedParallel` fans the same pages out concurrently instead of one at a time, no behavior
+  // change to what rows come back, just how many requests are in flight waiting on each other.
+  // A shift_id-scoped date filter was considered and rejected by measurement, not guessed away:
+  // `lifelenz_shift_assignments` has 118,557 rows total and 72,431 of them fall inside just the
+  // default 12-week window (see pay-rate-history.js) -- a `shift_id IN (...)` list that size is
+  // not a cheap filter, it is most of the table restated as a query string. Still the real,
+  // open perf question if this isn't fast enough once parallelized: it needs either a denormalized
+  // date column on this table (schema change) or a server-side join (an RPC/view), not a client
+  // workaround -- noted here rather than guessed at.
+  const data = await _pagedParallel({
+    table: 'lifelenz_shift_pay', select: '*',
+    inCol: (locs && locs.length) ? 'loc' : undefined,
+    inVals: (locs && locs.length) ? locs.map(l => String(l).padStart(7, '0')) : undefined,
+    orderCol: 'updated_at', ascending: false,
+    label: 'lifelenz_shift_pay',
+  });
   return (data || []).map(r => ({
     // Strip zero-padding — see loadLifeLenzScheduleVariance's identical comment above.
     loc: String(parseInt(r.loc, 10)), shiftId: r.shift_id, earnings: r.earnings, seconds: r.seconds, updatedAt: r.updated_at,

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { sName, sNameC, DEFAULT_TARGETS, STORE_NAMES, STORE_COORDS } from '../constants.js';
-import { dKey, nDays } from '../utils/date.js';
+import { dKey, nDays, spanTagInfo } from '../utils/date.js';
 import { gCol, escapeHtml as esc } from '../utils/fmt.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -161,19 +161,32 @@ function liAvgCheckTrend(loc,ds){
   var olderAvg=older.reduce(function(s,r){return s+r.avgCheck;},0)/older.length;
   return{r:r,trend:(recentAvg-olderAvg)/olderAvg,recentAvg:recentAvg,olderAvg:olderAvg,rows:rows.length};
 }
-function liComputeAll(loc,ds,settings){
+// windowDays (owner ask, Panel Readiness triage 2026-12-13 — "state the represented timeframe
+// explicitly and make it selectable, not fixed"): the Avg Daily Sales / Est. Annual Revenue
+// headline figures used to come from a HARDCODED 42-day (6-week) trailing window with no UI
+// control and no stated real date range — just a generic "recent 6 weeks" caption. Defaults to
+// 42 so every pre-existing call site (store-analytics.js, the district rollup below, the
+// existing test fixture) is unaffected; LocationIntelligence's own header now offers a real
+// selector (windowWeeks state) and threads it through here.
+function liComputeAll(loc,ds,settings,windowDays){
   if(!ds||!ds.loaded)return null;
-  var cut6w=new Date(Date.now()-42*864e5);
+  var wd=windowDays||42;
+  var weeks=wd/7;
+  var cut6w=new Date(Date.now()-wd*864e5);
   var laborRows=(ds.laborRows||[]).filter(function(r){return r.loc===loc&&r.sales>0;});
   var recent6w=laborRows.filter(function(r){return r.date>cut6w;});
-  var avgWeeklySales=recent6w.length>0?recent6w.reduce(function(s,r){return s+r.sales;},0)/6:0;
+  var avgWeeklySales=recent6w.length>0?recent6w.reduce(function(s,r){return s+r.sales;},0)/weeks:0;
   var avgDailySales=recent6w.length>0?recent6w.reduce(function(s,r){return s+r.sales;},0)/recent6w.length:0;
   var t=(settings.targets&&settings.targets[loc])||DEFAULT_TARGETS[loc]||{};
   return{loc:loc,name:sName(loc),
     annualSales:avgWeeklySales*52,avgDailySales:avgDailySales,avgWeeklySales:avgWeeklySales,
     oepe:liOEPECorr(loc,ds,settings),weather:liWeatherCorr(loc,ds),opsCorr:liOpsCorr(loc,ds),dow:liDOWPatterns(loc,ds),
     labor:liLaborCoverage(loc,ds),opp:liOppCost(loc,ds),avgCheck:liAvgCheckTrend(loc,ds),
-    dataRows:laborRows.length,tgt:t};
+    dataRows:laborRows.length,tgt:t,
+    // The real rows + window length behind avgDailySales/annualSales -- so the UI can state the
+    // ACTUAL date span those two figures represent, not just a generic "recent Nw" label that
+    // drifts the moment the window becomes adjustable.
+    windowDays:wd,windowWeeks:weeks,salesWindowRows:recent6w};
 }
 function liBuildRoadmap(stats){
   if(!stats)return[];
@@ -489,20 +502,28 @@ function LocationIntelligence({store,allStores,ds,settings,scope,onClose,embedde
   var [aiContent,setAiContent]=React.useState('');
   var [generating,setGenerating]=React.useState(false);
   var [expandedStore,setExpandedStore]=React.useState(null);
+  // Panel Readiness triage (2026-12-13) — "state the represented timeframe explicitly and make
+  // it selectable, not fixed." Default (6) is the exact prior hardcoded behavior.
+  var [windowWeeks,setWindowWeeks]=React.useState(6);
   var locs=React.useMemo(function(){return(allStores||[]).filter(function(s){return/^\d+$/.test(s.loc);}).map(function(s){return s.loc;});},
     [allStores]);
   var stats=React.useMemo(function(){
     if(!ds||!ds.loaded)return null;
-    if(activeLevel==='store'&&selLoc)return liComputeAll(selLoc,ds,settings);
-    var all=locs.map(function(l){return liComputeAll(l,ds,settings);}).filter(Boolean);
+    var windowDays=windowWeeks*7;
+    if(activeLevel==='store'&&selLoc)return liComputeAll(selLoc,ds,settings,windowDays);
+    var all=locs.map(function(l){return liComputeAll(l,ds,settings,windowDays);}).filter(Boolean);
     if(!all.length)return null;
     return{loc:'ROLLUP',name:activeLevel==='district'?'District Overview':'Roll-Up View',
       annualSales:all.reduce(function(s,r){return s+(r.annualSales||0);},0),
       avgDailySales:all.reduce(function(s,r){return s+(r.avgDailySales||0);},0)/all.length,
       avgWeeklySales:all.reduce(function(s,r){return s+(r.avgWeeklySales||0);},0),
       dataRows:all.reduce(function(s,r){return s+(r.dataRows||0);},0),
+      // Real date span behind the rollup's own avgDailySales/annualSales -- union of every
+      // store's own window rows, same spanTagInfo() the single-store branch uses below.
+      salesWindowRows:all.reduce(function(a,r){return a.concat(r.salesWindowRows||[]);},[]),
+      windowWeeks:windowWeeks,
       stores:all,tgt:{}};
-  },[ds,settings,activeLevel,selLoc,locs.join(',')]);
+  },[ds,settings,activeLevel,selLoc,locs.join(','),windowWeeks]);
   var roadmap=React.useMemo(function(){
     if(!stats||!ds||!ds.loaded)return[];
     if(activeLevel==='store')return liBuildRoadmap(stats);
@@ -569,6 +590,15 @@ function LocationIntelligence({store,allStores,ds,settings,scope,onClose,embedde
       style:{background:'var(--surf3)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',color:'var(--text)',fontSize:'10px',padding:'3px 6px',maxWidth:180}},
       locs.map(function(l){return h('option',{key:l,value:l},sName(l));})
     ),
+    // Owner ask (Panel Readiness triage, 2026-12-13): the sales-trend window ("Avg Daily
+    // Sales"/"Est. Annual Revenue" below) was a hardcoded 6 weeks with no way to widen or
+    // narrow it. Real selectable window; its exact resulting date span is shown next to those
+    // two figures (spanTagInfo), not just a generic "recent Nw" label.
+    mode!=='demographics'&&h('select',{key:'win',value:String(windowWeeks),onChange:function(e){setWindowWeeks(Number(e.target.value));},
+      title:'Trailing window for Avg Daily Sales / Est. Annual Revenue below',
+      style:{background:'var(--surf3)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',color:'var(--text)',fontSize:'10px',padding:'3px 6px'}},
+      [2,4,6,13,26].map(function(w){return h('option',{key:w,value:String(w)},w+'W window');})
+    ),
     div({key:'mode',style:{display:'flex',gap:0,border:'.5px solid var(--bdr)',borderRadius:'var(--r)',overflow:'hidden',marginLeft:'auto'}},
       [['statistical','📊 Statistical'],['ai','🤖 AI Narrative'],['demographics','🏘 Demographics']].map(function(pair){
         return btn({key:pair[0],onClick:function(){setMode(pair[0]);},style:{padding:'4px 11px',fontSize:'9px',fontWeight:600,border:'none',
@@ -622,13 +652,19 @@ function LocationIntelligence({store,allStores,ds,settings,scope,onClose,embedde
         ),
         !noData&&mode==='statistical'&&stats&&(function(){
           var isRollUp=activeLevel!=='store';
+          // Real represented timeframe (owner ask) behind Est. Annual Revenue / Avg Daily
+          // Sales -- the exact date span of the rows the window selector above actually pulled
+          // in, not a generic "recent Nw" label that would silently drift once the window
+          // became adjustable.
+          var winSpan=spanTagInfo(stats.salesWindowRows,new Date());
+          var winSpanTxt=winSpan?winSpan.text+' ('+(stats.windowWeeks||windowWeeks)+'W window)':(stats.windowWeeks||windowWeeks)+'W window — no data in range';
           return div(null,
             // KPI summary
             div({style:S.sec},
               div({style:S.secHdr},'Performance Overview — '+(stats.name||'')),
               div({style:S.secBody},
                 div({style:S.kpiRow},
-                  [{l:'Est. Annual Revenue',v:fmtD(stats.annualSales),s:'based on 6W avg',c:'var(--text)'},{l:'Avg Daily Sales',v:fmtD(stats.avgDailySales),s:'recent 6 weeks',c:'var(--text)'},{l:'Historical Data Points',v:(stats.dataRows||0).toLocaleString(),s:'records loaded',c:'var(--text)'},{l:'Total Opp / Year',v:fmtD(roadmap.reduce(function(s,o){return s+o.dollarOpp;},0)),s:'identified opportunities',c:'#10b981'}]
+                  [{l:'Est. Annual Revenue',v:fmtD(stats.annualSales),s:winSpanTxt+' avg, annualized',c:'var(--text)'},{l:'Avg Daily Sales',v:fmtD(stats.avgDailySales),s:winSpanTxt,c:'var(--text)'},{l:'Historical Data Points',v:(stats.dataRows||0).toLocaleString(),s:'records loaded',c:'var(--text)'},{l:'Total Opp / Year',v:fmtD(roadmap.reduce(function(s,o){return s+o.dollarOpp;},0)),s:'identified opportunities',c:'#10b981'}]
                   .map(function(k,i){return div({key:i,style:S.kpiBox},div({style:S.kpiLbl},k.l),div({style:{...S.kpiVal,color:k.c}},k.v),div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2}},k.s));})
                 )
               )
