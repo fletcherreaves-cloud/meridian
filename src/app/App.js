@@ -5234,6 +5234,25 @@ function App() {
   // access, the same place orgRoles/globalDisabledPanels/panelAccessOverrides already resolve.
   const timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel);
 
+  // Route-panel permission guard (Panel Readiness triage, 2026-12-13) — every routePanel===
+  // render site below is gated at the CLICK path (onOpenModal's perm(...)&&goRoute(...)), but
+  // routePanel's own initial value is read straight from the URL (routing.js's parseRoute,
+  // "a real URL always wins over the stored default") with no permission check at all — a
+  // direct link/bookmark/browser-restore lands on routePanel===<id> and the render sites
+  // themselves never re-check perm, only whether the id is route:true. Measured concretely on
+  // Stream Health (owner report, "not open to everyone" — data.opsVisibility already excludes
+  // area_supervisor/gm/manager/sm_am_dm from the normal nav/modal path, but a bookmarked
+  // ?panel=stream-health landed any of them on the real panel, refresh button included, with
+  // zero gate). This effect is the generic fix, not a stream-health-only patch — it closes the
+  // same hole for every route:true panel, since the render sites have no uniform way to bail
+  // individually. Deliberately AFTER every hook above (same ordering rule the ?quickupload=1/
+  // minimal-shell branches already follow) and keyed on the two things that can actually change
+  // whether a currently-open route is still allowed: the route itself, and the role actually in
+  // effect (a "View as Role" switch while a disallowed panel is open should also back out of it).
+  React.useEffect(() => {
+    if (routePanel && !seesPanel(PANEL_BY_ID[routePanel])) goRoute(null);
+  }, [routePanel, effectiveRole]);
+
   // Render
   // ── anyModalOpen  (v4.212 — performance) ────────────────────────────────
   // AtAGlance (and any other background view) was rendering — and fully
@@ -6084,7 +6103,11 @@ function App() {
         onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
       }, h(TimeOffPinGate, null, h(TimeOffPanel,{onClose:()=>goBack(),initialApprovalRequestId:timeOffReqId,viewAsRole,viewAsScope}))),
-      routePanel==='stream-health'&&h(RoutePanelShell,{
+      // seesPanel(...)&& — synchronous belt-and-suspenders alongside the routePanel permission
+      // guard effect above: the effect clears an unauthorized direct-URL route, but only AFTER
+      // the first render, which would otherwise flash the real panel (refresh button included)
+      // for one frame. Checking it here too means an unauthorized route never paints at all.
+      routePanel==='stream-health'&&seesPanel(PANEL_BY_ID['stream-health'])&&h(RoutePanelShell,{
         title:'📡 Stream Health',
         subtitle:'Every data stream Meridian pulls or accepts — source, frequency, measured freshness, on-demand refresh',
         onBack:()=>goBack(),
@@ -6199,7 +6222,10 @@ function App() {
       routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goBack()}),
-      routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,onClose:()=>goBack()}),
+      // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"
+      // reflects real panel_access_overrides rows, not just the role template -- see
+      // role-explainer.js's own header comment on `sees`.
+      routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,seesPanel,onClose:()=>goBack()}),
       routePanel==='legal'&&h(LegalPanel,{onClose:()=>goBack()}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
@@ -6220,15 +6246,27 @@ function App() {
       // its own "My Reports" tab (see reports-hub.js). onOpenPanel just routes straight to a
       // direct-launch report panel's own existing route — no pre-scoping needed, those panels
       // already own their own LocationSelector/date controls.
-      routePanel==='my-reports'&&h(ReportsHub,{can:perm,onClose:()=>goBack(),
-        onOpenPanel:(id)=>goRoute(id),
+      routePanel==='my-reports'&&seesPanel(PANEL_BY_ID['my-reports'])&&h(ReportsHub,{can:perm,onClose:()=>goBack(),
+        // Defensive double-check (Panel Readiness triage, 2026-12-13 — owner: "gate reports by
+        // role"): reportsCatalog(can) already filters the direct-launch TILES shown by each
+        // panel's own registry perm, so this mainly guards a future catalog entry that forgets
+        // to; seesPanel (not a bare perm(p.perm)) so an ALLOW/DENY override and the systemwide
+        // kill switch apply here too, same composed gate every other click-path already uses.
+        onOpenPanel:(id)=>{ const p=PANEL_BY_ID[id]; if(p&&!seesPanel(p)) return; goRoute(id); },
         onLaunchSubscription:(sub)=>{
-          goRoute(null);
-          if(sub.report==='calendar'){ setCalInitScope(sub.scope||'all'); setEventsView('calendar'); goRoute('events'); }
-          else if(sub.report==='visit-readiness'){ setVisitReadyInit(sub.scope||'all'); goRoute('visit-readiness'); }
-          else if(sub.report==='smg-voice'){ setSmgVoiceInit(sub.scope||'all'); goRoute('smg-voice'); }
-          else if(sub.report==='weekly-count-status'){ setWeeklyCountStatusInit(sub.scope||'all'); goRoute('weekly-count-status'); }
-          else { setAboveStoreInit({scope:sub.scope,period:sub.period,panels:sub.panels,customRange:sub.customRange}); goRoute('above-store'); }
+          // The REAL gap this closes: reports-catalog.js deliberately does NOT perm-filter these
+          // 5 subscription entries ("reaching this screen at all already requires analytics.
+          // dashboard" — true, but 'above-store' itself needs the much narrower analytics.
+          // district, so a GM/manager/sm_am_dm could create + launch an Above-Store One-Pager/
+          // district rollup via My Reports with zero gate at all). The other 4 are gated on
+          // analytics.store (universal across every role today) or perm:null ('events'), so
+          // matching each branch to its real registry panel's own perm is a no-op for them and
+          // the actual fix for 'above-store'.
+          if(sub.report==='calendar'){ goRoute(null); setCalInitScope(sub.scope||'all'); setEventsView('calendar'); goRoute('events'); }
+          else if(sub.report==='visit-readiness'){ if(!perm('analytics.store')) return; goRoute(null); setVisitReadyInit(sub.scope||'all'); goRoute('visit-readiness'); }
+          else if(sub.report==='smg-voice'){ if(!perm('analytics.store')) return; goRoute(null); setSmgVoiceInit(sub.scope||'all'); goRoute('smg-voice'); }
+          else if(sub.report==='weekly-count-status'){ if(!perm('analytics.store')) return; goRoute(null); setWeeklyCountStatusInit(sub.scope||'all'); goRoute('weekly-count-status'); }
+          else { if(!perm('analytics.district')) return; goRoute(null); setAboveStoreInit({scope:sub.scope,period:sub.period,panels:sub.panels,customRange:sub.customRange}); goRoute('above-store'); }
         }}),
       routePanel==='smg-voice'&&h(SMGVoicePanel,{ds,stores:scopedStores,voicePerf:ds?.smgVoicePerf||[],voiceDaypart:ds?.voiceDaypart||[],onBackfillComments:backfillSmgComments,initialScope:smgVoiceInit,onClose:()=>{setSmgVoiceInit(null);goBack();}}),
       routePanel==='task-queue'&&h(TaskQueuePanel,{settings,userRole:effectiveRole,isDeveloper,initialType:tqInitialType,onClose:()=>goBack()})
@@ -6385,7 +6423,10 @@ function App() {
     // area; dispatch #190 then folded that route into 'above-store' entirely (see
     // routePanel==='above-store' above and AboveStoreOnePager's own scope selector).
     showMetricLineage&&h(MetricLineagePanel,{onClose:()=>setShowMetricLineage(false)}),
-    showFormsLibrary&&h(FormsLibraryPanel,{onClose:()=>setShowFormsLibrary(false)}),
+    // userRole passed (Panel Readiness triage, 2026-12-13) so Forms Library can gate each
+    // cascade level's blank form to the tier it actually applies to — see that file's own
+    // visibleCascadeLevels() comment.
+    showFormsLibrary&&h(FormsLibraryPanel,{onClose:()=>setShowFormsLibrary(false),userRole:effectiveRole}),
     // count-cycle — Dispatch #55 Part B moved this to the routePanel gate; dispatch #189
     // retired it entirely, folded into routePanel==='eom-dashboard' as a tab (see
     // eomInitialMode above / CountCycleSection in eom-dashboard.js).

@@ -420,7 +420,23 @@ export const DEFAULT_ROLES = applyTierPreset([
   { id: 'vp',              label: 'VP',                level: 2, color: '#8b5cf6', system: true,  permissions: VP_PERMS },
   { id: 'do',              label: 'DO (District Ops)', level: 3, color: '#6366f1', system: true,  permissions: DO_PERMS },
   { id: 'om',              label: 'OM (Ops Manager)',  level: 4, color: '#0ea5e9', system: true,  permissions: OM_PERMS },
-  { id: 'area_supervisor', label: 'AS (Area Supervisor)', level: 5, color: '#3b82f6', system: false, permissions: SUPERVISOR_PERMS },
+  // disabledPanels (Panel Readiness triage, 2026-12-13 -- owner review flagged "District Lens:
+  // currently ungated or wrong-gated"). Measured against the real canSeePanel(): true for
+  // area_supervisor, because SUPERVISOR_PERMS carries analytics.district:true (needed for
+  // priority-brief, a real Patch-tier panel on the SAME key) -- but district-lens is kind:
+  // 'optional', so rbac-tier-preset.js's own PATCH_OUT entry for it (and master-rbac-release-
+  // recommendation-2026-12-05.md §2's explicit "district-lens (too abstract at this altitude
+  // despite having the permission)" finding) never actually takes effect: EXPRESSIBLE_KINDS
+  // only lets a disabledPanels entry suppress 'nav'/'test-kitchen' panels, and an optional
+  // panel's own Panel Manager toggle runs through the identical canSeePanel/sees() gate, so
+  // nothing ever narrowed it. One explicit disabledPanels entry here closes exactly that gap --
+  // district-lens stops being toggle-able (and visible if already toggled on) for AS, with zero
+  // change to the broader analytics.district key other Patch-tier panels still need. Deliberately
+  // NOT a widening of EXPRESSIBLE_KINDS (which would also affect aiscan/model-assign/dialedin,
+  // the other "despite having the permission" findings in that same §2 paragraph) -- those were
+  // not part of this dispatch's named scope and are flagged separately, not silently swept in.
+  { id: 'area_supervisor', label: 'AS (Area Supervisor)', level: 5, color: '#3b82f6', system: false, permissions: SUPERVISOR_PERMS,
+    disabledPanels: ['district-lens'] },
   // disabledPanels (owner-approved 2026-11-03, memory/plan-role-based-panel-gating-2026-11-03.md)
   // -- panels that pass the analytics.store gate (so they'd render by default) but read as
   // multi-store/strategic analytical tooling never named in the real GM Routines doc that plan
