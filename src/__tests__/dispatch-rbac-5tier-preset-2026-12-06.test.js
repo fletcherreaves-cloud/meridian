@@ -195,10 +195,13 @@ function navTextsFor(roleId) {
 }
 
 describe.each([
-  ['gm', 'store', ['Signals', 'Trend Explorer', 'Market Intelligence', 'Targets vs Actual'], ['Pricing Engine', 'Custom Report Builder', 'Loss Prevention Summary', 'DT OEPE w/o Parked']],
-  ['area_supervisor', 'patch', ['Pricing Engine', 'Loss Prevention Summary', 'DT OEPE w/o Parked', 'Proj vs Actuals'], ['Custom Report Builder', 'Org Summary', 'DI Calibration', 'Metric Lineage']],
+  // Labels updated for the Panel Readiness promotions/renames (owner review, 2026-12-13):
+  // Signals -> Intelligence Signals (AI); Market Intelligence -> Market Intelligence (AI);
+  // Loss Prevention Summary -> Controls Summary; Spot-Check Ruler -> Weekly Inventory Check.
+  ['gm', 'store', ['Intelligence Signals (AI)', 'Trend Explorer', 'Market Intelligence (AI)', 'Targets vs Actual'], ['Pricing Engine', 'Custom Report Builder', 'Controls Summary', 'DT OEPE w/o Parked']],
+  ['area_supervisor', 'patch', ['Pricing Engine', 'Controls Summary', 'DT OEPE w/o Parked', 'Proj vs Actuals'], ['Custom Report Builder', 'Org Summary', 'DI Calibration', 'Metric Lineage']],
   ['om', 'district', ['Org Summary', 'Custom Report Builder', 'DI Calibration', 'Data Manager', 'Stream Health'], ['Launch Planner', 'Fcst Reference', 'Delivery Reconciliation']],
-  ['vp', 'executive', ['Org Summary', 'Composite Indices', 'Fcst Reference', 'Launch Planner'], ['DT OEPE w/o Parked', 'Spot-Check Ruler', 'Weekly Count Status', 'Digital Checklists']],
+  ['vp', 'executive', ['Org Summary', 'Composite Indices', 'Fcst Reference', 'Launch Planner'], ['DT OEPE w/o Parked', 'Weekly Inventory Check', 'Weekly Count Status', 'Digital Checklists']],
 ])('rendered AppSidebar for %s (%s tier)', (roleId, _tier, present, absent) => {
   it('shows the IN entries and omits the OUT entries', () => {
     const texts = navTextsFor(roleId);

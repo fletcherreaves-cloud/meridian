@@ -46,15 +46,15 @@ describe('ReportsHub', () => {
     }
   });
 
-  it('the "All" view shows a tile for a direct-launch report (Loss Prevention Summary)', async () => {
+  it('the "All" view shows a tile for a direct-launch report (Controls Summary)', async () => {
     ({ container, root } = await mount({ can: allowAll, onOpenPanel: () => {}, onLaunchSubscription: () => {}, onClose: () => {} }));
-    expect(container.textContent).toContain('Loss Prevention Summary');
+    expect(container.textContent).toContain('Controls Summary');
   });
 
   it('clicking a direct-launch tile calls onOpenPanel with the panel\'s real registry id', async () => {
     const opened = [];
     ({ container, root } = await mount({ can: allowAll, onOpenPanel: (id) => opened.push(id), onLaunchSubscription: () => {}, onClose: () => {} }));
-    const tile = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Loss Prevention Summary'));
+    const tile = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Controls Summary'));
     await act(async () => { tile.click(); });
     expect(opened).toEqual(['loss-prevention']);
   });
@@ -82,7 +82,7 @@ describe('ReportsHub', () => {
     expect(container.textContent).toContain('Build a report');
     expect(container.textContent).toMatch(/Saved \(\d+\)/);
     // the category tiles are gone while on this tab
-    expect(container.textContent).not.toContain('Loss Prevention Summary');
+    expect(container.textContent).not.toContain('Controls Summary');
   });
 
   it('onClose fires when the back button is clicked', async () => {

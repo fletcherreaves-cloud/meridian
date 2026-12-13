@@ -223,7 +223,22 @@ function renderNavTexts(permFn) {
 // 'people' (set from day one per the standing promotion rule), so '📅'/'Time Off' now renders
 // in declaration order right after 'Pay Rate History' instead of at the tail of the Test
 // Kitchen block. Test Kitchen's own census drops from 16 to 15 (see the two ratchet tests below).
-const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Daily','🔴','Needs Attention','⚡','Daily Activity Feed','☀️','Daily Brief','🧭','Curated Home','📅','Date-Range Report','Notifications','📧','Email Digests','Reports','🗂','Reports Hub','📄','Above-Store One-Pager','🛡️','Loss Prevention Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','FOB Reference Table','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Spot-Check Ruler','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','Inventory','💲','Pricing Engine','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📅','Time Off','📋','Performance Reviews','🔒','Security','Analytics','🔭','Forecast Brief','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence','💰','Opportunity $','‼','Log Something','🧠','SAGE','📡','Signals','⚡','Task Queue','📈','Trend Explorer','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','✅','Form Completions','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','📜','Terms & Privacy','📖','Knowledge Base','👤','My Settings','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','⚡','DI Compare','📐','Fcst Reference','🔬','Forecast Audit','🗒️','Store Assessments','📊','Performance Trends','⭐','Review Forms','🪪','Access Log','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','Admin','ℹ️','About','🗄','Data Manager','🔍','Metric Lineage','🧩','Panel Manager','⚙','Organization Settings','📡','Stream Health','No data','v—'];
+// Re-captured again 2026-12-13 for dec-panel-readiness-promotions/-renames: 5 panels promoted
+// kind:'optional' -> kind:'nav' (owner review) -- 'priority-brief' (Notifications), 'gm-brief'
+// (Reports), 'district-lens'/'why-engine' (Analytics/Analysis -- 'why-engine' also populates a
+// brand-new 'Analysis' section header, previously all-hidden), 'aiscan' (Intelligence --
+// likewise a brand-new section header). 7 straight relabels, same slot each: 'Date-Range Report'
+// -> 'Daily Performance Scorecard', 'Loss Prevention Summary' -> 'Controls Summary', 'Spot-Check
+// Ruler' -> 'Weekly Inventory Check', 'Inventory' -> 'On-Hand and Product Usage', 'Forecast
+// Brief' -> 'Performance Brief (AI)', 'Market Intelligence' -> 'Market Intelligence (AI)',
+// 'Signals' -> 'Intelligence Signals (AI)', 'Anomaly Scan' -> 'Historical Sales Anomaly
+// Scanner', 'Why Engine' -> 'What Happened?'. An 8th relabel landed later the same day once the
+// owner corrected a wrong initial guess at which panel item 4 of the rename batch meant: 'FOB
+// Reference Table' -> 'Projections Trend' (owner: "directly tied to monthly projections I
+// upload... look at the metrics in the dropdown, they are identical and in order" -- matches
+// fob-reference-table's own 16-metric dropdown and pre-existing "target-SETTING aid" guide text,
+// not fob-eom/targets-vs-actual, which were the wrong guesses).
+const EXPECTED =['M','Meridian','Test','⌂','Home','⊞','District View','Daily','🔴','Needs Attention','⚡','Daily Activity Feed','☀️','Daily Brief','🧭','Curated Home','📅','Daily Performance Scorecard','Notifications','🎯','Priority Actions','📧','Email Digests','Reports','🗂','Reports Hub','📄','Above-Store One-Pager','👨‍💼','GM Letters','🛡️','Controls Summary','🧩','Custom Report Builder','🔗','Controls ↔ Food Cost Linkage','🌦️','Weather Impact','🎚️','Price Change Impact','📋','Location Dossier','🔥','Item Velocity','🔀','Channel Mix','⏱️','Labor Opportunity Cost','🧾','Cash Variance Pattern','📋','Projections Trend','🎯','Targets vs Actual','⏱️','DT OEPE w/o Parked','🕐','OEPE w/o Parked by Daypart','📋','Weekly Inventory Check','🍟','Conversion Efficiency Ratio','🛢️','Oil Efficiency','📄','Store One-Pager','📊','Org Summary','🏆','Leaderboards','🗓','Weekly Count Status','Planning','🎯','Planning','◷','Events','🚀','Launch Planner','Operations','🛵','3PO Delivery','📋','Graded Visits','📮','Customer Complaints','🗺️','Layout Planner','📋','Equipment Results','🎟️','Promo / Discount ROI','💬','Guest Voice','🛡️','Visit Readiness','Inventory & Food Cost','📦','Inventory Control','🥗','Food Cost','📦','On-Hand and Product Usage','💲','Pricing Engine','Scheduling & Labor','🗓','Scheduling','People & HR','🗓','Crew Schedule','💰','Pay Rate History','📅','Time Off','📋','Performance Reviews','🔒','Security','Analytics','🔭','Performance Brief (AI)','🌐','District Lens','🚗','DT Speed of Service','📰','Local News','🗺','Market Intelligence (AI)','💰','Opportunity $','‼','Log Something','🧠','SAGE','📡','Intelligence Signals (AI)','⚡','Task Queue','📈','Trend Explorer','Analysis','🔬','What Happened?','Forecasting and Labor Projections','◎','DI Calibration','▦','Projections','◑','Proj vs Actuals','Forms','✅','Form Completions','🗂','Forms Library','🖨','Printable Forms','📝','Digital Checklists','Intelligence','🔍','Historical Sales Anomaly Scanner','Help','🧭','Workflow','?','Troubleshooting','🧭','What You Can Do','📜','Terms & Privacy','📖','Knowledge Base','👤','My Settings','⚗ TEST KITCHEN','🎯','Forecast Models','🎯','Forecast Reports','⚡','DI Compare','📐','Fcst Reference','🔬','Forecast Audit','🗒️','Store Assessments','📊','Performance Trends','⭐','Review Forms','🪪','Access Log','📅','YoY Trends','🧭','Daily Review','🍔','Food Safety Checklists','🧾','Delivery Reconciliation','🧮','Composite Indices','🚨','Forecast Exceptions','Admin','ℹ️','About','🗄','Data Manager','🔍','Metric Lineage','🧩','Panel Manager','⚙','Organization Settings','📡','Stream Health','No data','v—'];
 
 // Part A's verification bar (tighter than Job B's): the nav must be IDENTICAL to the pre-Part-A
 // baseline except for exactly one lost label and one gained label. Frozen here so the diff is
@@ -259,8 +274,10 @@ describe('AppSidebar renders the section-driven nav (dispatch #54 Job B)', () =>
     // Only pmix stays kind:'optional' (Panel Manager toggle) -- the other three (fob-analysis,
     // eom-dashboard, inventory) are ordinary always-visible nav entries, confirmed present in
     // the rendered text above.
+    // 'Inventory' -> 'On-Hand and Product Usage' 2026-12-13 (dec-panel-readiness-renames item 8,
+    // owner's own suggestion) -- same panel (id:'inventory'), new label only.
     const texts = renderNavTexts();
-    for (const label of ['Food Cost', 'Inventory Control', 'Inventory']) {
+    for (const label of ['Food Cost', 'Inventory Control', 'On-Hand and Product Usage']) {
       expect(texts).toContain(label);
     }
     // Neither End of Month nor Count Cycle has its own sidebar entry any more -- both reachable
@@ -288,10 +305,19 @@ describe('AppSidebar renders the section-driven nav (dispatch #54 Job B)', () =>
 // renders and shares that icon with 'Inventory Control' (perm analytics.district). Before Job B,
 // 'Inventory' had no sidebar entry at all, so this collision didn't exist.
 const HIDDEN_WHEN_DENIED = {
-  'analytics.ai': [],
+  // 2026-12-13: 'aiscan' and 'why-engine' promoted kind:'optional' -> kind:'nav' (dec-panel-
+  // readiness-promotions), both perm analytics.ai. Both also populate a section header that was
+  // previously all-hidden -- 'Intelligence' (aiscan alone) and 'Analysis' (why-engine alone) --
+  // so denying analytics.ai now empties both sections and their headers vanish too (same "fully
+  // empty -> header vanishes" shape 'Operations'/'Scheduling & Labor' already demonstrate
+  // elsewhere in this map). Neither icon joins: '🔍' (aiscan) is also owned by 'metric-lineage'
+  // (perm:null, always renders); '🔬' (why-engine) is also owned by 'Forecast Audit' (perm
+  // analytics.forecasting, a different permission) -- see that entry's own updated note.
+  'analytics.ai': ['Analysis', 'Historical Sales Anomaly Scanner', 'Intelligence', 'What Happened?'],
   // '🧭' deliberately excluded here -- shared with Workflow's own icon (Help section), which has
   // a different perm and stays visible when analytics.brief alone is denied.
-  'analytics.brief': ['Daily Brief', 'Curated Home', 'Forecast Brief', '☀️', '🔭'],
+  // 'Forecast Brief' -> 'Performance Brief (AI)' 2026-12-13 (dec-panel-readiness-renames item 7).
+  'analytics.brief': ['Daily Brief', 'Curated Home', 'Performance Brief (AI)', '☀️', '🔭'],
   // dispatch #191 (2026-08-28): 'Calendar' dropped out of this list -- calendar-manager is
   // kind:'internal' now (merged into Events & Tags), no longer a sidebar entry to hide at all.
   // Events Phase 3 (a), 2026-09-04: 'Event Impact'/'📈' dropped the same way -- event-impact is
@@ -330,7 +356,13 @@ const HIDDEN_WHEN_DENIED = {
   // BOTH already perm analytics.district, so denying it now removes every 📊 text node too --
   // same "icon has another owner... until it doesn't" pattern this file already tracks for 🏆
   // (dispatch #77/#203) and 📦 (dispatch #189/2026-09-28).
-  'analytics.district': ['Above-Store One-Pager', 'District View', 'Opportunity $', 'Org Summary', 'Performance Trends', 'YoY Trends', '⊞', '📊'],
+  // 2026-12-13: 'district-lens' and 'priority-brief' promoted kind:'optional' -> kind:'nav'
+  // (dec-panel-readiness-promotions), both perm analytics.district. 'District Lens' joins with
+  // its icon '🌐' (unique, confirmed via panel-registry.js grep). 'Priority Actions' joins
+  // without its icon '🎯' -- 'planning' and 'targets-vs-actual' (both perm analytics.store,
+  // kind:'nav', unaffected by this denial) already own it, same "icon has another owner" shape
+  // this map uses throughout.
+  'analytics.district': ['Above-Store One-Pager', 'District Lens', 'District View', 'Opportunity $', 'Org Summary', 'Performance Trends', 'Priority Actions', 'YoY Trends', '⊞', '🌐', '📊'],
   // dispatch #106 Phase B (2026-08-24): 'Forecast Accuracy' and 'MBI vs LifeLenz Accuracy' no
   // longer render as their own nav text at all (both are now kind:'hub-tab', which renders
   // nowhere in the sidebar) -- replaced by the merged 'Forecast Reports' entry. '🌉' had no
@@ -343,7 +375,12 @@ const HIDDEN_WHEN_DENIED = {
   // icon ('📊') was never in this list to begin with (its two owners, Org Summary and
   // Performance Trends, are both perm analytics.district, a different permission) -- see that
   // entry's own updated note below for what DID change there.
-  'analytics.forecasting': ['DI Calibration', 'DI Compare', 'Fcst Reference', 'Forecast Audit', 'Forecast Exceptions', 'Forecast Models', 'Forecast Reports', 'Forecasting and Labor Projections', 'Proj vs Actuals', 'Projections', '▦', '◎', '◑', '📐', '🔬', '🚨'],
+  // 2026-12-13: '🔬' drops out of this list -- 'why-engine' (promoted kind:'nav', perm
+  // analytics.ai, a DIFFERENT permission) now also owns it alongside 'Forecast Audit' here, so
+  // denying analytics.forecasting alone no longer removes every '🔬' text node (why-engine's
+  // "What Happened?" keeps rendering). Same "icon has another owner" shape this map uses
+  // throughout; see 'analytics.ai' below for where '🔬' moved.
+  'analytics.forecasting': ['DI Calibration', 'DI Compare', 'Fcst Reference', 'Forecast Audit', 'Forecast Exceptions', 'Forecast Models', 'Forecast Reports', 'Forecasting and Labor Projections', 'Proj vs Actuals', 'Projections', '▦', '◎', '◑', '📐', '🚨'],
   'analytics.labor': [],
   // Dispatch #77 -- '🏆' dropped out of this list: it used to uniquely belong to 'Rankings' and
   // 'Record Days' (both perm analytics.store), so denying analytics.store removed every 🏆 text
@@ -439,7 +476,13 @@ const HIDDEN_WHEN_DENIED = {
   // analytics.store alone never removes every ⚡ text node -- same "icon has another owner"
   // shape as the rest of this map. Relabeled 'Daily Activity Feed' 2026-12-13 (label-only,
   // owner ask) -- same entry, same perm, text only.
-  'analytics.store': ['3PO Delivery', 'Cash Variance Pattern', 'Channel Mix', 'Composite Indices', 'Controls ↔ Food Cost Linkage', 'Conversion Efficiency Ratio', 'Crew Schedule', 'Custom Report Builder', 'Customer Complaints', 'DT OEPE w/o Parked', 'DT Speed of Service', 'Daily Activity Feed', 'Daily Review', 'Delivery Reconciliation', 'Equipment Results', 'FOB Reference Table', 'Food Cost', 'Food Safety Checklists', 'Form Completions', 'Graded Visits', 'Guest Voice', 'Inventory', 'Inventory & Food Cost', 'Inventory Control', 'Item Velocity', 'Labor Opportunity Cost', 'Launch Planner', 'Layout Planner', 'Leaderboards', 'Local News', 'Location Dossier', 'Loss Prevention Summary', 'Market Intelligence', 'OEPE w/o Parked by Daypart', 'Oil Efficiency', 'Operations', 'Price Change Impact', 'Pricing Engine', 'Promo / Discount ROI', 'Review Forms', 'Scheduling', 'Scheduling & Labor', 'Signals', 'Spot-Check Ruler', 'Store Assessments', 'Store One-Pager', 'Targets vs Actual', 'Trend Explorer', 'Visit Readiness', 'Weather Impact', 'Weekly Count Status', '✅', '⭐', '⏱️', '🌦️', '🍔', '🍟', '🎚️', '🏆', '🎟️', '💬', '💲', '📈', '📦', '📮', '📰', '🔀', '🔗', '🔥', '🕐', '🗓', '🗒️', '🗺', '🗺️', '🚀', '🚗', '🛡️', '🛢️', '🛵', '🥗', '🧮', '🧾'],
+  // 2026-12-13: 'gm-brief' promoted kind:'optional' -> kind:'nav' (dec-panel-readiness-
+  // promotions), perm analytics.store -- 'GM Letters' joins with its icon '👨‍💼' (unique). Four
+  // straight relabels, same perm, no icon change: 'Loss Prevention Summary' -> 'Controls
+  // Summary', 'Market Intelligence' -> 'Market Intelligence (AI)', 'Signals' -> 'Intelligence
+  // Signals (AI)', 'Spot-Check Ruler' -> 'Weekly Inventory Check', 'Inventory' -> 'On-Hand and
+  // Product Usage' (dec-panel-readiness-renames).
+  'analytics.store': ['3PO Delivery', 'Cash Variance Pattern', 'Channel Mix', 'Composite Indices', 'Controls Summary', 'Controls ↔ Food Cost Linkage', 'Conversion Efficiency Ratio', 'Crew Schedule', 'Custom Report Builder', 'Customer Complaints', 'DT OEPE w/o Parked', 'DT Speed of Service', 'Daily Activity Feed', 'Daily Review', 'Delivery Reconciliation', 'Equipment Results', 'Food Cost', 'Food Safety Checklists', 'Form Completions', 'GM Letters', 'Graded Visits', 'Guest Voice', 'Intelligence Signals (AI)', 'Inventory & Food Cost', 'Inventory Control', 'Item Velocity', 'Labor Opportunity Cost', 'Launch Planner', 'Layout Planner', 'Leaderboards', 'Local News', 'Location Dossier', 'Market Intelligence (AI)', 'OEPE w/o Parked by Daypart', 'Oil Efficiency', 'On-Hand and Product Usage', 'Operations', 'Price Change Impact', 'Pricing Engine', 'Projections Trend', 'Promo / Discount ROI', 'Review Forms', 'Scheduling', 'Scheduling & Labor', 'Store Assessments', 'Store One-Pager', 'Targets vs Actual', 'Trend Explorer', 'Visit Readiness', 'Weather Impact', 'Weekly Count Status', 'Weekly Inventory Check', '✅', '⭐', '⏱️', '🌦️', '🍔', '🍟', '🎚️', '🏆', '🎟️', '💬', '💲', '📈', '📦', '📮', '📰', '🔀', '🔗', '🔥', '🕐', '🗓', '🗒️', '🗺', '🗺️', '🚀', '🚗', '🛡️', '🛢️', '🛵', '🥗', '🧮', '🧾', '👨‍💼'],
   // 2026-12-04: '📡' drops out of this list -- 'Stream Health' (new, perm 'data.upload', a
   // DIFFERENT permission) now also owns icon '📡' (same as 'Signals' here), so denying
   // analytics.store alone no longer removes every '📡' text node from the sidebar (Stream

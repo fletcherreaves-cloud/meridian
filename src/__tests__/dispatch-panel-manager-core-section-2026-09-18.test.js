@@ -99,6 +99,12 @@ describe('PanelManagerPanel -- core panel reference section', () => {
 // right to retain specifically, not every admin/owner-tier login's. So this prop is now
 // `isDeveloper`, sourced from the independent, additive `profiles.is_developer` flag, not role
 // level -- renamed throughout this describe block and the one below it.
+//
+// Example panel swapped 'district-lens'/'District Lens' -> 'compare'/'Store Compare' throughout
+// this block (Panel Readiness promotions, 2026-12-13): district-lens was promoted kind:'optional'
+// -> 'nav' and removed from constants.js's OPTIONAL_PANELS, so PanelManagerPanel (which only
+// renders rows for panels in that list) no longer lists it at all -- it's not a valid example of
+// a per-device-toggleable panel here anymore. 'compare' (Store Compare) is still kind:'optional'.
 describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12, developer access only)', () => {
   let container, root;
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); logAppAccessMock.mockClear(); });
@@ -118,23 +124,25 @@ describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12,
       root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: [], onToggleGlobal }));
     });
     expect(container.textContent).toContain('Everyone');
-    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('District Lens') && d.textContent.includes('Everyone')).pop();
-    expect(row, 'District Lens row with Everyone toggle not found').toBeTruthy();
+    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Store Compare') && d.textContent.includes('Everyone')).pop();
+    expect(row, 'Store Compare row with Everyone toggle not found').toBeTruthy();
     const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('Everyone'));
     await act(async () => { lockToggle.parentElement.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(onToggleGlobal).toHaveBeenCalledWith('district-lens');
+    expect(onToggleGlobal).toHaveBeenCalledWith('compare');
   });
 
   it('a globally-disabled panel reads "off for everyone" and the per-device switch no longer toggles it (the stronger gate wins)', async () => {
     const onToggle = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: { 'district-lens': true }, onToggle, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['district-lens'], onToggleGlobal: () => {} }));
+      root.render(React.createElement(PanelManagerPanel, { vis: { 'compare': true }, onToggle, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['compare'], onToggleGlobal: () => {} }));
     });
     expect(container.textContent).toContain('off for everyone');
     // Clicking the panel's own icon (inside the per-device wrapper, not the lock control) must
     // NOT fire onToggle -- a systemwide-killed panel can't be turned back on per-device.
-    const icon = [...container.querySelectorAll('span')].find(s => s.textContent === '🌐');
+    // '🌐' was district-lens's icon; swapped to '⇄' (Store Compare's, per panel-registry.js)
+    // along with the panel-id swap above.
+    const icon = [...container.querySelectorAll('span')].find(s => s.textContent === '⇄');
     await act(async () => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(onToggle).not.toHaveBeenCalled();
   });
@@ -143,12 +151,12 @@ describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12,
     const onToggleGlobal = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
-      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['district-lens'], onToggleGlobal }));
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['compare'], onToggleGlobal }));
     });
-    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('District Lens') && d.textContent.includes('Everyone')).pop();
+    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Store Compare') && d.textContent.includes('Everyone')).pop();
     const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('Everyone'));
     await act(async () => { lockToggle.parentElement.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(onToggleGlobal).toHaveBeenCalledWith('district-lens');
+    expect(onToggleGlobal).toHaveBeenCalledWith('compare');
   });
 });
 

@@ -589,7 +589,13 @@ describe('permissions.js — district-lens gating (Panel Readiness triage, 2026-
   it('district-lens panel exists and is still keyed on analytics.district (the broad key AS needs for other Patch panels)', () => {
     expect(panel).toBeTruthy();
     expect(panel.perm).toBe('analytics.district');
-    expect(panel.kind).toBe('optional');
+    // Promoted kind:'optional' -> 'nav' (owner review, Panel Readiness promotions, 2026-12-13 --
+    // same day as this describe block's own area_supervisor trim, but a later, separate decision).
+    // The area_supervisor exclusion below is unaffected: isPanelEnabledForRole/canSeePanel's
+    // disabledPanels check is kind-independent (panelsForSection's own kind:'nav' filter still
+    // runs every panel through the caller's `sees()` -> canSeePanel, disabledPanels included) --
+    // every other test in this block, unchanged, still proves the trim holds post-promotion.
+    expect(panel.kind).toBe('nav');
   });
   it('area_supervisor (Patch) is denied, even though analytics.district itself is true for that role', () => {
     expect(hasPermission('area_supervisor', 'analytics.district')).toBe(true); // the broad key, unchanged
