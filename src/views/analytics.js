@@ -1568,10 +1568,17 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     digitalAppRows:   calcCov(ds&&ds.digitalAppRows||[], 'month'),
     mcdeliveryRows:   calcCov(ds&&ds.mcdeliveryRows||[], 'month'),
     shiftManagerRows: calcCov(ds&&ds.shiftManagerRows||[], 'month'),
+    // Added 2026-12-13 (Batch 4 / Wren) -- qsr_product_mix had NO Data Manager row at all before
+    // this (confirmed by reading this list), so its coverage/staleness/pause state was invisible
+    // here no matter how long the pull had been dark. Lazy-loaded (pmixRows is absent from `ds`
+    // until a panel calls ensureLazyFill('pmixRows')) -- calcCov's own `!rows||!rows.length`
+    // guard already renders that as a plain "0 rows" row, same as every other not-yet-opened
+    // stream, not a crash or a false incident.
+    pmixRows:         calcCov(ds&&ds.pmixRows||[]),
   }),[ds&&ds.opsCashRows,ds&&ds.opsLaborRows,ds&&ds.opsServiceRows,ds&&ds.opsSalesMixRows,
      ds&&ds.lifelenzAttendanceRows,ds&&ds.qsrInventorySummaryRows,ds&&ds.forecastWeekCache,
      ds&&ds.rosterStatsRows,ds&&ds.rosterRoleCounts,ds&&ds.turnoverRows,ds&&ds.digitalAppRows,
-     ds&&ds.mcdeliveryRows,ds&&ds.shiftManagerRows]);
+     ds&&ds.mcdeliveryRows,ds&&ds.shiftManagerRows,ds&&ds.pmixRows]);
 
   const totalRows = Object.values(cov).reduce((a,v)=>a+(v?.count||0),0)+(recStats.count||0)
     + Object.values(sessionCov).reduce((a,v)=>a+(v?.count||0),0);
@@ -1623,6 +1630,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
       digitalAppRows:   'QSRSoft Digital App (auto-pulled monthly)',
       mcdeliveryRows:   'QSRSoft McDelivery (auto-pulled monthly)',
       shiftManagerRows: 'QSRSoft Shift Manager (auto-pulled monthly)',
+      pmixRows:         'QSRSoft Product Mix (auto-pulled, per-item per-price-point — loads on demand when the Product Mix or Pricing Engine panel is opened)',
     };
   // QSRSoft Operator Security Notice compliance pause (2026-11-16) -- these streams' SCHEDULES
   // are paused (STREAMS[].paused, see stream-freshness.js), but every retrigger failsafe that
@@ -1752,6 +1760,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     ['digitalAppRows',   'Digital App',          extAutoCov.digitalAppRows],
     ['mcdeliveryRows',   'McDelivery',           extAutoCov.mcdeliveryRows],
     ['shiftManagerRows', 'Shift Manager',        extAutoCov.shiftManagerRows],
+    ['pmixRows',         'Product Mix',          extAutoCov.pmixRows],
   ].map(([k,label,c],i)=>dataRow(k, label, c||{count:0}, '#10b981', i%2, PAUSED_DSFIELDS.has(k)?pausedBadge:null));
 
   const vpPeriods = supabaseCov.smgVoicePerfPeriods||[];

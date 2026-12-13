@@ -26,13 +26,27 @@
 // wide at startup (unwindowed, period-keyed, no day-window param) — FOBEOMPanel and
 // at-a-glance.js's CountFobPulseTile/EOMScoreboardTile still fetch their own panel-local copy
 // on demand for the actual On-Hand/Variance numbers; only the freshness DATE is eager-loaded.
-// qsr_product_mix (loadPmixRows) IS now
-// wired into ds (dispatch17/#292), but as a LAZY_FILL_SOURCES entry (metric-source.js) —
-// ds.pmixRows stays absent until a consumer calls ensureLazyFill('pmixRows'), same as
-// auditRows/wasteRows above. That's why it's not in STREAMS either: this function already
-// treats "field absent from ds" as "not loaded this session, no verdict" rather than an
-// incident (see streamFreshness()'s Array.isArray guard below), which is the correct
-// reading for a source that's lazy by design, not a gap to close here.
+// ✅ qsr_product_mix CORRECTED 2026-12-13 (Batch 4 / Wren, owner: "need to work on reliable data
+// stream" -- Panel Readiness triage). This paragraph used to argue pmixRows should stay OUT of
+// STREAMS because it's a LAZY_FILL_SOURCES entry (metric-source.js) -- ds.pmixRows stays absent
+// until a consumer calls ensureLazyFill('pmixRows'), same as auditRows/wasteRows. That reasoning
+// is exactly the "unverified extrapolation... not a measurement" the qsrSalesQtrHourRows note
+// below (added 2026-10-13) already disproved for an identically-lazy stream -- the
+// Array.isArray guard in streamFreshness() already reads "field absent from ds" as "not loaded
+// this session, no verdict," so adding a lazy-loaded stream here is SAFE, not a risk, exactly as
+// qsrSalesQtrHour/qsrMcp below already prove. The real-world cost of leaving pmixRows out: its
+// pull is ALSO paused for QSRSoft Operator Security Notice compliance (same QSR_COMPLIANCE_PAUSE
+// as fob/ebos/onHand/etc below) -- confirmed live, service-role REST against qsr_product_mix,
+// max(date) = 2026-11-15, nothing since the 2026-11-16 pause -- but because it was never a
+// STREAMS entry, it never showed up in Stream Health, Data Manager, or the At-A-Glance "Loaded
+// Data" strip at all. The ONLY staleness signal anywhere in the app was a small gray "Through
+// 2026-11-15" date in the Pricing Engine toolbar and a "min → max" date range in the Product Mix
+// panel's own toolbar -- both easy to miss, and both panels' subtitles still claimed
+// "auto-pulled" unconditionally, actively misleading once the pull paused. Added below with the
+// same paused:true/pausedReason pattern every other paused QSRSoft credential-login stream uses,
+// and both consumer panels (labor-tools.js's ProductMixPanel, pricing-engine.js) now show an
+// explicit paused banner instead of an unqualified "auto-pulled" claim -- see
+// memory/finding-product-mix-stream-visibility-2026-12-13.md for the full writeup.
 //
 // qsrSalesQtrHourRows (Record Hour's quarter-hour stream) IS the exception -- added
 // 2026-10-13 specifically so scheduled-pull-watchdog.mjs can retrigger its cron (checkStream
@@ -112,6 +126,16 @@ const QSR_COMPLIANCE_PAUSE = 'QSRSoft Operator Security Notice compliance pause 
 // for anything reading STREAMS directly (src/views/stream-health.js).
 export const STREAMS = [
   { key: 'dar',         label: 'DAR (QSRSoft daily activity)', dsField: 'qsrActSummaryRows', cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Hourly sales, drive-thru times and labor by store.' },
+  // Added 2026-12-13 (Batch 4 / Wren) -- see this file's own qsr_product_mix comment above for
+  // why this was missing and why it's safe to add despite being lazy-loaded (ds.pmixRows stays
+  // absent until a panel calls ensureLazyFill('pmixRows'); streamFreshness()'s Array.isArray
+  // guard already reads that as "not loaded this session, no verdict", same precedent as
+  // qsrSalesQtrHour/qsrMcp below). `dateField` defaults to 'date', which matches
+  // qsr_product_mix's real column (confirmed: a `dt` query 42703'd, `date` is the real column --
+  // see supabase/schema-product-mix.sql's primary key). group:'sales' -- per-item sales facts,
+  // same category as dar/qsrSalesQtrHour/qsrMcp, not foodcost (its margin-analysis CONSUMER,
+  // Pricing Engine, lives in foodcost nav, but the underlying stream's own grain is sales).
+  { key: 'pmix',        label: 'Product Mix',                  dsField: 'pmixRows',           cadenceDays: 1, group: 'sales', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Per-item, per-price-point sales detail feeding the Product Mix dashboard and Pricing Engine margins.' },
   { key: 'fob',          label: 'FOB',                          dsField: 'qsrFobRows',        cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Food cost / P&L actuals and waste for the FOB workbook.' },
   // Task #137 — lightweight {date}-only probes (see this file's header comment above), the
   // same pattern as 'inventorySummary' below. On-Hand pulls hourly during the count window
