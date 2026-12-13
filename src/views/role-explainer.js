@@ -32,9 +32,25 @@ const ALTITUDE_BLURB = {
   district: 'You have district-wide visibility — every store, every patch, rolled up together.',
 };
 
-export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, onClose }) {
+export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPanel, onClose }) {
   const role = getRoleById(userRole, orgRoles);
   const altitude = altitudeForRole(userRole);
+
+  // Panel Readiness triage (2026-12-13) — owner: "What You Can Do must reflect REAL per-user
+  // overrides, not just role defaults." This used to re-derive the OLD pre-override formula
+  // inline ((!p.perm||hasPermission(...))&&isPanelEnabledForRole(...)) -- exactly today's
+  // formula when no panel_access_overrides row exists, but silently wrong for anyone a real
+  // ALLOW/DENY override now applies to (a per-user "Time Off only" lockdown, or a role-scoped
+  // grant beyond the template -- see permissions.js's canSeePanel/panel-access-overrides work).
+  // `seesPanel` is App.js's own composed gate (canSeePanel + overrides + the systemwide kill
+  // switch), the SAME function the real sidebar renders from -- reusing it, not re-deriving a
+  // second formula, is what keeps this screen from drifting out of sync with what a user's
+  // sidebar actually shows (this file's own header comment's whole design point). Falls back to
+  // the pre-override formula when no `seesPanel` prop is passed, so a caller/test that predates
+  // this change (or a future render site that doesn't have the full App.js override state in
+  // scope) still gets a sane, non-crashing answer.
+  const sees = seesPanel || ((p) =>
+    (!p.perm || hasPermission(userRole, p.perm, orgRoles)) && isPanelEnabledForRole(p.id, userRole, orgRoles));
 
   const grantedGroups = React.useMemo(() => PERMISSION_GROUPS
     .map(g => ({ group: g.group, items: g.items.filter(it => hasPermission(userRole, it.key, orgRoles)) }))
@@ -44,13 +60,10 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, onClose
   const sectionsWithPanels = React.useMemo(() => SECTIONS
     .map(s => ({
       section: s,
-      panels: PANELS.filter(p =>
-        p.section === s.id && p.kind === 'nav' &&
-        (!p.perm || hasPermission(userRole, p.perm, orgRoles)) &&
-        isPanelEnabledForRole(p.id, userRole, orgRoles)),
+      panels: PANELS.filter(p => p.section === s.id && p.kind === 'nav' && sees(p)),
     }))
     .filter(s => s.panels.length),
-    [userRole, orgRoles]);
+    [userRole, orgRoles, sees]);
 
   const storesLine = Array.isArray(accessibleLocs) && accessibleLocs.length
     ? accessibleLocs.length + ' of ' + Object.keys(STORE_NAMES).length + ' stores: ' + accessibleLocs.map(l => sName(l) || l).join(', ')

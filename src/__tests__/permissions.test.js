@@ -11,7 +11,9 @@ import {
   REVIEW_ROLE_TO_LADDER, canOverrideLockedActual, canApproveDeparture, mergeMissingDefaultRoles,
   reconcileLadderLevels, reconcileKnownStaleValues,
   savePresetSnapshot, getPresetSnapshot, clearPresetSnapshot,
+  canSeePanel, isPanelEnabledForRole,
 } from '../engine/permissions.js';
+import { PANEL_BY_ID } from '../app/panel-registry.js';
 
 // The 7 rungs the plan doc's decision #4 (sharpened by #6) names explicitly, bottom to top:
 // SM/AM/DM → GM → AS → OM → DO → VP → Owner/Developer.
@@ -570,5 +572,43 @@ describe('permissions.js — projections.own (projection/targets ownership, owne
     for (const role of DEFAULT_ROLES) {
       expect(hasPermission(role.id, 'projections.own')).toBe(allowed.includes(role.id));
     }
+  });
+});
+
+// Panel Readiness triage (2026-12-13) — owner review: "District Lens: currently ungated or
+// wrong-gated." Measured: area_supervisor's SUPERVISOR_PERMS carries analytics.district:true
+// (legitimately needed for priority-brief, a real Patch-tier panel on the same key), but
+// district-lens is kind:'optional', so rbac-tier-preset.js's own PATCH_OUT entry for it never
+// took effect (EXPRESSIBLE_KINDS only suppresses nav/test-kitchen panels) -- area_supervisor
+// could see AND self-enable it via Panel Manager despite master-rbac-release-recommendation-
+// 2026-12-05.md §2's explicit "district-lens (too abstract at this altitude despite having the
+// permission)" finding. Fixed with one disabledPanels entry on area_supervisor, which
+// isPanelEnabledForRole/canSeePanel both honor regardless of panel kind.
+describe('permissions.js — district-lens gating (Panel Readiness triage, 2026-12-13)', () => {
+  const panel = PANEL_BY_ID['district-lens'];
+  it('district-lens panel exists and is still keyed on analytics.district (the broad key AS needs for other Patch panels)', () => {
+    expect(panel).toBeTruthy();
+    expect(panel.perm).toBe('analytics.district');
+    expect(panel.kind).toBe('optional');
+  });
+  it('area_supervisor (Patch) is denied, even though analytics.district itself is true for that role', () => {
+    expect(hasPermission('area_supervisor', 'analytics.district')).toBe(true); // the broad key, unchanged
+    expect(isPanelEnabledForRole('district-lens', 'area_supervisor')).toBe(false); // the panel-specific trim
+    expect(canSeePanel(panel, { roleId: 'area_supervisor', roles: DEFAULT_ROLES })).toBe(false);
+  });
+  it('District+ (om/do/vp) and the top tier still see it — this is a Patch-only trim, not a widening of who is excluded', () => {
+    for (const roleId of ['admin', 'owner', 'vp', 'do', 'om']) {
+      expect(canSeePanel(panel, { roleId, roles: DEFAULT_ROLES })).toBe(true);
+    }
+  });
+  it('gm/sm_am_dm/manager stay denied too (analytics.district was already false for them — unaffected by this fix)', () => {
+    for (const roleId of ['gm', 'sm_am_dm', 'manager']) {
+      expect(canSeePanel(panel, { roleId, roles: DEFAULT_ROLES })).toBe(false);
+    }
+  });
+  it('priority-brief (the other analytics.district Patch-tier panel) is untouched — area_supervisor still sees it', () => {
+    const priorityBrief = PANEL_BY_ID['priority-brief'];
+    expect(priorityBrief).toBeTruthy();
+    expect(canSeePanel(priorityBrief, { roleId: 'area_supervisor', roles: DEFAULT_ROLES })).toBe(true);
   });
 });
