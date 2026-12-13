@@ -7,6 +7,7 @@ import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { schedHrsOf, fcstHrsOf, normLaborPct } from '../engine/schedule-summary.js';
 import { ratioOfSumsDerived } from '../engine/weighted.js';
 import { weekStartOf } from '../utils/date.js';
+import { AlertBanner } from '../components/PersonBadge.js';
 
 const { useState, useMemo, useCallback } = React;
 
@@ -231,13 +232,11 @@ function StoreSection({ loc, rows }) {
       h(MetricCard, { label: 'Crew vs Ideal',  value: (totalHrsOver>0?'+':'')+fmtN(totalHrsOver,0)+' hrs',
         sub: fmtN(totalHrsOver/rows.length,1)+' hrs/day avg', color: colorForHrsDiff(totalHrsOver/rows.length) }),
     ),
-    noGuide && div({
-      style: { background: 'rgba(245,158,11,.08)', border: `1px solid rgba(245,158,11,.2)`, borderRadius: R,
-               padding: '8px 12px', fontSize: 11, color: AMBER, marginBottom: 12, display: 'flex', gap: 8, alignItems: 'center' }
-    },
-      h('span', { style: { fontSize: 14 } }, '⚠'),
+    // Daybreak crispening (2026-12-13) -- was a hand-rolled amber-alpha wash; AlertBanner is the
+    // shared shape for exactly this "one-line exception strip" idiom.
+    noGuide && div({style:{marginBottom:12}}, h(AlertBanner, {tone:'warn'},
       'Fixed Hours Guide not configured (Fix.Guide.Hrs = 0). Fixed hours cannot be benchmarked until the guide is set up in LifeLenz — training priority.'
-    ),
+    )),
     h(StoreScheduleTable, { rows: sorted })
   );
 }
@@ -600,9 +599,10 @@ function OpportunityReport({ schedRows, laborRows, ctrlRows, glimpseRows, qsrAct
     ),
 
     // ── No data state ───────────────────────────────────────────────────────
-    noData && div({
-      style: { background:'rgba(245,158,11,.08)', border:`1px solid rgba(245,158,11,.2)`, borderRadius:R, padding:'10px 14px', fontSize:11, color:AMBER }
-    }, '⚠ No scheduling data for this period. Drop LifeLenz Labor Analysis Summary Report CSVs onto the main Meridian screen, then select a week above.'),
+    // Daybreak crispening (2026-12-13) -- was a hand-rolled amber-alpha wash; AlertBanner is the
+    // shared shape for exactly this "one-line exception strip" idiom.
+    noData && h(AlertBanner, {tone:'warn'},
+      'No scheduling data for this period. Drop LifeLenz Labor Analysis Summary Report CSVs onto the main Meridian screen, then select a week above.'),
 
     // ── Three-layer district story ──────────────────────────────────────────
     !noData && div({
@@ -613,8 +613,10 @@ function OpportunityReport({ schedRows, laborRows, ctrlRows, glimpseRows, qsrAct
       ),
       // Three columns
       div({ style: { display:'flex', gap:0, alignItems:'stretch', marginBottom:14 } },
-        // Layer 1: Forecast
-        div({ style: { flex:1, padding:'12px 16px', background:'rgba(59,130,246,.07)', borderRadius:`${R} 0 0 ${R}`, border:`1px solid rgba(59,130,246,.2)` } },
+        // Layer 1: Forecast — Daybreak crispening (2026-12-13): all 3 layer cards were a
+        // whole-card translucent-alpha wash; now a neutral surface + solid left accent bar in
+        // the layer's own categorical hue (same move as store-analytics.js's OppCard).
+        div({ style: { flex:1, padding:'12px 16px', background:SURF2, border:`1px solid ${BDR}`, borderLeft:`3px solid ${BLUE}`, borderRadius:`${R} 0 0 ${R}` } },
           div({ style: { fontSize:9, color:BLUE, textTransform:'uppercase', letterSpacing:'.06em', marginBottom:6, fontWeight:700 } }, '① LifeLenz Forecast'),
           div({ style: { fontSize:26, fontWeight:800, color:TEXT, lineHeight:1 } }, fmtN(distTot.needHrs,0)),
           div({ style: { fontSize:10, color:TEXT3, marginTop:3 } }, 'hours projected needed'),
@@ -622,7 +624,7 @@ function OpportunityReport({ schedRows, laborRows, ctrlRows, glimpseRows, qsrAct
         ),
         div({ style: { width:28, display:'flex', alignItems:'center', justifyContent:'center', color:TEXT3, fontSize:16, flexShrink:0, zIndex:1 } }, '→'),
         // Layer 2: Scheduled
-        div({ style: { flex:1, padding:'12px 16px', background:`rgba(245,158,11,.07)`, border:`1px solid rgba(245,158,11,.2)` } },
+        div({ style: { flex:1, padding:'12px 16px', background:SURF2, border:`1px solid ${BDR}`, borderLeft:`3px solid ${AMBER}` } },
           div({ style: { fontSize:9, color:AMBER, textTransform:'uppercase', letterSpacing:'.06em', marginBottom:6, fontWeight:700 } }, '② Scheduled'),
           div({ style: { fontSize:26, fontWeight:800, color:TEXT, lineHeight:1 } }, fmtN(distTot.schedHrs,0)),
           div({ style: { fontSize:10, color:TEXT3, marginTop:3 } }, 'hours put on schedule'),
@@ -632,7 +634,7 @@ function OpportunityReport({ schedRows, laborRows, ctrlRows, glimpseRows, qsrAct
         ),
         div({ style: { width:28, display:'flex', alignItems:'center', justifyContent:'center', color:TEXT3, fontSize:16, flexShrink:0 } }, '→'),
         // Layer 3: Actual
-        div({ style: { flex:1, padding:'12px 16px', background:'rgba(34,197,94,.07)', borderRadius:`0 ${R} ${R} 0`, border:`1px solid rgba(34,197,94,.2)` } },
+        div({ style: { flex:1, padding:'12px 16px', background:SURF2, border:`1px solid ${BDR}`, borderLeft:`3px solid ${GREEN}`, borderRadius:`0 ${R} ${R} 0` } },
           div({ style: { fontSize:9, color:GREEN, textTransform:'uppercase', letterSpacing:'.06em', marginBottom:6, fontWeight:700 } }, '③ Actually Worked'),
           div({ style: { fontSize:26, fontWeight:800, color:TEXT, lineHeight:1 } }, fmtN(distTot.crewHrs,0)),
           div({ style: { fontSize:10, color:TEXT3, marginTop:3 } }, 'hours punched (timeclock)'),

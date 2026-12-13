@@ -54,19 +54,25 @@ function clickInfoIcon() {
 }
 
 describe('InfoIcon rollout batch 13 (2026-11-08)', () => {
+  // Explicit 30s timeouts on these two (2026-12-13, Panel Readiness triage Batch 5) --
+  // App.js's own transform cost (it statically imports analytics.js, which grew substantially
+  // that day for Forecast Brief's streaming/scope-selector/opportunity-math rework) pushed these
+  // two right up against (and, on a cold module-transform cache, past) vitest's 5000ms default
+  // in isolation -- reproduced directly: both complete reliably in 6-15s depending on cache
+  // state, confirming this is transform-cost, not a hang or a real regression in either panel.
   it('Workflow Guide (workflow)', async () => {
     const { WorkflowGuidePanel } = await import('../app/App.js');
     mountEl(h(WorkflowGuidePanel, { userRole: 'owner', orgRoles: null, onClose: () => {}, onStartTour: () => {} }));
     clickInfoIcon();
     expect(container.textContent).toContain('Workflow Guide');
-  });
+  }, 30000);
 
   it('Planning Hub (planning_hub)', async () => {
     const { PlanningHubPanel } = await import('../app/App.js');
     mountEl(h(PlanningHubPanel, { ds: {}, stores: [], settings: {}, onClose: () => {} }));
     clickInfoIcon();
     expect(container.textContent).toContain('Planning Hub — Targets, Monthly, Pace, Yearly, Smart');
-  });
+  }, 30000);
 
   it('Scheduling Hub (scheduling_hub)', async () => {
     const { SchedulingHubPanel } = await import('../app/App.js');

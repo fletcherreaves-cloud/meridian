@@ -1753,10 +1753,12 @@ function App() {
   // then dispatch #106 Phase B folded that route into routePanel==='forecast-reports' (see
   // routePanel above) as one of ForecastReportsPanel's two internal tabs.
   const [showCompare, setShowCompare]  = useState(false);
-  const [showRevIntel,setShowRevIntel] = useState(false);
+  // showRevIntel — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
+  // routePanel==='revintel' (see routePanel above).
   // showTopBottom — RETIRED (dispatch #203, 2026-08-28): merged into LeaderboardPanel as a mode,
   // opened via routePanel==='ranking' + leaderboardMode==='top-bottom' instead.
-  const [showOpportunity,setShowOpportunity] = useState(false); // Opportunity $ v1
+  // showOpportunity — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
+  // routePanel==='opportunity-dollars' (see routePanel above).
   // showPricingEngine — RETIRED (2026-09-01, owner: "make it a URL page for starters"):
   // replaced by routePanel==='pricing-engine' (see routePanel switch below).
   // showCountCycle — Dispatch #55 Part B: replaced by routePanel==='count-cycle', then dispatch
@@ -1764,7 +1766,8 @@ function App() {
   // EOMDashboardPanel's Count Cycle tab (eomInitialMode==='compliance').
   // showNews — dispatch #206: replaced by routePanel==='news' (see routePanel above).
   const [showAIScan, setShowAIScan]    = useState(false);
-  const [showDialedIn, setShowDialedIn]= useState(false);
+  // showDialedIn — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
+  // routePanel==='dialedin' (see routePanel above).
   // showReport/showProj — Dispatch27: replaced by routePanel==='report'/'proj' (see routePanel above).
   // showProjBriefSA — RETIRED (topbar/status-strip audit, 2026-12-08): was the standalone
   // Pre-Forecast Brief topbar shortcut's own modal state ("📋 Pre-Brief" button, shell.js).
@@ -1782,7 +1785,8 @@ function App() {
   // shape as showEOMDash below.
   // showEOMDash — Dispatch #55 Part B: replaced by routePanel==='eom-dashboard' (see routePanel above).
   const [showAbout, setShowAbout] = useState(false); // About/Changelog modal
-  const [showPVSA,     setShowPVSA]    = useState(false);
+  // showPVSA — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
+  // routePanel==='pvsa' (see routePanel above).
   const [showPace,     setShowPace]    = useState(false); // Pace to Target
   const [showYearly,   setShowYearly]  = useState(false); // Yearly Projections
   // showPromoRoi — dispatch #192: replaced by routePanel==='promo-roi' (see routePanel above).
@@ -2036,7 +2040,8 @@ function App() {
   // showOperatorSummary — dispatch #205: replaced by routePanel==='operator-summary' (see
   // routePanel above).
   const [showMonthlyProj,       setShowMonthlyProj]       = useState(false);
-  const [showPriorityBrief,   setShowPriorityBrief]   = useState(false);
+  // showPriorityBrief — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
+  // routePanel==='priority-brief' (see routePanel above).
   // showSignals — dispatch #192: replaced by routePanel==='signals' (see routePanel above).
   const [showSmartTargetsV2,  setShowSmartTargetsV2]  = useState(false);
   const [showLaborAnalysis,   setShowLaborAnalysis]   = useState(false);
@@ -4932,8 +4937,20 @@ function App() {
             // (2026-10-02 owner report).
             const _mtUndetected=currentDS._monthlyTargetsUndetected;
             if(_mtUndetected){ delete currentDS._monthlyTargetsUndetected; }
+            // Await the real Supabase outcome (2026-12-13 fix) rather than letting a genuine
+            // save failure go unreported the way the 2026-10-02 incident did — see pipeline.js's
+            // own comment on _monthlyTargetsSavePromise for the full incident this closes.
+            const _mtSavePromise=currentDS._monthlyTargetsSavePromise;
+            if(_mtSavePromise){ delete currentDS._monthlyTargetsSavePromise; }
+            let _mtSaveErr=null;
+            if(_mtSavePromise&&!_mtUndetected){
+              try{ const _r=await _mtSavePromise; if(_r&&_r.errors&&_r.errors.length) _mtSaveErr=_r.errors[0]; }
+              catch(e){ _mtSaveErr=e?.message||String(e); }
+            }
             loaded.push({name:file.name,type,saveErr:_mtUndetected
               ?`Monthly targets: couldn't detect which month this is for (${_mtUndetected.storeCount} stores parsed, kept in this session only — not saved to the database). Rename the file to include the month, e.g. "October 2026 - Restaurant Projections.xlsx", and re-upload.`
+              :_mtSaveErr
+              ?`Monthly targets: parsed okay, but the Supabase save failed (${_mtSaveErr}). Kept in this session only — not saved to the database. Re-uploading won't help until the underlying error is fixed.`
               :null});
             // Cloud sync — upload raw file so other devices can auto-ingest it. See
             // cloudSyncReportTypeFor()'s own header comment for why this mapping exists.
@@ -5273,12 +5290,11 @@ function App() {
     showFormsLibrary||showFormsPrint||showMetricLineage||
     showStoreVlhConfig||showTutorial||
     showCompare||showDARDaypart||
-    showDataManager||showDialedIn||
+    showDataManager||
     showGMBrief||showWorkflow||showTroubleshoot||showKB||showEmailDigests||showLaborAnalytics||
     showModelAssign||
-    showPMix||showPVSA||showPace||showYearly||showSchedSum||
-    showPriorityBrief||
-    showRevIntel||showOpportunity||showSettings||showUserSettings||showStoreKB||
+    showPMix||showPace||showYearly||showSchedSum||
+    showSettings||showUserSettings||showStoreKB||
     showTargets||showUnifiedTargets||showWhyEngine||showAdminPanel||showScheduling||showMonthlyProj||showFormsReviews||showSage||showSmartTargetsV2||showLaborAnalysis||showSkillsMatrix||showPanelManager||showQuickCapture;
 
   // ── Universal Escape hatch  (v4.215) ────────────────────────────────────
@@ -5302,15 +5318,19 @@ function App() {
       // closes every modal, full stop" contract above was actually broken for nearly all of
       // the ~70 modals swept below, not just these two. Removed rather than invented, since
       // there is no real showDev/showInsights state to close.
-      setShowDataManager(false);setShowDialedIn(false);
+      setShowDataManager(false);
+      // setShowDialedIn(false) — retired (Panel Readiness triage Batch 1, 2026-12-13) with the
+      // showDialedIn state itself; routePanel!==null already handles Escape for it.
       setShowQuickCapture(false);
       setShowFormsReviews(false);setShowGMBrief(false);setShowWorkflow(false);setShowTroubleshoot(false);
       setShowKB(false);setShowEmailDigests(false);
       setShowLaborAnalytics(false);
       setShowModelAssign(false);
-      setShowPMix(false);setShowPVSA(false);
-      setShowPriorityBrief(false);
-      setShowRevIntel(false);setShowOpportunity(false);setShowSettings(false);setShowUserSettings(false);
+      setShowPMix(false);
+      // setShowPVSA(false) / setShowPriorityBrief(false) / setShowRevIntel(false) /
+      // setShowOpportunity(false) — retired (Panel Readiness triage Batch 1, 2026-12-13) with
+      // their states themselves; routePanel!==null already handles Escape for all four.
+      setShowSettings(false);setShowUserSettings(false);
       // setShowPricingEngine(false) — retired 2026-09-01 with the showPricingEngine state itself
       // (see the comment at its old declaration site above); routePanel!==null already handles
       // Escape for it, same pattern as setShowPlanningHub below.
@@ -5522,7 +5542,7 @@ function App() {
         // `stores` prop is always the pre-scoped `scopedStores`, so a GM denied here previously
         // saw only their own store reflected back regardless). Corrected to match the
         // component's own documented intent, per the audit's recommendation.
-        if(modal==='priority-brief') perm('analytics.district')&&setShowPriorityBrief(true);
+        if(modal==='priority-brief') perm('analytics.district')&&goRoute('priority-brief');
         if(modal==='operator-summary')  perm('analytics.district')&&goRoute('operator-summary');
         // Planning hub (Notes 24): one modal, five tabs. Legacy per-panel ids deep-link to the right tab.
         if(modal==='planning')          perm('analytics.store')&&(setPlanningTab('targets'),goRoute('planning'));
@@ -5541,7 +5561,7 @@ function App() {
         // unfiltered, which would have let any analytics.store user reach Top/Bottom content
         // through ordinary navigation.
         if(modal==='top-bottom')     perm('analytics.district')&&(setLeaderboardMode('top-bottom'),goRoute('ranking'));
-        if(modal==='opportunity-dollars') perm('analytics.district')&&setShowOpportunity(true);
+        if(modal==='opportunity-dollars') perm('analytics.district')&&goRoute('opportunity-dollars');
         if(modal==='pricing-engine') perm('analytics.store')&&goRoute('pricing-engine');
         if(modal==='data-manager')   perm('data.opsVisibility')&&setShowDataManager(true);
         if(modal==='settings')       perm('settings.view')&&setShowSettings(true);
@@ -5552,8 +5572,8 @@ function App() {
         if(modal==='panel-manager')  perm('settings.view')&&setShowPanelManager(true);
         if(modal==='perf-reviews')   perm('reviews.view')&&goRoute('perf-reviews');
         if(modal==='proj')           perm('analytics.forecasting')&&goRoute('proj');
-        if(modal==='dialedin')       perm('analytics.forecasting')&&setShowDialedIn(true);
-        if(modal==='pvsa')           perm('analytics.forecasting')&&setShowPVSA(true);
+        if(modal==='dialedin')       perm('analytics.forecasting')&&goRoute('dialedin');
+        if(modal==='pvsa')           perm('analytics.forecasting')&&goRoute('pvsa');
         if(modal==='pace-target')    perm('analytics.store')&&(setPlanningTab('pace'),goRoute('planning'));
         if(modal==='yearly-proj')    perm('analytics.store')&&(setPlanningTab('yearly'),goRoute('planning'));
         if(modal==='promo-roi')      perm('analytics.store')&&goRoute('promo-roi');
@@ -5631,7 +5651,7 @@ function App() {
         if(modal==='forms-completion') perm('analytics.store')&&goRoute('forms-completion');
         if(modal==='forms-reviews') perm('analytics.store')&&setShowFormsReviews(true);
         if(modal==='forecast-audit') perm('analytics.forecasting')&&selStore&&setShowAudit(true);
-        if(modal==='revintel')       perm('analytics.store')&&setShowRevIntel(true);
+        if(modal==='revintel')       perm('analytics.store')&&goRoute('revintel');
         if(modal==='compare')        perm('analytics.store')&&setShowCompare(true);
         if(modal==='report')         goRoute('report');
         if(modal==='about')          setShowAbout(true);
@@ -5851,7 +5871,7 @@ function App() {
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
         onOpenProjections:()=>goRoute('proj'),
-        onOpenPVSA:()=>setShowPVSA(true),
+        onOpenPVSA:()=>goRoute('pvsa'),
         onOpenBrief:()=>goRoute('brief'),
         // onNav (owner report 2026-10-14: "clicking any link on Needs You Today Tile opens to
         // a blank page") -- was unconditionally setView(v), but every at-a-glance.js home-tile
@@ -5895,7 +5915,7 @@ function App() {
           // button (at-a-glance.js) calls this SAME onOpenModal prop with 'priority-brief', but
           // this handler never had a matching case -- every if/else-if branch missed, nothing
           // happened, no error either. Added here to match the shell handler's exact gate.
-          else if(modal==='priority-brief')perm('analytics.district')&&setShowPriorityBrief(true);
+          else if(modal==='priority-brief')perm('analytics.district')&&goRoute('priority-brief');
         }}),
       view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,dateRange,userEvents,onSelectStore:goStore}),
       // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,
@@ -5953,9 +5973,29 @@ function App() {
       // checklist-fill — RoutePanelShell lives inside ChecklistFillPanel itself (same
       // "shell inside the component" pattern as sched-hub/perf-reviews/planning above).
       routePanel==='checklist-fill'&&h(ChecklistFillPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      // pvsa/dialedin — Panel Readiness triage Batch 1 (2026-12-13): both used to be a
+      // showPVSA/showDialedIn ModalShell wrapped at this call site, with no internal chrome of
+      // their own (same shape as fob-analysis/report above before Dispatch #188/#27) -- wrapped
+      // in RoutePanelShell directly here now, same pattern.
+      routePanel==='pvsa'&&h(RoutePanelShell,{
+        title:'📊 Projection vs Actuals Report',
+        subtitle:h('span',null,'AI forecast accuracy vs actual results — click any cell to expand daily detail',h(InfoIcon,{articleKey:'pvsa'})),
+        onBack:()=>goBack(), bodyStyle:{padding:0},
+      }, h(ProjectionVsActualsReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack()})),
+      routePanel==='dialedin'&&h(RoutePanelShell,{
+        title:'🎯 Dialed-In — Per-Store Calibration Engine',
+        subtitle:h('span',null,'Grid-searches parameter combos per store. Finds the model configuration that minimizes forecast error (MAPE) for each location individually.',h(InfoIcon,{articleKey:'di_calibration_panel'}),h(InfoIcon,{articleKey:'dialed_in_calibration'})),
+        onBack:()=>goBack(), bodyStyle:{padding:0},
+      }, h(DialedInPanel,{stores:scopedStores,ds,settings,userEvents,onUpdateSettings:saveSettings,onClose:()=>goBack()})),
       // pricing-engine — promoted out of Test Kitchen 2026-09-01, same "shell inside the
       // component" pattern (RoutePanelShell now lives inside PricingEnginePanel itself).
       routePanel==='pricing-engine'&&h(PricingEnginePanel,{stores:scopedStores,ds,onClose:()=>goBack()}),
+      // revintel/opportunity-dollars/priority-brief — Panel Readiness triage Batch 1
+      // (2026-12-13), same "shell inside the component" pattern as pricing-engine just above
+      // (RoutePanelShell now lives inside each of these three components itself).
+      routePanel==='revintel'&&h(RevenueIntelligence,{stores:scopedStores,ds,settings,userEvents,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='opportunity-dollars'&&h(OpportunityDollars,{stores:scopedStores,ds,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='priority-brief'&&h(DistrictPriorityBrief,{stores:scopedStores,ds,settings,userEvents,effectiveRole,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       // Dispatch #55 Part B (Job C Batch 1) — six overlay-to-page conversions. sched-hub,
       // perf-reviews and eom-dashboard carry RoutePanelShell inside their own component (they
       // already rendered their own header chrome). fob-analysis ORIGINALLY had no internal
@@ -6284,8 +6324,8 @@ function App() {
     // routePanel==='ranking' in the main content area above.
     showAdminPanel&&h(AdminPanel,{onClose:()=>setShowAdminPanel(false),orgRoles,setOrgRoles,userRole:effectiveRole,isDeveloper}),
     showCompare  &&h(MultiStoreComparison,{stores:scopedStores,ds,settings,onSelectStore:s=>{goStore(s);setShowCompare(false);},onClose:()=>setShowCompare(false)}),
-    showRevIntel &&h(RevenueIntelligence,{stores:scopedStores,ds,settings,userEvents,onSelectStore:s=>{goStore(s);setShowRevIntel(false);},onClose:()=>setShowRevIntel(false)}),
-    showOpportunity&&h(OpportunityDollars,{stores:scopedStores,ds,onSelectStore:s=>{goStore(s);setShowOpportunity(false);},onClose:()=>setShowOpportunity(false)}),
+    // showRevIntel/showOpportunity — RETIRED (Panel Readiness triage Batch 1, 2026-12-13):
+    // replaced by routePanel==='revintel'/'opportunity-dollars' in the main content area above.
     showKB&&h(KnowledgeBasePanel,{onClose:()=>setShowKB(false)}),
     showEmailDigests&&h(EmailDigestSubscriptionsPanel,{onClose:()=>setShowEmailDigests(false)}),
     uploadReport&&h(UploadSummaryModal,{report:uploadReport,onClose:()=>setUploadReport(null)}),
@@ -6364,7 +6404,8 @@ function App() {
     }]:[]}),
     // showTaskQueue — Dispatch #206: moved to the routePanel gate in the main content area
     // (TaskQueuePanel carries RoutePanelShell internally; see routePanel==='task-queue').
-    showPriorityBrief&&h(DistrictPriorityBrief,{stores:scopedStores,ds,settings,userEvents,effectiveRole,onSelectStore:s=>{goStore(s);setShowPriorityBrief(false);},onClose:()=>setShowPriorityBrief(false)}),
+    // showPriorityBrief — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): moved to the
+    // routePanel gate in the main content area (see routePanel==='priority-brief' above).
     // showOperatorSummary — Dispatch #205: moved to the routePanel gate in the main content area
     // (OperatorSummaryPanel carries RoutePanelShell internally; see routePanel==='operator-summary').
     // stores:scopedStores added (RBAC audit §4.5, task #88, 2026-12-06) -- StoreKBEditor's
@@ -6427,13 +6468,8 @@ function App() {
     ),
     // Standalone Pre-Forecast Brief render (topbar shortcut) RETIRED (topbar/status-strip
     // audit, 2026-12-08) -- see showProjBriefSA's own comment above for the full reasoning.
-    showPVSA&&h(ModalShell,{
-      title:'📊 Projection vs Actuals Report',
-      subtitle:h('span',null,'AI forecast accuracy vs actual results — click any cell to expand daily detail',h(InfoIcon,{articleKey:'pvsa'})),
-      onClose:()=>setShowPVSA(false),maxWidth:1100,zIndex:Z.nested,bodyStyle:{padding:0}
-    },
-      h(ProjectionVsActualsReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>setShowPVSA(false)})
-    ),
+    // showPVSA — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
+    // routePanel==='pvsa' in the main content area above.
     showWorkflow&&h(WorkflowGuidePanel,{
       userRole:effectiveRole,orgRoles,
       onClose:()=>setShowWorkflow(false),
@@ -6498,13 +6534,8 @@ function App() {
         onClose:()=>setShowAudit(false)
       })
     ),
-    showDialedIn&&h(ModalShell,{
-      title:'🎯 Dialed-In — Per-Store Calibration Engine',
-      subtitle:h('span',null,'Grid-searches parameter combos per store. Finds the model configuration that minimizes forecast error (MAPE) for each location individually.',h(InfoIcon,{articleKey:'di_calibration_panel'}),h(InfoIcon,{articleKey:'dialed_in_calibration'})),
-      onClose:()=>setShowDialedIn(false),maxWidth:1100,zIndex:Z.modal,bodyStyle:{padding:0}
-    },
-      h(DialedInPanel,{stores:scopedStores,ds,settings,userEvents,onUpdateSettings:saveSettings,onClose:()=>setShowDialedIn(false)})
-    ),
+    // showDialedIn — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
+    // routePanel==='dialedin' in the main content area above.
     // ── First-run tutorial overlay (zIndex 500 — above everything) ──────────
     showTutorial&&h(TutorialOverlay,{onClose:()=>setShowTutorial(false)}),
     // ── Data policy notice (fixed-bottom, dismissed once per device) ─────────

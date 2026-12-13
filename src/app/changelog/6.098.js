@@ -1,23 +1,30 @@
 // @ts-nocheck
 export default {version:'6.098', date:'2026-12-13', changes:[
-  'Panel Readiness triage (Batch 5) — Layout Planner: the 7-group/39-type equipment catalog '
-  + 'column ran taller than the floor plan + inspector columns, so scrolling the panel body to '
-  + 'reach a catalog item below the fold scrolled the floor plan (the drag TARGET) out of view '
-  + 'along with it. Gave the catalog column its own bounded, independently-scrollable pane '
-  + '(sticky + overflowY:auto + a viewport-capped maxHeight) so the floor plan stays reachable '
-  + 'no matter how far down the catalog list you scroll.',
-  'Equipment Results: aligned column formatting across every table in the panel — the main '
-  + 'cross-store rollup, Manage Links, and (the real inconsistency) EquipmentStoreDetailModal\'s '
-  + 'one table PER floor-plan zone group, each previously sizing its own columns independently '
-  + '(width:\'max-content\') so the same 4 columns visibly shifted width between adjacent zone '
-  + 'sections. Fixed with table-layout:fixed + a shared <colgroup> per table shape, and '
-  + 'right-aligned the numeric columns (Items Logged / PQRG Reviewed / Views) to match every '
-  + 'other count-shaped table in the app.',
-  'Performance Reviews: added a visible "● In Progress" pill on the KPI grid\'s month-column '
-  + 'header that matches the real current calendar month, distinct from every completed/future '
-  + 'month, so it\'s clear at a glance which month is still open.',
-  'About: the changelog list (1400+ entries) always rendered every entry\'s full multi-paragraph '
-  + 'change text with no collapse. Now collapsed by default behind a one-line mechanical "theme" '
-  + '(the first change\'s text up to its earliest sentence boundary, or a word-boundary '
-  + 'truncation) — click an entry to expand its full text, independently of every other entry.',
+  'Panel Readiness triage Batch 1 (owner\'s Panel_Readiness.xlsx audit, memory/'
+  + 'plan-panel-readiness-triage-2026-12-13.md) -- Daybreak solid-fill/crispening pass '
+  + '(StatusPill/statusFill/AlertBanner/left-accent-bar cards replacing hand-rolled '
+  + 'translucent-alpha washes and badges) on Revenue (store-analytics.js), Location Dossier, '
+  + 'Food Cost, Scheduling, Projections, and Anomaly Scan.',
+  'Panel-not-popup conversion (RoutePanelShell/route:true) for Revenue, Priority Actions, '
+  + 'Opportunity $, DI Calibration, and Proj vs Actuals -- all five were still a showX modal '
+  + 'flag; District Priority Brief (Priority Actions) additionally had its OWN hand-rolled '
+  + 'position:fixed backdrop with no ModalShell wrapper at all, the exact anti-pattern '
+  + 'ratchet-modal-backdrop-bypass.test.js tracks. Events\' Calendar/Impact/Rules tabs are '
+  + 'flagged, not converted -- that merge is real, ~2000-line-touching redesign work this '
+  + 'environment can\'t visually verify, already scoped as deliberate follow-on in '
+  + 'events-panel.js\'s own header comment.',
+  'Location-selector fix, checked first per the dispatch\'s own instruction: of the 8 panels '
+  + 'named (District Lens, Priority Actions, DT Speed of Service, Opportunity $, Weekly Count '
+  + 'Status, Graded Visits, Pricing Engine, Form Completions), 7 already use the shared '
+  + 'LocationSelector component via a variant (dropdown/progressive) the tier-label bug never '
+  + 'touched -- no code change. District Lens has no location-scope selector of any kind, '
+  + 'hand-rolled or shared, to convert; flagged as its own finding rather than invented.',
+  'Small additive items: DT Speed of Service\'s Kitchen (MFY) station icon changed to a '
+  + 'KVS-reading 🖥️ (was a generic 🍔); Store One-Pager\'s "Store Context" print section '
+  + 'hidden (reversibly); Needs Attention states the represented data date explicitly; DT OEPE '
+  + 'w/o Parked + OEPE w/o Parked by Daypart bold the MTD column (the one still-filling '
+  + 'window); Labor Opportunity Cost adds a TPPH column immediately ahead of SPPH (a genuinely '
+  + 'new metric -- the report only had SPPH before); FOB Reference Table adds a YTD window '
+  + '(Jan 1 of asOf\'s year through asOf, same real Σdelta÷Σsales path every other window '
+  + 'uses) -- rename held for a separate owner decision per that note.',
 ]}

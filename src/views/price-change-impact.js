@@ -10,6 +10,7 @@ import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { buildPriceChangeImpactReport, priceChangeDailyRows, DEFAULT_WINDOW_DAYS } from '../engine/price-change-impact.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
+import { ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWidePending, isLazyFillWideError } from '../engine/metric-source.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -40,14 +41,48 @@ const COLS = [
 const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
 
 export function PriceChangeImpactPanel({ ds, stores, onClose }) {
-  const { useState } = React;
-  const [rows, setRows] = useState(null);
+  const { useState, useEffect, useMemo } = React;
+  const [params, setParams] = useState(null); // {locs, range}, set by Run Report
   const [drillKey, setDrillKey] = useState(null); // `${loc}|${date}`, matches each row's own key
 
+  // 2026-12-13 fix (Panel Readiness Triage Batch 3) — this report reads ds.pmixRows directly
+  // but never triggered its own load. loadPmixRows() defaults to a bounded 40-day window (see
+  // its own header comment in lib/supabase.js), and pmixRows is a LAZY_FILL_SOURCE that stays
+  // EMPTY until some other panel happens to open first this session — so a confirmed price
+  // change detected by priceChangeEvents() (which needs 14+ observed days flat before AND
+  // after the change, i.e. real history) was invisible at ANY lookback, including the owner's
+  // reported 180 days, whenever this was the first pmix-reading panel opened, or whenever the
+  // change was older than whatever narrow 40-day fetch another panel had already triggered.
+  // Reproduced by reading price-change-impact.js/item-velocity.js's engines directly: neither
+  // ever calls ensureLazyFill/ensureLazyFillWide, and the existing panel tests only ever pass
+  // ds.pmixRows in pre-populated as a prop — they never exercised whether the real app
+  // populates it before the panel opens. Fix mirrors pricing-engine.js's own wide-tier wait
+  // (ensureLazyFillWide/isLazyFillWideLoaded/-Pending/-Error from metric-source.js), the
+  // established pattern for this exact problem — not a new one.
+  const [wideState, setWideState] = useState(isLazyFillWideLoaded('pmixRows') ? 'loaded' : 'idle');
+  useEffect(() => {
+    if (isLazyFillWideLoaded('pmixRows')) { setWideState('loaded'); return; }
+    const stillPending = ensureLazyFillWide('pmixRows');
+    if (!stillPending) { setWideState(isLazyFillWideError('pmixRows') ? 'error' : 'loaded'); return; }
+    setWideState('pending');
+    const id = setInterval(() => {
+      if (!isLazyFillWidePending('pmixRows')) { setWideState(isLazyFillWideError('pmixRows') ? 'error' : 'loaded'); clearInterval(id); }
+    }, 300);
+    return () => clearInterval(id);
+  }, []);
+
   const run = async ({ locs, range }) => {
-    setRows(buildPriceChangeImpactReport(ds, { locs, range }));
+    setParams({ locs, range });
     setDrillKey(null);
   };
+  // Recomputes automatically once the wide fetch resolves — ds.pmixRows's reference changes
+  // when setDs replaces it (metric-source.js), so a Run clicked before the wide load finished
+  // self-corrects instead of permanently showing a false "no confirmed price changes" built
+  // from the narrow/empty array.
+  const rows = useMemo(() => {
+    if (!params || wideState === 'pending') return null;
+    return buildPriceChangeImpactReport(ds, params);
+  }, [ds, params, wideState]);
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(rows);
 
   const drillRow = drillKey ? sorted.find(r => (r.loc + '|' + r.date) === drillKey) : null;
@@ -72,7 +107,10 @@ export function PriceChangeImpactPanel({ ds, stores, onClose }) {
       'this item set’s real measured price elasticity for this store — a small or flat one says the repricing cost ',
       'little in volume.'),
     rows == null
-      ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Choose a date range and location, then Run Report.')
+      ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } },
+          params && wideState === 'pending' ? 'Loading full price history…'
+          : params && wideState === 'error' ? 'Full price history failed to load — try again, or reopen this panel.'
+          : 'Choose a date range and location, then Run Report.')
       : !rows.length
         ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'No confirmed price changes in this range/selection.')
         : div({ style: { overflowX: 'auto' } },
