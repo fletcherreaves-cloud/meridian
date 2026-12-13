@@ -2915,7 +2915,7 @@ export function liveOpsExportSpec(data) {
     '2nd Side Usage %': s.accRate != null ? s.accRate.toFixed(2) : '—', Alerts: alertCount(s),
   }));
   return { rows, columns: ['Store', 'Product Sales', 'Sales Pace %', 'OEPE (s)', 'R2P (s)', 'KVS (s)', 'DT Parked %', 'Labor vs Need %', 'Labor %', 'TPPH', '2nd Side Usage %', 'Alerts'].map(k => ({ key: k, label: k })),
-    title: `Signals — Live Ops — ${data.date}`, filename: `signals-liveops-${data.date}` };
+    title: `Daily Activity Feed — ${data.date}`, filename: `daily-activity-feed-${data.date}` };
 }
 export function liveOpsPrintHtml(data) {
   const rows = [...(data.stores || [])].sort((a, b) => alertCount(b) - alertCount(a) || a.storeName.localeCompare(b.storeName)).map(s => {
@@ -2949,7 +2949,7 @@ export function liveOpsPrintHtml(data) {
       ${heroCard('Full-Day Plan', '$' + Math.round(p.fullProj).toLocaleString('en-US'))}
     </div>` : '';
   const anomalyRows = (data.anomalies || []).map(a => [esc(STORE_NAMES?.[a.key] || `Store ${a.key}`), a.slot, (a.pace >= 100 ? '+' : '') + Math.round(a.pace - 100) + '%']);
-  return reportShell('Live Ops', `${data.date} · ${(data.stores || []).length} stores`,
+  return reportShell('Daily Activity Feed', `${data.date} · ${(data.stores || []).length} stores`,
     (heroSection ? reportSection('District Pace vs Plan', heroSection) : '') +
     reportSection('Store Status', reportTable(['Store', 'Product Sales', 'Sales Pace', 'OEPE', 'R2P', 'KVS', 'DT Parked %', 'Labor vs Need', 'Labor %', 'TPPH', '2nd Side Usage', 'Alerts'], rows)) +
     (anomalyRows.length ? reportSection('Baseline Anomalies', reportTable(['Store', 'Hour Slot', 'vs Mean'], anomalyRows)) : ''));

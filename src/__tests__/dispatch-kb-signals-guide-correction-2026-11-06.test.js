@@ -60,7 +60,7 @@ describe('Knowledge Base — signals_guide correction (task #75)', () => {
   it('explains Live Ops moved out, and excludes Speed of Service as a tab', () => {
     mount();
     openArticle('Signals — Correlation Discovery');
-    expect(container.textContent).toContain('Live Ops moved out');
+    expect(container.textContent).toContain('Daily Activity Feed moved out');
     expect(container.textContent).toContain('Speed of Service itself is a separate panel with its own KB article');
   });
 });
