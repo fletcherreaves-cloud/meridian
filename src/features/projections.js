@@ -12,6 +12,7 @@ import { ForecastAudit, CurrentMonthPaceSection } from '../views/analytics.js';
 import { supabase, loadRollingCaptures, loadAllCommits, saveCommit } from '../lib/supabase.js';
 import { computeDrift, freshestCapture, committedCapture, mondayOf } from '../engine/forecast-drift.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
+import { statusFill } from '../components/PersonBadge.js';
 import { callSageOnce } from '../lib/sage-client.js';
 
 const h=React.createElement;
@@ -472,13 +473,19 @@ function PreForecastBrief({stores,ds,settings,userEvents,weekStart,projPeriod,lo
             ?div(null,
                 div({style:{fontSize:'9px',fontWeight:600,color:'var(--text)',marginBottom:4}},'Events in forecast period:'),
                 div({style:{display:'flex',gap:6,flexWrap:'wrap'}},
+                  // Daybreak crispening (2026-12-13) -- was a hand-rolled amber-alpha-tint chip;
+                  // now statusFill('warn'), the same shared good/warn/crit lookup used across
+                  // this pass instead of a one-off wash.
                   calEvents.map((e,i)=>span({key:i,style:{fontSize:'9px',padding:'2px 8px',borderRadius:3,
-                    background:'rgba(245,158,11,.1)',color:'#f59e0b',border:'.5px solid rgba(245,158,11,.3)',fontWeight:600}},
+                    background:statusFill('warn').bg,color:statusFill('warn').fg,fontWeight:600}},
                     e.icon+' '+e.label+(e.loc?' ('+sName(e.loc)+')':'')))
                 ))
             :div({style:{fontSize:'9px',color:'#10b981'}},'✅ No holidays or tagged events in forecast period'),
-          lyRisks.length>0&&div({style:{marginTop:8,padding:'6px 8px',background:'rgba(249,115,22,.06)',borderRadius:4,
-            border:'.5px solid rgba(249,115,22,.2)',fontSize:'9px',color:'#f97316'}},
+          // Daybreak crispening (2026-12-13) -- was a whole-box translucent-alpha wash nested
+          // inside this already-left-accent-barred sectionCard; now a neutral surface + its own
+          // left accent bar, same move as the sectionCard pattern itself already uses.
+          lyRisks.length>0&&div({style:{marginTop:8,padding:'6px 8px',background:'var(--surf3)',borderRadius:4,
+            border:'.5px solid var(--bdr)',borderLeft:'3px solid #f97316',fontSize:'9px',color:'#f97316'}},
             '⚠ '+lyRisks.length+' location-date combination'+(lyRisks.length!==1?'s':'')+' have tagged events in the LY comparison window — forecast will skip those LY anchors automatically')
         )
       ),
@@ -512,9 +519,15 @@ function PreForecastBrief({stores,ds,settings,userEvents,weekStart,projPeriod,lo
       ),
 
       // ── AI Summary ─────────────────────────────────────────────────────
-      div({style:{background:'rgba(96,165,250,.06)',border:'.5px solid rgba(96,165,250,.2)',borderRadius:8,padding:'12px 14px',marginBottom:12}},
+      // Daybreak crispening (2026-12-13) -- this hand-rolled its own translucent-blue-alpha
+      // wash instead of reusing sectionCard()'s own neutral-surface + left-accent-bar pattern,
+      // already established a few lines above in this same function. Matched to it directly
+      // (not called through sectionCard() itself, since this card needs a header-right button
+      // sectionCard's fixed icon+title layout doesn't have room for).
+      div({style:{background:'var(--surf2)',border:'.5px solid var(--bdr2)',borderLeft:'3px solid #60a5fa',borderRadius:8,padding:'14px 16px',marginBottom:12}},
         div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:6}},
-          div({style:{fontSize:'9px',fontWeight:700,textTransform:'uppercase',letterSpacing:'.5px',color:'#60a5fa'}},'🤖 AI Executive Summary'),
+          div({style:{fontSize:'10px',fontWeight:700,textTransform:'uppercase',letterSpacing:'.5px',color:'#60a5fa',display:'flex',gap:6,alignItems:'center'}},
+            span({style:{fontSize:'13px'}},'🤖'),span(null,'AI Executive Summary')),
           btn({className:'btn btn-sm',style:{fontSize:'9px',color:'#60a5fa',borderColor:'rgba(96,165,250,.3)'},
             disabled:generating,onClick:generateSummary},
             generating?'⏳ Generating…':'Generate Summary')

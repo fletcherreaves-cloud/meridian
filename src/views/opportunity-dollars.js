@@ -6,7 +6,7 @@
 // uses for the All -> State -> Org/Patch -> Store scope. Pure engine + adapter already exist
 // (engine/opportunity.js, engine/opportunity-district.js) -- this is presentation only.
 import * as React from 'react';
-import { ModalShell } from '../components/ModalShell.js';
+import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$ } from '../utils/fmt.js';
@@ -59,8 +59,10 @@ export function OpportunityDollars({ stores, ds, onClose, onSelectStore }) {
   const { district, ranked } = result;
   const annualized = windowMode === '6mo' ? annualizedFromSixMo(district.total$) : null;
 
-  return h(ModalShell, {
-    title: '💰 Opportunity $', onClose, maxWidth: 760,
+  // Panel-not-popup conversion (2026-12-13, Panel Readiness triage Batch 1) -- RoutePanelShell
+  // in place of ModalShell; routePanel==='opportunity-dollars' replaces showOpportunity.
+  return h(RoutePanelShell, {
+    title: '💰 Opportunity $', onBack: onClose,
     subtitle: "Performance gaps, converted to recoverable dollars vs each store's own target",
   },
     div({ style: { padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', display: 'flex', gap: 5, alignItems: 'center', background: 'var(--surf2)' } },
