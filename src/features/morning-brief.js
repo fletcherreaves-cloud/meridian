@@ -46,28 +46,41 @@ const MORNING_RULES = [
     evaluate(d){
       const refund=d.refundAmt||0, over=d.posOverAmt||d.manualRefAmt||0;
       const maxV=Math.max(refund,over), isRef=refund>=over;
+      // Owner feedback 2026-12-13: "we need to be more transparent on how many overrings or
+      // refunds there were to equal that number" -- this $ figure is a daily SUM across
+      // however many transactions, not one; appended only when a real count resolved (d.
+      // refundCnt/d.posOverCnt, see their own comment at the `d` builder above), never a guess.
+      const cnt = isRef ? d.refundCnt : d.posOverCnt;
+      const cntNote = cnt!=null ? ` across ${cnt} transaction${cnt===1?'':'s'}` : '';
       if(maxV>=100) return {severity:'RED',
-        headline:`$${maxV.toFixed(2)} ${isRef?'refund':'overring'} — immediate investigation required`,
+        headline:`$${maxV.toFixed(2)} ${isRef?'refund':'overring'}${cntNote} — immediate investigation required`,
         detail:`Transactions of this size are almost never legitimate without manager authorization and documentation. This is a significant red flag for POS manipulation.`,
-        action:`Pull the specific transaction record. Identify employee and MOD. Obtain explanation and documentation. Review video surveillance if available.`};
+        action:`Pull the specific transaction record(s). Identify employee and MOD. Obtain explanation and documentation. Review video surveillance if available.`};
       if(maxV>=50) return {severity:'AMBER',
-        headline:`$${maxV.toFixed(2)} ${isRef?'refund':'overring'} — verify authorization`,
+        headline:`$${maxV.toFixed(2)} ${isRef?'refund':'overring'}${cntNote} — verify authorization`,
         detail:`Above the normal $50 threshold. Requires confirmation of proper manager authorization and a legitimate business reason.`,
-        action:`Confirm transaction was manager-approved and documented with reason.`};
+        action:`Confirm transaction(s) were manager-approved and documented with reason.`};
       return null;
     }},
 
   { id:'TRED_SPIKE', name:'T-Red After Total Spike', category:'controls', icon:'🔴',
     evaluate(d){
+      const usingA = !!d.tRedAPct;
       const v=d.tRedAPct||d.tRedBPct||0;
       if(v==null||v===0) return null;
       const pct=v>1?v:v*100; // normalize to %
+      // Owner feedback 2026-12-13 ("the data is available for you to piece it together") --
+      // same count-transparency fix as REFUND_OVERRING above: the rate alone doesn't say how
+      // many actual T-Reds it represents. d.tRedACnt/d.tRedBCnt are real auto-sourced counts
+      // (metric-source.js), appended only when one resolved for whichever side (A/B) drove `v`.
+      const cnt = usingA ? d.tRedACnt : d.tRedBCnt;
+      const cntNote = cnt!=null ? ` (${cnt} T-Red${cnt===1?'':'s'})` : '';
       if(pct>=3) return {severity:'RED',
-        headline:`T-Red After Total at ${pct.toFixed(2)}% — controls concern`,
+        headline:`T-Red After Total at ${pct.toFixed(2)}%${cntNote} — controls concern`,
         detail:`T-Reds After Total represent voids after the Total button — a strong indicator of cash integrity issues. Rates above 3% warrant immediate review.`,
         action:`Review individual T-Red transactions. Cross-reference with drawer opens and cash O/S for the same shift.`};
       if(pct>=1.5) return {severity:'AMBER',
-        headline:`T-Red After Total at ${pct.toFixed(2)}% — elevated`,
+        headline:`T-Red After Total at ${pct.toFixed(2)}%${cntNote} — elevated`,
         detail:`Above normal range. Monitor for trend. Could indicate training issues or deliberate manipulation.`,
         action:`Review T-Red transactions and confirm with shift manager.`};
       return null;
@@ -416,6 +429,20 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
     // already followed this pattern (2026-08-04 fix); posOverAmt/refundAmt/cashOSAmt did not.
     drawerOpens:  metricDaily(ds, loc, targetDate, 'drawerOpens'),
     posOverAmt:   metricDaily(ds, loc, targetDate, 'posOverAmt'),
+    // posOverCnt/refundCnt (owner feedback 2026-12-13: "we reference large overring or refund
+    // often. Whereas when I checked the dollar amount is accurate, we need to be more
+    // transparent on how many overrings or refunds there were to equal that number. The data is
+    // available for you to piece it together.") -- real auto-sourced counts (metric-source.js's
+    // own posOverCnt/cashRefCnt/cashlessRefCnt chains, already read elsewhere, e.g. forecast.js),
+    // not a guess. Null when the underlying stream has no count for this day, exactly like every
+    // other optional field here -- REFUND_OVERRING's own null-guard below never fabricates one.
+    posOverCnt:   metricDaily(ds, loc, targetDate, 'posOverCnt'),
+    refundCnt:    (()=>{
+      const cashRefCnt = metricDaily(ds, loc, targetDate, 'cashRefCnt');
+      const cashlessRefCnt = metricDaily(ds, loc, targetDate, 'cashlessRefCnt');
+      if (cashRefCnt != null || cashlessRefCnt != null) return (cashRefCnt||0) + (cashlessRefCnt||0);
+      return null;
+    })(),
     manualRefAmt: ctrl?.manualRefAmt||null,
     refundAmt:    (()=>{
       const cashRef = metricDaily(ds, loc, targetDate, 'cashRefAmt');
@@ -427,6 +454,11 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
     })(),
     tRedAPct:     metricDaily(ds, loc, targetDate, 'tRedAPct'),
     tRedBPct:     metricDaily(ds, loc, targetDate, 'tRedBPct'),
+    // tRedACnt/tRedBCnt -- same transparency fix as posOverCnt/refundCnt above, for TRED_SPIKE's
+    // own rate-only headline (metric-source.js already carries these counts; TRED_SPIKE just
+    // never read them until now).
+    tRedACnt:     metricDaily(ds, loc, targetDate, 'tRedACnt'),
+    tRedBCnt:     metricDaily(ds, loc, targetDate, 'tRedBCnt'),
     cashOSAmt:    metricDaily(ds, loc, targetDate, 'cashOSAmt'),
     // Service fields — 3 Peaks first, then Daily Glimpse (daily aggregate), then DAR-derived,
     // then the shared resolver as a final fallback (data-integrity sweep signature #2 — this

@@ -33,6 +33,29 @@ export const RULE_PANEL = {
   KVS_USAGE_LOW: 'dt-sos', DAYPART_OEPE: 'dt-sos',
   SMG_OSAT_LOW: 'smg-voice',
 };
+// ruleId -> extra params for the DESTINATION panel, for a finding that names something more
+// specific than "open this panel" -- owner report 2026-12-13: "we have an identified issue with
+// KVS timing and we are directing to DT Speed of service. Let's direct to KVS in this
+// instance... For any other that do similar we need to take users exactly to what matters, don't
+// make them hunt it down." Threaded through onNav's optional second argument (see
+// bridge-view.js/curated-home.js/game-plan-view.js's RULE_PANEL_PARAMS lookups, and App.js's
+// onNav wiring, which turns `station`/`domain` into the one-shot deep-link state each
+// destination panel already exposes -- DTSpeedOfServicePanel's `initialStation`,
+// SecurityPanel's `initialDomain`). Omitted entries get no extra params, same as before this
+// map existed.
+//   - KVS_USAGE_LOW is specifically about the Kitchen/MFY station's KVS timing, not DT -- 'dt-sos'
+//     (DTSpeedOfServicePanel) is an all-station panel whose `station` selector defaults to 'dt'
+//     with nothing to override it, so this rule's finding was landing on the wrong station tab.
+//   - The 5 'security'-routed controls rules (DRAWER_OPENS/REFUND_OVERRING/TRED_SPIKE/
+//     GC_SALES_DIVERGE/CASH_OS) are all cash-register integrity findings -- SecurityPanel's own
+//     domain toggle ('cash'|'inventory'|'labor'|'events') already DEFAULTS to 'cash', so this is
+//     documentation/forward-compatibility (e.g. a future labor/inventory controls rule) rather
+//     than a behavior change today.
+export const RULE_PANEL_PARAMS = {
+  DRAWER_OPENS: { domain: 'cash' }, REFUND_OVERRING: { domain: 'cash' }, TRED_SPIKE: { domain: 'cash' },
+  GC_SALES_DIVERGE: { domain: 'cash' }, CASH_OS: { domain: 'cash' },
+  KVS_USAGE_LOW: { station: 'kitchen' },
+};
 export const RULE_PANEL_LABEL = {
   security: 'Security', 'fob-analysis': 'Food Cost', 'dt-sos': 'DT Speed of Service', 'smg-voice': 'Guest Voice',
 };

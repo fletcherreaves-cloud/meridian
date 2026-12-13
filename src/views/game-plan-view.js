@@ -11,13 +11,41 @@
 import * as React from 'react';
 import { withAlpha, f$ } from '../utils/fmt.js';
 import { dKey } from '../utils/date.js';
-import { computeGamePlanWeek, gamePlanActions, RULE_PANEL, RULE_PANEL_LABEL } from '../engine/game-plan.js';
+import { computeGamePlanWeek, gamePlanActions, RULE_PANEL, RULE_PANEL_LABEL, RULE_PANEL_PARAMS } from '../engine/game-plan.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 
 const SEV_COLOR = { RED: 'var(--crit,#f43f5e)', AMBER: 'var(--amber,#f59e0b)' };
+
+// Each store chip deep-links to that SPECIFIC store's finding when a real loc is available and
+// the rule has a real destination panel -- owner ask 2026-12-13: "can we take users to specific
+// events to speed up the click to deep dive... point them to the exact issue without them having
+// to search or dig deeper. If they are going to do that they might as well stay in QSRSoft."
+// Shared (exported) rather than duplicated because both curated-home.js's own store-chip list
+// (ItemCard) and bridge-view.js's (TodaysPatternCard) need the exact same behavior, and neither
+// file can import it from the other -- curated-home.js already imports BridgeFormat FROM
+// bridge-view.js, so the reverse import would be circular (same reason RULE_PANEL/
+// RULE_PANEL_LABEL live in engine/game-plan.js rather than either view file). This file imports
+// neither of those two, so it's a safe shared home. Falls back to a plain (non-interactive) tag
+// exactly as before when a real loc/destination panel doesn't resolve (no panel for this rule,
+// no onNav, or an older/fixture item with no storesAffectedLocs) -- never a dead click target.
+export function StoreChip({ name, loc, ruleId, onNav, color, bg }) {
+  const panelId = RULE_PANEL[ruleId];
+  const clickable = !!(onNav && panelId && loc);
+  const style = {
+    fontSize: 10.5, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
+    background: bg, color,
+  };
+  if (!clickable) return span({ key: name, style }, name);
+  return h('button', {
+    key: name, type: 'button',
+    onClick: (e) => { e.stopPropagation(); onNav(panelId, { ...RULE_PANEL_PARAMS[ruleId], loc }); },
+    title: `Go to ${name}'s ${RULE_PANEL_LABEL[panelId]} finding →`,
+    style: { ...style, border: 'none', cursor: 'pointer', fontFamily: 'inherit' },
+  }, name);
+}
 
 function greeting() {
   const hr = new Date().getHours();
@@ -36,7 +64,7 @@ function greeting() {
 // small) heading-semantics regression. Same three differences apply to `TodaysPatternCard` in
 // bridge-view.js, which shares this exact shape -- not re-explained there, this comment covers
 // both.
-function PriorityCard({ item, weekData }) {
+function PriorityCard({ item, weekData, onNav }) {
   if (item) {
     return div({ style: {
       background: 'linear-gradient(155deg, var(--surf3,#1f2430), var(--surf2,#17202d))',
@@ -50,10 +78,10 @@ function PriorityCard({ item, weekData }) {
         color: 'var(--text,#fff)' } }, item.headline),
       item.detail && div({ style: { fontSize: 13.5, lineHeight: 1.6, color: 'var(--text2,#c9bfa8)', maxWidth: '52ch' } }, item.detail),
       item.storesAffected?.length > 0 && div({ style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 2 } },
-        item.storesAffected.map(s => span({ key: s, style: {
-          fontSize: 10.5, fontWeight: 600, padding: '2px 9px', borderRadius: 999,
-          background: withAlpha(SEV_COLOR[item.severity] || 'var(--amber)', '20'), color: 'var(--text,#fff)',
-        } }, s))),
+        item.storesAffected.map((s, i) => h(StoreChip, {
+          key: s, name: s, loc: item.storesAffectedLocs?.[i], ruleId: item.ruleId, onNav,
+          color: 'var(--text,#fff)', bg: withAlpha(SEV_COLOR[item.severity] || 'var(--amber)', '20'),
+        }))),
     );
   }
   // All-clear -- a real, honest fallback, never an invented problem.
@@ -208,12 +236,12 @@ function ActionsCard({ actions, onNav }) {
             h('b', { style: { color: 'var(--text,#fff)' } }, it.headline + '. '),
             it.action || ''),
           it.storesAffected?.length > 0 && div({ style: { display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 6 } },
-            it.storesAffected.map(s => span({ key: s, style: {
-              fontSize: 10, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
-              background: withAlpha(color, '16'), color: 'var(--text2,#c9bfa8)',
-            } }, s))),
+            it.storesAffected.map((s, i) => h(StoreChip, {
+              key: s, name: s, loc: it.storesAffectedLocs?.[i], ruleId: it.ruleId, onNav,
+              color: 'var(--text2,#c9bfa8)', bg: withAlpha(color, '16'),
+            }))),
           panelId && h('button', {
-            type: 'button', onClick: () => { markViewed(it.id); onNav && onNav(panelId); },
+            type: 'button', onClick: () => { markViewed(it.id); onNav && onNav(panelId, RULE_PANEL_PARAMS[it.ruleId]); },
             style: {
               marginTop: 6, padding: '3px 10px', borderRadius: 999, border: '1px solid ' + withAlpha(color, '45'),
               background: withAlpha(color, '14'), color, fontSize: 10.5, fontWeight: 700, cursor: 'pointer',
@@ -263,7 +291,7 @@ export function GamePlanFormat({ ds, loc, storeName, items, summary, userName, o
         fontSize: 11, fontWeight: 600, color: 'var(--text3,#958975)', cursor: 'pointer',
       } }, 'See everything flagged →'),
     ),
-    h(PriorityCard, { item: top, weekData }),
+    h(PriorityCard, { item: top, weekData, onNav }),
     div({ style: { background: 'var(--surf,#171b24)', border: '1px solid var(--bdr,#2a303d)', borderRadius: 14, padding: '14px 16px' } },
       span({ style: { fontSize: 10.5, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--text3,#958975)' } },
         'Your week so far' + (weekData.rangeLabel ? ' (' + weekData.rangeLabel + ')' : '')),

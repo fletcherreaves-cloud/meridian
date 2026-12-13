@@ -1790,6 +1790,18 @@ function App() {
   // above). visitReadyInit stays local state (still passed through as initialScope).
   const [visitReadyInit,setVisitReadyInit]=useState(null);  // scope from a saved report (My Reports)
   const [smgVoiceInit,setSmgVoiceInit]=useState(null);       // scope from a saved report (My Reports) -- SMG VOICE report-subscriptions slice
+  // dtSosInitialStation/securityInitialScope/securityInitialDomain (2026-12-13, owner ask:
+  // "take users exactly to what matters, don't make them hunt it down") -- one-shot deep-link
+  // targets for DTSpeedOfServicePanel/SecurityPanel, same shape as every other *Init state on
+  // this page (eomInitialMode, fobAnalysisInitialMode, smgVoiceInit above). Set by `onNav`'s
+  // optional second `params` argument (see its own comment at the CuratedHomePanel render call
+  // below) whenever a RULE_PANEL_PARAMS-bearing finding or a per-store chip (curated-home.js/
+  // bridge-view.js/game-plan-view.js's StoreChip) names a specific station/domain/store rather
+  // than just a panel id. Reset to null on each panel's own onClose so a later, ordinary open
+  // doesn't inherit a stale deep-link target.
+  const [dtSosInitialStation,setDtSosInitialStation]=useState(null);
+  const [securityInitialScope,setSecurityInitialScope]=useState(null);
+  const [securityInitialDomain,setSecurityInitialDomain]=useState(null);
   const [weeklyCountStatusInit,setWeeklyCountStatusInit]=useState(null); // scope from a saved report (My Reports) -- Weekly Count Status
   const [showSchedSum,  setShowSchedSum]  =useState(false); // Weekly Schedule Summary
   // showDICompare — Dispatch27: replaced by routePanel==='dicompare' (see routePanel above).
@@ -4318,6 +4330,7 @@ function App() {
     eventsView, calInitScope, fobAnalysisInitialMode, rankingDefault,
     leaderboardMode, briefScope, visitReadyInit, weeklyCountStatusInit,
     smgVoiceInit, tqInitialType,
+    dtSosInitialStation, securityInitialScope, securityInitialDomain,
   });
   const restoreDestination = (dest) => {
     if (!dest) return;
@@ -4342,6 +4355,9 @@ function App() {
     setWeeklyCountStatusInit(dest.weeklyCountStatusInit);
     setSmgVoiceInit(dest.smgVoiceInit);
     setTqInitialType(dest.tqInitialType);
+    setDtSosInitialStation(dest.dtSosInitialStation);
+    setSecurityInitialScope(dest.securityInitialScope);
+    setSecurityInitialDomain(dest.securityInitialDomain);
     setView(dest.view);
     setRoutePanel(dest.routePanel);
     pushRoute(dest.routePanel || null); // keep the URL in sync, same contract goRoute/pushRoute keep elsewhere
@@ -6054,7 +6070,9 @@ function App() {
         subtitle:h(InfoIcon,{articleKey:'security_panel_guide'}),
         onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(SecurityPanel,{userRole:effectiveRole,viewAsScope,assignmentRows:ds?.assignmentRows,onClose:()=>goBack()})),
+      }, h(SecurityPanel,{userRole:effectiveRole,viewAsScope,assignmentRows:ds?.assignmentRows,
+        initialScope:securityInitialScope,initialDomain:securityInitialDomain,
+        onClose:()=>{setSecurityInitialScope(null);setSecurityInitialDomain(null);goBack();}})),
       routePanel==='access-log'&&h(RoutePanelShell,{
         title:'🪪 Access Log',
         onBack:()=>goBack(),
@@ -6113,7 +6131,28 @@ function App() {
       // loadLaborRows() merge, T3, and the peaksSvcRows lazy-fill all race it independently);
       // `curatedHomeReady` ANDs in all three without changing what `cloudStreamsReady` itself
       // means for PerformanceReviewsPanel above, which keeps its original timing untouched.
-      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,onNav:v=>goRoute(v),userName,dataReady:curatedHomeReady})),
+      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,
+        // onNav (dispatch 2026-12-13) -- optional 2nd `params` arg, threaded all the way down
+        // through BridgeFormat/GamePlanFormat/PatchPlanFormat/OperatorLedgerFormat's DrillLink/
+        // ActionsCard/TodaysPatternCard buttons AND their per-store StoreChip clicks (game-plan.js's
+        // RULE_PANEL_PARAMS supplies station/domain by ruleId; StoreChip adds the specific `loc`).
+        // Turns it into the one-shot deep-link state each destination panel's render call below
+        // actually reads (DTSpeedOfServicePanel's initialStation, SecurityPanel's initialScope/
+        // initialDomain, SMGVoicePanel's existing smgVoiceInit) -- never a new routing mechanism,
+        // just feeding the seams those panels already (or now) expose. Every existing call site
+        // that still calls onNav(id) with no 2nd arg behaves exactly as before (params undefined).
+        onNav:(v,params)=>{
+          if (params) {
+            if (v==='dt-sos' && params.station) setDtSosInitialStation(params.station);
+            if (v==='security') {
+              if (params.domain) setSecurityInitialDomain(params.domain);
+              if (params.loc) setSecurityInitialScope(params.loc);
+            }
+            if (v==='smg-voice' && params.loc) setSmgVoiceInit(params.loc);
+          }
+          goRoute(v);
+        },
+        userName,dataReady:curatedHomeReady})),
       // Dispatch #205 (URL migration batch 2) — one-pager/visit-readiness/graded-visits/
       // operator-summary/delivery-mix carry RoutePanelShell inside their own component (same
       // "shell inside the component" pattern as above-store/ranking/perf-reviews/fob-analysis
@@ -6171,7 +6210,7 @@ function App() {
       // routes elsewhere for the calendar/visit-readiness/above-store branches — a second
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
-      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
+      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>{setDtSosInitialStation(null);goBack();},userRole:effectiveRole,isDeveloper,initialStation:dtSosInitialStation}),
       routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='inventory'&&h(InventoryIntelligence,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goBack()}),
