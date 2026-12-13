@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.088', date:'2026-12-13', changes:[
+export default {version:'6.092', date:'2026-12-13', changes:[
   'Fixed The Bridge\'s "By state, right now" territory map showing a plain 2-digit NUMBER on '
   + 'every store bubble instead of a readable initial (owner screenshot). Root cause: real '
   + 'production stores carry `name: sName(loc)` (features/morning-brief.js\'s '
