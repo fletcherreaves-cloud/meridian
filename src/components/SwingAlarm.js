@@ -160,17 +160,29 @@ const _fmtFreshDate = (d) => d instanceof Date
 // statement of fact ("here's why it's old"), not a severity escalation. StatusPill, not a new
 // one-off badge — PersonBadge.js's own shared primitive, per CLAUDE.md's "check PersonBadge.js
 // before writing new avatar/pill markup."
-function SwingFreshnessBadge({ freshness }) {
+//
+// `inline` (header-condensing pass, 2026-12-13 — owner, live, looking at the stacked DAR-paused
+// row sitting directly above the Swing Watch banner: "let's condense the title bar area and buy
+// back some real estate. A lot of wasted space in prime location.") -- when a Swing Watch banner
+// is already on screen, this quiet badge has nowhere left to earn its own full-width row: both
+// are "data freshness / worth a glance" topics, so SwingAlarm below embeds this SAME pill as an
+// extra right-aligned child of that banner's row instead of stacking a second row above it.
+// `inline:true` returns just the bare StatusPill (no wrapping flex row / background / padding) so
+// the CALLER's own flex row lays it out; every existing caller (SwingFreshnessBanner just below,
+// used for the alone/no-pending-swing case and the critical-modal case) omits it and keeps
+// getting the original full-width row, unchanged.
+function SwingFreshnessBadge({ freshness, inline = false }) {
   const dateStr = _fmtFreshDate(freshness.latestDate);
-  return div({ style: { display: 'flex', justifyContent: 'flex-end', padding: '3px 12px 0', background: 'var(--surf)' } },
-    h(StatusPill, {
-      tone: 'muted', icon: 'clock',
-      label: `DAR paused — data as of ${dateStr}`,
-      title: `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
-        + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. This is the `
-        + `already-known standing condition${freshness.pausedReason ? ' (' + freshness.pausedReason + ')' : ''}, `
-        + `not a new problem — the alarm keeps showing the most recent complete week it has.`,
-    }));
+  const pill = h(StatusPill, {
+    tone: 'muted', icon: 'clock',
+    label: `DAR paused — data as of ${dateStr}`,
+    title: `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
+      + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. This is the `
+      + `already-known standing condition${freshness.pausedReason ? ' (' + freshness.pausedReason + ')' : ''}, `
+      + `not a new problem — the alarm keeps showing the most recent complete week it has.`,
+  });
+  if (inline) return pill;
+  return div({ style: { display: 'flex', justifyContent: 'flex-end', padding: '3px 12px 0', background: 'var(--surf)' } }, pill);
 }
 
 // Staleness banner for the alarm's own underlying feed (Wren's finding #1, 2026-12-12 —
@@ -246,18 +258,37 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
 
   if (!rest.length) return staleBanner;
 
+  // Header-condensing pass (2026-12-13) — a pause-explained staleness verdict no longer gets its
+  // own stacked row here: it rides inside THIS banner's own row as an extra right-aligned pill
+  // (see SwingFreshnessBadge's `inline` doc comment above). An staleness verdict that is NOT
+  // pause-explained (a genuine new problem, not the standing QSRSoft pause) still gets its own
+  // full loud banner, stacked above this one, same as before -- two real alerts on two different
+  // topics both still get full-width attention; only the quiet "FYI, already-known" case merges.
+  const inlineFreshBadge = freshness && freshness.severity !== 'ok' && freshness.explainedByPause
+    ? h(SwingFreshnessBadge, { freshness, inline: true })
+    : null;
+  const loudFreshBanner = freshness && freshness.severity !== 'ok' && !freshness.explainedByPause
+    ? staleBanner
+    : null;
+
   const worst = rest[0];
   // Daybreak alert-banner pass (2026-12-13) — same solid-fill AlertBanner as the staleness
   // banner above, replacing the old `rgba(245,158,11,.13)` pastel bar (the exact look the owner
   // flagged live, in this same screenshot, as needing the crisp/Daybreak treatment).
+  // Relabeled "Swing Watch" -> "Momentum Watch" (owner, live, 2026-12-13) -- on-screen label only;
+  // "Swing Alarm"/`SwingAlarm` (the component name, the staleness-banner headlines just above, and
+  // the critical-swing modal's own copy) is left exactly as-is -- the owner named this one label,
+  // not the other, and they are two different states of the same feature (an active swing vs. a
+  // stale/frozen feed), not guaranteed to be the same rename.
   return h(React.Fragment, null,
-    staleBanner,
+    loudFreshBanner,
     h(AlertBanner, {
-      tone: 'warn', label: '📉 SWING WATCH', onClick: () => onOpenPanel && onOpenPanel(),
+      tone: 'warn', label: '📉 MOMENTUM WATCH', onClick: () => onOpenPanel && onOpenPanel(),
       title: rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
     },
       span({ style: { flex: '1 1 240px', minWidth: 0 } }, rest.length === 1
         ? worst.title
         : `${rest.length} stores moving sharply vs LY — worst: ${worst.title}`),
+      inlineFreshBadge,
       onOpenPanel && span({ style: { opacity: .85, flexShrink: 0 } }, 'view →')));
 }
