@@ -52,7 +52,7 @@ import { mdToHtml } from '../utils/markdown.js';
 import { buildItemJourney, buildStoreJourneys, storeSwingLedger, reconstructMissingProducts, computeCountTiming, fmtDurationHMS, LANE_META } from '../engine/eom-item-journey.js';
 import { weeklyExceptions, WEEKDAY_NAMES, itemVarianceWindows } from '../engine/weekly-cadence.js';
 import { detectSessions, cycleCompliance, isActive as isActiveOnHand, COVER_FRAC, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-cycle.js';
-import { dowOf, weekStartOf, dKey, businessDate } from '../utils/date.js';
+import { dowOf, weekStartOf, dKey, businessDate, utcHourToCtLabel } from '../utils/date.js';
 import { printHtml } from '../utils/print-html.js';
 import { fobDailyTrace, annotateTouchpoints, biggestJumpDay, lastCountAnchor } from '../engine/variance-trace.js';
 // Dispatch #189 — Count Cycle folded in as a tab (harvested from the retired standalone
@@ -118,17 +118,9 @@ export function lastPeriods(period, n = 6) {
 // Small toolbar button (Save CSV / Print) shared by the scan modals.
 const MODAL_TOOLBTN = { fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '11px', fontWeight: 600, color: 'var(--text2)', background: 'var(--surf3)', border: '1px solid var(--bdr2)', borderRadius: '6px', padding: '4px 9px', cursor: 'pointer' };
 
-// dispatch #217 — labels a stored UTC hour (org_config 'eom_digest_config'.sendHourUtc) in CT
-// for the "⚙️ Scheduled send" hour picker, e.g. utcHourToCtLabel(23) -> "6:00 PM CT". Uses
-// TODAY's date so the label reflects whichever of CDT/CST is currently in effect — this repo's
-// own cron comments do the same manual CT↔UTC translation elsewhere (e.g. this file's own
-// eom-digest-send.yml comment), and the dispatch is explicit that DST-aware precision beyond
-// what a single hour dropdown reasonably implies isn't needed here (the value STORED is always
-// the plain UTC hour; only the on-screen label moves with DST).
-function utcHourToCtLabel(hourUtc) {
-  const d = new Date(); d.setUTCHours(hourUtc, 0, 0, 0);
-  return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit', hourCycle: 'h12' }).format(d) + ' CT';
-}
+// dispatch #217 — utcHourToCtLabel() (the "⚙️ Scheduled send" hour-picker label, e.g.
+// utcHourToCtLabel(23) -> "6:00 PM CT") now lives in src/utils/date.js — moved there so the
+// Email Digests panel can reuse the same label logic instead of a second copy. Imported above.
 
 // ── Save / print helpers (dependency-free) ────────────────────────────────────
 const _csvCell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
