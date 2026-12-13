@@ -12,6 +12,8 @@ import { metricSeries, metricAvg, metricRate } from '../engine/metric-source.js'
 import { InfoIcon } from '../engine/forecast.js';
 import { altitudeForRole } from '../engine/curated-home.js';
 import { classifyObviousPair } from '../engine/signal-registry.js';
+import { hasPermission } from '../engine/permissions.js';
+import { navigationDirectory } from '../app/panel-registry.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { aggregateLifelenzLabor } from '../../supabase/functions/sage-chat/lifelenz-labor-agg.js';
 // Cross-device cloud persistence (dispatch #187): reuse the SAME generic {data,savedAt}
@@ -483,6 +485,34 @@ const ROLE_VOICE = {
     'just a single-store fix list.',
 };
 
+// Owner ask 2026-12-13 ("add nested panels to search function... make sure Sage has this info as
+// well"). Built from panel-registry.js's navigationDirectory(), the SAME PANELS/SECTIONS/`host`
+// data the nav search dropdown/command palette now reads (see shell.js's navIndex +
+// nestedSearchPanels()) -- not a second, hand-written "here's where things are" list that could
+// silently drift from the real nav the moment a panel moves. There was no existing mechanism
+// this could extend: `search_qsr_kb` reads the vendor's own `qsrsoft_kb` Help Center docs (how
+// QSRSoft works), `search_project_memory` reads this repo's `sage_memory_kb` (why a metric/panel
+// is built the way it is) -- neither has ever carried "where in Meridian's own UI does X live,"
+// and the in-app Knowledge Base (KB_ARTICLES, src/engine/forecast.js) is static client-side copy
+// SAGE's tools don't read either. Adding a THIRD kb-ish table/sync pipeline just for this would
+// be new infrastructure (schema, an ingest job, a new tool) for something the registry already
+// states exactly once -- so this reads it directly at prompt-build time instead.
+// Role-only gate (hasPermission(userRole, p.perm), not the full app-session `sees` shell.js's
+// navIndex uses) because a system-prompt build only has a role id, never live
+// panel_access_overrides/the systemwide kill-switch -- see navigationDirectory()'s own comment
+// for why that's an acceptable, deliberate narrowing here (worst case SAGE names a panel that
+// caller's own override additionally hides; the real UI still gates the actual click).
+function _navDirectoryText(userRole) {
+  const sees = (p) => !p.perm || hasPermission(userRole, p.perm);
+  const { sections, testKitchen } = navigationDirectory(sees);
+  const line = (p) => p.children.length ? `${p.label} (→ ${p.children.join(', ')})` : p.label;
+  const body = sections.map(s => `  ${s.section}: ${s.panels.map(line).join(', ')}`).join('\n');
+  const tk = testKitchen.length
+    ? `\n  ⚗ Test Kitchen (experimental/in-progress -- not yet promoted into a regular sidebar section, but real and openable): ${testKitchen.map(line).join(', ')}`
+    : '';
+  return `APP NAVIGATION -- answer "where do I find X" / "how do I get to X" directly from this list, no tool call needed. A parenthesized "→" list is a tab or mode INSIDE that panel (e.g. "Food Cost (→ End of Month)" means open Food Cost, then its End of Month mode), not a separate sidebar destination:\n${body}${tk}`;
+}
+
 // ── System prompt builder ─────────────────────────────────────────────────────
 export function buildSystemPrompt(ds, signals, customSignalDefs, activeContext, userRole) {
   const roleVoice = ROLE_VOICE[altitudeForRole(userRole)];
@@ -566,6 +596,8 @@ export function buildSystemPrompt(ds, signals, customSignalDefs, activeContext, 
   // For the DATA COVERAGE block below — same roster + window the builders above used.
   const _covLocs = Object.keys(STORE_NAMES);
   const _covRange = _lastNDaysRange(60);
+
+  const navDirectory = _navDirectoryText(userRole);
 
   return `You are SAGE — Strategic Analytics & Guidance Engine for Meridian BI.
 You advise Fletcher Reaves, a McDonald's operator managing ${storeCount} locations:
@@ -713,6 +745,8 @@ If you don't have data on something, say so clearly — do not speculate.
 ─────────────────────────────────────────────────────────────────────────
 
 WHO YOU ARE ANSWERING: ${roleVoice}
+
+${navDirectory}
 
 TERMINOLOGY: OEPE, TPPH, Labor%, FOB, Base Food%, OSAT, DT%, B2B, MOP, Kiosk, 3PO, KVS, Park, VLH.
 This is a private tool for one operator. Be candid, specific, and direct.${buildFieldDefsSection(ds?.qsrFieldDefs)}`;

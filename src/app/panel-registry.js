@@ -48,6 +48,34 @@
 //            panel even when the full label spells it differently or not at all. Omit when the
 //            label already contains the abbreviation (substring matching already finds it) or
 //            when a panel has no real industry shorthand.
+//   host     Owner ask 2026-12-13: "add nested panels to search." Only on a kind:'internal'/
+//            'hub-tab' entry that is a REAL, user-findable sub-screen (not a bare dead redirect
+//            and not a byte-for-byte duplicate of its own host's default landing) -- the id of
+//            the top-level nav panel a click lands inside. nestedSearchPanels() below is the one
+//            place this is read; it builds the label/groupLabel/perm-gate shell.js's navIndex
+//            needs FROM this same registry entry (its own `label`/`perm`/`aliases`), not a second
+//            hand-maintained table that could drift from it. onOpenModal(id) already knows how to
+//            land on the right tab/mode for every `host`-carrying id below (that's the whole
+//            reason each one still has a kind:'internal'/'hub-tab' entry at all -- see each id's
+//            own comment for its real onOpenModal branch), so no new navigation plumbing was
+//            needed to make this reachable -- only the search index had to learn these ids exist.
+//            Measured against App.js's real onOpenModal chain for every one of the 31 live
+//            kind:'internal'/'hub-tab' entries (not assumed from the id's name) before `host` was
+//            added to any of them. Two are deliberately left WITHOUT a `host` -- i.e. excluded
+//            from search -- each for a measured reason, not a guess:
+//              - 'targets' (opens MonthlyTargetManager) -- changelog 5.603/5.944 both confirm this
+//                is a genuine dead end: unreachable from any live UI button, writes only to
+//                per-device localStorage, never Supabase, deliberately left alone rather than
+//                fixed. Surfacing it in search would steer a user into a known data-loss trap that
+//                every other "last-resort-fill" warning in this codebase exists to prevent.
+//              - 'scheduling' -- confirmed (not assumed) byte-for-byte identical to the top-level
+//                'sched-hub' nav entry: same label text ("Scheduling"), same onOpenModal outcome
+//                (setSchedTab('scheduling')+goRoute('sched-hub') -- the exact branch 'sched-hub'
+//                itself runs). Adding it would show two results with the same label pointing at
+//                the same screen, not a second findable destination. ('unified-targets' similarly
+//                lands on Planning's own default tab, but under a genuinely different, more
+//                findable label/search term -- "Targets"/"Unified Targets" vs "Planning" -- so it
+//                IS kept; see its own PANELS comment.)
 export const PANELS = [
   { id:'about', label:'About', icon:'ℹ️', perm:null, kind:'nav', section:'admin' },
   // Owner request 2026-10-17 (app_access_log, "usage logs/reports for auditing") -- new,
@@ -109,7 +137,7 @@ export const PANELS = [
   // entry needed -- 'event-impact' was never itself route:true, so there is no old `?panel=event-
   // impact` bookmark to preserve (confirmed: routing.js's isRoutePanelId gate means a non-route id
   // was never reachable via the URL param in the first place).
-  { id:'event-impact', label:'Event Impact', icon:'📈', perm:'analytics.dashboard', kind:'internal', section:'planning' },
+  { id:'event-impact', label:'Event Impact', icon:'📈', perm:'analytics.dashboard', kind:'internal', section:'planning', host:'events' },
   // calendar-manager — RETIRED as a nav entry (dispatch #191, 2026-08-28): its distinct capability
   // (month grid, recurring rules, AI-search/bulk-import pending review) was harvested into Events
   // & Tags as a Calendar mode (App.js's EventsAndTagsPanel), CalendarManagerPanel component itself
@@ -117,7 +145,7 @@ export const PANELS = [
   // panel-registry.test.js's dispatch<->registry pairing) without a sidebar link, so
   // onOpenModal('calendar-manager') below still redirects into Events & Tags' Calendar mode rather
   // than silently no-oping if anything still calls it.
-  { id:'calendar-manager', label:'Calendar', icon:'📅', perm:'analytics.dashboard', kind:'internal', section:'planning' },
+  { id:'calendar-manager', label:'Calendar', icon:'📅', perm:'analytics.dashboard', kind:'internal', section:'planning', host:'events' },
   // channel-intel — RETIRED as a standalone/optional panel (dispatch #201, 2026-08-28): its
   // 5-channel overview (ChannelIntelligencePanel, formerly src/views/analytics.js) was folded
   // into 3PO Delivery (delivery-mix.js's DeliveryMixPanel) as that panel's Overview tab — an
@@ -127,7 +155,7 @@ export const PANELS = [
   // registry pairing) without a Panel Manager toggle, so onOpenModal('channel-intel') still
   // redirects into DeliveryMixPanel's default (Overview) tab instead of no-oping. Same pattern
   // as calendar-manager's (#191) and corr-explorer's (#195) retirements.
-  { id:'channel-intel', label:'Channel Intel', icon:'📊', perm:'analytics.store', kind:'internal', section:'analytics' },
+  { id:'channel-intel', label:'Channel Intel', icon:'📊', perm:'analytics.store', kind:'internal', section:'analytics', host:'delivery-mix' },
   // Promoted out of the Panel Manager optional-toggle list (owner decision, 2026-12-13: "Store
   // Compare - go with making it cross domain", approving Rowan's full rebuild pitch A-E). A
   // bare kind: flip alone would NOT have been enough -- this id was ALSO still sitting in
@@ -154,7 +182,7 @@ export const PANELS = [
   // registry pairing) without a Panel Manager toggle or sidebar entry, so onOpenModal
   // ('corr-explorer') still redirects into Signals' Correlations tab instead of no-oping if
   // anything still calls it. Same pattern as calendar-manager's retirement (dispatch #191).
-  { id:'corr-explorer', label:'Metric Correlations', icon:'🔗', perm:'analytics.store', kind:'internal', section:'analysis' },
+  { id:'corr-explorer', label:'Metric Correlations', icon:'🔗', perm:'analytics.store', kind:'internal', section:'analysis', host:'signals' },
   // Crew Schedule Lookup (dispatch #123) -- search an employee, see their upcoming schedule.
   // perm:'analytics.store' (dispatch #125, RBAC re-decision) -- was 'security.view' when the
   // panel gated behind an identity-reveal step; the owner reversed that ("no reason to hide
@@ -212,7 +240,7 @@ export const PANELS = [
   // task #88) -- this is a doc-only fix. The real redirect handler (App.js, modal==='count-cycle')
   // has always enforced perm('analytics.district'), the stricter check, so this field was
   // misleading (not under-enforcing) and nothing here changes live behavior.
-  { id:'count-cycle', label:'Count Cycle', icon:'📋', perm:'analytics.district', kind:'hub-tab', section:'inventory-food-cost' },
+  { id:'count-cycle', label:'Count Cycle', icon:'📋', perm:'analytics.district', kind:'hub-tab', section:'inventory-food-cost', host:'eom-dashboard' },
   // perm widened 'analytics.district' -> 'analytics.store' 2026-09-28 (owner: "Narrower fix, store
   // specific at that level unless overridden in settings") so manager/gm/sm_am_dm can reach the
   // panel at all -- they land on the single-store 'mystore' recap tab (eom-dashboard.js's
@@ -233,7 +261,7 @@ export const PANELS = [
   // Permission scoping (measured, not assumed — dispatch #202's explicit check): eom-summary's
   // perm was already 'analytics.district', identical to eom-dashboard's own registry-level perm
   // above — no widening, no narrowing, no internal gate needed for the new tab.
-  { id:'eom-summary', label:'EOM Supervisor', icon:'📊', perm:'analytics.district', kind:'internal', section:'inventory-food-cost' },
+  { id:'eom-summary', label:'EOM Supervisor', icon:'📊', perm:'analytics.district', kind:'internal', section:'inventory-food-cost', host:'eom-dashboard' },
   // fcst-accuracy CONVERTED 2026-08-24 (dispatch #106 Phase B) from a standalone route:true
   // entry to kind:'hub-tab' -- same "opens a hub and selects a tab, no sidebar entry of its
   // own" pattern this registry already uses for sched-summary/labor-analysis/skills-matrix
@@ -241,7 +269,7 @@ export const PANELS = [
   // ForecastReportsPanel's Forecast Accuracy tab and routes to 'forecast-reports' below, exactly
   // like 'labor-analytics' selects SchedulingHubPanel's Analytics tab and routes to 'sched-hub'.
   // Its own panel component (ForecastAccuracyPanel, src/views/analytics.js) is unchanged.
-  { id:'fcst-accuracy', label:'Forecast Accuracy', icon:'🎯', perm:'analytics.forecasting', kind:'hub-tab', section:'forecasting' },
+  { id:'fcst-accuracy', label:'Forecast Accuracy', icon:'🎯', perm:'analytics.forecasting', kind:'hub-tab', section:'forecasting', host:'forecast-reports' },
   // route:true — Dispatch #121: converted from a small ModalShell+iframe to a real URL-addressable
   // page (RoutePanelShell in App.js), per memory/panel-contract.md's standing conversion rule.
   { id:'fcst-ref', label:'Fcst Reference', icon:'📐', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', route:true, tkOrder:8 },
@@ -281,7 +309,7 @@ export const PANELS = [
   // link of its own, so the old ?modal=feature-requests deep link still redirects (into Task
   // Queue, pre-filtered to type:'feature_request' -- App.js's onOpenModal) instead of doing
   // nothing.
-  { id:'feature-requests', label:'Feature Requests', icon:'💡', perm:null, kind:'internal', section:'analytics' },
+  { id:'feature-requests', label:'Feature Requests', icon:'💡', perm:null, kind:'internal', section:'analytics', host:'task-queue' },
   { id:'fob-analysis', label:'Food Cost', icon:'🥗', perm:'analytics.store', kind:'nav', section:'inventory-food-cost', route:true },
   // Dispatch #188 -- merged into Food Cost as an "End of Month" mode (per the owner's
   // 2026-08-10 decision, memory/decisions-panel-inventory-2026-08-10.md). kind:'internal'
@@ -290,7 +318,7 @@ export const PANELS = [
   // validates through routing.js's isRoutePanelId() and reaches the routePanel==='fob-eom'
   // redirect effect in App.js (goRoute('fob-analysis') + initial EOM mode) instead of 404ing
   // to the default view. Removing route:true here would silently break that link.
-  { id:'fob-eom', label:'End of Month', icon:'📋', perm:'analytics.store', kind:'internal', section:'inventory-food-cost', route:true },
+  { id:'fob-eom', label:'End of Month', icon:'📋', perm:'analytics.store', kind:'internal', section:'inventory-food-cost', route:true, host:'fob-analysis' },
   // QSRSoft Forms dashboard. ⚠️ The comment here used to say "Slice 3's pull script hasn't
   // shipped yet" -- stale; it shipped at v5.474 (#1309, see SAGE's query_forms tool, same
   // rollup this panel reads). route:true added (2026-10-16, Reports Hub Tier 1) so this
@@ -368,9 +396,9 @@ export const PANELS = [
   // richest help-content source in the app was sitting next to Settings/Panel Manager instead of
   // beside Workflow/Troubleshooting/What You Can Do, where a new user actually looks for help.
   { id:'kb', label:'Knowledge Base', icon:'📖', perm:null, kind:'nav', section:'help' },
-  { id:'labor-allocation', label:'Labor Allocation', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
-  { id:'labor-analysis', label:'Labor Analysis', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
-  { id:'labor-analytics', label:'Labor Analytics', icon:'', perm:'analytics.labor', kind:'hub-tab', section:'scheduling' },
+  { id:'labor-allocation', label:'Labor Allocation', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling', host:'sched-hub' },
+  { id:'labor-analysis', label:'Labor Analysis', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling', host:'sched-hub' },
+  { id:'labor-analytics', label:'Labor Analytics', icon:'', perm:'analytics.labor', kind:'hub-tab', section:'scheduling', host:'sched-hub' },
   // Live Ops -- relocated OUT of the Signals panel into its own standalone panel (owner
   // decision 2026-12-11, verbatim: "Live Ops really doesn't belong in Signals... That's how
   // it is generally used in restaurants. no one will look for it in Signals."). Signals' whole
@@ -427,14 +455,14 @@ export const PANELS = [
   // must be truthful even when nothing renders it" rule. The component itself (LifelenzGapPanel,
   // src/features/lifelenz.js) and its dedicated test
   // (dispatch-lifelenz-gap-live-recompute-2026-10-16.test.js) were deleted in the same change.
-  { id:'lfz-gap', label:'LifeLenz Gap', icon:'📊', perm:'analytics.forecasting', kind:'internal', section:'forecasting' },
+  { id:'lfz-gap', label:'LifeLenz Gap', icon:'📊', perm:'analytics.forecasting', kind:'internal', section:'forecasting', host:'forecast-reports' },
   //
   // lifelenz-bridge CONVERTED 2026-08-24 (dispatch #106 Phase B) from a standalone route:true
   // entry to kind:'hub-tab', same pattern as fcst-accuracy above — opens ForecastReportsPanel's
   // "MBI vs LifeLenz Accuracy" tab (the name dispatch #105 confirmed with the owner, unchanged
   // by the merge) and routes to 'forecast-reports'. Its own panel component (LifeLenzBridgePanel,
   // src/features/lifelenz.js) is unchanged.
-  { id:'lifelenz-bridge', label:'MBI vs LifeLenz Accuracy', icon:'🌉', perm:'analytics.forecasting', kind:'hub-tab', section:'forecasting' },
+  { id:'lifelenz-bridge', label:'MBI vs LifeLenz Accuracy', icon:'🌉', perm:'analytics.forecasting', kind:'hub-tab', section:'forecasting', host:'forecast-reports' },
   { id:'loc-intel', label:'Market Intelligence', icon:'🗺', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
   // Loss Prevention Summary (Reports redesign Phase 2 proof-of-concept, 2026-10-15) -- the
   // first report built on the new ReportShell (date range + LocationSelector + Run, then
@@ -520,7 +548,7 @@ export const PANELS = [
   { id:'equipment-results', label:'Equipment Results', icon:'📋', perm:'analytics.store', kind:'nav', section:'operations', route:true },
   { id:'metric-lineage', label:'Metric Lineage', icon:'🔍', perm:null, kind:'nav', section:'admin' },
   { id:'model-assign', label:'Forecast Models', icon:'🎯', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', tkOrder:3 },
-  { id:'monthly-proj', label:'Monthly Proj', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
+  { id:'monthly-proj', label:'Monthly Proj', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning', host:'planning' },
   { id:'morning-brief', label:'Daily Brief', icon:'☀️', perm:'analytics.brief', kind:'nav', section:'daily', route:true },
   // Curated Home Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §2, task #92) -- same
   // underlying correlation engine as Daily Brief, just role-cascaded voice + a user-chosen
@@ -547,7 +575,7 @@ export const PANELS = [
   // to the At-A-Glance headline tile that already links here (onOpenModal('opportunity-dollars')).
   { id:'opportunity-dollars', label:'Opportunity $', icon:'💰', perm:'analytics.district', kind:'nav', section:'analytics', tkOrder:13, route:true },
   { id:'operator-summary', label:'Org Summary', icon:'📊', perm:'analytics.district', kind:'nav', section:'reports', route:true },
-  { id:'pace-target', label:'Pace Target', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
+  { id:'pace-target', label:'Pace Target', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning', host:'planning' },
   { id:'panel-manager', label:'Panel Manager', icon:'🧩', perm:'settings.view', kind:'nav', section:'admin' },
   // perf-calc — RETIRED as a standalone/optional panel (dispatch #199, 2026-08-28): folded into
   // Performance Review -> Customize -> Calculator (performance-calculator.js's
@@ -559,7 +587,7 @@ export const PANELS = [
   // the PANEL's old gate — the actual redirect checks perm('reviews.customize'), the
   // Customize tab's real (narrower) gate; see performance-calculator.js's header comment for
   // why that access-control narrowing is a deliberate, flagged side effect of this move.
-  { id:'perf-calc', label:'Performance Calc', icon:'🧮', perm:'analytics.store', kind:'hub-tab', section:'people' },
+  { id:'perf-calc', label:'Performance Calc', icon:'🧮', perm:'analytics.store', kind:'hub-tab', section:'people', host:'perf-reviews' },
   // section:'people' -- the standalone 'hr' section (owner decision, 2026-09-25) was merged back
   // into 'people' (owner decision, 2026-11-05: "Merge them is fine") after both sections sat thin
   // for a while (HR had this one member; People had three unrelated-feeling ones). 'perf-calc'
@@ -630,7 +658,7 @@ export const PANELS = [
   // same "kept registered so old deep links redirect" pattern as channel-intel/time-punches);
   // onOpenModal('record-day') now redirects into LeaderboardPanel's Record Days mode instead of
   // no-oping. See store-dash.js's LeaderboardPanel header comment for the full reasoning.
-  { id:'record-day', label:'Record Days', icon:'🏆', perm:'analytics.store', kind:'internal', section:'analytics' },
+  { id:'record-day', label:'Record Days', icon:'🏆', perm:'analytics.store', kind:'internal', section:'analytics', host:'ranking' },
   { id:'report', label:'Date-Range Report', icon:'📅', perm:null, kind:'nav', section:'daily', route:true },
   { id:'revintel', label:'Revenue', icon:'◈', perm:'analytics.store', kind:'optional', section:'analytics', route:true },
   // perm 'analytics.sageBeta' as of 2026-12-08 (topbar/status-strip audit, owner-approved live)
@@ -652,11 +680,11 @@ export const PANELS = [
   // its own" pattern as targets-editor/fcst-accuracy/lifelenz-bridge above. Old deep links
   // (modal==='sched-retention') now open the hub and select the Training Retention tab instead
   // of a standalone panel.
-  { id:'sched-retention', label:'Training Retention', icon:'🎓', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
+  { id:'sched-retention', label:'Training Retention', icon:'🎓', perm:'analytics.store', kind:'hub-tab', section:'scheduling', host:'sched-hub' },
   // Dispatch #141 -- cross-store Patch/Operator/Org/State rollup of the above ("who is driving
   // this"), a sibling hub tab, same kind/section shape.
-  { id:'sched-retention-rollup', label:'Retention Rollup', icon:'📊', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
-  { id:'sched-summary', label:'Sched Summary', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
+  { id:'sched-retention-rollup', label:'Retention Rollup', icon:'📊', perm:'analytics.store', kind:'hub-tab', section:'scheduling', host:'sched-hub' },
+  { id:'sched-summary', label:'Sched Summary', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling', host:'sched-hub' },
   // 'scheduling' -- NOT deleted (RBAC audit §4.7/task #88 recommended deleting it as "byte-for-
   // byte redundant with sched-hub"; measured, not just reasoned through, before acting on that:
   // App.js's own comment on its `modal==='scheduling'` branch says "Legacy per-panel ids
@@ -685,8 +713,8 @@ export const PANELS = [
   // Scheduling hub tab, same as sched-summary/labor-analysis/labor-analytics just above it. The
   // old section:'people' tag was inert (an unrelated grouping from a panel that never rendered
   // under "People" in the sidebar) -- caught and fixed alongside the 2026-11-05 People/HR merge.
-  { id:'skills-matrix', label:'Skills Matrix', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling' },
-  { id:'smart-targets-v2', label:'Smart Targets V2', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
+  { id:'skills-matrix', label:'Skills Matrix', icon:'', perm:'analytics.store', kind:'hub-tab', section:'scheduling', host:'sched-hub' },
+  { id:'smart-targets-v2', label:'Smart Targets V2', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning', host:'planning' },
   { id:'smg-voice', label:'Guest Voice', icon:'💬', perm:'analytics.store', kind:'nav', section:'operations', route:true },
   // Manual per-store rating tracker (Staged Experiments / Risk Tracking backlog, 2026-09-07) --
   // replaces a `store_assessments` table that had tracked an "8/20 stores rated" progress
@@ -694,7 +722,7 @@ export const PANELS = [
   // read: PGRST205). kind:'test-kitchen' per the standing rule -- every new panel starts here
   // regardless of who requested it, so promotion later is a one-field kind flip, nothing else.
   { id:'store-assessments', label:'Store Assessments', icon:'🗒️', perm:'analytics.store', kind:'test-kitchen', section:'operations', route:true, tkOrder:14 },
-  { id:'store-kb', label:'Store KB', icon:'📍', perm:'analytics.store', kind:'internal', section:'admin' },
+  { id:'store-kb', label:'Store KB', icon:'📍', perm:'analytics.store', kind:'internal', section:'admin', host:'settings' },
   // Stream Health (task #Wren-1, owner request 2026-12-04) -- "a single place showing, for
   // every data stream Meridian pulls or accepts: what it is, its source, its pull frequency,
   // its current measured freshness, and a refresh button where one exists." Sibling nav entry
@@ -713,7 +741,7 @@ export const PANELS = [
   // nav -> kind:'hub-tab', same "opens a hub and selects a tab, no sidebar entry of its own"
   // pattern as fcst-accuracy/lifelenz-bridge above. Old deep links (modal==='targets-editor')
   // now open perf-reviews and select Customize > Targets instead of a standalone panel.
-  { id:'targets-editor', label:'Targets Editor', icon:'🎯', perm:'reviews.customize', kind:'hub-tab', section:'people' },
+  { id:'targets-editor', label:'Targets Editor', icon:'🎯', perm:'reviews.customize', kind:'hub-tab', section:'people', host:'perf-reviews' },
   // Dispatch #194 -- absorbed Feature Requests (id:'feature-requests', retired above): the panel
   // now carries a `type` field ('task' | 'feature_request') distinguishing the two entry kinds
   // within one list. See src/views/task-queue.js's header comment for the merge shape.
@@ -735,7 +763,7 @@ export const PANELS = [
   // mechanism as 'leader-one-pager', not the kind:'internal'-alone pattern corr-explorer/
   // calendar-manager use, because unlike those two this id WAS already its own route:true entry
   // with real bookmarkable links to preserve).
-  { id:'time-punches', label:'Time Punches', icon:'🕐', perm:'analytics.store', kind:'internal', section:'people' },
+  { id:'time-punches', label:'Time Punches', icon:'🕐', perm:'analytics.store', kind:'internal', section:'people', host:'crew-schedule' },
   // Dispatch #77 -- gated on analytics.district (a general leaderboard, not a Security panel;
   // must NOT inherit security.view), kind:'test-kitchen' with its real eventual section:'analytics'
   // set from day one, per the standing rule (promotion is a `kind:` flip only, dispatch #61).
@@ -745,7 +773,7 @@ export const PANELS = [
   // kind:'internal' rather than 'nav', since it no longer has its own nav entry (it's reachable
   // through 'ranking' now). tkOrder dropped (no longer a Test Kitchen panel). Same "kept
   // registered so old deep links redirect" pattern as record-day just above.
-  { id:'top-bottom', label:'Top/Bottom Performers', icon:'🏆', perm:'analytics.district', kind:'internal', section:'analytics' },
+  { id:'top-bottom', label:'Top/Bottom Performers', icon:'🏆', perm:'analytics.district', kind:'internal', section:'analytics', host:'ranking' },
   // Performance Trends (owner-requested 2026-09-14) -- Current MTD (completed days only) / Last
   // complete month / Two months back, one table for All locations plus OK/FL breakouts,
   // sortable by Top/Bottom 25%/50%, reusable for Labor %, FOB % and every other primary metric
@@ -778,7 +806,7 @@ export const PANELS = [
   // with it (reusing Signals' own Scanner correlation engine). Single-store only in v1 -- see
   // src/engine/trend-explorer.js's header comment.
   { id:'trends', label:'Trend Explorer', icon:'📈', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
-  { id:'unified-targets', label:'Unified Targets', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
+  { id:'unified-targets', label:'Unified Targets', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning', host:'planning' },
   { id:'visit-readiness', label:'Visit Readiness', icon:'🛡️', perm:'analytics.store', kind:'nav', section:'operations', route:true },
   // 'weekly-count-status' (owner req, 2026-10-11) -- the standalone, printable/exportable sibling
   // of Count Cycle's own "hub-tab" compliance view (count-cycle, inventory-food-cost section,
@@ -787,7 +815,7 @@ export const PANELS = [
   // Cycle's own "🗓 Weekly Count Status report" button and from My Reports.
   { id:'weekly-count-status', label:'Weekly Count Status', icon:'🗓', perm:'analytics.store', kind:'nav', section:'reports', route:true },
   { id:'why-engine', label:'Why Engine', icon:'🔬', perm:'analytics.ai', kind:'optional', section:'analysis' },
-  { id:'yearly-proj', label:'Yearly Proj', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning' },
+  { id:'yearly-proj', label:'Yearly Proj', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning', host:'planning' },
 ];
 
 // ── Dead navigation, measured 2026-08-07 ────────────────────────────────────
@@ -904,6 +932,88 @@ export function testKitchenPanels(sees) {
   return PANELS
     .filter(p => p.kind === 'test-kitchen' && sees(p))
     .sort((a, b) => a.tkOrder - b.tkOrder);
+}
+
+const _SECTION_LABEL = Object.fromEntries(SECTIONS.map(s => [s.id, s.label]));
+
+/** Nested sub-screens, for nav search only (owner ask 2026-12-13: "add nested panels to search
+ * function... make sure Sage has this info as well"). shell.js's navIndex deliberately excludes
+ * every kind:'internal'/'hub-tab' panel by construction (panelsForSection/testKitchenPanels only
+ * ever return 'nav'/'test-kitchen') -- that's still correct for a bare dead redirect, but it also
+ * hid every REAL nested destination this registry already knows about (Food Cost's End of Month
+ * mode, Inventory Control's Supervisor Rollup tab, etc). This is the one place that gap closes:
+ * every `host`-carrying PANELS entry (see the `host` field's own doc comment above PANELS, which
+ * also lists the two kind:'internal'/'hub-tab' ids deliberately left without a `host` and why)
+ * becomes one findable, clickable search result, built entirely from that SAME entry's own
+ * label/perm/aliases -- not a second hand-written list that could drift from it.
+ * `sees` is the same full-panel predicate panelsForSection/testKitchenPanels already take; it is
+ * applied to the NESTED entry's own perm (which already matches its real onOpenModal(id) branch's
+ * perm(...) check in every case measured for this dispatch), not the host's, so an id can be
+ * hidden even when its host panel is visible (e.g. a narrower hub-tab perm like
+ * 'reviews.customize' on 'targets-editor' vs its host's own 'reviews.view').
+ * Label reads "<host label> › <this panel's own label>" (e.g. "Food Cost › End of Month") so it
+ * can never be mistaken for a top-level destination with the same bare name; `groupLabel` is the
+ * host's SECTION label (e.g. "Inventory & Food Cost"), matching what every other navIndex source
+ * already puts in that slot, rather than repeating the host's own panel label a second time. */
+export function nestedSearchPanels(sees) {
+  return PANELS
+    .filter(p => p.host && sees(p))
+    .map(p => {
+      const host = PANEL_BY_ID[p.host];
+      return {
+        id: p.id,
+        label: (host ? host.label + ' › ' : '') + p.label,
+        icon: p.icon || (host && host.icon) || '🔎',
+        groupLabel: _SECTION_LABEL[host && host.section] || (host ? host.label : 'Nested'),
+        aliases: p.aliases,
+      };
+    });
+}
+
+/** "Where is X" directory for SAGE (owner ask 2026-12-13: "Make sure Sage has this info as
+ * well"). Built from the exact same PANELS/SECTIONS data nav search's navIndex/
+ * nestedSearchPanels() read above -- deliberately not a second, hand-written list of panel
+ * names, which is exactly the kind of copy this codebase keeps finding has drifted (CLAUDE.md's
+ * "check whether a helper exists" rule). sage.js's buildSystemPrompt calls this with a role-only
+ * predicate (hasPermission(userRole, p.perm)) rather than the full app-session `sees` shell.js
+ * uses, since a system-prompt build has a role id but no live panel_access_overrides/kill-switch
+ * context -- close enough for "where do I find X" (worst case it names a panel the asking user's
+ * own overrides happen to additionally restrict; the real UI's own gate is still what decides
+ * whether a click actually opens it).
+ *
+ * Returns one entry per populated section: { section: <section label>, panels: [{ label,
+ * children: [<nested sub-screen labels>] }] } -- `children` carries the SAME nested-destination
+ * labels nestedSearchPanels() surfaces (count-cycle's "Count Cycle" under Inventory Control's
+ * "Count Cycle" tab, etc), minus the "<host> › " prefix nestedSearchPanels() needs for a flat
+ * search result list but a nested directory doesn't (the host is already the heading SAGE would
+ * read; repeating it on every child would be noise, not clarity).
+ * Test Kitchen panels are kept in their OWN separate bucket (second return value) rather than
+ * under their eventual `section:` -- that's where they really render today (see this file's own
+ * kind/section doc comment above PANELS), and telling SAGE a panel lives under "Reports" when a
+ * user would actually find it under ⚗ TEST KITCHEN would be a wrong answer, not a close one.
+ * Deliberately excludes kind:'optional' (Panel Manager toggles) -- their visibility depends on
+ * per-device panelVis state this function has no way to know, so including them risks SAGE
+ * confidently naming a panel that specific user never turned on. */
+export function navigationDirectory(sees) {
+  const childrenByHost = {};
+  for (const p of PANELS) {
+    if (!p.host || !sees(p)) continue;
+    (childrenByHost[p.host] = childrenByHost[p.host] || []).push(p.label);
+  }
+  const bySection = {};
+  const testKitchen = [];
+  for (const p of PANELS) {
+    if (p.kind === 'nav' && sees(p)) {
+      const entry = { label: p.label, children: childrenByHost[p.id] || [] };
+      (bySection[p.section] = bySection[p.section] || []).push(entry);
+    } else if (p.kind === 'test-kitchen' && sees(p)) {
+      testKitchen.push({ label: p.label, children: childrenByHost[p.id] || [] });
+    }
+  }
+  const sections = SECTIONS
+    .map(s => ({ section: s.label, panels: bySection[s.id] || [] }))
+    .filter(s => s.panels.length);
+  return { sections, testKitchen };
 }
 
 /** Single visibility gate. Replaces the duplicate check in nav AND in onOpenModal.

@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { sName, OPTIONAL_PANELS } from '../constants.js';
-import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels } from './panel-registry.js';
+import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels, nestedSearchPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
 import { SignOutBtn, ChangePasswordBtn, ChangeEmailBtn } from '../components/AuthGate.js';
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
@@ -559,6 +559,19 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       if (seen.has(p.id) || !(panelVis && panelVis[p.id]) || !sees(p)) continue;
       seen.add(p.id);
       items.push({ id: p.id, label: p.label, icon: p.icon, groupLabel: 'Deep Dive', aliases: p.aliases });
+    }
+    // Nested destinations (owner ask 2026-12-13: "add nested panels to search") -- real
+    // sub-screens inside another panel (Food Cost's End of Month mode, Scheduling's Training
+    // Retention tab, etc) that kind:'internal'/'hub-tab' deliberately keeps out of every pass
+    // above. nestedSearchPanels() (panel-registry.js) is the single source for which ids qualify
+    // and how to label/gate them -- see that function's own doc comment for the two ids it
+    // deliberately leaves out. onOpenModal(id) already knows how to land on the right tab for
+    // every one of these, same as it does for a real nav click, so goNavResult()'s plain
+    // onOpenModal(id) call below needs no change to reach them.
+    for (const p of nestedSearchPanels(sees)) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      items.push(p);
     }
     return items;
   }, [sees, betaMode, panelVis]);
