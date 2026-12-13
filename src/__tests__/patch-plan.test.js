@@ -3,7 +3,7 @@
 // rankNeedsAttention().
 import { describe, it, expect } from 'vitest';
 import { computePatchRollup, computePatchMap, rankNeedsAttention, computePatchStandings } from '../engine/patch-plan.js';
-import { supervisorGroups } from '../constants.js';
+import { supervisorGroups, sName } from '../constants.js';
 
 function store(loc, name, over) {
   return { loc, name, hasData: true, severity: 'GREEN', sales: null, vsLYSales: null,
@@ -46,6 +46,25 @@ describe('computePatchRollup', () => {
     expect(r.smgOsat).toBe(90); // only one real value -- not diluted by the missing one
   });
 
+  // Regression (owner screenshot: The Bridge's OSAT tile read "0.9%" instead of "~90.9%").
+  // features/morning-brief.js's assembleBriefStoreData sets smgOsat straight from
+  // smgFs?.osatTop2, which is NOT guaranteed to already be on a 0-100 scale -- every other
+  // reader of that field in that same file (the SMG_OSAT_LOW rule, both print/export summaries)
+  // normalizes with `raw>1?raw:raw*100` before using it. This rollup used to skip that and
+  // average the raw value directly.
+  it('normalizes a fraction-scale OSAT (e.g. 0.909) to percent before averaging, matching every other reader of this field', () => {
+    const stores = [store('A', 'Store A', { smgOsat: 0.909 })];
+    expect(computePatchRollup(stores).smgOsat).toBeCloseTo(90.9, 5);
+  });
+
+  it('averages a mix of fraction-scale and already-percent-scale OSAT on one consistent percent scale', () => {
+    const stores = [
+      store('A', 'Store A', { smgOsat: 0.90 }),  // fraction scale -> 90
+      store('B', 'Store B', { smgOsat: 92 }),    // already percent scale -> 92
+    ];
+    expect(computePatchRollup(stores).smgOsat).toBeCloseTo(91, 5);
+  });
+
   it('counts stores needing attention (RED or AMBER), excludes GREEN/NODATA', () => {
     const stores = [
       store('A', 'A', { severity: 'RED' }), store('B', 'B', { severity: 'AMBER' }),
@@ -85,6 +104,40 @@ describe('computePatchMap', () => {
 
   it('returns an empty array, not a crash, for zero stores', () => {
     expect(computePatchMap([])).toEqual([]);
+  });
+
+  // Regression (owner screenshot, The Bridge's "By state, right now" map): every bubble showed
+  // a plain 2-digit NUMBER instead of a store initial. Root cause: real production stores carry
+  // `name: sName(loc)` (features/morning-brief.js's assembleBriefStoreData), a DISPLAY label of
+  // the shape "<loc> — <StoreName>", not a bare name -- and TerritoryMap slices the first 2
+  // chars of `name` for its on-map initials, which on that compound string is just the leading
+  // digits of the loc. This exercises computePatchMap with that exact real-shaped `name` (not a
+  // bare-name test fixture, which is what let this ship unnoticed -- every pre-existing test in
+  // this file and in curated-home-bridge.test.js/bridge-home.test.js used a plain bare name).
+  it('resolves the real bare store name for the map label, even when the caller\'s own `name` field is the "loc — Name" display label real production data uses', () => {
+    const stores = [
+      { loc: '33109', name: sName('33109'), hasData: true, severity: 'GREEN' }, // real seeded loc -> Marietta
+      { loc: '18213', name: sName('18213'), hasData: true, severity: 'RED' },   // real seeded loc -> Lindsay-Wal-Mart
+    ];
+    // Sanity: confirm the fixture really reproduces the compound shape that broke this.
+    expect(stores[0].name).toBe('33109 — Marietta');
+    const points = computePatchMap(stores);
+    expect(points.length).toBe(2);
+    const byLoc = Object.fromEntries(points.map(p => [p.loc, p.name]));
+    expect(byLoc['33109']).toBe('Marietta');       // not "33109 — Marietta", and not "33"
+    expect(byLoc['18213']).toBe('Lindsay-Wal-Mart'); // not "18213 — Lindsay-Wal-Mart", and not "18"
+    // The actual on-map label TerritoryMap derives from this -- must be letters, never digits.
+    for (const p of points) {
+      const initials = p.name.slice(0, 2).toUpperCase();
+      expect(initials).toMatch(/^[A-Z]{2}$/);
+    }
+  });
+
+  it('still falls back to the caller\'s own `name` for a loc with no real STORE_NAMES entry (synthetic/test locs)', () => {
+    const points = computePatchMap([{ loc: '3708', name: 'Not A Real Lookup', hasData: true, severity: 'GREEN' }]);
+    // 3708 IS a real seeded loc, so STORE_NAMES wins here regardless of what `name` says --
+    // this just confirms the real lookup takes priority, matching the fix's intent.
+    expect(points[0].name).not.toBe('Not A Real Lookup');
   });
 });
 

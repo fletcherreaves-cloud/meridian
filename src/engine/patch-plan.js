@@ -9,7 +9,7 @@
 // into "N of M stores flagging rule X" (right for a text list, wrong for a map). Every field
 // used here (sales, vsLYSales, laborPct, smgOsat, severity) is already computed per store by
 // assembleBriefStoreData() -- no second data read, no new resolution logic.
-import { INV_ORG_COORDS, unpadLoc, supervisorOf } from '../constants.js';
+import { INV_ORG_COORDS, unpadLoc, supervisorOf, STORE_NAMES } from '../constants.js';
 
 // Dollar-weighted patch vs-LY (CLAUDE.md's standing "dollar-weight aggregates, never average
 // averages" rule) -- sums this-store's real $ and its implied LY $ (derived from the matched-
@@ -31,7 +31,16 @@ export function computePatchRollup(stores) {
   const laborVals = withData.map(s => s.laborPct).filter(v => v != null);
   const laborPct = laborVals.length ? laborVals.reduce((a, b) => a + b, 0) / laborVals.length : null;
 
-  const osatVals = withData.map(s => s.smgOsat).filter(v => v != null);
+  // osatTop2 (features/morning-brief.js's assembleBriefStoreData) is NOT guaranteed to already
+  // be on a 0-100 scale -- every OTHER reader of a store's smgOsat in that file (the
+  // SMG_OSAT_LOW rule's own evaluate(), the two print/export summaries) normalizes with the
+  // same `raw>1?raw:raw*100` before using it. This rollup used to skip that normalization and
+  // average the raw value directly, so a fraction-scale OSAT (e.g. 0.909) averaged straight
+  // through to the rollup and rendered as "0.9%" instead of "90.9%" on both The Bridge and The
+  // Patch (both read this same `smgOsat` field for their OSAT tile). Normalize per-store before
+  // averaging, not after, so a district mixing fraction- and percent-scale stores still lands on
+  // one consistent percent scale.
+  const osatVals = withData.map(s => s.smgOsat).filter(v => v != null).map(v => v > 1 ? v : v * 100);
   const smgOsat = osatVals.length ? osatVals.reduce((a, b) => a + b, 0) / osatVals.length : null;
 
   const needsAttention = withData.filter(s => s.severity === 'RED' || s.severity === 'AMBER').length;
@@ -47,7 +56,20 @@ export function computePatchMap(stores) {
   const points = (stores || []).map(s => {
     const c = INV_ORG_COORDS[String(s.loc)] || INV_ORG_COORDS[unpadLoc(s.loc)];
     if (!c || c.lat == null || c.lng == null) return null;
-    return { loc: s.loc, name: s.name, severity: s.severity, lat: c.lat, lng: c.lng };
+    // TerritoryMap (patch-plan-view.js) slices the first 2 chars of this `name` for its on-map
+    // initials and expects a bare store name -- but the real `s.name` this engine is fed
+    // (assembleBriefStoreData, features/morning-brief.js) is `sName(loc)`, a DISPLAY label of
+    // the shape "<loc> — <StoreName>" (e.g. "33109 — Marietta"), built for text lists where
+    // showing the loc alongside the name is the point. Slicing that compound string gives the
+    // leading digits of the loc number, not store initials -- the exact "every bubble shows a
+    // plain 2-digit number" bug (owner screenshot, The Bridge's "By state, right now" map, which
+    // reuses this same function via operatorRegions() -- The Patch's own direct call hits the
+    // identical bug, just never screenshotted). Resolve the real bare name from STORE_NAMES
+    // first; fall back to whatever `s.name` already is for a loc not in that map (synthetic/
+    // test locs), never to `s.loc` here -- TerritoryMap's own `(p.name || p.loc)` fallback
+    // already covers the "truly no name" case.
+    const name = STORE_NAMES[String(s.loc)] || STORE_NAMES[unpadLoc(s.loc)] || s.name;
+    return { loc: s.loc, name, severity: s.severity, lat: c.lat, lng: c.lng };
   }).filter(Boolean);
   if (!points.length) return [];
   const lats = points.map(p => p.lat), lngs = points.map(p => p.lng);
