@@ -850,11 +850,17 @@ async function calibrateStore(loc, ds, settings, onProgress) {
 // (otherwise their trend windows anchor at the latest actual and would peek past
 // the window); 'simple' is already strictly asOf=start-of-day inside
 // forecastSimple, so if anything it is held to a stricter standard here.
+// `locs` (same RBAC-scoping fix as runModelAssignmentBacktest above, missed here in the 2026-12-05
+// dispatch -- labor-tools.js's PeriodTotalScoreboard is a sibling of ModelAssignmentPanel's own
+// backtest but never received the `stores` prop, so it always computed over -- and its own
+// "Apply to Monthly + Yearly locks" button (applyPeriodTotalWinners) always WROTE -- every store in
+// the company, regardless of the caller's own scope. Closed 2026-12-13. Defaults to the full
+// company only when no `locs` is passed, matching runModelAssignmentBacktest's own convention.
 async function runPeriodTotalBacktest(ds, settings, userEvents, onProgress, opts={}) {
   if (!ds || !ds.laborRows || !ds.laborRows.length) return null;
-  const { periodDays = 28, folds = 6, minCoverageFrac = 0.6, cancelRef = null } = opts;
+  const { periodDays = 28, folds = 6, minCoverageFrac = 0.6, cancelRef = null, locs = null } = opts;
 
-  const LOCS = Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
+  const LOCS = (locs && locs.length ? locs : Object.keys(STORE_NAMES)).sort((a,b)=>(STORE_NAMES[a]||a).localeCompare(STORE_NAMES[b]||b));
   // Same competitor set as the daily backtest — simple first for display order.
   const MODELS_TO_TEST = ['simple','dow','ae','ewma','di'];
   // _aeStrictParams: grade AE on its STATIC default blend params, not the
