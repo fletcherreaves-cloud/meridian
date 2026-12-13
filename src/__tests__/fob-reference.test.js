@@ -131,7 +131,22 @@ describe('computeFobReferenceTable — per-store Loc/L3M/L6W/LM/MTD/Projected/Tr
     expect(compWaste.lm).toBeCloseTo(0.015, 6);
     expect(compWaste.l3m).toBeCloseTo(0.015, 6);
     expect(compWaste.l6w).toBeCloseTo(0.015, 6);
+    expect(compWaste.ytd).toBeCloseTo(0.015, 6);
     expect(compWaste.projected).toBeCloseTo(0.015, 6);
+  });
+
+  // Panel Readiness triage Batch 1 (2026-12-13, owner note: "add a YTD column") -- Jan 1 of
+  // asOf's year through asOf, same real Σdelta÷Σsales path as every other window (never an
+  // average of qsr_fob's cumulative MTD rows). This fixture has no Jan-Jun rows at all, which
+  // is itself part of what this test proves: a window with months missing from the source
+  // data still resolves correctly off whatever real rows DO fall inside it, rather than
+  // throwing or silently returning null.
+  it('resolves YTD (Jan 1 through asOf) even when the fixture has no data for the early months of the year', () => {
+    const [row] = computeFobReferenceTable(ds, LOC, asOf);
+    expect(row.metrics.compWastePct.ytd).toBeCloseTo(0.015, 6);
+    // opSupplyTarget is a $ sum, not a ratio -- Jul(31)+Aug(31)+Sep(30)+Oct 1-15(15) = 107 days
+    // of fixture data at $80/day, all of which fall inside [Jan 1, asOf].
+    expect(row.metrics.opSupplyTarget.ytd).toBeCloseTo(80 * 107, 2);
   });
 
   it('crew labor % (laborPct chain) sum-ratios opsLaborRows.laborDollar over laborRows.sales', () => {
@@ -158,7 +173,8 @@ describe('computeFobReferenceTable — per-store Loc/L3M/L6W/LM/MTD/Projected/Tr
     for (const m of FOB_REFERENCE_METRICS) {
       const cell = row.metrics[m.key];
       expect(cell).toBeDefined();
-      expect(['l3m', 'l6w', 'lm', 'mtd', 'projected']).toEqual(expect.arrayContaining(Object.keys(cell).filter(k => ['l3m','l6w','lm','mtd','projected'].includes(k))));
+      expect(['l3m', 'l6w', 'lm', 'mtd', 'ytd', 'projected']).toEqual(expect.arrayContaining(Object.keys(cell).filter(k => ['l3m','l6w','lm','mtd','ytd','projected'].includes(k))));
+      expect(cell.ytd).not.toBeUndefined();
       expect(['up', 'down', 'flat']).toContain(cell.trend);
     }
   });

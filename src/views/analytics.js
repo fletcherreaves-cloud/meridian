@@ -10,6 +10,7 @@ import { pushBlob as _pushBlob, readBlobLocal as _readBlobLocal, hydrateBlob as 
 import { runWhyEngineScan, diagnoseMiss, runWhyEngineDistrict, CauseLinks } from '../engine/why.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
+import { AlertBanner, statusFill } from '../components/PersonBadge.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
 import { applyFieldConfig } from '../engine/target-field-config.js';
 import { weightedMean, ratioOfSums, ratioOfSumsDerived } from '../engine/weighted.js';
@@ -1017,7 +1018,11 @@ function StoreOnePager({stores, ds, settings, onClose}) {
   </div>
 
   <!-- Context -->
-  ${d.kb&&d.kb.notes?`<div style="padding:16px 32px;border-top:1px solid #e5e7eb">
+  <!-- Panel Readiness triage Batch 1 (2026-12-13, owner note: "hide Store Context section") --
+       hidden by forcing the condition false rather than deleting the block, so it stays a
+       one-line revert if the owner ever wants it back (d.kb.notes/.tags are unchanged, still
+       computed above; only this section's render is suppressed). -->
+  ${false&&d.kb&&d.kb.notes?`<div style="padding:16px 32px;border-top:1px solid #e5e7eb">
     <div style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#6b7280;text-transform:uppercase;margin-bottom:6px">Store Context</div>
     <div style="font-size:12px;color:#6b7280;line-height:1.6">${esc(d.kb.notes)}</div>
     ${d.kb.tags&&d.kb.tags.length?`<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${d.kb.tags.map(t=>`<span style="font-size:11px;padding:2px 8px;border-radius:99px;background:#f1f5f9;color:#64748b">${esc(t)}</span>`).join('')}</div>`:''}
@@ -2652,79 +2657,73 @@ function DistrictPriorityBrief({stores, ds, settings, userEvents, onSelectStore,
     );
   };
 
+  // Panel-not-popup conversion (2026-12-13, Panel Readiness triage Batch 1) -- this used to be
+  // a fully hand-rolled position:'fixed'/inset:0/rgba(0,0,0 backdrop + its own card chrome +
+  // '✕' close button (the exact anti-pattern ratchet-modal-backdrop-bypass.test.js tracks, and
+  // the App.js call site rendered it with no ModalShell wrapper at all -- this component owned
+  // its whole shell). Now RoutePanelShell, same "shell inside the component" pattern as
+  // pricing-engine.js/fob-analysis.js; routePanel==='priority-brief' replaces showPriorityBrief.
   if(!stores||!stores.length||!stores.some(s=>s.findings))
-    return div({style:{position:'fixed',inset:0,background:'rgba(0,0,0,.85)',zIndex:451,display:'flex',alignItems:'center',justifyContent:'center'}},
+    return h(RoutePanelShell,{icon:'🎯',title:'District Priority Brief',onBack:onClose},
       div({style:{textAlign:'center',color:'var(--text3)',padding:40}},
         div({style:{fontSize:40,marginBottom:12}},'🎯'),
         div({style:{fontSize:'14px',fontWeight:700,color:'var(--text)',marginBottom:8}},'No Data Loaded'),
-        div({style:{fontSize:'11px',lineHeight:1.6,marginBottom:16}},'Load an Operations Report or Labor Analysis to generate the Priority Brief.'),
-        btn({className:'btn btn-sm',onClick:onClose},'✕')));
+        div({style:{fontSize:'11px',lineHeight:1.6,marginBottom:16}},'Load an Operations Report or Labor Analysis to generate the Priority Brief.')));
 
-  return div({style:{position:'fixed',inset:0,background:'rgba(0,0,0,.82)',zIndex:451,display:'flex',flexDirection:'column',paddingTop:20}},
-    div({style:{flex:'0 0 20px',cursor:'pointer'},onClick:onClose}),
-    div({style:{flex:1,background:'var(--surf)',maxWidth:1200,margin:'0 auto',width:'calc(100% - 32px)',
-      borderRadius:'var(--rl) var(--rl) 0 0',display:'flex',flexDirection:'column',overflow:'hidden',
-      boxShadow:'0 -8px 40px rgba(0,0,0,.4)'}},
-
-      // ── Header ──────────────────────────────────────────────────────────────
-      div({style:{padding:'10px 16px',borderBottom:'.5px solid var(--bdr)',flexShrink:0,
-        background:'var(--surf2)',display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}},
-        span({style:{fontSize:'20px'}},'🎯'),
-        div({style:{flex:1}},
-          div({style:{fontSize:'14px',fontWeight:800,color:'var(--text)',display:'flex',alignItems:'center',gap:4}},'District Priority Brief',h(InfoIcon,{articleKey:'priority_brief'})),
-          div({style:{fontSize:'9px',color:'var(--text3)',marginTop:1}},
-            (settings.districtName||'District')+' · '+new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})+
-            (ds&&ds.loaded?' · '+((stores||[]).filter(s=>s.findings).length)+' stores with data':' · Load data to generate'))
+  return h(RoutePanelShell,{
+    icon:'🎯',
+    title:'District Priority Brief',
+    subtitle:h('span',null,(settings.districtName||'District')+' · '+new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})+
+      (ds&&ds.loaded?' · '+((stores||[]).filter(s=>s.findings).length)+' stores with data':' · Load data to generate'),h(InfoIcon,{articleKey:'priority_brief'})),
+    onBack:onClose,
+    bodyStyle:{padding:0,display:'flex',flexDirection:'column',overflow:'hidden'},
+    headerExtra: div({style:{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}},
+      div({style:{display:'flex',gap:3,flexWrap:'wrap',alignItems:'center'}},
+        byPatch.length>1&&div({style:{display:'flex',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',overflow:'hidden'}},
+          btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
+              background:viewMode==='patch'?'rgba(245,158,11,.15)':'transparent',
+              color:viewMode==='patch'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='patch'?700:400},
+            onClick:()=>setViewMode('patch')},'📍 By Patch'),
+          btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
+              background:viewMode==='store'?'rgba(245,158,11,.15)':'transparent',
+              color:viewMode==='store'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='store'?700:400},
+            onClick:()=>setViewMode('store')},'🏪 By Store')
         ),
-        div({style:{display:'flex',gap:3,flexWrap:'wrap',alignItems:'center'}},
-          byPatch.length>1&&div({style:{display:'flex',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',overflow:'hidden'}},
-            btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
-                background:viewMode==='patch'?'rgba(245,158,11,.15)':'transparent',
-                color:viewMode==='patch'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='patch'?700:400},
-              onClick:()=>setViewMode('patch')},'📍 By Patch'),
-            btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
-                background:viewMode==='store'?'rgba(245,158,11,.15)':'transparent',
-                color:viewMode==='store'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='store'?700:400},
-              onClick:()=>setViewMode('store')},'🏪 By Store')
-          ),
-          h(LocationSelector,{
-            stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, mode:'progressive',
-            value:orgFilterToSelectorValue(orgFilter),
-            onChange:v=>setOrgFilter(selectorValueToOrgFilter(v)),
-          })
-        ),
-        div({style:{display:'flex',gap:6,alignItems:'center'}},
-          btn({className:'btn btn-sm',style:{fontSize:'9px',background:'rgba(96,165,250,.1)',border:'.5px solid rgba(96,165,250,.3)',color:'#60a5fa'},
-            onClick:async()=>{
-              if(narrativeLoading) return;
-              setNarrativeLoading(true); setShowNarrative(true); setNarrative('');
-              const valid=(stores||[]).filter(s=>s.findings&&/^\d+$/.test(s.loc));
-              const redStores=valid.filter(s=>s.findings.some(f=>f.t==='crit'));
-              const amberStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&s.findings.some(f=>f.t==='watch'));
-              const greenStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&!s.findings.some(f=>f.t==='watch'));
-              const avgSales=valid.length?valid.reduce((a,s)=>a+s.pSales,0)/valid.length:0;
-              const topCrits=redStores.flatMap(s=>s.findings.filter(f=>f.t==='crit').slice(0,2).map(f=>`${s.name}: ${f.m.slice(0,120)}`)).slice(0,6);
-              const topWatches=amberStores.flatMap(s=>s.findings.filter(f=>f.t==='watch').slice(0,1).map(f=>`${s.name}: ${f.m.slice(0,100)}`)).slice(0,6);
-              const strengths=greenStores.slice(0,3).map(s=>s.name+' ('+Math.round(s.opsScore*0.6+s.ctrlScore*0.4)+'/100)');
-              const prompt='You are a McDonald\'s District Manager writing a professional weekly district performance narrative. Write a concise 3-paragraph executive summary of this week\'s performance:\n\n'+
-                'DISTRICT: '+(settings.districtName||'District')+' · '+valid.length+' stores · Week of '+new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'\n'+
-                'PERFORMANCE: '+redStores.length+' stores need action, '+amberStores.length+' watching, '+greenStores.length+' running well\n'+
-                'AVG 4-WEEK SALES: $'+Math.round(avgSales).toLocaleString()+'\n\n'+
-                (topCrits.length?'CRITICAL FLAGS:\n'+topCrits.join('\n')+'\n\n':'')+
-                (topWatches.length?'WATCH FLAGS:\n'+topWatches.join('\n')+'\n\n':'')+
-                (strengths.length?'BRIGHT SPOTS: '+strengths.join(', ')+'\n\n':'')+
-                'Write 3 paragraphs: (1) Overall performance summary with key headline numbers, (2) Priority actions needed this week with specific stores and issues, (3) Positive recognition and forward-looking focus. Use direct, professional McDonald\'s operations language. No bullet points — flowing prose only. Maximum 250 words.';
-              try{
-                const text=await callSageOnce([{role:'user', content:prompt}]);
-                setNarrative(text||'Unable to generate narrative.');
-              }catch(e){setNarrative('Error: '+e.message);}
-              setNarrativeLoading(false);
-            }
-          },'✍ Weekly Narrative'),
-          btn({className:'btn btn-sm',style:{color:'var(--text3)',flexShrink:0},onClick:onClose},'✕')
-        )
+        h(LocationSelector,{
+          stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, mode:'progressive',
+          value:orgFilterToSelectorValue(orgFilter),
+          onChange:v=>setOrgFilter(selectorValueToOrgFilter(v)),
+        })
       ),
-
+      btn({className:'btn btn-sm',style:{fontSize:'9px',background:'rgba(96,165,250,.1)',border:'.5px solid rgba(96,165,250,.3)',color:'#60a5fa'},
+        onClick:async()=>{
+          if(narrativeLoading) return;
+          setNarrativeLoading(true); setShowNarrative(true); setNarrative('');
+          const valid=(stores||[]).filter(s=>s.findings&&/^\d+$/.test(s.loc));
+          const redStores=valid.filter(s=>s.findings.some(f=>f.t==='crit'));
+          const amberStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&s.findings.some(f=>f.t==='watch'));
+          const greenStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&!s.findings.some(f=>f.t==='watch'));
+          const avgSales=valid.length?valid.reduce((a,s)=>a+s.pSales,0)/valid.length:0;
+          const topCrits=redStores.flatMap(s=>s.findings.filter(f=>f.t==='crit').slice(0,2).map(f=>`${s.name}: ${f.m.slice(0,120)}`)).slice(0,6);
+          const topWatches=amberStores.flatMap(s=>s.findings.filter(f=>f.t==='watch').slice(0,1).map(f=>`${s.name}: ${f.m.slice(0,100)}`)).slice(0,6);
+          const strengths=greenStores.slice(0,3).map(s=>s.name+' ('+Math.round(s.opsScore*0.6+s.ctrlScore*0.4)+'/100)');
+          const prompt='You are a McDonald\'s District Manager writing a professional weekly district performance narrative. Write a concise 3-paragraph executive summary of this week\'s performance:\n\n'+
+            'DISTRICT: '+(settings.districtName||'District')+' · '+valid.length+' stores · Week of '+new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'\n'+
+            'PERFORMANCE: '+redStores.length+' stores need action, '+amberStores.length+' watching, '+greenStores.length+' running well\n'+
+            'AVG 4-WEEK SALES: $'+Math.round(avgSales).toLocaleString()+'\n\n'+
+            (topCrits.length?'CRITICAL FLAGS:\n'+topCrits.join('\n')+'\n\n':'')+
+            (topWatches.length?'WATCH FLAGS:\n'+topWatches.join('\n')+'\n\n':'')+
+            (strengths.length?'BRIGHT SPOTS: '+strengths.join(', ')+'\n\n':'')+
+            'Write 3 paragraphs: (1) Overall performance summary with key headline numbers, (2) Priority actions needed this week with specific stores and issues, (3) Positive recognition and forward-looking focus. Use direct, professional McDonald\'s operations language. No bullet points — flowing prose only. Maximum 250 words.';
+          try{
+            const text=await callSageOnce([{role:'user', content:prompt}]);
+            setNarrative(text||'Unable to generate narrative.');
+          }catch(e){setNarrative('Error: '+e.message);}
+          setNarrativeLoading(false);
+        }
+      },'✍ Weekly Narrative'),
+    ),
+  },
       // Weekly Narrative drawer
       showNarrative&&div({style:{borderBottom:'.5px solid var(--bdr)',padding:'12px 18px',background:'rgba(96,165,250,.04)',flexShrink:0,maxHeight:180,overflowY:'auto'}},
         div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}},
@@ -2827,7 +2826,6 @@ function DistrictPriorityBrief({stores, ds, settings, userEvents, onSelectStore,
           )
         )
       )
-    )
   );
 }
 // ── end DistrictPriorityBrief ──────────────────────────────────────────────
@@ -3376,25 +3374,29 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
   // Dispatch #129 — pulled the branching out of statusBadge (below) into a plain data function so
   // the print report can reuse the SAME Over/Watch/OK verdict as the on-screen badge instead of
   // re-deriving it; statusBadge just wraps this in the identical span it always rendered.
+  // Daybreak crispening (2026-12-13) -- this used to hand-roll its own bg/color/border per
+  // severity (a ~12%-alpha tint + ~30%-alpha border, same faded shape the Daybreak pass
+  // converts elsewhere), duplicating StatusPill's own good/warn/crit/muted map. Now a tone +
+  // statusFill() lookup, same shared helper visit-readiness.js's badgeFill/location-dossier.js's
+  // FINDING_TONE already use for this exact "severity badge" shape.
   const statusInfo=(c,m)=>{
     if(!m||!m[c.key]) return null;
-    if(m[c.key].actual==null) return {label:'— No data',fontWeight:600,
-      bg:'rgba(148,163,184,.12)',color:'#94a3b8',border:'.5px solid rgba(148,163,184,.25)',
+    if(m[c.key].actual==null) return {label:'— No data',tone:'muted',
       title:'Not in the cloud feed — upload an Operations Report for this metric'};
-    if(c.actionable===false) return {label:'— Reference',fontWeight:600,
-      bg:'rgba(148,163,184,.12)',color:'#94a3b8',border:'.5px solid rgba(148,163,184,.25)'};
+    if(c.actionable===false) return {label:'— Reference',tone:'muted'};
     const{diffPct}=m[c.key];
     const bad=c.lower?diffPct>c.threshold:false;
     const warn=c.lower?diffPct>0&&diffPct<=c.threshold:false;
-    if(bad) return {label:'⚠ Over',fontWeight:700,bg:'rgba(239,68,68,.12)',color:'#ef4444',border:'.5px solid rgba(239,68,68,.3)'};
-    if(warn) return {label:'△ Watch',fontWeight:700,bg:'rgba(245,158,11,.12)',color:'#f59e0b',border:'.5px solid rgba(245,158,11,.3)'};
-    return {label:'✓ OK',fontWeight:700,bg:'rgba(16,185,129,.12)',color:'#10b981',border:'.5px solid rgba(16,185,129,.3)'};
+    if(bad) return {label:'⚠ Over',tone:'crit'};
+    if(warn) return {label:'△ Watch',tone:'warn'};
+    return {label:'✓ OK',tone:'good'};
   };
   const statusBadge=(c,m)=>{
     const info=statusInfo(c,m);
     if(!info) return null;
-    return span({style:{fontSize:'8px',padding:'1px 5px',borderRadius:3,fontWeight:info.fontWeight,
-      background:info.bg,color:info.color,border:info.border},title:info.title},info.label);
+    const{bg,fg}=statusFill(info.tone);
+    return span({style:{fontSize:'8px',padding:'1px 5px',borderRadius:3,fontWeight:700,
+      background:bg,color:fg},title:info.title},info.label);
   };
 
   const monthLabel=m=>{if(!m)return'—';const[y,mo]=m.split('-');return new Date(+y,+mo-1,1).toLocaleDateString('en-US',{month:'long',year:'numeric'});};
@@ -3419,7 +3421,10 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
          col:aboveCount>3?'#ef4444':aboveCount>1?'#f59e0b':'#10b981',bg:'var(--surf2)'},
         {label:'Net Sales (Period)',val:'$'+(metrics.totalSales/1000).toFixed(0)+'K',sub:metrics.locCount+' location'+(metrics.locCount!==1?'s':'')+' · '+metrics.rowCount+' records',
          col:'#a5b4fc',bg:'rgba(165,180,252,.04)'},
-      ].map((k,i)=>div({key:i,style:{flex:'1 1 130px',minWidth:130,background:k.bg,border:'.5px solid var(--bdr)',borderRadius:6,padding:'8px 12px'}},
+      // Daybreak crispening (2026-12-13) -- these 5 stat cards used to carry a whole-card
+      // translucent-alpha `k.bg` wash; now a neutral surface + a solid left accent bar in the
+      // card's own already-computed `k.col` (same move as store-analytics.js's OppCard).
+      ].map((k,i)=>div({key:i,style:{flex:'1 1 130px',minWidth:130,background:'var(--surf2)',border:'.5px solid var(--bdr)',borderLeft:'3px solid '+k.col,borderRadius:6,padding:'8px 12px'}},
         div({style:{fontSize:'8px',textTransform:'uppercase',letterSpacing:'.5px',color:'var(--text3)',marginBottom:2}},k.label),
         div({style:{fontSize:'15px',fontFamily:'var(--mono)',fontWeight:700,color:k.col}},''+k.val),
         div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2}},k.sub)
@@ -3678,7 +3683,10 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
       // print report builds from the exact same top-8 list, not a second derivation of it.
       rootCauseItems.length>0&&(()=>{
         const top=rootCauseItems;
-        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid rgba(239,68,68,.25)',background:'rgba(239,68,68,.04)',padding:'10px 14px',flexShrink:0}},
+        // Daybreak crispening (2026-12-13) -- whole-card translucent-alpha wash -> neutral
+        // surface + solid left accent bar (same move as the "Why:" callout in
+        // visit-readiness.js and store-analytics.js's OppCard).
+        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',borderLeft:'3px solid var(--crit)',background:'var(--surf2)',padding:'10px 14px',flexShrink:0}},
           div({style:{fontSize:'10px',fontWeight:700,color:'var(--crit)',marginBottom:8}},'🎯 Root-Cause Priority Matrix — Top Coaching Opportunities'),
           div({style:{fontSize:'8.5px',color:'var(--text3)',marginBottom:8}},'Ranked by dollar impact above target. Excludes Base Food (largely outside store control). Fix these first to close FOB fastest.'),
           top.map((item,i)=>div({key:i,style:{display:'flex',alignItems:'center',gap:8,padding:'4px 0',borderBottom:i<top.length-1?'.5px solid var(--bdr)':'none'}},
@@ -3697,13 +3705,14 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
       // ── Data Discipline (#209) — unrecorded waste inflates Unexplained ──────────────
       selLoc==='all'&&(()=>{
         if(wastePending) return div({style:{margin:'0 16px',padding:'6px 14px',fontSize:'8.5px',color:'var(--text3)'}},'Checking waste-entry discipline…');
-        if(wasteFailed) return div({style:{margin:'0 16px',borderRadius:'var(--r)',border:'.5px solid rgba(244,63,94,.3)',
-          background:'rgba(244,63,94,.06)',padding:'8px 14px',fontSize:'9px',color:'var(--crit)',flexShrink:0}},
-          '⚠ Waste-entry discipline check failed to load from the cloud stream — try reopening this panel.');
+        if(wasteFailed) return div({style:{margin:'0 16px',flexShrink:0}},
+          h(AlertBanner,{tone:'crit'},'⚠ Waste-entry discipline check failed to load from the cloud stream — try reopening this panel.'));
         if(!disciplineSum||!disciplineSum.totalMissing) return null; // no derivable gaps — nothing to flag, not a claim every store is perfect
         // Dispatch #129: reuses the worstDiscipline memo above instead of re-deriving it here.
         const worst=worstDiscipline;
-        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid rgba(245,158,11,.25)',background:'rgba(245,158,11,.04)',padding:'10px 14px',flexShrink:0}},
+        // Daybreak crispening (2026-12-13) -- same wash -> neutral + left-bar move as the
+        // Root-Cause Priority Matrix card just above.
+        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',borderLeft:'3px solid #f59e0b',background:'var(--surf2)',padding:'10px 14px',flexShrink:0}},
           div({style:{fontSize:'10px',fontWeight:700,color:'#f59e0b',marginBottom:4,display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}},
             '📋 Waste-Entry Discipline',
             span({style:{fontSize:'8px',fontWeight:600,color:'var(--text3)'}},
@@ -3749,24 +3758,23 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
         // report before. Shown next to the FOB report's own Emp/Mgr Meals % so the two
         // independent measurements of the same real-world dollars are finally visible
         // side by side.
-        div({style:{margin:'10px 16px 0',padding:'10px 14px',borderRadius:'var(--r)',
-          border:'.5px solid rgba(251,146,60,.3)',background:'rgba(251,146,60,.05)',display:'flex',
-          alignItems:'center',gap:14,flexWrap:'wrap'}},
-          div({style:{fontSize:'9px',fontWeight:700,color:'#fb923c',textTransform:'uppercase',letterSpacing:'.5px'}},
-            '🍔 Meal Discount % · Cash Controls (cloud)'),
+        // Daybreak crispening (2026-12-13) -- was a translucent-alpha wash card; this is a
+        // single-line informational strip (not a severity read), the AlertBanner shape, so
+        // 'info' tone (var(--info-fill)) replaces the hand-rolled orange tint rather than
+        // forcing a left-accent-bar card like the two list-shaped siblings above.
+        h(AlertBanner,{tone:'info',label:'🍔 Meal Discount % · Cash Controls (cloud)'},
           mealDiscCross
             ? [
-                span({key:'v',style:{fontFamily:'var(--mono)',fontSize:'15px',fontWeight:700,color:'var(--text)'}},
+                span({key:'v',style:{fontFamily:'var(--mono)',fontSize:'15px',fontWeight:700}},
                   pFmtA(mealDiscCross.value)),
-                span({key:'s',style:{fontSize:'9px',color:'var(--text3)'}},
+                span({key:'s',style:{fontSize:'9px',opacity:.85}},
                   dFmt(mealDiscCross.numSum)+' meal $ ÷ '+dFmt(mealDiscCross.denSum)+' sales · '+mealDiscCross.n+' store-day'+(mealDiscCross.n!==1?'s':'')),
               ]
-            : span({style:{fontSize:'9px',color:'var(--text3)',fontStyle:'italic'}},
+            : span({style:{fontSize:'9px',fontStyle:'italic',opacity:.85}},
                 'No cash-controls meal data for this scope/period — not a zero, no row resolved both legs.'),
           span({title:'Employee + Manager meal $ from opsCashRows (qsr_cash_sheet, auto QSRSoft API pull) first, falling back to Daily Glimpse (auto/emailed) then the manual Controls upload then Register Audit — the SAME cash-controls atom Signals’ metric registry already tracks (empMealAmt+mgrMealAmt), never pulled into this report before. Compare against the Emp / Mgr Meals row above, which is the FOB report’s OWN food-cost-side figure (qsr_fob/manual FOB Excel) — two independent systems tracking the same real-world comp’d meals; a persistent gap between them is worth a look, not a bug in either.',
-            style:{fontSize:'9px',color:'var(--text3)',marginLeft:'auto',cursor:'help',maxWidth:360}},
-            'vs. "Emp / Mgr Meals" above (FOB/food-cost side) — ⓘ')
-        )
+            style:{fontSize:'9px',marginLeft:'auto',cursor:'help',maxWidth:360,opacity:.85}},
+            'vs. "Emp / Mgr Meals" above (FOB/food-cost side) — ⓘ'))
       )
     ); // ── end scroll region (#116) ──
 
@@ -3837,8 +3845,10 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
     headerExtra: div({style:{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}},
       modeTabBar,
       viewStyleBar,
+      // Daybreak crispening (2026-12-13) -- both pills below were a hand-rolled alpha-tint
+      // badge; now statusFill(), same shared good/crit lookup as the rest of this pass.
       analysisReady&&fobHasCloud&&span({title:'FOB components fed by the auto qsr_fob cloud stream (no upload needed). Total Food Cost % still comes from an Operations Report upload.',
-        style:{fontSize:'8px',fontWeight:700,padding:'2px 6px',borderRadius:4,background:'rgba(16,185,129,.12)',color:'#10b981',border:'.5px solid rgba(16,185,129,.3)'}},'☁ Cloud auto'),
+        style:{fontSize:'8px',fontWeight:700,padding:'2px 6px',borderRadius:4,background:statusFill('good').bg,color:statusFill('good').fg}},'☁ Cloud auto'),
       // Notes 60 bug #1. This indicator already existed but was an 8px pill whose
       // explanation lived in a TOOLTIP, so the owner read the truncated month list as
       // missing data rather than a failed cloud read — the months stop at the last
@@ -3847,7 +3857,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
       // that is showing the truncated list.
       analysisReady&&!fobHasCloud&&span({
         title:qsrFobErr?`Cloud FOB stream failed to load (${qsrFobErr})`:'Cloud FOB stream returned no rows',
-        style:{fontSize:'10px',fontWeight:700,padding:'4px 9px',borderRadius:5,background:'rgba(244,63,94,.14)',color:'var(--crit)',border:'.5px solid rgba(244,63,94,.45)',cursor:'help',maxWidth:360,lineHeight:1.35}},
+        style:{fontSize:'10px',fontWeight:700,padding:'4px 9px',borderRadius:5,background:statusFill('crit').bg,color:statusFill('crit').fg,cursor:'help',maxWidth:360,lineHeight:1.35}},
         '⚠ Manual uploads only — the cloud FOB stream returned nothing, so Period stops at your last upload.'),
       // Month selector — period-anchored (calendar-month presets built from the data itself,
       // not a day-count window; see memory/panel-contract.md §2's "period-anchored" row).
@@ -5384,14 +5394,20 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
   const tagBadge=(r)=>{
     const dk=nDK(r.dKeyStr)||r.dateStr;
     const ev=_uev[r.loc]&&_uev[r.loc][dk];
-    const s=(txt,bg,col,bdr)=>span({style:{display:'inline-block',fontSize:'8px',padding:'1px 6px',borderRadius:3,fontWeight:700,background:bg,color:col,border:'.5px solid '+bdr,whiteSpace:'nowrap'}},txt);
+    // Daybreak crispening (2026-12-13) -- was a hand-rolled alpha-tint + alpha-border badge per
+    // state; now a solid fill using statusFill()'s shared good/warn/crit, plus the info-fill
+    // pair the Daybreak alert-banner pass introduced (meridian.css) for the one state -- AI
+    // Matched -- that doesn't map onto good/warn/crit without losing its own meaning (same
+    // "don't force a categorical tag onto a mismatched tone" call task-queue.js's CategoryBadge
+    // precedent already made).
+    const s=(txt,bg,fg)=>span({style:{display:'inline-block',fontSize:'8px',padding:'1px 6px',borderRadius:3,fontWeight:700,background:bg,color:fg,whiteSpace:'nowrap'}},txt);
     if(!ev){
-      if(r.isHoliday) return s('🎉 '+(r.holidayName||'Holiday').slice(0,20),'rgba(245,188,0,.12)','#f5bc00','rgba(245,188,0,.35)');
-      return s('❓ Unreviewed','rgba(239,68,68,.06)','var(--text3)','rgba(239,68,68,.15)');
+      if(r.isHoliday) return s('🎉 '+(r.holidayName||'Holiday').slice(0,20),statusFill('warn').bg,statusFill('warn').fg);
+      return s('❓ Unreviewed',statusFill('crit').bg,statusFill('crit').fg);
     }
-    if(ev.aiMatched) return s('🤖 '+(ev.tagLabel||ev.label||'AI').slice(0,22)+(ev.aiConfidence?' ('+ev.aiConfidence+'%)':''),'rgba(96,165,250,.12)','#60a5fa','rgba(96,165,250,.35)');
-    if(ev.source==='Auto-Holiday Scan') return s('🎉 '+(ev.tagLabel||ev.label||'Holiday').slice(0,22),'rgba(245,188,0,.12)','#f5bc00','rgba(245,188,0,.35)');
-    return s('✅ '+(ev.tagLabel||ev.label||'Tagged').slice(0,22),'rgba(16,185,129,.12)','#10b981','rgba(16,185,129,.35)');
+    if(ev.aiMatched) return s('🤖 '+(ev.tagLabel||ev.label||'AI').slice(0,22)+(ev.aiConfidence?' ('+ev.aiConfidence+'%)':''),'var(--info-fill)','var(--on-info-fill)');
+    if(ev.source==='Auto-Holiday Scan') return s('🎉 '+(ev.tagLabel||ev.label||'Holiday').slice(0,22),statusFill('warn').bg,statusFill('warn').fg);
+    return s('✅ '+(ev.tagLabel||ev.label||'Tagged').slice(0,22),statusFill('good').bg,statusFill('good').fg);
   };
 
   // Enhanced table row renderer
@@ -5481,9 +5497,16 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
                       span({style:{fontSize:'13px'}},'✅'),
                       span(null,'All tracked metrics within normal range for this day'))
                   : div({style:{display:'flex',flexDirection:'column',gap:4}},
+                      // Daybreak crispening (2026-12-13) -- was a whole-row translucent-alpha
+                      // wash per impact; now a neutral surface + a left accent bar in the same
+                      // impact color (not a full solid fill -- this row's own mono value/
+                      // subtext colors are already tuned for a neutral background via
+                      // impactCol(), same reasoning as the "Why:" callout conversions elsewhere
+                      // in this pass).
                       ...a.signals.map((s,si)=>div({key:si,style:{display:'flex',gap:8,alignItems:'flex-start',
                         padding:'5px 8px',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',
-                        background:s.impact==='negative'?'rgba(244,63,94,.06)':s.impact==='positive'?'rgba(52,211,153,.06)':'rgba(245,158,11,.04)'}},
+                        borderLeft:'3px solid '+(s.impact==='negative'?'var(--crit)':s.impact==='positive'?'#34d399':'var(--amber)'),
+                        background:'var(--surf2)'}},
                         span({style:{fontSize:'13px',flexShrink:0}},s.icon),
                         div({style:{flex:1}},
                           div({style:{display:'flex',gap:6,alignItems:'baseline',marginBottom:2}},
@@ -5674,8 +5697,10 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
         div({style:{overflowY:'auto',padding:'12px 18px',flex:1}},
           pendingRegional.map((event,ei)=>{
             const coords=STORE_COORDS[event.primaryRow.loc];
-            return div({key:ei,style:{marginBottom:16,background:'rgba(245,158,11,.04)',
-              border:'.5px solid rgba(245,158,11,.2)',borderRadius:8,padding:'12px 14px'}},
+            // Daybreak crispening (2026-12-13) -- was a whole-card translucent-alpha wash; now
+            // a neutral surface + solid left accent bar, same move as this pass's other cards.
+            return div({key:ei,style:{marginBottom:16,background:'var(--surf2)',
+              border:'.5px solid var(--bdr)',borderLeft:'3px solid var(--amber)',borderRadius:8,padding:'12px 14px'}},
               div({style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:8}},
                 div(null,
                   div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)'}},'⚠ '+event.tagLabel),
@@ -6194,8 +6219,15 @@ function AttentionPanel({stores, ds, dateRange, swingAcks, swingItems, onSelectS
 
   return h(RoutePanelShell,{
     title:'⚠ Needs Attention',
-    subtitle:div({style:{display:'flex',alignItems:'center'}},
+    // Panel Readiness triage Batch 1 (2026-12-13, owner note: "state the represented data date
+    // explicitly") -- this used to say nothing about WHEN the findings are from. Each finding
+    // here is cross-domain (cash/labor/OEPE/sales-decline/FOB/etc, dispatch #115's own merge),
+    // each sourced from its own stream with its own lookback -- so this states the one honest,
+    // shared fact (data current through the last closed business day) rather than a single
+    // precise date that would overclaim uniformity across detectors it doesn't have.
+    subtitle:div({style:{display:'flex',alignItems:'center',flexWrap:'wrap',gap:4}},
       span(null,'Ranked by worst finding per store · click a chip to filter'),
+      span({style:{color:'var(--text3)'}},' · Data current through '+lastClosedBusinessDay().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})),
       h(InfoIcon,{articleKey:'attention_guide'})),
     onBack:onClose,
   },

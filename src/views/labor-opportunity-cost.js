@@ -16,13 +16,18 @@ const td = (p, ...c) => h('td', p, ...c);
 const tr = (p, ...c) => h('tr', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 
-const _DAILY_LABELS = { otDollar: 'OT $', oppCostDollar: 'Opp. Cost $', actVsSchedOpp: 'Act-vs-Sched Opp $', actVsNeed: 'Act vs Needed Hrs', actVsSched: 'Act vs Sched Hrs', spph: 'Sales/Person-Hr' };
-const _DAILY_UNIT = { otDollar: '$', oppCostDollar: '$', actVsSchedOpp: '$', actVsNeed: 'hrs', actVsSched: 'hrs', spph: '$/hr' };
+// tpph added ahead of spph (Panel Readiness triage Batch 1, 2026-12-13, owner note: "show TPPH
+// ahead of SPPH") -- object key order here drives the drill-down table's column order too.
+const _DAILY_LABELS = { otDollar: 'OT $', oppCostDollar: 'Opp. Cost $', actVsSchedOpp: 'Act-vs-Sched Opp $', actVsNeed: 'Act vs Needed Hrs', actVsSched: 'Act vs Sched Hrs', tpph: 'Trans/Person-Hr', spph: 'Sales/Person-Hr' };
+const _DAILY_UNIT = { otDollar: '$', oppCostDollar: '$', actVsSchedOpp: '$', actVsNeed: 'hrs', actVsSched: 'hrs', tpph: 'rate', spph: '$/hr' };
 
 function _fmt(v, unit) {
   if (v == null) return '—';
   if (unit === '$') return (v < 0 ? '-' : '') + f$(Math.abs(v));
   if (unit === '$/hr') return f$(v) + '/hr';
+  // 'rate' (TPPH) -- a plain ratio, not a signed gap -- no $ and no +/- sign, same reasoning
+  // as '$/hr' (SPPH) just above: this isn't a vs-target delta, it's the figure itself.
+  if (unit === 'rate') return fN(v, 2);
   return (v >= 0 ? '+' : '') + fN(v, 1);
 }
 
