@@ -421,8 +421,11 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // 'dialedin' (DI Calibration) and 'pvsa' (Proj vs Actuals) had no internal chrome at all
     // (wrapped in ModalShell at the App.js call site only) and are now wrapped in RoutePanelShell
     // directly at that same call site, same treatment as #192's security/signals (75 -> 80).
+    // 2026-12-13 (Store Compare rebuild, owner: "go with making it cross domain") -- 'compare'
+    // carried its own ModalShell internally (shell-inside-component, same treatment as
+    // revintel/pricing-engine) -- now RoutePanelShell inside the component (80 -> 81).
     expect(ROUTE_IDS.slice().sort()).toEqual([
-      'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
+      'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'compare', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
       'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dialedin', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-exceptions', 'forecast-reports', 'forms-completion', 'graded-visits',
       'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'legal', 'live-ops', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
       'operator-summary', 'opportunity-dollars', 'pay-rate-history', 'perf-reviews', 'planning', 'price-change-impact', 'pricing-engine', 'priority-brief', 'proj', 'promo-roi', 'pvsa', 'ranking',
@@ -541,6 +544,16 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     const REMOVED_SETTERS = [
       'setShowRevIntel', 'setShowPriorityBrief', 'setShowOpportunity', 'setShowDialedIn', 'setShowPVSA',
     ];
+    const stillCalledTrue = REMOVED_SETTERS.filter(fn => new RegExp(`${fn}\\(\\s*true\\s*\\)`).test(APP));
+    expect(stillCalledTrue, `stale setX(true) call site(s): ${stillCalledTrue.join(', ')}`).toEqual([]);
+    const stillDeclared = REMOVED_SETTERS.filter(fn => new RegExp(`const \\[show${fn.slice(7)},\\s*${fn}\\]`).test(APP));
+    expect(stillDeclared, `stale useState declaration(s): ${stillDeclared.join(', ')}`).toEqual([]);
+  });
+
+  it('Store Compare rebuild (2026-12-13): no setShowCompare(true) call site survives', () => {
+    // Same regression class as #55 Part B / #192 / #205 / #206 / #207 / Panel Readiness Batch 1
+    // above, for this dispatch's single converted boolean: compare (Store Compare).
+    const REMOVED_SETTERS = ['setShowCompare'];
     const stillCalledTrue = REMOVED_SETTERS.filter(fn => new RegExp(`${fn}\\(\\s*true\\s*\\)`).test(APP));
     expect(stillCalledTrue, `stale setX(true) call site(s): ${stillCalledTrue.join(', ')}`).toEqual([]);
     const stillDeclared = REMOVED_SETTERS.filter(fn => new RegExp(`const \\[show${fn.slice(7)},\\s*${fn}\\]`).test(APP));

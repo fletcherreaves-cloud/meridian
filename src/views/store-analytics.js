@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, DEFAULT_TARGETS, DOW_BASE, DEF_SETTINGS, STORE_COORDS, INV_ORG_COORDS, EVENT_TYPES, getKB, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, sName, DEFAULT_TARGETS, DOW_BASE, DEF_SETTINGS, STORE_COORDS, INV_ORG_COORDS, EVENT_TYPES, getKB, supervisorGroups, supervisorOf } from '../constants.js';
 import { addD, dKey, sodOf, eodOf, fmtDI, spanTagInfo, businessDate } from '../utils/date.js';
 import { forecastRange, modelAccuracy, modelHealthScore, _wxCache, forecastModels, forecastRangeAsync, InfoIcon } from '../engine/forecast.js';
 import { analyzeRegisterAudit, registerTypeBreakdown, computeTargetAwareRegisterFlags } from '../utils/register-audit.js';
@@ -8,16 +8,22 @@ import { tolMergedTarget } from '../engine/tolerance-status.js';
 import { calibrateStore } from '../engine/backtest.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
 import { computeOepeDollarGap, computeDaypartErosion, computeParkOptimization } from '../engine/revenue-opportunity.js';
-import { OpsBarChart, CompareRadarChart, CompareLineChart, autoFirstPeaks, fetchForecastWeather, normSlice, SalesChart, OpsRadar, TrendChart, Brief, OpsScorecard, CtrlScorecard, AITabInsight, PeaksTab, ActionPlanTab, ForecastTable, generatePlan } from './store-dash.js';
+import { OpsBarChart, CompareRadarChart, CompareLineChart, ExportDropdown, autoFirstPeaks, fetchForecastWeather, normSlice, SalesChart, OpsRadar, TrendChart, Brief, OpsScorecard, CtrlScorecard, AITabInsight, PeaksTab, ActionPlanTab, ForecastTable, generatePlan } from './store-dash.js';
 import { AIInsightsTab } from './analytics.js';
 import { ModelHealthBadge } from './model-health-badge.js';
 import { LocationIntelligence, liComputeAll, liBuildRoadmap } from '../features/location-intel.js';
 import { FoodCostCockpitTab, LaborCockpitTab, CashControlsCockpitTab, useFobRowsWithFallback, computeFoodCostHeadline, CTRL_DRIVERS } from './store-cockpit.js';
 import { TH, f$, fPct, fP, grade } from '../utils/fmt.js';
 import { supabase } from '../lib/supabase.js';
-import { ModalShell, Z, RoutePanelShell } from '../components/ModalShell.js';
+import { RoutePanelShell } from '../components/ModalShell.js';
 import { AlertBanner } from '../components/PersonBadge.js';
 import { metricSeries, metricDaily, metricAvg, metricRate, ensureLazyFill, isLazyFillPending, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError } from '../engine/metric-source.js';
+import { matchedVsLY } from '../engine/vs-ly.js';
+import { computeVisitReadiness } from '../engine/visit-readiness.js';
+import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, simpleSelectStyle } from '../components/PanelControls.js';
+import { LocationGroupPicker } from '../components/LocationGroupPicker.js';
+import { addLocationGroup } from '../engine/location-groups.js';
+import { loadCustomLocationGroups, saveCustomLocationGroups } from '../lib/supabase.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
@@ -2907,14 +2913,79 @@ function StoreRecordsTab({ds, loc, name}) {
   );
 }
 
-// MODAL STUBS (Compare, Insights, Dev, Settings)
+// Daily-series-capable metrics for the Trend tab -- every id here resolves through
+// metric-source.js's auto-first chain (same as the scorecard's own sourcing), so this list is
+// deliberately a SUBSET of the scorecard's metric surface: Visit Readiness/Guest Voice/Sales
+// Target below are snapshot composites (a monthly rollup or a computed score), not a real daily
+// series, so they stay scorecard-only rather than silently plotting a flat line.
+const CMP_TREND_METRICS = [
+  {id:'sales',    l:'Sales'},
+  {id:'gc',       l:'Guest Count'},
+  {id:'laborPct', l:'Labor %'},
+  {id:'oepe',     l:'OEPE'},
+  {id:'tpph',     l:'TPPH'},
+  {id:'kvst',     l:'KVS Time'},
+  {id:'park',     l:'DT Parked %'},
+  {id:'otHrs',    l:'OT Hours'},
+];
+
+// Store Compare -- rebuilt cross-domain (owner, 2026-12-13: "Store Compare - go with making it
+// cross domain", approving Rowan's full A-E pitch). Promoted out of the Panel Manager optional
+// list to route:true/kind:'nav' (panel-registry.js) -- RoutePanelShell lives inside this
+// component, same "shell inside the component" pattern as pricing-engine/revintel.
 function MultiStoreComparison({stores, ds, settings, onSelectStore, onClose}) {
   const [selected, setSelected] = useState([]);
   const [tab, setTab] = useState('scorecard');
+  // (B) Trend tab's own metric + period -- a SELF-CONTAINED local control (same deliberate
+  // choice RankingTab/store-dash.js makes for a comparison-style view: "NOT dependent on
+  // App-level dateRange round-trip"), not a hand-rolled day-count cut like the old 42-day-ago
+  // hardcode this replaces. DateRangeControl (components/PanelControls.js) is the shared
+  // presets+custom picker the panel contract calls for.
+  const [trendMetric, setTrendMetric] = useState('sales');
+  const [range, setRange] = useState(()=>resolveDatePreset('28d'));
+  // (D) Saved comparison sets -- reuses the EXISTING "selected group of restaurants of user
+  // choice" mechanism (src/engine/location-groups.js + org_config, already shared app-wide with
+  // Analytics' Performance Summary Custom Group mode) rather than inventing a second,
+  // comparison-only persistence layer for the same concept.
+  const [customGroups, setCustomGroups] = useState([]);
+  const [groupPickerOpen, setGroupPickerOpen] = useState(false);
+  useEffect(()=>{ loadCustomLocationGroups().then(setCustomGroups).catch(()=>{}); },[]);
+  const saveGroups = async(next)=>{ setCustomGroups(next); await saveCustomLocationGroups(next).catch(()=>{}); };
+
   const cw=(settings.ctrlWeight||40)/100, ow=1-cw;
   const toggle=loc=>setSelected(prev=>prev.includes(loc)?prev.filter(l=>l!==loc):prev.length<5?[...prev,loc]:prev);
   const selStores=stores.filter(s=>selected.includes(s.loc));
+  const selLocKey=selected.slice().sort().join(',');
   const COLS=['#60a5fa','#f59e0b','#34d399','#f472b6','#a78bfa'];
+
+  // (E) Cross-domain metric sourcing -- real computed values pulled from each subsystem's own
+  // engine, never re-derived: computeVisitReadiness (engine/visit-readiness.js) is the exact
+  // function the Visit Readiness panel itself calls; Guest Voice reads ds.smgFullscale's own
+  // osatTop2/accuracyB2B fields directly (the raw monthly upload, same fields smg-voice.js's
+  // own FS_METRICS reads -- no scoring duplicated since there IS no scoring here, just the
+  // latest month on file); Smart Targets' own peer-blended per-metric computation lives entirely
+  // inside SmartTargetsPanel's internal useMemo chain (adjustments/backtest/peer-sets, not a
+  // reusable pure function) -- duplicating it would break this repo's standing "don't re-derive
+  // another subsystem's scoring" rule, so this instead reads the MERGED TARGETS CHAIN
+  // (tolMergedTarget, the same single source of truth UnifiedTargetsPanel/the coaching pipeline
+  // use) which already carries whatever Smart Targets' own "Apply" action wrote into
+  // ds.monthlyTargets -- a real number this app's targets system produced, not a recomputation.
+  const vrMap = useMemo(()=>{
+    if(!selected.length||!ds) return {};
+    const map={};
+    try{ (computeVisitReadiness(ds,{locs:selected}).stores||[]).forEach(st=>{map[String(st.loc)]=st;}); }
+    catch{ /* defensive -- a comparison tool must never hard-crash on one subsystem's data gap */ }
+    return map;
+  },[ds,selLocKey]);
+  const voiceByLoc = useMemo(()=>{
+    const map={};
+    for(const r of (ds&&ds.smgFullscale||[])){
+      const loc=String(r.loc); const key=(r.year||0)*12+(r.month||0);
+      if(!map[loc]||key>map[loc]._key) map[loc]={...r,_key:key};
+    }
+    return map;
+  },[ds&&ds.smgFullscale]);
+
   const METRICS=[
     {label:'Combined',fn:s=>+(s.opsScore*ow+s.ctrlScore*cw).toFixed(1),fmt:v=>v.toFixed(1),higherBetter:true},
     {label:'Ops Score',fn:s=>s.opsScore,fmt:v=>v.toFixed(1),higherBetter:true},
@@ -2925,29 +2996,69 @@ function MultiStoreComparison({stores, ds, settings, onSelectStore, onClose}) {
     {label:'DT Parked%',fn:s=>s.p.park||0,fmt:v=>fP(v,2),higherBetter:'range'},
     {label:'Labor%',fn:s=>s.p.laborPct||0,fmt:v=>fP(v,2),higherBetter:'target'},
     {label:'OT Hrs',fn:s=>s.p.otHrs||0,fmt:v=>v.toFixed(1),higherBetter:false},
+    // -- Cross-domain (E) --
+    {label:'Visit Readiness',fn:s=>vrMap[String(s.loc)]?.readiness||0,fmt:v=>v.toFixed(1)+'/100',higherBetter:true},
+    {label:'Guest Voice OSAT',fn:s=>voiceByLoc[String(s.loc)]?.osatTop2||0,fmt:v=>fP(v,2),higherBetter:true},
+    {label:'Guest Voice Acc B2B',fn:s=>voiceByLoc[String(s.loc)]?.accuracyB2B||0,fmt:v=>fP(v,2),higherBetter:true},
+    {label:'Sales Target (mo.)',fn:s=>tolMergedTarget(ds,s.loc,settings).tProdSales||0,fmt:v=>v>0?'$'+Math.round(v).toLocaleString():'—',higherBetter:null},
   ];
   const getBest=(m,vals)=>{const nz=vals.filter(v=>v>0);if(!nz.length)return null;return m.higherBetter===false?Math.min(...nz):m.higherBetter===true?Math.max(...nz):null;};
 
-  return h(ModalShell,{
-    title:'📊 Multi-Store Comparison', onClose, maxWidth:940, zIndex:Z.modal,
-    // InfoIcon lives in subtitle, never title -- see the Revenue Intelligence modal above for why
-    // (dispatch 2026-11-10 KB rollout).
-    subtitle:h('span',null,selected.length>=2?selected.length+' stores selected':'Select 2–5 stores to compare',h(InfoIcon,{articleKey:'store_compare_guide'})),
-    subHeader: div(null,
-      div({style:{padding:'8px 18px',borderBottom:'.5px solid var(--bdr)',display:'flex',gap:5,flexWrap:'wrap'}},
+  // (C) vs-district/patch baseline columns -- same METRICS fn, just averaged over a wider
+  // store set, so a selected store's number reads against a real reference rather than only
+  // against the 2-5 other stores picked into the comparison.
+  const avgOf=(m,list)=>{const vals=(list||[]).map(s=>m.fn(s)).filter(v=>v>0);return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:null;};
+  const patchOf=loc=>supervisorOf(String(loc));
+  const selPatches=[...new Set(selStores.map(s=>patchOf(s.loc)).filter(Boolean))];
+  const commonPatch=selPatches.length===1?selPatches[0]:null;
+  const patchStores=commonPatch?stores.filter(s=>patchOf(s.loc)===commonPatch):[];
+  const BASELINE_COLS=[
+    {key:'district',label:'District Avg',list:stores},
+    ...(commonPatch?[{key:'patch',label:commonPatch+' Avg',list:patchStores}]:[]),
+  ];
+
+  // (D) Export -- the shared ExportDropdown (CSV/print), same pattern every other panel-contract
+  // conversion reuses rather than hand-rolling a download. Built from the same METRICS/baseline
+  // data the scorecard renders, so the export always matches what's on screen.
+  const exportCols=[{key:'metric',label:'Metric'},...selStores.map(s=>({key:String(s.loc),label:s.name})),...BASELINE_COLS.map(b=>({key:b.key,label:b.label}))];
+  const exportRows=METRICS.map(m=>{
+    const row={metric:m.label};
+    selStores.forEach(s=>{const v=m.fn(s);row[String(s.loc)]=v>0?m.fmt(v):'—';});
+    BASELINE_COLS.forEach(b=>{const v=avgOf(m,b.list);row[b.key]=v!=null&&v>0?m.fmt(v):'—';});
+    return row;
+  });
+
+  return h(RoutePanelShell,{
+    title:'📊 Store Compare', onBack:onClose,
+    subtitle:h('span',null,selected.length>=2?selected.length+' stores selected — cross-domain: ops, controls, Visit Readiness, Guest Voice, Smart Targets':'Select 2–5 stores to compare',h(InfoIcon,{articleKey:'store_compare_guide'})),
+    headerExtra: selected.length>=2 && h(ExportDropdown,{rows:exportRows,columns:exportCols,title:'Store Compare'}),
+  },
+    div({style:{padding:'0 0 10px',borderBottom:'.5px solid var(--bdr)',marginBottom:14,display:'flex',flexDirection:'column',gap:8}},
+      div({style:{display:'flex',gap:5,flexWrap:'wrap'}},
         stores.map(s=>{const idx=selected.indexOf(s.loc);const col=idx>=0?COLS[idx]:null;
           return btn({key:s.loc,style:{fontSize:'10px',padding:'3px 8px',borderRadius:4,border:`.5px solid ${col||'var(--bdr)'}`,background:col?col+'22':'transparent',color:col||'var(--text2)',cursor:'pointer',opacity:!col&&selected.length>=5?.4:1},onClick:()=>toggle(s.loc)},
             (col?'✓ ':'')+s.name.split(' ')[0]+' '+s.loc);
         })
       ),
-      selected.length>=2&&div({style:{borderBottom:'.5px solid var(--bdr)',display:'flex'}},
-        [['scorecard','Scorecard'],['chart','Radar'],['sales','Sales Trend']].map(([id,l])=>div({key:id,className:'tab'+(tab===id?' on':''),onClick:()=>setTab(id),style:{fontSize:'11px'}},l))
+      div({style:{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}},
+        customGroups.length>0&&span({style:{fontSize:'9px',color:'var(--text3)',fontWeight:700,textTransform:'uppercase',letterSpacing:'.3px'}},'Saved sets:'),
+        customGroups.map(g=>btn({key:g.id,className:'btn btn-sm',style:{fontSize:'10px'},
+          onClick:()=>setSelected(g.locs.filter(l=>stores.some(s=>String(s.loc)===String(l))).slice(0,5))},
+          '📂 '+g.name)),
+        selected.length>=2&&btn({className:'btn btn-sm',style:{fontSize:'10px'},onClick:()=>setGroupPickerOpen(true)},'💾 Save this set'),
+      ),
+      selected.length>=2&&div({style:{display:'flex'}},
+        [['scorecard','Scorecard'],['chart','Radar'],['trend','Trend']].map(([id,l])=>div({key:id,className:'tab'+(tab===id?' on':''),onClick:()=>setTab(id),style:{fontSize:'11px'}},l))
       ),
     ),
-  },
-      selected.length<2
-        ?div({style:{padding:30,textAlign:'center',color:'var(--text3)',fontSize:'13px'}},'Select at least 2 stores to compare')
-        :div({style:{overflowY:'auto',flex:1}},
+    groupPickerOpen&&h(LocationGroupPicker,{
+      stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, editGroup:{locs:selected},
+      onClose:()=>setGroupPickerOpen(false),
+      onSave:async({name,locs})=>{ await saveGroups(addLocationGroup(customGroups,{name,locs})); setGroupPickerOpen(false); },
+    }),
+    selected.length<2
+      ?div({style:{padding:30,textAlign:'center',color:'var(--text3)',fontSize:'13px'}},'Select at least 2 stores to compare')
+      :div(null,
           tab==='scorecard'&&div({style:{overflowX:'auto'}},
             tbl({style:{borderCollapse:'collapse',width:'100%',fontSize:'11px'}},
               h('thead',null,h('tr',null,
@@ -2955,6 +3066,9 @@ function MultiStoreComparison({stores, ds, settings, onSelectStore, onClose}) {
                 selStores.map((s,i)=>h('th',{key:s.loc,style:{padding:'8px 10px',background:'var(--surf3)',borderLeft:'.5px solid var(--bdr)'}},
                   div({style:{fontWeight:700,color:COLS[i],fontSize:'11px'}},s.name),
                   div({style:{fontSize:'9px',color:'var(--text3)'}},'#'+s.loc)
+                )),
+                BASELINE_COLS.map(b=>h('th',{key:b.key,style:{padding:'8px 10px',background:'var(--surf2)',borderLeft:'.5px solid var(--bdr)'}},
+                  div({style:{fontWeight:700,color:'var(--text3)',fontSize:'10px'}},b.label)
                 ))
               )),
               h('tbody',null,METRICS.map((m,mi)=>{
@@ -2964,13 +3078,35 @@ function MultiStoreComparison({stores, ds, settings, onSelectStore, onClose}) {
                   vals.map((v,i)=>{const isBest=best!==null&&v===best&&v>0;
                     return h('td',{key:i,style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',fontWeight:isBest?700:400,color:isBest?COLS[i]:'var(--text)',borderLeft:'.5px solid var(--bdr)'}},
                       v>0?m.fmt(v):'—',isBest&&h('span',{style:{fontSize:'8px',marginLeft:3}},'★'));
+                  }),
+                  BASELINE_COLS.map(b=>{const v=avgOf(m,b.list);
+                    return h('td',{key:b.key,style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontStyle:'italic',borderLeft:'.5px solid var(--bdr)'}},
+                      v!=null&&v>0?m.fmt(v):'—');
                   })
                 );
               }))
             )
           ),
           tab==='chart'&&h(CompareRadarChart,{selStores,COLS,METRICS}),
-          tab==='sales'&&h(CompareLineChart,{selStores,COLS,ds})
+          // (B) Trend tab -- the active metric picker + a real period control (replacing the old
+          // hardcoded 42-day-ago cut) + vs-LY for the two metrics vs-ly.js actually covers
+          // (sales/gc -- the others have no comparable LY leg in this app's data model, per that
+          // engine's own documented scope).
+          tab==='trend'&&div(null,
+            div({style:{display:'flex',gap:12,flexWrap:'wrap',alignItems:'center',padding:'16px 16px 0'}},
+              sel({value:trendMetric,onChange:e=>setTrendMetric(e.target.value),style:simpleSelectStyle},
+                CMP_TREND_METRICS.map(m=>opt({key:m.id,value:m.id},m.l))),
+              h(DateRangeControl,{presets:DATE_RANGE_PRESETS,value:range,onChange:setRange}),
+            ),
+            (trendMetric==='sales'||trendMetric==='gc')&&div({style:{display:'flex',gap:8,flexWrap:'wrap',padding:'10px 16px 0'}},
+              selStores.map((s,i)=>{
+                const mv=matchedVsLY(ds,s.loc,range,trendMetric);
+                return div({key:s.loc,style:{fontSize:'10px',padding:'4px 8px',borderRadius:4,border:'.5px solid var(--bdr)',color:COLS[i]}},
+                  s.name+': '+(mv&&mv.ly>0?((mv.pct>=0?'+':'')+(mv.pct*100).toFixed(1)+'% vs LY'):'no LY data'));
+              })
+            ),
+            h(CompareLineChart,{selStores,COLS,ds,metric:trendMetric,range}),
+          )
         )
   );
 }

@@ -128,7 +128,15 @@ export const PANELS = [
   // redirects into DeliveryMixPanel's default (Overview) tab instead of no-oping. Same pattern
   // as calendar-manager's (#191) and corr-explorer's (#195) retirements.
   { id:'channel-intel', label:'Channel Intel', icon:'📊', perm:'analytics.store', kind:'internal', section:'analytics' },
-  { id:'compare', label:'Store Compare', icon:'⇄', perm:'analytics.store', kind:'optional', section:'analytics' },
+  // Promoted out of the Panel Manager optional-toggle list (owner decision, 2026-12-13: "Store
+  // Compare - go with making it cross domain", approving Rowan's full rebuild pitch A-E). A
+  // bare kind: flip alone would NOT have been enough -- this id was ALSO still sitting in
+  // constants.js's OPTIONAL_PANELS, which gates visibility through the separate panelVis
+  // mechanism regardless of kind: (the exact gap just measured and fixed this round for 5 other
+  // panels) -- removed from there in the same commit. route:true: the rebuild adds its own date-
+  // range control, metric picker, and a saved-comparison-set mechanism, all URL-worth linking to,
+  // same as every other recently-promoted comparison/report panel (pricing-engine, revintel).
+  { id:'compare', label:'Store Compare', icon:'⇄', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
   // composite-indices — Profit-Leak Index + Operational Coherence Score (memory/vision-and-
   // roadmap.md Workstream E, built 2026-12-04 per the strategic review that flagged both as
   // having fallen through the cracks since 2026-07-21). kind:'test-kitchen' per the standing
