@@ -67,7 +67,7 @@ export function FobReferenceTablePanel({ ds, stores, onClose }) {
   const { sorted, sortKey, sortDir, onSort } = useSortedRows(displayRows);
 
   const getExportData = () => ({
-    title: 'FOB Reference Table',
+    title: 'Projections Trend',
     headers: ['Store', 'Metric', ...WINDOW_COLS.map(c => c.label), 'Trend'],
     rows: (rows || []).flatMap(r => FOB_REFERENCE_METRICS.map(m => {
       const cell = r.metrics[m.key];
@@ -77,7 +77,7 @@ export function FobReferenceTablePanel({ ds, stores, onClose }) {
   });
 
   return h(ReportShell, {
-    title: 'FOB Reference Table', icon: '📋', onBack: onClose, articleKey: 'fob_reference_table_guide',
+    title: 'Projections Trend', icon: '📋', onBack: onClose, articleKey: 'fob_reference_table_guide',
     subtitlePrefix: 'Rolling L3M / L6W / LM / MTD / Projected / Trend for each store — live off auto-pulled streams, no manual paste',
     stores: (stores && stores.length) ? stores : _allStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
     onRun: run, getExportData,

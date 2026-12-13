@@ -7,10 +7,10 @@ the Service after a change constitutes acceptance of the revised Terms.*
 
 ## 1. Who this agreement is between
 
-These Terms of Use ("Terms") are an agreement between **[CONFIRM: Fletcher Reaves, individually —
-or the name of an LLC/corporation if Meridian is operated through one]** ("Meridian," "we," "us,"
-"our") and each person or business ("Operator," "you") who is granted an account to access the
-Meridian software platform (the "Service").
+These Terms of Use ("Terms") are an agreement between **Fletcher Reaves, doing business as
+Meridian** ("Meridian," "we," "us," "our") and each person or business ("Operator," "you") who is
+granted an account to access the Meridian software platform (the "Service"). *(No separate
+LLC/corporation currently operates the Service; this clause should be revisited if one is formed.)*
 
 By logging in or using the Service, you agree to these Terms. If you are using the Service on
 behalf of a business (a store, a group of stores, an organization), you represent that you have
@@ -34,15 +34,13 @@ data) plus data you upload manually, into dashboards, reports, forecasts, and an
 - **Row-level isolation.** If more than one Operator ever uses Meridian under separate accounts,
   each Operator's data is isolated at the database level — one Operator cannot query, view, or
   access another Operator's data through any account, role, or feature of the Service.
-- **Data on termination.** [CONFIRM/DEFAULT: If your access to the Service ends for any reason, we
-  will, upon your written request made within 30 days of termination, export your operational data
-  to you in a reasonable format, or delete it, within 30 days of that request — except to the
-  extent we are required to retain it by law. If no request is made within that window, we may
-  delete the data at our discretion.] *(This is a default we are proposing, not something already
-  built as a self-serve feature — see `memory/project-multitenant-onboarding.md` for the current
-  state of export/deletion tooling. Confirm this is the policy you want before it goes live; if you
-  want a different retention/export window, that changes this clause and may require building the
-  tooling to actually honor it.)*
+- **Data on termination.** If your access to the Service ends for any reason, we will, upon your
+  written request made within 30 days of termination, export your operational data to you in a
+  reasonable format, or delete it, within 30 days of that request — except to the extent we are
+  required to retain it by law. If no request is made within that window, we may delete the data at
+  our discretion. *(This window is not yet built as a self-serve export/delete feature in the app —
+  see `memory/project-multitenant-onboarding.md` for the current state of that tooling. The request
+  is handled manually by contacting us at the address in Section 12 until it is.)*
 - **Employee data.** Some data processed by the Service is about your employees, not about you —
   names, schedules, pay information, performance reviews, and similar records pulled from your
   connected systems or uploaded by you. See the Privacy Policy for how that data is handled. You
@@ -68,10 +66,10 @@ at any particular time — Meridian is built and maintained by a single develope
 support SLA.
 
 **To the maximum extent permitted by law**, Meridian's total liability to you for any claim
-arising out of or relating to the Service will not exceed [CONFIRM: a dollar figure, e.g. the fees
-you paid for the Service in the 12 months before the claim arose, or $0/none if the Service is
-provided to you at no charge]. Meridian is not liable for indirect, incidental, special,
-consequential, or punitive damages, including lost profits, arising from your use of the Service.
+arising out of or relating to the Service will not exceed the total fees you paid for the Service
+in the 12 months before the claim arose, or $100 if the Service was provided to you at no charge.
+Meridian is not liable for indirect, incidental, special, consequential, or punitive damages,
+including lost profits, arising from your use of the Service.
 
 ## 6. Confidentiality between Operators
 
@@ -108,16 +106,18 @@ stop using the Service at any time.
 
 ## 10. Changes to these Terms
 
-We may update these Terms from time to time. [CONFIRM: notice method/process for changes — e.g.,
-posted in-app with the effective date, or emailed to account holders.] Continued use of the
-Service after a change takes effect means you accept the updated Terms.
+We may update these Terms from time to time. We will post the revised Terms in the Service with
+an updated effective date, and may additionally show an in-app banner for a material change. Your
+continued use of the Service after a change takes effect is your acceptance of the revised Terms.
 
 ## 11. Governing law
 
-[CONFIRM: state law to govern this agreement — likely Florida or Oklahoma given where the
-business operates; an attorney should confirm which, and whether both states' employment-data
-rules need separate treatment given stores in both.]
+This agreement is governed by the laws of the State of Oklahoma, without regard to conflict-of-law
+principles, regardless of the state in which any Operator's stores are located. This section
+governs disputes about the agreement itself; it does not change which state's labor, wage, or
+employment laws apply to how an Operator runs its own stores in Florida or Oklahoma — that is
+determined independently by each store's own location, not by this clause.
 
 ## 12. Contact
 
-Questions about these Terms: [CONFIRM: a real contact email/address].
+Questions about these Terms: fletcher@meridianbi.app.

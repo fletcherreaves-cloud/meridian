@@ -106,8 +106,12 @@ describe('AppSidebar nav regroup — v2 (default, no settings.navStyle field at 
   // but I can't find it." Root cause -- the optional-panel row used pi() (betaMode-gated, meant
   // for the Test Kitchen rows right above it in the same block) instead of pis(), so the whole
   // Deep Dive optional-panel set vanished whenever Test Kitchen was hidden (betaMode:true),
-  // regardless of panelVis. Reproduces the owner's exact scenario -- District Lens toggled ON in
-  // panelVis, Test Kitchen hidden -- and must find it once the header is expanded.
+  // regardless of panelVis. Reproduces the owner's exact scenario -- an optional panel toggled ON
+  // in panelVis, Test Kitchen hidden -- and must find it once the header is expanded.
+  // District Lens itself was promoted kind:'optional' -> 'nav' (owner review, Panel Readiness
+  // promotions, 2026-12-13) and removed from constants.js's OPTIONAL_PANELS, so it's no longer a
+  // valid example of an optional panel here -- swapped to 'compare' (Store Compare), still
+  // kind:'optional' per that same list, same bug shape either way.
   it('an optional panel toggled on in panelVis still renders even when Test Kitchen is hidden (betaMode:true) -- the exact owner-reported bug', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -117,13 +121,13 @@ describe('AppSidebar nav regroup — v2 (default, no settings.navStyle field at 
         view: 'command', setView: () => {}, selStore: 'X', stores: [], ds: {},
         settings: { districtName: 'Test' }, onOpenModal: () => {}, onLoadFiles: () => {},
         onSaveSession: () => {}, onRestoreSession: () => {}, loadMsg: '', perm: () => true,
-        betaMode: true, panelVis: { 'district-lens': true }, initialCollapsed: false,
+        betaMode: true, panelVis: { 'compare': true }, initialCollapsed: false,
       }));
     });
     const header = byText(container, 'Deep Dive');
-    expect(header, 'Deep Dive header should still exist -- District Lens is on even with Test Kitchen hidden').toBeTruthy();
+    expect(header, 'Deep Dive header should still exist -- Store Compare is on even with Test Kitchen hidden').toBeTruthy();
     act(() => { header.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('District Lens');
+    expect(container.textContent).toContain('Store Compare');
     act(() => { root.unmount(); });
     container.remove();
   });

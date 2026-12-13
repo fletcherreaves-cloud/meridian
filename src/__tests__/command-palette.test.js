@@ -73,8 +73,9 @@ describe('command palette', () => {
     const { container, onOpenModal } = mountSidebar();
     act(() => { window.dispatchEvent(new CustomEvent('mf:openPalette')); });
     const input = paletteInput(container);
-    act(() => { setNativeValue(input, 'Signals'); });
-    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'Signals');
+    // 'Signals' -> 'Intelligence Signals (AI)' (Panel Readiness renames, 2026-12-13).
+    act(() => { setNativeValue(input, 'Intelligence Signals (AI)'); });
+    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'Intelligence Signals (AI)');
     expect(match).toBeTruthy();
     act(() => { match.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(onOpenModal).toHaveBeenCalledWith('signals');

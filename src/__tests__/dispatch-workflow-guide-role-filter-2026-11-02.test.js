@@ -37,18 +37,30 @@ describe('WorkflowGuidePanel -- role-filtered content (owner request 2026-11-02)
     expect(container.textContent).not.toContain('tailored to your role');
   });
 
-  it('a GM (level 6) sees only the sections relevant at the store level, not the district-wide lock cadence', () => {
+  // Gating redone 2026-12-13 (dec-panel-readiness-workflow-help-split): WEEKLY/MONTHLY now check
+  // the real 'projections.own' permission (true only for admin/owner/vp/do) instead of a role-
+  // level cutoff that had drifted from the real permission grid. AS NEEDED checks 'data.upload'
+  // (true for admin/owner/vp/do/om/area_supervisor/gm -- GM included, unlike the old level<=4
+  // cutoff which excluded GM's level 6).
+  it('a GM (level 6, data.upload:true, projections.own:false) sees AS NEEDED but not the projection-lock sections', () => {
     ({ container, root } = mount({ userRole: 'gm', orgRoles: DEFAULT_ROLES, onClose: () => {}, onStartTour: () => {} }));
     expect(container.textContent).toMatch(/DAILY/);
     expect(container.textContent).toMatch(/KEY FEATURES/);
     expect(container.textContent).not.toMatch(/WEEKLY \(/);
     expect(container.textContent).not.toMatch(/MONTHLY \(/);
-    expect(container.textContent).not.toMatch(/AS NEEDED/);
+    expect(container.textContent).toMatch(/AS NEEDED/);
     expect(container.textContent).toContain('tailored to your role');
   });
 
-  it('an OM (level 4) sees the district-wide cadence too -- the cutoff is level<=4, not just the top tier', () => {
+  it('an OM (level 4, data.upload:true, projections.own:false) sees AS NEEDED but not the projection-lock sections -- OM never had projections.own (owner-stated 2026-11-07: "DO/VP and above")', () => {
     ({ container, root } = mount({ userRole: 'om', orgRoles: DEFAULT_ROLES, onClose: () => {}, onStartTour: () => {} }));
+    expect(container.textContent).not.toMatch(/WEEKLY \(/);
+    expect(container.textContent).not.toMatch(/MONTHLY \(/);
+    expect(container.textContent).toMatch(/AS NEEDED/);
+  });
+
+  it('a DO (level 3, projections.own:true) sees the projection-lock sections -- the real floor for that permission', () => {
+    ({ container, root } = mount({ userRole: 'do', orgRoles: DEFAULT_ROLES, onClose: () => {}, onStartTour: () => {} }));
     expect(container.textContent).toMatch(/WEEKLY \(/);
     expect(container.textContent).toMatch(/MONTHLY \(/);
   });

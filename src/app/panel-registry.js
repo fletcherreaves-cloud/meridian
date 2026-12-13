@@ -96,9 +96,15 @@ export const PANELS = [
   // among 22 jargon-named reports. Position change only -- no behavior, perm, or id change.
   { id:'my-reports', label:'Reports Hub', icon:'🗂', perm:'analytics.dashboard', kind:'nav', section:'reports', route:true },
   { id:'above-store', label:'Above-Store One-Pager', icon:'📄', perm:'analytics.district', kind:'nav', section:'reports', route:true },
-  { id:'aiscan', label:'Anomaly Scan', icon:'🔍', perm:'analytics.ai', kind:'optional', section:'intelligence' },
+  // Promoted out of hiding 2026-12-13 (owner review, dec-panel-readiness-promotions) --
+  // renamed in the same pass per the owner's own suggestion (dec-panel-readiness-renames item 1).
+  { id:'aiscan', label:'Historical Sales Anomaly Scanner', icon:'🔍', perm:'analytics.ai', kind:'nav', section:'intelligence' },
   { id:'attention', label:'Needs Attention', icon:'🔴', perm:null, kind:'nav', section:'daily', route:true },
-  { id:'brief', label:'Forecast Brief', icon:'🔭', perm:'analytics.brief', kind:'nav', section:'analytics', route:true },
+  // Renamed 2026-12-13 (dec-panel-readiness-renames item 7) -- same nav-vs-title mismatch as
+  // 'loc-intel' above: "Forecast Brief" in the sidebar opens a panel titled "Intelligence Brief".
+  // Both now say "Performance Brief (AI)" -- see App.js's routePanel==='brief' RoutePanelShell
+  // title, fixed in the same pass.
+  { id:'brief', label:'Performance Brief (AI)', icon:'🔭', perm:'analytics.brief', kind:'nav', section:'analytics', route:true },
   // Planning cluster, in the owner's own stated order (dispatch #54 Job B, 2026-08-21): "Planning
   // (the hub, keeping its five tabs) · Events & Tags · Event Impact" -- three sidebar links, the
   // hub NOT exploded (its five internal tabs stay kind:'hub-tab', see monthly-proj/pace-target/
@@ -226,7 +232,8 @@ export const PANELS = [
   { id:'delivery-mix', label:'3PO Delivery', icon:'🛵', perm:'analytics.store', kind:'nav', section:'operations', route:true },
   { id:'dialedin', label:'DI Calibration', icon:'◎', perm:'analytics.forecasting', kind:'nav', section:'forecasting', route:true },
   { id:'dicompare', label:'DI Compare', icon:'⚡', perm:'analytics.forecasting', kind:'test-kitchen', section:'forecasting', route:true, tkOrder:7 },
-  { id:'district-lens', label:'District Lens', icon:'🌐', perm:'analytics.district', kind:'optional', section:'analytics' },
+  // Promoted out of hiding 2026-12-13 (owner review, dec-panel-readiness-promotions).
+  { id:'district-lens', label:'District Lens', icon:'🌐', perm:'analytics.district', kind:'nav', section:'analytics' },
   { id:'dt-sos', label:'DT Speed of Service', icon:'🚗', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
   { id:'news', label:'Local News', icon:'📰', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
   // count-cycle CONVERTED 2026-08-28 (dispatch #189, owner-approved 2026-08-10) from a
@@ -345,7 +352,9 @@ export const PANELS = [
   // real pull only 1-2 days old. route:true from day one, same treatment checklist-fill/crew-
   // schedule got (dispatch #123's convention).
   { id:'squadle-checklist', label:'Food Safety Checklists', icon:'🍔', perm:'analytics.store', kind:'test-kitchen', section:'forms', tkOrder:21, route:true },
-  { id:'gm-brief', label:'GM Letters', icon:'👨‍💼', perm:'analytics.store', kind:'optional', section:'reports' },
+  // Promoted out of hiding 2026-12-13 (owner review, dec-panel-readiness-promotions): "review
+  // and consider promoting, it is good."
+  { id:'gm-brief', label:'GM Letters', icon:'👨‍💼', perm:'analytics.store', kind:'nav', section:'reports' },
   // Owner-answered 2026-08-21 (dispatch #54 Job B): "They would be more Operations" -- moved out
   // of People alongside visit-readiness below.
   { id:'graded-visits', label:'Graded Visits', icon:'📋', perm:'analytics.store', kind:'nav', section:'operations', route:true },
@@ -391,7 +400,9 @@ export const PANELS = [
   // Dispatch #54 Job A found this had NO sidebar entry at all (only reachable via ?modal=inventory
   // deep link). Job B's Inventory & Food Cost section gives it a real one for the first time --
   // the owner's own list explicitly named it ("plus Inventory and Product Mix").
-  { id:'inventory', label:'Inventory', icon:'📦', perm:'analytics.store', kind:'nav', section:'inventory-food-cost', route:true },
+  // Renamed 2026-12-13 (dec-panel-readiness-renames item 8, owner's own suggestion: "On-Hand and
+  // Product Usage").
+  { id:'inventory', label:'On-Hand and Product Usage', icon:'📦', perm:'analytics.store', kind:'nav', section:'inventory-food-cost', route:true },
   // Moved from section:'admin' to 'help' (Rowan's 2026-12-08 structure pitch, Finding 3) -- the
   // richest help-content source in the app was sitting next to Settings/Panel Manager instead of
   // beside Workflow/Troubleshooting/What You Can Do, where a new user actually looks for help.
@@ -463,7 +474,11 @@ export const PANELS = [
   // by the merge) and routes to 'forecast-reports'. Its own panel component (LifeLenzBridgePanel,
   // src/features/lifelenz.js) is unchanged.
   { id:'lifelenz-bridge', label:'MBI vs LifeLenz Accuracy', icon:'🌉', perm:'analytics.forecasting', kind:'hub-tab', section:'forecasting', host:'forecast-reports' },
-  { id:'loc-intel', label:'Market Intelligence', icon:'🗺', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
+  // Renamed 2026-12-13 (dec-panel-readiness-renames item 7) -- owner flagged this nav label
+  // and the panel's own on-screen title disagreeing ("Market Intelligence" in the sidebar opens
+  // to a panel titled "Location Intelligence"). Both now say "Market Intelligence (AI)" -- see
+  // location-intel.js's RoutePanelShell title/embedded header, fixed in the same pass.
+  { id:'loc-intel', label:'Market Intelligence (AI)', icon:'🗺', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
   // Loss Prevention Summary (Reports redesign Phase 2 proof-of-concept, 2026-10-15) -- the
   // first report built on the new ReportShell (date range + LocationSelector + Run, then
   // Print/CSV/Excel/PDF export, all for free -- components/ReportShell.js). Reuses exactly the
@@ -471,7 +486,8 @@ export const PANELS = [
   // every other store-level operational report's own gate (analytics.store), not a new,
   // narrower one -- loss-prevention $/counts are already visible through Controls/Security,
   // unlike payroll.view's deliberately tighter wage-data boundary.
-  { id:'loss-prevention', label:'Loss Prevention Summary', icon:'🛡️', perm:'analytics.store', kind:'nav', section:'reports', route:true },
+  // Renamed 2026-12-13 (dec-panel-readiness-renames item 3, owner: "Controls Summary").
+  { id:'loss-prevention', label:'Controls Summary', icon:'🛡️', perm:'analytics.store', kind:'nav', section:'reports', route:true },
   // Custom Report Builder (Reports redesign Phase 4, 2026-10-16) -- pick any metrics from the
   // Phase 1 reconciled catalog, side by side, over a date range/scope, save and share (owner
   // decision 2: shareable across roles, data stays accessible_locs-scoped per viewer). Also
@@ -503,7 +519,16 @@ export const PANELS = [
   // reference table (Loc / L3M / L6W / LM / MTD / Projected / Trend), off auto-pulled streams
   // instead of a manual paste. See engine/fob-reference.js's header for the qsr_fob
   // cumulative-MTD-snapshot handling.
-  { id:'fob-reference-table', label:'FOB Reference Table', icon:'📋', perm:'analytics.store', kind:'nav', section:'reports', route:true },
+  // Renamed 'FOB Reference Table' -> 'Projections Trend' (owner review, Panel Readiness renames,
+  // 2026-12-13, corrected after an initial wrong guess at the panel being renamed): the owner's
+  // own description of the rename -- "directly tied to monthly projections I upload... look at the
+  // metrics in the dropdown, they are identical and in order of the monthly uploaded projections"
+  // -- matches this panel exactly, not fob-eom/fob-analysis. The 16-metric dropdown
+  // (FOB_REFERENCE_METRICS in engine/fob-reference.js) IS the same set of per-store target
+  // columns the monthly target-setting workbook uses, confirmed by this panel's own pre-existing
+  // header/guide text ("meant to inform target-setting in the master workbook... this is a
+  // target-SETTING aid, not a live KPI dashboard") -- id/engine file names unchanged, label only.
+  { id:'fob-reference-table', label:'Projections Trend', icon:'📋', perm:'analytics.store', kind:'nav', section:'reports', route:true },
   // Owner request 2026-11-15: "a new report that focuses solely on the monthly targets and
   // daily targets (separate tabs) that shows clearly what the current target is vs the actual
   // results." See engine/targets-vs-actual.js's header for which metrics live in which tab and
@@ -525,7 +550,8 @@ export const PANELS = [
   // reports?" The worksheet (task #129) already existed but only opened reactively from Count
   // Cycle/Curated Home; this gives it an always-available, store-pickable Reports entry. See
   // views/spot-check-ruler-report.js's header.
-  { id:'spot-check-ruler-report', label:'Spot-Check Ruler', icon:'📋', perm:'analytics.store', kind:'nav', section:'reports', route:true },
+  // Renamed 2026-12-13 (dec-panel-readiness-renames item 5, owner: "Weekly Inventory Check").
+  { id:'spot-check-ruler-report', label:'Weekly Inventory Check', icon:'📋', perm:'analytics.store', kind:'nav', section:'reports', route:true },
   // Owner request 2026-10-19: "Conversion Efficiency Ratio" reports from McDonald's corporate
   // Owner Operator Reports (food usage vs. target by raw item). Manual-upload-only for now --
   // no self-service API known to exist for this corporate program; see
@@ -605,9 +631,13 @@ export const PANELS = [
   // starters") -- one-field flip per CLAUDE.md's promotion rule, section unchanged.
   { id:'pricing-engine', label:'Pricing Engine', icon:'💲', perm:'analytics.store', kind:'nav', section:'inventory-food-cost', route:true },
   // perm 'analytics.district' (RBAC audit §4.6, task #88, 2026-12-06) -- kept in sync with the
-  // real App.js dispatch-site check and constants.js's OPTIONAL_PANELS twin entry; see either's
-  // own comment for why.
-  { id:'priority-brief', label:'Priority Actions', icon:'🎯', perm:'analytics.district', kind:'optional', section:'notifications', route:true },
+  // real App.js dispatch-site check (App.js, modal==='priority-brief'). Promoted out of hiding
+  // 2026-12-13 (owner review, dec-panel-readiness-promotions) -- the constants.js OPTIONAL_PANELS
+  // twin entry this comment used to point to was removed in the same pass, since this panel no
+  // longer needs a Panel Manager toggle. route:true added the same day by a separate Panel
+  // Readiness batch (RoutePanelShell conversion) -- kept; both changes compose cleanly now that
+  // kind:'nav' makes route:true meaningful again.
+  { id:'priority-brief', label:'Priority Actions', icon:'🎯', perm:'analytics.district', kind:'nav', section:'notifications', route:true },
   // Owner req 2026-09-01, verbatim: "allow anyone to sign up or opt in to whichever reports they
   // want emailed to them." perm:null -- deliberately open to any authenticated role, matching
   // that framing (this only lets a user manage their OWN subscription rows; it grants no new data
@@ -659,7 +689,12 @@ export const PANELS = [
   // onOpenModal('record-day') now redirects into LeaderboardPanel's Record Days mode instead of
   // no-oping. See store-dash.js's LeaderboardPanel header comment for the full reasoning.
   { id:'record-day', label:'Record Days', icon:'🏆', perm:'analytics.store', kind:'internal', section:'analytics', host:'ranking' },
-  { id:'report', label:'Date-Range Report', icon:'📅', perm:null, kind:'nav', section:'daily', route:true },
+  // Renamed 2026-12-13 (dec-panel-readiness-renames item 6). Owner's fuller description once
+  // asked for a name: "an analysis of Sales and vs projection, Guest counts, tpph, labor and avg
+  // check with our custom scoring added" -- a holistic daily performance scorecard, not a plain
+  // date-range export. Picked "Daily Performance Scorecard" on that description; owner asked for
+  // help naming this one, so flag if it doesn't land right.
+  { id:'report', label:'Daily Performance Scorecard', icon:'📅', perm:null, kind:'nav', section:'daily', route:true },
   { id:'revintel', label:'Revenue', icon:'◈', perm:'analytics.store', kind:'optional', section:'analytics', route:true },
   // perm 'analytics.sageBeta' as of 2026-12-08 (topbar/status-strip audit, owner-approved live)
   // -- was perm:null since day one, i.e. zero role gate on both the sidebar nav entry AND the
@@ -707,7 +742,8 @@ export const PANELS = [
   // 2026-12-10 split -- personal scope (display name/theme/Your Access/Terms), no perm gate,
   // same "every account holder" reasoning as role-explainer/legal just below.
   { id:'user-settings', label:'My Settings', icon:'👤', perm:null, kind:'nav', section:'help' },
-  { id:'signals', label:'Signals', icon:'📡', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
+  // Renamed 2026-12-13 (dec-panel-readiness-renames item 9, owner: "Intelligence Signals (AI)").
+  { id:'signals', label:'Intelligence Signals (AI)', icon:'📡', perm:'analytics.store', kind:'nav', section:'analytics', route:true },
   // section:'scheduling', not 'people' -- confirmed via App.js's own modal router
   // (modal==='skills-matrix' sets setSchedTab('skills') and routes to 'sched-hub'): this is a
   // Scheduling hub tab, same as sched-summary/labor-analysis/labor-analytics just above it. The
@@ -814,7 +850,11 @@ export const PANELS = [
   // distribution rather than an exceptions-first troubleshooting screen. Linked from Count
   // Cycle's own "🗓 Weekly Count Status report" button and from My Reports.
   { id:'weekly-count-status', label:'Weekly Count Status', icon:'🗓', perm:'analytics.store', kind:'nav', section:'reports', route:true },
-  { id:'why-engine', label:'Why Engine', icon:'🔬', perm:'analytics.ai', kind:'optional', section:'analysis' },
+  // Promoted out of hiding + renamed 2026-12-13 (owner review, dec-panel-readiness-promotions +
+  // dec-panel-readiness-renames item 2, owner: "What Happened?"). Note: an older comment on
+  // 'analysis'/'intelligence' sections (near PANEL_SECTIONS below) says this panel "stays
+  // kind:'optional'" -- that was a 2026-08-21 default, superseded by this explicit owner call.
+  { id:'why-engine', label:'What Happened?', icon:'🔬', perm:'analytics.ai', kind:'nav', section:'analysis' },
   { id:'yearly-proj', label:'Yearly Proj', icon:'', perm:'analytics.store', kind:'hub-tab', section:'planning', host:'planning' },
 ];
 

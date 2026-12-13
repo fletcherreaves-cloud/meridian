@@ -83,14 +83,14 @@ describe('Knowledge Base — dar_daypart_guide (task #75)', () => {
 describe('Knowledge Base — fob_reference_table_guide (task #75)', () => {
   it('is findable and explains the cumulative-MTD-to-daily-delta reconstruction', () => {
     mount();
-    openArticle('FOB Reference Table — Panel Guide');
+    openArticle('Projections Trend — Panel Guide');
     expect(container.textContent).toContain('fobDailyDeltas()');
     expect(container.textContent).toContain('MONTH-TO-DATE CUMULATIVE');
   });
 
   it('states Projected blends MTD with the L3M average, weighted toward MTD as the month progresses', () => {
     mount();
-    openArticle('FOB Reference Table — Panel Guide');
+    openArticle('Projections Trend — Panel Guide');
     expect(container.textContent).toContain('weighted more toward MTD as the month progresses');
   });
 });

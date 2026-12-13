@@ -115,7 +115,8 @@ describe('FobReferenceTablePanel', () => {
       await act(async () => { csvItem.click(); });
 
       expect(clicks).toHaveLength(1);
-      expect(clicks[0]).toMatch(/^FOBReferenceTable_/);
+      // Title renamed 'FOB Reference Table' -> 'Projections Trend' (owner correction, 2026-12-13).
+      expect(clicks[0]).toMatch(/^ProjectionsTrend_/);
     } finally {
       HTMLAnchorElement.prototype.click = origClick;
     }
