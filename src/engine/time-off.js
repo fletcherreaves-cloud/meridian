@@ -2317,3 +2317,83 @@ export function managerResponseTimeReportCsvRows(report, { nameOf = (id) => id, 
   }
   return { headers, rows };
 }
+
+// ============================================================================
+// Overlapping Absences (coverage-risk report, cheap version -- owner's "let's SEE the plan"
+// follow-up to Rowan's store-level coverage-risk pitch, 2026-12-13). Deliberately named
+// "Overlapping Absences", not "Coverage Gaps" -- `storeCoverageStatus`/`computeCoverageGaps`
+// elsewhere in this file already own that name for an unrelated concept (approval-routing
+// coverage: whether a store has a live approver assigned), not staffing. This is the cheap half
+// of the two options presented: flags a (store, day) where 2+ people are APPROVED off at once,
+// using only time_off_requests TimeOffPanel already loads -- no LifeLenz schedule join, no new
+// query. The bigger, schedule-aware version (does the store actually have ENOUGH people
+// scheduled that day, not just "more than one person is out") stays a follow-on, not built here.
+//
+// Forward-looking by design (a planning tool, not a history report): defaults to today..+90 days
+// rather than all-time, since an overlap that already happened is no longer something anyone can
+// act on. `dateFrom`/`dateTo` override the window the same way timeOffAdminActionReport's do.
+// `minOverlap` (default 2) is the flag threshold -- a single person off is normal, not a risk.
+//
+// Only 'approved' requests count -- 'pending' isn't a confirmed absence yet (same reasoning
+// managerResponseTimeReport's statusFilter uses), so a flagged day here is never a false alarm
+// building up during the approval process.
+//
+// scopePersonId is accepted for signature symmetry with every other Reports function (so
+// AdminReportsTab's shared scope wiring needs no special case), but a single person can never
+// overlap with only themselves -- the UI tab shows an explanatory message rather than an empty
+// table when Individual tier is selected.
+export function overlappingAbsencesReport({ requests = [], scopeLocs = null, scopePersonId = null, dateFrom = null, dateTo = null, minOverlap = 2, now = new Date() } = {}) {
+  const from = dateFrom || dKey(now);
+  const to = dateTo || dKey(addD(now, 90));
+  if (scopePersonId) return { minOverlap, dateFrom: from, dateTo: to, flaggedDays: [], byStore: [], count: 0 };
+
+  const scoped = requests.filter(r => {
+    if (r.status !== 'approved' || !r.loc) return false;
+    if (scopeLocs && !scopeLocs.includes(unpadLoc(r.loc))) return false;
+    return r.endDate >= from && r.startDate <= to;
+  });
+
+  // (loc, date) -> the people off that day. Clamped to the window so a request that started
+  // before `from` or runs past `to` only contributes the days actually inside it.
+  const byLocDate = new Map();
+  for (const r of scoped) {
+    const loc = unpadLoc(r.loc);
+    const start = r.startDate < from ? from : r.startDate;
+    const end = r.endDate > to ? to : r.endDate;
+    let d = start;
+    let guard = 0; // a corrupt row (endDate before startDate, or a years-long span) must not hang this loop
+    while (d <= end && guard++ < 366) {
+      const key = `${loc}|${d}`;
+      if (!byLocDate.has(key)) byLocDate.set(key, { loc, date: d, personIds: [] });
+      byLocDate.get(key).personIds.push(r.personId);
+      d = dKey(addD(`${d}T00:00:00`, 1));
+    }
+  }
+
+  const flaggedDays = [...byLocDate.values()]
+    .filter(g => g.personIds.length >= minOverlap)
+    .sort((a, b) => a.date === b.date ? a.loc.localeCompare(b.loc) : a.date.localeCompare(b.date));
+
+  const byStoreMap = new Map();
+  for (const g of flaggedDays) {
+    const cur = byStoreMap.get(g.loc) || { loc: g.loc, flaggedDayCount: 0, maxOverlap: 0 };
+    cur.flaggedDayCount++;
+    cur.maxOverlap = Math.max(cur.maxOverlap, g.personIds.length);
+    byStoreMap.set(g.loc, cur);
+  }
+  const byStore = [...byStoreMap.values()].sort((a, b) => b.maxOverlap - a.maxOverlap || b.flaggedDayCount - a.flaggedDayCount);
+
+  return { minOverlap, dateFrom: from, dateTo: to, flaggedDays, byStore, count: flaggedDays.length };
+}
+
+export function overlappingAbsencesReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
+  const headers = ['Store', 'Date', 'People off', 'Names'];
+  const rows = (report?.flaggedDays || []).map(g => [
+    storeLabelOf(g.loc), g.date, g.personIds.length, g.personIds.map(nameOf).join(', '),
+  ]);
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
+  }
+  return { headers, rows };
+}
