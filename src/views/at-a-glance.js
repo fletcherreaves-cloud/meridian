@@ -672,7 +672,14 @@ function VisitReadinessTile({ ds, stores, onNav }) {
 // (which is about rows stacked vertically).
 function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
-  const todayStr = React.useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, []);
+  // businessDate(), not a local-calendar-day string -- darRows' own `dt` is already keyed on the
+  // 4am-4am business day (every writer derives it that way: QSRSoft's qsr_daily_activity pull,
+  // and LifeLenz DAR's businessDateChicago(), see scripts/lifelenz-dar-pull.mjs). A plain
+  // `new Date()` calendar-day string reads TOMORROW's date between local midnight and 4am, which
+  // would filter out TODAY's real business-day rows and show "—" even though they're sitting
+  // right there in `darRows` -- same bug class as this file's own onHand `todayStr` fix above and
+  // CLAUDE.md's "THE BUSINESS DAY RUNS 4:00am → 4:00am" standing rule.
+  const todayStr = React.useMemo(() => businessDate(), []);
   const todayRows = React.useMemo(() => (darRows || []).filter(r => r && r.dt === todayStr), [darRows, todayStr]);
   const intraday = React.useMemo(() => intradayPace(todayRows), [todayRows]);
   const period = React.useMemo(() => allLocs.length ? periodPace(ds, allLocs) : null, [ds, allLocs]);
