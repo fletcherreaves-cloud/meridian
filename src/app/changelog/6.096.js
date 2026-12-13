@@ -1,30 +1,35 @@
 // @ts-nocheck
 export default {version:'6.096', date:'2026-12-13', changes:[
-  'Panel Readiness triage Batch 1 (owner\'s Panel_Readiness.xlsx audit, memory/'
-  + 'plan-panel-readiness-triage-2026-12-13.md) -- Daybreak solid-fill/crispening pass '
-  + '(StatusPill/statusFill/AlertBanner/left-accent-bar cards replacing hand-rolled '
-  + 'translucent-alpha washes and badges) on Revenue (store-analytics.js), Location Dossier, '
-  + 'Food Cost, Scheduling, Projections, and Anomaly Scan.',
-  'Panel-not-popup conversion (RoutePanelShell/route:true) for Revenue, Priority Actions, '
-  + 'Opportunity $, DI Calibration, and Proj vs Actuals -- all five were still a showX modal '
-  + 'flag; District Priority Brief (Priority Actions) additionally had its OWN hand-rolled '
-  + 'position:fixed backdrop with no ModalShell wrapper at all, the exact anti-pattern '
-  + 'ratchet-modal-backdrop-bypass.test.js tracks. Events\' Calendar/Impact/Rules tabs are '
-  + 'flagged, not converted -- that merge is real, ~2000-line-touching redesign work this '
-  + 'environment can\'t visually verify, already scoped as deliberate follow-on in '
-  + 'events-panel.js\'s own header comment.',
-  'Location-selector fix, checked first per the dispatch\'s own instruction: of the 8 panels '
-  + 'named (District Lens, Priority Actions, DT Speed of Service, Opportunity $, Weekly Count '
-  + 'Status, Graded Visits, Pricing Engine, Form Completions), 7 already use the shared '
-  + 'LocationSelector component via a variant (dropdown/progressive) the tier-label bug never '
-  + 'touched -- no code change. District Lens has no location-scope selector of any kind, '
-  + 'hand-rolled or shared, to convert; flagged as its own finding rather than invented.',
-  'Small additive items: DT Speed of Service\'s Kitchen (MFY) station icon changed to a '
-  + 'KVS-reading 🖥️ (was a generic 🍔); Store One-Pager\'s "Store Context" print section '
-  + 'hidden (reversibly); Needs Attention states the represented data date explicitly; DT OEPE '
-  + 'w/o Parked + OEPE w/o Parked by Daypart bold the MTD column (the one still-filling '
-  + 'window); Labor Opportunity Cost adds a TPPH column immediately ahead of SPPH (a genuinely '
-  + 'new metric -- the report only had SPPH before); FOB Reference Table adds a YTD window '
-  + '(Jan 1 of asOf\'s year through asOf, same real Σdelta÷Σsales path every other window '
-  + 'uses) -- rename held for a separate owner decision per that note.',
+  'Panel Readiness Triage Batch 3, HIGHEST PRIORITY item -- Data Manager\'s "session-only" '
+  + 'persistence bug (owner: "Monthly Targets and FOB EOM Troubleshooter files are supposed to '
+  + 'persist to Supabase and currently do not... verify and correct. They should definitely '
+  + 'persist").',
+  'FOB EOM Troubleshooter: its own UploadZone (src/views/fob-eom.js) parsed each dropped file '
+  + 'and only ever wrote it into local React state -- a file dropped here looked like a '
+  + 'successful upload but was pure session memory, lost on reload or a different device/tab. '
+  + 'On-Hand Inventory and Variance Stat now save to Supabase on upload (saveOnHandManual/'
+  + 'saveVarianceManual, the SAME tested, auto-priority-protected functions already wired into '
+  + 'the general Data Manager upload path since 2026-12-01 -- mirrors that existing pattern, not '
+  + 'a new mechanism). Contributors/Total P&L Cost (no Supabase table of their own -- derived '
+  + 'from qsr_fob only) and Inventory Summary/Inventory History (no manual-save function wired / '
+  + 'no real parser yet) are unchanged by design, not an oversight. Data Manager\'s own file-type '
+  + 'table now says "cloud" vs "session" per file type instead of one blanket (and now '
+  + 'half-wrong) "session only" label.',
+  'Monthly Targets: the save/load round trip itself was already intact and heavily tested '
+  + '(dispatch #156/#164/#166) -- every existing test still passes unchanged; do not re-diagnose '
+  + 'this as broken from scratch. What WAS a real, closable gap found while verifying: '
+  + 'saveMonthlyTargets() sends one batch upsert, so ANY missing column rejects the WHOLE batch '
+  + 'silently (console.error only) -- the exact shape of the 2026-10-02 incident '
+  + '(finding-monthly-targets-save-silently-broken-2026-10-02.md), whose fix only self-healed '
+  + 'around the ONE column it happened to be chasing that day (data_source). Generalized the '
+  + 'retry to self-heal around WHATEVER column PostgREST names, looped so more than one '
+  + 'simultaneously-missing column -- the real 2026-10-02 shape, two columns at once -- still '
+  + 'recovers. pipeline.js now stashes the real save promise on '
+  + 'ds._monthlyTargetsSavePromise instead of pure fire-and-forget, so App.js\'s handleFiles '
+  + 'awaits the REAL Supabase outcome and folds a genuine failure into the same visible saveErr '
+  + 'the Upload Summary already shows for "couldn\'t detect the period" -- never silent again.',
+  'New tests: dispatch-fob-eom-save-on-upload-2026-12-13.test.js (10 tests), '
+  + 'dispatch-monthly-targets-save-visibility-2026-12-13.test.js (9 tests) -- each calls/renders '
+  + 'the real consumer, not just the engine. Full writeup: '
+  + 'memory/finding-panel-readiness-batch3-persistence-2026-12-13.md.',
 ]}

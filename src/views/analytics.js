@@ -1711,21 +1711,28 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     dataRow('deliveryRows', '3PD Delivery Mix',   sessionCov.deliveryRows||{count:0}, 'var(--amber)', (slIdx+4)%2),
   ];
 
-  // EOM Troubleshooter file types (per-store, session-only — not persisted to ds)
+  // EOM Troubleshooter file types (per-store). Fixed 2026-12-13 (Panel Readiness Triage Batch
+  // 3): On Hand Inventory and Variance Stat now save to Supabase on upload (saveOnHandManual/
+  // saveVarianceManual in fob-eom.js's own UploadZone, mirroring the save-on-upload pattern
+  // On-Hand/Variance already use everywhere else in Data Manager). Contributors/Total P&L Cost
+  // have no Supabase table of their own (derived from qsr_fob only) and Inventory History has
+  // no real parser yet ({raw:true} placeholder) — those 3 (+ Inventory Summary, not yet wired)
+  // genuinely stay session-only, so this row-by-row label is truthful per file type rather than
+  // one blanket "session only" that used to be wrong for 2 of the 6.
   const EON_FILES = [
-    {key:'contributors', label:'FOB Contributors',   hint:'*_Contributors_*.xlsx',          optional:false},
-    {key:'onhand',       label:'On Hand Inventory',  hint:'*_On Hand Inventory_*.xlsx',     optional:false},
-    {key:'summary',      label:'Inventory Summary',  hint:'*_Inventory Summary_*.xlsx',     optional:false},
-    {key:'variance',     label:'Variance Stat',      hint:'*_Variance Stat_*.xlsx',         optional:false},
-    {key:'pl',           label:'Total P&L Cost',     hint:'*_Total PL Cost_*.xlsx',         optional:false},
-    {key:'history',      label:'Inventory History',  hint:'*_Inventory History_*.xlsx',     optional:true},
+    {key:'contributors', label:'FOB Contributors',   hint:'*_Contributors_*.xlsx',          optional:false, persists:false},
+    {key:'onhand',       label:'On Hand Inventory',  hint:'*_On Hand Inventory_*.xlsx',     optional:false, persists:true},
+    {key:'summary',      label:'Inventory Summary',  hint:'*_Inventory Summary_*.xlsx',     optional:false, persists:false},
+    {key:'variance',     label:'Variance Stat',      hint:'*_Variance Stat_*.xlsx',         optional:false, persists:true},
+    {key:'pl',           label:'Total P&L Cost',     hint:'*_Total PL Cost_*.xlsx',         optional:false, persists:false},
+    {key:'history',      label:'Inventory History',  hint:'*_Inventory History_*.xlsx',     optional:true,  persists:false},
   ];
   const eomFileRows = EON_FILES.map((f,i)=>h('tr',{key:'eom-'+f.key,
     style:{background:i%2?'var(--surf2)':'transparent',borderBottom:'.5px solid var(--bdr)'}},
     h('td',{style:{padding:'5px 10px',fontWeight:600,color:f.optional?'var(--text3)':'var(--text)',fontSize:'8.5px'}},
       f.label,
       f.optional&&span({style:{marginLeft:4,fontSize:'7px',color:'var(--text3)',fontWeight:400}},'(optional)')),
-    h('td',{style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'7.5px'}},'session'),
+    h('td',{style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:f.persists?'#60a5fa':'var(--text3)',fontSize:'7.5px',fontWeight:f.persists?700:400}},f.persists?'cloud':'session'),
     h('td',{colSpan:2,style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'7.5px',opacity:.7}},f.hint)
   ));
 
@@ -2035,7 +2042,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 recStats.count>0?recStats.stores+' store'+(recStats.stores!==1?'s':''):'—'),
               h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'8px'}},'—')
             ),
-            sectionHdr('hdr-eom','FOB EOM Troubleshooter (per-store, session only)'),
+            sectionHdr('hdr-eom','FOB EOM Troubleshooter (per-store — On Hand/Variance persist to cloud, rest session only)'),
             ...eomFileRows
           )  // tbody
           ),  // table
@@ -2089,7 +2096,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
             fontSize:'8.5px',color:'var(--text3)',lineHeight:1.8}},
             span({style:{fontWeight:700,color:'var(--accent)',marginRight:4}},'EOM Supervisor auto-populates from:'),
             span(null,'FOB Report → food cost actuals · Operations Report → sales & labor actuals · Controls → cash · Monthly Targets → projections. '),
-            span({style:{opacity:.7}},'FOB EOM Troubleshooter uses the 6 per-store QSRSoft inventory files listed above (re-upload each month — not persisted).')
+            span({style:{opacity:.7}},'FOB EOM Troubleshooter uses the 6 per-store QSRSoft inventory files listed above — On Hand Inventory and Variance Stat now save to Supabase on upload; the other 4 (Contributors, Inventory Summary, Total P&L Cost, Inventory History) are still re-upload-each-month, session only.')
           ),
           // Status
           status&&div({style:{marginBottom:10,fontSize:'9px',color:'#10b981'}},(status)),
