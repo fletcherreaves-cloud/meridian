@@ -4932,8 +4932,20 @@ function App() {
             // (2026-10-02 owner report).
             const _mtUndetected=currentDS._monthlyTargetsUndetected;
             if(_mtUndetected){ delete currentDS._monthlyTargetsUndetected; }
+            // Await the real Supabase outcome (2026-12-13 fix) rather than letting a genuine
+            // save failure go unreported the way the 2026-10-02 incident did — see pipeline.js's
+            // own comment on _monthlyTargetsSavePromise for the full incident this closes.
+            const _mtSavePromise=currentDS._monthlyTargetsSavePromise;
+            if(_mtSavePromise){ delete currentDS._monthlyTargetsSavePromise; }
+            let _mtSaveErr=null;
+            if(_mtSavePromise&&!_mtUndetected){
+              try{ const _r=await _mtSavePromise; if(_r&&_r.errors&&_r.errors.length) _mtSaveErr=_r.errors[0]; }
+              catch(e){ _mtSaveErr=e?.message||String(e); }
+            }
             loaded.push({name:file.name,type,saveErr:_mtUndetected
               ?`Monthly targets: couldn't detect which month this is for (${_mtUndetected.storeCount} stores parsed, kept in this session only — not saved to the database). Rename the file to include the month, e.g. "October 2026 - Restaurant Projections.xlsx", and re-upload.`
+              :_mtSaveErr
+              ?`Monthly targets: parsed okay, but the Supabase save failed (${_mtSaveErr}). Kept in this session only — not saved to the database. Re-uploading won't help until the underlying error is fixed.`
               :null});
             // Cloud sync — upload raw file so other devices can auto-ingest it. See
             // cloudSyncReportTypeFor()'s own header comment for why this mapping exists.
