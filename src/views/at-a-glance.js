@@ -43,6 +43,7 @@ import { computeVisitReadiness } from '../engine/visit-readiness.js';
 import { intradayPace, periodPace } from '../engine/tracking-to-plan.js';
 import { COACHING_METRICS } from '../engine/coaching-loop.js';
 import { callSageOnce } from '../lib/sage-client.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 // Daybreak rollout (owner ask, 2026-12-09, memory/plan-daybreak-rollout-2026-12-09.md) — AtAGlance
 // is almost entirely its own dense "intel dashboard" idiom (icon+label tile headers, stat cards,
@@ -445,6 +446,13 @@ function ManualPullTriggersTile({ ds, stores }) {
 
   const nRed = triggers.filter(t => t.severity === 'red').length;
   const nYellow = triggers.length - nRed;
+  // Fixed-height scroll body (2026-12-13, owner report: this tile + NeedsYouTodayTile were
+  // visibly taller than every sibling front-door tile because each rendered an unbounded
+  // "+N more" truncation instead of a capped, scrollable list). 260px matches the one other
+  // scrollable-list precedent already in this file (MetricDrillModal's date table, line
+  // ~1214) and keeps the card's total height in the same range as ToleranceRollupTile right
+  // above it (the un-scrolled, slice(0,6) sibling this tile sits next to in the grid) --
+  // every row is reachable by scrolling inside the tile now, not just the first 6.
   return card(head,
     div({ style: { padding: '10px 14px', borderBottom: '.5px solid var(--bdr)' } },
       div({ style: { display: 'flex', alignItems: 'baseline', gap: 10 } },
@@ -453,14 +461,14 @@ function ManualPullTriggersTile({ ds, stores }) {
         nYellow > 0 && h('span', { style: { fontSize: 20, fontWeight: 800, color: TOL_STATUS_COLOR.yellow } }, nYellow),
         nYellow > 0 && h('span', { style: { fontSize: 9, color: 'var(--text3)' } }, 'yellow'),
         h('span', { style: { fontSize: 9, color: 'var(--text3)', marginLeft: 'auto' } }, triggers.length + ' flag' + (triggers.length === 1 ? '' : 's')))),
-    div(null,
-      ...triggers.slice(0, 6).map((t, i) => div({ key: t.loc + '-' + t.metricId + '-' + i, style: { padding: '7px 14px', borderBottom: '.5px solid var(--bdr)' } },
+    div({ style: { maxHeight: 260, overflowY: 'auto' } },
+      ...triggers.map((t, i) => div({ key: t.loc + '-' + t.metricId + '-' + i, style: { padding: '7px 14px', borderBottom: '.5px solid var(--bdr)' } },
         div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
           h('span', { style: { width: 6, height: 6, borderRadius: '50%', background: t.severity === 'red' ? TOL_STATUS_COLOR.red : TOL_STATUS_COLOR.yellow, flexShrink: 0 } }),
           h('div', { style: { flex: 1, fontSize: 10.5, color: 'var(--text)', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, sName(t.loc) + ' — ' + t.report)),
         h('div', { style: { fontSize: 9.5, color: 'var(--text3)', marginTop: 2, lineHeight: 1.4, paddingLeft: 14 } }, t.reason)))),
-    triggers.length > 6 && div({ style: { padding: '8px 14px', fontSize: 9, color: 'var(--text3)', borderTop: '.5px solid var(--bdr)' } },
-      '+' + (triggers.length - 6) + ' more — see Data Manager for the full list.')
+    div({ style: { padding: '8px 14px', fontSize: 9, color: 'var(--text3)', borderTop: '.5px solid var(--bdr)' } },
+      'Scroll for all ' + triggers.length + ' — see Data Manager for the full list.')
   );
 }
 
@@ -513,7 +521,6 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
   }, []);
   const feedKeyFn = React.useCallback(item => (item && item.id) || '', []);
   const { pending } = React.useMemo(() => partitionAcked(feed, acks, feedKeyFn), [feed, acks, feedKeyFn]);
-  const top = pending.slice(0, 5);
 
   const dismiss = (item) => {
     (async () => {
@@ -543,8 +550,13 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
     if (item.kind === 'coaching-review' || !item.loc) { onNav && onNav(item.nav || 'attention'); return; }
     onOpenStore && onOpenStore(item.loc, NEEDS_TODAY_NAV_TAB[item.nav] || 'overview');
   };
+  // Fixed-height scroll body (2026-12-13, owner report) -- same fix + same 260px precedent as
+  // ManualPullTriggersTile right below (see its comment): every pending item is reachable by
+  // scrolling inside the tile now, not just the first 5, and the card's total height stops
+  // growing with the queue length.
   return card(head,
-    div(null, ...top.map(item => div({ key: item.id,
+    div({ style: { maxHeight: 260, overflowY: 'auto' } },
+      ...pending.map(item => div({ key: item.id,
         style: { display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', cursor: 'pointer' },
         onClick: () => openItem(item) },
       h('span', { style: { fontSize: 14, width: 18, textAlign: 'center', flexShrink: 0 } }, item.icon || '•'),
@@ -557,7 +569,7 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
     ))),
     div({ style: { padding: '8px 14px', textAlign: 'center', cursor: 'pointer', color: 'var(--amber,#f5bc00)', fontSize: 11, fontWeight: 700 },
         onClick: () => onNav && onNav('attention') },
-      pending.length > top.length ? `+${pending.length - top.length} more — Open Needs Attention →` : 'Open Needs Attention →')
+      'Open Needs Attention →')
   );
 }
 
@@ -671,7 +683,14 @@ function VisitReadinessTile({ ds, stores, onNav }) {
 // (which is about rows stacked vertically).
 function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
   const allLocs = React.useMemo(() => (stores || []).filter(s => /^\d+$/.test(s.loc)).map(s => s.loc), [stores]);
-  const todayStr = React.useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }, []);
+  // businessDate(), not a local-calendar-day string -- darRows' own `dt` is already keyed on the
+  // 4am-4am business day (every writer derives it that way: QSRSoft's qsr_daily_activity pull,
+  // and LifeLenz DAR's businessDateChicago(), see scripts/lifelenz-dar-pull.mjs). A plain
+  // `new Date()` calendar-day string reads TOMORROW's date between local midnight and 4am, which
+  // would filter out TODAY's real business-day rows and show "—" even though they're sitting
+  // right there in `darRows` -- same bug class as this file's own onHand `todayStr` fix above and
+  // CLAUDE.md's "THE BUSINESS DAY RUNS 4:00am → 4:00am" standing rule.
+  const todayStr = React.useMemo(() => businessDate(), []);
   const todayRows = React.useMemo(() => (darRows || []).filter(r => r && r.dt === todayStr), [darRows, todayStr]);
   const intraday = React.useMemo(() => intradayPace(todayRows), [todayRows]);
   const period = React.useMemo(() => allLocs.length ? periodPace(ds, allLocs) : null, [ds, allLocs]);
@@ -1225,7 +1244,7 @@ function MetricDrillModal({ drill, onClose }) {
   );
 }
 
-function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm}) {
+function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper}) {
   // #189: extends App.js/shell.js's App-tree/AppSidebar span pattern one level deeper — this is
   // the default landing view, prime suspect for the block neither of those alone could name.
   // Reasoning + how the numbers combine: memory/project-instrument-fix-189.md.
@@ -1476,8 +1495,27 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // reference every render, which would defeat memoization entirely and make worstStream
   // walk all ten streams on every render. Matches the sibling latestLab/dataAge memo
   // below, which omits it for the same reason.
+  //
+  // 🔴 FOUND LIVE 2026-12-13 (owner report: "LifeLenz labor/schedule is 21 days old" while the
+  // real pull had run successfully that same morning, confirmed via the GitHub Actions API --
+  // 28/28 stores upserted fresh rows hours earlier). `.length` is the WRONG freshness signal for
+  // any delta-merged stream: `_stLifelenz`'s watermark sync calls mergeLifelenzScheduleDelta(),
+  // which keys its Map by `loc + '|' + date` -- a delta row for a (loc,date) pair ALREADY in the
+  // cached array REPLACES it in place, and the sliding 180-day-back/30-day-fwd window means one
+  // row typically ages out of the back edge for every one added at the front edge. Net result:
+  // `ds.schedRows.length` is normally IDENTICAL before and after a perfectly healthy daily sync --
+  // so this memo's dependency never changes, it never re-runs, and the banner freezes on whatever
+  // verdict existed at the FIRST render where schedRows' length last happened to differ (21 days
+  // ago, in the reported incident), silently masking every real sync since. The exact same #171/
+  // 2026-11-30 bug CLASS (a dependency array that can't see a real change), a different root
+  // cause (same-length in-place replacement, not a missing field) -- so the fix also has to be
+  // different: depend on the array's own REFERENCE, not a derived number. `setDs` always
+  // constructs a brand-new array for a field it touches (even when every element is "the same"
+  // and the count doesn't move), so `Object.is` on the reference itself changes on every real
+  // sync, delta or full-replace, length-changing or not -- the one signal that can't go stale this
+  // way. See memory/finding-ataglance-worstauto-length-dep-2026-12-13.md.
   const worstAuto=React.useMemo(()=>worstStream(ds,today),
-    STREAMS.map(s=>ds?.[s.dsField]?.length));
+    STREAMS.map(s=>ds?.[s.dsField]));
 
   // Auto-generate checklist items from app state
   const autoItems = React.useMemo(()=>_mark('compute:autoItems',()=>{
@@ -1926,7 +1964,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const all=[...pick(ds?.laborRows),...pick(ds?.qsrActSummaryRows),...pick(ds?.qsrFobRows),
       ...pick(ds?.glimpseRows),...pick(ds?.cashRows)].filter(ms=>!isNaN(ms)&&ms<=tMs);
     return all.length?new Date(Math.max(...all)):null;
-  }),[ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.qsrFobRows?.length,ds?.glimpseRows?.length,ds?.cashRows?.length]);
+  // 🔴 Same 2026-12-13 fix as worstAuto's own dep array above, applied here for the same
+  // reason: `qsrActSummaryRows` is populated by mergeQsrActSummaryDelta() (App.js ~3528), a
+  // same-key-replace delta merge whose array length is normally unchanged by a healthy sync --
+  // a `.length` dependency would freeze this "Data: X (Nd ago)" headline the same way worstAuto
+  // froze, just for the DAR stream instead of LifeLenz. The other four fields here are plain
+  // full-replace loads (no delta-merge call site touches them), so this is a defensive fix for
+  // qsrActSummaryRows specifically, not a measured second incident -- but the array-reference
+  // dependency is correct and no more expensive for all five regardless.
+  }),[ds?.laborRows,ds?.qsrActSummaryRows,ds?.qsrFobRows,ds?.glimpseRows,ds?.cashRows]);
   const dataAge=latestLab?Math.floor((today-latestLab)/864e5):999;
   const ageClr=dataAge<=3?'#10b981':dataAge<=7?'var(--warn)':'var(--crit)';
   // #171 — latestLab/dataAge above answer "what's the freshest data we have" (a pooled
@@ -3047,9 +3093,16 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
         span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
         span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
-            title:(moversStrip.source==='dar'?'QSRSoft DAR (qsr_daily_activity_rollup).':
-              'QSRSoft DAR has been paused for compliance since 2026-11-16 -- sourced instead from the Sales Ledger email + LifeLenz DAR pull, neither of which is affected by that pause.')
-              +(moversStrip.refreshedAt?' Data pulled/sent '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):' Pull/send time unavailable for this data path')},
+            // End-user-facing gate (owner report, live, 2026-12-13): the "which backend system
+            // is sourcing this, and why" half of this tooltip is internal pipeline commentary --
+            // admin/developer-only, same canSeePipelineDetail gate as signals.js/
+            // dt-speedofservice.js's identical sentence. Everyone still gets a plain freshness
+            // timestamp; only the technical "why" is hidden.
+            title:(canSeePipelineDetail(userRole, isDeveloper)
+              ? (moversStrip.source==='dar'?'QSRSoft DAR (qsr_daily_activity_rollup).':
+                  'QSRSoft DAR has been paused for compliance since 2026-11-16 -- sourced instead from the Sales Ledger email + LifeLenz DAR pull, neither of which is affected by that pause.')
+                  +(moversStrip.refreshedAt?' Data pulled/sent '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):' Pull/send time unavailable for this data path')
+              : (moversStrip.refreshedAt?'As of '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'))},
           'sales vs LY & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
             +(moversStrip.source==='dar'?'':' · via Sales Ledger + LifeLenz DAR')
             +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),

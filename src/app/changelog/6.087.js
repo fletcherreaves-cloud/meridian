@@ -1,0 +1,20 @@
+// @ts-nocheck
+export default {version:'6.087', date:'2026-12-13', changes:[
+  'Renamed "Live Ops" to "Daily Activity Feed" app-wide (owner ask, "for consistency with '
+  + 'users"). Label-only, same precedent as Guest Voice\'s 2026-12-09 rename: the registry id '
+  + '(\'live-ops\'), route, perm, section, and every internal identifier (LiveOpsTab, '
+  + 'LiveOpsPanel, liveOpsExportSpec, liveOpsPrintHtml, etc.) are unchanged -- only user-visible '
+  + 'text. Changed: panel-registry.js\'s nav label; App.js\'s route-panel title; signals.js\'s '
+  + 'CSV-export and print-report titles (also dropped a stale "Signals --" export-title prefix '
+  + 'left over from the 2026-12-11 relocation, and renamed the export filename to match); and '
+  + 'the three Knowledge Base article mentions in forecast.js (Panel Index\'s Daily section, and '
+  + 'the Signals guide\'s summary + detail, which keep a "[formerly Live Ops]"/"relabeled from '
+  + '\'Live Ops\'" parenthetical so the 2026-12-11 relocation history still reads correctly). '
+  + 'Updated the test assertions that check these strings '
+  + '(shell-nav-snapshot.test.js\'s rendered-nav snapshot and permission-hidden-set list, '
+  + 'dispatch-live-ops-relocation-2026-12-11.test.js\'s label check, '
+  + 'dispatch-rbac-5tier-preset-2026-12-06.test.js\'s two tab-bar substring checks, and '
+  + 'dispatch-kb-signals-guide-correction-2026-11-06.test.js\'s KB-text check) -- left every '
+  + 'purely historical/decision-record comment and changelog entry mentioning "Live Ops" alone, '
+  + 'per the same rule that kept the old "SMG"-prefixed identifiers in place for Guest Voice.'
+]}

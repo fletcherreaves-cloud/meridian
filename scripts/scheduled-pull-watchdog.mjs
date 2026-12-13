@@ -55,9 +55,54 @@
 // dispatching again — a workflow that's still failing after a retrigger is failing for a
 // REAL reason, which is sync-failure-watch.yml's job once that workflow run completes and
 // reports failure. The issue is the louder signal this dispatch's Task 3.4 asks for.
+//
+// 🔴 PUSH NOTIFICATION + COMMENT THROTTLE (added 2026-12-13, owner report: LifeLenz DAR
+// looked stale in the app and nobody had been told). Found live: this watchdog's own
+// escalation path had NO throttle at all (every ~2h detection cycle posted a fresh
+// comment on the open issue, forever, for as long as the stream stayed stale) and NO
+// push notification of any kind (sync-failure-watch.yml sends email+SMS via Resend on a
+// workflow FAILURE; this watchdog's "data never showed up" failure mode had no equivalent
+// — a silently-stale stream was "covered" by an open GitHub issue nobody was pinged about).
+// Measured consequence: issue #1531 (Sales Ledger email) and #1263 (Cash Sheet email) had
+// accumulated 1676 and 1776 unthrottled comments respectively, open since 2026-10-22 and
+// 2026-09-15 — genuine multi-month outages sitting in plain sight with no alert ever sent.
+// Mirrors sync-failure-watch.yml's own design exactly: immediate email+SMS on first
+// detection (new issue + retrigger), a NOTIFY_THROTTLE_HOURS-gated email-only comment on
+// continued staleness (no repeat SMS for something already known to be down), and no
+// comment/send at all inside the throttle window. Reuses postResend()/EMAIL_TO/SMS_TO from
+// scripts/lib/resend-notify.mjs rather than duplicating sync-failure-watch.yml's inlined
+// copy — this script already has a checkout+npm ci step (unlike that workflow's bare
+// github-script job), so importing the real module is strictly better than copying it a
+// second time. See memory/finding-lifelenz-dar-watchdog-datecol-2026-12-13.md.
+//
+// 🔴 THROTTLE WAS BROKEN FROM THE MOMENT IT SHIPPED (found same day, owner report: email every
+// ~30 min, screenshot). The NOTIFY_THROTTLE_HOURS gate above relied on listIssueComments()
+// reading "the most recent comment" to compute hours-since-last-notify, but that function
+// always fetched `per_page=100` with NO page number -- GitHub returns issue comments oldest-
+// first, so for an issue already past 100 comments (exactly #1531/#1263 above) it read a
+// comment from MONTHS ago as "the last one", which always computed as far outside any throttle
+// window. Fixed by reading the issue's own `comments` total count and requesting the actual
+// LAST page (see listIssueComments' own header comment). Compounded by a second, independent
+// issue: `scheduled-pull-watchdog.yml`'s own `schedule:` cron had already been dialed back to
+// every 2h (2026-11-20, to cut Supabase load), but a pg_cron heartbeat added 9 days earlier
+// (`external-heartbeat-pull-watchdog`, schema-external-heartbeat-pgcron-2026-11-11.sql) was
+// never updated to match and kept dispatching this workflow every 30 min regardless -- see
+// schema-external-heartbeat-pull-watchdog-2h-2026-12-13.sql for that fix (requires the owner to
+// run it; this session's Supabase DB-execute path was blocked).
+//
+// Also added same day, same owner ask ("let's work on consolidating and dialing back... this
+// is overkill"): (1) a per-run DIGEST (sendDigest()) that batches every stream flagged in one
+// run into ONE email instead of one per stream -- three streams going stale together used to
+// mean three back-to-back emails; (2) `notifyMuted` (STREAMS' own flag, src/engine/stream-
+// freshness.js) for a stream that's a long-known, deliberately deferred incident (task #232:
+// Cash Sheet/Sales Ledger, open since 2026-09/10) -- still tracked (issue, retrigger) but no
+// longer pushes a notification every cycle. See memory/finding-watchdog-email-noise-2026-12-13.md.
 
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { STREAMS } from '../src/engine/stream-freshness.js';
+import { postResend, EMAIL_TO, SMS_TO } from './lib/resend-notify.mjs';
+
+export const NOTIFY_THROTTLE_HOURS = Number(process.env.WATCHDOG_NOTIFY_THROTTLE_HOURS ?? 12);
 import { PULL_REGISTRY } from './lib/scheduled-pull-registry.mjs';
 
 const DEBUG = process.env.QSRSOFT_DEBUG === '1';
@@ -172,6 +217,46 @@ export async function commentOnIssue({ fetchImpl = fetch, token, owner, repo, nu
   return fetchImpl(url, { method: 'POST', headers: ghHeaders(token), body: JSON.stringify({ body }) });
 }
 
+// 🔴 FOUND LIVE 2026-12-13 (owner report: emails every ~30 min, screenshot) -- this used to
+// fetch a flat `per_page=100` with NO `page` param, i.e. always page 1. GitHub's issue-comments
+// endpoint returns comments in ascending chronological order, so page 1 is the OLDEST 100
+// comments, not the newest. For a brand-new issue that's harmless (everything fits on page 1),
+// but for the long-running incidents this script itself created -- #1263 (Sales Ledger, 1900+
+// comments) and #1531 (Cash Sheet, 1700+) -- every single call read a comment from MONTHS ago as
+// "the last one", so `_hoursSinceLastComment` below was always >>NOTIFY_THROTTLE_HOURS and the
+// throttle never engaged: this script escalated (commented + emailed) on EVERY run, at whatever
+// cadence something was dispatching it, not once per NOTIFY_THROTTLE_HOURS as designed. Fix:
+// take the issue's own total `comments` count (part of the issue object the list/get APIs
+// already return) and compute the LAST page directly -- GitHub's REST API has no cheap "just
+// the last one" primitive, so this is the honest way to reach it without a second round trip.
+// `totalComments` omitted/0 (brand-new issue, or the old untyped call shape) falls back to page
+// 1, which is still correct for anything that actually fits in 100. A malformed or non-array
+// response (including this file's own test mocks, which don't model a comments GET distinctly
+// from a comment POST) is treated as "no comments" -- NOT a throttle false positive, since
+// `_hoursSinceLastComment` below falls back to `createdAt` when the list is empty, and a NaN
+// hoursSince (no createdAt either) always reads as "not throttled" -- preserving this function's
+// pre-2026-12-13 "just comment" behavior when the throttle signal is unavailable, rather than
+// silently going quiet. See memory/finding-watchdog-email-noise-2026-12-13.md.
+export async function listIssueComments({ fetchImpl = fetch, token, owner, repo, number, totalComments = 0 }) {
+  const perPage = 100;
+  const page = totalComments > perPage ? Math.ceil(totalComments / perPage) : 1;
+  const url = `https://api.github.com/repos/${owner}/${repo}/issues/${number}/comments?per_page=${perPage}&page=${page}`;
+  const res = await fetchImpl(url, { headers: ghHeaders(token) }).catch(() => null);
+  if (!res || !res.ok) return [];
+  const list = await res.json().catch(() => []);
+  return Array.isArray(list) ? list : [];
+}
+
+// Hours since the last throttle-relevant activity on an issue: the newest comment if any
+// exist, else the issue's own creation time. NaN (no createdAt either, or an invalid date)
+// reads as "not throttled" everywhere this is compared with `<`, since `NaN < anything` is
+// always false -- the safe default when the throttle signal can't be computed.
+function _hoursSinceLastComment(comments, createdAt, now) {
+  const last = comments.length ? comments[comments.length - 1].created_at : createdAt;
+  const lastMs = new Date(last).getTime();
+  return (now.getTime() - lastMs) / 3.6e6;
+}
+
 function buildBody({ label, latest, staleHours, thresholdHours, workflowFile }, isEscalation) {
   const footer = '\n\n---\n_Generated by [Claude Code](https://claude.ai/code) — scheduled-pull-watchdog_';
   const staleTxt = `**${label}** is ${staleHours === Infinity ? 'unreadable (no usable date found)' : `${staleHours.toFixed(1)}h stale`} — threshold is ${thresholdHours}h.`;
@@ -202,8 +287,63 @@ function buildBody({ label, latest, staleHours, thresholdHours, workflowFile }, 
  * calls. `deps.dryRun` — compute and report, but never actually call the GitHub API
  * (used by --dry-run and by tests that only want the detection half).
  */
+// Email+SMS (first detection) / email-only (throttled-through continued escalation) — see
+// this file's 2026-12-13 header comment. `notifyImpl` defaults to the real `postResend`
+// but is injectable so a test can assert on it without touching the network; the real
+// `postResend` itself already no-ops (returns false, no fetch) when RESEND_API_KEY is
+// unset, which is the case in every test/dry-run environment, so an un-stubbed call here
+// is safe by default, not just in principle.
+//
+// Per-stream immediate sends — kept as the DEFAULT path (used whenever a caller does not
+// pass `deps.collect`, e.g. every existing test that calls checkStream() directly) so
+// nothing that already depends on "one checkStream() call = one notifyImpl call" breaks.
+// main() below opts into the newer DIGEST path instead (see sendDigest()) by passing
+// `collect`, which these two helpers are never reached when present.
+async function _notifyFirstDetection(base, notifyImpl) {
+  const staleTxt = base.staleHours === Infinity ? 'unreadable (no usable date found)' : `${base.staleHours.toFixed(1)}h stale`;
+  const text = `Meridian: ${base.label} is ${staleTxt} (threshold ${base.thresholdHours}h). Automatically re-triggered ${base.workflowFile}.`;
+  await notifyImpl({ to: EMAIL_TO, subject: `🟡 Meridian scheduled pull may be stale: ${base.label}`, text }).catch(() => {});
+  await notifyImpl({ to: SMS_TO, subject: 'Meridian', text: text.length > 300 ? text.slice(0, 297) + '...' : text }).catch(() => {});
+}
+
+async function _notifyContinuedEscalation(base, issueNumber, notifyImpl) {
+  const staleTxt = base.staleHours === Infinity ? 'unreadable (no usable date found)' : `${base.staleHours.toFixed(1)}h stale`;
+  const text = `Meridian: ${base.label} is STILL ${staleTxt} (threshold ${base.thresholdHours}h) after the automatic retrigger — needs a human look. Issue #${issueNumber}.`;
+  await notifyImpl({ to: EMAIL_TO, subject: `🔴 Meridian scheduled pull still stale: ${base.label}`, text }).catch(() => {});
+}
+
+// ── Digest notification (added 2026-12-13, owner report — screenshot showing a flood of
+// one-email-per-stream alerts) ───────────────────────────────────────────────────────────
+// Three streams going stale in the SAME run used to produce three separate emails
+// back-to-back. main() now collects every notification-worthy stream from this run into one
+// array and sends ONE combined email (plus, only if at least one is a brand-new incident,
+// one combined SMS) instead. A muted stream (STREAMS' `notifyMuted` flag, e.g. the long-known
+// Cash Sheet/Sales Ledger outages, task #232) is never pushed here at all — checkStream()
+// still tracks it (GH issue, retrigger) but silences it from both the digest and the old
+// per-stream path, so it stops being the thing that pads out every digest forever.
+function _digestLine(e) {
+  const staleTxt = e.staleHours === Infinity ? 'unreadable (no usable date found)' : `${e.staleHours.toFixed(1)}h stale`;
+  const tag = e.kind === 'first' ? '🟡 NEW' : '🔴 STILL';
+  const issueTxt = e.issueNumber ? ` (issue #${e.issueNumber})` : '';
+  return `${tag} — ${e.label}: ${staleTxt} (threshold ${e.thresholdHours}h)${issueTxt}`;
+}
+
+export async function sendDigest(entries, notifyImpl = postResend) {
+  if (!entries || !entries.length) return;
+  const firstDetections = entries.filter(e => e.kind === 'first');
+  const subject = firstDetections.length
+    ? `🟡 Meridian: ${entries.length} scheduled pull${entries.length === 1 ? '' : 's'} may be stale`
+    : `🔴 Meridian: ${entries.length} scheduled pull${entries.length === 1 ? '' : 's'} still stale`;
+  const text = `Meridian scheduled-pull watchdog:\n${entries.map(_digestLine).join('\n')}`;
+  await notifyImpl({ to: EMAIL_TO, subject, text }).catch(() => {});
+  if (firstDetections.length) {
+    const smsText = `Meridian: ${firstDetections.length} new stale stream${firstDetections.length === 1 ? '' : 's'} (${firstDetections.map(e => e.label).join(', ')}).`;
+    await notifyImpl({ to: SMS_TO, subject: 'Meridian', text: smsText.length > 300 ? smsText.slice(0, 297) + '...' : smsText }).catch(() => {});
+  }
+}
+
 export async function checkStream(key, deps) {
-  const { fetchLatest, now = new Date(), token, owner, repo, fetchImpl = fetch, dryRun = false } = deps;
+  const { fetchLatest, now = new Date(), token, owner, repo, fetchImpl = fetch, dryRun = false, notifyImpl = postResend, collect } = deps;
   const streamMeta = STREAMS.find(s => s.key === key);
   const reg = PULL_REGISTRY[key];
   if (!streamMeta || !reg) return { key, action: 'unknown-stream' };
@@ -221,14 +361,38 @@ export async function checkStream(key, deps) {
 
   await ensureLabel({ fetchImpl, token, owner, repo, label: ISSUE_LABEL });
   const existing = await findOpenIssue({ fetchImpl, token, owner, repo, label: ISSUE_LABEL, title });
+  const muted = !!streamMeta.notifyMuted;
 
   if (!existing) {
     await dispatchWorkflow({ fetchImpl, token, owner, repo, workflowFile: reg.workflowFile });
     await createIssue({ fetchImpl, token, owner, repo, label: ISSUE_LABEL, title, body: buildBody(base, false) });
-    return { ...base, action: 'retriggered' };
+    if (!muted) {
+      if (collect) collect.push({ kind: 'first', ...base });
+      else await _notifyFirstDetection(base, notifyImpl);
+    }
+    return { ...base, action: 'retriggered', muted };
+  }
+
+  // Throttle continued escalation the same way sync-failure-watch.yml throttles its own
+  // continued-failure comments — at most one comment (and one email) per
+  // NOTIFY_THROTTLE_HOURS, not one every single detection cycle forever. A malformed/empty
+  // comments read or a missing `existing.created_at` makes hoursSince NaN, which always
+  // reads as "not throttled" (see _hoursSinceLastComment's own comment) — this stream's
+  // pre-2026-12-13 behavior of "just comment" whenever the throttle signal is unavailable.
+  // `totalComments: existing.comments` is the 2026-12-13 pagination fix (see
+  // listIssueComments' own header comment) — without it this always re-escalated on an issue
+  // past 100 comments, regardless of NOTIFY_THROTTLE_HOURS.
+  const comments = await listIssueComments({ fetchImpl, token, owner, repo, number: existing.number, totalComments: existing.comments });
+  const hoursSinceLast = _hoursSinceLastComment(comments, existing.created_at, now);
+  if (hoursSinceLast < NOTIFY_THROTTLE_HOURS) {
+    return { ...base, action: 'throttled', issueNumber: existing.number };
   }
   await commentOnIssue({ fetchImpl, token, owner, repo, number: existing.number, body: buildBody(base, true) });
-  return { ...base, action: 'escalated', issueNumber: existing.number };
+  if (!muted) {
+    if (collect) collect.push({ kind: 'continued', issueNumber: existing.number, ...base });
+    else await _notifyContinuedEscalation(base, existing.number, notifyImpl);
+  }
+  return { ...base, action: 'escalated', issueNumber: existing.number, muted };
 }
 
 // Recovery: close any open stale-issue for a stream that is fresh again — mirrors
@@ -262,10 +426,11 @@ async function main() {
   }
   const now = new Date();
   const fetchLatest = (reg, asOf) => fetchLatestDate(supabase, reg, asOf);
+  const collect = []; // batched into ONE digest send at the end (see sendDigest()'s header comment)
 
-  let staleCount = 0, retriggered = 0, escalated = 0;
+  let staleCount = 0, retriggered = 0, escalated = 0, throttled = 0, muted = 0;
   for (const key of Object.keys(PULL_REGISTRY)) {
-    const result = await checkStream(key, { fetchLatest, now, token, owner, repo });
+    const result = await checkStream(key, { fetchLatest, now, token, owner, repo, collect });
     if (result.action === 'paused') {
       if (DEBUG) console.log(`[watchdog] ${key}: paused (${result.pausedReason})`);
       continue;
@@ -276,11 +441,14 @@ async function main() {
       continue;
     }
     staleCount++;
-    if (result.action === 'retriggered') { retriggered++; console.log(`[watchdog] 🔔 ${result.label} stale (${result.staleHours.toFixed(1)}h > ${result.thresholdHours}h) — retriggered ${result.workflowFile}`); }
-    else if (result.action === 'escalated') { escalated++; console.log(`[watchdog] 🔴 ${result.label} STILL stale after a prior retrigger — escalated on issue #${result.issueNumber}`); }
+    if (result.muted) muted++;
+    if (result.action === 'retriggered') { retriggered++; console.log(`[watchdog] 🔔 ${result.label} stale (${result.staleHours.toFixed(1)}h > ${result.thresholdHours}h) — retriggered ${result.workflowFile}${result.muted ? ' (notify muted)' : ''}`); }
+    else if (result.action === 'escalated') { escalated++; console.log(`[watchdog] 🔴 ${result.label} STILL stale after a prior retrigger — escalated on issue #${result.issueNumber}${result.muted ? ' (notify muted)' : ''}`); }
+    else if (result.action === 'throttled') { throttled++; if (DEBUG) console.log(`[watchdog] ${result.label} still stale, issue #${result.issueNumber} already commented within ${NOTIFY_THROTTLE_HOURS}h — not re-commenting`); }
     else console.warn(`[watchdog] ${key}: unexpected action ${result.action}`);
   }
-  console.log(`[watchdog] ✓ checked ${Object.keys(PULL_REGISTRY).length} streams — ${staleCount} stale (${retriggered} retriggered, ${escalated} escalated)`);
+  await sendDigest(collect);
+  console.log(`[watchdog] ✓ checked ${Object.keys(PULL_REGISTRY).length} streams — ${staleCount} stale (${retriggered} retriggered, ${escalated} escalated, ${throttled} throttled, ${muted} muted, ${collect.length} in digest)`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

@@ -35,6 +35,7 @@ import { ModalShell, Z } from '../components/ModalShell.js';
 import { withAlpha } from './patch-heatmap.js';
 import { printHtml as printHtmlOverlay } from '../utils/print-html.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -125,10 +126,21 @@ function openPrintReport(html) {
 }
 
 // ── Panel ────────────────────────────────────────────────────────────────────
-export function TroubleshootingPanel({ onClose }) {
-  const [mode, setMode] = React.useState('user'); // 'user' | 'dev'
+export function TroubleshootingPanel({ onClose, userRole, isDeveloper }) {
+  // End-user-facing gate (owner report, live, 2026-12-13, same dispatch as the pipeline-internals
+  // banners elsewhere): DEVELOPER_SECTIONS above is exactly "warning/comment that refers to data
+  // pulls" -- token names, GitHub Actions workflow filenames, raw table names, Edge Function
+  // internals. This header comment used to document that the Developer toggle was DELIBERATELY
+  // left open to every role ("not just Owner/Admin") -- the owner's new, explicit, live
+  // instruction ("hide it from all users except admin/developer at this time") supersedes that
+  // earlier decision for this toggle specifically, same canSeePipelineDetail gate
+  // (engine/permissions.js) used everywhere else in this pass.
+  const canDev = canSeePipelineDetail(userRole, isDeveloper);
+  const [mode, setModeRaw] = React.useState('user'); // 'user' | 'dev'
+  const setMode = v => setModeRaw(canDev ? v : 'user');
+  const effectiveMode = canDev ? mode : 'user';
   const [q, setQ] = React.useState('');
-  const sections = mode === 'user' ? END_USER_SECTIONS : DEVELOPER_SECTIONS;
+  const sections = effectiveMode === 'user' ? END_USER_SECTIONS : DEVELOPER_SECTIONS;
 
   const filtered = React.useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -142,33 +154,35 @@ export function TroubleshootingPanel({ onClose }) {
   const seg = (val, label) => btn({
     onClick: () => setMode(val),
     style: { flex: 1, padding: '6px 10px', borderRadius: 6, cursor: 'pointer', fontSize: 11, fontWeight: 700,
-      border: '1px solid ' + (mode === val ? 'var(--amber)' : 'var(--bdr)'),
-      background: mode === val ? 'rgba(245,158,11,.14)' : 'transparent',
-      color: mode === val ? 'var(--amber)' : 'var(--text3)' },
+      border: '1px solid ' + (effectiveMode === val ? 'var(--amber)' : 'var(--bdr)'),
+      background: effectiveMode === val ? 'rgba(245,158,11,.14)' : 'transparent',
+      color: effectiveMode === val ? 'var(--amber)' : 'var(--text3)' },
   }, label);
 
   return h(ModalShell, {
     title: '🔧 Troubleshooting',
-    subtitle: h('span', null, 'End-user fixes and developer diagnostics for when something in Meridian looks wrong', h(InfoIcon, { articleKey: 'troubleshooting_guide' })),
+    subtitle: h('span', null, canDev ? 'End-user fixes and developer diagnostics for when something in Meridian looks wrong' : 'Fixes for when something in Meridian looks wrong', h(InfoIcon, { articleKey: 'troubleshooting_guide' })),
     onClose, maxWidth: 860, zIndex: Z.nested,
     bodyStyle: { padding: '14px 20px 20px', fontSize: '11px', lineHeight: 1.7 },
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8 } },
       btn({
-        onClick: () => openPrintReport(printHtml(mode === 'user' ? 'End User' : 'Developer', sections)),
+        onClick: () => openPrintReport(printHtml(effectiveMode === 'user' ? 'End User' : 'Developer', sections)),
         title: 'Print or save this mode as a PDF',
         style: { padding: '5px 10px', fontSize: 11, fontWeight: 700, background: 'transparent',
           color: 'var(--text3)', border: '1px solid var(--bdr)', borderRadius: 6, cursor: 'pointer' },
       }, '🖶 Print'),
     ),
   },
-    // Mode toggle
-    div({ style: { display: 'flex', gap: 8, marginBottom: 10 } },
+    // Mode toggle -- "🛠 Developer" only rendered for an admin/owner/is_developer viewer (see
+    // canDev above); everyone else never sees the toggle exists, same as the toggle not being
+    // there at all for them.
+    canDev && div({ style: { display: 'flex', gap: 8, marginBottom: 10 } },
       seg('user', '👤 End User'),
       seg('dev', '🛠 Developer')),
     // Search
     h('input', {
       value: q, onChange: e => setQ(e.target.value),
-      placeholder: mode === 'user' ? 'Search end-user fixes…' : 'Search developer diagnostics…',
+      placeholder: effectiveMode === 'user' ? 'Search end-user fixes…' : 'Search developer diagnostics…',
       style: { width: '100%', boxSizing: 'border-box', fontSize: 11, padding: '7px 10px',
         background: 'var(--surf2)', border: '1px solid var(--bdr)', borderRadius: 6,
         color: 'var(--text)', marginBottom: 14, fontFamily: 'inherit' },

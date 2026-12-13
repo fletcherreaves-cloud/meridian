@@ -120,9 +120,48 @@ export const STREAMS = [
   // same cadenceDays:1 as every other daily stream here.
   { key: 'onHand',       label: 'QSRSoft On-Hand (EOM count progress)', dsField: 'qsrOnHandFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM physical-count progress — items counted so far this cycle.' },
   { key: 'variance',     label: 'QSRSoft Variance Stat (EOM diagnosis)', dsField: 'qsrVarianceFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM count variance / raw-item detail used to diagnose FOB swings.' },
+  // 🔴 Shares the EXACT SAME chronic-staleness root cause as cashSheet/salesLedger below (own
+  // open issue #944, since 2026-08-29, never muted) -- all three are parsed by the same
+  // qsrsoft-email-parse.yml workflow, whose two daily baseline crons were being delivered by
+  // GitHub's native scheduler many hours late (root-caused + fixed 2026-12-13, task #232 --
+  // see cashSheet's comment below and memory/finding-qsrsoft-email-parse-dense-cron-collision-
+  // 2026-12-13.md). Left unmuted here deliberately -- #944 was never escalated to task #232's
+  // scope, and this fix should clear its staleness the same way it's expected to clear
+  // cashSheet/salesLedger's; re-check #944 once that's confirmed rather than muting it too.
   { key: 'glimpse',      label: 'Daily Glimpse (email)',        dsField: 'glimpseRows',       cadenceDays: 1, group: 'service', vendor: 'QSRSoft (emailed report)', what: 'Channel mix, OEPE/KVS speed-of-service and controls, parsed from the emailed Daily Glimpse report.' },
-  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls', vendor: 'QSRSoft (emailed report)', what: '3PO delivery mix, cash over/short and refunds, parsed from the emailed Cash Sheet report.' },
-  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales', vendor: 'QSRSoft (emailed report)', what: 'Digital/channel sales detail, parsed from the emailed Sales Ledger report.' },
+  // `notifyMuted`/`notifyMutedReason` (added 2026-12-13) -- distinct from `paused` above.
+  // `paused` means "deliberately silent by design, not an incident at all" (severity never
+  // computed as crit/warn, watchdog skips checking entirely). These two are the OPPOSITE: a
+  // real, ongoing incident (task #232, open since 2026-09-15/2026-10-22, 1900+/1700+ GitHub
+  // issue comments each) that IS still tracked -- stays crit/warn here, Stream Health still
+  // shows it, scheduled-pull-watchdog.mjs still retriggers the workflow and comments on the
+  // issue -- but stops PUSHING a notification about it (email/SMS) until the owner is ready to
+  // work it, per the owner's own "dial back the alerts, this is overkill" request. Read only by
+  // scheduled-pull-watchdog.mjs's checkStream(); streamFreshness()/worstStream() below are
+  // UNCHANGED by this flag on purpose -- the in-app checklist/badges still show the real
+  // severity, only the external push is silenced.
+  // 🔴 ROOT-CAUSED + FIX SHIPPED 2026-12-13 (task #232) -- still left `notifyMuted:true` for
+  // now, NOT because the cause is unknown anymore, but because recovery hasn't been OBSERVED
+  // yet (this fix needs the owner to run supabase/schema-external-heartbeat-email-parse-
+  // baseline-2026-12-13.sql, then a day or two of real GitHub Actions history to confirm the
+  // two baseline crons are landing close to on time again) -- per this repo's own "don't tell
+  // the owner something is probably fixed without verifying" rule. Root cause: NOT a vendor
+  // email stoppage and NOT a parser bug -- qsrsoft-email-parse.yml's own extra `*/30 * * * *`
+  // native schedule: entry (added 2026-11-29 for EOM acceleration, removed in this fix) was
+  // hammering GitHub's per-workflow schedule queue 48x/day, and the workflow's two REAL daily
+  // baseline crons (`0 18 * * *`/`0 21 * * *`, the only thing that produces an unconditional
+  // parse outside the 3-day EOM window) were being delivered many hours late as a result --
+  // measured directly from job logs: a `0 18` run landing at 08:44 UTC (9h+ late) and a `0 21`
+  // run at 10:40 UTC (13h+ late) on consecutive mornings, both of which DID successfully upsert
+  // real rows into cash_sheet_daily/sales_ledger_daily/daily_glimpse_daily once they ran --
+  // proving ingestion and parsing were never the problem, only WHEN GitHub chose to fire the
+  // trigger. Full measurement: memory/finding-qsrsoft-email-parse-dense-cron-collision-2026-12-13.md.
+  // REMOVE notifyMuted on BOTH entries below (and re-check #944/glimpse above) once GitHub
+  // Actions history shows the two baseline crons landing within ~1h of 18:00/21:00 UTC for a
+  // few consecutive days post-deploy -- do not remove it preemptively just because the cause is
+  // now understood.
+  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls', vendor: 'QSRSoft (emailed report)', what: '3PO delivery mix, cash over/short and refunds, parsed from the emailed Cash Sheet report.', notifyMuted: true, notifyMutedReason: 'Task #232, GitHub issue #1531 -- root-caused + fix shipped 2026-12-13 (GitHub schedule-queue delay on this workflow\'s own baseline crons, see memory/finding-qsrsoft-email-parse-dense-cron-collision-2026-12-13.md); still muted pending owner-run SQL + a few days of confirmed recovery, not because the cause is unknown.' },
+  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales', vendor: 'QSRSoft (emailed report)', what: 'Digital/channel sales detail, parsed from the emailed Sales Ledger report.', notifyMuted: true, notifyMutedReason: 'Task #232, GitHub issue #1263 -- root-caused + fix shipped 2026-12-13 (GitHub schedule-queue delay on this workflow\'s own baseline crons, see memory/finding-qsrsoft-email-parse-dense-cron-collision-2026-12-13.md); still muted pending owner-run SQL + a few days of confirmed recovery, not because the cause is unknown.' },
   { key: 'opsCash',      label: 'Ops Cash Sheet',               dsField: 'opsCashRows',       cadenceDays: 1, group: 'controls', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Cash handling / over-short detail from the Operations Report pull.' },
   { key: 'opsLabor',     label: 'Ops Labor Summary',            dsField: 'opsLaborRows',      cadenceDays: 1, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Labor hours and OT detail from the Operations Report pull.' },
   { key: 'opsService',   label: 'Ops Service Stats',            dsField: 'opsServiceRows',    cadenceDays: 1, group: 'service', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Speed-of-service stats from the Operations Report pull.' },
@@ -160,15 +199,30 @@ export const STREAMS = [
   { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
   { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
   // LifeLenz's own hourly Daily Activity Report (2026-11-17) -- standing in for the 'dar' entry
-  // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused. Rows
-  // carry a derived `dt` business-date (4am Central cutover), hence the dateField override --
-  // same shape as scheduleVariance/complianceAudit above. Same `group:'sales'` as the paused
-  // QSRSoft 'dar' entry so this stream's own freshness is checked independently (CLAUDE.md's
-  // per-stream, not pooled, staleness rule) without masking or being masked by it.
+  // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused.
+  // 🔴 FOUND LIVE 2026-12-13 (owner report: Live Ops showing stale DAR data, dispatch
+  // finding-lifelenz-dar-watchdog-dateCol-2026-12-13.md) -- this entry used to read
+  // `dateField: 'dt'`. `dt` IS the right join key for displaying this data (a derived business
+  // date, 4am Central cutover), but it is a `date` column (supabase/schema-lifelenz-dar.sql),
+  // day granularity only -- it does NOT move hour to hour the way an hourly-cadence freshness
+  // check needs. Parsed as that day's midnight UTC, `staleHours` for a stream whose pull is
+  // running PERFECTLY ON SCHEDULE still climbs from ~0 to >24h over the course of every single
+  // day, blowing past this stream's own 4h (cadenceHours:1 + CRIT_GRACE_HOURS:3) threshold for
+  // roughly 20 of every 24 hours -- a false-positive machine, not a real staleness signal. This
+  // is exactly what buried the one REAL ~8-day outage (2026-12-02 -> 2026-12-10) in 500+ noise
+  // escalation comments on GitHub issue #2114 (scheduled-pull-watchdog.mjs only retriggers ONCE
+  // per incident, then just comments forever) -- nobody could tell real staleness from the daily
+  // noise. Fix: key on `updatedAt` (camelCased `updated_at`, a real `timestamptz` the pull
+  // script sets to `now()` on every row of every run -- src/lib/supabase.js's loadLifeLenzDar()
+  // already maps it onto every row) instead of the business-date `dt` -- same fix pattern, same
+  // reasoning, as the `lifelenz` schedule entry's own 2026-11-30 `updated_at` fix above.
+  // Same `group:'sales'` as the paused QSRSoft 'dar' entry so this stream's own freshness is
+  // checked independently (CLAUDE.md's per-stream, not pooled, staleness rule) without masking
+  // or being masked by it.
   // cadenceHours (not cadenceDays) -- this pull genuinely runs hourly (lifelenz-dar-pull.yml's
   // own cron, '5 * * * *'), the one stream in this file that isn't daily. See
   // WARN_GRACE_HOURS/CRIT_GRACE_HOURS above for why cadenceDays:1 was wrong here.
-  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'dt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales', vendor: 'LifeLenz API', what: "LifeLenz's own hourly daily-activity feed — the compliant stand-in for QSRSoft's paused DAR pull." },
+  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'updatedAt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales', vendor: 'LifeLenz API', what: "LifeLenz's own hourly daily-activity feed — the compliant stand-in for QSRSoft's paused DAR pull." },
   // ⚠️ LifeLenz Payroll Readiness (task #85, 2026-11-04) is DELIBERATELY NOT added to this
   // array yet. This file's own standing invariant test (stream-freshness.test.js's "thresholds
   // are per-stream cadence + grace, not the old hardcoded 14 days") requires cadenceDays to be

@@ -18,6 +18,7 @@ import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from './patch-heatmap.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 
 // Dispatch #136 Part 1 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ chart.js/
@@ -689,7 +690,17 @@ function DriveThruLane({ sorted, station, activeLocs }) {
 }
 
 // ── Main panel ───────────────────────────────────────────────────────────────
-export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
+// `initialStation` (dispatch 2026-12-13, owner report: "we have an identified issue with KVS
+// timing and we are directing to DT Speed of service. Let's direct to KVS in this instance") --
+// one-shot deep-link seam, same shape as every other panel's `initialMode`/`initialScope` in
+// App.js (e.g. FOBAnalysisPanel's `initialMode`, SMGVoicePanel's `initialScope`). Lets a caller
+// that already knows WHICH station a finding is about (game-plan.js's RULE_PANEL_PARAMS,
+// KVS_USAGE_LOW -> {station:'kitchen'}) land here on that tab instead of this panel's own 'dt'
+// default -- validated against the real STATION_FIELDS keys below so a stale/bad value can never
+// desync the `station` state from what's actually selectable; falls back to 'dt' exactly as
+// before when omitted or invalid, so every existing caller (none pass it yet beyond the new
+// RULE_PANEL_PARAMS-driven ones) is unaffected.
+export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDeveloper, initialStation }) {
   // Dispatch #110 item 3 -- was a hardcoded PERIODS=[30d,60d,90d] <select>; now the shared
   // DateRangeControl (7/14/28/30/60/90/180 presets + custom start/end), matching security-panel.js/
   // forms-panel.js's own adoption. Default unchanged in spirit (was 90d).
@@ -708,7 +719,8 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
   // Dispatch #128 Part 3 -- which station drives Store Ranking + the trend/daypart charts. The
   // "Speed of Service by Station" boxes double as this selector (click to switch), so every
   // station gets DT's full interactive treatment, not just static avg boxes.
-  const [station,   setStation]   = React.useState('dt'); // 'dt' | 'fc' | 'kitchen' | 'bev'
+  const [station,   setStation]   = React.useState(() =>
+    STATION_FIELDS.some(f => f.key === initialStation) ? initialStation : 'dt'); // 'dt' | 'fc' | 'kitchen' | 'bev'
   // Owner ask 2026-12-10 ("build the drive-thru lane next") -- Store Ranking's alternate view.
   // 'table' stays the default (unchanged behavior); 'lane' is opt-in. See DriveThruLane below.
   const [storeViewMode, setStoreViewMode] = React.useState('table'); // 'table' | 'lane'
@@ -972,7 +984,11 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
         : div({ style:{ flex:1, overflowY:'auto', padding:'12px 16px', display:'flex',
             flexDirection:'column', gap:14 }},
 
-            fallbackSrcs.size > 0 && div({ style:{ fontSize:'10px', color:'var(--text3)',
+            // End-user-facing gate (owner report, live, 2026-12-13, same dispatch that gated the
+            // identical sentence in signals.js's HourlyDetail) -- internal pipeline commentary,
+            // admin/developer-only. See canSeePipelineDetail (engine/permissions.js). The "—"
+            // cells themselves render unaffected either way.
+            fallbackSrcs.size > 0 && canSeePipelineDetail(userRole, isDeveloper) && div({ style:{ fontSize:'10px', color:'var(--text3)',
               background:'var(--surf2)', border:'.5px solid var(--bdr)', borderRadius:'var(--r)',
               padding:'7px 10px' }},
               "QSRSoft's own DAR pull has been paused since 2026-11-16 (compliance) — some hours in this window are sourced from " +

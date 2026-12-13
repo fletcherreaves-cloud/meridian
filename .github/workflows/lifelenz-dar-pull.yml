@@ -29,6 +29,19 @@ on:
         required: false
         default: '0'
 
+# Added 2026-12-13 -- a pg_cron heartbeat (supabase/schema-external-heartbeat-lifelenz-dar-
+# pull-2026-12-13.sql) now also dispatches this workflow hourly as a backstop for GitHub's
+# own documented unreliable scheduled triggers (measured live: this workflow's own `schedule:`
+# cron above was firing naturally only 1-3 times per 24h, not the nominal 24, confirmed via
+# the Actions API's `event` field). `cancel-in-progress: false` means a GitHub-cron run and a
+# pg_cron-dispatched run landing close together queue instead of racing; the pull itself is
+# idempotent (upsert on loc,start_time -- scripts/lifelenz-dar-pull.mjs's upsertRows()) either
+# way, so a harmless duplicate run is not a correctness risk. Same pattern already proven for
+# qsrsoft-dar-pull.yml/qsrsoft-ops-pull.yml (schema-external-heartbeat-pgcron-2026-11-11.sql).
+concurrency:
+  group: lifelenz-dar-pull-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   pull:
     runs-on: ubuntu-latest

@@ -98,6 +98,23 @@ export function computeCuratedHomeReady({ cloudStreamsReady, laborMergeSettled, 
   return !!(cloudStreamsReady && laborMergeSettled && t3Settled && peaksSvcSettled);
 }
 
+// Maps a client-side detectType() type string to the pending_reports.report_type value
+// scripts/qsrsoft-email-parse.mjs's HANDLERS object actually recognizes, for types whose cloud
+// sync depends entirely on that server-side processor (no direct client-side save function).
+// detectType() tags these 'dar'/'pmix' (its own internal vocabulary); HANDLERS only has
+// 'dar-manual'/'pmix-manual'. The processor's own query is
+// `.in('report_type', Object.keys(HANDLERS))`, so an uncorrected 'dar'/'pmix' row is never even
+// selected — not attempted, not errored, just silently invisible forever. Found 2026-12-13: 23
+// browser-uploaded DAR files sat in pending_reports for days, 0 ever processed, because of
+// exactly this. Every other manual type (ops/ctrl/labor/fob/register-audit) already saves
+// directly to its own table client-side and never depends on this path, so this mismatch never
+// mattered for them.
+export function cloudSyncReportTypeFor(detectedType) {
+  if (detectedType === 'dar') return 'dar-manual';
+  if (detectedType === 'pmix') return 'pmix-manual';
+  return detectedType;
+}
+
 export const lazyPanel = (importFn, panelName) => {
   const Inner = React.lazy(() => importFn().catch((err) => {
     try {
@@ -588,11 +605,11 @@ const SCHED_TABS = [
 // -- same "would this verification still pass if reverted" standing rule dispatch16 sets: a test
 // that only imported ScheduleRetentionSection directly could pass unchanged with the SCHED_TABS
 // wiring deleted.
-export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onClose, onPayEventSaved }) {
+export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onClose, onPayEventSaved, userRole, isDeveloper }) {
   const allowed = SCHED_TABS.filter(t => !perm || perm(t.perm));
   const first = (allowed[0] && allowed[0].id) || 'scheduling';
   const [tab, setTab] = useState(initialTab && allowed.some(t => t.id === initialTab) ? initialTab : first);
-  const common = { ds, stores, settings, onClose, embedded: true, onPayEventSaved };
+  const common = { ds, stores, settings, onClose, embedded: true, onPayEventSaved, userRole, isDeveloper };
   const active =
     tab === 'analytics' ? h(LaborAnalyticsPanel, common) :
     tab === 'payevents' ? h(PayEventsReportPanel, common) :
@@ -1773,6 +1790,18 @@ function App() {
   // above). visitReadyInit stays local state (still passed through as initialScope).
   const [visitReadyInit,setVisitReadyInit]=useState(null);  // scope from a saved report (My Reports)
   const [smgVoiceInit,setSmgVoiceInit]=useState(null);       // scope from a saved report (My Reports) -- SMG VOICE report-subscriptions slice
+  // dtSosInitialStation/securityInitialScope/securityInitialDomain (2026-12-13, owner ask:
+  // "take users exactly to what matters, don't make them hunt it down") -- one-shot deep-link
+  // targets for DTSpeedOfServicePanel/SecurityPanel, same shape as every other *Init state on
+  // this page (eomInitialMode, fobAnalysisInitialMode, smgVoiceInit above). Set by `onNav`'s
+  // optional second `params` argument (see its own comment at the CuratedHomePanel render call
+  // below) whenever a RULE_PANEL_PARAMS-bearing finding or a per-store chip (curated-home.js/
+  // bridge-view.js/game-plan-view.js's StoreChip) names a specific station/domain/store rather
+  // than just a panel id. Reset to null on each panel's own onClose so a later, ordinary open
+  // doesn't inherit a stale deep-link target.
+  const [dtSosInitialStation,setDtSosInitialStation]=useState(null);
+  const [securityInitialScope,setSecurityInitialScope]=useState(null);
+  const [securityInitialDomain,setSecurityInitialDomain]=useState(null);
   const [weeklyCountStatusInit,setWeeklyCountStatusInit]=useState(null); // scope from a saved report (My Reports) -- Weekly Count Status
   const [showSchedSum,  setShowSchedSum]  =useState(false); // Weekly Schedule Summary
   // showDICompare — Dispatch27: replaced by routePanel==='dicompare' (see routePanel above).
@@ -4301,6 +4330,7 @@ function App() {
     eventsView, calInitScope, fobAnalysisInitialMode, rankingDefault,
     leaderboardMode, briefScope, visitReadyInit, weeklyCountStatusInit,
     smgVoiceInit, tqInitialType,
+    dtSosInitialStation, securityInitialScope, securityInitialDomain,
   });
   const restoreDestination = (dest) => {
     if (!dest) return;
@@ -4325,6 +4355,9 @@ function App() {
     setWeeklyCountStatusInit(dest.weeklyCountStatusInit);
     setSmgVoiceInit(dest.smgVoiceInit);
     setTqInitialType(dest.tqInitialType);
+    setDtSosInitialStation(dest.dtSosInitialStation);
+    setSecurityInitialScope(dest.securityInitialScope);
+    setSecurityInitialDomain(dest.securityInitialDomain);
     setView(dest.view);
     setRoutePanel(dest.routePanel);
     pushRoute(dest.routePanel || null); // keep the URL in sync, same contract goRoute/pushRoute keep elsewhere
@@ -4902,9 +4935,10 @@ function App() {
             loaded.push({name:file.name,type,saveErr:_mtUndetected
               ?`Monthly targets: couldn't detect which month this is for (${_mtUndetected.storeCount} stores parsed, kept in this session only — not saved to the database). Rename the file to include the month, e.g. "October 2026 - Restaurant Projections.xlsx", and re-upload.`
               :null});
-            // Cloud sync — upload raw file so other devices can auto-ingest it
+            // Cloud sync — upload raw file so other devices can auto-ingest it. See
+            // cloudSyncReportTypeFor()'s own header comment for why this mapping exists.
             if(supabase&&!file._pendingId&&!file._manualSyncId&&type.type!=='unknown')
-              uploadReportFile(file,type.type).then(rec=>_markSynced(rec?.id)).catch(()=>{});
+              uploadReportFile(file,cloudSyncReportTypeFor(type.type)).then(rec=>_markSynced(rec?.id)).catch(()=>{});
           }
         }
       }catch(e){
@@ -5700,7 +5734,7 @@ function App() {
     div({style:{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',minWidth:0}},
 
       h(SwingAlarm, { items: swingItems, acks: swingAcks, onAck: ackSwing, contextFor: swingContextFor,
-        metricContextFor: swingMetricContextFor, freshness: swingFreshness,
+        metricContextFor: swingMetricContextFor, freshness: swingFreshness, userRole: effectiveRole, isDeveloper,
         onOpenStore: (loc) => { const st=(stores||[]).find(x=>String(x.loc)===String(loc)); if(st) goStore(st); },
         onOpenPanel: () => goRoute('signals') }),
 
@@ -5812,7 +5846,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -5853,6 +5887,15 @@ function App() {
           // default LiveOps tab, so the click goes straight to the finding instead of making
           // the operator find the tab themselves.
           else if(modal==='scanner')perm('analytics.store')&&(setSignalsTab('scanner'),goRoute('signals'));
+          // 🔴 FOUND LIVE 2026-12-13 (owner report: "priority brief button does not work") --
+          // this handler is a SEPARATE, narrower onOpenModal passed specifically to AtAGlance,
+          // distinct from the shell-level onOpenModal above (line ~5473) that already has a
+          // 'priority-brief' case (perm 'analytics.district', same gate as DistrictPriorityBrief's
+          // documented intended role set). The Intelligence Summary tile's "🎯 Priority Brief →"
+          // button (at-a-glance.js) calls this SAME onOpenModal prop with 'priority-brief', but
+          // this handler never had a matching case -- every if/else-if branch missed, nothing
+          // happened, no error either. Added here to match the shell handler's exact gate.
+          else if(modal==='priority-brief')perm('analytics.district')&&setShowPriorityBrief(true);
         }}),
       view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,dateRange,userEvents,onSelectStore:goStore}),
       // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,
@@ -5922,7 +5965,7 @@ function App() {
       // renders unwrapped below now, same shape as sched-hub. count-cycle (its own seventh entry
       // in this batch) was retired by dispatch #189, folded into eom-dashboard as a tab — see
       // eomInitialMode below.
-      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents}),
+      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents,userRole:effectiveRole,isDeveloper}),
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
       routePanel==='planning'&&h(PlanningHubPanel,{ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
@@ -6027,7 +6070,9 @@ function App() {
         subtitle:h(InfoIcon,{articleKey:'security_panel_guide'}),
         onBack:()=>goBack(),
         bodyStyle:{display:'flex',flexDirection:'column'},
-      }, h(SecurityPanel,{userRole:effectiveRole,viewAsScope,assignmentRows:ds?.assignmentRows,onClose:()=>goBack()})),
+      }, h(SecurityPanel,{userRole:effectiveRole,viewAsScope,assignmentRows:ds?.assignmentRows,
+        initialScope:securityInitialScope,initialDomain:securityInitialDomain,
+        onClose:()=>{setSecurityInitialScope(null);setSecurityInitialDomain(null);goBack();}})),
       routePanel==='access-log'&&h(RoutePanelShell,{
         title:'🪪 Access Log',
         onBack:()=>goBack(),
@@ -6054,9 +6099,9 @@ function App() {
       // Signals case just above (and for MorningBriefPanel/CuratedHomePanel below) -- no new
       // prop plumbing needed.
       routePanel==='live-ops'&&h(RoutePanelShell,{
-        title:'⚡ Live Ops',
+        title:'⚡ Daily Activity Feed',
         onBack:()=>goBack(),
-      }, h(LiveOpsPanel,{darRows,refreshDar})),
+      }, h(LiveOpsPanel,{darRows,refreshDar,userRole:effectiveRole,isDeveloper})),
       routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
@@ -6086,7 +6131,28 @@ function App() {
       // loadLaborRows() merge, T3, and the peaksSvcRows lazy-fill all race it independently);
       // `curatedHomeReady` ANDs in all three without changing what `cloudStreamsReady` itself
       // means for PerformanceReviewsPanel above, which keeps its original timing untouched.
-      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,onNav:v=>goRoute(v),userName,dataReady:curatedHomeReady})),
+      }, h(CuratedHomePanel,{ds,settings,role:effectiveRole,viewAsScope,darRows,
+        // onNav (dispatch 2026-12-13) -- optional 2nd `params` arg, threaded all the way down
+        // through BridgeFormat/GamePlanFormat/PatchPlanFormat/OperatorLedgerFormat's DrillLink/
+        // ActionsCard/TodaysPatternCard buttons AND their per-store StoreChip clicks (game-plan.js's
+        // RULE_PANEL_PARAMS supplies station/domain by ruleId; StoreChip adds the specific `loc`).
+        // Turns it into the one-shot deep-link state each destination panel's render call below
+        // actually reads (DTSpeedOfServicePanel's initialStation, SecurityPanel's initialScope/
+        // initialDomain, SMGVoicePanel's existing smgVoiceInit) -- never a new routing mechanism,
+        // just feeding the seams those panels already (or now) expose. Every existing call site
+        // that still calls onNav(id) with no 2nd arg behaves exactly as before (params undefined).
+        onNav:(v,params)=>{
+          if (params) {
+            if (v==='dt-sos' && params.station) setDtSosInitialStation(params.station);
+            if (v==='security') {
+              if (params.domain) setSecurityInitialDomain(params.domain);
+              if (params.loc) setSecurityInitialScope(params.loc);
+            }
+            if (v==='smg-voice' && params.loc) setSmgVoiceInit(params.loc);
+          }
+          goRoute(v);
+        },
+        userName,dataReady:curatedHomeReady})),
       // Dispatch #205 (URL migration batch 2) — one-pager/visit-readiness/graded-visits/
       // operator-summary/delivery-mix carry RoutePanelShell inside their own component (same
       // "shell inside the component" pattern as above-store/ranking/perf-reviews/fob-analysis
@@ -6128,7 +6194,7 @@ function App() {
         onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
       }, h(FormsCompletionPanel,{stores:scopedStores,userRole:effectiveRole,onClose:()=>goBack()})),
-      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
       routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
@@ -6144,7 +6210,7 @@ function App() {
       // routes elsewhere for the calendar/visit-readiness/above-store branches — a second
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
-      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>goBack()}),
+      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>{setDtSosInitialStation(null);goBack();},userRole:effectiveRole,isDeveloper,initialStation:dtSosInitialStation}),
       routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='inventory'&&h(InventoryIntelligence,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goBack()}),
@@ -6373,7 +6439,7 @@ function App() {
       onClose:()=>setShowWorkflow(false),
       onStartTour:()=>{setShowWorkflow(false);resetTutorial();setShowTutorial(true);},
     }),
-    showTroubleshoot&&h(TroubleshootingPanel,{onClose:()=>setShowTroubleshoot(false)}),
+    showTroubleshoot&&h(TroubleshootingPanel,{onClose:()=>setShowTroubleshoot(false),userRole:effectiveRole,isDeveloper}),
     // showBrief — Dispatch #205: moved to the routePanel gate in the main content area
     // (wrapped directly in RoutePanelShell there; see routePanel==='brief' — LocationBrief had
     // no internal chrome to strip, same treatment as security/signals under dispatch #192).

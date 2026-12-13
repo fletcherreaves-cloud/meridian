@@ -11,8 +11,8 @@ import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constan
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
-import { withAlpha } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { alertTone } from '../components/PersonBadge.js';
 
 const h = React.createElement;
 const BAND = { 'ready': { c: '#10b981', l: 'Ready' }, 'watch': { c: '#f59e0b', l: 'Watch' }, 'at-risk': { c: '#ef4444', l: 'At risk' } };
@@ -35,9 +35,21 @@ const fsBadge = s => (s.fsSource === 'ecosure' ? FS_ECO : FS)[s.fsFlag];
 // already a 1:1 match for meridian.css's good/warn/crit tokens, so this just redirects the
 // on-screen badges from the old ~18% alpha tint to the new solid-fill classes. 'unknown' isn't a
 // severity, so it falls back to a solid neutral gray rather than joining the crit/warn/good set.
+// ⚠️ Daybreak crispening pass (2026-12-13) — this map was reading `var(--good)`/`var(--warn)`
+// directly, the exact AA-contrast bug the Solid-fill "Pastel vs Pop" pass (v6.035,
+// memory/plan-daybreak-rollout-2026-12-09.md) found and fixed for `StatusPill` by introducing
+// `--good-fill`/`--warn-fill`: `--good`/`--warn` are overridden to darker, TEXT/BORDER-tuned
+// values in `html[data-theme="daybreak"][data-mode="light"]` (the DEFAULT theme/mode) —
+// `#06231a` text on that darker `--good` (#15803D) measures 3.31:1, `#1a1200` on that darker
+// `--warn` (#B45309) measures 3.70:1, both below the 4.5:1 AA floor at this size — and this
+// panel's live ready/watch/at-risk badges were rendering exactly that failing pair on the
+// default theme, not a dormant unused class like `.badge-ok`/`.badge-warn` in meridian.css.
+// `--good-fill`/`--warn-fill` are the fixed, theme-independent values (`--good-fill:#10b981`,
+// `--warn-fill:#f59e0b` — meridian.css `:root`) `StatusPill` already uses; swapping to them here
+// is the same fix, applied to the one other live call site that had the bug.
 const BADGE_FILL = {
-  '#10b981': { bg: 'var(--good)', fg: 'var(--on-good-fill)' },
-  '#f59e0b': { bg: 'var(--warn)', fg: 'var(--on-gold-fill)' },
+  '#10b981': { bg: 'var(--good-fill)', fg: 'var(--on-good-fill)' },
+  '#f59e0b': { bg: 'var(--warn-fill)', fg: 'var(--on-gold-fill)' },
   '#ef4444': { bg: 'var(--crit-fill)', fg: 'var(--on-crit-fill)' },
   '#6b7280': { bg: '#6b7280', fg: '#fff' },
 };
@@ -152,7 +164,13 @@ function printStoreReport(s) {
 // this banner is the one place that explains why, so every row doesn't have to repeat it.
 function SuspensionBanner({ susp, inCureCount }) {
   if (!susp) return null;
-  return h('div', { style: { fontSize: 11.5, color: '#111', lineHeight: 1.6, marginBottom: 14, padding: '10px 12px', background: '#fff3cd', border: '.5px solid #e0c060', borderRadius: 8, display: 'flex', gap: 8, alignItems: 'flex-start' } },
+  // Daybreak pass (2026-12-13) -- was a hardcoded, non-token `#fff3cd`/`#111` pastel-yellow card,
+  // not a theme token at all (so it rendered an unchanged bright-yellow-on-black-text box even on
+  // a dark surface) -- the "never ad-hoc colors, never hardcode outside the token system" rule
+  // CLAUDE.md's theme section already states, applied here to a card that had never been checked
+  // against it. Now the same warn-tone solid fill every other converted banner in this pass uses.
+  const { bg, fg } = alertTone('warn');
+  return h('div', { style: { fontSize: 11.5, color: fg, lineHeight: 1.6, marginBottom: 14, padding: '10px 12px', background: bg, borderRadius: 8, display: 'flex', gap: 8, alignItems: 'flex-start' } },
     h('span', { style: { fontSize: 15 } }, '⏸'),
     h('div', null,
       h('b', null, susp.label), ` — ${susp.reason} `,
@@ -227,19 +245,28 @@ function StoreRow({ s, suspended, expanded, onToggle }) {
         !suspended && s.verdict && h('div', { style: { fontSize: 11, fontWeight: 600, color: b.c, marginTop: 2 } }, s.verdict),
         h('div', { style: { display: 'flex', gap: 6, marginTop: 3, alignItems: 'center', flexWrap: 'wrap' } },
           suspended
-            ? h('span', { style: { fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 4, color: suspColor, background: withAlpha(suspColor, '22') } }, 'Suspended — no visit scheduled')
+            // Daybreak crispening (2026-12-13) — was a 13%-alpha tint of suspColor over its own
+            // text color (the exact faded/pastel shape this pass targets); suspColor isn't one
+            // of BAND/FS's severity hex keys, so badgeFill's own fallback (solid fill, white
+            // text) applies here, same as everywhere else in this row already reads its badge
+            // colors through badgeFill rather than hand-rolling a background.
+            ? h('span', { style: { fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 4, color: badgeFill(suspColor).fg, background: badgeFill(suspColor).bg } }, 'Suspended — no visit scheduled')
             : h('span', { style: { fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 4, color: badgeFill(b.c).fg, background: badgeFill(b.c).bg } }, b.l),
           h('span', { style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 4, color: badgeFill(fs.c).fg, background: badgeFill(fs.c).bg } }, fs.l),
           s.coverage < 1 && h('span', { style: { fontSize: 9, color: 'var(--text3)' } }, (s.coverage * 100).toFixed(2) + '% data'),
           s.lastVisit && h('span', { style: { fontSize: 9, color: 'var(--text3)' } }, `last ${s.lastVisit.type || 'visit'} ${s.lastVisit.score.toFixed(2)}%${s.lastVisit.pass === false ? ' ✗' : ''}`),
           // Critical fail count surfaced SEPARATELY from score, per the EcoSure finding's own
           // explicit instruction — a store can rank well on score while holding a critical.
-          s.lastVisit?.criticalFailCount > 0 && h('span', { title: 'Critical fail(s) on the last EcoSure visit — cited regardless of overall score', style: { fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 4, color: '#ef4444', background: '#ef444422' } }, `⚠ ${s.lastVisit.criticalFailCount} critical`),
+          // Daybreak crispening (2026-12-13) — these three badges were hardcoded hex + a '22'
+          // alpha suffix (the same faded/pastel shape already converted above and app-wide);
+          // '#ef4444'/'#f59e0b' are already real keys in BADGE_FILL above, so this reuses it
+          // rather than hand-rolling a 4th hex-alpha pair in the same row.
+          s.lastVisit?.criticalFailCount > 0 && h('span', { title: 'Critical fail(s) on the last EcoSure visit — cited regardless of overall score', style: { fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 4, color: badgeFill('#ef4444').fg, background: badgeFill('#ef4444').bg } }, `⚠ ${s.lastVisit.criticalFailCount} critical`),
           // Inferred, never official — see computeProcessToCureStatus's own comment for exactly
           // what this can and cannot see. Shown even while suspended=true for this store, since
           // the whole point is that this store is the exception to the suspension.
-          s.processToCure?.inCure && h('span', { title: s.processToCure.qualifyingVisits.map(v => `${v.dateISO} ${v.reason}`).join(' · '), style: { fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 4, color: '#ef4444', background: '#ef444422' } }, `⚠ Process to Cure (inferred, ${s.processToCure.count} qualifying visits)`),
-          !s.processToCure?.inCure && s.processToCure?.mandatorySupportVisitDue && h('span', { title: s.processToCure.qualifyingVisits.map(v => `${v.dateISO} ${v.reason}`).join(' · '), style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 4, color: '#f59e0b', background: '#f59e0b22' } }, 'Mandatory support visit due (inferred)'))),
+          s.processToCure?.inCure && h('span', { title: s.processToCure.qualifyingVisits.map(v => `${v.dateISO} ${v.reason}`).join(' · '), style: { fontSize: 9, fontWeight: 800, padding: '1px 6px', borderRadius: 4, color: badgeFill('#ef4444').fg, background: badgeFill('#ef4444').bg } }, `⚠ Process to Cure (inferred, ${s.processToCure.count} qualifying visits)`),
+          !s.processToCure?.inCure && s.processToCure?.mandatorySupportVisitDue && h('span', { title: s.processToCure.qualifyingVisits.map(v => `${v.dateISO} ${v.reason}`).join(' · '), style: { fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 4, color: badgeFill('#f59e0b').fg, background: badgeFill('#f59e0b').bg } }, 'Mandatory support visit due (inferred)'))),
       h('div', { style: { display: 'flex', gap: 8 } },
         ...STATS.map(([key]) => h(StatCol, { key, sc: s.subs[key].score }))),
       h('div', { style: { width: DAYS_SINCE_W, textAlign: 'center', fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--text2)' } },
@@ -247,7 +274,14 @@ function StoreRow({ s, suspended, expanded, onToggle }) {
       h('span', { style: { width: CHEVRON_W, textAlign: 'center', color: 'var(--text3)', fontSize: 11 } }, expanded ? '▲' : '▼')),
     expanded && h('div', { style: { padding: '4px 12px 12px 56px' } },
       h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 9 } },
-        s.why && h('div', { style: { flex: 1, fontSize: 11, color: 'var(--text)', lineHeight: 1.5, padding: '8px 10px', background: b.c + '10', border: '.5px solid ' + b.c + '33', borderRadius: 6 } },
+        // Daybreak crispening (2026-12-13) — was a whole-box 6%-alpha tint of the band color
+        // (nearly invisible on a light surface, the exact bug class the white-alpha ratchet
+        // guards against for the white case and this ticket targets more broadly for any color).
+        // Same "neutral surface + solid left accent bar" shape already applied repeatedly
+        // elsewhere (at-a-glance.js's Labor/FOB rows, item.alert row, FlagBadge, etc.) — the
+        // band color stays legible as an accent bar + the "Why:" label, not smeared across a
+        // washed-out background.
+        s.why && h('div', { style: { flex: 1, fontSize: 11, color: 'var(--text)', lineHeight: 1.5, padding: '8px 10px', background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderLeft: '3px solid ' + b.c, borderRadius: 6 } },
           h('span', { style: { fontWeight: 700, color: b.c } }, 'Why: '), s.why),
         h('button', { className: 'btn btn-sm', title: 'Print / PDF a coaching one-pager for this store', style: { fontSize: 10, flexShrink: 0, whiteSpace: 'nowrap' }, onClick: (e) => { e.stopPropagation(); printStoreReport(s); } }, '📄 Coaching report')),
       h('div', { style: { fontSize: 9, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 5 } }, 'Top risk drivers (actual vs target)'),

@@ -36,7 +36,7 @@ import {
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
-  saveFeatureRequest, stagePendingInvite,
+  saveFeatureRequest, stagePendingInvite, loadPendingInvites, loadQsrPayPeriods,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
   mergeProfiles,
@@ -49,6 +49,11 @@ import {
   daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
+  inviteAcceptanceReport, payrollManualEntryList, currentOpenPayPeriod,
+  inviteAcceptanceReportCsvRows, payrollManualEntryListCsvRows,
+  timeOffAtRiskReportCsvRows, timeOffAdminActionReport, timeOffAdminActionReportCsvRows,
+  managerResponseTimeReport, managerResponseTimeReportCsvRows,
+  overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
@@ -4913,7 +4918,7 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, hireDates = [], profileRosterDates = [], benefitTiers = [] }) {
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [] }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
@@ -4959,6 +4964,12 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // owner ask, 2026-12-06: "need to be able to see where i denied it in a report so it can be
   // managed, undone or just reviewed."
   const deniedCount = requests.filter(r => r.status === 'denied').length;
+  // Live stale-invite count for the Invite Status sub-nav label -- same join inviteAcceptanceReport
+  // itself does, computed once here off the already-loaded pendingInvites/profiles/lastLogins
+  // rather than a second ad-hoc pass, so the label can never disagree with what the tab shows.
+  const inviteReport = useMemo(() => inviteAcceptanceReport({ pendingInvites, profiles, lastLogins }),
+    [pendingInvites, profiles, lastLogins]);
+  const staleInviteCount = inviteReport.counts.stale;
   const REPORTS_SECTIONS = [
     { id: 'snapshot', label: 'Snapshot' },
     { id: 'eligibility', label: 'Eligibility' },
@@ -4971,10 +4982,34 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     // + YTD usage + upcoming + denials + at-risk-of-forfeiture together for the current scope;
     // every other number here is still computed by Balances Report/Detail's own engine functions.
     { id: 'comprehensive', label: 'PTO Summary' },
+    // At-Risk of Forfeiture (Rowan's reports-scoping pass, owner-approved 2026-12-13) -- promoted
+    // out of Balances Report's own collapsed banner into its own scope-tiered report (see
+    // AdminAtRiskTab below). No live count in the tab label, same convention its scope-tiered
+    // siblings (Snapshot/Eligibility/Balances Report/PTO Summary/Detail) already follow -- those
+    // only ever show a count once a scope is actually chosen, never in the sub-nav itself.
+    { id: 'atrisk', label: 'At Risk of Forfeiture' },
     { id: 'detail', label: 'Detail' },
+    // Manager Response-Time (same 2026-12-13 pass) -- time-to-decision per approver.
+    { id: 'responsetime', label: 'Manager Response Time' },
+    // Overlapping Absences (owner-approved 2026-12-13, after reviewing the plan -- the cheap
+    // "flag 2+ people out at one store/day" version; see overlappingAbsencesReport()'s own header
+    // comment in engine/time-off.js for why it's named this and not "Coverage Gaps").
+    { id: 'coverage', label: 'Overlapping Absences' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
+    // Invite Status (owner ask, 2026-12-07, built 2026-12-12) -- who's been invited, who's
+    // accepted, who's overdue. Label flags a live stale-invite count the same way Denied
+    // Requests/Sync Exceptions already flag theirs, so there's a reason to open the tab without
+    // having to check it "just in case."
+    { id: 'invites', label: staleInviteCount ? `Invite Status · ${staleInviteCount}` : 'Invite Status' },
+    // Payroll Entry List (owner ask, 2026-12-07, built 2026-12-12) -- the per-pay-period
+    // approved-request list Molly keys into LifeLenz by hand.
+    { id: 'payroll', label: 'Payroll Entry List' },
     { id: 'audit', label: 'Audit Log' },
+    // Admin Actions (same 2026-12-13 pass) -- admin-initiated-only filter over the same audit log,
+    // scoped by location tier + date range (unlike Audit Log above, which is deliberately
+    // unscoped -- see that tab's own header comment on why).
+    { id: 'adminactions', label: 'Admin Actions' },
   ];
 
   function pickTier(nextTier) {
@@ -5035,10 +5070,13 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // not eagerly for every Reports session. Unfiltered by status here -- that's each report's own
   // onscreen choice (AdminDetailReportTab); this feeds the shared scope card's "N requests" count,
   // which describes the SCOPE, not whichever status filter happens to be selected right now.
+  // Manager Response Time (2026-12-13 pass) reads the SAME copy -- it needs the identical
+  // decidedByActorId join Detail's own timeOffDetailReport() produces, so it shares this load
+  // rather than fetching a second copy of the same rows.
   const [detailAuditLog, setDetailAuditLog] = useState([]);
   const [loadingDetailLog, setLoadingDetailLog] = useState(true);
   useEffect(() => {
-    if (section !== 'detail') return;
+    if (section !== 'detail' && section !== 'responsetime') return;
     let alive = true;
     setLoadingDetailLog(true);
     loadTimeOffAuditLog({ limit: 1000 }).then(rows => { if (alive) { setDetailAuditLog(rows); setLoadingDetailLog(false); } });
@@ -5194,8 +5232,8 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
     h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive') && scopeCard,
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive') && scopeStructureCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
       requests, balances, policies, roster,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
@@ -5208,6 +5246,18 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     }),
     section === 'comprehensive' && h(AdminComprehensiveReportTab, {
       report: comprehensiveReport, nameOf, storeLabelOf, scopeLabel, year, carryoverNote, onOpenPerson,
+    }),
+    section === 'atrisk' && h(AdminAtRiskTab, {
+      report, nameOf, storeLabelOf, scopeLabel, scopeNoun, carryoverNote, year, onOpenPerson,
+    }),
+    section === 'responsetime' && h(AdminResponseTimeTab, {
+      requests, auditLog: detailAuditLog, loadingLog: loadingDetailLog, nameOf,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
+    }),
+    section === 'coverage' && h(AdminCoverageRiskTab, {
+      requests, nameOf, storeLabelOf,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
+      isIndividualTier: !!individualPersonId,
     }),
     section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -5402,7 +5452,86 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
+    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson }),
+    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
+    section === 'adminactions' && h(AdminActionAuditTab, {
+      requests, roster, nameOf, storeLabelOf, onOpenPerson,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
+    }),
+  );
+}
+
+// At-Risk-of-Forfeiture report (item 2, Rowan's reports-scoping pass, owner-approved
+// 2026-12-13) -- standalone promotion of the collapsed banner + "View people" toggle that has
+// lived inside Balances Report since 2026-12-07 (report.atRisk/atRiskCount/carryoverRule/
+// carryoverCapDays, all computed by timeOffUtilizationReport() -- see that function's own header
+// comment, engine/time-off.js, for the real forfeiture math). Near-zero new logic here, per the
+// dispatch's own framing: this component is presentation + export only, reusing the exact same
+// `report` AdminReportsTab already computes for Balances Report, scoped the same way (shared
+// scope card) -- the two tabs can never disagree on who is at risk.
+function AdminAtRiskTab({ report, nameOf, storeLabelOf, scopeLabel, scopeNoun, carryoverNote, year, onOpenPerson }) {
+  const generatedOn = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const fileBase = `time-off-at-risk_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+  function doExportCsv() {
+    const { headers, rows } = timeOffAtRiskReportCsvRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = timeOffAtRiskReportCsvRows(report, { nameOf, storeLabelOf, generatedAt });
+      await exportReportPDF({
+        filename: fileBase, title: 'At Risk of Forfeiture', subtitle: `${scopeLabel} · FY${year} · Generated ${generatedAt}`, headers, rows,
+      });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+  const totalAtRiskDays = report.atRisk.reduce((s, p) => s + p.atRiskDays, 0);
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Forfeiture risk · any scope'), h(PageTitle, null, 'At Risk of Forfeiture'),
+        div({ style: { fontSize: 12, color: 'var(--text3)', marginTop: 2 } }, `${scopeLabel} · FY${year} · As of ${generatedOn}`)),
+      !!report.atRiskCount && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'People at risk'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, report.atRiskCount))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Total days at risk'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4, color: report.atRiskCount ? 'var(--warn)' : 'var(--text)' } }, totalAtRiskDays.toFixed(1)))),
+    ),
+    carryoverNote && Banner({ tone: report.atRiskCount ? 'warn' : 'info' }, carryoverNote),
+    !report.atRiskCount
+      ? card(div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+          `Nobody in ${scopeNoun} is at risk of losing time off right now.`))
+      : card(div(null,
+          div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 12.5, borderBottom: '.5px solid var(--bdr)' } },
+            `Who -- ${report.atRiskCount} ${report.atRiskCount === 1 ? 'person' : 'people'}`),
+          div({ style: { display: 'flex', flexDirection: 'column' } }, report.atRisk.map((p, idx) =>
+            btn({
+              key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
+              style: {
+                display: 'grid', gridTemplateColumns: '1.6fr 1.4fr auto', gap: 12, alignItems: 'center', width: '100%',
+                padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+                borderBottom: idx < report.atRisk.length - 1 ? '.5px solid var(--bdr)' : 'none',
+                cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+              },
+            },
+              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
+              span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
+              span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', whiteSpace: 'nowrap' } }, `${p.atRiskDays.toFixed(1)} day${p.atRiskDays === 1 ? '' : 's'}`),
+            ))))),
   );
 }
 
@@ -5614,6 +5743,181 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
     )),
     (viewMode === 'calendar' || viewMode === 'combo') && calendarSection,
     (viewMode === 'table' || viewMode === 'combo') && tableSection,
+  );
+}
+
+// Hours -> "Xh" under a day, "Yd Zh" at or past 24h -- same "say it in restaurant words, keep the
+// exact figure visible" convention this file's own fmtDate/fmtLastLogin already follow, just for
+// a duration instead of a timestamp.
+function fmtTurnaround(hours) {
+  if (hours == null || !Number.isFinite(hours)) return '—';
+  if (hours < 24) return `${hours.toFixed(1)}h`;
+  const d = Math.floor(hours / 24), h = hours - d * 24;
+  return `${d}d ${h.toFixed(0)}h`;
+}
+
+// Manager Response-Time report (item 4, Rowan's reports-scoping pass, owner-approved
+// 2026-12-13) -- time-to-decision per approver, a genuinely new metric (not a reformat of an
+// existing report), built on managerResponseTimeReport() (engine/time-off.js), which itself
+// reuses timeOffDetailReport()'s own request<->audit-log join rather than a parallel one. Shares
+// the same `auditLog`/`loadingLog` the Detail tab loads (see AdminReportsTab's own effect) --
+// never a second fetch of the identical rows. Scoped the same way as every other tab here (shared
+// scope card above); "slow" is a fixed 72h (3-day) threshold, same style threshold the engineered
+// forecast models elsewhere in this app use (named, not a magic number buried in a comparison).
+function AdminResponseTimeTab({ requests, auditLog, loadingLog, nameOf, scopeLocs, scopePersonId, scopeLabel }) {
+  const report = useMemo(() => managerResponseTimeReport({ requests, auditLog, scopeLocs, scopePersonId }),
+    [requests, auditLog, scopeLocs, scopePersonId]);
+
+  const fileBase = `time-off-manager-response-time_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+  function doExportCsv() {
+    const { headers, rows } = managerResponseTimeReportCsvRows(report, { nameOf, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = managerResponseTimeReportCsvRows(report, { nameOf, generatedAt });
+      await exportReportPDF({ filename: fileBase, title: 'Manager Response Time', subtitle: `${scopeLabel} · Generated ${generatedAt}`, headers, rows });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
+  const COLS = '1.6fr .9fr 1fr 1fr 1fr .9fr';
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Approver accountability · any scope'), h(PageTitle, null, 'Manager Response Time'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+          `Time from request submitted to decided (approved or denied), by who decided it. Flags anything slower than ${report.slowHoursThreshold}h.`)),
+      !loadingLog && !!report.byApprover.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(140px,1fr))', gap: 12 } },
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Requests decided'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, report.count))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Avg turnaround'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, fmtTurnaround(report.overallAvgHours)))),
+      card(div({ style: { padding: 14 } },
+        div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Median turnaround'),
+        div({ style: { fontSize: 24, fontWeight: 800, marginTop: 4 } }, fmtTurnaround(report.overallMedianHours)))),
+    ),
+    loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading decision history…')
+      : !report.byApprover.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+          'No decided requests (approved or denied) in this scope yet.')
+      : card(div(null,
+          div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 680,
+            fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+            span(null, 'Approver'), span(null, 'Decided'), span(null, 'Avg'), span(null, 'Median'), span(null, 'Slowest'), span(null, `>${report.slowHoursThreshold}h`)),
+          div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+            report.byApprover.map((g, idx) => div({ key: g.approverId, style: {
+              display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 680,
+              borderBottom: idx < report.byApprover.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            } },
+              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(g.approverId)),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, g.count),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.avgHours)),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.medianHours)),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.maxHours)),
+              span({ style: { fontSize: 12.5, fontWeight: 700, color: g.slowCount ? 'var(--warn)' : 'var(--text3)' } }, g.slowCount || '—'),
+            )),
+          ))),
+  );
+}
+
+// Overlapping Absences (coverage-risk report, cheap version -- owner-approved 2026-12-13 after
+// reviewing the plan; see overlappingAbsencesReport()'s own header comment in engine/time-off.js
+// for the full "why this, why not the bigger version" writeup). Default window is forward-looking
+// (today..+90 days), with the same From/To override + "Clear dates" convention
+// AdminActionAuditTab's date range already uses -- clearing resets to the engine's own default
+// window, not an unfiltered all-time view, since an unscoped overlap report would mostly surface
+// ancient resolved overlaps nobody can act on anymore.
+function AdminCoverageRiskTab({ requests, nameOf, storeLabelOf, scopeLocs, scopePersonId, scopeLabel, isIndividualTier }) {
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  const report = useMemo(() => overlappingAbsencesReport({
+    requests, scopeLocs, scopePersonId, dateFrom: dateFrom || null, dateTo: dateTo || null,
+  }), [requests, scopeLocs, scopePersonId, dateFrom, dateTo]);
+
+  const fileBase = `time-off-overlapping-absences_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+  function doExportCsv() {
+    const { headers, rows } = overlappingAbsencesReportCsvRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = overlappingAbsencesReportCsvRows(report, { nameOf, storeLabelOf, generatedAt });
+      await exportReportPDF({ filename: fileBase, title: 'Overlapping Absences', subtitle: `${scopeLabel} · ${report.dateFrom} to ${report.dateTo} · Generated ${generatedAt}`, headers, rows });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Coverage risk · forward-looking'), h(PageTitle, null, 'Overlapping Absences'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+          `Flags any store/day with ${report.minOverlap}+ people approved off at once -- a planning signal, not a staffing-level check (it doesn't know who's scheduled, only who's out).`)),
+      !!report.flaggedDays.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    card(div({ style: { padding: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'From'),
+        h('input', { type: 'date', value: dateFrom, onChange: e => setDateFrom(e.target.value),
+          style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'To'),
+        h('input', { type: 'date', value: dateTo, onChange: e => setDateTo(e.target.value),
+          style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      (dateFrom || dateTo) && btn({ onClick: () => { setDateFrom(''); setDateTo(''); }, type: 'button',
+        style: { padding: '8px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' } },
+        'Clear dates'),
+      !dateFrom && !dateTo && span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `Default window: ${report.dateFrom} to ${report.dateTo}`),
+    )),
+    isIndividualTier ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+      'Overlapping Absences needs a store, patch, or district scope -- a single person can\'t overlap with only themselves. Change the scope tier above.')
+      : !report.flaggedDays.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+          'No store/day in this scope and window has 2 or more people approved off at once.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+          report.byStore.length > 1 && card(div(null,
+            div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'By store'),
+            div({ style: { display: 'flex', flexDirection: 'column', gap: 0 } }, report.byStore.map((g, idx) =>
+              div({ key: g.loc, style: {
+                display: 'grid', gridTemplateColumns: '1.6fr .9fr .9fr', gap: 12, alignItems: 'center', padding: '10px 14px',
+                borderBottom: idx < report.byStore.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              } },
+                span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, storeLabelOf(g.loc)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, `${g.flaggedDayCount} day${g.flaggedDayCount === 1 ? '' : 's'}`),
+                span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' } }, `up to ${g.maxOverlap} off`),
+              ))))),
+          card(div(null,
+            div({ style: { display: 'grid', gridTemplateColumns: '1.4fr 1fr .8fr 2fr', gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 640,
+              fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+              span(null, 'Store'), span(null, 'Date'), span(null, 'People off'), span(null, 'Names')),
+            div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+              report.flaggedDays.map((g, idx) => div({ key: `${g.loc}|${g.date}`, style: {
+                display: 'grid', gridTemplateColumns: '1.4fr 1fr .8fr 2fr', gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 640,
+                borderBottom: idx < report.flaggedDays.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              } },
+                span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, storeLabelOf(g.loc)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, g.date),
+                span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' } }, g.personIds.length),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, g.personIds.map(nameOf).join(', ')),
+              )))))),
   );
 }
 
@@ -6149,6 +6453,333 @@ function AdminDenialsTab({ requests, roster, nameOf, policies, onChanged, onOpen
 // so a store/patch/district picker would silently hide the common case rather than meaningfully
 // narrow it. The "by person" filter below is the honest substitute for the actions that DO have
 // one.
+// Invite Status (owner ask, 2026-12-07, fell through a context boundary -- built 2026-12-12).
+// `report` is inviteAcceptanceReport()'s own result, computed once in AdminReportsTab (so the
+// sub-nav's live count and this tab's rows can never disagree) -- this component is purely
+// presentational: search + status-filter chips over rows the engine already joined/sorted.
+const _INVITE_STATUS_LABEL = {
+  accepted: 'Accepted', stale: 'Overdue', pending: 'Invited', not_sent: 'Not sent yet', no_record: 'No invite record',
+};
+const _INVITE_STATUS_TONE = { accepted: 'good', stale: 'crit', pending: 'warn', not_sent: 'muted', no_record: 'muted' };
+const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr';
+// One row, factored out of the main component below purely to keep the JSX-as-function-calls
+// nesting shallow enough to read (and to get its parens right) -- same reasoning AdminAuditLogTab's
+// own per-row rendering keeps a named local var for `expanded`/`fieldDiff` rather than inlining.
+function _inviteRow(r, idx, isLast, onOpenPerson) {
+  const who = r.profileId
+    ? btn({
+        onClick: () => onOpenPerson && onOpenPerson(r.profileId), type: 'button',
+        style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit' },
+      },
+        h(Avatar, { name: r.name || r.email, color: roleColor(r.role), size: 22 }),
+        div({ style: { minWidth: 0, overflow: 'hidden' } },
+          div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.name || r.email),
+          r.name ? div({ style: { fontSize: 10.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email) : null))
+    : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+        h(Avatar, { name: r.email, color: roleColor(r.role), size: 22 }),
+        div({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.email));
+  const statusCell = div(null,
+    h(StatusPill, { label: _INVITE_STATUS_LABEL[r.status] || r.status, tone: _INVITE_STATUS_TONE[r.status] || 'muted' }),
+    r.daysSinceInvite != null
+      ? div({ style: { fontSize: 10.5, color: r.status === 'stale' ? 'var(--crit)' : 'var(--text3)', marginTop: 2 } },
+          `${r.daysSinceInvite} day${r.daysSinceInvite === 1 ? '' : 's'} since invite`)
+      : null);
+  return div({
+    key: r.email, style: {
+      display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, alignItems: 'center', padding: '9px 14px', minWidth: 720,
+      borderBottom: isLast ? 'none' : '.5px solid var(--bdr)', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+    },
+  },
+    who,
+    span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, r.invitedAt ? fmtDate(String(r.invitedAt).slice(0, 10)) : (r.hasInviteRecord ? 'Not yet' : '—')),
+    span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, r.acceptedAt ? fmtDate(String(r.acceptedAt).slice(0, 10)) : '—'),
+    span({ style: { fontSize: 11.5, color: 'var(--text2)' }, title: r.lastLogin ? new Date(r.lastLogin).toLocaleString() : undefined }, fmtLastLogin(r.lastLogin)),
+    statusCell,
+  );
+}
+function AdminInviteStatusTab({ report, onOpenPerson }) {
+  const [statusFilter, setStatusFilter] = useState(null); // null = all
+  const [search, setSearch] = useState('');
+  // CSV/PDF export (item 1, Rowan's reports-scoping pass, owner-approved 2026-12-13: "Yes to the
+  // csv and pdf. On all.") -- exports the FULL report (every status), same "export isn't bound to
+  // whatever filter happens to be on screen" convention every other export in this file already
+  // follows (e.g. Balances Report's CSV always includes every bucket regardless of the on-screen
+  // toggle state). Same shared exportReportCSV/exportReportPDF + busy-state convention as every
+  // other export button here.
+  const fileBase = `time-off-invite-status_${new Date().toISOString().slice(0, 10)}`;
+  function doExportCsv() {
+    const { headers, rows } = inviteAcceptanceReportCsvRows(report, {
+      statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, generatedAt: new Date().toLocaleString(),
+    });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = inviteAcceptanceReportCsvRows(report, { statusLabelOf: s => _INVITE_STATUS_LABEL[s] || s, generatedAt });
+      await exportReportPDF({ filename: fileBase, title: 'Invite Status', subtitle: `Generated ${generatedAt}`, headers, rows });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+  const rows = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return report.rows
+      .filter(r => !statusFilter || r.status === statusFilter)
+      .filter(r => !term || (r.name || '').toLowerCase().includes(term) || r.email.toLowerCase().includes(term));
+  }, [report.rows, statusFilter, search]);
+  const chips = [
+    { id: null, label: `All · ${report.counts.total}` },
+    { id: 'stale', label: `Overdue · ${report.counts.stale}` },
+    { id: 'pending', label: `Invited, not yet accepted · ${report.counts.pending}` },
+    { id: 'not_sent', label: `Staged, not sent · ${report.counts.notSent}` },
+    { id: 'accepted', label: `Accepted · ${report.counts.accepted}` },
+    { id: 'no_record', label: `No invite record · ${report.counts.noRecord}` },
+  ];
+  const filterBar = card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
+    div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } }, chips.map(c =>
+      btn({
+        key: String(c.id), type: 'button', onClick: () => setStatusFilter(c.id),
+        style: {
+          padding: '6px 12px', borderRadius: 999, border: `1px solid ${statusFilter === c.id ? 'var(--accent,#f5bc00)' : 'var(--bdr)'}`,
+          background: statusFilter === c.id ? 'var(--accent,#f5bc00)' : 'transparent', color: statusFilter === c.id ? '#1a1300' : 'var(--text2)',
+          fontWeight: 700, fontSize: 11.5, cursor: 'pointer', whiteSpace: 'nowrap',
+        },
+      }, c.label)
+    )),
+    h('input', {
+      type: 'text', placeholder: 'Search by name or email…', value: search, onChange: e => setSearch(e.target.value),
+      style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5, width: '100%', maxWidth: 320 },
+    }),
+  ));
+  const headerRow = div({
+    style: {
+      display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 720,
+      fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
+    },
+  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'));
+  const listBody = !rows.length
+    ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+        report.rows.length ? 'No invites match these filters.' : 'No invites staged yet.')
+    : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+        headerRow,
+        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson)),
+      ));
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Onboarding'), h(PageTitle, null, 'Invite Status'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+          `Who's been invited, who's accepted, and who's overdue (more than ${report.staleDays} days with no sign-in yet).`)),
+      div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    filterBar,
+    listBody,
+  );
+}
+
+// Payroll Entry List (owner ask, 2026-12-07, fell through a context boundary -- built 2026-12-12).
+// For a chosen pay period, every approved Time Off request that overlaps it -- the exact list
+// Molly keys into LifeLenz by hand. Loads qsr_employee_pay_period_history's real period
+// boundaries itself (loadQsrPayPeriods) to default the picker to "whichever period is currently
+// open" (currentOpenPayPeriod, engine/time-off.js) -- Deputy's own payroll reports default the
+// same way. That table is wage-gated RLS (admin/owner/do only); a caller outside that role gets
+// [] back and this tab falls back to a plain manual Start/End date picker instead (never a
+// guessed/computed biweekly anchor -- see this dispatch's own explicit instruction not to build
+// one), so the report still works, just without the auto-default.
+function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
+  const [periods, setPeriods] = useState([]);
+  const [loadingPeriods, setLoadingPeriods] = useState(true);
+  const [periodStart, setPeriodStart] = useState('');
+  const [periodEnd, setPeriodEnd] = useState('');
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    loadQsrPayPeriods().then(rows => {
+      if (!alive) return;
+      setPeriods(rows);
+      setLoadingPeriods(false);
+      if (!touched) {
+        const open = currentOpenPayPeriod(rows);
+        if (open) { setPeriodStart(open.start); setPeriodEnd(open.end || ''); }
+      }
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function pickPeriod(key) {
+    setTouched(true);
+    if (!key) return;
+    const p = periods.find(x => `${x.start}|${x.end || ''}` === key);
+    if (p) { setPeriodStart(p.start); setPeriodEnd(p.end || ''); }
+  }
+
+  const list = useMemo(() => payrollManualEntryList({ requests, periodStart, periodEnd: periodEnd || null }),
+    [requests, periodStart, periodEnd]);
+
+  // Grouped by store, people A-Z within each -- same grouping/sort convention Balances Report's
+  // own per-store detail (balanceDetailGroups, above) already uses, so this never invents a
+  // second "how to order a store-scoped list" rule. District/patch (no loc) sorts last.
+  const groups = useMemo(() => {
+    const m = new Map();
+    for (const r of list.rows) {
+      const key = r.loc || '__district';
+      if (!m.has(key)) m.set(key, { loc: r.loc, rows: [] });
+      m.get(key).rows.push(r);
+    }
+    const ordered = [...m.values()].sort((a, b) => (a.loc ? storeLabelOf(a.loc) : '￿').localeCompare(b.loc ? storeLabelOf(b.loc) : '￿'));
+    for (const g of ordered) g.rows.sort((a, b) => nameOf(a.personId).localeCompare(nameOf(b.personId)) || a.startDate.localeCompare(b.startDate));
+    return ordered;
+  }, [list.rows, nameOf, storeLabelOf]);
+
+  // CSV/PDF export (item 1, Rowan's reports-scoping pass, owner-approved 2026-12-13) -- the exact
+  // same rows the on-screen grouped list shows for the currently-chosen period, flattened to one
+  // list (same "export is a flat table even when the screen groups for readability" convention
+  // timeOffDetailReportCsvRows already follows). Disabled with nothing chosen/nothing to export,
+  // same as every button-disabled-on-empty-state convention elsewhere in this file.
+  const fileBase = `time-off-payroll-entry_${periodStart || 'no-period'}_${periodEnd || 'open'}`;
+  function doExportCsv() {
+    const { headers, rows } = payrollManualEntryListCsvRows(list, { nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = payrollManualEntryListCsvRows(list, { nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt });
+      await exportReportPDF({
+        filename: fileBase, title: 'Payroll Entry List',
+        subtitle: `${periodStart ? fmtDate(periodStart) : '—'} – ${periodEnd ? fmtDate(periodEnd) : '(open)'} · Generated ${generatedAt}`,
+        headers, rows,
+      });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
+  const COLS = '1.5fr 1.1fr .9fr 1.3fr .8fr';
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Payroll'), h(PageTitle, null, 'Payroll Entry List'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+          'Every approved Time Off request for the chosen pay period -- the list to key into LifeLenz manually, since Time Off isn’t auto-synced there yet.')),
+      !!list.rows.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
+      !loadingPeriods && !periods.length && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } },
+        'No real pay-period data visible to this account (pay-period history is wage-gated to Owner/Admin/DO) -- enter the period\'s start and end dates directly below.'),
+      div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
+        !!periods.length && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Jump to a recent pay period'),
+          h('select', {
+            value: `${periodStart}|${periodEnd || ''}`, onChange: e => pickPeriod(e.target.value),
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' },
+          },
+            h('option', { value: '' }, '— choose a period —'),
+            periods.map(p => h('option', { key: `${p.start}|${p.end || ''}`, value: `${p.start}|${p.end || ''}` },
+              `${fmtDate(p.start)} – ${p.end ? fmtDate(p.end) : '(open)'}`)))),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
+          h('input', { type: 'date', value: periodStart, onChange: e => { setTouched(true); setPeriodStart(e.target.value); },
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+        div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'End'),
+          h('input', { type: 'date', value: periodEnd, onChange: e => { setTouched(true); setPeriodEnd(e.target.value); },
+            style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      ),
+    )),
+    !periodStart ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Choose a start date to see the list.')
+    : !list.rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+        'No approved Time Off requests overlap this pay period.')
+    : div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `${list.count} approved request${list.count === 1 ? '' : 's'} to key in.`),
+        groups.map(g => card(div(null,
+          div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } },
+            g.loc ? storeLabelOf(g.loc) : 'District/patch'),
+          div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+            div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 640,
+              fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+              span(null, 'Name'), span(null, 'Type'), span(null, 'Amount'), span(null, 'Dates'), span(null, 'Requested')),
+            g.rows.map((r, idx) => div({ key: r.id, style: {
+              display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 640,
+              borderBottom: idx < g.rows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+            } },
+              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, BUCKET_LABEL[r.bucket] || r.bucket),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.daysRequested != null ? fmtDaysCount(r.daysRequested, policies, r.bucket) : '—'),
+              span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.startDate === r.endDate ? fmtDate(r.startDate) : `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
+              span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
+            )),
+          ),
+        ))),
+      ),
+  );
+}
+
+// One row of the Audit Log viewer, factored out (Admin Actions export, item 3, 2026-12-13 pass)
+// so the general Audit Log tab and the admin-action-only tab below render an audit row
+// IDENTICALLY -- same name-shown==name-opened invariant on the actor, same plain-English
+// summary + "Details" field-diff expand -- rather than drifting into two slightly different
+// implementations of "what one audit row looks like."
+function _auditLogRow(r, idx, isLast, { roster, nameOf, storeLabelOf, onOpenPerson, expandedId, setExpandedId }) {
+  const expanded = expandedId === r.id;
+  const hasCompact = r.summary == null;
+  return div({ key: r.id, style: { borderBottom: isLast ? 'none' : '.5px solid var(--bdr)', background: idx % 2 ? 'var(--surf2)' : 'transparent' } },
+    div({ style: { display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1.3fr 3fr', gap: 12, padding: '9px 14px', alignItems: 'center', minWidth: 760 } },
+      span({ style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } },
+        r.createdAt ? new Date(r.createdAt).toLocaleString() : '—'),
+      // Clicking opens the ACTOR's own profile -- that's who's named/avatared in this column, so
+      // what you click must match what you clicked on (AdminDenialsTab's own row button has the
+      // same name-shown == name-opened invariant). The subject -- who the action was ABOUT, when
+      // it differs from the actor -- is named in the summary text instead, same as every other
+      // report in this file folds a second person's name into prose rather than a second avatar.
+      r.actorId
+        ? btn({ onClick: () => onOpenPerson && onOpenPerson(r.actorId), type: 'button',
+            style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit' } },
+            h(Avatar, { name: r.actorName, color: roleColor(roster.find(x => x.personId === r.actorId)?.role), size: 22 }),
+            span({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.actorName))
+        : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+            h(Avatar, { name: r.actorName, color: roleColor(roster.find(x => x.personId === r.actorId)?.role), size: 22 }),
+            span({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.actorName)),
+      h(StatusPill, { label: auditActionLabel(r.action), tone: 'muted' }),
+      div({ style: { fontSize: 12, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+        span(null, r.summary || timeOffAuditCompactChange(r)),
+        btn({ onClick: () => setExpandedId(expanded ? null : r.id), type: 'button',
+          style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 11, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' } },
+          expanded ? 'Hide details' : 'Details')),
+    ),
+    expanded && (() => {
+      // Field-level plain-English diff (owner ask, 2026-12-12 follow-up to task #170's one-line
+      // "What Changed" summary) -- ONE LEVEL DEEPER than r.summary above, and ABOVE the raw
+      // Target/Before/After lines, which stay exactly as they were: the owner's own ask was to
+      // keep that raw context verbatim, not replace it. Empty for an action with nothing that
+      // actually changed between before/after (or no structured payload at all) -- renders
+      // nothing extra in that case, same as today.
+      const fieldDiff = timeOffAuditFieldDiff(r, { nameOf, storeLabelOf });
+      return div({ style: { padding: '0 14px 12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text3)' } },
+        div(null, h('b', null, 'Target: '), `${r.targetType}${r.targetId ? ` · ${r.targetId}` : ''}`),
+        fieldDiff.length > 0 && div({ style: { display: 'flex', flexDirection: 'column', gap: 2, margin: '2px 0 4px', padding: '6px 8px', borderRadius: 6, background: 'var(--surf2)', border: '.5px solid var(--bdr)' } },
+          div({ style: { fontWeight: 700, color: 'var(--text2)', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'What changed, field by field'),
+          fieldDiff.map(f => div({ key: f.key }, h('b', null, `${f.label}: `), `${f.before} → ${f.after}`))),
+        r.before != null && div(null, h('b', null, 'Before: '), JSON.stringify(r.before)),
+        r.after != null && div(null, h('b', null, 'After: '), JSON.stringify(r.after)),
+        r.deviceInfo && div(null, h('b', null, 'Device: '), r.deviceInfo),
+        hasCompact && div({ style: { fontStyle: 'italic' } }, "No plain-English summary for this action type yet -- showing the raw before/after above."),
+      );
+    })(),
+  );
+}
+
 // Generous -- the live table is 65 rows total as of this build; this just gives real headroom
 // before anyone has to think about pagination.
 const _AUDIT_LOAD_LIMIT = 2000;
@@ -6252,55 +6883,94 @@ function AdminAuditLogTab({ roster, nameOf, storeLabelOf, onOpenPerson }) {
           div({ style: { display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1.3fr 3fr', gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 760,
             fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
             span(null, 'When'), span(null, 'Who'), span(null, 'Action'), span(null, 'What changed')),
-          rows.map((r, idx) => {
-            const expanded = expandedId === r.id;
-            const hasCompact = r.summary == null;
-            return div({ key: r.id, style: { borderBottom: idx < rows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent' } },
-              div({ style: { display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1.3fr 3fr', gap: 12, padding: '9px 14px', alignItems: 'center', minWidth: 760 } },
-                span({ style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } },
-                  r.createdAt ? new Date(r.createdAt).toLocaleString() : '—'),
-                // Clicking opens the ACTOR's own profile -- that's who's named/avatared in this
-                // column, so what you click must match what you clicked on (AdminDenialsTab's own
-                // row button has the same name-shown == name-opened invariant). The subject -- who
-                // the action was ABOUT, when it differs from the actor -- is named in the summary
-                // text instead, same as every other report in this file folds a second person's
-                // name into prose rather than a second avatar.
-                r.actorId
-                  ? btn({ onClick: () => onOpenPerson && onOpenPerson(r.actorId), type: 'button',
-                      style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, background: 'none', border: 'none', padding: 0, cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit' } },
-                      h(Avatar, { name: r.actorName, color: roleColor(roster.find(x => x.personId === r.actorId)?.role), size: 22 }),
-                      span({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.actorName))
-                  : div({ style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
-                      h(Avatar, { name: r.actorName, color: roleColor(roster.find(x => x.personId === r.actorId)?.role), size: 22 }),
-                      span({ style: { fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, r.actorName)),
-                h(StatusPill, { label: auditActionLabel(r.action), tone: 'muted' }),
-                div({ style: { fontSize: 12, color: 'var(--text)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-                  span(null, r.summary || timeOffAuditCompactChange(r)),
-                  btn({ onClick: () => setExpandedId(expanded ? null : r.id), type: 'button',
-                    style: { background: 'none', border: 'none', color: 'var(--accent,#f5bc00)', fontWeight: 700, fontSize: 11, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' } },
-                    expanded ? 'Hide details' : 'Details')),
-              ),
-              expanded && (() => {
-                // Field-level plain-English diff (owner ask, 2026-12-12 follow-up to task #170's
-                // one-line "What Changed" summary) -- ONE LEVEL DEEPER than r.summary above, and
-                // ABOVE the raw Target/Before/After lines, which stay exactly as they were: the
-                // owner's own ask was to keep that raw context verbatim, not replace it. Empty for
-                // an action with nothing that actually changed between before/after (or no
-                // structured payload at all) -- renders nothing extra in that case, same as today.
-                const fieldDiff = timeOffAuditFieldDiff(r, { nameOf, storeLabelOf });
-                return div({ style: { padding: '0 14px 12px 14px', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11, color: 'var(--text3)' } },
-                  div(null, h('b', null, 'Target: '), `${r.targetType}${r.targetId ? ` · ${r.targetId}` : ''}`),
-                  fieldDiff.length > 0 && div({ style: { display: 'flex', flexDirection: 'column', gap: 2, margin: '2px 0 4px', padding: '6px 8px', borderRadius: 6, background: 'var(--surf2)', border: '.5px solid var(--bdr)' } },
-                    div({ style: { fontWeight: 700, color: 'var(--text2)', fontSize: 10, textTransform: 'uppercase', letterSpacing: '.03em' } }, 'What changed, field by field'),
-                    fieldDiff.map(f => div({ key: f.key }, h('b', null, `${f.label}: `), `${f.before} → ${f.after}`))),
-                  r.before != null && div(null, h('b', null, 'Before: '), JSON.stringify(r.before)),
-                  r.after != null && div(null, h('b', null, 'After: '), JSON.stringify(r.after)),
-                  r.deviceInfo && div(null, h('b', null, 'Device: '), r.deviceInfo),
-                  hasCompact && div({ style: { fontStyle: 'italic' } }, "No plain-English summary for this action type yet -- showing the raw before/after above."),
-                );
-              })(),
-            );
-          }))),
+          rows.map((r, idx) => _auditLogRow(r, idx, idx === rows.length - 1, { roster, nameOf, storeLabelOf, onOpenPerson, expandedId, setExpandedId })))),
+  );
+}
+
+// Admin Actions report (item 3, Rowan's reports-scoping pass, owner-approved 2026-12-13) --
+// "admin-initiated actions only... scoped by the existing location-tier picker and a date
+// range." Reuses the exact same audit-log engine (timeOffAdminActionReport, engine/time-off.js --
+// see its own header for how "admin-initiated" is measured off the action string) and the exact
+// same plain-English summary/field-diff renderer (_auditLogRow, timeOffAuditEntrySummary,
+// timeOffAuditFieldDiff) the general Audit Log tab above already uses -- this tab's own new work
+// is only the admin-initiated filter, the location-tier scope wrapper (via AdminReportsTab's
+// shared scope card), and export. Loads its OWN copy of the audit log (same
+// self-contained-per-tab convention AdminAuditLogTab already uses, same _AUDIT_LOAD_LIMIT) rather
+// than sharing detailAuditLog/Detail's own narrower load.
+function AdminActionAuditTab({ requests, roster, nameOf, storeLabelOf, onOpenPerson, scopeLocs, scopePersonId, scopeLabel }) {
+  const [auditLog, setAuditLog] = useState([]);
+  const [loadingLog, setLoadingLog] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    setLoadingLog(true);
+    loadTimeOffAuditLog({ limit: _AUDIT_LOAD_LIMIT }).then(rows => { if (alive) { setAuditLog(rows); setLoadingLog(false); } });
+    return () => { alive = false; };
+  }, []);
+
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [expandedId, setExpandedId] = useState(null);
+
+  const report = useMemo(() => timeOffAdminActionReport({
+    auditLog, requests, roster, scopeLocs, scopePersonId, dateFrom: dateFrom || null, dateTo: dateTo || null,
+  }), [auditLog, requests, roster, scopeLocs, scopePersonId, dateFrom, dateTo]);
+
+  // Same actorName/subjectName/summary enrichment AdminAuditLogTab's own `rows` useMemo already
+  // does, so _auditLogRow renders identically either way.
+  const rows = useMemo(() => report.rows.map(e => ({
+    ...e,
+    actorName: e.actorId ? nameOf(e.actorId) : 'System (automated)',
+    subjectName: e.subjectId ? nameOf(e.subjectId) : null,
+    summary: timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate }),
+  })), [report.rows, nameOf, storeLabelOf]);
+
+  const fileBase = `time-off-admin-actions_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+  function doExportCsv() {
+    const { headers, rows: csvRows } = timeOffAdminActionReportCsvRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows: csvRows });
+  }
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows: csvRows } = timeOffAdminActionReportCsvRows(report, { nameOf, storeLabelOf, generatedAt });
+      await exportReportPDF({ filename: fileBase, title: 'Admin Actions', subtitle: `${scopeLabel} · Generated ${generatedAt}`, headers, rows: csvRows });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Accountability · admin-initiated only · any scope'), h(PageTitle, null, 'Admin Actions'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+          'Manual grants, overrides, auto-grant applications, holiday/retroactive staged awards, account and settings changes -- never a self-service request submission or draft.')),
+      !loadingLog && !!rows.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    card(div({ style: { padding: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'From'),
+        h('input', { type: 'date', value: dateFrom, onChange: e => setDateFrom(e.target.value),
+          style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'To'),
+        h('input', { type: 'date', value: dateTo, onChange: e => setDateTo(e.target.value),
+          style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      (dateFrom || dateTo) && btn({ onClick: () => { setDateFrom(''); setDateTo(''); }, type: 'button',
+        style: { padding: '8px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' } },
+        'Clear dates'),
+    )),
+    loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading audit log…')
+      : !rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No admin-initiated actions match this scope and date range.')
+      : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+          div({ style: { display: 'grid', gridTemplateColumns: '1.1fr 1.1fr 1.3fr 3fr', gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 760,
+            fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+            span(null, 'When'), span(null, 'Who'), span(null, 'Action'), span(null, 'What changed')),
+          rows.map((r, idx) => _auditLogRow(r, idx, idx === rows.length - 1, { roster, nameOf, storeLabelOf, onOpenPerson, expandedId, setExpandedId })))),
   );
 }
 
@@ -6977,6 +7647,11 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // just above/below -- a non-admin session never sees the Users & Balances tab that uses this,
   // and the function itself 403s a non-admin caller regardless).
   const [lastLogins, setLastLogins] = useState({});
+  // Invite-acceptance report (owner ask, 2026-12-07, built 2026-12-12) -- every staged/sent
+  // invite from pending_invites, admin-only fetch (RLS already scopes this table to admin/owner;
+  // see schema-pending-invites-2026-12-08.sql's own policy -- a non-admin caller would just get
+  // its own [] back, same fail-soft shape loadPendingInvites() already has).
+  const [pendingInvites, setPendingInvites] = useState([]);
   // Shared "click a name" drill-down (2026-12-06) -- one piece of state at the shell level so
   // Admin Users & Balances, Sync Exceptions, Approvals, and the new Team Calendar tab can all open
   // the SAME modal instead of each rolling its own. See PersonDrilldownModal's own header for why
@@ -7046,6 +7721,9 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       // bl-20: last-login map for Users & Balances -- admin-only fetch, same reasoning as
       // hireDates immediately above (loadTimeOffLastLogins already fails soft to {} on its own).
       setLastLogins(amIAdmin ? await loadTimeOffLastLogins() : {});
+      // Invite-acceptance report's own data -- admin-only fetch, same gate (loadPendingInvites
+      // already fails soft to [] on its own, and its RLS policy is admin/owner-only anyway).
+      setPendingInvites(amIAdmin ? await loadPendingInvites() : []);
     } catch (e) {
       setError('Failed to load Time Off data: ' + (e?.message || String(e)));
     }
@@ -7265,7 +7943,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, hireDates, profileRosterDates, benefitTiers }),
+      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'

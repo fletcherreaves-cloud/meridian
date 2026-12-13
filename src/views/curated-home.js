@@ -61,8 +61,8 @@ import {
   huddleFlagHistoryKey, snapshotFlagsForHistory, appendFlagHistory, preWarnCandidates, preWarnFactsFor,
 } from '../engine/huddle-pre-warn.js';
 import { dedupeKeyFor } from '../engine/recommendation-ledger.js';
-import { GamePlanFormat } from './game-plan-view.js';
-import { RULE_PANEL, RULE_PANEL_LABEL } from '../engine/game-plan.js';
+import { GamePlanFormat, StoreChip } from './game-plan-view.js';
+import { RULE_PANEL, RULE_PANEL_LABEL, RULE_PANEL_PARAMS } from '../engine/game-plan.js';
 import { ShiftScoreboardFormat } from './shift-scoreboard-view.js';
 import { PatchPlanFormat } from './patch-plan-view.js';
 import { BridgeFormat } from './bridge-view.js';
@@ -203,7 +203,7 @@ function DrillLink({ ruleId, onNav }) {
   if (!panelId || !onNav) return null;
   return h('button', {
     type: 'button',
-    onClick: (e) => { e.stopPropagation(); onNav(panelId); },
+    onClick: (e) => { e.stopPropagation(); onNav(panelId, RULE_PANEL_PARAMS[ruleId]); },
     style: {
       marginTop: 2, padding: '4px 10px', borderRadius: 999, border: '1px solid var(--bdr,#e5e7eb)',
       background: 'var(--surf2,#f3f4f6)', color: 'var(--text2,#4b5563)', fontSize: 11, fontWeight: 700,
@@ -242,10 +242,10 @@ function ItemCard({ it, onNav, compact }) {
       ),
     ),
     div({ style: { display: 'flex', flexWrap: 'wrap', gap: 5 } },
-      it.storesAffected.map(s => span({ key: s, style: {
-        fontSize: 10.5, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
-        background: 'var(--surf2,#f3f4f6)', color: 'var(--text3,#6b7280)',
-      } }, s))),
+      it.storesAffected.map((s, i) => h(StoreChip, {
+        key: s, name: s, loc: it.storesAffectedLocs?.[i], ruleId: it.ruleId, onNav,
+        color: 'var(--text3,#6b7280)', bg: 'var(--surf2,#f3f4f6)',
+      }))),
     !compact && it.action && div({ style: { fontSize: 11.5, color: 'var(--text3,#6b7280)' } }, it.action),
     h(DrillLink, { ruleId: it.ruleId, onNav }),
   );

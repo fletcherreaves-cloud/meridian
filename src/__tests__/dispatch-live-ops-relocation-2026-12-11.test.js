@@ -39,7 +39,7 @@ describe('panel-registry — live-ops entry', () => {
     expect(p.route).toBe(true);
     expect(p.perm).toBe('analytics.store'); // same as 'signals' -- pure relocation, not an RBAC change
     expect(p.section).toBe('daily');
-    expect(p.label).toBe('Live Ops');
+    expect(p.label).toBe('Daily Activity Feed'); // relabeled 2026-12-13, label-only (owner ask)
   });
 });
 

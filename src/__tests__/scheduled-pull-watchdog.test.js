@@ -8,25 +8,37 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   computeStaleness, computeStalenessFromHours, checkStream, closeIfRecovered, ISSUE_LABEL,
+  NOTIFY_THROTTLE_HOURS, listIssueComments, sendDigest,
 } from '../../scripts/scheduled-pull-watchdog.mjs';
 
 const NOW = new Date('2026-08-29T15:00:00Z');
 const OWNER = 'fletcherreaves-cloud', REPO = 'meridian', TOKEN = 'fake-token';
 
-/** A fetchImpl stub that records every call and answers per-URL-substring. */
-function makeFetchImpl({ openIssue = null } = {}) {
+/** A fetchImpl stub that records every call and answers per-URL-substring.
+ * `comments`: the array a GET to .../comments?per_page=100 returns (default []) --
+ * distinct from a POST to the same base path, which always creates one and returns 201. */
+function makeFetchImpl({ openIssue = null, comments = [] } = {}) {
   const calls = [];
   const impl = vi.fn(async (url, opts = {}) => {
-    calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+    const method = opts.method || 'GET';
+    calls.push({ url, method, body: opts.body ? JSON.parse(opts.body) : null });
     if (url.includes('/labels/')) return { ok: true, json: async () => ({}) }; // label exists
     if (url.includes('/dispatches')) return { ok: true, status: 204, json: async () => ({}) };
     if (url.match(/\/issues\?state=open/)) return { ok: true, json: async () => (openIssue ? [openIssue] : []) };
     if (url.match(/\/issues$/)) return { ok: true, status: 201, json: async () => ({ number: 42 }) };
+    if (method === 'GET' && url.match(/\/issues\/\d+\/comments/)) return { ok: true, json: async () => comments };
     if (url.match(/\/issues\/\d+\/comments$/)) return { ok: true, status: 201, json: async () => ({}) };
     if (url.match(/\/issues\/\d+$/)) return { ok: true, status: 200, json: async () => ({}) };
     return { ok: true, json: async () => ({}) };
   });
   return { impl, calls };
+}
+
+/** A notifyImpl stub that records every (would-be) Resend send without touching the network. */
+function makeNotifyImpl() {
+  const sends = [];
+  const impl = vi.fn(async (args) => { sends.push(args); return true; });
+  return { impl, sends };
 }
 
 describe('computeStaleness — pure math', () => {
@@ -198,9 +210,75 @@ describe('checkStream() — real detection + retrigger against a mocked GitHub A
     const dispatchCall = calls.find(c => c.url.includes('/dispatches'));
     expect(dispatchCall, 'must NOT retrigger a second time for the same incident').toBeUndefined();
 
-    const commentCall = calls.find(c => c.url.includes('/issues/7/comments'));
+    // .find() over .includes('/issues/7/comments') would also match the new GET
+    // (listIssueComments' own throttle check, .../comments?per_page=100, issued first) --
+    // scope to the POST specifically so this keeps asserting the actual escalation comment.
+    const commentCall = calls.find(c => c.url.includes('/issues/7/comments') && c.method === 'POST');
     expect(commentCall, 'expected an escalation comment on the existing issue').toBeTruthy();
     expect(commentCall.method).toBe('POST');
+  });
+
+  // 2026-12-13 -- push notification + comment throttle, added after LifeLenz DAR's own
+  // false-positive staleness buried a real ~8-day outage inside 500+ unthrottled escalation
+  // comments with zero push notification of any kind. See scripts/scheduled-pull-watchdog.mjs's
+  // header comment and memory/finding-lifelenz-dar-watchdog-datecol-2026-12-13.md.
+  it('first detection (new issue) sends an immediate email AND SMS', async () => {
+    const { impl } = makeFetchImpl({ openIssue: null });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('retriggered');
+    expect(sends.length).toBe(2); // email + SMS
+    expect(sends.some(s => s.subject.includes('LifeLenz labor/schedule'))).toBe(true);
+  });
+
+  it('continued escalation past the throttle window comments AND sends an email, but no SMS', async () => {
+    const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-20T00:00:00Z' };
+    // Last comment was 13h before NOW -- past NOTIFY_THROTTLE_HOURS (12h) -- so this escalates.
+    const comments = [{ created_at: new Date(NOW.getTime() - 13 * 3.6e6).toISOString() }];
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('escalated');
+    const commentCall = calls.find(c => c.url.includes('/issues/7/comments') && c.method === 'POST');
+    expect(commentCall, 'past the throttle window -- expected a new comment').toBeTruthy();
+    expect(sends.length).toBe(1); // email only, no repeat SMS
+  });
+
+  it('continued staleness WITHIN the throttle window does not comment or notify again', async () => {
+    const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-20T00:00:00Z' };
+    // Last comment was 3h before NOW -- well inside the 12h throttle window.
+    const comments = [{ created_at: new Date(NOW.getTime() - 3 * 3.6e6).toISOString() }];
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('throttled');
+    expect(result.issueNumber).toBe(7);
+    const commentCall = calls.find(c => c.url.includes('/issues/7/comments') && c.method === 'POST');
+    expect(commentCall, 'within the throttle window -- must NOT comment again').toBeUndefined();
+    const dispatchCall = calls.find(c => c.url.includes('/dispatches'));
+    expect(dispatchCall, 'must NOT retrigger either').toBeUndefined();
+    expect(sends.length).toBe(0);
+  });
+
+  it('a prior comment older than the throttle window but a fresher one still inside it is NOT re-escalated', async () => {
+    // Guards against reading only the FIRST comment instead of the most recent one.
+    const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-15T00:00:00Z' };
+    const comments = [
+      { created_at: new Date(NOW.getTime() - 48 * 3.6e6).toISOString() }, // old
+      { created_at: new Date(NOW.getTime() - 1 * 3.6e6).toISOString() },  // most recent -- 1h ago
+    ];
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+    expect(result.action).toBe('throttled');
+    expect(sends.length).toBe(0);
   });
 
   it('dryRun computes the verdict but makes no GitHub API calls even when stale', async () => {
@@ -215,6 +293,168 @@ describe('checkStream() — real detection + retrigger against a mocked GitHub A
     const { impl } = makeFetchImpl();
     const result = await checkStream('not-a-real-stream', { fetchLatest: vi.fn(), now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl });
     expect(result.action).toBe('unknown-stream');
+  });
+});
+
+// 🔴 2026-12-13 regression — the throttle silently never engaged once an issue passed 100
+// comments, because listIssueComments() always read page 1 (the OLDEST 100), not the newest.
+// Owner report: emails every ~30 min on issues with 1700-1900+ comments. See
+// memory/finding-watchdog-email-noise-2026-12-13.md.
+describe('listIssueComments() — pagination fix for issues past 100 comments (2026-12-13)', () => {
+  it('requests the LAST page when totalComments exceeds one page', async () => {
+    const calls = [];
+    const fetchImpl = vi.fn(async (url) => { calls.push(url); return { ok: true, json: async () => [] }; });
+    await listIssueComments({ fetchImpl, token: TOKEN, owner: OWNER, repo: REPO, number: 1263, totalComments: 1900 });
+    // 1900 comments / 100 per page = page 19 (ceil), not page 1.
+    expect(calls[0]).toContain('page=19');
+    expect(calls[0]).toContain('per_page=100');
+  });
+
+  it('still requests page 1 when totalComments fits in one page (or is omitted)', async () => {
+    const calls = [];
+    const fetchImpl = vi.fn(async (url) => { calls.push(url); return { ok: true, json: async () => [] }; });
+    await listIssueComments({ fetchImpl, token: TOKEN, owner: OWNER, repo: REPO, number: 7, totalComments: 40 });
+    expect(calls[0]).toContain('page=1');
+    calls.length = 0;
+    await listIssueComments({ fetchImpl, token: TOKEN, owner: OWNER, repo: REPO, number: 7 });
+    expect(calls[0]).toContain('page=1');
+  });
+
+  it('checkStream() throttles correctly on an issue with 1900+ comments once the real latest comment is on the last page', async () => {
+    // Reproduces the live incident: an issue with 1900 total comments whose actual MOST RECENT
+    // comment (on page 19) was posted 2h ago -- well within the 12h throttle. The old
+    // page-1-always behavior would have read a ~months-old comment instead and never throttled.
+    const existing = {
+      number: 1263, title: '🟡 Scheduled pull may be stale: Sales Ledger (email)',
+      created_at: '2026-09-15T14:06:40Z', comments: 1900,
+    };
+    const recentComment = { created_at: new Date(NOW.getTime() - 2 * 3.6e6).toISOString() };
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments: [recentComment] });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('salesLedger', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    // salesLedger is also notifyMuted (see the dedicated mute describe block below), but the
+    // throttle check itself runs before the mute check -- this test is purely about whether
+    // _hoursSinceLastComment reads the right page, which 'throttled' vs 'escalated' proves either way.
+    expect(result.action).toBe('throttled');
+    const commentCall = calls.find(c => c.url.includes('/issues/1263/comments') && c.method === 'POST');
+    expect(commentCall, 'must NOT re-comment -- the real last comment is recent').toBeUndefined();
+    expect(sends.length).toBe(0);
+    // Confirm the GET actually asked for the last page, not page 1.
+    const getCall = calls.find(c => c.method === 'GET' && c.url.includes('/issues/1263/comments'));
+    expect(getCall.url).toContain('page=19');
+  });
+});
+
+// Added 2026-12-13 (owner request: "dial back the alerts, this is overkill") -- Cash Sheet and
+// Sales Ledger are both long-known, deliberately deferred outages (task #232) that should stay
+// tracked (GH issue, retrigger) but stop pushing a notification every cycle.
+describe('checkStream() — notifyMuted streams (2026-12-13)', () => {
+  it('a muted stream (salesLedger) still retriggers + opens an issue, but sends NO email/SMS', async () => {
+    const { impl, calls } = makeFetchImpl({ openIssue: null });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('salesLedger', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('retriggered');
+    expect(result.muted).toBe(true);
+    expect(calls.find(c => c.url.includes('/dispatches')), 'still retriggers despite being muted').toBeTruthy();
+    expect(calls.find(c => c.url.endsWith('/issues') && c.method === 'POST'), 'still opens an issue despite being muted').toBeTruthy();
+    expect(sends.length).toBe(0);
+  });
+
+  it('a muted stream past the throttle still comments on its issue, but sends no email', async () => {
+    const existing = { number: 1531, title: '🟡 Scheduled pull may be stale: Cash Sheet (email)', created_at: '2026-10-22T15:27:30Z', comments: 1700 };
+    const oldComment = { created_at: new Date(NOW.getTime() - 24 * 3.6e6).toISOString() };
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments: [oldComment] });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('cashSheet', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('escalated');
+    expect(result.muted).toBe(true);
+    const commentCall = calls.find(c => c.url.includes('/issues/1531/comments') && c.method === 'POST');
+    expect(commentCall, 'still comments for tracking purposes').toBeTruthy();
+    expect(sends.length).toBe(0);
+  });
+
+  it('a muted stream never populates the digest collect array', async () => {
+    const { impl } = makeFetchImpl({ openIssue: null });
+    const collect = [];
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    await checkStream('salesLedger', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, collect });
+    expect(collect.length).toBe(0);
+  });
+});
+
+// Added 2026-12-13 -- consolidating per-run alerts into one digest instead of one email per
+// stream (owner report: 3 separate emails back-to-back in the same run).
+describe('checkStream() with `collect` — digest mode (2026-12-13)', () => {
+  it('a first-detection stream pushes into collect instead of notifying directly', async () => {
+    const { impl } = makeFetchImpl({ openIssue: null });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const collect = [];
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl, collect });
+
+    expect(result.action).toBe('retriggered');
+    expect(sends.length).toBe(0); // nothing sent directly
+    expect(collect.length).toBe(1);
+    expect(collect[0]).toMatchObject({ kind: 'first', label: 'LifeLenz labor/schedule' });
+  });
+
+  it('a continued-escalation stream pushes into collect with its issue number', async () => {
+    const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-20T00:00:00Z' };
+    const comments = [{ created_at: new Date(NOW.getTime() - 13 * 3.6e6).toISOString() }];
+    const { impl } = makeFetchImpl({ openIssue: existing, comments });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const collect = [];
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl, collect });
+
+    expect(result.action).toBe('escalated');
+    expect(sends.length).toBe(0);
+    expect(collect.length).toBe(1);
+    expect(collect[0]).toMatchObject({ kind: 'continued', issueNumber: 7 });
+  });
+});
+
+describe('sendDigest() — one combined email (and conditional SMS) per run', () => {
+  it('sends nothing when the collect array is empty', async () => {
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    await sendDigest([], notifyImpl);
+    expect(sends.length).toBe(0);
+  });
+
+  it('a single combined email lists every stream, one line each', async () => {
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    await sendDigest([
+      { kind: 'first', label: 'Sales Ledger (email)', staleHours: 61.5, thresholdHours: 40 },
+      { kind: 'first', label: 'Cash Sheet (email)', staleHours: 61.5, thresholdHours: 40 },
+      { kind: 'continued', label: 'Daily Glimpse (email)', staleHours: 61.0, thresholdHours: 40, issueNumber: 2301 },
+    ], notifyImpl);
+    expect(sends.length).toBe(2); // one combined email + one combined SMS (first detections present) -- not three of each
+    const email = sends[0];
+    expect(email.text).toContain('Sales Ledger (email)');
+    expect(email.text).toContain('Cash Sheet (email)');
+    expect(email.text).toContain('Daily Glimpse (email)');
+    expect(email.text).toContain('#2301');
+  });
+
+  it('sends one email only (no SMS) when every entry is a continued escalation, nothing NEW', async () => {
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    await sendDigest([{ kind: 'continued', label: 'Daily Glimpse (email)', staleHours: 61, thresholdHours: 40, issueNumber: 2301 }], notifyImpl);
+    expect(sends.length).toBe(1); // email only, no SMS -- nothing NEW this run
+  });
+
+  it('sends exactly one SMS (not one per stream) when multiple first detections land in the same run', async () => {
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    await sendDigest([
+      { kind: 'first', label: 'Sales Ledger (email)', staleHours: 61.5, thresholdHours: 40 },
+      { kind: 'first', label: 'Cash Sheet (email)', staleHours: 61.5, thresholdHours: 40 },
+    ], notifyImpl);
+    expect(sends.length).toBe(2); // one email + one SMS, not two of each
   });
 });
 

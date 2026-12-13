@@ -52,6 +52,25 @@ same commit to mark it ✅ RESOLVED (re-measured 2026-12-05), with the original 
 kept in a collapsed `<details>` block for history rather than deleted, per this repo's own
 "measure, don't reason" / "fix the stale doc in the same pass" convention.
 
+**⚠️ Follow-on 2026-12-13 — the pills shape itself still had a real, separate bug, now fixed;
+re-read this before touching `above-store-onepager.js`'s LocationSelector again.** Owner
+screenshotted the one-pager's location row and reported it as an undifferentiated wall: all of
+All Locations/states/patches/stores in one flex-wrap run with no tier separation at all — a
+genuine readability bug in `LocationSelector`'s own default `mode:'full'`+`variant:'pills'`
+(single-pick) render, **not** a reason to convert this panel off pills (dispatch #160's pin above
+is unchanged and still correct — pills stays the right variant here). Fixed in
+`src/components/PanelControls.js`: each populated tier (State/Patch/Group/Store) now renders in
+its own row with a small uppercase label (`_tierLabel`, same treatment the `checklist` variant's
+state-group header already used), instead of one shared flex-wrap div. The sibling `multi:true`+
+default-`variant` branch (still no live caller, per this file's own measurement above) got the
+identical fix so it doesn't drift from the single-pick one. Tests:
+`src/__tests__/dispatch-location-selector-tier-labels-2026-12-13.test.js`. Same dispatch also
+converted `analytics.js`'s `DateRangeReport` ("Date-Range Comprehensive Report") off its own
+hand-rolled "All Stores" button + flat `stores.map(...)` row — a genuine duplicate-of-the-shared-
+component case this file's own sweep never looked at, found separately — onto the real
+`LocationSelector` (`multi:true`); see `src/__tests__/dispatch-daterange-report-locationselector-
+2026-12-13.test.js`.
+
 ## Item 2 — Unstyled `<select>` cleanup: shared style exported + 8 call sites converted
 
 `memory/finding-ui-consistency-audit-2026-11-07.md` (Notes 73 #2, 2026-11-07) found 113 hand-rolled

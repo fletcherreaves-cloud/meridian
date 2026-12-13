@@ -326,21 +326,27 @@ describe('lifelenzDar — hour-cadence severity (2026-12-02)', () => {
   const asOf = new Date('2026-12-02T14:00:00Z');
   const hoursAgo = h => new Date(asOf.getTime() - h * 3.6e6);
 
+  // Fixtures key on `updatedAt` (a real timestamptz, camelCased from `updated_at`), not `dt`
+  // (a day-granularity business-date column) -- see this entry's 2026-12-13 dateField fix in
+  // stream-freshness.js: `dt` cannot carry hour-level freshness, it only ever reads as that
+  // day's midnight UTC, which made this stream read >4h "stale" for ~20 of every 24 hours even
+  // when fully current. `updatedAt` is the field src/lib/supabase.js's loadLifeLenzDar()
+  // actually populates on every row, and the one these tests must exercise to catch a revert.
   it('ok when fresher than cadenceHours + WARN_GRACE_HOURS', () => {
-    const ds = { lifelenzDarRows: [{ loc: '1', dt: hoursAgo(1) }] }; // 1h cadence + 1h grace = 2h threshold
+    const ds = { lifelenzDarRows: [{ loc: '1', updatedAt: hoursAgo(1) }] }; // 1h cadence + 1h grace = 2h threshold
     const found = streamFreshness(ds, asOf).find(r => r.key === 'lifelenzDar');
     expect(found.severity).toBe('ok');
     expect(found.staleHours).toBeCloseTo(1, 1);
   });
 
   it('warn once past cadenceHours + WARN_GRACE_HOURS but within + CRIT_GRACE_HOURS', () => {
-    const ds = { lifelenzDarRows: [{ loc: '1', dt: hoursAgo(2.5) }] }; // past the 2h warn line, under the 4h crit line
+    const ds = { lifelenzDarRows: [{ loc: '1', updatedAt: hoursAgo(2.5) }] }; // past the 2h warn line, under the 4h crit line
     const found = streamFreshness(ds, asOf).find(r => r.key === 'lifelenzDar');
     expect(found.severity).toBe('warn');
   });
 
   it('crit once past cadenceHours + CRIT_GRACE_HOURS -- this is the exact live incident (~19h silent)', () => {
-    const ds = { lifelenzDarRows: [{ loc: '1', dt: hoursAgo(19) }] };
+    const ds = { lifelenzDarRows: [{ loc: '1', updatedAt: hoursAgo(19) }] };
     const found = streamFreshness(ds, asOf).find(r => r.key === 'lifelenzDar');
     expect(found.severity).toBe('crit');
     // Under the OLD cadenceDays:1 model this would have been staleDays=0 (19h < 24h), reading
@@ -353,5 +359,29 @@ describe('lifelenzDar — hour-cadence severity (2026-12-02)', () => {
     expect(WARN_GRACE_HOURS).toBe(1);
     expect(CRIT_GRACE_HOURS).toBe(3);
     expect(CRIT_GRACE_HOURS / WARN_GRACE_HOURS).toBe(CRIT_GRACE_DAYS / WARN_GRACE_DAYS);
+  });
+
+  // 🔴 2026-12-13 -- pins the dateField fix so a future edit can't silently revert to `dt`.
+  // `dt` is a day-granularity business-date column; combined with this stream's 4h
+  // (cadenceHours:1 + CRIT_GRACE_HOURS:3) threshold, a plain `dt` reading was a
+  // false-positive machine that read >4h "stale" for ~20 of every 24 hours even on a pull
+  // running exactly on schedule -- see this entry's own comment in stream-freshness.js and
+  // memory/finding-lifelenz-dar-watchdog-datecol-2026-12-13.md for the live incident this
+  // masked (a real ~8-day outage buried in 500+ false-positive escalation comments).
+  it('reads updatedAt (a real timestamp), never the day-granularity dt business-date column', () => {
+    const entry = STREAMS.find(s => s.key === 'lifelenzDar');
+    expect(entry.dateField).toBe('updatedAt');
+  });
+
+  it('a lifelenzDar row with a fresh updatedAt but a stale-looking dt is NOT a false crit', () => {
+    // The exact shape a real row has mid-business-day: dt is this morning's business date
+    // (day granularity, same value for hours), updatedAt is the real write timestamp from
+    // whichever hour's pull just ran. Under the old dateField:'dt' bug this would have read
+    // staleHours computed off dt's midnight-UTC parse -- many hours stale -- regardless of
+    // updatedAt. Confirms the fix actually changed the reading, not just the field name.
+    const ds = { lifelenzDarRows: [{ loc: '1', dt: '2026-12-02', updatedAt: hoursAgo(0.5) }] };
+    const found = streamFreshness(ds, asOf).find(r => r.key === 'lifelenzDar');
+    expect(found.severity).toBe('ok');
+    expect(found.staleHours).toBeCloseTo(0.5, 1);
   });
 });

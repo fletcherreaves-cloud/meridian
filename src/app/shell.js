@@ -12,7 +12,7 @@ import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
 import { useActiveAnnouncements } from '../lib/announcements.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
-import { CapsuleToggle } from '../components/PersonBadge.js';
+import { CapsuleToggle, AlertBanner, alertTone } from '../components/PersonBadge.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -1313,22 +1313,22 @@ function DataErrorBanner() {
   if (!errs.length || dismissed) return null;
   const totalFailed = errs.reduce((a, x) => a + (x.failed || 0), 0);
   const sources = [...new Set(errs.map(x => x.label))];
-  return div({
-    style: {
-      display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: '5px 12px',
-      background: 'rgba(239,68,68,.14)', borderBottom: '.5px solid rgba(239,68,68,.45)',
-      fontSize: 11, color: '#fca5a5', fontFamily: 'var(--mono)',
-    },
+  const { fg } = alertTone('crit');
+  // Daybreak alert-banner pass (2026-12-13) — solid-fill AlertBanner (PersonBadge.js) replacing
+  // the old `rgba(239,68,68,.14)` pastel bar, same move across every banner in this file's
+  // "visual family" comment below (owner, live: "anywhere else we are using the faded/pastel
+  // look... button up with the crisp and sharp").
+  return h(AlertBanner, {
+    tone: 'crit', label: '⚠ DATA INCOMPLETE',
     title: errs.map(x => `${x.label}: ${x.failed}/${x.total} page(s) failed${x.detail ? ' — ' + x.detail : ''}`).join('\n'),
   },
-    span({ style: { fontWeight: 700, flexShrink: 0 } }, '⚠ DATA INCOMPLETE'),
     // flex:'1 1 240px'+minWidth:0 — a long source list wraps onto its own line instead of
     // forcing the row (and, before the html/body overflow-x:hidden fix above, the whole page)
     // wider than the viewport (owner-reported 2026-11-15).
     span({ style: { flex: '1 1 240px', minWidth: 0 } }, `${totalFailed} page(s) failed to load across ${sources.length} source(s): ${sources.join(', ')}. Figures from ${sources.length > 1 ? 'these sources' : 'this source'} are UNDERSTATED — reload before acting on them.`),
     h('button', {
       onClick: () => setDismissed(true),
-      style: { marginLeft: 'auto', background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', fontSize: 13, lineHeight: 1 },
+      style: { marginLeft: 'auto', background: 'none', border: 'none', color: fg, cursor: 'pointer', fontSize: 13, lineHeight: 1 },
       title: 'Dismiss (the failures stay in mfDataErrors())',
     }, '✕')
   );
@@ -1345,19 +1345,17 @@ function ViewAsBanner({ viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeO
   // banner too, not just in the picker — a visible "@<name>" tag confirming exactly what's being
   // mimicked, not just which role.
   const scopeLabel = viewAsScope ? (viewAsScopeOptions || []).find(o => o.id === viewAsScope)?.label || viewAsScope : null;
-  return div({
-    style: {
-      display: 'flex', alignItems: 'center', gap: 10, padding: '5px 12px',
-      background: 'rgba(245,188,0,.14)', borderBottom: '.5px solid rgba(245,188,0,.45)',
-      fontSize: 11, color: 'var(--amber)', fontFamily: 'var(--mono)',
-    },
-  },
-    span({ style: { fontWeight: 700 } }, '👁 VIEWING AS'),
-    span(null, label + (scopeLabel ? ' @ ' + scopeLabel : '') + ' — nav and panel visibility only; your own data access is unchanged.'),
+  // Daybreak alert-banner pass (2026-12-13) — was `rgba(245,188,0,.14)` on the THEME's own
+  // `--amber` (which, per meridian.css's --good-fill/--warn-fill comment, darkens for text/border
+  // use in some themes and would fail AA contrast as a fill background) — now the fixed
+  // `--warn-fill`/`--on-gold-fill` pair every other warn-tone fill in the app already uses.
+  const { fg } = alertTone('warn');
+  return h(AlertBanner, { tone: 'warn', label: '👁 VIEWING AS' },
+    span({ style: { flex: '1 1 240px', minWidth: 0 } }, label + (scopeLabel ? ' @ ' + scopeLabel : '') + ' — nav and panel visibility only; your own data access is unchanged.'),
     h('button', {
       onClick: onExit,
-      style: { marginLeft: 'auto', background: 'none', border: '.5px solid var(--amber)', borderRadius: 4,
-        color: 'var(--amber)', cursor: 'pointer', fontSize: 10, fontWeight: 700, padding: '2px 8px' },
+      style: { marginLeft: 'auto', background: 'none', border: `.5px solid ${fg}`, borderRadius: 4,
+        color: fg, cursor: 'pointer', fontSize: 10, fontWeight: 700, padding: '2px 8px', flexShrink: 0 },
     }, 'Exit')
   );
 }
@@ -1374,22 +1372,19 @@ function UpdateAvailableBanner() {
   // staying silenced forever.
   const [dismissedBuildId, setDismissedBuildId] = React.useState(null);
   if (!available || latestBuildId === dismissedBuildId) return null;
-  return div({
-    style: {
-      display: 'flex', alignItems: 'center', gap: 10, padding: '5px 12px',
-      background: 'rgba(59,130,246,.14)', borderBottom: '.5px solid rgba(59,130,246,.45)',
-      fontSize: 11, color: '#93c5fd', fontFamily: 'var(--mono)',
-    },
-  },
-    span({ style: { fontWeight: 700, flexShrink: 0 } }, '⬆ UPDATE AVAILABLE'),
+  // Daybreak alert-banner pass (2026-12-13) — was `rgba(59,130,246,.14)`; now the fixed
+  // `--info-fill` tone (meridian.css), AlertBanner's/StatusPill's convention extended to the one
+  // tone they didn't previously have a fill token for (neutral/informational, not good/warn/crit).
+  const { fg } = alertTone('info');
+  return h(AlertBanner, { tone: 'info', label: '⬆ UPDATE AVAILABLE' },
     span({ style: { flex: '1 1 240px', minWidth: 0 } }, 'A newer version of Meridian has shipped. Refresh when convenient to pick it up.'),
     h('button', {
       onClick: refresh,
-      style: { background: 'none', border: '.5px solid #93c5fd', borderRadius: 4, color: '#93c5fd', cursor: 'pointer', fontSize: 10, fontWeight: 700, padding: '2px 8px' },
+      style: { background: 'none', border: `.5px solid ${fg}`, borderRadius: 4, color: fg, cursor: 'pointer', fontSize: 10, fontWeight: 700, padding: '2px 8px', flexShrink: 0 },
     }, 'Refresh now'),
     h('button', {
       onClick: () => setDismissedBuildId(latestBuildId),
-      style: { background: 'none', border: 'none', color: '#93c5fd', cursor: 'pointer', fontSize: 13, lineHeight: 1 },
+      style: { background: 'none', border: 'none', color: fg, cursor: 'pointer', fontSize: 13, lineHeight: 1, flexShrink: 0 },
       title: 'Dismiss (you\'ll be asked again next time a newer version is seen)',
     }, '✕')
   );
@@ -1399,15 +1394,20 @@ function UpdateAvailableBanner() {
 // LifeLenz outage -- "a way to send out mass communication... like a bulletin alert", reference
 // point: LifeLenz's own MFA notice bar) ─────────────────────────────────────────────────────────
 // Deliberately matches the visual family of DataErrorBanner/ViewAsBanner/UpdateAvailableBanner
-// above -- same full-width thin row, same mono font, same `rgba(color,.14)` background +
-// `.5px solid rgba(color,.45)` border-bottom shape, just with the tone picked from the admin's own
-// severity choice instead of being hardcoded to one state. All the scope/dismissal/polling logic
+// above -- same full-width thin row via the shared AlertBanner (PersonBadge.js, converted to
+// solid-fill 2026-12-13 -- see that comment just below), just with the tone picked from the
+// admin's own severity choice instead of being hardcoded to one state. All the scope/dismissal/
+// polling logic
 // lives in src/lib/announcements.js (useActiveAnnouncements) -- this component only renders what
 // that hook says is currently visible for this viewer and wires its Dismiss button to it.
+// Daybreak alert-banner pass (2026-12-13) — tone→label only now; the bg/bdr/fg this map used to
+// carry (three hand-copies of the same `rgba(color,.14)` pastel formula) are gone, replaced by
+// AlertBanner's own fixed -fill tokens below. `a.severity` ('critical'|'warn'|'info') maps onto
+// AlertBanner's tone vocabulary ('crit'|'warn'|'info') — a plain rename, not a new taxonomy.
 const ANNOUNCEMENT_TONE = {
-  critical: { bg: 'rgba(239,68,68,.14)', bdr: 'rgba(239,68,68,.45)', fg: '#fca5a5', label: '⚠ ALERT' },
-  warn:     { bg: 'rgba(245,188,0,.14)',  bdr: 'rgba(245,188,0,.45)',  fg: 'var(--amber)', label: '📣 NOTICE' },
-  info:     { bg: 'rgba(59,130,246,.14)', bdr: 'rgba(59,130,246,.45)', fg: '#93c5fd', label: '📣 NOTICE' },
+  critical: { tone: 'crit', label: '⚠ ALERT' },
+  warn:     { tone: 'warn', label: '📣 NOTICE' },
+  info:     { tone: 'info', label: '📣 NOTICE' },
 };
 function AnnouncementBanner({ userRole, accessibleLocs }) {
   const { announcements, dismiss } = useActiveAnnouncements({ role: userRole, accessibleLocs });
@@ -1416,20 +1416,13 @@ function AnnouncementBanner({ userRole, accessibleLocs }) {
   // each renders its own row, in the same newest-first order the admin list uses, so they stack
   // rather than overwrite each other.
   return h(React.Fragment, null, ...announcements.map(a => {
-    const tone = ANNOUNCEMENT_TONE[a.severity] || ANNOUNCEMENT_TONE.info;
-    return div({
-      key: a.id,
-      style: {
-        display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: '5px 12px',
-        background: tone.bg, borderBottom: `.5px solid ${tone.bdr}`,
-        fontSize: 11, color: tone.fg, fontFamily: 'var(--mono)',
-      },
-    },
-      span({ style: { fontWeight: 700, flexShrink: 0 } }, tone.label),
+    const meta = ANNOUNCEMENT_TONE[a.severity] || ANNOUNCEMENT_TONE.info;
+    const { fg } = alertTone(meta.tone);
+    return h(AlertBanner, { key: a.id, tone: meta.tone, label: meta.label },
       span({ style: { flex: '1 1 240px', minWidth: 0 } }, a.message),
       h('button', {
         onClick: () => dismiss(a.id),
-        style: { marginLeft: 'auto', background: 'none', border: 'none', color: tone.fg, cursor: 'pointer', fontSize: 13, lineHeight: 1 },
+        style: { marginLeft: 'auto', background: 'none', border: 'none', color: fg, cursor: 'pointer', fontSize: 13, lineHeight: 1, flexShrink: 0 },
         title: 'Dismiss (a new announcement will still reach you)',
       }, '✕')
     );

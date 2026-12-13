@@ -1537,6 +1537,128 @@ export function timeOffDetailReportCsvRows(report, { nameOf = (id) => id, storeL
 }
 
 // ============================================================================
+// Invite-acceptance / account-creation report (owner ask, 2026-12-07, fell through a context
+// boundary -- built 2026-12-12). Per invited person: when invited, whether/when they accepted
+// (created their real account), and their last login -- so an admin can see who hasn't onboarded
+// yet. Pure: joins loadPendingInvites()'s rows (already loaded by the panel) to the profiles list
+// (by lower(email)) and to the lastLogins map (keyed by profile id, from the time-off-last-logins
+// Edge Function) -- no new query of its own.
+//
+// Real gap this has to handle, not paper over: `pending_invites` only exists for invites sent
+// through the staged-invite flow (schema-pending-invites-2026-12-08.sql, live 2026-12-08).
+// Anyone invited earlier, or through a path that bypassed staging, has a real `profiles` row
+// (they clearly finished signing up) but NO matching `pending_invites` row at all -- those are
+// folded in as their own `status:'no_record'` rows (every existing profile email not claimed by
+// a pending_invites row), rather than silently left off the report or misreported as "never
+// invited." A merged-away duplicate profile (`merged_into` set -- see profile-dedup.js) is
+// excluded; it is not a distinct person.
+//
+// `status` per row: 'accepted' (consumed_at set -- a real first sign-in happened), 'stale'
+// (invited_at set, not yet consumed, more than `staleDays` ago -- the one state that actually
+// needs a follow-up nudge), 'pending' (invited_at set, not yet consumed, still within the window),
+// 'not_sent' (staged in pending_invites but invited_at never set -- nobody clicked Send yet), or
+// 'no_record' (a real account with no pending_invites row to join at all -- see above).
+export function inviteAcceptanceReport({ pendingInvites = [], profiles = [], lastLogins = {}, now = null, staleDays = 7 } = {}) {
+  const today = now ? new Date(now) : new Date();
+  const profileByEmail = new Map();
+  const mergedAwayEmails = new Set();
+  for (const p of profiles) {
+    if (!p?.email) continue;
+    const email = String(p.email).trim().toLowerCase();
+    if (p.mergedInto || p.merged_into) { mergedAwayEmails.add(email); continue; }
+    profileByEmail.set(email, p);
+  }
+  const claimedEmails = new Set();
+  const daysSince = (iso) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (isNaN(+d)) return null;
+    return Math.floor((+today - +d) / 86400000);
+  };
+
+  const rows = [];
+  for (const inv of pendingInvites) {
+    if (!inv?.email) continue;
+    const email = String(inv.email).trim().toLowerCase();
+    // A pending_invites row left pointing at a now-merged-away duplicate (an orphan reference,
+    // not a real distinct person) -- skip it the same way the profiles loop below skips the
+    // duplicate profile itself.
+    if (mergedAwayEmails.has(email)) continue;
+    claimedEmails.add(email);
+    const profile = profileByEmail.get(email) || null;
+    const accepted = !!inv.consumedAt;
+    const daysSinceInvite = (!accepted && inv.invitedAt) ? daysSince(inv.invitedAt) : null;
+    const stale = daysSinceInvite != null && daysSinceInvite > staleDays;
+    const status = accepted ? 'accepted' : stale ? 'stale' : inv.invitedAt ? 'pending' : 'not_sent';
+    rows.push({
+      email: inv.email, profileId: profile?.id || null, name: profile?.name || null,
+      role: inv.role || null, hasInviteRecord: true,
+      invitedAt: inv.invitedAt || null, acceptedAt: inv.consumedAt || null,
+      lastLogin: profile?.id ? (lastLogins[profile.id] ?? null) : null,
+      daysSinceInvite, status,
+    });
+  }
+  for (const p of profiles) {
+    if (!p?.email || p.mergedInto || p.merged_into) continue;
+    const email = String(p.email).trim().toLowerCase();
+    if (claimedEmails.has(email)) continue;
+    rows.push({
+      email: p.email, profileId: p.id, name: p.name || null, role: p.role || null,
+      hasInviteRecord: false, invitedAt: null, acceptedAt: null,
+      lastLogin: lastLogins[p.id] ?? null, daysSinceInvite: null, status: 'no_record',
+    });
+  }
+
+  const _PRIORITY = { stale: 0, pending: 1, not_sent: 2, no_record: 3, accepted: 4 };
+  rows.sort((a, b) => (_PRIORITY[a.status] - _PRIORITY[b.status]) || (b.daysSinceInvite || 0) - (a.daysSinceInvite || 0)
+    || String(b.invitedAt || '').localeCompare(String(a.invitedAt || '')));
+
+  const counts = { total: rows.length, accepted: 0, stale: 0, pending: 0, notSent: 0, noRecord: 0 };
+  for (const r of rows) {
+    if (r.status === 'accepted') counts.accepted++;
+    else if (r.status === 'stale') counts.stale++;
+    else if (r.status === 'pending') counts.pending++;
+    else if (r.status === 'not_sent') counts.notSent++;
+    else if (r.status === 'no_record') counts.noRecord++;
+  }
+  return { staleDays, counts, rows };
+}
+
+// ============================================================================
+// Payroll-cycle LifeLenz-manual-entry list (owner ask, 2026-12-07, same dispatch as the report
+// above). For a given pay period, every APPROVED Time Off request whose dates overlap it -- the
+// exact list Molly has to key into LifeLenz by hand, since Time Off isn't auto-synced there.
+// Deliberately NOT a fourth parallel request-join -- reuses timeOffDetailReport's own
+// status-filtered rows (same decision-join logic, so this can never disagree with Detail/
+// Denied Requests on what counts as "approved") and only adds the date-overlap filter on top.
+// `periodEnd` may be null (qsr_employee_pay_period_history.period_end is nullable for an
+// in-progress period) -- treated as open-ended (every row from periodStart forward still counts).
+export function payrollManualEntryList({ requests = [], auditLog = [], periodStart = null, periodEnd = null } = {}) {
+  if (!periodStart) return { periodStart: null, periodEnd: periodEnd || null, count: 0, rows: [] };
+  const detail = timeOffDetailReport({ requests, auditLog, statusFilter: ['approved'] });
+  const endBound = periodEnd || '9999-12-31';
+  const rows = detail.rows.filter(r => r.startDate <= endBound && r.endDate >= periodStart);
+  return { periodStart, periodEnd: periodEnd || null, count: rows.length, rows };
+}
+
+// Pure: real (start, end) pay-period boundaries (from qsr_employee_pay_period_history, e.g.
+// loadQsrPayPeriods()) -> the one Deputy's own payroll reports would default to -- "the period
+// currently open." Never computes a biweekly anchor date; only picks among periods the real data
+// already produced. `periods` need not be sorted or deduped -- this does both. Returns null only
+// when `periods` is empty (no pay-period data visible to this caller at all -- e.g. RLS blocked a
+// non-admin/owner/do role reading the wage-gated table; the caller falls back to a plain manual
+// date-range picker in that case, per this dispatch's own "do NOT invent a calculator" rule).
+export function currentOpenPayPeriod(periods = [], todayStr = null) {
+  const today = todayStr || new Date().toISOString().slice(0, 10);
+  const clean = periods.filter(p => p?.start).map(p => ({ start: p.start, end: p.end || null }));
+  if (!clean.length) return null;
+  const sorted = [...clean].sort((a, b) => a.start.localeCompare(b.start));
+  const pastOrCurrent = sorted.filter(p => p.start <= today);
+  if (pastOrCurrent.length) return pastOrCurrent[pastOrCurrent.length - 1]; // latest start <= today
+  return sorted[0]; // every period is still in the future -- nearest upcoming one
+}
+
+// ============================================================================
 // PTO Summary report (backlog item, no surviving written spec beyond its one-line title --
 // "Build comprehensive scoped PTO report" -- re-measured 2026-12-08 against everything the
 // 2026-12-06/07 Reports push already shipped before writing this: Balances Report
@@ -1964,4 +2086,314 @@ export function timeOffAuditFieldDiff(entry, { nameOf = String, storeLabelOf = S
     });
   }
   return out;
+}
+
+// ============================================================================
+// Reports follow-up (PM onboarding dispatch, owner-approved 2026-12-13, Rowan's scoping pass) --
+// four items: (1) CSV/PDF export for Invite Status + Payroll Entry List, below, (2) At-Risk-of-
+// Forfeiture promoted to its own report, (3) an admin-initiated-only audit export, (4) a Manager
+// Response-Time report. #1/#2 are near-zero new logic -- pure {headers,rows} transforms over data
+// these reports' own engine functions already compute, same convention as every other
+// *ReportCsvRows function above.
+// ============================================================================
+
+// Invite Status export (item 1) -- mirrors AdminInviteStatusTab's own on-screen columns exactly,
+// so the download can never show something the screen doesn't. `statusLabelOf` is caller-injected
+// (views/time-off.js's own _INVITE_STATUS_LABEL) so this stays a pure data transform with no
+// display-label table of its own, same dependency-injection convention every other CsvRows
+// function in this file already uses for bucket/status labels.
+export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s, generatedAt = null } = {}) {
+  const headers = ['Name', 'Email', 'Role', 'Invited', 'Accepted', 'Last login', 'Status', 'Days since invite'];
+  const rows = (report?.rows || []).map(r => [
+    r.name || '', r.email, r.role || '',
+    r.invitedAt ? String(r.invitedAt).slice(0, 10) : '',
+    r.acceptedAt ? String(r.acceptedAt).slice(0, 10) : '',
+    r.lastLogin ? String(r.lastLogin).slice(0, 10) : '',
+    statusLabelOf(r.status), r.daysSinceInvite ?? '',
+  ]);
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
+  }
+  return { headers, rows };
+}
+
+// Payroll Entry List export (item 1) -- same grouping-free flat row shape as the on-screen list
+// (AdminPayrollEntryTab groups by store for DISPLAY only; the export is one flat list, same
+// convention timeOffDetailReportCsvRows already uses for its own on-screen-grouped-nothing flat
+// export). `policies` reuses fmtDaysCount() (above, same file) so "Amount" reads in whatever unit
+// (days/hours) the org's own display settings use -- never a hardcoded "days" label that could
+// disagree with the screen.
+export function payrollManualEntryListCsvRows(list, { nameOf = (id) => id, storeLabelOf = (loc) => loc, bucketLabelOf = (b) => b, policies = null, generatedAt = null } = {}) {
+  const headers = ['Name', 'Location', 'Type', 'Amount', 'Start', 'End', 'Requested'];
+  const rows = (list?.rows || []).map(r => [
+    nameOf(r.personId), r.loc ? storeLabelOf(r.loc) : 'District/patch', bucketLabelOf(r.bucket),
+    r.daysRequested != null ? fmtDaysCount(r.daysRequested, policies, r.bucket) : '',
+    r.startDate, r.endDate, r.requestedAt ? String(r.requestedAt).slice(0, 10) : '',
+  ]);
+  if (list?.periodStart) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Pay period: ${list.periodStart} – ${list.periodEnd || '(open)'}`, ...Array(headers.length - 1).fill('')]);
+  }
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
+  }
+  return { headers, rows };
+}
+
+// ============================================================================
+// At-Risk-of-Forfeiture report (item 2) -- standalone promotion of timeOffUtilizationReport()'s
+// own `atRisk`/`atRiskCount`/`carryoverRule`/`carryoverCapDays` fields, which already existed and
+// were already exported to the Balances Report's CSV -- they were just never a report of their
+// own, only a collapsed banner + "View people" toggle inside Balances Report. No new math here at
+// all, per the dispatch's own "near-zero new logic" framing -- this is purely a {headers,rows}
+// view of data timeOffUtilizationReport() (above, same file) already computed.
+// ============================================================================
+const _CARRYOVER_RULE_LABEL = { use_it_or_lose_it: 'Use-it-or-lose-it', capped_carryover: 'Capped carryover', unlimited_carryover: 'Unlimited carryover' };
+export function timeOffAtRiskReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
+  const headers = ['Name', 'Location', 'Available (days)', 'At risk (days)'];
+  const atRisk = report?.atRisk || [];
+  const rows = atRisk.map(p => [
+    nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
+    Number((p.available || 0).toFixed(1)), Number(p.atRiskDays.toFixed(1)),
+  ]);
+  rows.push(['TOTAL', '', '', Number(atRisk.reduce((s, p) => s + p.atRiskDays, 0).toFixed(1))]);
+  const ruleNote = report?.carryoverRule === 'capped_carryover' && report?.carryoverCapDays != null
+    ? `${_CARRYOVER_RULE_LABEL.capped_carryover} -- capped at ${report.carryoverCapDays} day(s)`
+    : (_CARRYOVER_RULE_LABEL[report?.carryoverRule] || report?.carryoverRule || '');
+  rows.push(['', '', '', '']);
+  rows.push([`Carryover rule: ${ruleNote}`, '', '', '']);
+  if (generatedAt) {
+    rows.push(['', '', '', '']);
+    rows.push([`Generated: ${generatedAt}`, '', '', '']);
+  }
+  return { headers, rows };
+}
+
+// ============================================================================
+// Admin-action audit export (item 3) -- "admin-initiated actions only... scoped by the existing
+// location-tier picker and a date range." time_off_audit_log has no actor-ROLE column at all --
+// every row's actor_id is simply auth.uid() of whoever called the write path
+// (schema-time-off.sql's own "self insert" policy reads `actor_id = auth.uid() or actor_id is
+// null`), so the ACTION STRING is the only real signal for "who could have done this" -- measured
+// directly against every writeTimeOffAuditLog() call site in src/lib/supabase.js (and the two DB
+// triggers that write account.*/exception.* rows themselves). Exactly three actions are reachable
+// ONLY from the employee's own Request form / draft autosave: request.submit, request.draft_save,
+// request.draft_expired. Everything else in _AUDIT_ACTION_LABEL above -- approvals, denials,
+// reopens, overrides (request.override_approve / request.approve_bucket_override), manual balance
+// adjustments (balance.adjust), auto-grant applications (balance.auto_grant), holiday/retroactive
+// staged awards (request.award), balance-change decisions, admin-access grants/revokes, account
+// status changes, sync-exception dismissals, and every routing/policy/blackout/benefit-tier
+// settings edit -- is written ONLY from an admin- or approver-only surface, never the plain
+// employee flow, so it counts as admin-initiated by construction. 'request.cancel' is the one
+// action reachable from EITHER side (My Time Off's own Cancel button, or an admin cancelling
+// someone else's pending request) -- split by actor-vs-subject, same convention
+// timeOffDetailReport()'s own `cancelledBySelf` already uses.
+// ============================================================================
+const _SELF_SERVICE_AUDIT_ACTIONS = new Set(['request.submit', 'request.draft_save', 'request.draft_expired']);
+export function isAdminInitiatedAuditEntry(entry, subjectPersonId = null) {
+  if (!entry) return false;
+  if (_SELF_SERVICE_AUDIT_ACTIONS.has(entry.action)) return false;
+  if (entry.action === 'request.cancel') {
+    // No subject on file to compare against (request.cancel's own payload carries nothing --
+    // see cancelTimeOffRequest()) -- never silently hide it; show it and let a human judge.
+    if (!subjectPersonId) return true;
+    return entry.actorId !== subjectPersonId;
+  }
+  return true;
+}
+
+// Pure: time_off_audit_log rows -> admin-initiated-only rows, scoped the SAME way every other
+// Reports tab in this file is (scopeLocs/scopePersonId from the shared scope card) plus a date
+// range. `requests`/`roster` are the already-loaded arrays every other report here reads (never a
+// new query) -- used only to resolve a SUBJECT and a LOCATION for the action types whose own
+// before/after payload doesn't carry one: request.cancel has no payload at all;
+// balance.adjust/balance.auto_grant and admin.grant/revoke/account.* carry a person but no loc.
+export function timeOffAdminActionReport({ auditLog = [], requests = [], roster = [], scopeLocs = null, scopePersonId = null, dateFrom = null, dateTo = null } = {}) {
+  const requestById = new Map();
+  for (const r of requests) { if (r?.id) requestById.set(r.id, { personId: r.personId || null, loc: r.loc ? unpadLoc(r.loc) : null }); }
+  const rosterLocByPersonId = new Map();
+  for (const r of roster) { if (r?.personId && r.loc) rosterLocByPersonId.set(r.personId, unpadLoc(r.loc)); }
+
+  const enriched = (auditLog || []).filter(Boolean).map(entry => {
+    let subjectId = auditEntrySubjectPersonId(entry);
+    const req = requestById.get(entry.targetId);
+    if (!subjectId && req) subjectId = req.personId;
+    const directLoc = _fld(entry.before, 'loc') || _fld(entry.after, 'loc');
+    let loc = directLoc ? unpadLoc(directLoc) : null;
+    if (!loc && req) loc = req.loc;
+    if (!loc && subjectId && rosterLocByPersonId.has(subjectId)) loc = rosterLocByPersonId.get(subjectId);
+    return { ...entry, subjectId, loc };
+  });
+
+  const rows = enriched
+    .filter(e => isAdminInitiatedAuditEntry(e, e.subjectId))
+    .filter(e => !dateFrom || String(e.createdAt || '').slice(0, 10) >= dateFrom)
+    .filter(e => !dateTo || String(e.createdAt || '').slice(0, 10) <= dateTo)
+    .filter(e => {
+      if (scopePersonId) return e.subjectId === scopePersonId;
+      if (scopeLocs) return !!e.loc && scopeLocs.includes(e.loc);
+      return true;
+    })
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+  return { count: rows.length, rows };
+}
+
+// Pure: a timeOffAdminActionReport() result -> {headers, rows}. Reuses timeOffAuditEntrySummary/
+// timeOffAuditCompactChange (never a second summary renderer) for "What changed", same fallback
+// order AdminAuditLogTab's own on-screen row already uses.
+export function timeOffAdminActionReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
+  const headers = ['When', 'Admin / approver', 'Action', 'Subject', 'Location', 'What changed'];
+  const rows = (report?.rows || []).map(e => [
+    e.createdAt ? new Date(e.createdAt).toLocaleString() : '',
+    e.actorId ? nameOf(e.actorId) : 'System (automated)',
+    auditActionLabel(e.action),
+    e.subjectId ? nameOf(e.subjectId) : '',
+    e.loc ? storeLabelOf(e.loc) : '',
+    timeOffAuditEntrySummary(e, { nameOf, storeLabelOf, fmtDate: (d) => d }) || timeOffAuditCompactChange(e),
+  ]);
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
+  }
+  return { headers, rows };
+}
+
+// ============================================================================
+// Manager Response-Time report (item 4) -- time-to-decision (request created -> approved/
+// denied), grouped by the approver who actually made the call. Built directly on
+// timeOffDetailReport()'s own already-joined rows (requestedAt/decidedAt/decidedByActorId come
+// from that function's own request<->audit-log join, above) rather than a second join of its
+// own, so this can never disagree with Detail/Payroll Entry on who decided what or when. Only
+// rows with a REAL recorded decision count -- pending (nothing decided yet) and cancelled (no
+// approver decision at all) are excluded by the statusFilter below, and any row still missing
+// either timestamp, or whose pair somehow resolves to a negative turnaround (a backfilled/bad
+// timestamp), is dropped rather than silently counted as a 0-hour turnaround.
+// ============================================================================
+function _median(nums) {
+  const s = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+export function managerResponseTimeReport({ requests = [], auditLog = [], scopeLocs = null, scopePersonId = null, slowHoursThreshold = 72 } = {}) {
+  const detail = timeOffDetailReport({ requests, auditLog, scopeLocs, scopePersonId, statusFilter: ['approved', 'denied'] });
+  const decided = detail.rows
+    .filter(r => r.decidedByActorId && r.requestedAt && r.decidedAt)
+    .map(r => ({ ...r, turnaroundHours: (new Date(r.decidedAt) - new Date(r.requestedAt)) / 3600000 }))
+    .filter(r => Number.isFinite(r.turnaroundHours) && r.turnaroundHours >= 0);
+
+  const byApproverMap = new Map();
+  for (const r of decided) {
+    const cur = byApproverMap.get(r.decidedByActorId) || { approverId: r.decidedByActorId, hours: [], slowCount: 0 };
+    cur.hours.push(r.turnaroundHours);
+    if (r.turnaroundHours > slowHoursThreshold) cur.slowCount++;
+    byApproverMap.set(r.decidedByActorId, cur);
+  }
+  const byApprover = [...byApproverMap.values()].map(g => ({
+    approverId: g.approverId, count: g.hours.length,
+    avgHours: g.hours.reduce((s, hrs) => s + hrs, 0) / g.hours.length,
+    medianHours: _median(g.hours), maxHours: Math.max(...g.hours), slowCount: g.slowCount,
+  })).sort((a, b) => b.avgHours - a.avgHours);
+
+  const allHours = decided.map(r => r.turnaroundHours);
+  return {
+    slowHoursThreshold, count: decided.length,
+    overallAvgHours: allHours.length ? allHours.reduce((s, hrs) => s + hrs, 0) / allHours.length : null,
+    overallMedianHours: allHours.length ? _median(allHours) : null,
+    byApprover, rows: decided,
+  };
+}
+
+export function managerResponseTimeReportCsvRows(report, { nameOf = (id) => id, generatedAt = null } = {}) {
+  const n1 = x => Number((x || 0).toFixed(1));
+  const headers = ['Approver', 'Requests decided', 'Avg turnaround (hrs)', 'Median turnaround (hrs)', 'Slowest (hrs)', `Slower than ${report?.slowHoursThreshold ?? 72}h`];
+  const rows = (report?.byApprover || []).map(g => [nameOf(g.approverId), g.count, n1(g.avgHours), n1(g.medianHours), n1(g.maxHours), g.slowCount]);
+  rows.push(['TOTAL / overall', report?.count ?? 0, n1(report?.overallAvgHours), n1(report?.overallMedianHours), '', '']);
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
+  }
+  return { headers, rows };
+}
+
+// ============================================================================
+// Overlapping Absences (coverage-risk report, cheap version -- owner's "let's SEE the plan"
+// follow-up to Rowan's store-level coverage-risk pitch, 2026-12-13). Deliberately named
+// "Overlapping Absences", not "Coverage Gaps" -- `storeCoverageStatus`/`computeCoverageGaps`
+// elsewhere in this file already own that name for an unrelated concept (approval-routing
+// coverage: whether a store has a live approver assigned), not staffing. This is the cheap half
+// of the two options presented: flags a (store, day) where 2+ people are APPROVED off at once,
+// using only time_off_requests TimeOffPanel already loads -- no LifeLenz schedule join, no new
+// query. The bigger, schedule-aware version (does the store actually have ENOUGH people
+// scheduled that day, not just "more than one person is out") stays a follow-on, not built here.
+//
+// Forward-looking by design (a planning tool, not a history report): defaults to today..+90 days
+// rather than all-time, since an overlap that already happened is no longer something anyone can
+// act on. `dateFrom`/`dateTo` override the window the same way timeOffAdminActionReport's do.
+// `minOverlap` (default 2) is the flag threshold -- a single person off is normal, not a risk.
+//
+// Only 'approved' requests count -- 'pending' isn't a confirmed absence yet (same reasoning
+// managerResponseTimeReport's statusFilter uses), so a flagged day here is never a false alarm
+// building up during the approval process.
+//
+// scopePersonId is accepted for signature symmetry with every other Reports function (so
+// AdminReportsTab's shared scope wiring needs no special case), but a single person can never
+// overlap with only themselves -- the UI tab shows an explanatory message rather than an empty
+// table when Individual tier is selected.
+export function overlappingAbsencesReport({ requests = [], scopeLocs = null, scopePersonId = null, dateFrom = null, dateTo = null, minOverlap = 2, now = new Date() } = {}) {
+  const from = dateFrom || dKey(now);
+  const to = dateTo || dKey(addD(now, 90));
+  if (scopePersonId) return { minOverlap, dateFrom: from, dateTo: to, flaggedDays: [], byStore: [], count: 0 };
+
+  const scoped = requests.filter(r => {
+    if (r.status !== 'approved' || !r.loc) return false;
+    if (scopeLocs && !scopeLocs.includes(unpadLoc(r.loc))) return false;
+    return r.endDate >= from && r.startDate <= to;
+  });
+
+  // (loc, date) -> the people off that day. Clamped to the window so a request that started
+  // before `from` or runs past `to` only contributes the days actually inside it.
+  const byLocDate = new Map();
+  for (const r of scoped) {
+    const loc = unpadLoc(r.loc);
+    const start = r.startDate < from ? from : r.startDate;
+    const end = r.endDate > to ? to : r.endDate;
+    let d = start;
+    let guard = 0; // a corrupt row (endDate before startDate, or a years-long span) must not hang this loop
+    while (d <= end && guard++ < 366) {
+      const key = `${loc}|${d}`;
+      if (!byLocDate.has(key)) byLocDate.set(key, { loc, date: d, personIds: [] });
+      byLocDate.get(key).personIds.push(r.personId);
+      d = dKey(addD(`${d}T00:00:00`, 1));
+    }
+  }
+
+  const flaggedDays = [...byLocDate.values()]
+    .filter(g => g.personIds.length >= minOverlap)
+    .sort((a, b) => a.date === b.date ? a.loc.localeCompare(b.loc) : a.date.localeCompare(b.date));
+
+  const byStoreMap = new Map();
+  for (const g of flaggedDays) {
+    const cur = byStoreMap.get(g.loc) || { loc: g.loc, flaggedDayCount: 0, maxOverlap: 0 };
+    cur.flaggedDayCount++;
+    cur.maxOverlap = Math.max(cur.maxOverlap, g.personIds.length);
+    byStoreMap.set(g.loc, cur);
+  }
+  const byStore = [...byStoreMap.values()].sort((a, b) => b.maxOverlap - a.maxOverlap || b.flaggedDayCount - a.flaggedDayCount);
+
+  return { minOverlap, dateFrom: from, dateTo: to, flaggedDays, byStore, count: flaggedDays.length };
+}
+
+export function overlappingAbsencesReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
+  const headers = ['Store', 'Date', 'People off', 'Names'];
+  const rows = (report?.flaggedDays || []).map(g => [
+    storeLabelOf(g.loc), g.date, g.personIds.length, g.personIds.map(nameOf).join(', '),
+  ]);
+  if (generatedAt) {
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
+  }
+  return { headers, rows };
 }
