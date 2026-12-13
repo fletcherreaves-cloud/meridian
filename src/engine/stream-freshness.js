@@ -121,8 +121,19 @@ export const STREAMS = [
   { key: 'onHand',       label: 'QSRSoft On-Hand (EOM count progress)', dsField: 'qsrOnHandFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM physical-count progress — items counted so far this cycle.' },
   { key: 'variance',     label: 'QSRSoft Variance Stat (EOM diagnosis)', dsField: 'qsrVarianceFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM count variance / raw-item detail used to diagnose FOB swings.' },
   { key: 'glimpse',      label: 'Daily Glimpse (email)',        dsField: 'glimpseRows',       cadenceDays: 1, group: 'service', vendor: 'QSRSoft (emailed report)', what: 'Channel mix, OEPE/KVS speed-of-service and controls, parsed from the emailed Daily Glimpse report.' },
-  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls', vendor: 'QSRSoft (emailed report)', what: '3PO delivery mix, cash over/short and refunds, parsed from the emailed Cash Sheet report.' },
-  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales', vendor: 'QSRSoft (emailed report)', what: 'Digital/channel sales detail, parsed from the emailed Sales Ledger report.' },
+  // `notifyMuted`/`notifyMutedReason` (added 2026-12-13) -- distinct from `paused` above.
+  // `paused` means "deliberately silent by design, not an incident at all" (severity never
+  // computed as crit/warn, watchdog skips checking entirely). These two are the OPPOSITE: a
+  // real, ongoing incident (task #232, open since 2026-09-15/2026-10-22, 1900+/1700+ GitHub
+  // issue comments each) that IS still tracked -- stays crit/warn here, Stream Health still
+  // shows it, scheduled-pull-watchdog.mjs still retriggers the workflow and comments on the
+  // issue -- but stops PUSHING a notification about it (email/SMS) until the owner is ready to
+  // work it, per the owner's own "dial back the alerts, this is overkill" request. Read only by
+  // scheduled-pull-watchdog.mjs's checkStream(); streamFreshness()/worstStream() below are
+  // UNCHANGED by this flag on purpose -- the in-app checklist/badges still show the real
+  // severity, only the external push is silenced.
+  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls', vendor: 'QSRSoft (emailed report)', what: '3PO delivery mix, cash over/short and refunds, parsed from the emailed Cash Sheet report.', notifyMuted: true, notifyMutedReason: 'Known chronic outage (task #232, GitHub issue #1531, open since 2026-10-22) -- deliberately deferred, not yet being worked.' },
+  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales', vendor: 'QSRSoft (emailed report)', what: 'Digital/channel sales detail, parsed from the emailed Sales Ledger report.', notifyMuted: true, notifyMutedReason: 'Known chronic outage (task #232, GitHub issue #1263, open since 2026-09-15) -- deliberately deferred, not yet being worked.' },
   { key: 'opsCash',      label: 'Ops Cash Sheet',               dsField: 'opsCashRows',       cadenceDays: 1, group: 'controls', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Cash handling / over-short detail from the Operations Report pull.' },
   { key: 'opsLabor',     label: 'Ops Labor Summary',            dsField: 'opsLaborRows',      cadenceDays: 1, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Labor hours and OT detail from the Operations Report pull.' },
   { key: 'opsService',   label: 'Ops Service Stats',            dsField: 'opsServiceRows',    cadenceDays: 1, group: 'service', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Speed-of-service stats from the Operations Report pull.' },
