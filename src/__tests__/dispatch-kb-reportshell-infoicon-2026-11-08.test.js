@@ -124,7 +124,7 @@ describe('InfoIcon rollout — ReportShell batch (2026-11-08)', () => {
       await Promise.resolve();
     });
     clickInfoIcon();
-    expect(container.textContent).toContain('FOB Reference Table — Panel Guide');
+    expect(container.textContent).toContain('Projections Trend — Panel Guide');
   });
 
   it('Item Velocity (item_velocity_guide)', async () => {

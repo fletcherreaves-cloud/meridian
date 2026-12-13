@@ -483,7 +483,16 @@ export const PANELS = [
   // reference table (Loc / L3M / L6W / LM / MTD / Projected / Trend), off auto-pulled streams
   // instead of a manual paste. See engine/fob-reference.js's header for the qsr_fob
   // cumulative-MTD-snapshot handling.
-  { id:'fob-reference-table', label:'FOB Reference Table', icon:'📋', perm:'analytics.store', kind:'nav', section:'reports', route:true },
+  // Renamed 'FOB Reference Table' -> 'Projections Trend' (owner review, Panel Readiness renames,
+  // 2026-12-13, corrected after an initial wrong guess at the panel being renamed): the owner's
+  // own description of the rename -- "directly tied to monthly projections I upload... look at the
+  // metrics in the dropdown, they are identical and in order of the monthly uploaded projections"
+  // -- matches this panel exactly, not fob-eom/fob-analysis. The 16-metric dropdown
+  // (FOB_REFERENCE_METRICS in engine/fob-reference.js) IS the same set of per-store target
+  // columns the monthly target-setting workbook uses, confirmed by this panel's own pre-existing
+  // header/guide text ("meant to inform target-setting in the master workbook... this is a
+  // target-SETTING aid, not a live KPI dashboard") -- id/engine file names unchanged, label only.
+  { id:'fob-reference-table', label:'Projections Trend', icon:'📋', perm:'analytics.store', kind:'nav', section:'reports', route:true },
   // Owner request 2026-11-15: "a new report that focuses solely on the monthly targets and
   // daily targets (separate tabs) that shows clearly what the current target is vs the actual
   // results." See engine/targets-vs-actual.js's header for which metrics live in which tab and
