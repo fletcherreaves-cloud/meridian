@@ -1308,7 +1308,7 @@ function KPITab({review, resolvedReview, cfg, mths, qKeys, kpiCat, setKpiCat, se
     // KPI grid for selected category
     div({style:{overflowX:'auto'}},
       h(KPIGrid, {metrics:catMets, months:resolvedMonths, rawMonths:months, mths, qKeys, setMonthKPI, cfg,
-        overrides, canOverride, onAddOverride})
+        overrides, canOverride, onAddOverride, reviewYear:review.year})
     ),
     // Dispatch #149 — audit trail for every override on this review, visible somewhere real
     // (owner's own bar: "just don't make the audit trail invisible/inaccessible"). Shows across
@@ -1321,7 +1321,7 @@ function KPITab({review, resolvedReview, cfg, mths, qKeys, kpiCat, setKpiCat, se
 // Exported for targeted testing (dispatch #149's verification bar) — the locked-actual /
 // override-affordance / resolved-value behavior is covered directly against this component
 // rather than only through the full PerformanceReviewsPanel shell.
-export function KPIGrid({metrics, months, rawMonths, mths, qKeys, setMonthKPI, cfg, overrides, canOverride, onAddOverride}) {
+export function KPIGrid({metrics, months, rawMonths, mths, qKeys, setMonthKPI, cfg, overrides, canOverride, onAddOverride, reviewYear}) {
   const COL_W = 86; // widened from 78 so the full rating word (e.g. "Needs Improvement") wraps to 2 lines without clipping
   const LABEL_W = 190;
   const [overrideDraft, setOverrideDraft] = useState(null); // {month, metricKey, metric, currentValue} | null
@@ -1331,15 +1331,32 @@ export function KPIGrid({metrics, months, rawMonths, mths, qKeys, setMonthKPI, c
 
   const totalWidth = LABEL_W + mths.length * COL_W + qKeys.length * 60 + 4;
 
+  // Panel Readiness triage (2026-12-13), Batch 5 — owner note: "add a visible current/in-
+  // progress month pill or badge, visually distinct from completed months, so it's clear at a
+  // glance which month is still open." Real wall-clock year/month compared against this
+  // review's own year + the column's month number — only the column that IS the current
+  // calendar month gets the pill; every other column (past or future) renders exactly as
+  // before. `reviewYear` is optional (older call sites that don't pass it just never match, so
+  // this is additive and never throws on a missing year).
+  const now = new Date();
+  const isCurrentMonthCol = (m) => reviewYear != null && reviewYear === now.getFullYear() && m === (now.getMonth() + 1);
+
   return h(React.Fragment, null,
   div({style:{minWidth:totalWidth, userSelect:'none'}},
     // Header row
     div({style:{display:'flex',alignItems:'stretch',borderBottom:`2px solid ${BDR}`,
       background:S2,fontSize:10,fontWeight:700,color:TEXT3,letterSpacing:'.3px'}},
       div({style:{width:LABEL_W,minWidth:LABEL_W,padding:'6px 8px',borderRight:`1px solid ${BDR}`}},'Metric'),
-      ...mths.map(m =>
-        div({key:m,style:{width:COL_W,minWidth:COL_W,textAlign:'center',padding:'6px 2px',
-          borderRight:`1px solid ${BDR}`}},MONTH_NAMES[m-1])),
+      ...mths.map(m => {
+        const current = isCurrentMonthCol(m);
+        return div({key:m,style:{width:COL_W,minWidth:COL_W,textAlign:'center',padding:'6px 2px',
+          borderRight:`1px solid ${BDR}`,display:'flex',flexDirection:'column',alignItems:'center',gap:2}},
+          span(null,MONTH_NAMES[m-1]),
+          current && span({title:'This month is still open — figures may not be final yet',
+            style:{fontSize:8,fontWeight:800,letterSpacing:'.2px',padding:'1px 6px',borderRadius:999,
+              background:`${AMBER}25`,color:AMBER,border:`1px solid ${AMBER}50`,whiteSpace:'nowrap'}},
+            '● In Progress'));
+      }),
       ...qKeys.map(q =>
         div({key:q,style:{width:60,minWidth:60,textAlign:'center',padding:'6px 2px',
           color:AMBER}},qLabel(q)+' Avg'))
