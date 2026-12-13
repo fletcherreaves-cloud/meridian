@@ -2928,13 +2928,20 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // background pair -- is gone with it; none of them were a real design choice, each was only
     // ever load-bearing because the background behind it couldn't use theme tokens. See
     // light-mode-white-alpha.test.js's lowered ceiling (43 → 38) for the measured count.
+    // Header-condensing pass (2026-12-13, owner, live, looking at this exact block right below
+    // the topbar: "make sure to include this for a rework as well" -- same "buy back some real
+    // estate... a lot of wasted space in prime location" ask as the topbar/Swing-alarm pass right
+    // above it, folded into the same dispatch). Outer padding tightened 18/14 -> 14/10 (unscrolled)
+    // -- a real, modest reduction, not a redesign of the hero identity block itself (the
+    // 2026-12-10 Daybreak rewrite above is otherwise untouched: var(--surf2) surface, 36px icon
+    // chip, PageTitle, scroll-collapse). The bigger win is below: 3 stacked rows merged into 1.
     div({style:{background:'var(--surf2)',borderBottom:'1px solid var(--bdr)',
-      padding:headerScrolled?'6px 24px':'18px 24px 14px',
+      padding:headerScrolled?'6px 24px':'14px 24px 10px',
       flexShrink:0,transition:'padding .2s ease'}},
 
       // Title row — always visible, compact when scrolled
       div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',
-        marginBottom:headerScrolled?0:8}},
+        marginBottom:headerScrolled?0:6}},
         div({style:{display:'flex',alignItems:'center',gap:10,minWidth:0}},
           // Icon chip in a tinted square — the exact `cardHead()` vocabulary (var(--adim)
           // background, scaled up here: 36px vs cardHead's 24px, for a page-level hero rather
@@ -2995,51 +3002,61 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         )
       ),
 
-      // State comment + freshness — hidden when scrolled
-      !headerScrolled&&div(null,
-        div({style:{display:'flex',alignItems:'center',gap:8,marginBottom:6}},
-          div({style:{flex:1,fontSize:'11px',lineHeight:1.5,
+      // State comment + freshness + toggle — hidden when scrolled. Header-condensing pass
+      // (2026-12-13): this used to be 3 stacked rows (comment+toggle / "● Data: …" / the
+      // sales-recon StatusPill, each on its own line) -- now ONE wrapping flex row. Nothing that
+      // was visible is gone or demoted behind a click: the decision line (ruleComment/aiComment),
+      // its supporting metric ("● Data: … (Nd ago)") and its comparison basis (the recon badge's
+      // DAR-vs-Ledger tooltip) all stay exactly as visible as before, per CLAUDE.md's "Voice by
+      // role" rule ("the supporting metric... stays visible next to it — never replaced") — only
+      // the ROW COUNT changed, by laying them out side by side with wrap instead of stacked.
+      // The toggle keeps its same far-right position; on a narrow viewport the left cluster
+      // wraps under it rather than squeezing, same flexWrap convention this page's other
+      // multi-control rows already use.
+      !headerScrolled&&div({style:{display:'flex',alignItems:'center',flexWrap:'wrap',gap:10}},
+        div({style:{display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:'3px 10px',flex:'1 1 320px',minWidth:0}},
+          div({style:{fontSize:'11px',lineHeight:1.5,
             // Same stopgap-undo as the greeting above -- var(--text) is correct again now that
             // the surface behind it is a real token, not a parallel white-alpha patch.
             color:commentMode==='ai'&&aiComment?'var(--text)':ruleComment.color}},
             commentMode==='rule'?ruleComment.text:
             aiLoading?'Generating...':(aiComment||ruleComment.text)),
-          // Rule-Based/AI Narrative toggle — was two individually-styled buttons, each carrying
-          // its own hardcoded white-alpha (.18) inactive / amber-alpha (.35) active background
-          // (the "always dark" exception again). Structurally this already WAS CapsuleToggle's
-          // exact shape -- one shared container, borderless options, only the active one
-          // filled -- just never built on the shared component because nothing here could use
-          // real tokens before. Converted to it, using CapsuleToggle's own default
-          // var(--text)/var(--surf) active fill rather than inventing a one-off amber variant:
-          // that exact pair is the one already checked across all 8 theme/mode blocks for real
-          // contrast when the component was first built (its own PersonBadge.js doc comment), and
-          // it's the same fill the App top bar's scope-filter conversion (v6.027) already uses
-          // immediately above this view -- reusing it keeps this toggle consistent with that one
-          // instead of adding a third, unverified "selected" color onto the same page. (Measured
-          // directly against PersonBadge.js before starting: CapsuleToggle does NOT carry
-          // optional activeBg/activeFg props as of this dispatch, despite an earlier claim that
-          // it already did -- not added here since nothing in this dispatch's scope would have
-          // exercised them; see memory/plan-daybreak-rollout-2026-12-09.md for the correction.)
-          h(CapsuleToggle,{
-            options:[{id:'rule',label:'Rule-Based'},{id:'ai',label:'AI Narrative'}],
-            value:commentMode,
-            onChange:m=>{setCommentMode(m);if(m==='ai'&&!aiComment)fetchAIComment();}})
+          div({style:{fontSize:'9px',color:ageClr,whiteSpace:'nowrap',flexShrink:0}},
+            '● Data: '+(latestLab?latestLab.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' ('+dataAge+'d ago)':'Not loaded')),
+          // Sales-reconciliation badge — a genuine good/warn StatusPill fit (reconciled vs.
+          // diverged is exactly the two-tone concept StatusPill exists for), previously hand-rolled
+          // with its own hardcoded #10b981/#f59e0b color pair. StatusPill gained an optional
+          // `title` passthrough (backward-compatible -- every other call site passes none, so
+          // nothing else changes) so the real multi-line DAR-vs-Ledger reconciliation detail isn't
+          // lost in the conversion.
+          salesRecon.count>=2&&h(StatusPill,{
+            tone:salesRecon.r.ok?'good':'warn',
+            label:salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%',
+            title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
+              +'\nDAR (Σ product sales): $'+Math.round(salesRecon.darTot).toLocaleString()
+              +'\nSales Ledger (all net sales — no product-sales column on this report): $'+Math.round(salesRecon.ledTot).toLocaleString()
+              +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():'')})
         ),
-        div({style:{fontSize:'9px',color:ageClr}},
-          '● Data: '+(latestLab?latestLab.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' ('+dataAge+'d ago)':'Not loaded')),
-        // Sales-reconciliation badge — a genuine good/warn StatusPill fit (reconciled vs.
-        // diverged is exactly the two-tone concept StatusPill exists for), previously hand-rolled
-        // with its own hardcoded #10b981/#f59e0b color pair. StatusPill gained an optional
-        // `title` passthrough (backward-compatible -- every other call site passes none, so
-        // nothing else changes) so the real multi-line DAR-vs-Ledger reconciliation detail isn't
-        // lost in the conversion.
-        salesRecon.count>=2&&h(StatusPill,{
-          tone:salesRecon.r.ok?'good':'warn',
-          label:salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%',
-          title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
-            +'\nDAR (Σ product sales): $'+Math.round(salesRecon.darTot).toLocaleString()
-            +'\nSales Ledger (all net sales — no product-sales column on this report): $'+Math.round(salesRecon.ledTot).toLocaleString()
-            +(salesRecon.labTot>0?'\nLabor (net basis — reference only, not reconciled): $'+Math.round(salesRecon.labTot).toLocaleString():'')})
+        // Rule-Based/AI Narrative toggle — was two individually-styled buttons, each carrying
+        // its own hardcoded white-alpha (.18) inactive / amber-alpha (.35) active background
+        // (the "always dark" exception again). Structurally this already WAS CapsuleToggle's
+        // exact shape -- one shared container, borderless options, only the active one
+        // filled -- just never built on the shared component because nothing here could use
+        // real tokens before. Converted to it, using CapsuleToggle's own default
+        // var(--text)/var(--surf) active fill rather than inventing a one-off amber variant:
+        // that exact pair is the one already checked across all 8 theme/mode blocks for real
+        // contrast when the component was first built (its own PersonBadge.js doc comment), and
+        // it's the same fill the App top bar's scope-filter conversion (v6.027) already uses
+        // immediately above this view -- reusing it keeps this toggle consistent with that one
+        // instead of adding a third, unverified "selected" color onto the same page. (Measured
+        // directly against PersonBadge.js before starting: CapsuleToggle does NOT carry
+        // optional activeBg/activeFg props as of this dispatch, despite an earlier claim that
+        // it already did -- not added here since nothing in this dispatch's scope would have
+        // exercised them; see memory/plan-daybreak-rollout-2026-12-09.md for the correction.)
+        h(CapsuleToggle,{
+          options:[{id:'rule',label:'Rule-Based'},{id:'ai',label:'AI Narrative'}],
+          value:commentMode,
+          onChange:m=>{setCommentMode(m);if(m==='ai'&&!aiComment)fetchAIComment();}})
       )
     ),
 

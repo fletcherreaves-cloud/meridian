@@ -1,24 +1,40 @@
 // @ts-nocheck
 export default {version:'6.108', date:'2026-12-13', changes:[
-  'Store Compare rebuilt cross-domain (owner: "go with making it cross domain", approving the '
-  + 'full A-E rebuild pitch). (A) Promoted out of the Panel Manager optional-toggle list to '
-  + "kind:'nav'/route:true -- removed from constants.js's OPTIONAL_PANELS too, not just the "
-  + 'kind: flip (the exact double-registration gap just found and fixed this round for 5 other '
-  + 'panels). (B) Sales Trend tab replaced with a real Trend tab: an active metric picker '
-  + '(Sales/Guest Count/Labor %/OEPE/TPPH/KVS/DT Parked %/OT Hours, all auto-first sourced via '
-  + 'metric-source.js) and a real period control (DateRangeControl, replacing the old hardcoded '
-  + '42-day-ago cut), plus vs-LY badges (matchedVsLY) for the two metrics vs-ly.js actually '
-  + 'covers. (C) A District Avg reference column on every scorecard metric, plus a Patch Avg '
-  + 'column when the selected stores share one supervisor patch. (D) Export (ExportDropdown '
-  + 'CSV/print) + Save-this-set (reuses the existing custom-location-groups mechanism, '
-  + 'LocationGroupPicker/org_config, shared app-wide) + the automatic screenshot-share button '
-  + "every RoutePanelShell panel now gets for free. (E) Broadened beyond the original 9 ops/"
-  + 'controls metrics to genuinely cross-domain: Visit Readiness (computeVisitReadiness, the '
-  + "real Visit Readiness panel engine), Guest Voice OSAT + Accuracy B2B (ds.smgFullscale's own "
-  + 'latest-month fields), and a Monthly Sales Target column sourced from the real merged-'
-  + "targets chain (tolMergedTarget) -- which already carries whatever Smart Targets' own "
-  + "Apply action wrote into ds.monthlyTargets. Smart Targets' own peer-blended per-metric "
-  + 'computation lives entirely inside SmartTargetsPanel\'s internal useMemo chain (adjustments/'
-  + 'backtest/peer-sets, not a reusable pure function) -- deliberately not duplicated, per this '
-  + "repo's standing rule against re-deriving another subsystem's scoring."
-]}
+  '**Header-condensing pass: topbar + Swing Alarm + At A Glance hero all tightened in one pass** '
+  + '-- owner, live, looking at the stacked DAR-paused badge row sitting on top of the Swing '
+  + 'Watch banner, on top of the breadcrumb bar, on top of the AAG hero\'s own 3 stacked rows: '
+  + '"let\'s condense the title bar area and buy back some real estate. A lot of wasted space in '
+  + 'prime location." Measured against a real rendered page (dev server, a forced pending swing + '
+  + 'pause-explained staleness, matching both of the owner\'s own screenshots): total header-stack '
+  + 'height (top of page to the first real content row) went from 292px to 243px -- a 49px (~17%) '
+  + 'reduction, with ZERO information or affordance dropped. '
+  + 'SwingAlarm.js: the quiet "DAR paused — data as of…" badge no longer gets its own full-width '
+  + 'row stacked above the Swing Watch banner when one is showing (SwingFreshnessBadge gained an '
+  + '`inline` mode) -- it now rides inside that SAME banner row as an extra right-aligned pill, '
+  + 'dropping one whole row in the owner\'s exact reported state. An UNEXPLAINED staleness verdict '
+  + '(a real new problem, not the standing QSRSoft pause) still gets its own full loud banner, '
+  + 'stacked above, unchanged -- only the quiet/FYI case merges. The 44px breadcrumb/toolbar bar '
+  + 'itself was measured and left alone: it already has zero vertical padding (content is '
+  + 'alignItems:center in a hard 44px row) and shaving it further would cut into tap-target margin '
+  + 'for a few px of gain -- not worth the mobile risk for the smallest row in the stack. '
+  + 'at-a-glance.js: the hero\'s outer padding tightened (18/14 -> 14/10px unscrolled) and its '
+  + '"comment + data-freshness + sales-recon badge" block, previously 3 stacked rows (comment+'
+  + 'toggle row / "● Data: …" row / recon-badge row), is now ONE wrapping flex row with the Rule-'
+  + 'Based/AI Narrative toggle at the far right, same position as before. Every piece of '
+  + 'information (the decision line, its supporting Data-freshness metric, the reconciliation '
+  + 'badge\'s tooltip) stays exactly as visible as before, per this repo\'s "Voice by role" rule -- '
+  + 'only the row count changed. Checked at 390px mobile width too: both merged rows wrap cleanly '
+  + '(flexWrap, same convention CapsuleToggle/UnderlineTabs already use), nothing clipped.',
+  '**Swing Watch relabeled "Momentum Watch"** -- owner, live, same session: "lets change Swing '
+  + 'Watch to Momentum Watch." On-screen banner label only (`📉 SWING WATCH` -> `📉 MOMENTUM '
+  + 'WATCH`, SwingAlarm.js). Left deliberately untouched: the "Swing Alarm" component/engine name, '
+  + 'the staleness-banner headlines ("Swing Alarm data frozen/last updated…"), and the critical-'
+  + 'swing modal\'s own copy -- the owner named "Swing Watch" specifically, a different label for '
+  + 'a different state (an active swing vs. a stale/frozen feed), not confirmed to be the same '
+  + 'rename. Grepped for any other user-facing "Swing Watch"/"SWING WATCH" string (KB articles, '
+  + 'onboarding copy, tooltips) -- none found outside this one banner label and this repo\'s own '
+  + 'historical memory/*.md notes, which are left as archive.',
+  '7 new tests (`src/__tests__/dispatch-header-condense-2026-12-13.test.js`) mounting the real '
+  + 'SwingAlarm component and asserting on rendered row structure (1 row vs. 2) and label text, '
+  + 'per the "would this verification still pass if reverted" rule -- not just that a prop exists.',
+]};
