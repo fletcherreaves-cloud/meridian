@@ -2172,11 +2172,32 @@ export async function loadLifeLenzShiftPay({ start, end, locs } = {}) {
   if (!supabase) return [];
   // No direct date column on this table (joined to lifelenz_shift_assignments by shift_id) --
   // callers filter by date/loc themselves after joining, same as any other keyed-join loader.
-  const data = await fetchAll((from, to) => {
-    let q = supabase.from('lifelenz_shift_pay').select('*').range(from, to);
-    if (locs && locs.length) q = q.in('loc', locs.map(l => String(l).padStart(7, '0')));
-    return q;
-  }, 1000, 'lifelenz_shift_pay');
+  //
+  // Batch 5 (Panel Readiness triage, 2026-12-13) -- Pay Rate History owner report: flagged
+  // slow to load. Measured directly (service-role count against production): this table has
+  // 70,262 rows tenant-wide, EVERY one of them pulled unconditionally on every panel open --
+  // this loader has no date filter to apply (no date column exists, per the comment above) and
+  // no live caller was passing `locs` either. The old fetchAll() call pages SEQUENTIALLY (one
+  // page, await, then the next) -- 1000 rows/page means ~71 sequential round trips, exactly the
+  // kind of cumulative-latency pattern loadLaborRows' own 2026-xx fix (`_pagedParallel`) already
+  // exists to fix, and which 10 other large-table loaders in this file already use (qsr_fob,
+  // labor_rows, peaks_rows, audit_rows, ops_rows, ctrl_rows, ...). Switched to it here --
+  // `_pagedParallel` fans the same pages out concurrently instead of one at a time, no behavior
+  // change to what rows come back, just how many requests are in flight waiting on each other.
+  // A shift_id-scoped date filter was considered and rejected by measurement, not guessed away:
+  // `lifelenz_shift_assignments` has 118,557 rows total and 72,431 of them fall inside just the
+  // default 12-week window (see pay-rate-history.js) -- a `shift_id IN (...)` list that size is
+  // not a cheap filter, it is most of the table restated as a query string. Still the real,
+  // open perf question if this isn't fast enough once parallelized: it needs either a denormalized
+  // date column on this table (schema change) or a server-side join (an RPC/view), not a client
+  // workaround -- noted here rather than guessed at.
+  const data = await _pagedParallel({
+    table: 'lifelenz_shift_pay', select: '*',
+    inCol: (locs && locs.length) ? 'loc' : undefined,
+    inVals: (locs && locs.length) ? locs.map(l => String(l).padStart(7, '0')) : undefined,
+    orderCol: 'updated_at', ascending: false,
+    label: 'lifelenz_shift_pay',
+  });
   return (data || []).map(r => ({
     // Strip zero-padding — see loadLifeLenzScheduleVariance's identical comment above.
     loc: String(parseInt(r.loc, 10)), shiftId: r.shift_id, earnings: r.earnings, seconds: r.seconds, updatedAt: r.updated_at,
