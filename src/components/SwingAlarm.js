@@ -20,6 +20,7 @@ import * as React from 'react';
 import { KIND_LABEL } from '../engine/swing-detect.js';
 import { ackKey } from '../engine/swing-feed.js';
 import { contextSummary, aiScourForSwing } from '../engine/swing-context.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 
 const metricRow = (m) => span({ key: m.key, style: { fontSize: 11.5, color: 'var(--text2,#9aa4b2)', padding: '3px 0', lineHeight: 1.45, display: 'block' } },
   span({ style: { color: 'var(--text,#e8eaed)', fontWeight: 600 } }, m.label + ': '),
@@ -154,7 +155,7 @@ const _fmtFreshDate = (d) => d instanceof Date
 // haven't advanced in a while, same "as of"/fallback-warning convention at-a-glance.js's
 // `_spanTag` already uses (amber, italic, a tooltip with the full explanation) so this reads
 // as the same kind of note a Meridian user has already seen elsewhere, not a new idiom.
-function SwingFreshnessBanner({ freshness }) {
+function SwingFreshnessBanner({ freshness, userRole, isDeveloper }) {
   if (!freshness || freshness.severity === 'ok') return null;
   const dateStr = _fmtFreshDate(freshness.latestDate);
   const crit = freshness.severity === 'crit';
@@ -164,16 +165,26 @@ function SwingFreshnessBanner({ freshness }) {
   const detail = crit
     ? `may be missing swings since then — nothing newer than ${dateStr} has been checked`
     : 'may be missing events since then';
+  // End-user-facing gate (owner report, live, 2026-12-13): the headline/detail above are
+  // already plain restaurant language and stay visible to everyone. Only this tooltip names a
+  // raw internal field/table name (qsrActSummaryRows) -- that half is admin/developer-only
+  // (canSeePipelineDetail, engine/permissions.js); everyone else gets the same plain-English
+  // "as of" wording with the technical name left out.
+  const plainTitle = `This alarm's sales data last advanced on ${dateStr}, `
+      + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. It keeps `
+      + `showing the most recent complete week it has — it cannot see anything that happened `
+      + `after ${dateStr}.`;
+  const devTitle = `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
+      + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. The alarm keeps `
+      + `showing the most recent complete week it has — it cannot see anything that happened `
+      + `after ${dateStr}.`;
   return div({
     style: {
       display: 'flex', alignItems: 'center', gap: 8, padding: '5px 12px',
       background: 'rgba(245,158,11,.13)', borderBottom: '.5px solid rgba(245,158,11,.45)',
       fontSize: 11, color: '#f59e0b', fontStyle: 'italic', fontFamily: 'var(--mono)',
     },
-    title: `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
-      + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. The alarm keeps `
-      + `showing the most recent complete week it has — it cannot see anything that happened `
-      + `after ${dateStr}.`,
+    title: canSeePipelineDetail(userRole, isDeveloper) ? devTitle : plainTitle,
   },
     span({ style: { fontWeight: 700, fontStyle: 'normal' } }, headline),
     span(null, '— ' + detail));
@@ -188,8 +199,8 @@ function SwingFreshnessBanner({ freshness }) {
  * — rendered as a standing banner whenever the alarm's own underlying rows are stale, visible
  * whether or not there happen to be any pending swing items right now.
  */
-export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null, freshness = null }) {
-  const staleBanner = h(SwingFreshnessBanner, { freshness });
+export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null, freshness = null, userRole = null, isDeveloper = false }) {
+  const staleBanner = h(SwingFreshnessBanner, { freshness, userRole, isDeveloper });
   const pending = (items || []).filter(i => !acks || !acks[ackKey(i)]);
   const crits = pending.filter(i => i.requiresAck);
   const rest = pending.filter(i => !i.requiresAck);

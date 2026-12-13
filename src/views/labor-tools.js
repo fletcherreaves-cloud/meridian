@@ -52,6 +52,7 @@ import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { ExportDropdown } from './store-dash.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 
 // #164 triage finding 2: a district/operator/patch labor-% TARGET must be sales-weighted the
 // same way its corresponding ACTUAL is (both call sites below weight their actual laborPct by
@@ -2230,7 +2231,7 @@ function OperatorSummaryPanel({stores, ds, settings, onClose}) {
 
 // ── end OperatorSummaryPanel ─────────────────────────────────────────────────
 
-function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded}) {
+function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded, userRole, isDeveloper}) {
   const {useState:uSt,useMemo:uM} = React;
   const allLocs = uM(()=>(stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc),[stores]);
   const okLocs  = uM(()=>allLocs.filter(l=>(INV_ORG_COORDS[l]||{}).state==='OK'),[allLocs]);
@@ -2740,7 +2741,11 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded}) {
     return div({style:{padding:'0 16px'}},
       div({style:{fontSize:'8.5px',color:'var(--text3)',marginBottom:10,lineHeight:1.6}},
         'Needed → Scheduled = planning accuracy (coach the scheduler / the forecast). Scheduled → Actual = execution (coach the shift manager). Always the latest COMPLETE Wed–Tue pay week per store — never an in-progress week whose number is still moving.'),
-      noSchedData && div({style:{padding:'8px 12px',marginBottom:10,borderRadius:'var(--r)',border:'.5px solid rgba(245,158,11,.3)',background:'rgba(245,158,11,.06)',fontSize:'9px',color:'#f59e0b',lineHeight:1.5}},
+      // End-user-facing gate (owner report, live, 2026-12-13): this warning names a schema file
+      // and a pending database migration -- internal pipeline commentary, admin/developer-only
+      // (canSeePipelineDetail, engine/permissions.js). Combined Gap (the real, working number
+      // below) renders unaffected either way; this is purely whether the "why" is explained.
+      noSchedData && canSeePipelineDetail(userRole, isDeveloper) && div({style:{padding:'8px 12px',marginBottom:10,borderRadius:'var(--r)',border:'.5px solid rgba(245,158,11,.3)',background:'rgba(245,158,11,.06)',fontSize:'9px',color:'#f59e0b',lineHeight:1.5}},
         '⚠ Scheduled-hours data needs a one-time database migration (supabase/schema-qsr-rollup-scheduled-hours.sql) that hasn\'t run yet. Combined Gap below is live today from the same DAR pull; Planning/Execution will populate automatically once the migration runs and the next pull backfills it.'),
       !rows.length ? div({style:{color:'var(--text3)',textAlign:'center',padding:40,fontSize:'12px'}},'No complete pay week available yet for the selected locations.') :
       div({style:{overflowX:'auto'}},

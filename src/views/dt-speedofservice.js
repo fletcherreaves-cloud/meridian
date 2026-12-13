@@ -18,6 +18,7 @@ import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from './patch-heatmap.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 
 // Dispatch #136 Part 1 -- ExportDropdown lives in store-dash.js, a 145 KB module (+ chart.js/
@@ -689,7 +690,7 @@ function DriveThruLane({ sorted, station, activeLocs }) {
 }
 
 // ── Main panel ───────────────────────────────────────────────────────────────
-export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
+export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDeveloper }) {
   // Dispatch #110 item 3 -- was a hardcoded PERIODS=[30d,60d,90d] <select>; now the shared
   // DateRangeControl (7/14/28/30/60/90/180 presets + custom start/end), matching security-panel.js/
   // forms-panel.js's own adoption. Default unchanged in spirit (was 90d).
@@ -972,7 +973,11 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose }) {
         : div({ style:{ flex:1, overflowY:'auto', padding:'12px 16px', display:'flex',
             flexDirection:'column', gap:14 }},
 
-            fallbackSrcs.size > 0 && div({ style:{ fontSize:'10px', color:'var(--text3)',
+            // End-user-facing gate (owner report, live, 2026-12-13, same dispatch that gated the
+            // identical sentence in signals.js's HourlyDetail) -- internal pipeline commentary,
+            // admin/developer-only. See canSeePipelineDetail (engine/permissions.js). The "—"
+            // cells themselves render unaffected either way.
+            fallbackSrcs.size > 0 && canSeePipelineDetail(userRole, isDeveloper) && div({ style:{ fontSize:'10px', color:'var(--text3)',
               background:'var(--surf2)', border:'.5px solid var(--bdr)', borderRadius:'var(--r)',
               padding:'7px 10px' }},
               "QSRSoft's own DAR pull has been paused since 2026-11-16 (compliance) — some hours in this window are sourced from " +

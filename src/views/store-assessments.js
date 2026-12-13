@@ -18,6 +18,7 @@ import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadStoreAssessments, saveStoreAssessment } from '../lib/supabase.js';
 import { withAlpha } from '../utils/fmt.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -83,7 +84,7 @@ function EditForm({ row, onSave, onCancel, saving }) {
       }, saving ? 'Saving…' : 'Save')));
 }
 
-export function StoreAssessmentsPanel({ stores, onClose }) {
+export function StoreAssessmentsPanel({ stores, onClose, userRole, isDeveloper }) {
   const { useState, useMemo, useEffect } = React;
   const [scope, setScope] = useState({ level: 'all', id: null });
   const [assessments, setAssessments] = useState([]);
@@ -134,8 +135,10 @@ export function StoreAssessmentsPanel({ stores, onClose }) {
         ? div({ style: { textAlign: 'center', padding: '32px 20px', color: 'var(--text3)', fontSize: 12 } }, 'Loading…')
         : loadErr && !assessments.length
         ? div({ style: { textAlign: 'center', padding: '32px 20px', color: 'var(--crit)', fontSize: 12 } },
-            'Could not load store_assessments — ', loadErr,
-            div({ style: { color: 'var(--text3)', marginTop: 6, fontSize: 11 } }, 'If this table hasn\'t been created yet, run supabase/schema-store-assessments.sql in the Supabase SQL editor.'))
+            'Could not load store assessments', canSeePipelineDetail(userRole, isDeveloper) ? [' — ', loadErr] : '',
+            // End-user-facing gate (owner report, live, 2026-12-13): names a raw table and a
+            // schema SQL file -- admin/developer-only (canSeePipelineDetail, engine/permissions.js).
+            canSeePipelineDetail(userRole, isDeveloper) && div({ style: { color: 'var(--text3)', marginTop: 6, fontSize: 11 } }, 'If this table hasn\'t been created yet, run supabase/schema-store-assessments.sql in the Supabase SQL editor.'))
         : [
             div({ key: 'cards', style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
               card('Rated', `${progress.rated}/${progress.total}`, '#10b981'),

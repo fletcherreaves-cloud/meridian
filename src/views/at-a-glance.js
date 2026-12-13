@@ -43,6 +43,7 @@ import { computeVisitReadiness } from '../engine/visit-readiness.js';
 import { intradayPace, periodPace } from '../engine/tracking-to-plan.js';
 import { COACHING_METRICS } from '../engine/coaching-loop.js';
 import { callSageOnce } from '../lib/sage-client.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 // Daybreak rollout (owner ask, 2026-12-09, memory/plan-daybreak-rollout-2026-12-09.md) — AtAGlance
 // is almost entirely its own dense "intel dashboard" idiom (icon+label tile headers, stat cards,
@@ -1225,7 +1226,7 @@ function MetricDrillModal({ drill, onClose }) {
   );
 }
 
-function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm}) {
+function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper}) {
   // #189: extends App.js/shell.js's App-tree/AppSidebar span pattern one level deeper — this is
   // the default landing view, prime suspect for the block neither of those alone could name.
   // Reasoning + how the numbers combine: memory/project-instrument-fix-189.md.
@@ -3047,9 +3048,16 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
         span({style:{fontWeight:700,whiteSpace:'nowrap',color:'var(--amber)'}},'📊 Today’s Movers'),
         span({style:{fontSize:'8px',whiteSpace:'nowrap',color:'var(--text3)'},
-            title:(moversStrip.source==='dar'?'QSRSoft DAR (qsr_daily_activity_rollup).':
-              'QSRSoft DAR has been paused for compliance since 2026-11-16 -- sourced instead from the Sales Ledger email + LifeLenz DAR pull, neither of which is affected by that pause.')
-              +(moversStrip.refreshedAt?' Data pulled/sent '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):' Pull/send time unavailable for this data path')},
+            // End-user-facing gate (owner report, live, 2026-12-13): the "which backend system
+            // is sourcing this, and why" half of this tooltip is internal pipeline commentary --
+            // admin/developer-only, same canSeePipelineDetail gate as signals.js/
+            // dt-speedofservice.js's identical sentence. Everyone still gets a plain freshness
+            // timestamp; only the technical "why" is hidden.
+            title:(canSeePipelineDetail(userRole, isDeveloper)
+              ? (moversStrip.source==='dar'?'QSRSoft DAR (qsr_daily_activity_rollup).':
+                  'QSRSoft DAR has been paused for compliance since 2026-11-16 -- sourced instead from the Sales Ledger email + LifeLenz DAR pull, neither of which is affected by that pause.')
+                  +(moversStrip.refreshedAt?' Data pulled/sent '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):' Pull/send time unavailable for this data path')
+              : (moversStrip.refreshedAt?'As of '+moversStrip.refreshedAt.toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'Update time unavailable'))},
           'sales vs LY & DT speed · as of '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})
             +(moversStrip.source==='dar'?'':' · via Sales Ledger + LifeLenz DAR')
             +(moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'')),

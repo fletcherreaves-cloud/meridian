@@ -605,11 +605,11 @@ const SCHED_TABS = [
 // -- same "would this verification still pass if reverted" standing rule dispatch16 sets: a test
 // that only imported ScheduleRetentionSection directly could pass unchanged with the SCHED_TABS
 // wiring deleted.
-export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onClose, onPayEventSaved }) {
+export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onClose, onPayEventSaved, userRole, isDeveloper }) {
   const allowed = SCHED_TABS.filter(t => !perm || perm(t.perm));
   const first = (allowed[0] && allowed[0].id) || 'scheduling';
   const [tab, setTab] = useState(initialTab && allowed.some(t => t.id === initialTab) ? initialTab : first);
-  const common = { ds, stores, settings, onClose, embedded: true, onPayEventSaved };
+  const common = { ds, stores, settings, onClose, embedded: true, onPayEventSaved, userRole, isDeveloper };
   const active =
     tab === 'analytics' ? h(LaborAnalyticsPanel, common) :
     tab === 'payevents' ? h(PayEventsReportPanel, common) :
@@ -5718,7 +5718,7 @@ function App() {
     div({style:{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',minWidth:0}},
 
       h(SwingAlarm, { items: swingItems, acks: swingAcks, onAck: ackSwing, contextFor: swingContextFor,
-        metricContextFor: swingMetricContextFor, freshness: swingFreshness,
+        metricContextFor: swingMetricContextFor, freshness: swingFreshness, userRole: effectiveRole, isDeveloper,
         onOpenStore: (loc) => { const st=(stores||[]).find(x=>String(x.loc)===String(loc)); if(st) goStore(st); },
         onOpenPanel: () => goRoute('signals') }),
 
@@ -5830,7 +5830,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -5940,7 +5940,7 @@ function App() {
       // renders unwrapped below now, same shape as sched-hub. count-cycle (its own seventh entry
       // in this batch) was retired by dispatch #189, folded into eom-dashboard as a tab — see
       // eomInitialMode below.
-      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents}),
+      routePanel==='sched-hub'&&h(SchedulingHubPanel,{ds,stores:scopedStores,settings,perm,initialTab:schedTab,onClose:()=>goBack(),onPayEventSaved:refreshPayEvents,userRole:effectiveRole,isDeveloper}),
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
       routePanel==='planning'&&h(PlanningHubPanel,{ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
@@ -6074,7 +6074,7 @@ function App() {
       routePanel==='live-ops'&&h(RoutePanelShell,{
         title:'⚡ Live Ops',
         onBack:()=>goBack(),
-      }, h(LiveOpsPanel,{darRows,refreshDar})),
+      }, h(LiveOpsPanel,{darRows,refreshDar,userRole:effectiveRole,isDeveloper})),
       routePanel==='promo-roi'&&h(PromoRoiPanel,{ds,userEvents,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
@@ -6146,7 +6146,7 @@ function App() {
         onBack:()=>goBack(),
         bodyStyle:{padding:0,overflow:'hidden',display:'flex',flexDirection:'column'},
       }, h(FormsCompletionPanel,{stores:scopedStores,userRole:effectiveRole,onClose:()=>goBack()})),
-      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
       routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
@@ -6162,7 +6162,7 @@ function App() {
       // routes elsewhere for the calendar/visit-readiness/above-store branches — a second
       // goRoute call in the same handler simply supersedes the first, same as every other
       // saved-report launch.
-      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>goBack()}),
+      routePanel==='dt-sos'&&h(DTSpeedOfServicePanel,{stores:scopedStores,ds,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
       routePanel==='news'&&h(NewsPanel,{stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='inventory'&&h(InventoryIntelligence,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='launch-planner'&&h(NewStoreLaunchPlanner,{onClose:()=>goBack()}),
@@ -6391,7 +6391,7 @@ function App() {
       onClose:()=>setShowWorkflow(false),
       onStartTour:()=>{setShowWorkflow(false);resetTutorial();setShowTutorial(true);},
     }),
-    showTroubleshoot&&h(TroubleshootingPanel,{onClose:()=>setShowTroubleshoot(false)}),
+    showTroubleshoot&&h(TroubleshootingPanel,{onClose:()=>setShowTroubleshoot(false),userRole:effectiveRole,isDeveloper}),
     // showBrief — Dispatch #205: moved to the routePanel gate in the main content area
     // (wrapped directly in RoutePanelShell there; see routePanel==='brief' — LocationBrief had
     // no internal chrome to strip, same treatment as security/signals under dispatch #192).
