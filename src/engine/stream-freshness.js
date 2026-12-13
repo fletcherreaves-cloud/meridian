@@ -120,6 +120,14 @@ export const STREAMS = [
   // same cadenceDays:1 as every other daily stream here.
   { key: 'onHand',       label: 'QSRSoft On-Hand (EOM count progress)', dsField: 'qsrOnHandFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM physical-count progress — items counted so far this cycle.' },
   { key: 'variance',     label: 'QSRSoft Variance Stat (EOM diagnosis)', dsField: 'qsrVarianceFreshnessRows', cadenceDays: 1, group: 'foodcost', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft (compliant email-report re-parse)', what: 'EOM count variance / raw-item detail used to diagnose FOB swings.' },
+  // 🔴 Shares the EXACT SAME chronic-staleness root cause as cashSheet/salesLedger below (own
+  // open issue #944, since 2026-08-29, never muted) -- all three are parsed by the same
+  // qsrsoft-email-parse.yml workflow, whose two daily baseline crons were being delivered by
+  // GitHub's native scheduler many hours late (root-caused + fixed 2026-12-13, task #232 --
+  // see cashSheet's comment below and memory/finding-qsrsoft-email-parse-dense-cron-collision-
+  // 2026-12-13.md). Left unmuted here deliberately -- #944 was never escalated to task #232's
+  // scope, and this fix should clear its staleness the same way it's expected to clear
+  // cashSheet/salesLedger's; re-check #944 once that's confirmed rather than muting it too.
   { key: 'glimpse',      label: 'Daily Glimpse (email)',        dsField: 'glimpseRows',       cadenceDays: 1, group: 'service', vendor: 'QSRSoft (emailed report)', what: 'Channel mix, OEPE/KVS speed-of-service and controls, parsed from the emailed Daily Glimpse report.' },
   // `notifyMuted`/`notifyMutedReason` (added 2026-12-13) -- distinct from `paused` above.
   // `paused` means "deliberately silent by design, not an incident at all" (severity never
@@ -132,8 +140,28 @@ export const STREAMS = [
   // scheduled-pull-watchdog.mjs's checkStream(); streamFreshness()/worstStream() below are
   // UNCHANGED by this flag on purpose -- the in-app checklist/badges still show the real
   // severity, only the external push is silenced.
-  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls', vendor: 'QSRSoft (emailed report)', what: '3PO delivery mix, cash over/short and refunds, parsed from the emailed Cash Sheet report.', notifyMuted: true, notifyMutedReason: 'Known chronic outage (task #232, GitHub issue #1531, open since 2026-10-22) -- deliberately deferred, not yet being worked.' },
-  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales', vendor: 'QSRSoft (emailed report)', what: 'Digital/channel sales detail, parsed from the emailed Sales Ledger report.', notifyMuted: true, notifyMutedReason: 'Known chronic outage (task #232, GitHub issue #1263, open since 2026-09-15) -- deliberately deferred, not yet being worked.' },
+  // 🔴 ROOT-CAUSED + FIX SHIPPED 2026-12-13 (task #232) -- still left `notifyMuted:true` for
+  // now, NOT because the cause is unknown anymore, but because recovery hasn't been OBSERVED
+  // yet (this fix needs the owner to run supabase/schema-external-heartbeat-email-parse-
+  // baseline-2026-12-13.sql, then a day or two of real GitHub Actions history to confirm the
+  // two baseline crons are landing close to on time again) -- per this repo's own "don't tell
+  // the owner something is probably fixed without verifying" rule. Root cause: NOT a vendor
+  // email stoppage and NOT a parser bug -- qsrsoft-email-parse.yml's own extra `*/30 * * * *`
+  // native schedule: entry (added 2026-11-29 for EOM acceleration, removed in this fix) was
+  // hammering GitHub's per-workflow schedule queue 48x/day, and the workflow's two REAL daily
+  // baseline crons (`0 18 * * *`/`0 21 * * *`, the only thing that produces an unconditional
+  // parse outside the 3-day EOM window) were being delivered many hours late as a result --
+  // measured directly from job logs: a `0 18` run landing at 08:44 UTC (9h+ late) and a `0 21`
+  // run at 10:40 UTC (13h+ late) on consecutive mornings, both of which DID successfully upsert
+  // real rows into cash_sheet_daily/sales_ledger_daily/daily_glimpse_daily once they ran --
+  // proving ingestion and parsing were never the problem, only WHEN GitHub chose to fire the
+  // trigger. Full measurement: memory/finding-qsrsoft-email-parse-dense-cron-collision-2026-12-13.md.
+  // REMOVE notifyMuted on BOTH entries below (and re-check #944/glimpse above) once GitHub
+  // Actions history shows the two baseline crons landing within ~1h of 18:00/21:00 UTC for a
+  // few consecutive days post-deploy -- do not remove it preemptively just because the cause is
+  // now understood.
+  { key: 'cashSheet',    label: 'Cash Sheet (email)',           dsField: 'cashRows',          cadenceDays: 1, group: 'controls', vendor: 'QSRSoft (emailed report)', what: '3PO delivery mix, cash over/short and refunds, parsed from the emailed Cash Sheet report.', notifyMuted: true, notifyMutedReason: 'Task #232, GitHub issue #1531 -- root-caused + fix shipped 2026-12-13 (GitHub schedule-queue delay on this workflow\'s own baseline crons, see memory/finding-qsrsoft-email-parse-dense-cron-collision-2026-12-13.md); still muted pending owner-run SQL + a few days of confirmed recovery, not because the cause is unknown.' },
+  { key: 'salesLedger',  label: 'Sales Ledger (email)',         dsField: 'salesLedgerRows',   cadenceDays: 1, group: 'sales', vendor: 'QSRSoft (emailed report)', what: 'Digital/channel sales detail, parsed from the emailed Sales Ledger report.', notifyMuted: true, notifyMutedReason: 'Task #232, GitHub issue #1263 -- root-caused + fix shipped 2026-12-13 (GitHub schedule-queue delay on this workflow\'s own baseline crons, see memory/finding-qsrsoft-email-parse-dense-cron-collision-2026-12-13.md); still muted pending owner-run SQL + a few days of confirmed recovery, not because the cause is unknown.' },
   { key: 'opsCash',      label: 'Ops Cash Sheet',               dsField: 'opsCashRows',       cadenceDays: 1, group: 'controls', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Cash handling / over-short detail from the Operations Report pull.' },
   { key: 'opsLabor',     label: 'Ops Labor Summary',            dsField: 'opsLaborRows',      cadenceDays: 1, group: 'scheduling', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Labor hours and OT detail from the Operations Report pull.' },
   { key: 'opsService',   label: 'Ops Service Stats',            dsField: 'opsServiceRows',    cadenceDays: 1, group: 'service', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE, vendor: 'QSRSoft API (credential-login)', what: 'Speed-of-service stats from the Operations Report pull.' },
