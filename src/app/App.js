@@ -98,6 +98,23 @@ export function computeCuratedHomeReady({ cloudStreamsReady, laborMergeSettled, 
   return !!(cloudStreamsReady && laborMergeSettled && t3Settled && peaksSvcSettled);
 }
 
+// Maps a client-side detectType() type string to the pending_reports.report_type value
+// scripts/qsrsoft-email-parse.mjs's HANDLERS object actually recognizes, for types whose cloud
+// sync depends entirely on that server-side processor (no direct client-side save function).
+// detectType() tags these 'dar'/'pmix' (its own internal vocabulary); HANDLERS only has
+// 'dar-manual'/'pmix-manual'. The processor's own query is
+// `.in('report_type', Object.keys(HANDLERS))`, so an uncorrected 'dar'/'pmix' row is never even
+// selected — not attempted, not errored, just silently invisible forever. Found 2026-12-13: 23
+// browser-uploaded DAR files sat in pending_reports for days, 0 ever processed, because of
+// exactly this. Every other manual type (ops/ctrl/labor/fob/register-audit) already saves
+// directly to its own table client-side and never depends on this path, so this mismatch never
+// mattered for them.
+export function cloudSyncReportTypeFor(detectedType) {
+  if (detectedType === 'dar') return 'dar-manual';
+  if (detectedType === 'pmix') return 'pmix-manual';
+  return detectedType;
+}
+
 export const lazyPanel = (importFn, panelName) => {
   const Inner = React.lazy(() => importFn().catch((err) => {
     try {
@@ -4902,9 +4919,10 @@ function App() {
             loaded.push({name:file.name,type,saveErr:_mtUndetected
               ?`Monthly targets: couldn't detect which month this is for (${_mtUndetected.storeCount} stores parsed, kept in this session only — not saved to the database). Rename the file to include the month, e.g. "October 2026 - Restaurant Projections.xlsx", and re-upload.`
               :null});
-            // Cloud sync — upload raw file so other devices can auto-ingest it
+            // Cloud sync — upload raw file so other devices can auto-ingest it. See
+            // cloudSyncReportTypeFor()'s own header comment for why this mapping exists.
             if(supabase&&!file._pendingId&&!file._manualSyncId&&type.type!=='unknown')
-              uploadReportFile(file,type.type).then(rec=>_markSynced(rec?.id)).catch(()=>{});
+              uploadReportFile(file,cloudSyncReportTypeFor(type.type)).then(rec=>_markSynced(rec?.id)).catch(()=>{});
           }
         }
       }catch(e){
