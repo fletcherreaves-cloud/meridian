@@ -334,7 +334,7 @@ describe('dispatch #208 — Overview Tab Digest row', () => {
     // Back to overview, then Location Intelligence.
     act(() => { [...container.querySelectorAll('.tab')].find(t => t.textContent === 'Overview').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     act(() => { tileByLabel(container, 'LOCATION INTELLIGENCE').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('Location Intelligence');
+    expect(container.textContent).toContain('Market Intelligence (AI)');
 
     // Back to overview, then Action Plan.
     act(() => { [...container.querySelectorAll('.tab')].find(t => t.textContent === 'Overview').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -403,7 +403,7 @@ describe('dispatch #208 — Location Intelligence export addition (pure addition
         scope: 'store', embedded: true, onClose: () => {},
       }));
     });
-    expect(container.textContent).toContain('Location Intelligence');
+    expect(container.textContent).toContain('Market Intelligence (AI)');
     const outer = container.firstElementChild;
     expect(outer.style.position).not.toBe('fixed');
   });

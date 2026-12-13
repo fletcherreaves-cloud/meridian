@@ -44,8 +44,9 @@ describe('nav search', () => {
     const input = container.querySelector('input[placeholder="🔍 Search…"]');
     expect(input).toBeTruthy();
 
-    act(() => { setNativeValue(input, 'Signals'); });
-    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'Signals');
+    // 'Signals' -> 'Intelligence Signals (AI)' (Panel Readiness renames, 2026-12-13).
+    act(() => { setNativeValue(input, 'Intelligence Signals (AI)'); });
+    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'Intelligence Signals (AI)');
     expect(match).toBeTruthy();
 
     act(() => { match.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -82,20 +83,24 @@ describe('nav search', () => {
   // only ever returns 'nav'), so every kind:'optional' panel was unreachable from search no
   // matter what panelVis held. Fixed by adding the same OPTIONAL_PANELS pass the sidebar itself
   // renders from.
+  // District Lens itself was later promoted kind:'optional' -> 'nav' and removed from
+  // constants.js's OPTIONAL_PANELS (Panel Readiness promotions, 2026-12-13) -- it's now always
+  // findable regardless of panelVis, so it's no longer a valid example of a panelVis-gated
+  // optional panel. Swapped to 'compare' (Store Compare), still kind:'optional'.
   it('an optional panel toggled on in panelVis is now findable through search, same as any nav panel', () => {
-    const { container, onOpenModal } = mountSidebar({ panelVis: { 'district-lens': true } });
+    const { container, onOpenModal } = mountSidebar({ panelVis: { 'compare': true } });
     const input = container.querySelector('input[placeholder="🔍 Search…"]');
-    act(() => { setNativeValue(input, 'District Lens'); });
-    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'District Lens');
-    expect(match, 'District Lens should appear in search results once panelVis enables it').toBeTruthy();
+    act(() => { setNativeValue(input, 'Store Compare'); });
+    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'Store Compare');
+    expect(match, 'Store Compare should appear in search results once panelVis enables it').toBeTruthy();
     act(() => { match.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(onOpenModal).toHaveBeenCalledWith('district-lens');
+    expect(onOpenModal).toHaveBeenCalledWith('compare');
   });
 
   it('an optional panel NOT toggled on in panelVis stays out of search (the fix is scoped to visible optional panels, not a blanket add)', () => {
     const { container } = mountSidebar({ panelVis: {} });
     const input = container.querySelector('input[placeholder="🔍 Search…"]');
-    act(() => { setNativeValue(input, 'District Lens'); });
+    act(() => { setNativeValue(input, 'Store Compare'); });
     expect(container.textContent).toContain('No matches.');
   });
 
