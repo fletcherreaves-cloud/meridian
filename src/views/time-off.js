@@ -53,6 +53,7 @@ import {
   inviteAcceptanceReportCsvRows, payrollManualEntryListCsvRows,
   timeOffAtRiskReportCsvRows, timeOffAdminActionReport, timeOffAdminActionReportCsvRows,
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
+  overlappingAbsencesReport, overlappingAbsencesReportCsvRows,
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
@@ -4990,6 +4991,10 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     { id: 'detail', label: 'Detail' },
     // Manager Response-Time (same 2026-12-13 pass) -- time-to-decision per approver.
     { id: 'responsetime', label: 'Manager Response Time' },
+    // Overlapping Absences (owner-approved 2026-12-13, after reviewing the plan -- the cheap
+    // "flag 2+ people out at one store/day" version; see overlappingAbsencesReport()'s own header
+    // comment in engine/time-off.js for why it's named this and not "Coverage Gaps").
+    { id: 'coverage', label: 'Overlapping Absences' },
     { id: 'denials', label: deniedCount ? `Denied Requests · ${deniedCount}` : 'Denied Requests' },
     { id: 'sync', label: exceptionCount ? `Sync Exceptions · ${exceptionCount}` : 'Sync Exceptions' },
     // Invite Status (owner ask, 2026-12-07, built 2026-12-12) -- who's been invited, who's
@@ -5227,8 +5232,8 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div(null, h(Eyebrow, null, 'Admin'), h(PageTitle, null, 'Reports')),
     h(UnderlineTabs, { tabs: REPORTS_SECTIONS, value: section, onChange: setSection }),
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions') && scopeCard,
-    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions') && scopeStructureCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeCard,
+    (section === 'utilization' || section === 'detail' || section === 'snapshot' || section === 'eligibility' || section === 'comprehensive' || section === 'atrisk' || section === 'responsetime' || section === 'adminactions' || section === 'coverage') && scopeStructureCard,
     section === 'snapshot' && h(AdminSnapshotTab, {
       requests, balances, policies, roster,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
@@ -5248,6 +5253,11 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     section === 'responsetime' && h(AdminResponseTimeTab, {
       requests, auditLog: detailAuditLog, loadingLog: loadingDetailLog, nameOf,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
+    }),
+    section === 'coverage' && h(AdminCoverageRiskTab, {
+      requests, nameOf, storeLabelOf,
+      scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
+      isIndividualTier: !!individualPersonId,
     }),
     section === 'utilization' && div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -5819,6 +5829,95 @@ function AdminResponseTimeTab({ requests, auditLog, loadingLog, nameOf, scopeLoc
               span({ style: { fontSize: 12.5, fontWeight: 700, color: g.slowCount ? 'var(--warn)' : 'var(--text3)' } }, g.slowCount || '—'),
             )),
           ))),
+  );
+}
+
+// Overlapping Absences (coverage-risk report, cheap version -- owner-approved 2026-12-13 after
+// reviewing the plan; see overlappingAbsencesReport()'s own header comment in engine/time-off.js
+// for the full "why this, why not the bigger version" writeup). Default window is forward-looking
+// (today..+90 days), with the same From/To override + "Clear dates" convention
+// AdminActionAuditTab's date range already uses -- clearing resets to the engine's own default
+// window, not an unfiltered all-time view, since an unscoped overlap report would mostly surface
+// ancient resolved overlaps nobody can act on anymore.
+function AdminCoverageRiskTab({ requests, nameOf, storeLabelOf, scopeLocs, scopePersonId, scopeLabel, isIndividualTier }) {
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+
+  const report = useMemo(() => overlappingAbsencesReport({
+    requests, scopeLocs, scopePersonId, dateFrom: dateFrom || null, dateTo: dateTo || null,
+  }), [requests, scopeLocs, scopePersonId, dateFrom, dateTo]);
+
+  const fileBase = `time-off-overlapping-absences_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+  function doExportCsv() {
+    const { headers, rows } = overlappingAbsencesReportCsvRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    exportReportCSV({ filename: fileBase, headers, rows });
+  }
+  const [pdfStatus, setPdfStatus] = useState('idle');
+  async function doExportPdf() {
+    setPdfStatus('busy');
+    try {
+      const generatedAt = new Date().toLocaleString();
+      const { headers, rows } = overlappingAbsencesReportCsvRows(report, { nameOf, storeLabelOf, generatedAt });
+      await exportReportPDF({ filename: fileBase, title: 'Overlapping Absences', subtitle: `${scopeLabel} · ${report.dateFrom} to ${report.dateTo} · Generated ${generatedAt}`, headers, rows });
+    } finally {
+      setPdfStatus('idle');
+    }
+  }
+
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+    div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+      div(null, h(Eyebrow, null, 'Coverage risk · forward-looking'), h(PageTitle, null, 'Overlapping Absences'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginTop: 2 } },
+          `Flags any store/day with ${report.minOverlap}+ people approved off at once -- a planning signal, not a staffing-level check (it doesn't know who's scheduled, only who's out).`)),
+      !!report.flaggedDays.length && div({ style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+        btn({ onClick: doExportCsv,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
+          '⬇ Export CSV'),
+        btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
+          pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    card(div({ style: { padding: 14, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'From'),
+        h('input', { type: 'date', value: dateFrom, onChange: e => setDateFrom(e.target.value),
+          style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'To'),
+        h('input', { type: 'date', value: dateTo, onChange: e => setDateTo(e.target.value),
+          style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } })),
+      (dateFrom || dateTo) && btn({ onClick: () => { setDateFrom(''); setDateTo(''); }, type: 'button',
+        style: { padding: '8px 12px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', cursor: 'pointer', fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap' } },
+        'Clear dates'),
+      !dateFrom && !dateTo && span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, `Default window: ${report.dateFrom} to ${report.dateTo}`),
+    )),
+    isIndividualTier ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+      'Overlapping Absences needs a store, patch, or district scope -- a single person can\'t overlap with only themselves. Change the scope tier above.')
+      : !report.flaggedDays.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
+          'No store/day in this scope and window has 2 or more people approved off at once.')
+      : div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
+          report.byStore.length > 1 && card(div(null,
+            div({ style: { padding: '12px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } }, 'By store'),
+            div({ style: { display: 'flex', flexDirection: 'column', gap: 0 } }, report.byStore.map((g, idx) =>
+              div({ key: g.loc, style: {
+                display: 'grid', gridTemplateColumns: '1.6fr .9fr .9fr', gap: 12, alignItems: 'center', padding: '10px 14px',
+                borderBottom: idx < report.byStore.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              } },
+                span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, storeLabelOf(g.loc)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, `${g.flaggedDayCount} day${g.flaggedDayCount === 1 ? '' : 's'}`),
+                span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' } }, `up to ${g.maxOverlap} off`),
+              ))))),
+          card(div(null,
+            div({ style: { display: 'grid', gridTemplateColumns: '1.4fr 1fr .8fr 2fr', gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 640,
+              fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
+              span(null, 'Store'), span(null, 'Date'), span(null, 'People off'), span(null, 'Names')),
+            div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+              report.flaggedDays.map((g, idx) => div({ key: `${g.loc}|${g.date}`, style: {
+                display: 'grid', gridTemplateColumns: '1.4fr 1fr .8fr 2fr', gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 640,
+                borderBottom: idx < report.flaggedDays.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              } },
+                span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, storeLabelOf(g.loc)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, g.date),
+                span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)' } }, g.personIds.length),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, g.personIds.map(nameOf).join(', ')),
+              )))))),
   );
 }
 
