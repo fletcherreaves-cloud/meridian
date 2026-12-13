@@ -5887,6 +5887,15 @@ function App() {
           // default LiveOps tab, so the click goes straight to the finding instead of making
           // the operator find the tab themselves.
           else if(modal==='scanner')perm('analytics.store')&&(setSignalsTab('scanner'),goRoute('signals'));
+          // 🔴 FOUND LIVE 2026-12-13 (owner report: "priority brief button does not work") --
+          // this handler is a SEPARATE, narrower onOpenModal passed specifically to AtAGlance,
+          // distinct from the shell-level onOpenModal above (line ~5473) that already has a
+          // 'priority-brief' case (perm 'analytics.district', same gate as DistrictPriorityBrief's
+          // documented intended role set). The Intelligence Summary tile's "🎯 Priority Brief →"
+          // button (at-a-glance.js) calls this SAME onOpenModal prop with 'priority-brief', but
+          // this handler never had a matching case -- every if/else-if branch missed, nothing
+          // happened, no error either. Added here to match the shell handler's exact gate.
+          else if(modal==='priority-brief')perm('analytics.district')&&setShowPriorityBrief(true);
         }}),
       view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,dateRange,userEvents,onSelectStore:goStore}),
       // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,

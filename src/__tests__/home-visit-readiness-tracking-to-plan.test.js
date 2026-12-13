@@ -5,12 +5,13 @@
 // per CLAUDE.md's "would this verification still pass if reverted" rule -- the real risk is
 // the wiring (DEF_SECS gating, prop threading from App.js's darRows, onNav), not the already
 // unit-tested engines (visit-readiness.test.js, tracking-to-plan.test.js).
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { AtAGlance } from '../views/at-a-glance.js';
 import { DEFAULT_TARGETS } from '../constants.js';
+import { businessDate } from '../utils/date.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -82,7 +83,10 @@ describe('Tracking to Plan home-screen tile', () => {
   beforeEach(() => { localStorage.clear(); container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); });
 
-  const todayStr = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  // businessDate(), not a plain calendar-day string -- the tile itself now sources "today" this
+  // way (dispatch 2026-12-13 fix below), and darRows' own `dt` is always business-date-keyed
+  // (every writer derives it that way), so the fixture must match the real convention.
+  const todayStr = businessDate();
 
   it('shows all 5 granularities -- hourly, daily, weekly, monthly, YTD -- and names its weekly/monthly/YTD derivation', () => {
     const LOC = '3708';
@@ -110,6 +114,40 @@ describe('Tracking to Plan home-screen tile', () => {
     act(() => { root.render(React.createElement(AtAGlance, { ...baseProps, ds, stores: [{ loc: LOC }], darRows, dateRange: { s: recent(10), e: recent(1) }, onNav: NOOP })); });
     // The stale row's wildly-inflated $ would make pace read far over 100% if it leaked in.
     expect(container.textContent).not.toContain('9,999,999');
+  });
+
+  // Dispatch 2026-12-13 (owner report: Hourly/Daily showed "—" while Weekly/Monthly/YTD were
+  // real) -- one of the two confirmed causes: TrackingToPlanTile derived "today" from a plain
+  // `new Date()` calendar-day string instead of the canonical `businessDate()` 4am-4am cutover
+  // (CLAUDE.md's "THE BUSINESS DAY RUNS 4:00am → 4:00am" standing rule, src/utils/date.js).
+  // Between local midnight and 4am, the calendar day is already "tomorrow" while darRows' own
+  // `dt` (written by every real source -- QSRSoft's qsr_daily_activity pull and LifeLenz DAR's
+  // businessDateChicago()) is still keyed on the still-open business day -- so the plain
+  // calendar-day string filtered out TODAY's real rows and left Hourly/Daily reading "—" even
+  // though the data was sitting right there in darRows. Reverting the `businessDate()` fix in
+  // at-a-glance.js's TrackingToPlanTile makes this test fail.
+  it('matches darRows by BUSINESS date, not calendar date, between local midnight and 4am', () => {
+    vi.useFakeTimers();
+    try {
+      // 1:00am local on a given day -- calendar day has already rolled to the 14th, but the
+      // business day (now minus 4h) is still the 13th.
+      vi.setSystemTime(new Date(2026, 11, 14, 1, 0, 0));
+      const bizToday = businessDate(); // '2026-12-13'
+      expect(bizToday).toBe('2026-12-13');
+
+      const LOC = '3708';
+      const ds = { loaded: true, qsrActSummaryRows: [{ loc: LOC, date: new Date(), sales: 1000 }] };
+      const darRows = [
+        { loc: LOC, dt: bizToday, hour_slot: '22:00', product_sales: 500, proj_sales_dollars: 600 },
+      ];
+      act(() => { root.render(React.createElement(AtAGlance, { ...baseProps, ds, stores: [{ loc: LOC }], darRows, dateRange: { s: recent(10), e: recent(1) }, onNav: NOOP })); });
+      // 'so far' only renders when intradayPace() returned non-null -- i.e. the row was actually
+      // matched as today's. The pre-fix calendar-day string ('2026-12-14') would never match
+      // bizToday ('2026-12-13'), leaving intraday null and this text absent (Hourly reading "—").
+      expect(container.textContent).toContain('so far');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('clicking through opens Signals via onNav', () => {

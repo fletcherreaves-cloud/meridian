@@ -4434,9 +4434,11 @@ async function _loadOpsTable(table, daysBack, extra) {
 // was true when written and stopped being true under #37, which added tRedBPct/tRedAPct below on
 // the SAME net_sales_amt denominator as discPct. Left stale, it reads as an open caveat on
 // numbers that are in fact settled, and #628 built four Sum/Sum derives on exactly these legs.
-export const loadOpsCashSheet = async (d = 45) => {
-  const rows = await _loadOpsTable('qsr_cash_sheet', d);
-  return rows.map(r => ({
+// Extracted as its own named export (2026-12-13, same fix pass as the tRedAAmt/tRedBAmt null-
+// vs-confirmed-zero coercion below) so the row-mapping logic is directly unit-testable without
+// mocking the Supabase client/fetchAll chain _loadOpsTable wraps -- a real DB row shape in, a
+// real camelCased+derived row shape out, no network.
+export const mapOpsCashSheetRow = r => ({
     ...r,
     // Net sales $ + the T-Red/discount $ legs, camelCase-aliased (dispatch #77 numerator/
     // denominator gap) — the raw snake_case columns are already on the row via the ...r spread
@@ -4446,14 +4448,30 @@ export const loadOpsCashSheet = async (d = 45) => {
     // resolvable numerator and denominator instead of only the pre-divided percentage.
     netSalesAmt: r.net_sales_amt != null ? Number(r.net_sales_amt) : null,
     discAmt:     r.discount_amt != null ? Number(r.discount_amt) : null,
-    tRedAAmt:    r.treds_after_amt != null ? Number(r.treds_after_amt) : null,
-    tRedBAmt:    r.treds_before_amt != null ? Number(r.treds_before_amt) : null,
+    // 🔴 FOUND LIVE 2026-12-13 (owner report, screenshot: AAG Controls & Integrity showed
+    // "T-Red After Count: 0" — a real, confident number — right next to "T-Red After %: —",
+    // for the same metric, same period). Root cause: tRedAAmt/tRedBAmt (the $ leg) and
+    // tRedACnt/tRedBCnt (the count leg, below) are two INDEPENDENT raw columns
+    // (treds_after_amt vs treds_after_qty) that can be populated inconsistently by whatever
+    // upstream report last wrote this row — a day with a confirmed 0 count can still have a
+    // null $ column if the source simply never wrote it for a zero-incident day. But the
+    // invariant must hold regardless: zero incidents can never produce a nonzero dollar
+    // total, so a confirmed `qty===0` justifies treating the $ leg as 0 too, not leaving the
+    // whole percentage null. This is the same bug CLASS as the 2026-08-04 fix noted below
+    // (avgOf's anyMode) but at a different layer -- that fix only helped once a real 0 made
+    // it into tRedAAmt itself; this closes the gap one layer upstream, where the 0 never
+    // arrived in the first place.
+    tRedAAmt:    r.treds_after_amt != null ? Number(r.treds_after_amt) : (r.treds_after_qty === 0 ? 0 : null),
+    tRedBAmt:    r.treds_before_amt != null ? Number(r.treds_before_amt) : (r.treds_before_qty === 0 ? 0 : null),
     discPct: (r.net_sales_amt > 0 && r.discount_amt != null) ? r.discount_amt / r.net_sales_amt : null,
     mealDiscAmt: (r.emp_meal_discount_amt || 0) + (r.mgr_meal_discount_amt || 0),
     // T-Reds Before/After % + drawer opens (#37) — closes the stale-Controls gap for these
     // three fields the same way discPct already does: net-sales-weighted, auto-fresh backstop.
-    tRedBPct: (r.net_sales_amt > 0 && r.treds_before_amt != null) ? r.treds_before_amt / r.net_sales_amt : null,
-    tRedAPct: (r.net_sales_amt > 0 && r.treds_after_amt != null) ? r.treds_after_amt / r.net_sales_amt : null,
+    // (r.treds_before_amt ?? ...) below mirrors tRedBAmt/tRedAAmt's own null→0-on-confirmed-
+    // zero-count coercion above, so this percentage agrees with the count leg instead of
+    // reading "—" next to a real "0".
+    tRedBPct: (r.net_sales_amt > 0 && (r.treds_before_amt != null || r.treds_before_qty === 0)) ? (r.treds_before_amt ?? 0) / r.net_sales_amt : null,
+    tRedAPct: (r.net_sales_amt > 0 && (r.treds_after_amt != null || r.treds_after_qty === 0)) ? (r.treds_after_amt ?? 0) / r.net_sales_amt : null,
     drawerOpens: r.drawer_opens_qty != null ? Number(r.drawer_opens_qty) : null,
     // Cash Over/Short $ (#52) — auto-first backstop for EOM Supervisor's Cash +/- actual.
     cashOSAmt: r.cash_over_or_short != null ? Number(r.cash_over_or_short) : null,
@@ -4488,7 +4506,11 @@ export const loadOpsCashSheet = async (d = 45) => {
     // field above.
     discCnt:  r.discount_qty != null ? Number(r.discount_qty) : null,
     promoCnt: r.promo_qty != null ? Number(r.promo_qty) : null,
-  }));
+});
+
+export const loadOpsCashSheet = async (d = 45) => {
+  const rows = await _loadOpsTable('qsr_cash_sheet', d);
+  return rows.map(mapOpsCashSheetRow);
 };
 // OT + crew + needed hrs. Alias the snake_cased OT fields to the app's otHrs/otDollar so tiles that
 // look for those names (AAG Labor, EOM Supervisor) can read the auto stream with no manual upload (#37).

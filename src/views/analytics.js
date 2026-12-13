@@ -6726,12 +6726,23 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore
   // own `dailyRows` alongside the range aggregate it was built from.
   const [drillLoc, setDrillLoc] = React.useState(null);
 
-  const toggleLoc = loc => {
-    if(loc==='all'){ setSelLocs(['all']); return; }
-    setSelLocs(prev => {
-      const without = prev.filter(l=>l!=='all'&&l!==loc);
-      return prev.includes(loc) ? (without.length?without:['all']) : [...without,loc];
-    });
+  // LocationSelector boundary (ticket: location-picker consistency, 2026-12-13) — this
+  // component's own selection state (`selLocs`: an array of loc strings, or the sentinel
+  // ['all']) is read directly by buildReport/exportCSV below and stays exactly as-is; only the
+  // UI control changed, from a hand-rolled "All Stores" button + one flat `stores.map(...)` row
+  // of ~27 individual store buttons (no state/patch grouping, duplicating LocationSelector's own
+  // job — CLAUDE.md Dev Rules' "check whether a helper exists before writing one") to the real
+  // shared `LocationSelector` in `multi:true` mode. Same translate-at-the-boundary pattern
+  // panel-contract.md §3 documents (above-store-onepager.js's scopeToSelectorValue/
+  // selectorValueToScope is the working reference), not a rewrite of this panel's own state shape.
+  const selLocsValue = selLocs.includes('all') ? { level: 'all', id: null } : { level: 'multi', ids: selLocs };
+  const setSelLocsFromSelector = v => {
+    if (v.level === 'all') { setSelLocs(['all']); return; }
+    // An empty multi-selection falls back to 'all' — the old toggleLoc never had a true
+    // "nothing selected" state either (clearing the last individually-picked store already fell
+    // back to ['all']); LocationSelector's own 'None'/'Clear' pill can produce ids:[], so this
+    // preserves that same behavior rather than introducing a new "zero stores" report state.
+    setSelLocs(v.ids && v.ids.length ? v.ids : ['all']);
   };
 
   const buildReport = async () => {
@@ -6868,15 +6879,13 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore
           style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'11px',padding:'4px 8px'}})
       ),
-      div({style:{flex:1}},
+      div({style:{flex:1, minWidth:260}},
         div({style:{fontSize:'9px',color:'var(--text3)',marginBottom:4,fontWeight:600}},'LOCATIONS'),
-        div({style:{display:'flex',gap:4,flexWrap:'wrap'}},
-          btn({className:'btn btn-sm'+(selLocs.includes('all')?' btn-a':''),
-            style:{fontSize:'9px'},onClick:()=>setSelLocs(['all'])},'All Stores'),
-          stores.map(s=>btn({key:s.loc,className:'btn btn-sm'+(selLocs.includes(s.loc)?' btn-a':''),
-            style:{fontSize:'8px',padding:'2px 6px'},onClick:()=>toggleLoc(s.loc)},
-            sName(s.loc)))
-        )
+        h(LocationSelector, {
+          stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+          mode: 'full', variant: 'pills', multi: true,
+          value: selLocsValue, onChange: setSelLocsFromSelector,
+        })
       ),
       div({style:{display:'flex',gap:6}},
         report&&btn({className:'btn btn-sm',onClick:exportCSV},'⬇ CSV'),

@@ -104,3 +104,19 @@ New test file: `src/__tests__/dispatch-swing-mute-while-paused-2026-12-13.test.j
 `ratchet-color-alpha-concat.test.js`'s `CEILING` lowered 85→83 (see above).
 Full suite + build results: see the dispatch's own PR / commit body for the exact numbers measured
 on this branch.
+
+## Follow-on, same day — visit-readiness.js's remaining badges (separate dispatch, 2026-12-13)
+
+This pass converted `visit-readiness.js`'s `SuspensionBanner` only. A later same-day dispatch
+(location-picker consistency + continued Daybreak crispening) came back to this same file and
+found the rest of its badges hadn't been converted either — plus a real, live AA-contrast bug
+along the way: `BADGE_FILL` (the ready/watch/at-risk severity badges, from the earlier 2026-11-09
+"Today vs Bolder" pass) was reading `var(--good)`/`var(--warn)` directly rather than the
+`--good-fill`/`--warn-fill` tokens this pass's own `StatusPill` fix introduced — exactly the
+3.31:1/3.70:1-on-Daybreak-light contrast failure measured above, but on a LIVE call site, not a
+dormant class like `.badge-ok`/`.badge-warn`. Also converted: the Suspended/Critical-fail/
+Process-to-Cure/Mandatory-support-visit badges (hardcoded hex8 literals and a `withAlpha()` tint,
+onto the file's own `badgeFill()`), and the expanded row's "Why:" callout box (a whole-background
+6%-alpha wash → neutral surface + solid left accent bar). `ratchet-color-alpha-concat.test.js`'s
+`CEILING` lowered again, 83→81. Full detail in that dispatch's own commit/changelog
+(`src/app/changelog/6.088.js`) rather than duplicated here.

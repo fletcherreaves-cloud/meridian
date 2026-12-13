@@ -82,6 +82,29 @@ describe('CuratedHomePanel — The Bridge default (owner request 2026-11-07, bui
     expect(container.textContent).toContain('flagging DRAWER_OPENS'); // the real district-altitude pattern headline (buildCuratedHomeItems' own wording, not the store-level flag headline)
   });
 
+  // Regression (owner screenshot: The Bridge's OSAT tile read "0.9%" instead of ~"90.9%").
+  // features/morning-brief.js's assembleBriefStoreData sets smgOsat straight from
+  // smgFs?.osatTop2, which is not guaranteed to already be on a 0-100 scale -- every other
+  // reader of that field normalizes with `raw>1?raw:raw*100` first. This fixture's freshBrief()
+  // already used already-percent-scale values (90/91/92), which never would have caught this;
+  // this test uses the real fraction scale instead.
+  it('the OSAT tile normalizes a fraction-scale smgOsat to percent, never rendering a sub-1% figure', async () => {
+    BRIEF_FIXTURE = {
+      stores: [
+        { loc: '3708', name: 'Ardmore-Broadway', hasData: true, sales: 10000, vsLYSales: 2, laborPct: 0.25, smgOsat: 0.909, severity: 'GREEN', flags: [] },
+      ],
+      summary: { red: 0, amber: 0, green: 1, noData: 0, totalFlags: 0 },
+    };
+    await mount({});
+    // Query the OSAT tile's own value directly (RollupStat's label div, then its value div) --
+    // a plain textContent substring check can't tell "90.9%" apart from the un-normalized bug's
+    // "0.9%" ("90.9%" contains "0.9%" as a substring).
+    const osatLabel = Array.from(container.querySelectorAll('div')).find(d => d.textContent === 'OSAT');
+    expect(osatLabel, 'OSAT tile not found').toBeTruthy();
+    const osatValue = osatLabel.nextElementSibling;
+    expect(osatValue.textContent).toBe('90.9%');
+  });
+
   it('shows every real patch ranked against every other, district-wide', async () => {
     await mount({});
     expect(container.textContent).toContain('Patch Standings');
@@ -94,6 +117,32 @@ describe('CuratedHomePanel — The Bridge default (owner request 2026-11-07, bui
     expect(container.textContent).toContain('By state, right now');
     expect(container.textContent).toContain('Oklahoma');
     expect(container.textContent).toContain('Florida Panhandle');
+  });
+
+  // Regression (owner screenshot): every bubble on "By state, right now"'s territory map showed
+  // a plain 2-digit NUMBER instead of a store initial. The fixture above (and every other test
+  // in this file, and in bridge-home.test.js/patch-plan.test.js) used a bare `name` like
+  // 'Ardmore-Broadway', which never reproduced the bug -- real production stores carry
+  // `name: sName(loc)` (features/morning-brief.js), a DISPLAY label shaped "<loc> — <StoreName>"
+  // (e.g. "33109 — Marietta"). This test uses that exact real shape so a revert of the engine
+  // fix (engine/patch-plan.js's computePatchMap) shows up here, not just in computePatchMap's
+  // own unit test.
+  it('"By state, right now" renders real store initials on the map, never the store\'s own loc digits (real production `name` shape: "loc — StoreName")', async () => {
+    BRIEF_FIXTURE = {
+      stores: [
+        { loc: '33109', name: '33109 — Marietta', hasData: true, sales: 10000, vsLYSales: 5, laborPct: 0.25, smgOsat: 90, severity: 'GREEN', flags: [] },
+        { loc: '18213', name: '18213 — Lindsay-Wal-Mart', hasData: true, sales: 9000, vsLYSales: 4, laborPct: 0.24, smgOsat: 91, severity: 'RED', flags: [] },
+        { loc: '10034', name: '10034 — Bonifay', hasData: true, sales: 12000, vsLYSales: 6, laborPct: 0.23, smgOsat: 92, severity: 'GREEN', flags: [] },
+      ],
+      summary: { red: 1, amber: 0, green: 2, noData: 0, totalFlags: 0 },
+    };
+    await mount({});
+    expect(container.textContent).toContain('By state, right now');
+    const svgLabels = Array.from(container.querySelectorAll('svg text')).map(t => t.textContent);
+    expect(svgLabels.length).toBeGreaterThan(0); // the map actually rendered bubbles
+    for (const label of svgLabels) {
+      expect(label).toMatch(/^[A-Z]{2}$/); // real store initials, never a 2-digit loc prefix like "33"/"18"/"10"
+    }
   });
 
   it('an existing saved format preference is never overridden by the new default', async () => {

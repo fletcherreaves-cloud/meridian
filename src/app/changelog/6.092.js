@@ -1,0 +1,27 @@
+// @ts-nocheck
+export default {version:'6.092', date:'2026-12-13', changes:[
+  'Fixed The Bridge\'s "By state, right now" territory map showing a plain 2-digit NUMBER on '
+  + 'every store bubble instead of a readable initial (owner screenshot). Root cause: real '
+  + 'production stores carry `name: sName(loc)` (features/morning-brief.js\'s '
+  + 'assembleBriefStoreData) -- a DISPLAY label shaped "<loc> — <StoreName>" (e.g. '
+  + '"33109 — Marietta"), built for text lists, not a bare name. engine/patch-plan.js\'s '
+  + 'computePatchMap() passed that whole compound string straight through as the map point\'s '
+  + '`name`, and TerritoryMap\'s `.slice(0,2).toUpperCase()` initials logic (itself correct and '
+  + 'unchanged) then sliced the leading two DIGITS of the loc number off the front of that '
+  + 'string, not store initials -- exactly the "33"/"18"/"10" pattern in the screenshot. This is '
+  + 'shared by The Patch and The Ledger too (both reuse computePatchMap), not a Bridge-only bug; '
+  + 'it was never caught because every existing test for all three screens built its fixtures '
+  + 'with a bare `name` directly, which never reproduced the real data shape. Fix: computePatchMap '
+  + 'now resolves the real bare store name from STORE_NAMES first, falling back to the caller\'s '
+  + '`name` only for a loc that isn\'t in that map (synthetic/test locs) -- never to the compound '
+  + 'display label. Also fixed, found while in this file: The Bridge/The Patch\'s OSAT tile could '
+  + 'read e.g. "0.9%" instead of "90.9%" -- assembleBriefStoreData\'s smgOsat is sourced from '
+  + 'smgFs?.osatTop2, which isn\'t guaranteed to already be on a 0-100 scale (every other reader '
+  + 'of that field in morning-brief.js normalizes with `raw>1?raw:raw*100` first); '
+  + 'computePatchRollup()\'s smgOsat average skipped that normalization. Now normalized per-store '
+  + 'before averaging. New regression coverage: engine/patch-plan.js\'s computePatchMap/'
+  + 'computePatchRollup unit tests using the real "loc — Name"/fraction-scale shapes (not bare-'
+  + 'name/already-percent fixtures), plus a render-level test on CuratedHomePanel\'s Bridge body '
+  + 'asserting the rendered map\'s SVG labels are real letters and the OSAT tile\'s own value node '
+  + 'reads "90.9%".',
+]}
