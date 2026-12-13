@@ -54,6 +54,10 @@ const QSR_COMPLIANCE_PAUSE = 'QSRSoft Operator Security Notice compliance pause 
 
 export const PULL_REGISTRY = {
   dar:         { table: 'qsr_daily_activity_rollup', dateCol: 'dt',   workflowFile: 'qsrsoft-dar-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
+  // Added 2026-12-13 (Batch 4 / Wren) -- mirrors src/engine/stream-freshness.js's new 'pmix'
+  // STREAMS entry. Confirmed live: qsr_product_mix's real date column is `date`, not `dt`
+  // (a `dt` probe 42703'd) -- matches qsrsoft-pmix-pull.yml's own workflow name exactly.
+  pmix:        { table: 'qsr_product_mix',           dateCol: 'date', workflowFile: 'qsrsoft-pmix-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   fob:         { table: 'qsr_fob',                   dateCol: 'date', workflowFile: 'qsrsoft-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   glimpse:     { table: 'daily_glimpse_daily',       dateCol: 'date', workflowFile: 'qsrsoft-email-parse.yml' },
   cashSheet:   { table: 'cash_sheet_daily',          dateCol: 'date', workflowFile: 'qsrsoft-email-parse.yml' },

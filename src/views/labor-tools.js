@@ -47,6 +47,7 @@ const PT_SCORE_KEY   = 'mf_period_scoreboard';
 // cost ~25KB gzip on the main entry chunk the first time it was tried. Imported above.
 import { matchedVsLY, autoFirstTotal } from '../engine/vs-ly.js';
 import { metricAvg, metricRate, metricSeries, metricSumRatio, ensureLazyFill, isLazyFillPending, isLazyFillError, ensureLazyFillWide, isLazyFillWidePending, isLazyFillWideError, isLazyFillWideLoaded } from '../engine/metric-source.js';
+import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 import { fobSnapshotByStore } from '../engine/eom-inventory.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { ExportDropdown } from './store-dash.js';
@@ -361,6 +362,14 @@ function ProductMixPanel({stores, ds, settings, onClose}) {
     return () => clearInterval(id);
   }, []);
   const hasCloudPMix  = !!(ds.pmixRows && ds.pmixRows.length);
+  // Batch 4 / Wren, 2026-12-13 (owner: "need to work on reliable data stream") — the auto-pull
+  // IS genuinely paused (QSRSoft Operator Security Notice compliance, same as every other
+  // credential-login pull), but until now nothing in this panel said so: the subtitle claimed
+  // "Auto-pulled" unconditionally and the only staleness signal was a small date range buried in
+  // the toolbar. 'pmix' is now a real STREAMS entry (stream-freshness.js) specifically so this
+  // can read the same paused/last-updated verdict Stream Health and Data Manager now show.
+  const pmixStream = streamByKey(ds, 'pmix');
+  const pmixPaused = pmixStream?.severity === 'paused';
   const hasManualPMix = !!(ds.pmixData && Object.keys(ds.pmixData).length);
   // hasCloudPMix is always false at this initializer's mount-time evaluation
   // (pmixRows is lazy-loaded, see above) -- so in practice this has always
@@ -537,8 +546,14 @@ function ProductMixPanel({stores, ds, settings, onClose}) {
           div({style:{fontSize:'13px',fontWeight:800,color:'var(--text)',display:'flex',alignItems:'center'}},'Product Mix Dashboard',h(InfoIcon,{articleKey:'product_mix_dashboard_guide'})),
           div({style:{fontSize:'9px',color:'var(--text3)'}},
             dataSrc==='cloud'
-              ? 'Auto-pulled, per-store per-date product mix (qsr_product_mix) — family mix, discount exposure, top items'
-              : 'Family group unit sales, discount exposure, mix contribution — from loaded Product Mix files')
+              ? (pmixPaused
+                ? 'Per-store per-date product mix (qsr_product_mix) — family mix, discount exposure, top items. Auto-pull PAUSED, not broken.'
+                : 'Auto-pulled, per-store per-date product mix (qsr_product_mix) — family mix, discount exposure, top items')
+              : 'Family group unit sales, discount exposure, mix contribution — from loaded Product Mix files'),
+          dataSrc==='cloud'&&pmixPaused&&div({style:{fontSize:'8px',fontWeight:700,color:severityColor('paused'),marginTop:2,display:'flex',alignItems:'center',gap:4},
+            title:pmixStream.pausedReason},
+            span({style:{display:'inline-block',width:6,height:6,borderRadius:'50%',background:severityColor('paused'),flexShrink:0}}),
+            '⏸ Auto-pull schedule-paused (QSRSoft compliance) — last real data '+(pmixStream.latestDate?fmtD(pmixStream.latestDate):'unknown')+'. Not a broken stream.')
         ),
         span({style:{fontSize:'8px',color:'var(--text3)'}},'Source:'),
         ...['cloud','manual'].map(s=>btn({key:s,className:'btn btn-sm',
