@@ -60,6 +60,21 @@ const NO_DATA_COPY = {
     icon: '🚫',
     text: 'Cannot determine — there is no exogenous signal for when this happens. A national promo runs on a corporate calendar set months ahead; a register-level discount is a same-day, reactive decision with no equivalent calendar fact. Any matched-day split here would repeat the exact bias this screen was fixed to remove, so this lever is intentionally left unscored rather than showing a plausible-but-wrong number.',
   },
+  // Root-caused 2026-12-13 (Batch 4 / Wren) — measured live against production org_events: the
+  // national promo calendar has covered every single day of 2026 (overlapping windows, no gap)
+  // and nearly every day of 2025. Not an auto-pull problem — the sales/promo-spend data behind
+  // this lever is live and fresh. The matched-day method needs an UNTAGGED day to compare a
+  // tagged day against, and today's near-continuous promo calendar simply doesn't have one left
+  // anywhere in the loaded window, for any store. See memory/finding-promo-roi-near-universal-
+  // coverage-2026-12-13.md.
+  no_light_days: {
+    icon: '📅',
+    text: "Cannot determine — the national promo calendar has no untagged day left to compare against. Every day in the loaded window (and nearly every day of the last two years) falls inside some overlapping national promo window, so this matched-day method has no 'normal' day left to measure a lift against, for any store. This is not a data-pull issue — the sales and promo-spend feeding this lever are current. It would take either a real calendar gap, or a different comparison method (same-store vs. a year ago, say), to score this lever again; that's a methodology call for the owner, not a wiring fix.",
+  },
+  insufficient_matched_days: {
+    icon: '🗓️',
+    text: 'Cannot determine — a calendar window exists and some untagged days are in it, but too few line up on the same day-of-week, per store, to form a reliable comparison yet. Load a broader date range to give this more days to work with.',
+  },
 };
 
 function LeverSection({ title, icon, data, marginRate }) {
@@ -68,11 +83,16 @@ function LeverSection({ title, icon, data, marginRate }) {
   const th = (t, r) => h('th', { style: { textAlign: r ? 'right' : 'left', padding: '5px 8px', fontSize: 9, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em', position: 'sticky', top: 0, background: 'var(--surf2)' } }, t);
   const td = (c, r, col) => h('td', { style: { textAlign: r ? 'right' : 'left', padding: '5px 8px', fontSize: 11, fontFamily: r ? 'var(--mono)' : 'inherit', color: col || 'var(--text)', whiteSpace: 'nowrap' } }, c);
 
-  const scoredNote = data?.nCandidates > rows.length
+  const noData = NO_DATA_COPY[data?.reason];
+
+  // Only show the generic "scored N of M stores" note when SOME stores scored (a partial
+  // result) -- when rows.length is zero, `noData` above (now that matchedLift reports a real
+  // `reason` for a fully-empty result, see promo-roi.js's engine) already states the specific
+  // cause, and showing both was redundant/confusing (the generic note used to be the ONLY
+  // explanation for a fully-empty result, which is the gap this fixes).
+  const scoredNote = (rows.length > 0 && data?.nCandidates > rows.length)
     ? `Scored ${rows.length} of ${data.nCandidates} stores with a known calendar window — the rest had too few matched days at this split (see below).`
     : null;
-
-  const noData = NO_DATA_COPY[data?.reason];
 
   return h('div', { style: { marginBottom: 22 } },
     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 } },

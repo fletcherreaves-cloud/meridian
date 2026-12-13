@@ -245,6 +245,38 @@ describe('promo-roi — matchedLift (exogenous-tag split, dispatch-113.md)', () 
     expect(res.nCandidates).toBe(0);
     expect(res.reason).toBe('no_exogenous_tag_data');
   });
+
+  // Root-caused 2026-12-13 (Batch 4 / Wren, owner: "not showing data, probably due to auto
+  // pulls -- rewire or turn off") -- measured LIVE against production org_events: the real
+  // national promo calendar has covered EVERY day since the 2025-01-07 import (overlapping
+  // windows, zero gaps in all of 2026), so a real store's window has calendar coverage
+  // (nCandidates>0) but literally no UNTAGGED day left to compare against. Before this fix,
+  // that case fell through matchedLift with byStore:[] and NO `reason` at all -- indistinguishable
+  // in the UI from "not enough days loaded yet," which is a different, much more fixable problem
+  // than "there is no control day left in the data." See memory/finding-promo-roi-near-universal-
+  // coverage-2026-12-13.md.
+  it('reports "no_light_days" (not a silent blank) when a store has calendar coverage but ZERO untagged days', () => {
+    const rows = makeStore('600', { liftPerTaggedDay: 1000, promoSpendTagged: 100 });
+    // Every single day tagged -- the real-world near-universal-coverage case, not the usual
+    // alternating-week fixture.
+    const allTagged = tagWindow('600', 0, N - 1);
+    const res = matchedLift(buildDailyRecords({ glimpseRows: rows }), promoTagCoverage({ '600': allTagged }), { marginRate: 0.35 });
+    expect(res.byStore).toEqual([]);
+    expect(res.nCandidates).toBe(1); // the window itself is real -- this is NOT "no_exogenous_tag_data"
+    expect(res.reason).toBe('no_light_days');
+  });
+
+  it('reports "insufficient_matched_days" (distinct from "no_light_days") when some untagged days exist but too few to clear the per-cell minimum', () => {
+    const rows = makeStore('700', { liftPerTaggedDay: 1000, promoSpendTagged: 100 });
+    // Tag every day except ONE single untagged day near the middle -- a real untagged day
+    // exists, but nowhere near enough to fill even one day-of-week cell (minPerCell default 2).
+    const mostlyTagged = tagWindow('700', 0, N - 1);
+    delete mostlyTagged[iso(new Date(2026, 3, 1 + 40))];
+    const res = matchedLift(buildDailyRecords({ glimpseRows: rows }), promoTagCoverage({ '700': mostlyTagged }), { marginRate: 0.35 });
+    expect(res.byStore).toEqual([]);
+    expect(res.nCandidates).toBe(1);
+    expect(res.reason).toBe('insufficient_matched_days');
+  });
 });
 
 // dispatch-113.md's own regression bar, ported into the suite so a revert is caught by CI rather
@@ -404,5 +436,27 @@ describe('promo-roi — PromoRoiPanel (dispatch-113: exogenous-tag promo scoring
     expect(el.textContent).toMatch(/Promotions/i);
     expect(el.textContent).toMatch(/Cannot determine/i);
     expect(el.textContent).toMatch(/Calendar Manager/i);
+  });
+
+  // Root-caused 2026-12-13 (Batch 4 / Wren) — reproduces, through the real panel (not just the
+  // engine), the live-production state: a real calendar window exists but every day in it is
+  // tagged, so there is no untagged comparison day left. Before this fix the panel showed only
+  // the generic "Not enough daily data... yet" fallback here -- wrong, since the real blocker is
+  // the opposite of "not enough weeks loaded."
+  it('shows the specific "no untagged day left" state for Promotions when the calendar covers every day (near-universal national-promo coverage)', () => {
+    const glimpseRows = [];
+    const N = 91;
+    const userEvents = { '3708': {} };
+    for (let i = 0; i < N; i++) {
+      const date = new Date(2026, 3, 1 + i);
+      glimpseRows.push({ loc: '3708', date, allNetSales: 10000, gc: 900, promoAmt: 300 });
+      const dk = date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+      userEvents['3708'][dk] = { type: 'promo', orgSourced: true, label: 'sim national promo' }; // every day tagged
+    }
+    const el = render({ ds: { glimpseRows }, userEvents });
+    expect(el.textContent).toMatch(/Promotions/i);
+    expect(el.textContent).toMatch(/Cannot determine/i);
+    expect(el.textContent).toMatch(/no untagged day left/i);
+    expect(el.textContent).not.toMatch(/Not enough daily data/i); // the old, wrong, generic fallback
   });
 });
