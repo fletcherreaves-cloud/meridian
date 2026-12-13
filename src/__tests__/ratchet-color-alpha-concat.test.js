@@ -62,7 +62,13 @@ const ROOT = 'src';
 // and confirmed were a false alarm, not a live bug) were converted to PersonBadge.js's
 // `statusFill()` as part of the owner's "crisp, not faded/pastel" pass — a solid-fill lookup has
 // no hex-suffix concat to ever regress into the #351/#368 bug at all, not just a withAlpha() swap.
-const CEILING = 83;
+// Lowered 83->81 2026-12-13 (same Daybreak crispening sweep, continued — visit-readiness.js's
+// "Why" callout box): `background: b.c + '10'` and `border: '.5px solid ' + b.c + '33'` were the
+// box's own whole-background/border tint (one line, two matches of this ratchet's own pattern).
+// Converted to a neutral `var(--surf2)` surface + a solid `borderLeft` accent bar in `b.c` — same
+// "neutral surface + solid left accent bar" shape already applied repeatedly in at-a-glance.js —
+// which removes both concat sites as a side effect of the visual fix, not the goal.
+const CEILING = 81;
 
 // Matches `<value> + '<2 hex chars>'` (any quote style). Two shapes for <value>, alternated:
 //   1. A literal var() reference — 'var(--crit)' + '18' — the dispatch's own #351/#368 example.

@@ -92,6 +92,16 @@ const _dateInputStyle = {
   color: 'var(--text)', fontSize: '11px', padding: '4px 8px',
 };
 
+// Tier-separator label for LocationSelector's flat pill rows (ticket "location selection renders
+// as an undifferentiated wall of pills", 2026-12-13) — same uppercase small-caps treatment the
+// `checklist` variant's own state-group header already uses (line ~343 below), reused rather than
+// invented so the two variants read as one family. Sits inline at the start of its tier's own
+// flex-wrap row, so All/State/Patch/Group/Store read as five labeled rows instead of one
+// undifferentiated run of buttons.
+const _tierLabel = (text) => span({
+  style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', flexShrink: 0 },
+}, text);
+
 // Shared style for an ordinary "pick one from a short list" hand-rolled native <select> —
 // a status filter, a metric picker, a weeks-back/months-back picker, etc. (Notes 73 #2,
 // 2026-11-07 UI-consistency audit, `memory/finding-ui-consistency-audit-2026-11-07.md`): 113
@@ -393,25 +403,39 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
       );
     }
 
+    // Same tier-labeling as the single-pick pills branch below (see its comment) — no live
+    // caller hits multi:true with the default variant today (every multi:true call site passes
+    // variant:'dropdown' or 'checklist' explicitly), but it's the same shared flat-pill shape the
+    // ticket flagged, so it gets the same fix rather than drifting from its sibling branch.
     return div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
       div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         btn({ style: _pillStyle(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All Locations'),
         btn({ style: _pillStyle(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'None'),
-        mode !== 'store' ? tree.states.map((s) => btn({
-          key: 'st-' + s.id, style: _pillStyle(s.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(s.locs),
-        }, s.label)) : null,
-        mode !== 'store' ? tree.patches.map((p) => btn({
-          key: 'pt-' + p.id, style: _pillStyle(p.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(p.locs),
-        }, p.label)) : null,
-        mode !== 'store' ? (tree.groups || []).map((g) => btn({
-          key: 'gr-' + g.id, style: _pillStyle(g.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(g.locs),
-        }, '🔧 ' + g.label)) : null,
       ),
-      div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      mode !== 'store' && tree.states.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        _tierLabel('State'),
+        ...tree.states.map((s) => btn({
+          key: 'st-' + s.id, style: _pillStyle(s.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(s.locs),
+        }, s.label)),
+      ) : null,
+      mode !== 'store' && tree.patches.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        _tierLabel('Patch'),
+        ...tree.patches.map((p) => btn({
+          key: 'pt-' + p.id, style: _pillStyle(p.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(p.locs),
+        }, p.label)),
+      ) : null,
+      mode !== 'store' && (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        _tierLabel('Group'),
+        ...(tree.groups || []).map((g) => btn({
+          key: 'gr-' + g.id, style: _pillStyle(g.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(g.locs),
+        }, '🔧 ' + g.label)),
+      ) : null,
+      tree.locs.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        _tierLabel('Store'),
         ...tree.locs.map((l) => btn({
           key: 'lc-' + l, style: _pillStyle(ids.includes(l)), onClick: () => toggleLocs([l]),
         }, tree.storeLabel(l))),
-      ),
+      ) : null,
     );
   }
 
@@ -497,20 +521,45 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
     );
   }
 
-  return div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-    btn({ style: _pillStyle(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
-    ...tree.states.map((s) => btn({
-      key: 'st-' + s.id, style: _pillStyle(value?.level === 'state' && value?.id === s.id), onClick: () => pick('state', s.id),
-    }, s.label)),
-    ...tree.patches.map((p) => btn({
-      key: 'pt-' + p.id, style: _pillStyle(value?.level === 'patch' && value?.id === p.id), onClick: () => pick('patch', p.id),
-    }, p.label)),
-    ...(tree.groups || []).map((g) => btn({
-      key: 'gr-' + g.id, style: _pillStyle(value?.level === 'group' && value?.id === g.id), onClick: () => pick('group', g.id),
-    }, '🔧 ' + g.label)),
-    ...tree.locs.map((l) => btn({
-      key: 'lc-' + l, style: _pillStyle(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
-    }, tree.storeLabel(l))),
+  // Default mode:'full' + variant:'pills' (single-pick). Was one flat flex-wrap div holding
+  // All Locations + every state + every patch + every custom group + every store pill with no
+  // visual break between tiers — read as an undifferentiated wall once a caller had patches/
+  // groups on top of states+stores (owner screenshot of above-store-onepager.js, "fixlocation
+  // selection", 2026-12-13; this is currently the ONLY live call site hitting this exact branch —
+  // mode:'full', variant default, multi default — per memory/finding-location-selector-sweep-
+  // 2026-12-05.md's own measurement, so this fix is also effectively scoped to that one caller
+  // today, and carries forward for free to any future caller of the same shape). Each tier now
+  // gets its own flex-wrap row with a small uppercase label (_tierLabel, same treatment the
+  // `checklist` variant's state-group header already uses) — rows that have nothing to show
+  // (no patches, no groups) are simply omitted rather than rendering an empty labeled row.
+  return div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+    div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      btn({ style: _pillStyle(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
+    ),
+    tree.states.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      _tierLabel('State'),
+      ...tree.states.map((s) => btn({
+        key: 'st-' + s.id, style: _pillStyle(value?.level === 'state' && value?.id === s.id), onClick: () => pick('state', s.id),
+      }, s.label)),
+    ) : null,
+    tree.patches.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      _tierLabel('Patch'),
+      ...tree.patches.map((p) => btn({
+        key: 'pt-' + p.id, style: _pillStyle(value?.level === 'patch' && value?.id === p.id), onClick: () => pick('patch', p.id),
+      }, p.label)),
+    ) : null,
+    (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      _tierLabel('Group'),
+      ...tree.groups.map((g) => btn({
+        key: 'gr-' + g.id, style: _pillStyle(value?.level === 'group' && value?.id === g.id), onClick: () => pick('group', g.id),
+      }, '🔧 ' + g.label)),
+    ) : null,
+    tree.locs.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      _tierLabel('Store'),
+      ...tree.locs.map((l) => btn({
+        key: 'lc-' + l, style: _pillStyle(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
+      }, tree.storeLabel(l))),
+    ) : null,
   );
 }
 
