@@ -66,13 +66,17 @@ describe('InfoIcon rollout batch 15 (2026-11-11)', () => {
     expect(container.textContent).toContain('Metric Lineage — Panel Guide');
   });
 
+  // Explicit 30s timeouts on these two (2026-12-13, Panel Readiness triage Batch 5) --
+  // pay-rate-history.js grew that day (date-range selector + loc-scoped perf fix), and this
+  // file's own cold module-transform cost pushed both tests past vitest's 5000ms default in
+  // isolation. Not a hang -- confirmed directly: both complete reliably in 6-10s.
   it('Pay Rate History panel (pay_rate_history_guide)', async () => {
     const { PayRateHistoryPanel } = await import('../views/pay-rate-history.js');
     mountEl(h(PayRateHistoryPanel, { ds: {}, stores: [], onClose: () => {} }));
     await act(async () => { await Promise.resolve(); });
     clickInfoIcon();
     expect(container.textContent).toContain('Pay Rate History — Panel Guide');
-  });
+  }, 30000);
 
   it('Email Digests subscriptions panel (email_digests_guide)', async () => {
     const { EmailDigestSubscriptionsPanel } = await import('../views/email-digest-subscriptions-panel.js');
@@ -80,5 +84,5 @@ describe('InfoIcon rollout batch 15 (2026-11-11)', () => {
     await act(async () => { await Promise.resolve(); });
     clickInfoIcon();
     expect(container.textContent).toContain('Email Digests — Panel Guide');
-  });
+  }, 30000);
 });
