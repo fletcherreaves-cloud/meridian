@@ -18,9 +18,13 @@ const div = (p, ...c) => h('div', p, ...c);
 const td = (p, ...c) => h('td', p, ...c);
 const tr = (p, ...c) => h('tr', p, ...c);
 
+// 'ytd' added (Panel Readiness triage Batch 1, 2026-12-13, owner note: "add a YTD column" --
+// rename held for a separate owner decision, so this stays "YTD" exactly as asked, not touched
+// here). Placed after MTD, before Projected -- it's a real trailing-actual window like L3M/L6W/
+// LM/MTD, not a forward-looking figure, so it belongs with its own kind, not next to Trend.
 const WINDOW_COLS = [
   { key: 'l3m', label: 'L3M' }, { key: 'l6w', label: 'L6W' }, { key: 'lm', label: 'LM' },
-  { key: 'mtd', label: 'MTD' }, { key: 'projected', label: 'Projected' },
+  { key: 'mtd', label: 'MTD' }, { key: 'ytd', label: 'YTD' }, { key: 'projected', label: 'Projected' },
 ];
 
 const TREND_ARROW = { up: '▲', down: '▼', flat: '▬' };
