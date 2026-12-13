@@ -20,6 +20,7 @@ import * as React from 'react';
 import { KIND_LABEL } from '../engine/swing-detect.js';
 import { ackKey } from '../engine/swing-feed.js';
 import { contextSummary, aiScourForSwing } from '../engine/swing-context.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 import { AlertBanner, StatusPill } from './PersonBadge.js';
 
 const metricRow = (m) => span({ key: m.key, style: { fontSize: 11.5, color: 'var(--text2,#9aa4b2)', padding: '3px 0', lineHeight: 1.45, display: 'block' } },
@@ -175,13 +176,15 @@ function SwingFreshnessBadge({ freshness }) {
 // Staleness banner for the alarm's own underlying feed (Wren's finding #1, 2026-12-12 —
 // memory/finding-dar-pause-ripple-audit-2026-12-12.md). Pure observability: this does not
 // change what the alarm reads, it only says out loud when the rows it's already reading
-// haven't advanced in a while.
+// haven't advanced in a while, same "as of"/fallback-warning convention at-a-glance.js's
+// `_spanTag` already uses (amber, italic, a tooltip with the full explanation) so this reads
+// as the same kind of note a Meridian user has already seen elsewhere, not a new idiom.
 //
 // Daybreak alert-banner pass (2026-12-13) — reserve THIS loud, full-width, solid-fill banner for
 // staleness that is NOT already explained by a flagged stream pause (a genuine new problem); a
 // staleness verdict the pause already explains gets the quiet badge above instead. See
 // `swingFeedFreshness`'s own `explainedByPause` comment (swing-feed.js) for how that's decided.
-function SwingFreshnessBanner({ freshness }) {
+function SwingFreshnessBanner({ freshness, userRole, isDeveloper }) {
   if (!freshness || freshness.severity === 'ok') return null;
   if (freshness.explainedByPause) return h(SwingFreshnessBadge, { freshness });
   const dateStr = _fmtFreshDate(freshness.latestDate);
@@ -192,12 +195,22 @@ function SwingFreshnessBanner({ freshness }) {
   const detail = crit
     ? `may be missing swings since then — nothing newer than ${dateStr} has been checked`
     : 'may be missing events since then';
-  return h(AlertBanner, {
-    tone: crit ? 'crit' : 'warn', label: headline,
-    title: `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
+  // End-user-facing gate (owner report, live, 2026-12-13): the headline/detail above are
+  // already plain restaurant language and stay visible to everyone. Only this tooltip names a
+  // raw internal field/table name (qsrActSummaryRows) -- that half is admin/developer-only
+  // (canSeePipelineDetail, engine/permissions.js); everyone else gets the same plain-English
+  // "as of" wording with the technical name left out.
+  const plainTitle = `This alarm's sales data last advanced on ${dateStr}, `
+      + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. It keeps `
+      + `showing the most recent complete week it has — it cannot see anything that happened `
+      + `after ${dateStr}.`;
+  const devTitle = `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
       + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. The alarm keeps `
       + `showing the most recent complete week it has — it cannot see anything that happened `
-      + `after ${dateStr}.`,
+      + `after ${dateStr}.`;
+  return h(AlertBanner, {
+    tone: crit ? 'crit' : 'warn', label: headline,
+    title: canSeePipelineDetail(userRole, isDeveloper) ? devTitle : plainTitle,
   },
     span(null, '— ' + detail));
 }
@@ -211,8 +224,8 @@ function SwingFreshnessBanner({ freshness }) {
  * — rendered as a standing banner whenever the alarm's own underlying rows are stale, visible
  * whether or not there happen to be any pending swing items right now.
  */
-export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null, freshness = null }) {
-  const staleBanner = h(SwingFreshnessBanner, { freshness });
+export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null, freshness = null, userRole = null, isDeveloper = false }) {
+  const staleBanner = h(SwingFreshnessBanner, { freshness, userRole, isDeveloper });
   const pending = (items || []).filter(i => !acks || !acks[ackKey(i)]);
   const crits = pending.filter(i => i.requiresAck);
   const rest = pending.filter(i => !i.requiresAck);

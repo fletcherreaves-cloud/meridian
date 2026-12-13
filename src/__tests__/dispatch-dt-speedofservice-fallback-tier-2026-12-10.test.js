@@ -74,10 +74,15 @@ describe('DTSpeedOfServicePanel -- LifeLenz/manual fallback-tier rows', () => {
     container.remove();
   });
 
-  async function renderPanel() {
+  // userRole:'admin' -- the fallback-tier banner this file asserts against is now gated to
+  // admin/owner/is_developer (dispatch 2026-12-13, canSeePipelineDetail); this file's own job is
+  // to check the banner's CONTENT (which tiers it names, which fields it marks real), so it
+  // renders as a privileged viewer. The gate itself is covered by its own dedicated test file.
+  async function renderPanel(extraProps = {}) {
     await act(async () => {
       root.render(React.createElement(DTSpeedOfServicePanel, {
-        stores: [{ loc: '3708' }, { loc: '5183' }], onClose: () => {},
+        stores: [{ loc: '3708' }, { loc: '5183' }], onClose: () => {}, userRole: 'admin',
+        ...extraProps,
       }));
     });
     await flush(container);

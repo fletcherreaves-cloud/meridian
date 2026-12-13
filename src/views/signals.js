@@ -26,6 +26,7 @@ import { pearson, spearman, pValueFromR, benjaminiHochberg, SCANNER_DEFAULT_MIN_
 import { printHtml } from '../utils/print-html.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
+import { canSeePipelineDetail } from '../engine/permissions.js';
 
 // Dispatch #143 -- ExportDropdown lives in store-dash.js, a 145 KB module signals.js would
 // otherwise drag into its own chunk on every open. React.lazy defers the actual import() to
@@ -996,7 +997,7 @@ function _currentHourSlot(now = new Date()) {
   const h = now.getHours();
   return h < 4 ? h + 1 + 24 : h + 1;
 }
-function HourlyDetail({ slots, storeKey, date }) {
+function HourlyDetail({ slots, storeKey, date, userRole, isDeveloper }) {
   const isToday = date === businessDate();
   const inProgressSlot = _currentHourSlot();
   const sorted = [...slots]
@@ -1013,7 +1014,15 @@ function HourlyDetail({ slots, storeKey, date }) {
   return h('div', { style: { padding: '10px 14px 14px', borderTop: `1px solid ${bdr}` } },
     truncated && h('div', { style: { fontSize: 10.5, color: muted, marginBottom: 6 } },
       'Only hours that have happened so far today are shown — later hours aren\'t data gaps, they just haven\'t occurred yet.'),
-    hasLifelenz && h('div', { style: { fontSize: 10.5, color: muted, marginBottom: 6 } },
+    // End-user-facing gate (owner report, live, 2026-12-13): this sentence is internal
+    // data-pipeline commentary (which backend system is sourcing this column right now, and
+    // why) -- meaningless and alarming to a GM/AS/OM/DO/VP reading their store's numbers.
+    // "Admin/developer" per the owner's own words; matches the established
+    // userRole==='admin'||userRole==='owner' convention (management.js's "🗄 Data"/"🔄 Data
+    // Pulls" gate) OR'd with the independent profiles.is_developer flag -- see
+    // canSeePipelineDetail (engine/permissions.js). The underlying "—" cells are unaffected;
+    // only this explanatory sentence is hidden for everyone else.
+    hasLifelenz && canSeePipelineDetail(userRole, isDeveloper) && h('div', { style: { fontSize: 10.5, color: muted, marginBottom: 6 } },
       'QSRSoft\'s own DAR pull has been paused since 2026-11-16 — these hours are sourced from LifeLenz DAR instead. ' +
       'Product Sales, OEPE, R2P, KVS, Labor %, and TPPH are real; vs Mean, DT Parked%, Punch/Need, Gap vs Need/Sched, and 2nd Side Usage aren\'t tracked by LifeLenz and show as "—".'),
     h('div', { style: { overflowX: 'auto' } },
@@ -1109,7 +1118,7 @@ function MetricCell({ label, value, color, bold, title }) {
   );
 }
 
-function StoreRow({ store, expanded, onToggle, date }) {
+function StoreRow({ store, expanded, onToggle, date, userRole, isDeveloper }) {
   const alerts = alertCount(store);
   const isExp = expanded === store.loc;
   const r2pBands = secBands('tR2p', store.key);
@@ -1152,11 +1161,11 @@ function StoreRow({ store, expanded, onToggle, date }) {
       ),
       h('span', { style: { fontSize: 12, color: muted, transition: 'transform .2s', transform: isExp ? 'rotate(180deg)' : 'none', flexShrink: 0 } }, '▾'),
     ),
-    isExp && h(HourlyDetail, { slots: store.slots, storeKey: store.key, date }),
+    isExp && h(HourlyDetail, { slots: store.slots, storeKey: store.key, date, userRole, isDeveloper }),
   );
 }
 
-export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }) {
+export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, userRole, isDeveloper }) {
   const todayStr = (()=>{ const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })();
   const [date, setDate] = uSt(todayStr);
   const [ownRows, setOwnRows] = uSt([]);
@@ -1407,7 +1416,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady }
       ),
       // Sort: alerts-first, then alpha
       [...stores].sort((a, b) => alertCount(b) - alertCount(a) || a.storeName.localeCompare(b.storeName))
-        .map(store => h(StoreRow, { key: store.loc, store, expanded, onToggle: () => setExpanded(expanded === store.loc ? null : store.loc), date })),
+        .map(store => h(StoreRow, { key: store.loc, store, expanded, onToggle: () => setExpanded(expanded === store.loc ? null : store.loc), date, userRole, isDeveloper })),
     ),
 
     !loading && rows.length === 0 && h('div', { style: { textAlign: 'center', padding: '48px 24px', color: muted, fontSize: 13, border: `1px dashed ${bdr}`, borderRadius: 8 } },

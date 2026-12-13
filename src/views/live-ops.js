@@ -28,7 +28,7 @@ const muted = '#6b7280', bdr = 'var(--bdr)';
  *
  *  RoutePanelShell wraps this from App.js's routePanel==='live-ops' case, same as every other
  *  routed panel -- this component is just the body, not its own shell. */
-export function LiveOpsPanel({ darRows, refreshDar }) {
+export function LiveOpsPanel({ darRows, refreshDar, userRole, isDeveloper }) {
   const [liveOpsData, setLiveOpsData] = uSt(null);
 
   const exportSpec = uM(
@@ -51,6 +51,6 @@ export function LiveOpsPanel({ darRows, refreshDar }) {
       ),
       h('button', { onClick: handlePrintReport, style: { fontSize: 11, padding: '5px 12px', borderRadius: 6, border: `1px solid ${bdr}`, background: 'transparent', color: muted, cursor: 'pointer' } }, '🖨 Print Report'),
     ),
-    h(LiveOpsTab, { darRows, refreshDar, onExportReady: setLiveOpsData }),
+    h(LiveOpsTab, { darRows, refreshDar, onExportReady: setLiveOpsData, userRole, isDeveloper }),
   );
 }

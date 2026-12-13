@@ -744,6 +744,22 @@ export function hasPermission(roleId, permKey, roles) {
   return !!role.permissions?.[permKey];
 }
 
+// Gate for internal data-pipeline/engineering commentary (which backend system is sourcing a
+// column right now, a raw table/field name, a pending schema migration, and the like) that is
+// meaningless or alarming to an end user and is owner-directed to be admin/developer-only
+// (dispatch 2026-12-13, owner verbatim: "hide it from all users except admin/developer at this
+// time"). Matches the existing `userRole === 'admin' || userRole === 'owner'` convention already
+// used for the Settings "🗄 Data"/"🔄 Data Pulls" gate (management.js) and the top-tier checks in
+// shift-roster.js/security-panel.js/time-off.js, OR'd with the independent, additive
+// `profiles.is_developer` flag (see its three other gates: App.js's PanelManagerPanel kill
+// switch, management.js's "🛠 Dev" tab, task-queue.js's dev_notes field). Deliberately NOT the
+// same thing as `role.level <= 1` above -- this is a narrower, string-literal admin/owner check
+// so a future non-top-tier role never silently inherits pipeline-internals visibility through a
+// level comparison it was never meant to satisfy.
+export function canSeePipelineDetail(userRole, isDeveloper) {
+  return userRole === 'admin' || userRole === 'owner' || !!isDeveloper;
+}
+
 // Returns true if myRole can manage targetRole (strictly lower authority → higher level number)
 export function canManageRole(myRoleId, targetRoleId, roles) {
   const r = roles || getOrgRoles();
