@@ -36,12 +36,28 @@ export function reportScopeLabel(value, tree) {
   if (value.level === 'store') return sNameC(value.id) || value.id;
   if (value.level === 'state') return (tree.states.find(s => s.id === value.id) || {}).label || value.id;
   if (value.level === 'patch') return (tree.patches.find(p => p.id === value.id) || {}).label || value.id;
+  // 'multi' (2026-12-13, Batch 5 — locationMulti opt-in below) — same "Custom (N stores)" label
+  // every other multi:true LocationSelector call site already uses (count-timing-report.js,
+  // pay-rate-history.js, visit-readiness.js, weekly-count-status-report.js); this used to fall
+  // through to 'AllStores' here, which would have mislabeled a custom subset.
+  if (value.level === 'multi') {
+    const n = (value.ids || []).length;
+    return `Custom (${n} store${n === 1 ? '' : 's'})`;
+  }
   return 'AllStores';
 }
 
 export function ReportShell({
   title, icon, subtitlePrefix, stores, invOrgCoords, storeNames,
   defaultPresetId = '28d', datePresets = DATE_RANGE_PRESETS, locationMode = 'full',
+  // locationMulti (2026-12-13, Panel Readiness triage Batch 5) — opt-in, default false, so
+  // every existing ReportShell consumer (Loss Prevention Summary, Targets vs Actual, Item
+  // Velocity, etc.) keeps its current single-pick dropdown unchanged. Custom Report Builder
+  // turns this on to match the cascading/multi-select dropdown (grouped-by-state multi-select
+  // listbox + "+ Add group" quick-pick) that's already the dominant LocationSelector pattern
+  // elsewhere in the app (dozens of panels use variant:'dropdown', multi:true) -- ReportShell's
+  // own single-pick dropdown was the outlier, not the house style.
+  locationMulti = false,
   onRun, getExportData, getPrintHTML, onBack, children, articleKey,
 }) {
   const { useState, useMemo, useCallback } = React;
@@ -145,7 +161,7 @@ export function ReportShell({
     div({ style: { padding: '12px 18px', borderBottom: '.5px solid var(--bdr)', display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' } },
       div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
         h(DateRangeControl, { presets: datePresets, value: range, onChange: setRange, variant: 'dropdown' }),
-        h(LocationSelector, { stores, invOrgCoords, storeNames, value: locValue, onChange: setLocValue, mode: locationMode, variant: 'dropdown' }),
+        h(LocationSelector, { stores, invOrgCoords, storeNames, value: locValue, onChange: setLocValue, mode: locationMode, variant: 'dropdown', multi: locationMulti }),
       ),
       btn({ className: 'btn btn-primary btn-sm', disabled: running || !range, onClick: run }, running ? 'Running…' : 'Run Report'),
     ),
