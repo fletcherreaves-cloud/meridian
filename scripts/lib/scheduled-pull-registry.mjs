@@ -68,9 +68,20 @@ export const PULL_REGISTRY = {
   complianceAudit: { table: 'lifelenz_compliance_audit', dateCol: 'shift_date', workflowFile: 'lifelenz-compliance-audit-pull.yml' },
   employeePerformance: { table: 'lifelenz_employee_performance', dateCol: 'period_end', workflowFile: 'lifelenz-employee-performance-pull.yml' },
   // LifeLenz's own hourly DAR (2026-11-17), standing in for the paused 'dar' entry above while
-  // QSRSoft's own DAR pull stays paused for compliance. dateCol is the derived `dt` business
-  // date (4am Central cutover), not start_time, matching STREAMS' dateField override.
-  lifelenzDar: { table: 'lifelenz_dar', dateCol: 'dt', workflowFile: 'lifelenz-dar-pull.yml' },
+  // QSRSoft's own DAR pull stays paused for compliance.
+  // 🔴 FOUND LIVE 2026-12-13 -- dateCol used to be the derived `dt` business date (4am Central
+  // cutover). `dt` is a `date` column, day granularity only, and does not advance hour to hour
+  // the way an hourly-cadence (`cadenceHours:1`, STREAMS' `watchdogGraceHours: CRIT_GRACE_HOURS`
+  // = 4h threshold) freshness check needs -- parsed as that day's midnight UTC by
+  // computeStalenessFromHours, `staleHours` for this stream reads >4h stale for roughly 20 of
+  // every 24 hours EVEN WHEN THE PULL IS RUNNING PERFECTLY ON SCHEDULE. That turned this
+  // watchdog's own one-retrigger-then-comment-forever escalation path into a false-positive
+  // machine that buried the one real ~8-day outage (2026-12-02 -> 2026-12-10) inside 500+ noise
+  // comments on GitHub issue #2114 -- see memory/finding-lifelenz-dar-watchdog-datecol-2026-12-13.md.
+  // Fix: `updated_at`, a real `timestamptz` the pull script sets to `now()` on every row of
+  // every run (same column STREAMS' dateField now reads too, via its camelCase `updatedAt`) --
+  // same fix pattern as the `lifelenz` entry's own 2026-11-30 `updated_at` fix below.
+  lifelenzDar: { table: 'lifelenz_dar', dateCol: 'updated_at', workflowFile: 'lifelenz-dar-pull.yml' },
   // dateCol is updated_at (a timestamptz), not a DATE column -- qsr_inventory_summary's rows
   // are period(month)-keyed, not daily-dated (see stream-freshness.js's own comment on this
   // key), so the app-side freshness probe and this watchdog entry both read the same "when

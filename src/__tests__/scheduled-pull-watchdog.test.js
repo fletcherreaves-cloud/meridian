@@ -8,25 +8,37 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   computeStaleness, computeStalenessFromHours, checkStream, closeIfRecovered, ISSUE_LABEL,
+  NOTIFY_THROTTLE_HOURS, listIssueComments,
 } from '../../scripts/scheduled-pull-watchdog.mjs';
 
 const NOW = new Date('2026-08-29T15:00:00Z');
 const OWNER = 'fletcherreaves-cloud', REPO = 'meridian', TOKEN = 'fake-token';
 
-/** A fetchImpl stub that records every call and answers per-URL-substring. */
-function makeFetchImpl({ openIssue = null } = {}) {
+/** A fetchImpl stub that records every call and answers per-URL-substring.
+ * `comments`: the array a GET to .../comments?per_page=100 returns (default []) --
+ * distinct from a POST to the same base path, which always creates one and returns 201. */
+function makeFetchImpl({ openIssue = null, comments = [] } = {}) {
   const calls = [];
   const impl = vi.fn(async (url, opts = {}) => {
-    calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+    const method = opts.method || 'GET';
+    calls.push({ url, method, body: opts.body ? JSON.parse(opts.body) : null });
     if (url.includes('/labels/')) return { ok: true, json: async () => ({}) }; // label exists
     if (url.includes('/dispatches')) return { ok: true, status: 204, json: async () => ({}) };
     if (url.match(/\/issues\?state=open/)) return { ok: true, json: async () => (openIssue ? [openIssue] : []) };
     if (url.match(/\/issues$/)) return { ok: true, status: 201, json: async () => ({ number: 42 }) };
+    if (method === 'GET' && url.match(/\/issues\/\d+\/comments/)) return { ok: true, json: async () => comments };
     if (url.match(/\/issues\/\d+\/comments$/)) return { ok: true, status: 201, json: async () => ({}) };
     if (url.match(/\/issues\/\d+$/)) return { ok: true, status: 200, json: async () => ({}) };
     return { ok: true, json: async () => ({}) };
   });
   return { impl, calls };
+}
+
+/** A notifyImpl stub that records every (would-be) Resend send without touching the network. */
+function makeNotifyImpl() {
+  const sends = [];
+  const impl = vi.fn(async (args) => { sends.push(args); return true; });
+  return { impl, sends };
 }
 
 describe('computeStaleness — pure math', () => {
@@ -198,9 +210,75 @@ describe('checkStream() — real detection + retrigger against a mocked GitHub A
     const dispatchCall = calls.find(c => c.url.includes('/dispatches'));
     expect(dispatchCall, 'must NOT retrigger a second time for the same incident').toBeUndefined();
 
-    const commentCall = calls.find(c => c.url.includes('/issues/7/comments'));
+    // .find() over .includes('/issues/7/comments') would also match the new GET
+    // (listIssueComments' own throttle check, .../comments?per_page=100, issued first) --
+    // scope to the POST specifically so this keeps asserting the actual escalation comment.
+    const commentCall = calls.find(c => c.url.includes('/issues/7/comments') && c.method === 'POST');
     expect(commentCall, 'expected an escalation comment on the existing issue').toBeTruthy();
     expect(commentCall.method).toBe('POST');
+  });
+
+  // 2026-12-13 -- push notification + comment throttle, added after LifeLenz DAR's own
+  // false-positive staleness buried a real ~8-day outage inside 500+ unthrottled escalation
+  // comments with zero push notification of any kind. See scripts/scheduled-pull-watchdog.mjs's
+  // header comment and memory/finding-lifelenz-dar-watchdog-datecol-2026-12-13.md.
+  it('first detection (new issue) sends an immediate email AND SMS', async () => {
+    const { impl } = makeFetchImpl({ openIssue: null });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('retriggered');
+    expect(sends.length).toBe(2); // email + SMS
+    expect(sends.some(s => s.subject.includes('LifeLenz labor/schedule'))).toBe(true);
+  });
+
+  it('continued escalation past the throttle window comments AND sends an email, but no SMS', async () => {
+    const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-20T00:00:00Z' };
+    // Last comment was 13h before NOW -- past NOTIFY_THROTTLE_HOURS (12h) -- so this escalates.
+    const comments = [{ created_at: new Date(NOW.getTime() - 13 * 3.6e6).toISOString() }];
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('escalated');
+    const commentCall = calls.find(c => c.url.includes('/issues/7/comments') && c.method === 'POST');
+    expect(commentCall, 'past the throttle window -- expected a new comment').toBeTruthy();
+    expect(sends.length).toBe(1); // email only, no repeat SMS
+  });
+
+  it('continued staleness WITHIN the throttle window does not comment or notify again', async () => {
+    const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-20T00:00:00Z' };
+    // Last comment was 3h before NOW -- well inside the 12h throttle window.
+    const comments = [{ created_at: new Date(NOW.getTime() - 3 * 3.6e6).toISOString() }];
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+
+    expect(result.action).toBe('throttled');
+    expect(result.issueNumber).toBe(7);
+    const commentCall = calls.find(c => c.url.includes('/issues/7/comments') && c.method === 'POST');
+    expect(commentCall, 'within the throttle window -- must NOT comment again').toBeUndefined();
+    const dispatchCall = calls.find(c => c.url.includes('/dispatches'));
+    expect(dispatchCall, 'must NOT retrigger either').toBeUndefined();
+    expect(sends.length).toBe(0);
+  });
+
+  it('a prior comment older than the throttle window but a fresher one still inside it is NOT re-escalated', async () => {
+    // Guards against reading only the FIRST comment instead of the most recent one.
+    const existing = { number: 7, title: '🟡 Scheduled pull may be stale: LifeLenz labor/schedule', created_at: '2026-08-15T00:00:00Z' };
+    const comments = [
+      { created_at: new Date(NOW.getTime() - 48 * 3.6e6).toISOString() }, // old
+      { created_at: new Date(NOW.getTime() - 1 * 3.6e6).toISOString() },  // most recent -- 1h ago
+    ];
+    const { impl, calls } = makeFetchImpl({ openIssue: existing, comments });
+    const { impl: notifyImpl, sends } = makeNotifyImpl();
+    const fetchLatest = vi.fn(async () => '2026-08-26');
+    const result = await checkStream('lifelenz', { fetchLatest, now: NOW, token: TOKEN, owner: OWNER, repo: REPO, fetchImpl: impl, notifyImpl });
+    expect(result.action).toBe('throttled');
+    expect(sends.length).toBe(0);
   });
 
   it('dryRun computes the verdict but makes no GitHub API calls even when stale', async () => {

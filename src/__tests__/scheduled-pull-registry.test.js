@@ -75,4 +75,16 @@ describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STR
     expect(PULL_REGISTRY.lifelenz.dateCol).toBe('updated_at');
     expect(PULL_REGISTRY.lifelenz.clampToToday).toBeFalsy();
   });
+
+  // 🔴 2026-12-13 -- lifelenzDar's dateCol used to be `dt`, a day-granularity business-date
+  // column. Combined with this stream's hourly cadence (4h threshold), reading `dt` made
+  // computeStalenessFromHours() report >4h "stale" for ~20 of every 24 hours even when the
+  // pull was running exactly on schedule -- a false-positive machine that buried the one
+  // real ~8-day outage (2026-12-02 -> 2026-12-10) inside 500+ noise comments on GitHub issue
+  // #2114, since scheduled-pull-watchdog.mjs only retriggers once per incident and then just
+  // comments forever. `updated_at` is a real timestamptz the pull script sets on every write.
+  // See memory/finding-lifelenz-dar-watchdog-datecol-2026-12-13.md.
+  it('lifelenzDar reads updated_at, not the day-granularity dt business-date column', () => {
+    expect(PULL_REGISTRY.lifelenzDar.dateCol).toBe('updated_at');
+  });
 });
