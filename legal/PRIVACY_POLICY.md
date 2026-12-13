@@ -53,9 +53,12 @@ confidentiality section for the technical isolation that enforces this).
 
 **SAGE and AI processing.** SAGE is built on Anthropic's Claude API. When you ask SAGE a question,
 relevant data (scoped to what your role is already allowed to see) may be sent to Anthropic's API
-to generate an answer. Anthropic does not use data sent through its API to train its models, per
-Anthropic's own API terms as of this draft [CONFIRM: re-verify this claim against Anthropic's
-current commercial terms before publishing, since vendor terms can change].
+to generate an answer. Anthropic does not use data sent through its commercial API to train its
+models: Anthropic's Commercial Terms of Service (effective June 17, 2025 — re-verified live
+against the current published terms on 2026-12-13) state that "Anthropic may not train models on
+Customer Content from Services" and that "Anthropic disclaims any rights it receives to the
+Customer Content under these Terms." This is a contractual commitment, not just a stated practice,
+and we will re-check it if Anthropic revises those terms.
 
 ## 3. Who we share information with (sub-processors)
 
@@ -75,9 +78,10 @@ We do not share data with any other third party except as required by law.
   data is visible only to Owner/Admin/DO-level roles, not every logged-in user.
 - Authentication is passwordless (magic-link email), so there are no passwords to be stolen or
   reused from another breach.
-- Database backups run daily with roughly a week of rolling retention. [CONFIRM: point-in-time
-  recovery is not currently enabled — confirm current status before publishing, since this affects
-  what "security incident" recovery actually looks like.]
+- Database backups run daily (physical backups, confirmed live via the database provider's
+  management API as of 2026-12-13), with roughly a week of rolling retention. Point-in-time
+  recovery is not currently enabled, which means recovery from a security incident or data-loss
+  event can restore to the most recent daily backup, not to an arbitrary moment in between.
 
 No system is perfectly secure, and we cannot guarantee against every possible breach, but these
 are the concrete measures in place today, not aspirational ones.
@@ -85,11 +89,10 @@ are the concrete measures in place today, not aspirational ones.
 ## 5. Data retention and deletion
 
 We retain operational and employee data for as long as your organization's account is active, plus
-a reasonable period after termination as described in the Terms of Use. [CONFIRM: there is
-currently no self-serve "delete my data" button for an individual employee's records — if an
-employee asks their employer to have their data removed, that request should go through the
-employer (the account holder), who can ask us to remove specific records; confirm this is the
-intended process before publishing.]
+a reasonable period after termination as described in the Terms of Use. There is no self-serve
+"delete my data" button for an individual employee's records. If an employee wants their data
+removed, that request goes through their employer (the account holder) — not directly to us — and
+the employer can then ask us to remove specific records on their behalf.
 
 ## 6. Your rights
 
@@ -108,9 +111,11 @@ excluded PII categories — regardless of the employee's age.
 
 ## 8. Changes to this policy
 
-[CONFIRM: notice process for changes, same as the Terms of Use.]
+We may update this Policy from time to time. We will post the revised Policy in the Service with
+an updated effective date, and may additionally show an in-app banner for a material change. Your
+continued use of the Service after a change takes effect is your acceptance of the revised Policy.
 
 ## 9. Contact
 
 Questions about this Privacy Policy, or a request related to your personal information:
-[CONFIRM: a real contact email/address].
+fletcher@meridianbi.app.
