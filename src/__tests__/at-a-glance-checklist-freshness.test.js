@@ -160,4 +160,41 @@ describe('#366 panel-level: AtAGlance checklist sees every stream, not just labo
       vi.useRealTimers();
     }
   });
+
+  // Found live 2026-12-13: owner reported "LifeLenz labor/schedule is 21 days old" while the
+  // real pull had run successfully that same morning (confirmed via the GitHub Actions API).
+  // Root cause: worstAuto's useMemo depended on `ds?.[s.dsField]?.length`, not the array
+  // itself -- but _stLifelenz's watermark delta-sync (mergeLifelenzScheduleDelta) REPLACES a
+  // row in place at its existing (loc,date) key rather than appending, and the sliding 180-
+  // day-back/30-day-fwd window means the array's LENGTH is normally identical before and after
+  // a perfectly healthy daily sync (one row ages out the back for every one added at the
+  // front). So the length-based dep never changed, the memo never re-ran, and the banner froze
+  // on a stale verdict from whenever the length last happened to differ. Reproduced here with
+  // two same-length (1-row) schedRows arrays, one stale and one fresh -- the length-based dep
+  // array would see identical deps across both renders and never update the banner.
+  it('picks up a fresher LifeLenz sync even when schedRows stays the same length (delta-merge replace, not append)', async () => {
+    vi.setSystemTime(TODAY);
+    try {
+      const staleDs = freshDs();
+      staleDs.schedRows = schedRowAt(day(-9)); // 25 days before TODAY -- same 1-row length as freshDs()'s own schedRows
+      await act(async () => {
+        root.render(React.createElement(AtAGlance, { ...baseProps, ds: staleDs }));
+      });
+      expect(container.textContent).toMatch(/LifeLenz labor\/schedule/);
+      expect(container.textContent).toMatch(/auto-sync may be down/);
+
+      // A NEW array, same length (1), but fresher updatedAt -- exactly what a delta-merge
+      // replace produces on a healthy sync day.
+      const syncedDs = { ...staleDs, schedRows: schedRowAt(TODAY) };
+      expect(syncedDs.schedRows.length).toBe(staleDs.schedRows.length); // the length-based dep would see no change here
+      await act(async () => {
+        root.render(React.createElement(AtAGlance, { ...baseProps, ds: syncedDs }));
+      });
+
+      expect(container.textContent).not.toMatch(/LifeLenz labor\/schedule is \d+ days? (old|stale)/);
+      expect(container.textContent).not.toMatch(/auto-sync may be down/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
