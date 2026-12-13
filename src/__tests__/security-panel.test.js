@@ -600,6 +600,15 @@ async function flush(container, maxTicks = 15) {
   }
 }
 
+// The Legend now defaults to collapsed on every load (owner request 2026-12-13) -- was shown by
+// default, with a dismiss persisted via localStorage. Tests that need Legend content (its own
+// vocabulary rows, or the Rule Directory nested inside it) must open it first via this toggle.
+async function openLegend(container) {
+  const toggle = [...container.querySelectorAll('button')].find(b => b.textContent.includes('❓ Legend'));
+  expect(toggle).toBeTruthy();
+  await act(async () => { toggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+}
+
 describe('SecurityPanel — permission states are visually distinct, and a blocked read is never rendered as "no findings"', () => {
   let container, root;
   beforeEach(() => {
@@ -751,23 +760,28 @@ describe('SecurityPanel — dispatch #46: legend, units, and the decision senten
     container.remove();
   });
 
-  it('the legend shows by default and defines Undetermined as distinct from Clear', async () => {
+  it('the legend is collapsed by default, and opening it defines Undetermined as distinct from Clear', async () => {
     loadSecurityFindingsMock.mockReset().mockResolvedValue(CASH_FINDINGS);
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
+    // Owner request 2026-12-13: collapsed on load, not auto-shown.
+    expect(container.textContent).not.toMatch(/What am I looking at\?/);
+    await openLegend(container);
     expect(container.textContent).toMatch(/What am I looking at\?/);
     expect(container.textContent).toMatch(/NOT the same as Clear/);
   });
 
-  it('dismissing the legend hides it and is remembered (localStorage), then does not reappear on remount', async () => {
+  it('dismissing the legend hides it again, and it is collapsed on every fresh mount (no longer persisted)', async () => {
     loadSecurityFindingsMock.mockReset().mockResolvedValue(CASH_FINDINGS);
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
+    await openLegend(container);
+    expect(container.textContent).toMatch(/What am I looking at\?/);
     const dismissBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Got it, hide this');
     expect(dismissBtn).toBeTruthy();
     await act(async () => { dismissBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).not.toMatch(/What am I looking at\?/);
-    // Remount -- the dismissal persisted via localStorage, not just component state.
+    // Remount -- collapsed by default every time now, not a one-time persisted dismissal.
     act(() => { root.unmount(); });
     container.remove();
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
@@ -869,6 +883,9 @@ describe('SecurityPanel — dispatch #56 Part A: the rule directory renders enti
   async function openDirectory() {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
+    // Rule Directory lives inside the Legend, which now defaults to collapsed (2026-12-13) --
+    // open that first, same as every other test that reaches Legend-nested content.
+    await openLegend(container);
     const toggle = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Rule directory'));
     expect(toggle).toBeTruthy();
     return toggle;
@@ -2059,8 +2076,15 @@ describe('SecurityPanel — Labor defaults to Min Signals: All (dispatch 2026-10
     await flush(container);
     expect(container.textContent).not.toMatch(/No findings match the current filters/);
     expect([...container.querySelectorAll('span')].some(s => s.textContent === 'Store 0000001')).toBe(true);
-    // Clear (green), not Flagged -- the honest verdict, not a fabricated one.
-    expect(container.textContent).toMatch(/Clear/);
+    // The subject row itself renders no literal "Clear"/"Flagged" word (VerdictChip's own
+    // textContent is just the ruleId; the verdict only shows as color + a title tooltip, which
+    // happy-dom's textContent read can't see) -- this assertion previously matched the Legend's
+    // own "🟢 Clear" vocabulary row, which rendered by default before 2026-12-13's collapsed-by-
+    // default change. Opening the Legend here keeps that same honest-vocabulary check working,
+    // not a claim that this one subject's own chip is independently verified Clear (the real
+    // assertion for that is "not the empty state" + Store 0000001 present, both above).
+    await openLegend(container);
+    expect(container.textContent).toMatch(/🟢 Clear/);
     // The Min Signals row itself should show "All" as the active pill, not 1+ -- confirms this
     // happened via the real default, not some other path (e.g. minSignals' filter being bypassed).
     const minSignalsRow = [...container.querySelectorAll('span')].find(s => s.textContent === 'Min signals:');
@@ -2160,6 +2184,7 @@ describe('SecurityPanel — dispatch 2026-11-09: Events domain tab, Rule Playboo
   it('the Rule Directory renders the Playbook content for a rule that has a playbook entry (CASH-001 -> the "cash" family)', async () => {
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
+    await openLegend(container);
     const toggle = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Rule directory'));
     expect(toggle).toBeTruthy();
     await act(async () => { toggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -2177,6 +2202,7 @@ describe('SecurityPanel — dispatch 2026-11-09: Events domain tab, Rule Playboo
     loadSecurityFindingsMock.mockReset().mockResolvedValue([]);
     await act(async () => { root.render(React.createElement(SecurityPanel, { userRole: 'admin', onClose: vi.fn(), initialView: 'table' })); });
     await flush(container);
+    await openLegend(container);
     const toggle = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Rule directory'));
     await act(async () => { toggle.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toMatch(/Synthetic rule with no playbook family/);
