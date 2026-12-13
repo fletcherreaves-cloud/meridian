@@ -1,0 +1,21 @@
+// @ts-nocheck
+export default {version:'6.083', date:'2026-12-13', changes:[
+  '**Fixed: DAR/Product Mix manual uploads were silently never reaching Supabase.** Triggered by '
+  + 'the owner saying "updated all the dar files for each day this month" -- measured against '
+  + 'live data per the standing rule rather than taken at face value, and found false: '
+  + '`qsr_dar_manual`\'s most recent write predated the claim by a week, despite 23 real DAR '
+  + 'files sitting correctly-parsed in `pending_reports` the whole time. Root cause: the browser '
+  + 'uploader tagged files `report_type:\'dar\'`/`\'pmix\'` (from `detectType()`), but '
+  + '`scripts/qsrsoft-email-parse.mjs`\'s `HANDLERS` -- the only consumer that turns '
+  + '`pending_reports` rows into `qsr_dar_manual`/`qsr_pmix_manual` -- only recognizes '
+  + '`\'dar-manual\'`/`\'pmix-manual\'`, and its query (`.in(\'report_type\', Object.keys(HANDLERS))`) '
+  + 'silently excludes anything else. No error, no stale-data banner -- the row just sat there, '
+  + 'correctly parsed, never selected. DAR and Product Mix are the only two manual upload types '
+  + 'with no direct client-side save fallback, which is why this went unnoticed while every '
+  + 'other manual upload kept working. New exported `cloudSyncReportTypeFor()` in App.js maps '
+  + 'the detector\'s vocabulary to the processor\'s before upload. Live data corrected (23 stuck '
+  + '`pending_reports` rows retagged) and the processor re-run with a widened lookback window to '
+  + 'also pick up older rows that had fallen outside the default 4-day window. 2 new tests '
+  + '(src/__tests__/dispatch-dar-pmix-cloud-sync-tag-2026-12-13.test.js). Full root-cause + live '
+  + 'measurements: memory/finding-dar-pmix-cloud-sync-tag-mismatch-2026-12-13.md.'
+]}
