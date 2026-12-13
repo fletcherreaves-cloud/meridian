@@ -1041,19 +1041,30 @@ function ModelAssignmentPanel({stores, ds, settings, userEvents, onClose}) {
         'Re-run Backtest updates all non-manual assignments with live forecastDay data · ',
         '"outlier days excluded" = worst ~5% of daily errors trimmed before averaging — a single bad-data day no longer skews the winner')
     ),
-    showScore && h(PeriodTotalScoreboard, {ds, settings, userEvents, onClose:()=>setShowScore(false)})
+    showScore && h(PeriodTotalScoreboard, {stores, ds, settings, userEvents, onClose:()=>setShowScore(false)})
   );
 }
 
 // ── Period-Total Scoreboard (v4.534) ────────────────────────────────────────
 // Re-validates "Simple wins" on 28-day PERIOD TOTALS (the metric of the v4.483
-// discovery) rather than daily MAPE. Read-only diagnostic — writes no assignments.
-function PeriodTotalScoreboard({ds, settings, userEvents, onClose}) {
+// discovery) rather than daily MAPE. NOT read-only -- "Apply to Monthly + Yearly locks"
+// (applyWinners, below) writes model assignments, same as the daily backtest above it.
+// RBAC-scoping fix (2026-12-13): LOCS now derives from the `stores` prop (same pattern as
+// ModelAssignmentPanel's own LOCS, just above) instead of the full company, so a Patch-tier
+// Area Supervisor or District-tier OM (both have analytics.forecasting) can no longer run
+// this and overwrite monthly/yearly model-assignment winners for stores outside their own
+// scope -- the exact gap the 2026-12-05 RBAC audit closed for the daily backtest but missed
+// in this sibling panel.
+function PeriodTotalScoreboard({stores, ds, settings, userEvents, onClose}) {
   const [running, setRunning] = React.useState(false);
   const [prog,    setProg]    = React.useState(null);
   const [result,  setResult]  = React.useState(null);
   const [applied, setApplied] = React.useState(null); // {applied, changes} after Apply
   const cancelRef = React.useRef({current:false});
+
+  // Same `stores`-prop derivation as ModelAssignmentPanel's own LOCS above -- identical to the
+  // full company for a real, unscoped login.
+  const LOCS = (stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc).sort((a,b)=>(STORE_NAMES[a]||a).localeCompare(STORE_NAMES[b]||b));
 
   // Restore the last scoreboard instead of forcing a fresh 30–90s recompute every
   // time the panel is opened (and on every device). Cloud copy wins if newer.
@@ -1086,11 +1097,11 @@ function PeriodTotalScoreboard({ds, settings, userEvents, onClose}) {
   const run = async () => {
     cancelRef.current.current = false;
     setRunning(true); setResult(null);
-    setProg({storesDone:0, storesTotal:Object.keys(STORE_NAMES).length, storeName:'Starting…', status:''});
+    setProg({storesDone:0, storesTotal:LOCS.length, storeName:'Starting…', status:''});
     try {
       const res = await runPeriodTotalBacktest(ds, settings, userEvents,
         (info)=>{ if(!cancelRef.current.current) setProg({...info}); },
-        {cancelRef:cancelRef.current});
+        {cancelRef:cancelRef.current, locs:LOCS});
       if(!cancelRef.current.current){
         setResult(res);
         _pushBlob(PT_SCORE_KEY,'model_period_scoreboard',{result:res, applied:null});

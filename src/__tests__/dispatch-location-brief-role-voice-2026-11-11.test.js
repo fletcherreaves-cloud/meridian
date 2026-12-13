@@ -11,16 +11,20 @@
 // stated explicitly in the prompt either way (open question #5).
 //
 // Drives the real exported LocationBrief component end to end, asserting on the actual prompt
-// text sent to callSageOnce (mocked) -- per this repo's "would this still pass if reverted" bar,
-// a test that only checked a role->voice mapping function in isolation could pass unchanged with
-// the component's own wiring to it deleted.
+// text sent to callSageStream (mocked) -- per this repo's "would this still pass if reverted"
+// bar, a test that only checked a role->voice mapping function in isolation could pass unchanged
+// with the component's own wiring to it deleted.
+//
+// Updated 2026-12-13 (Panel Readiness triage, Batch 5) — LocationBrief now calls
+// callSageStream (for live streaming / a real wait-screen) instead of callSageOnce; the prompt
+// itself is still the first positional arg's [0].content, same shape as before.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
-const callSageOnce = vi.fn().mockResolvedValue('Mock brief text.');
-vi.mock('../lib/sage-client.js', () => ({ callSageOnce: (...args) => callSageOnce(...args) }));
+const callSageStream = vi.fn().mockResolvedValue(undefined);
+vi.mock('../lib/sage-client.js', () => ({ callSageStream: (...args) => callSageStream(...args) }));
 
 const { LocationBrief } = await import('../views/analytics.js');
 
@@ -44,12 +48,12 @@ async function renderAndGenerate({ scope, scopeLabel, effectiveRole }) {
   container.remove();
 }
 
-afterEach(() => { callSageOnce.mockClear(); });
+afterEach(() => { callSageStream.mockClear(); });
 
 describe('LocationBrief — role-keyed voice (task #132 rec #3)', () => {
   it('a store-altitude role (GM) gets the coaching voice even on a multi-store (district) scope', async () => {
     await renderAndGenerate({ scope: 'district', scopeLabel: 'Test District', effectiveRole: 'gm' });
-    const prompt = callSageOnce.mock.calls[0][0][0].content;
+    const prompt = callSageStream.mock.calls[0][0][0].content;
     expect(prompt).toContain('LOCATION INTELLIGENCE BRIEF');
     expect(prompt).not.toContain('ENTERPRISE-LEVEL');
     expect(prompt).toContain('DATA (2 locations):');
@@ -57,7 +61,7 @@ describe('LocationBrief — role-keyed voice (task #132 rec #3)', () => {
 
   it('a district-altitude role (VP) gets the enterprise voice even on a single-store scope', async () => {
     await renderAndGenerate({ scope: 'store', scopeLabel: 'Test Store', effectiveRole: 'vp' });
-    const prompt = callSageOnce.mock.calls[0][0][0].content;
+    const prompt = callSageStream.mock.calls[0][0][0].content;
     expect(prompt).toContain('ENTERPRISE-LEVEL');
     expect(prompt).not.toContain('LOCATION INTELLIGENCE BRIEF');
     expect(prompt).toContain('DATA (1 location):');
@@ -65,13 +69,13 @@ describe('LocationBrief — role-keyed voice (task #132 rec #3)', () => {
 
   it('a patch-altitude role (OM) also gets the enterprise voice, not just VP/Owner', async () => {
     await renderAndGenerate({ scope: 'store', scopeLabel: 'Test Store', effectiveRole: 'om' });
-    const prompt = callSageOnce.mock.calls[0][0][0].content;
+    const prompt = callSageStream.mock.calls[0][0][0].content;
     expect(prompt).toContain('ENTERPRISE-LEVEL');
   });
 
   it('falls back to the old scope-size heuristic when no role is threaded in at all', async () => {
     await renderAndGenerate({ scope: 'district', scopeLabel: 'Test District', effectiveRole: undefined });
-    const prompt = callSageOnce.mock.calls[0][0][0].content;
+    const prompt = callSageStream.mock.calls[0][0][0].content;
     expect(prompt).toContain('ENTERPRISE-LEVEL'); // isMulti (2 stores) -> old behavior unchanged
   });
 });

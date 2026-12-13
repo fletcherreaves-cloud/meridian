@@ -10,6 +10,7 @@ import { pushBlob as _pushBlob, readBlobLocal as _readBlobLocal, hydrateBlob as 
 import { runWhyEngineScan, diagnoseMiss, runWhyEngineDistrict, CauseLinks } from '../engine/why.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
+import { AlertBanner, statusFill } from '../components/PersonBadge.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
 import { applyFieldConfig } from '../engine/target-field-config.js';
 import { weightedMean, ratioOfSums, ratioOfSumsDerived } from '../engine/weighted.js';
@@ -36,7 +37,8 @@ import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { computeStoreDataDiscipline, disciplineSummary } from '../engine/waste-discipline.js';
 import { CORR_TARGETS, CORR_PREDICTORS, TARGET_METRIC_KEY, PREDICTOR_METRIC_KEY } from '../engine/correlation-predictors.js';
 import { CoachingModal } from './coaching-modal.js';
-import { callSageOnce } from '../lib/sage-client.js';
+import { callSageOnce, callSageStream } from '../lib/sage-client.js';
+import { districtOpportunity, trailing6moRange, annualizedFromSixMo } from '../engine/opportunity-district.js';
 import { computeOwnerSalesForecast } from '../engine/owner-sales-forecast.js';
 import { computeLaborTpphForecast } from '../engine/owner-labor-tpph-forecast.js';
 import { altitudeForRole } from '../engine/curated-home.js';
@@ -1017,7 +1019,11 @@ function StoreOnePager({stores, ds, settings, onClose}) {
   </div>
 
   <!-- Context -->
-  ${d.kb&&d.kb.notes?`<div style="padding:16px 32px;border-top:1px solid #e5e7eb">
+  <!-- Panel Readiness triage Batch 1 (2026-12-13, owner note: "hide Store Context section") --
+       hidden by forcing the condition false rather than deleting the block, so it stays a
+       one-line revert if the owner ever wants it back (d.kb.notes/.tags are unchanged, still
+       computed above; only this section's render is suppressed). -->
+  ${false&&d.kb&&d.kb.notes?`<div style="padding:16px 32px;border-top:1px solid #e5e7eb">
     <div style="font-size:11px;font-weight:700;letter-spacing:.08em;color:#6b7280;text-transform:uppercase;margin-bottom:6px">Store Context</div>
     <div style="font-size:12px;color:#6b7280;line-height:1.6">${esc(d.kb.notes)}</div>
     ${d.kb.tags&&d.kb.tags.length?`<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${d.kb.tags.map(t=>`<span style="font-size:11px;padding:2px 8px;border-radius:99px;background:#f1f5f9;color:#64748b">${esc(t)}</span>`).join('')}</div>`:''}
@@ -1096,6 +1102,14 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
   const [tab,    setTab]   = uSt('overview');
   const [cov,    setCov]   = uSt(idbCoverage||{});
   const [status, setStatus]= uSt('');
+  // Batch 5 (Panel Readiness triage, 2026-12-13) — click-to-expand groups for the sections that
+  // were cluttering the Overview tab with raw stale-looking rows: the 11-of-13 "extended auto"
+  // streams that are QSRSoft-compliance-paused (see PAUSED_DSFIELDS below), the per-period VOICE
+  // Performance sub-rows, and the Manual Upload section as a whole. Collapsed by default; a
+  // single click reveals the real rows underneath -- nothing here is removed, just not shown
+  // until asked for.
+  const [expanded, setExpanded] = uSt({});
+  const toggleGroup = (key) => setExpanded(p=>({...p,[key]:!p[key]}));
   const [qsrFiles, setQsrFiles] = uSt([]);
   const [ebosCov,  setEbosCov]  = uSt({count:0});
   const [darCov,   setDarCov]   = uSt({count:0});
@@ -1592,6 +1606,23 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     setStatus('✓ All stored data cleared');
   };
 
+  // Click-to-expand group header — same visual weight as sectionHdr but interactive, used for
+  // groups that default collapsed (see `expanded` state above). `detail` is the short
+  // explanatory line shown while collapsed, in place of the raw rows it stands in for.
+  const groupHdr = (key, label, detail) => {
+    const open = !!expanded[key];
+    return h('tr',{key:'grp-'+key, onClick:()=>toggleGroup(key),
+      style:{cursor:'pointer'}, title:open?'Click to collapse':'Click to expand'},
+      h('td',{colSpan:4,
+        style:{padding:'6px 10px',fontSize:'8px',fontWeight:700,letterSpacing:'.3px',
+          color:'var(--text2)',borderTop:'.5px solid var(--bdr)',borderBottom:'.5px solid var(--bdr)',
+          background:'var(--surf2)',display:'flex',alignItems:'center',gap:6}},
+        span({style:{fontSize:'8px',color:'var(--text3)',display:'inline-block',width:8}},open?'▾':'▸'),
+        span(null,label),
+        !open && detail && span({style:{fontWeight:400,color:'var(--text3)',fontSize:'7.5px'}},detail)
+      ));
+  };
+
   const sectionHdr = (key, label) => h('tr',{key},h('td',{colSpan:4,
     style:{padding:'6px 10px 3px',fontSize:'7px',fontWeight:800,textTransform:'uppercase',letterSpacing:'.6px',
       color:'var(--text3)',borderTop:'.5px solid var(--bdr)',borderBottom:'.5px solid var(--bdr)',
@@ -1714,21 +1745,28 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     dataRow('deliveryRows', '3PD Delivery Mix',   sessionCov.deliveryRows||{count:0}, 'var(--amber)', (slIdx+4)%2),
   ];
 
-  // EOM Troubleshooter file types (per-store, session-only — not persisted to ds)
+  // EOM Troubleshooter file types (per-store). Fixed 2026-12-13 (Panel Readiness Triage Batch
+  // 3): On Hand Inventory and Variance Stat now save to Supabase on upload (saveOnHandManual/
+  // saveVarianceManual in fob-eom.js's own UploadZone, mirroring the save-on-upload pattern
+  // On-Hand/Variance already use everywhere else in Data Manager). Contributors/Total P&L Cost
+  // have no Supabase table of their own (derived from qsr_fob only) and Inventory History has
+  // no real parser yet ({raw:true} placeholder) — those 3 (+ Inventory Summary, not yet wired)
+  // genuinely stay session-only, so this row-by-row label is truthful per file type rather than
+  // one blanket "session only" that used to be wrong for 2 of the 6.
   const EON_FILES = [
-    {key:'contributors', label:'FOB Contributors',   hint:'*_Contributors_*.xlsx',          optional:false},
-    {key:'onhand',       label:'On Hand Inventory',  hint:'*_On Hand Inventory_*.xlsx',     optional:false},
-    {key:'summary',      label:'Inventory Summary',  hint:'*_Inventory Summary_*.xlsx',     optional:false},
-    {key:'variance',     label:'Variance Stat',      hint:'*_Variance Stat_*.xlsx',         optional:false},
-    {key:'pl',           label:'Total P&L Cost',     hint:'*_Total PL Cost_*.xlsx',         optional:false},
-    {key:'history',      label:'Inventory History',  hint:'*_Inventory History_*.xlsx',     optional:true},
+    {key:'contributors', label:'FOB Contributors',   hint:'*_Contributors_*.xlsx',          optional:false, persists:false},
+    {key:'onhand',       label:'On Hand Inventory',  hint:'*_On Hand Inventory_*.xlsx',     optional:false, persists:true},
+    {key:'summary',      label:'Inventory Summary',  hint:'*_Inventory Summary_*.xlsx',     optional:false, persists:false},
+    {key:'variance',     label:'Variance Stat',      hint:'*_Variance Stat_*.xlsx',         optional:false, persists:true},
+    {key:'pl',           label:'Total P&L Cost',     hint:'*_Total PL Cost_*.xlsx',         optional:false, persists:false},
+    {key:'history',      label:'Inventory History',  hint:'*_Inventory History_*.xlsx',     optional:true,  persists:false},
   ];
   const eomFileRows = EON_FILES.map((f,i)=>h('tr',{key:'eom-'+f.key,
     style:{background:i%2?'var(--surf2)':'transparent',borderBottom:'.5px solid var(--bdr)'}},
     h('td',{style:{padding:'5px 10px',fontWeight:600,color:f.optional?'var(--text3)':'var(--text)',fontSize:'8.5px'}},
       f.label,
       f.optional&&span({style:{marginLeft:4,fontSize:'7px',color:'var(--text3)',fontWeight:400}},'(optional)')),
-    h('td',{style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'7.5px'}},'session'),
+    h('td',{style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:f.persists?'#60a5fa':'var(--text3)',fontSize:'7.5px',fontWeight:f.persists?700:400}},f.persists?'cloud':'session'),
     h('td',{colSpan:2,style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'7.5px',opacity:.7}},f.hint)
   ));
 
@@ -1746,7 +1784,13 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     ['auditRows',     'Register Audit',      supabaseCov.auditRows],
   ].map(([k,label,c],i)=>dataRow(k+'-cloud', label, c||{count:0}, '#60a5fa', i%2));
 
-  const extAutoRows = [
+  // Split into still-live streams (rendered plainly) and QSRSoft-compliance-paused ones (11 of
+  // these 13, as of 2026-12-13 — opsCash/opsLabor/opsService/opsSalesMix/qsrInventorySummary/
+  // rosterStats/rosterRoleCounts/turnover/digitalApp/mcdelivery/shiftManager; only
+  // lifelenzAttendanceRows and forecastWeekCache are not paused). Showing 11 raw "—" rows for
+  // streams the owner already knows are paused is the "raw stale-looking lines" this collapses
+  // behind one explanatory line — see groupHdr('ext-paused', …) below.
+  const extAutoDefs = [
     ['opsCashRows',      'Ops Cash Sheet',       extAutoCov.opsCashRows],
     ['opsLaborRows',     'Ops Labor Summary',    extAutoCov.opsLaborRows],
     ['opsServiceRows',   'Ops Service Stats',    extAutoCov.opsServiceRows],
@@ -1761,7 +1805,11 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     ['mcdeliveryRows',   'McDelivery',           extAutoCov.mcdeliveryRows],
     ['shiftManagerRows', 'Shift Manager',        extAutoCov.shiftManagerRows],
     ['pmixRows',         'Product Mix',          extAutoCov.pmixRows],
-  ].map(([k,label,c],i)=>dataRow(k, label, c||{count:0}, '#10b981', i%2, PAUSED_DSFIELDS.has(k)?pausedBadge:null));
+  ];
+  const extAutoLiveDefs   = extAutoDefs.filter(([k])=>!PAUSED_DSFIELDS.has(k));
+  const extAutoPausedDefs = extAutoDefs.filter(([k])=>PAUSED_DSFIELDS.has(k));
+  const extAutoRows       = extAutoLiveDefs.map(([k,label,c],i)=>dataRow(k, label, c||{count:0}, '#10b981', i%2));
+  const extAutoPausedRows = extAutoPausedDefs.map(([k,label,c],i)=>dataRow(k, label, c||{count:0}, '#10b981', i%2, pausedBadge));
 
   const vpPeriods = supabaseCov.smgVoicePerfPeriods||[];
 
@@ -1879,24 +1927,32 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
     })(),
   ];
 
+  // VOICE Performance sub-rows (one per period) nested under their own click-to-expand group —
+  // these were the specific "line items" cluttering the Manual Upload section when several
+  // periods are loaded. Collapsed by default; group header always shows the real period count
+  // so collapsing never hides *that* there's data, only the per-period breakdown.
+  const voicePerfRows = vpPeriods.length > 0
+    ? vpPeriods.map((p,i)=>h('tr',{key:'vp-'+p,style:{background:i%2?'var(--surf2)':'transparent',borderBottom:'.5px solid var(--bdr)'}},
+        h('td',{style:{padding:'5px 10px 5px 18px',color:'var(--text)',fontSize:'8.5px',display:'flex',alignItems:'center',gap:4}},
+          span({style:{display:'inline-block',width:6,height:6,borderRadius:'50%',background:'var(--accent)',flexShrink:0}}),
+          'VOICE Performance — '+p),
+        h('td',{style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--accent)',fontWeight:700,fontSize:'8.5px'}},
+          (supabaseCov.smgVoicePerf?.count||0)+' rows'),
+        h('td',{colSpan:2,style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'7.5px'}},'SMG VOICE PDF')
+      ))
+    : [h('tr',{key:'vp-empty',style:{borderBottom:'.5px solid var(--bdr)'}},
+        h('td',{style:{padding:'6px 10px',color:'var(--text3)',fontWeight:600}},'VOICE Performance'),
+        h('td',{style:{padding:'6px 10px',textAlign:'right',color:'var(--text3)',fontFamily:'var(--mono)'}},'—'),
+        h('td',{colSpan:2,style:{padding:'6px 10px',textAlign:'right',color:'var(--text3)',fontSize:'8px'}},'No data — upload VOICE PDF')
+      )];
+  const voicePerfGroup = [
+    groupHdr('voice-perf', 'VOICE Performance', vpPeriods.length ? `${vpPeriods.length} period${vpPeriods.length!==1?'s':''} — click to view` : 'no data — click to view'),
+    ...(expanded['voice-perf'] ? voicePerfRows : []),
+  ];
+
   const cloudRows = [
     ...cloudOpRows,
-    // VOICE Performance: one sub-row per period, or empty state
-    ...(vpPeriods.length > 0
-      ? vpPeriods.map((p,i)=>h('tr',{key:'vp-'+p,style:{background:i%2?'var(--surf2)':'transparent',borderBottom:'.5px solid var(--bdr)'}},
-          h('td',{style:{padding:'5px 10px 5px 18px',color:'var(--text)',fontSize:'8.5px',display:'flex',alignItems:'center',gap:4}},
-            span({style:{display:'inline-block',width:6,height:6,borderRadius:'50%',background:'var(--accent)',flexShrink:0}}),
-            'VOICE Performance — '+p),
-          h('td',{style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--accent)',fontWeight:700,fontSize:'8.5px'}},
-            (supabaseCov.smgVoicePerf?.count||0)+' rows'),
-          h('td',{colSpan:2,style:{padding:'5px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'7.5px'}},'SMG VOICE PDF')
-        ))
-      : [h('tr',{key:'vp-empty',style:{borderBottom:'.5px solid var(--bdr)'}},
-          h('td',{style:{padding:'6px 10px',color:'var(--text3)',fontWeight:600}},'VOICE Performance'),
-          h('td',{style:{padding:'6px 10px',textAlign:'right',color:'var(--text3)',fontFamily:'var(--mono)'}},'—'),
-          h('td',{colSpan:2,style:{padding:'6px 10px',textAlign:'right',color:'var(--text3)',fontSize:'8px'}},'No data — upload VOICE PDF')
-        )]
-    ),
+    ...voicePerfGroup,
     // SMG FullScale: one sub-row per loaded month
     ...(fsPeriods.length > 0
       ? fsPeriods.map((p,i)=>h('tr',{key:'fs-'+p.key,style:{background:i%2?'var(--surf2)':'transparent',borderBottom:'.5px solid var(--bdr)'}},
@@ -2017,17 +2073,25 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                   borderBottom:'.5px solid var(--bdr)',textAlign:i===0?'left':'right'}},(l)))
             )),
             h('tbody',null,
-            sectionHdr('hdr-auto','⚡ Auto-Synced · GitHub Actions · Daily ~5am CT + intraday · ↻ Sync to pull now'),
+            // "+ intraday" dropped (2026-12-13 cross-check) — of this section's 5 streams, only
+            // LifeLenz Schedule still runs (daily only, no intraday slot); FOB/eBOS/Daily
+            // Activity/Security Events are QSRSoft-compliance-paused, each already labeled so
+            // below. Claiming "+ intraday" here no longer matches any live workflow cron.
+            sectionHdr('hdr-auto','⚡ Auto-Synced · GitHub Actions · LifeLenz daily ~5am CT · QSRSoft streams below are compliance-paused · ↻ Sync to pull now'),
             ...autoSyncedRows,
             syncNote&&h('tr',{key:'sync-note'},
               h('td',{colSpan:4,style:{padding:'2px 10px 8px',fontSize:'8px',
                 color:syncNote.err?'var(--crit)':'#10b981'}}, syncNote.msg)),
             sectionHdr('hdr-auto-ext','⚡ Auto-Synced · GitHub Actions (extended)'),
             ...extAutoRows,
+            extAutoPausedDefs.length>0 && groupHdr('ext-paused',
+              `⏸ ${extAutoPausedDefs.length} more streams — QSRSoft compliance pause`,
+              'paused since 2026-11-16, see memory/finding-qsrsoft-security-notice-2026-11-16.md — click to view'),
+            ...(expanded['ext-paused'] ? extAutoPausedRows : []),
             sectionHdr('hdr-pipeline','📧 Email Pipeline · QSRSoft'),
             ...pipelineRows,
-            sectionHdr('hdr-cloud','☁ Cloud-Persisted · Manual Upload'),
-            ...cloudRows,
+            groupHdr('cloud', '☁ Cloud-Persisted · Manual Upload', `${cloudRows.length} items — click to view`),
+            ...(expanded.cloud ? cloudRows : []),
             sectionHdr('hdr-idb','Session Only · Not Persisted'),
             ...idbRows,
             h('tr',{key:'records',style:{borderBottom:'.5px solid var(--bdr)'}},
@@ -2039,7 +2103,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 recStats.count>0?recStats.stores+' store'+(recStats.stores!==1?'s':''):'—'),
               h('td',{style:{padding:'6px 10px',textAlign:'right',fontFamily:'var(--mono)',color:'var(--text3)',fontSize:'8px'}},'—')
             ),
-            sectionHdr('hdr-eom','FOB EOM Troubleshooter (per-store, session only)'),
+            sectionHdr('hdr-eom','FOB EOM Troubleshooter (per-store — On Hand/Variance persist to cloud, rest session only)'),
             ...eomFileRows
           )  // tbody
           ),  // table
@@ -2093,7 +2157,7 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
             fontSize:'8.5px',color:'var(--text3)',lineHeight:1.8}},
             span({style:{fontWeight:700,color:'var(--accent)',marginRight:4}},'EOM Supervisor auto-populates from:'),
             span(null,'FOB Report → food cost actuals · Operations Report → sales & labor actuals · Controls → cash · Monthly Targets → projections. '),
-            span({style:{opacity:.7}},'FOB EOM Troubleshooter uses the 6 per-store QSRSoft inventory files listed above (re-upload each month — not persisted).')
+            span({style:{opacity:.7}},'FOB EOM Troubleshooter uses the 6 per-store QSRSoft inventory files listed above — On Hand Inventory and Variance Stat now save to Supabase on upload; the other 4 (Contributors, Inventory Summary, Total P&L Cost, Inventory History) are still re-upload-each-month, session only.')
           ),
           // Status
           status&&div({style:{marginBottom:10,fontSize:'9px',color:'#10b981'}},(status)),
@@ -2654,79 +2718,73 @@ function DistrictPriorityBrief({stores, ds, settings, userEvents, onSelectStore,
     );
   };
 
+  // Panel-not-popup conversion (2026-12-13, Panel Readiness triage Batch 1) -- this used to be
+  // a fully hand-rolled position:'fixed'/inset:0/rgba(0,0,0 backdrop + its own card chrome +
+  // '✕' close button (the exact anti-pattern ratchet-modal-backdrop-bypass.test.js tracks, and
+  // the App.js call site rendered it with no ModalShell wrapper at all -- this component owned
+  // its whole shell). Now RoutePanelShell, same "shell inside the component" pattern as
+  // pricing-engine.js/fob-analysis.js; routePanel==='priority-brief' replaces showPriorityBrief.
   if(!stores||!stores.length||!stores.some(s=>s.findings))
-    return div({style:{position:'fixed',inset:0,background:'rgba(0,0,0,.85)',zIndex:451,display:'flex',alignItems:'center',justifyContent:'center'}},
+    return h(RoutePanelShell,{icon:'🎯',title:'District Priority Brief',onBack:onClose},
       div({style:{textAlign:'center',color:'var(--text3)',padding:40}},
         div({style:{fontSize:40,marginBottom:12}},'🎯'),
         div({style:{fontSize:'14px',fontWeight:700,color:'var(--text)',marginBottom:8}},'No Data Loaded'),
-        div({style:{fontSize:'11px',lineHeight:1.6,marginBottom:16}},'Load an Operations Report or Labor Analysis to generate the Priority Brief.'),
-        btn({className:'btn btn-sm',onClick:onClose},'✕')));
+        div({style:{fontSize:'11px',lineHeight:1.6,marginBottom:16}},'Load an Operations Report or Labor Analysis to generate the Priority Brief.')));
 
-  return div({style:{position:'fixed',inset:0,background:'rgba(0,0,0,.82)',zIndex:451,display:'flex',flexDirection:'column',paddingTop:20}},
-    div({style:{flex:'0 0 20px',cursor:'pointer'},onClick:onClose}),
-    div({style:{flex:1,background:'var(--surf)',maxWidth:1200,margin:'0 auto',width:'calc(100% - 32px)',
-      borderRadius:'var(--rl) var(--rl) 0 0',display:'flex',flexDirection:'column',overflow:'hidden',
-      boxShadow:'0 -8px 40px rgba(0,0,0,.4)'}},
-
-      // ── Header ──────────────────────────────────────────────────────────────
-      div({style:{padding:'10px 16px',borderBottom:'.5px solid var(--bdr)',flexShrink:0,
-        background:'var(--surf2)',display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}},
-        span({style:{fontSize:'20px'}},'🎯'),
-        div({style:{flex:1}},
-          div({style:{fontSize:'14px',fontWeight:800,color:'var(--text)',display:'flex',alignItems:'center',gap:4}},'District Priority Brief',h(InfoIcon,{articleKey:'priority_brief'})),
-          div({style:{fontSize:'9px',color:'var(--text3)',marginTop:1}},
-            (settings.districtName||'District')+' · '+new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})+
-            (ds&&ds.loaded?' · '+((stores||[]).filter(s=>s.findings).length)+' stores with data':' · Load data to generate'))
+  return h(RoutePanelShell,{
+    icon:'🎯',
+    title:'District Priority Brief',
+    subtitle:h('span',null,(settings.districtName||'District')+' · '+new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})+
+      (ds&&ds.loaded?' · '+((stores||[]).filter(s=>s.findings).length)+' stores with data':' · Load data to generate'),h(InfoIcon,{articleKey:'priority_brief'})),
+    onBack:onClose,
+    bodyStyle:{padding:0,display:'flex',flexDirection:'column',overflow:'hidden'},
+    headerExtra: div({style:{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}},
+      div({style:{display:'flex',gap:3,flexWrap:'wrap',alignItems:'center'}},
+        byPatch.length>1&&div({style:{display:'flex',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',overflow:'hidden'}},
+          btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
+              background:viewMode==='patch'?'rgba(245,158,11,.15)':'transparent',
+              color:viewMode==='patch'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='patch'?700:400},
+            onClick:()=>setViewMode('patch')},'📍 By Patch'),
+          btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
+              background:viewMode==='store'?'rgba(245,158,11,.15)':'transparent',
+              color:viewMode==='store'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='store'?700:400},
+            onClick:()=>setViewMode('store')},'🏪 By Store')
         ),
-        div({style:{display:'flex',gap:3,flexWrap:'wrap',alignItems:'center'}},
-          byPatch.length>1&&div({style:{display:'flex',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',overflow:'hidden'}},
-            btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
-                background:viewMode==='patch'?'rgba(245,158,11,.15)':'transparent',
-                color:viewMode==='patch'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='patch'?700:400},
-              onClick:()=>setViewMode('patch')},'📍 By Patch'),
-            btn({style:{fontSize:'8.5px',padding:'3px 8px',border:'none',cursor:'pointer',
-                background:viewMode==='store'?'rgba(245,158,11,.15)':'transparent',
-                color:viewMode==='store'?'var(--amber)':'var(--text3)',fontWeight:viewMode==='store'?700:400},
-              onClick:()=>setViewMode('store')},'🏪 By Store')
-          ),
-          h(LocationSelector,{
-            stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, mode:'progressive',
-            value:orgFilterToSelectorValue(orgFilter),
-            onChange:v=>setOrgFilter(selectorValueToOrgFilter(v)),
-          })
-        ),
-        div({style:{display:'flex',gap:6,alignItems:'center'}},
-          btn({className:'btn btn-sm',style:{fontSize:'9px',background:'rgba(96,165,250,.1)',border:'.5px solid rgba(96,165,250,.3)',color:'#60a5fa'},
-            onClick:async()=>{
-              if(narrativeLoading) return;
-              setNarrativeLoading(true); setShowNarrative(true); setNarrative('');
-              const valid=(stores||[]).filter(s=>s.findings&&/^\d+$/.test(s.loc));
-              const redStores=valid.filter(s=>s.findings.some(f=>f.t==='crit'));
-              const amberStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&s.findings.some(f=>f.t==='watch'));
-              const greenStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&!s.findings.some(f=>f.t==='watch'));
-              const avgSales=valid.length?valid.reduce((a,s)=>a+s.pSales,0)/valid.length:0;
-              const topCrits=redStores.flatMap(s=>s.findings.filter(f=>f.t==='crit').slice(0,2).map(f=>`${s.name}: ${f.m.slice(0,120)}`)).slice(0,6);
-              const topWatches=amberStores.flatMap(s=>s.findings.filter(f=>f.t==='watch').slice(0,1).map(f=>`${s.name}: ${f.m.slice(0,100)}`)).slice(0,6);
-              const strengths=greenStores.slice(0,3).map(s=>s.name+' ('+Math.round(s.opsScore*0.6+s.ctrlScore*0.4)+'/100)');
-              const prompt='You are a McDonald\'s District Manager writing a professional weekly district performance narrative. Write a concise 3-paragraph executive summary of this week\'s performance:\n\n'+
-                'DISTRICT: '+(settings.districtName||'District')+' · '+valid.length+' stores · Week of '+new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'\n'+
-                'PERFORMANCE: '+redStores.length+' stores need action, '+amberStores.length+' watching, '+greenStores.length+' running well\n'+
-                'AVG 4-WEEK SALES: $'+Math.round(avgSales).toLocaleString()+'\n\n'+
-                (topCrits.length?'CRITICAL FLAGS:\n'+topCrits.join('\n')+'\n\n':'')+
-                (topWatches.length?'WATCH FLAGS:\n'+topWatches.join('\n')+'\n\n':'')+
-                (strengths.length?'BRIGHT SPOTS: '+strengths.join(', ')+'\n\n':'')+
-                'Write 3 paragraphs: (1) Overall performance summary with key headline numbers, (2) Priority actions needed this week with specific stores and issues, (3) Positive recognition and forward-looking focus. Use direct, professional McDonald\'s operations language. No bullet points — flowing prose only. Maximum 250 words.';
-              try{
-                const text=await callSageOnce([{role:'user', content:prompt}]);
-                setNarrative(text||'Unable to generate narrative.');
-              }catch(e){setNarrative('Error: '+e.message);}
-              setNarrativeLoading(false);
-            }
-          },'✍ Weekly Narrative'),
-          btn({className:'btn btn-sm',style:{color:'var(--text3)',flexShrink:0},onClick:onClose},'✕')
-        )
+        h(LocationSelector,{
+          stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, mode:'progressive',
+          value:orgFilterToSelectorValue(orgFilter),
+          onChange:v=>setOrgFilter(selectorValueToOrgFilter(v)),
+        })
       ),
-
+      btn({className:'btn btn-sm',style:{fontSize:'9px',background:'rgba(96,165,250,.1)',border:'.5px solid rgba(96,165,250,.3)',color:'#60a5fa'},
+        onClick:async()=>{
+          if(narrativeLoading) return;
+          setNarrativeLoading(true); setShowNarrative(true); setNarrative('');
+          const valid=(stores||[]).filter(s=>s.findings&&/^\d+$/.test(s.loc));
+          const redStores=valid.filter(s=>s.findings.some(f=>f.t==='crit'));
+          const amberStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&s.findings.some(f=>f.t==='watch'));
+          const greenStores=valid.filter(s=>!s.findings.some(f=>f.t==='crit')&&!s.findings.some(f=>f.t==='watch'));
+          const avgSales=valid.length?valid.reduce((a,s)=>a+s.pSales,0)/valid.length:0;
+          const topCrits=redStores.flatMap(s=>s.findings.filter(f=>f.t==='crit').slice(0,2).map(f=>`${s.name}: ${f.m.slice(0,120)}`)).slice(0,6);
+          const topWatches=amberStores.flatMap(s=>s.findings.filter(f=>f.t==='watch').slice(0,1).map(f=>`${s.name}: ${f.m.slice(0,100)}`)).slice(0,6);
+          const strengths=greenStores.slice(0,3).map(s=>s.name+' ('+Math.round(s.opsScore*0.6+s.ctrlScore*0.4)+'/100)');
+          const prompt='You are a McDonald\'s District Manager writing a professional weekly district performance narrative. Write a concise 3-paragraph executive summary of this week\'s performance:\n\n'+
+            'DISTRICT: '+(settings.districtName||'District')+' · '+valid.length+' stores · Week of '+new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'\n'+
+            'PERFORMANCE: '+redStores.length+' stores need action, '+amberStores.length+' watching, '+greenStores.length+' running well\n'+
+            'AVG 4-WEEK SALES: $'+Math.round(avgSales).toLocaleString()+'\n\n'+
+            (topCrits.length?'CRITICAL FLAGS:\n'+topCrits.join('\n')+'\n\n':'')+
+            (topWatches.length?'WATCH FLAGS:\n'+topWatches.join('\n')+'\n\n':'')+
+            (strengths.length?'BRIGHT SPOTS: '+strengths.join(', ')+'\n\n':'')+
+            'Write 3 paragraphs: (1) Overall performance summary with key headline numbers, (2) Priority actions needed this week with specific stores and issues, (3) Positive recognition and forward-looking focus. Use direct, professional McDonald\'s operations language. No bullet points — flowing prose only. Maximum 250 words.';
+          try{
+            const text=await callSageOnce([{role:'user', content:prompt}]);
+            setNarrative(text||'Unable to generate narrative.');
+          }catch(e){setNarrative('Error: '+e.message);}
+          setNarrativeLoading(false);
+        }
+      },'✍ Weekly Narrative'),
+    ),
+  },
       // Weekly Narrative drawer
       showNarrative&&div({style:{borderBottom:'.5px solid var(--bdr)',padding:'12px 18px',background:'rgba(96,165,250,.04)',flexShrink:0,maxHeight:180,overflowY:'auto'}},
         div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8}},
@@ -2829,7 +2887,6 @@ function DistrictPriorityBrief({stores, ds, settings, userEvents, onSelectStore,
           )
         )
       )
-    )
   );
 }
 // ── end DistrictPriorityBrief ──────────────────────────────────────────────
@@ -3378,25 +3435,29 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
   // Dispatch #129 — pulled the branching out of statusBadge (below) into a plain data function so
   // the print report can reuse the SAME Over/Watch/OK verdict as the on-screen badge instead of
   // re-deriving it; statusBadge just wraps this in the identical span it always rendered.
+  // Daybreak crispening (2026-12-13) -- this used to hand-roll its own bg/color/border per
+  // severity (a ~12%-alpha tint + ~30%-alpha border, same faded shape the Daybreak pass
+  // converts elsewhere), duplicating StatusPill's own good/warn/crit/muted map. Now a tone +
+  // statusFill() lookup, same shared helper visit-readiness.js's badgeFill/location-dossier.js's
+  // FINDING_TONE already use for this exact "severity badge" shape.
   const statusInfo=(c,m)=>{
     if(!m||!m[c.key]) return null;
-    if(m[c.key].actual==null) return {label:'— No data',fontWeight:600,
-      bg:'rgba(148,163,184,.12)',color:'#94a3b8',border:'.5px solid rgba(148,163,184,.25)',
+    if(m[c.key].actual==null) return {label:'— No data',tone:'muted',
       title:'Not in the cloud feed — upload an Operations Report for this metric'};
-    if(c.actionable===false) return {label:'— Reference',fontWeight:600,
-      bg:'rgba(148,163,184,.12)',color:'#94a3b8',border:'.5px solid rgba(148,163,184,.25)'};
+    if(c.actionable===false) return {label:'— Reference',tone:'muted'};
     const{diffPct}=m[c.key];
     const bad=c.lower?diffPct>c.threshold:false;
     const warn=c.lower?diffPct>0&&diffPct<=c.threshold:false;
-    if(bad) return {label:'⚠ Over',fontWeight:700,bg:'rgba(239,68,68,.12)',color:'#ef4444',border:'.5px solid rgba(239,68,68,.3)'};
-    if(warn) return {label:'△ Watch',fontWeight:700,bg:'rgba(245,158,11,.12)',color:'#f59e0b',border:'.5px solid rgba(245,158,11,.3)'};
-    return {label:'✓ OK',fontWeight:700,bg:'rgba(16,185,129,.12)',color:'#10b981',border:'.5px solid rgba(16,185,129,.3)'};
+    if(bad) return {label:'⚠ Over',tone:'crit'};
+    if(warn) return {label:'△ Watch',tone:'warn'};
+    return {label:'✓ OK',tone:'good'};
   };
   const statusBadge=(c,m)=>{
     const info=statusInfo(c,m);
     if(!info) return null;
-    return span({style:{fontSize:'8px',padding:'1px 5px',borderRadius:3,fontWeight:info.fontWeight,
-      background:info.bg,color:info.color,border:info.border},title:info.title},info.label);
+    const{bg,fg}=statusFill(info.tone);
+    return span({style:{fontSize:'8px',padding:'1px 5px',borderRadius:3,fontWeight:700,
+      background:bg,color:fg},title:info.title},info.label);
   };
 
   const monthLabel=m=>{if(!m)return'—';const[y,mo]=m.split('-');return new Date(+y,+mo-1,1).toLocaleDateString('en-US',{month:'long',year:'numeric'});};
@@ -3421,7 +3482,10 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
          col:aboveCount>3?'#ef4444':aboveCount>1?'#f59e0b':'#10b981',bg:'var(--surf2)'},
         {label:'Net Sales (Period)',val:'$'+(metrics.totalSales/1000).toFixed(0)+'K',sub:metrics.locCount+' location'+(metrics.locCount!==1?'s':'')+' · '+metrics.rowCount+' records',
          col:'#a5b4fc',bg:'rgba(165,180,252,.04)'},
-      ].map((k,i)=>div({key:i,style:{flex:'1 1 130px',minWidth:130,background:k.bg,border:'.5px solid var(--bdr)',borderRadius:6,padding:'8px 12px'}},
+      // Daybreak crispening (2026-12-13) -- these 5 stat cards used to carry a whole-card
+      // translucent-alpha `k.bg` wash; now a neutral surface + a solid left accent bar in the
+      // card's own already-computed `k.col` (same move as store-analytics.js's OppCard).
+      ].map((k,i)=>div({key:i,style:{flex:'1 1 130px',minWidth:130,background:'var(--surf2)',border:'.5px solid var(--bdr)',borderLeft:'3px solid '+k.col,borderRadius:6,padding:'8px 12px'}},
         div({style:{fontSize:'8px',textTransform:'uppercase',letterSpacing:'.5px',color:'var(--text3)',marginBottom:2}},k.label),
         div({style:{fontSize:'15px',fontFamily:'var(--mono)',fontWeight:700,color:k.col}},''+k.val),
         div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2}},k.sub)
@@ -3680,7 +3744,10 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
       // print report builds from the exact same top-8 list, not a second derivation of it.
       rootCauseItems.length>0&&(()=>{
         const top=rootCauseItems;
-        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid rgba(239,68,68,.25)',background:'rgba(239,68,68,.04)',padding:'10px 14px',flexShrink:0}},
+        // Daybreak crispening (2026-12-13) -- whole-card translucent-alpha wash -> neutral
+        // surface + solid left accent bar (same move as the "Why:" callout in
+        // visit-readiness.js and store-analytics.js's OppCard).
+        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',borderLeft:'3px solid var(--crit)',background:'var(--surf2)',padding:'10px 14px',flexShrink:0}},
           div({style:{fontSize:'10px',fontWeight:700,color:'var(--crit)',marginBottom:8}},'🎯 Root-Cause Priority Matrix — Top Coaching Opportunities'),
           div({style:{fontSize:'8.5px',color:'var(--text3)',marginBottom:8}},'Ranked by dollar impact above target. Excludes Base Food (largely outside store control). Fix these first to close FOB fastest.'),
           top.map((item,i)=>div({key:i,style:{display:'flex',alignItems:'center',gap:8,padding:'4px 0',borderBottom:i<top.length-1?'.5px solid var(--bdr)':'none'}},
@@ -3699,13 +3766,14 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
       // ── Data Discipline (#209) — unrecorded waste inflates Unexplained ──────────────
       selLoc==='all'&&(()=>{
         if(wastePending) return div({style:{margin:'0 16px',padding:'6px 14px',fontSize:'8.5px',color:'var(--text3)'}},'Checking waste-entry discipline…');
-        if(wasteFailed) return div({style:{margin:'0 16px',borderRadius:'var(--r)',border:'.5px solid rgba(244,63,94,.3)',
-          background:'rgba(244,63,94,.06)',padding:'8px 14px',fontSize:'9px',color:'var(--crit)',flexShrink:0}},
-          '⚠ Waste-entry discipline check failed to load from the cloud stream — try reopening this panel.');
+        if(wasteFailed) return div({style:{margin:'0 16px',flexShrink:0}},
+          h(AlertBanner,{tone:'crit'},'⚠ Waste-entry discipline check failed to load from the cloud stream — try reopening this panel.'));
         if(!disciplineSum||!disciplineSum.totalMissing) return null; // no derivable gaps — nothing to flag, not a claim every store is perfect
         // Dispatch #129: reuses the worstDiscipline memo above instead of re-deriving it here.
         const worst=worstDiscipline;
-        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid rgba(245,158,11,.25)',background:'rgba(245,158,11,.04)',padding:'10px 14px',flexShrink:0}},
+        // Daybreak crispening (2026-12-13) -- same wash -> neutral + left-bar move as the
+        // Root-Cause Priority Matrix card just above.
+        return div({style:{margin:'0 16px 0',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',borderLeft:'3px solid #f59e0b',background:'var(--surf2)',padding:'10px 14px',flexShrink:0}},
           div({style:{fontSize:'10px',fontWeight:700,color:'#f59e0b',marginBottom:4,display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}},
             '📋 Waste-Entry Discipline',
             span({style:{fontSize:'8px',fontWeight:600,color:'var(--text3)'}},
@@ -3751,24 +3819,23 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
         // report before. Shown next to the FOB report's own Emp/Mgr Meals % so the two
         // independent measurements of the same real-world dollars are finally visible
         // side by side.
-        div({style:{margin:'10px 16px 0',padding:'10px 14px',borderRadius:'var(--r)',
-          border:'.5px solid rgba(251,146,60,.3)',background:'rgba(251,146,60,.05)',display:'flex',
-          alignItems:'center',gap:14,flexWrap:'wrap'}},
-          div({style:{fontSize:'9px',fontWeight:700,color:'#fb923c',textTransform:'uppercase',letterSpacing:'.5px'}},
-            '🍔 Meal Discount % · Cash Controls (cloud)'),
+        // Daybreak crispening (2026-12-13) -- was a translucent-alpha wash card; this is a
+        // single-line informational strip (not a severity read), the AlertBanner shape, so
+        // 'info' tone (var(--info-fill)) replaces the hand-rolled orange tint rather than
+        // forcing a left-accent-bar card like the two list-shaped siblings above.
+        h(AlertBanner,{tone:'info',label:'🍔 Meal Discount % · Cash Controls (cloud)'},
           mealDiscCross
             ? [
-                span({key:'v',style:{fontFamily:'var(--mono)',fontSize:'15px',fontWeight:700,color:'var(--text)'}},
+                span({key:'v',style:{fontFamily:'var(--mono)',fontSize:'15px',fontWeight:700}},
                   pFmtA(mealDiscCross.value)),
-                span({key:'s',style:{fontSize:'9px',color:'var(--text3)'}},
+                span({key:'s',style:{fontSize:'9px',opacity:.85}},
                   dFmt(mealDiscCross.numSum)+' meal $ ÷ '+dFmt(mealDiscCross.denSum)+' sales · '+mealDiscCross.n+' store-day'+(mealDiscCross.n!==1?'s':'')),
               ]
-            : span({style:{fontSize:'9px',color:'var(--text3)',fontStyle:'italic'}},
+            : span({style:{fontSize:'9px',fontStyle:'italic',opacity:.85}},
                 'No cash-controls meal data for this scope/period — not a zero, no row resolved both legs.'),
           span({title:'Employee + Manager meal $ from opsCashRows (qsr_cash_sheet, auto QSRSoft API pull) first, falling back to Daily Glimpse (auto/emailed) then the manual Controls upload then Register Audit — the SAME cash-controls atom Signals’ metric registry already tracks (empMealAmt+mgrMealAmt), never pulled into this report before. Compare against the Emp / Mgr Meals row above, which is the FOB report’s OWN food-cost-side figure (qsr_fob/manual FOB Excel) — two independent systems tracking the same real-world comp’d meals; a persistent gap between them is worth a look, not a bug in either.',
-            style:{fontSize:'9px',color:'var(--text3)',marginLeft:'auto',cursor:'help',maxWidth:360}},
-            'vs. "Emp / Mgr Meals" above (FOB/food-cost side) — ⓘ')
-        )
+            style:{fontSize:'9px',marginLeft:'auto',cursor:'help',maxWidth:360,opacity:.85}},
+            'vs. "Emp / Mgr Meals" above (FOB/food-cost side) — ⓘ'))
       )
     ); // ── end scroll region (#116) ──
 
@@ -3839,8 +3906,10 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
     headerExtra: div({style:{display:'flex',alignItems:'center',gap:10,flexWrap:'wrap'}},
       modeTabBar,
       viewStyleBar,
+      // Daybreak crispening (2026-12-13) -- both pills below were a hand-rolled alpha-tint
+      // badge; now statusFill(), same shared good/crit lookup as the rest of this pass.
       analysisReady&&fobHasCloud&&span({title:'FOB components fed by the auto qsr_fob cloud stream (no upload needed). Total Food Cost % still comes from an Operations Report upload.',
-        style:{fontSize:'8px',fontWeight:700,padding:'2px 6px',borderRadius:4,background:'rgba(16,185,129,.12)',color:'#10b981',border:'.5px solid rgba(16,185,129,.3)'}},'☁ Cloud auto'),
+        style:{fontSize:'8px',fontWeight:700,padding:'2px 6px',borderRadius:4,background:statusFill('good').bg,color:statusFill('good').fg}},'☁ Cloud auto'),
       // Notes 60 bug #1. This indicator already existed but was an 8px pill whose
       // explanation lived in a TOOLTIP, so the owner read the truncated month list as
       // missing data rather than a failed cloud read — the months stop at the last
@@ -3849,7 +3918,7 @@ function FOBAnalysisPanel({stores, ds, settings, onClose, initialMode, onNav}){
       // that is showing the truncated list.
       analysisReady&&!fobHasCloud&&span({
         title:qsrFobErr?`Cloud FOB stream failed to load (${qsrFobErr})`:'Cloud FOB stream returned no rows',
-        style:{fontSize:'10px',fontWeight:700,padding:'4px 9px',borderRadius:5,background:'rgba(244,63,94,.14)',color:'var(--crit)',border:'.5px solid rgba(244,63,94,.45)',cursor:'help',maxWidth:360,lineHeight:1.35}},
+        style:{fontSize:'10px',fontWeight:700,padding:'4px 9px',borderRadius:5,background:statusFill('crit').bg,color:statusFill('crit').fg,cursor:'help',maxWidth:360,lineHeight:1.35}},
         '⚠ Manual uploads only — the cloud FOB stream returned nothing, so Period stops at your last upload.'),
       // Month selector — period-anchored (calendar-month presets built from the data itself,
       // not a day-count window; see memory/panel-contract.md §2's "period-anchored" row).
@@ -5386,14 +5455,20 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
   const tagBadge=(r)=>{
     const dk=nDK(r.dKeyStr)||r.dateStr;
     const ev=_uev[r.loc]&&_uev[r.loc][dk];
-    const s=(txt,bg,col,bdr)=>span({style:{display:'inline-block',fontSize:'8px',padding:'1px 6px',borderRadius:3,fontWeight:700,background:bg,color:col,border:'.5px solid '+bdr,whiteSpace:'nowrap'}},txt);
+    // Daybreak crispening (2026-12-13) -- was a hand-rolled alpha-tint + alpha-border badge per
+    // state; now a solid fill using statusFill()'s shared good/warn/crit, plus the info-fill
+    // pair the Daybreak alert-banner pass introduced (meridian.css) for the one state -- AI
+    // Matched -- that doesn't map onto good/warn/crit without losing its own meaning (same
+    // "don't force a categorical tag onto a mismatched tone" call task-queue.js's CategoryBadge
+    // precedent already made).
+    const s=(txt,bg,fg)=>span({style:{display:'inline-block',fontSize:'8px',padding:'1px 6px',borderRadius:3,fontWeight:700,background:bg,color:fg,whiteSpace:'nowrap'}},txt);
     if(!ev){
-      if(r.isHoliday) return s('🎉 '+(r.holidayName||'Holiday').slice(0,20),'rgba(245,188,0,.12)','#f5bc00','rgba(245,188,0,.35)');
-      return s('❓ Unreviewed','rgba(239,68,68,.06)','var(--text3)','rgba(239,68,68,.15)');
+      if(r.isHoliday) return s('🎉 '+(r.holidayName||'Holiday').slice(0,20),statusFill('warn').bg,statusFill('warn').fg);
+      return s('❓ Unreviewed',statusFill('crit').bg,statusFill('crit').fg);
     }
-    if(ev.aiMatched) return s('🤖 '+(ev.tagLabel||ev.label||'AI').slice(0,22)+(ev.aiConfidence?' ('+ev.aiConfidence+'%)':''),'rgba(96,165,250,.12)','#60a5fa','rgba(96,165,250,.35)');
-    if(ev.source==='Auto-Holiday Scan') return s('🎉 '+(ev.tagLabel||ev.label||'Holiday').slice(0,22),'rgba(245,188,0,.12)','#f5bc00','rgba(245,188,0,.35)');
-    return s('✅ '+(ev.tagLabel||ev.label||'Tagged').slice(0,22),'rgba(16,185,129,.12)','#10b981','rgba(16,185,129,.35)');
+    if(ev.aiMatched) return s('🤖 '+(ev.tagLabel||ev.label||'AI').slice(0,22)+(ev.aiConfidence?' ('+ev.aiConfidence+'%)':''),'var(--info-fill)','var(--on-info-fill)');
+    if(ev.source==='Auto-Holiday Scan') return s('🎉 '+(ev.tagLabel||ev.label||'Holiday').slice(0,22),statusFill('warn').bg,statusFill('warn').fg);
+    return s('✅ '+(ev.tagLabel||ev.label||'Tagged').slice(0,22),statusFill('good').bg,statusFill('good').fg);
   };
 
   // Enhanced table row renderer
@@ -5483,9 +5558,16 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
                       span({style:{fontSize:'13px'}},'✅'),
                       span(null,'All tracked metrics within normal range for this day'))
                   : div({style:{display:'flex',flexDirection:'column',gap:4}},
+                      // Daybreak crispening (2026-12-13) -- was a whole-row translucent-alpha
+                      // wash per impact; now a neutral surface + a left accent bar in the same
+                      // impact color (not a full solid fill -- this row's own mono value/
+                      // subtext colors are already tuned for a neutral background via
+                      // impactCol(), same reasoning as the "Why:" callout conversions elsewhere
+                      // in this pass).
                       ...a.signals.map((s,si)=>div({key:si,style:{display:'flex',gap:8,alignItems:'flex-start',
                         padding:'5px 8px',borderRadius:'var(--r)',border:'.5px solid var(--bdr)',
-                        background:s.impact==='negative'?'rgba(244,63,94,.06)':s.impact==='positive'?'rgba(52,211,153,.06)':'rgba(245,158,11,.04)'}},
+                        borderLeft:'3px solid '+(s.impact==='negative'?'var(--crit)':s.impact==='positive'?'#34d399':'var(--amber)'),
+                        background:'var(--surf2)'}},
                         span({style:{fontSize:'13px',flexShrink:0}},s.icon),
                         div({style:{flex:1}},
                           div({style:{display:'flex',gap:6,alignItems:'baseline',marginBottom:2}},
@@ -5676,8 +5758,10 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
         div({style:{overflowY:'auto',padding:'12px 18px',flex:1}},
           pendingRegional.map((event,ei)=>{
             const coords=STORE_COORDS[event.primaryRow.loc];
-            return div({key:ei,style:{marginBottom:16,background:'rgba(245,158,11,.04)',
-              border:'.5px solid rgba(245,158,11,.2)',borderRadius:8,padding:'12px 14px'}},
+            // Daybreak crispening (2026-12-13) -- was a whole-card translucent-alpha wash; now
+            // a neutral surface + solid left accent bar, same move as this pass's other cards.
+            return div({key:ei,style:{marginBottom:16,background:'var(--surf2)',
+              border:'.5px solid var(--bdr)',borderLeft:'3px solid var(--amber)',borderRadius:8,padding:'12px 14px'}},
               div({style:{display:'flex',justifyContent:'space-between',alignItems:'flex-start',marginBottom:8}},
                 div(null,
                   div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)'}},'⚠ '+event.tagLabel),
@@ -6196,8 +6280,15 @@ function AttentionPanel({stores, ds, dateRange, swingAcks, swingItems, onSelectS
 
   return h(RoutePanelShell,{
     title:'⚠ Needs Attention',
-    subtitle:div({style:{display:'flex',alignItems:'center'}},
+    // Panel Readiness triage Batch 1 (2026-12-13, owner note: "state the represented data date
+    // explicitly") -- this used to say nothing about WHEN the findings are from. Each finding
+    // here is cross-domain (cash/labor/OEPE/sales-decline/FOB/etc, dispatch #115's own merge),
+    // each sourced from its own stream with its own lookback -- so this states the one honest,
+    // shared fact (data current through the last closed business day) rather than a single
+    // precise date that would overclaim uniformity across detectors it doesn't have.
+    subtitle:div({style:{display:'flex',alignItems:'center',flexWrap:'wrap',gap:4}},
       span(null,'Ranked by worst finding per store · click a chip to filter'),
+      span({style:{color:'var(--text3)'}},' · Data current through '+lastClosedBusinessDay().toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})),
       h(InfoIcon,{articleKey:'attention_guide'})),
     onBack:onClose,
   },
@@ -7225,13 +7316,52 @@ function ForecastAudit({store, ds, settings, userEvents, dateRange, onClose}) {
 
 // ─── Markdown → React nodes (for AI output rendering) ───────────────────────
 
+// Panel Readiness triage (2026-12-13), Batch 5 — a plain elapsed-seconds readout + animated
+// dots, same idea as sage.js's own (unexported) ThinkingDots but written locally rather than
+// importing from sage.js (a separate, much heavier panel module -- pulling it in here just for
+// one small component would widen this chunk's bundle for no reason, exactly what CLAUDE.md's
+// speed-check rule flags). Owner report: the brief "looks frozen for minutes with no feedback."
+function BriefProgress({label}) {
+  const [secs, setSecs] = React.useState(0);
+  const [dot,  setDot]  = React.useState(1);
+  React.useEffect(() => {
+    const t0 = Date.now();
+    const iv = setInterval(() => {
+      setSecs(Math.round((Date.now()-t0)/1000));
+      setDot(p => p>=3?1:p+1);
+    }, 400);
+    return () => clearInterval(iv);
+  }, []);
+  return div({style:{display:'flex',flexDirection:'column',alignItems:'center',gap:8}},
+    div({style:{display:'flex',gap:4}},
+      ...[0,1,2].map(i=>div({key:i,style:{width:6,height:6,borderRadius:'50%',
+        background:i<dot?'var(--amber)':'rgba(245,158,11,.2)',transition:'background .15s'}}))),
+    div({style:{color:'var(--text3)',fontSize:'11px'}},label),
+    div({style:{color:'var(--text3)',fontSize:'9.5px',fontFamily:'var(--mono)'}},
+      secs+'s elapsed'+(secs>60?' — large/multi-location briefs can take a couple minutes':'')));
+}
+
 function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effectiveRole}) {
-  // scope: 'store'|'patch'|'operator'|'org'|'district'
-  // scopeLabel: the name/group to display
+  // scope: 'store'|'patch'|'operator'|'org'|'district' — the scope this panel was OPENED with.
+  // scopeLabel: its display name. Both are now just the INITIAL selection; locSel (below) is the
+  // real, live, in-panel scope the owner note asked for ("a location/patch scope selector").
   const [brief,   setBrief]   = React.useState(null);
+  const [streamText, setStreamText] = React.useState(''); // live partial brief while generating
+  const [toolStatus, setToolStatus] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [error,   setError]   = React.useState(null);
   const [selStore, setSelStore] = React.useState(stores&&stores[0]&&stores[0].loc);
+  // Real, in-panel location/patch scope selector (owner ask) — same LocationSelector + hierarchy
+  // helpers every other scoped panel in the app uses (Opportunity $, Pay Rate History, etc.),
+  // replacing the old fixed-at-open-time scope with something the user can actually change here.
+  // Starts from the scope this panel opened with: a single store stays a single store; any wider
+  // scope (patch/org/district) starts at 'all' over the already-pre-filtered `stores` list App.js
+  // handed this panel for that scope.
+  const [locSel, setLocSel] = React.useState(() =>
+    scope==='store' && selStore ? {level:'store', id:selStore} : {level:'all', id:null});
+  const locTree = React.useMemo(()=>buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES), [stores]);
+  // Real, measured opportunity $ shown alongside any brief — see computeOppMath below for why.
+  const [oppMath, setOppMath] = React.useState(null);
 
   // Build the data context for the brief
   const buildBriefContext = (locs) => {
@@ -7272,9 +7402,41 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
     return lines.join('');
   };
 
+  // Real, measured opportunity $ — same engine the Opportunity $ panel uses (engine/
+  // opportunity-district.js), trailing 6 calendar months vs each store's OWN target,
+  // annualized ×2 (that file's own documented convention). Panel Readiness triage (2026-12-13),
+  // Batch 5 — owner note: "show the actual math/methodology behind any '$X–$Y annualized
+  // opportunity' claim... rather than just asserting the number." Computed here, fed into the
+  // AI prompt as the ONE number it's instructed to cite, and rendered on-screen as its own
+  // labeled box so a reader can check any dollar figure the narrative mentions against this —
+  // never an AI-invented number with no derivation behind it.
+  const computeOppMath = (locs) => {
+    try {
+      const range = trailing6moRange();
+      const result = districtOpportunity(ds, ds?.qsrFobRows||[], locs||[], range);
+      const d = result?.district || {};
+      const total6mo = d.total$||0;
+      return { range, nLocs:(locs||[]).length,
+        labor$:d.labor$||0, food$:d.food$||0, gc$:d.gc$||0,
+        total6mo, annualized: annualizedFromSixMo(total6mo) };
+    } catch(e) { return null; }
+  };
+
   const generateBrief = async (locs, label) => {
-    setLoading(true); setBrief(null); setError(null);
-    const context = buildBriefContext(locs);
+    setLoading(true); setBrief(null); setError(null); setStreamText(''); setToolStatus('');
+    const opp = computeOppMath(locs);
+    setOppMath(opp);
+    const oppLine = !opp ? '' :
+      '\n\nMEASURED OPPORTUNITY (real, computed figures — trailing 6 months ending '+opp.range.e+
+      ', each store vs its OWN target, same method the Opportunity $ panel uses. Cite THESE '+
+      'numbers for any opportunity/impact dollar claim — do not estimate or invent a different '+
+      'figure):\n'+
+      '  Labor gap vs target: $'+Math.round(opp.labor$).toLocaleString()+'\n'+
+      '  Food/FOB gap vs target: $'+Math.round(opp.food$).toLocaleString()+'\n'+
+      '  GC/Sales gap vs target: $'+Math.round(opp.gc$).toLocaleString()+'\n'+
+      '  Trailing 6-mo total: $'+Math.round(opp.total6mo).toLocaleString()+'\n'+
+      '  Annualized (6-mo total ×2): $'+Math.round(opp.annualized).toLocaleString()+'\n';
+    const context = buildBriefContext(locs)+oppLine;
     const isMulti = locs.length > 1;
     // Task #132 Phase 1, recommendation #3 (owner request 2026-11-08, "small focused vs big
     // picture"): these two prompt styles already existed but were gated on scope SIZE
@@ -7297,7 +7459,8 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
         'DATA ('+scopeNote+'):\n'+context+'\n\n'+
         'REQUIREMENTS:\n'+
         '1. Start with a 2-3 sentence executive summary covering group performance trend\n'+
-        '2. Identify top 2-3 opportunities across the group (ranked by $ impact)\n'+
+        '2. Identify top 2-3 opportunities across the group (ranked by $ impact) -- use the '+
+        'MEASURED OPPORTUNITY figures given above verbatim, never your own estimate\n'+
         '3. Call out standout performers (positive) and locations needing urgent attention\n'+
         '4. Note any metrics correlations (e.g., OEPE improvement → sales lift pattern)\n'+
         '5. Provide a prioritized 30-60-90 day roadmap for this group\n'+
@@ -7309,24 +7472,35 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
         'REQUIREMENTS:\n'+
         '1. Start with a 1-sentence performance headline\n'+
         '2. 3-4 specific insights connecting metrics to sales outcomes (e.g., OEPE vs sales, weather patterns)\n'+
-        '3. Identify the #1 opportunity by estimated weekly $ impact\n'+
+        '3. Identify the #1 opportunity -- use the MEASURED OPPORTUNITY figures given above '+
+        'verbatim (the trailing-6-mo total and its annualized ×2 figure), never your own estimate\n'+
         '4. Note forecast model accuracy and confidence\n'+
         '5. Provide 3 specific, actionable coaching recommendations\n'+
         '6. Frame positively — growth roadmap not just problems\n'+
         '7. Write conversationally, like a seasoned operator talking to a GM\n'+
         'Format: Bold key numbers. Use bullet points. Keep under 350 words.';
 
+    // Panel Readiness triage (2026-12-13), Batch 5 — owner report: generating "looks frozen for
+    // minutes with no feedback." Switched from callSageOnce (returns only once, fully done) to
+    // callSageStream (the same mechanism sage.js's own chat panel already uses) so the brief
+    // visibly writes itself in real time instead of a static "Analyzing..." message for however
+    // long the real LLM call takes -- the single clearest possible "this is not frozen" signal,
+    // and no new infrastructure (callSageStream already existed, just never had a caller here).
+    let full = '';
     try{
-      const text = await callSageOnce(
+      await callSageStream(
         [{role:'user', content:prompt}],
         'You are an expert McDonald’s district operations analyst writing a location intelligence brief. Follow the user’s requirements and format instructions exactly.',
+        (chunk)=>{ full+=chunk; setStreamText(full); },
+        undefined,
+        (status)=>setToolStatus(status),
       );
-      if(!text) throw new Error('SAGE returned no content.');
-      setBrief(text);
+      if(!full) throw new Error('SAGE returned no content.');
+      setBrief(full);
     }catch(e){
       setError('Brief generation failed: '+e.message);
     }
-    setLoading(false);
+    setLoading(false); setStreamText(''); setToolStatus('');
   };
 
   // Parse markdown-ish output into formatted React elements
@@ -7336,30 +7510,55 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
     return div({style:{lineHeight:1.7}}, ...nodes);
   };
 
-  // Determine which locs to analyze based on scope
-  const getLocs = () => {
-    if(scope==='store') return selStore?[selStore]:[];
-    if(scope==='district') return (stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc);
-    return (stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc);
-  };
-
+  // Determine which locs to analyze — now driven by the real locSel control below, not the
+  // fixed-at-open scope (owner ask: "a location/patch scope selector"). getLocs() keeps its old
+  // name/shape (several call sites below still call it) but its logic is now just
+  // locationSelectorLocs over whichever hierarchy level the user picked.
+  const getLocs = () => locationSelectorLocs(locSel, locTree);
   const activeLocs = getLocs();
-  const activeLabel = scope==='store'?(STORE_NAMES[selStore]||selStore||''):scopeLabel;
+  const activeLabel = (() => {
+    if(locSel.level==='all') return scopeLabel||'All Locations';
+    if(locSel.level==='store') return STORE_NAMES[locSel.id]||locSel.id||'';
+    if(locSel.level==='state') return (locTree.states.find(s=>s.id===locSel.id)||{}).label||locSel.id;
+    if(locSel.level==='patch') return (locTree.patches.find(p=>p.id===locSel.id)||{}).label||locSel.id;
+    if(locSel.level==='multi'){ const n=activeLocs.length; return `Custom (${n} store${n===1?'':'s'})`; }
+    return scopeLabel||'Selection';
+  })();
+
+  // The real computed opportunity $ box — rendered whenever one has been computed (i.e. at
+  // least one brief has been generated this session), independent of whether the brief itself
+  // is still streaming, done, or errored, so a reader always has something to check a dollar
+  // claim against.
+  const oppMathBox = oppMath && div({style:{padding:'10px 14px',marginBottom:14,
+    background:'rgba(245,188,0,.07)',border:'.5px solid rgba(245,188,0,.25)',borderRadius:'var(--r)'}},
+    div({style:{fontSize:'10px',fontWeight:800,color:'var(--amber)',marginBottom:6,
+      display:'flex',alignItems:'center',gap:6}},
+      span(null,'📐 The Math Behind Any $ Claim Below')),
+    div({style:{fontSize:'10.5px',color:'var(--text2)',lineHeight:1.6}},
+      'Trailing 6 months ('+oppMath.range.s+' → '+oppMath.range.e+'), '+oppMath.nLocs+
+      ' location'+(oppMath.nLocs!==1?'s':'')+', each store vs its OWN target — same engine the Opportunity $ panel uses:'),
+    div({style:{display:'flex',gap:14,flexWrap:'wrap',marginTop:6,fontSize:'10.5px',fontFamily:'var(--mono)'}},
+      span(null,'Labor '+f$(oppMath.labor$)),
+      span(null,'Food/FOB '+f$(oppMath.food$)),
+      span(null,'GC/Sales '+f$(oppMath.gc$)),
+      span({style:{color:'var(--text3)'}},'→'),
+      span({style:{fontWeight:700}},'6-mo total '+f$(oppMath.total6mo)),
+      span({style:{color:'var(--text3)'}},'→ ×2 →'),
+      span({style:{fontWeight:800,color:'var(--amber)'}},'annualized '+f$(oppMath.annualized)+'/yr')),
+    div({style:{fontSize:'9px',color:'var(--text3)',marginTop:4}},
+      'This is the one real number the brief below is instructed to cite — if its narrative names a different $ figure, that figure was not measured.'));
 
   return h(React.Fragment,null,
-    // Store selector (for multi-store scopes)
-    scope!=='store'&&div({style:{padding:'8px 18px',borderBottom:'.5px solid var(--bdr)',
-      display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',flexShrink:0}},
-      div({style:{fontSize:'9px',color:'var(--text3)',marginRight:4}},'Analyze:'),
-      btn({className:'btn btn-sm'+(activeLocs===getLocs()?' btn-a':''),
-        style:{fontSize:'9px'},onClick:()=>generateBrief(getLocs(),activeLabel)},
-        'Entire '+scope.charAt(0).toUpperCase()+scope.slice(1)),
-      scope!=='district'&&(stores||[]).filter(s=>getLocs().includes(s.loc)).map(s=>
-        btn({key:s.loc,className:'btn btn-sm',style:{fontSize:'9px'},
-          onClick:()=>generateBrief([s.loc],sName(s.loc))},
-          sName(s.loc)
-        )
-      )
+    // Real location/patch scope selector (owner ask) — any level of the same All → State →
+    // Patch → Store hierarchy every other scoped report uses, not just the fixed open-time scope.
+    div({style:{padding:'8px 18px',borderBottom:'.5px solid var(--bdr)',
+      display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',flexShrink:0}},
+      div({style:{fontSize:'9px',color:'var(--text3)'}},'Scope:'),
+      h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES,
+        value:locSel, onChange:setLocSel, mode:'full', variant:'dropdown', multi:true}),
+      btn({className:'btn btn-sm btn-a',style:{fontSize:'9px'},disabled:loading||!activeLocs.length,
+        onClick:()=>generateBrief(activeLocs,activeLabel)},
+        loading?'Generating…':'🧠 Generate for '+activeLabel)
     ),
 
     // Main content
@@ -7368,21 +7567,31 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
         div({style:{fontSize:'14px',marginBottom:8,color:'var(--text3)'}},'🧠'),
         div({style:{fontWeight:600,marginBottom:6}},'Ready to generate brief'),
         div({style:{fontSize:'10px',color:'var(--text3)',marginBottom:16,maxWidth:300,margin:'0 auto 16px'}},
-          'Click below to generate a comprehensive analysis for '+activeLabel),
-        btn({className:'btn btn-a',style:{padding:'8px 20px',fontSize:'11px'},
-          onClick:()=>generateBrief(getLocs(),activeLabel)},
+          'Pick a scope above, then generate a comprehensive analysis for '+activeLabel),
+        btn({className:'btn btn-a',style:{padding:'8px 20px',fontSize:'11px'},disabled:!activeLocs.length,
+          onClick:()=>generateBrief(activeLocs,activeLabel)},
           '🧠 Generate Intelligence Brief for '+activeLabel)
       ),
-      loading&&div({style:{textAlign:'center',padding:40}},
-        div({style:{fontSize:'24px',marginBottom:8}},'⏳'),
-        div({style:{color:'var(--text3)',fontSize:'11px'}},'Analyzing '+activeLocs.length+' location'+(activeLocs.length>1?'s':'')+' · Building intelligence brief...')
+      // Streaming / wait state (owner report: "looks frozen for minutes with no feedback") —
+      // the real partial brief text renders live as it streams in, with a trailing cursor, same
+      // treatment sage.js's own chat panel already gives a streaming reply; before the first
+      // token arrives, an elapsed-time + animated-dots readout (BriefProgress) stands in so the
+      // wait is never a blank "frozen" screen even in the few seconds before any text exists.
+      loading&&oppMathBox,
+      loading&&div({style:{padding:streamText?'0':'40px 0',textAlign:streamText?'left':'center'}},
+        !streamText&&h(BriefProgress,{label:'Analyzing '+activeLocs.length+' location'+(activeLocs.length>1?'s':'')+' · building intelligence brief…'}),
+        toolStatus&&div({style:{fontSize:'10px',color:'var(--amber)',opacity:.85,marginBottom:8,
+          display:'flex',alignItems:'center',gap:6}},span({style:{fontSize:9}},'🔍'),toolStatus),
+        streamText&&div({style:{background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:'var(--rl)',
+          padding:'16px 20px'}},renderBrief(streamText+' ▌'))
       ),
       error&&div({style:{padding:16,background:'rgba(239,68,68,.1)',border:'.5px solid rgba(239,68,68,.3)',borderRadius:'var(--r)',color:'var(--crit)',fontSize:'11px'}},
         '⚠ '+error),
-      brief&&div(null,
+      !loading&&brief&&div(null,
+        oppMathBox,
         // Regenerate button
         div({style:{display:'flex',justifyContent:'flex-end',marginBottom:12,gap:6}},
-          btn({className:'btn btn-sm',onClick:()=>generateBrief(getLocs(),activeLabel)},'↻ Regenerate'),
+          btn({className:'btn btn-sm',onClick:()=>generateBrief(activeLocs,activeLabel)},'↻ Regenerate'),
           btn({className:'btn btn-sm',onClick:()=>{
             const el=document.createElement('a');
             el.href='data:text/plain;charset=utf-8,'+encodeURIComponent(activeLabel+'\n\n'+brief);

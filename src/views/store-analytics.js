@@ -15,7 +15,8 @@ import { LocationIntelligence, liComputeAll, liBuildRoadmap } from '../features/
 import { FoodCostCockpitTab, LaborCockpitTab, CashControlsCockpitTab, useFobRowsWithFallback, computeFoodCostHeadline, CTRL_DRIVERS } from './store-cockpit.js';
 import { TH, f$, fPct, fP, grade } from '../utils/fmt.js';
 import { supabase } from '../lib/supabase.js';
-import { ModalShell, Z } from '../components/ModalShell.js';
+import { ModalShell, Z, RoutePanelShell } from '../components/ModalShell.js';
+import { AlertBanner } from '../components/PersonBadge.js';
 import { metricSeries, metricDaily, metricAvg, metricRate, ensureLazyFill, isLazyFillPending, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError } from '../engine/metric-source.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
@@ -807,6 +808,22 @@ function computeRevenueOpportunity(store, ds, settings) {
   return result;
 }
 
+// Daybreak crispening (2026-12-13, memory/plan-daybreak-rollout-2026-12-09.md) — the ~10
+// Opportunity Deep Dive cards below each used to be a whole-card translucent-alpha wash
+// (background: rgba(hue,.04-.08) + a matching ~.2-.35-alpha border), the exact "faded/pastel"
+// shape the Daybreak pass converts elsewhere to a neutral surface + solid accent bar
+// (visit-readiness.js's "Why:" callout, at-a-glance.js's tileHead()). Each card carries its own
+// CATEGORICAL hue (amber=TPPH, blue=DT sales mix, indigo=parked%/promo, red/green=direction of a
+// gap) rather than a 4-tone good/warn/crit/muted severity read — forcing all of them onto
+// StatusPill's fixed enum would lose that distinction (not every card is "good vs bad", some are
+// just "this is the DT category" vs "this is the labor category"), so this keeps each card's own
+// hue as a solid LEFT ACCENT BAR on a neutral surface instead of collapsing it onto a tone that
+// doesn't fit, or inventing a new palette.
+function OppCard({color, radius='var(--rl)', padding='12px 16px', marginBottom, children}) {
+  return div({style:{background:'var(--surf2)',border:'.5px solid var(--bdr)',borderLeft:`3px solid ${color}`,
+    borderRadius:radius,padding,marginBottom}}, ...(Array.isArray(children)?children:[children]));
+}
+
 function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, onClose}) {
   // peaksSvcRows/peaksSalesRows are lazy-loaded (egress audit, 2026-11-20) -- this panel's
   // empty-state message below reads peaksSvcRows directly to tell "file loaded, store not in
@@ -841,8 +858,12 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
 
   const totalDistrictOpp = districtOps.reduce((a,s)=>a+(s.oepeMo||0),0);
 
-  return h(ModalShell,{
-    title:'💡 Revenue Intelligence Engine', onClose, maxWidth:1000, zIndex:Z.modal,
+  // Panel-not-popup conversion (2026-12-13, Panel Readiness triage Batch 1) -- RevenueIntelligence
+  // used to carry its own ModalShell internally (no wrapper at the App.js call site); now
+  // RoutePanelShell, same "shell inside the component" pattern as pricing-engine.js/
+  // fob-analysis.js, so this is routePanel==='revintel' instead of a showRevIntel modal flag.
+  return h(RoutePanelShell,{
+    title:'💡 Revenue Intelligence Engine', onBack:onClose,
     // dispatch 2026-11-10 (KB rollout) -- InfoIcon lives in `subtitle`, never `title`: ModalShell
     // passes `title` straight into ScreenshotShareButton's slugify(title)/native-share title,
     // both of which expect a plain string -- a React node there degrades the screenshot filename
@@ -864,13 +885,9 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
             div({style:{fontSize:'10px',color:'var(--text3)',maxWidth:360,lineHeight:1.6}},
               'If every store closed its OEPE gap to target, this is the estimated monthly revenue increase from additional throughput. Each second of improvement has a store-specific dollar value shown below.'
             ),
-            districtOps.filter(s=>s.hasCompSig).length>0&&div({style:{
-              background:'rgba(239,68,68,.08)',border:'.5px solid rgba(239,68,68,.25)',borderRadius:'var(--r)',padding:'8px 12px'}},
-              div({style:{fontSize:'11px',fontWeight:700,color:'var(--crit)',marginBottom:3}}),
-              '🔍 '+districtOps.filter(s=>s.hasCompSig).length+' competitive pressure signal'+(districtOps.filter(s=>s.hasCompSig).length>1?'s':'')+' detected',
-              div({style:{fontSize:'10px',color:'var(--text3)'}},
-                districtOps.filter(s=>s.hasCompSig).map(s=>s.name.split(' ')[0]).join(', '))
-            )
+            districtOps.filter(s=>s.hasCompSig).length>0&&h(AlertBanner,{tone:'crit',
+              label:'🔍 '+districtOps.filter(s=>s.hasCompSig).length+' competitive pressure signal'+(districtOps.filter(s=>s.hasCompSig).length>1?'s':'')+' detected'},
+              districtOps.filter(s=>s.hasCompSig).map(s=>s.name.split(' ')[0]).join(', '))
           )
         ),
 
@@ -888,7 +905,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           store&&opData&&div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12,marginBottom:16}},
 
             // OEPE Dollar Value card
-            opData.oepe?div({style:{background:'rgba(245,158,11,.06)',border:'.5px solid rgba(245,158,11,.25)',borderRadius:'var(--rl)',padding:'14px 16px'}},
+            opData.oepe?h(OppCard,{color:'#f59e0b',padding:'14px 16px'},
               div({style:{fontSize:'11px',fontWeight:700,color:'#f59e0b',marginBottom:10}},'⏱ OEPE Revenue Gap'),
               div({style:{fontFamily:'var(--mono)',fontSize:'22px',fontWeight:700,color:'#f59e0b',marginBottom:4}},
                 f$(opData.oepe.monthlyOpportunity)+'/mo'),
@@ -908,10 +925,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
             ):div({style:{background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',padding:'14px',display:'flex',alignItems:'center',justifyContent:'center',color:'var(--text3)',fontSize:'11px'}},'OEPE on target — no gap'),
 
             // Daypart Erosion card
-            opData.erosion?div({style:{
-              background:opData.erosion.competitiveSignal?'rgba(239,68,68,.06)':'rgba(16,185,129,.04)',
-              border:`.5px solid ${opData.erosion.competitiveSignal?'rgba(239,68,68,.25)':'rgba(16,185,129,.2)'}`,
-              borderRadius:'var(--rl)',padding:'14px 16px'}},
+            opData.erosion?h(OppCard,{color:opData.erosion.competitiveSignal?'var(--crit)':'#34d399',padding:'14px 16px'},
               div({style:{fontSize:'11px',fontWeight:700,color:opData.erosion.competitiveSignal?'var(--crit)':'#34d399',marginBottom:10}},
                 opData.erosion.competitiveSignal?'🔍 Competitive Pressure Detected':'📊 Daypart Trend Analysis'),
               div({style:{fontSize:'10px',color:'var(--text2)',lineHeight:1.6,marginBottom:10}},opData.erosion.explanation),
@@ -931,7 +945,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
                 :'Load 3 Peaks data to unlock daypart erosion analysis'),
 
             // Parked % Optimization card
-            opData.parkOpt&&div({style:{background:'rgba(129,140,248,.06)',border:'.5px solid rgba(129,140,248,.2)',borderRadius:'var(--r)',padding:'12px 14px'}},
+            opData.parkOpt&&h(OppCard,{color:'#a5b4fc',radius:'var(--r)',padding:'12px 14px'},
               div({style:{fontSize:'11px',fontWeight:700,color:'#a5b4fc',marginBottom:8}},'🚗 DT Parked % Optimization'),
               div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.parkOpt.note),
               div({style:{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}},
@@ -948,9 +962,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── TPPH Gap card
-          opData&&opData.tpph&&div({style:{
-            background:'rgba(251,191,36,.05)',border:'.5px solid rgba(251,191,36,.3)',
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.tpph&&h(OppCard,{color:'#fbbf24',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:'#fbbf24',marginBottom:4}},'⚡ TPPH Efficiency Gap'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.tpph.note),
             div({style:{display:'flex',gap:8}},
@@ -966,10 +978,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── Labor Cost card
-          opData&&opData.labor&&div({style:{
-            background:opData.labor.gapPct>0?'rgba(239,68,68,.05)':'rgba(16,185,129,.05)',
-            border:'.5px solid '+(opData.labor.gapPct>0?'rgba(239,68,68,.3)':'rgba(16,185,129,.3)'),
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.labor&&h(OppCard,{color:opData.labor.gapPct>0?'var(--crit)':'#10b981',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:opData.labor.gapPct>0?'var(--crit)':'#10b981',marginBottom:4}},
               opData.labor.gapPct>0?'⚠ Labor % Overage':'✓ Labor Efficiency'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.labor.note),
@@ -986,9 +995,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── OT Cost card
-          opData&&opData.ot&&opData.ot.weeklyOTCost>50&&div({style:{
-            background:'rgba(249,115,22,.05)',border:'.5px solid rgba(249,115,22,.3)',
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.ot&&opData.ot.weeklyOTCost>50&&h(OppCard,{color:'#fb923c',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:'#fb923c',marginBottom:4}},'⏱ OT Cost Exposure'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.ot.note),
             div({style:{display:'flex',gap:8}},
@@ -1003,9 +1010,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── Cash Exposure card
-          opData&&opData.cashExposure&&div({style:{
-            background:'rgba(239,68,68,.05)',border:'.5px solid rgba(239,68,68,.3)',
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.cashExposure&&h(OppCard,{color:'var(--crit)',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:'var(--crit)',marginBottom:4}},'💰 Cash O/S Exposure'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.cashExposure.note),
             div({style:{display:'flex',gap:8}},
@@ -1020,10 +1025,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── Avg Check Momentum card
-          opData&&opData.avgCheckMomentum&&div({style:{
-            background:opData.avgCheckMomentum.direction==='up'?'rgba(16,185,129,.05)':'rgba(239,68,68,.05)',
-            border:'.5px solid '+(opData.avgCheckMomentum.direction==='up'?'rgba(16,185,129,.3)':'rgba(239,68,68,.3)'),
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.avgCheckMomentum&&h(OppCard,{color:opData.avgCheckMomentum.direction==='up'?'#10b981':'var(--crit)',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:opData.avgCheckMomentum.direction==='up'?'#10b981':'var(--crit)',marginBottom:4}},
               opData.avgCheckMomentum.direction==='up'?'📈 Avg Check Momentum — Positive':'📉 Avg Check Momentum — Declining'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.avgCheckMomentum.note),
@@ -1039,9 +1041,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── DT Sales Mix card
-          opData&&opData.dtSalesMix&&div({style:{
-            background:'rgba(96,165,250,.05)',border:'.5px solid rgba(96,165,250,.3)',
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.dtSalesMix&&h(OppCard,{color:'#60a5fa',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:'#60a5fa',marginBottom:4}},'🚗 DT Sales Mix'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.dtSalesMix.note),
             div({style:{display:'flex',gap:8}},
@@ -1056,10 +1056,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── Salaried Manager Compliance card
-          opData&&opData.salMgrCompliance&&div({style:{
-            background:opData.salMgrCompliance.gapHrs>0?'rgba(245,158,11,.05)':'rgba(16,185,129,.05)',
-            border:'.5px solid '+(opData.salMgrCompliance.gapHrs>0?'rgba(245,158,11,.3)':'rgba(16,185,129,.3)'),
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.salMgrCompliance&&h(OppCard,{color:opData.salMgrCompliance.gapHrs>0?'#f59e0b':'#10b981',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:opData.salMgrCompliance.gapHrs>0?'#f59e0b':'#10b981',marginBottom:4}},'👔 Salaried Mgr Compliance'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.salMgrCompliance.note),
             div({style:{display:'flex',gap:8}},
@@ -1074,9 +1071,7 @@ function RevenueIntelligence({stores, ds, settings, userEvents, onSelectStore, o
           ),
 
           // ── Promo / Discount Drag card
-          opData&&opData.promoDrag&&div({style:{
-            background:'rgba(165,180,252,.05)',border:'.5px solid rgba(165,180,252,.3)',
-            borderRadius:'var(--rl)',padding:'12px 16px',marginBottom:8}},
+          opData&&opData.promoDrag&&h(OppCard,{color:'#a5b4fc',marginBottom:8},
             div({style:{fontSize:'11px',fontWeight:700,color:'#a5b4fc',marginBottom:4}},'🏷 Promo / Discount Drag'),
             div({style:{fontSize:'10px',color:'var(--text2)',marginBottom:8}},opData.promoDrag.note),
             div({style:{display:'flex',gap:8}},

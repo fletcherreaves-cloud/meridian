@@ -97,9 +97,14 @@ describe('Forecast Brief (analytics.js LocationBrief) — generateBrief routes t
     container.remove();
   });
 
-  it('shows "Ready to generate brief" (not "API key required") with no key set, and calling Generate uses callSageOnce', async () => {
-    const { callSageOnce } = await import('../lib/sage-client.js');
-    callSageOnce.mockResolvedValue('District performance is trending up.');
+  it('shows "Ready to generate brief" (not "API key required") with no key set, and calling Generate uses callSageStream', async () => {
+    // 2026-12-13 (Panel Readiness triage, Batch 5) -- LocationBrief now streams via
+    // callSageStream (for live progress / a real wait-screen) rather than callSageOnce;
+    // this mock simulates a single chunk arriving, same final-text contract either way.
+    const { callSageStream } = await import('../lib/sage-client.js');
+    callSageStream.mockImplementation(async (messages, systemPrompt, onChunk) => {
+      onChunk('District performance is trending up.');
+    });
     const { LocationBrief } = await import('../views/analytics.js');
 
     const stores = [{
@@ -121,7 +126,7 @@ describe('Forecast Brief (analytics.js LocationBrief) — generateBrief routes t
     await act(async () => { genBtn.click(); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
-    expect(callSageOnce).toHaveBeenCalledTimes(1);
+    expect(callSageStream).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('District performance is trending up.');
   });
 });

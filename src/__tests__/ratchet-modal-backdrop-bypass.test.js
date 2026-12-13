@@ -160,7 +160,10 @@ const ROOTS = ['src/views', 'src/features'];
 // deleted along with the rest of the component, not converted to ModalShell -- the count drops
 // because the site is gone, same "ratchet's own upkeep" case this file's header describes, not
 // a conversion to log here.
-const CEILING = 37;
+// Lowered 37 -> 35 (2026-12-13, Panel Readiness triage Batch 1) -- DistrictPriorityBrief
+// (Priority Actions) converted both of its hand-rolled backdrops (its no-data early return and
+// its main body) to RoutePanelShell as part of its routePanel==='priority-brief' conversion.
+const CEILING = 35;
 
 const PATTERN = /position:\s*['"]fixed['"]\s*,\s*inset:\s*0\s*,\s*background:\s*['"]rgba\(0,0,0/;
 
