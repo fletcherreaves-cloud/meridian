@@ -316,7 +316,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       background:active?'var(--adim)':'transparent',
       color:active?'var(--amber)':'var(--text3)',
       transition:'all .15s',justifyContent:navCollapsed?'center':'flex-start',
-      position:'relative',fontSize:'12.5px',fontWeight:active?600:400,
+      position:'relative',fontSize:'12px',fontWeight:active?600:400,
       borderLeft:navCollapsed?'none':'1.5px solid var(--bdr)'},
       onClick:(...a)=>{onClick(...a);closeMobile();}, title:navCollapsed?label:undefined,
       onMouseEnter:e=>{e.currentTarget.style.background=active?'var(--adim)':'var(--surf2)';},
@@ -325,8 +325,11 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
         background:active?'var(--amber)':'var(--bdr2)'}},null),
       !navCollapsed&&span(null,label)
     );
+  // Category/section header -- bumped 7px -> 8px (owner ask 2026-12-13, alongside dialing the
+  // panel-item sizes below back down from v5.986's bump) so the section headers read a touch
+  // more legibly against the now-smaller item rows beneath them.
   const navLabel = (l) =>
-    div({style:{padding:'4px 14px 2px',fontSize:'7px',fontWeight:700,
+    div({style:{padding:'4px 14px 2px',fontSize:'8px',fontWeight:700,
       textTransform:'uppercase',letterSpacing:'.7px',color:'var(--text3)',marginTop:8}},(l));
   const navItem = (label, icon, onClick, active, badge, disabled) =>
     div({style:{display:'flex',alignItems:'center',gap:navCollapsed?0:8,
@@ -335,7 +338,9 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       color:disabled?'var(--text3)':(active?'var(--amber)':'var(--text2)'),
       opacity:disabled?0.45:1,
       transition:'all .15s',justifyContent:navCollapsed?'center':'flex-start',
-      position:'relative',fontSize:'13.5px',fontWeight:active?600:400},
+      // Dialed back from v5.986's 13.5px (owner ask 2026-12-13) -- 12.5px, not a full revert to
+      // that version's own 12px, splitting the difference the owner asked for.
+      position:'relative',fontSize:'12.5px',fontWeight:active?600:400},
       // Stable hook for OnboardingTour.js's spotlight steps -- matched by exact label text, same
       // coupling this file already accepts for the collapse-toggle's `title` string (matched by
       // tests). Only 'Home' carries a hook here; every other nav item's `data-tour` prop is

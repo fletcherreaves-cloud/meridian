@@ -5770,13 +5770,12 @@ function App() {
         if(modal==='attention')      goRoute('attention');
         if(modal==='forms-print')    setShowFormsPrint(true);
         if(modal==='checklist-fill') goRoute('checklist-fill');
-        // 'leader-one-pager' is no longer a registry id (dispatch #190 folded it into
-        // 'above-store') and never reaches onOpenModal any more — no nav pill references it, and
-        // an `onOpenModal handler registered' with no matching PANEL_BY_ID entry fails
-        // src/__tests__/panel-registry.test.js's registry-integrity check, so no dispatch line
-        // lives here for it. A stale ?panel=leader-one-pager URL is handled separately, at the
-        // routing layer, by routing.js's LEGACY_PANEL_REDIRECTS + the aboveStoreInit initializer
-        // above (which opens 'above-store' straight into its Leadership Cascade scope).
+        // 'leader-one-pager' re-registered kind:'internal'/host:'above-store' (owner report
+        // 2026-12-13: not findable via nav search) so nestedSearchPanels() can surface it; this
+        // branch is what a search click needs since onOpenModal(id) is nestedSearchPanels()'s
+        // only wiring (shell.js's own comment on that call) -- same {view:'leadership'} the
+        // aboveStoreInit initializer above sets for a stale ?panel=leader-one-pager URL.
+        if(modal==='leader-one-pager'){setAboveStoreInit({view:'leadership'});goRoute('above-store');}
         if(modal==='metric-lineage')   setShowMetricLineage(true);
         if(modal==='forms-library')    setShowFormsLibrary(true);
       }

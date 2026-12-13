@@ -421,12 +421,20 @@ export const PANELS = [
   // label-only, same precedent as Guest Voice's 2026-12-09 rename: the id/route/perm/section and
   // every internal identifier (LiveOpsTab, LiveOpsPanel, liveOpsExportSpec, etc.) are unchanged.
   { id:'live-ops', label:'Daily Activity Feed', icon:'⚡', perm:'analytics.store', kind:'nav', section:'daily', route:true },
-  // 'leader-one-pager' (Leadership One-Pager) retired here (dispatch #190, owner-approved
-  // 2026-08-10 decision list) — merged into 'above-store' (Above-Store One-Pager) below, behind
-  // a Rollup/Leadership scope selector inside AboveStoreOnePager. Its content (cascade selector,
-  // opportunity $, action plan, Weekly Review exports) is now LeadershipCascadeBody
-  // (src/views/one-pager.js), embedded there; a stale ?panel=leader-one-pager link redirects to
-  // 'above-store' via routing.js's LEGACY_PANEL_REDIRECTS.
+  // 'leader-one-pager' (Leadership One-Pager) retired as its OWN route (dispatch #190,
+  // owner-approved 2026-08-10 decision list) — merged into 'above-store' (Above-Store One-Pager)
+  // below, behind a Rollup/Leadership scope selector inside AboveStoreOnePager. Its content
+  // (cascade selector, opportunity $, action plan, Weekly Review exports) is now
+  // LeadershipCascadeBody (src/views/one-pager.js), embedded there; a stale
+  // ?panel=leader-one-pager link redirects to 'above-store' via routing.js's
+  // LEGACY_PANEL_REDIRECTS. Re-registered kind:'internal'/host:'above-store' 2026-12-13 (owner
+  // report: not findable in nav search) -- the fully-dropped id meant nestedSearchPanels()
+  // (which only reads PANELS entries with a host field) had nothing to find, unlike every other
+  // tab-folded-into-a-hub retirement (channel-intel, record-day, etc), which kept a stub entry
+  // for exactly this reason. App.js's onOpenModal('leader-one-pager') branch sets
+  // aboveStoreInit:{view:'leadership'} then routes, same destination the legacy URL redirect
+  // already lands on.
+  { id:'leader-one-pager', label:'Leadership One-Pager', icon:'📄', perm:'analytics.district', kind:'internal', section:'reports', host:'above-store' },
   // 'lfz-gap' (LifeLenz Gap) RETIRED (owner decision, live, 2026-12-06 — "retire lfz-gap,
   // consolidate to lifelenz-bridge as the survivor"), per the master RBAC/panel-readiness
   // audit's §4.7 finding (memory/master-rbac-release-recommendation-2026-12-05.md): both panels
