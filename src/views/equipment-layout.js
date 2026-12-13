@@ -377,8 +377,19 @@ export function EquipmentLayoutPanel({ stores, onClose }) {
       : catalog == null || entries == null
         ? div({ style: { textAlign: 'center', color: 'var(--text3)', padding: 30, fontSize: '11px' } }, 'Loading…')
         : div({ style: { display: 'flex', gap: 14, flexWrap: 'wrap' } },
-          // Palette
-          div({ style: { width: 230, minWidth: 200, flexShrink: 0 } },
+          // Palette — Batch 5 (Panel Readiness triage, 2026-12-13): the 7 groups / 37 catalog
+          // types here run taller than the floor plan + inspector columns, and taller than most
+          // viewports. Before this, the whole panel body scrolled as one unit, so reaching a
+          // catalog item below the fold scrolled the floor plan (the drag TARGET) out of view
+          // along with it -- you could see the item you wanted to drag or the zone to drop it
+          // on, never both. Giving this column its own bounded, independently-scrollable pane
+          // (sticky so it tracks the viewport, capped height so it scrolls internally once full)
+          // keeps the floor plan on-screen no matter how far down the catalog list you scroll.
+          div({ style: {
+            width: 230, minWidth: 200, flexShrink: 0,
+            position: 'sticky', top: 0, alignSelf: 'flex-start',
+            maxHeight: 'calc(100vh - 220px)', overflowY: 'auto', paddingRight: 4,
+          } },
             div({ style: { fontSize: '10px', textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text3)', fontWeight: 700, marginBottom: 6 } }, 'Equipment Catalog'),
             ...CATALOG_TYPE_GROUPS.map(g => div({ key: g.group, style: { marginBottom: 10 } },
               div({ style: { fontSize: '10px', textTransform: 'uppercase', color: 'var(--accent)', fontWeight: 700, opacity: .85, margin: '4px 0' } }, g.group),

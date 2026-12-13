@@ -103,16 +103,17 @@ function ManageLinksModal({ onClose, onLinksChanged }) {
       : !links.length
         ? div({ style: { color: 'var(--text3)', fontSize: 12, textAlign: 'center', padding: 20 } }, 'No links created yet.')
         : div({ style: { overflowX: 'auto' } },
-          table({ style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: 12 } },
+          table({ style: { ..._fixedTable, minWidth: 640 } },
+            _colgroup(['26%', '16%', '10%', '16%', '12%', '20%']),
             thead({}, tr({},
               th({ style: _thStyle }, 'Label'), th({ style: _thStyle }, 'Created'),
-              th({ style: _thStyle }, 'Views'), th({ style: _thStyle }, 'Last Viewed'),
+              th({ style: _thStyleR }, 'Views'), th({ style: _thStyle }, 'Last Viewed'),
               th({ style: _thStyle }, 'Status'), th({ style: _thStyle }, ''))),
             h('tbody', {},
               ...links.map(l => tr({ key: l.token, style: { borderTop: '1px solid var(--bdr)' } },
                 td({ style: _tdStyle }, l.label || span({ style: { color: 'var(--text3)' } }, '(unlabeled)')),
                 td({ style: _tdStyle }, fmtDate(l.createdAt)),
-                td({ style: _tdStyle }, l.viewCount ?? 0),
+                td({ style: _tdStyleR }, l.viewCount ?? 0),
                 td({ style: _tdStyle }, l.lastViewedAt ? fmtDate(l.lastViewedAt) : '—'),
                 td({ style: _tdStyle }, l.revoked
                   ? span({ style: { color: 'var(--bad)', fontWeight: 700 } }, 'Revoked')
@@ -129,6 +130,27 @@ function ManageLinksModal({ onClose, onLinksChanged }) {
 }
 const _thStyle = { textAlign: 'left', padding: '5px 10px', color: 'var(--text3)', fontWeight: 700, fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.03em' };
 const _tdStyle = { padding: '7px 10px', verticalAlign: 'middle' };
+// Right-aligned variant for numeric columns (Items Logged / PQRG Reviewed / Views) -- every
+// other count-shaped table in the app (Data Manager's DATA COVERAGE table, Pay Rate History,
+// etc.) right-aligns its numeric columns, and this panel's own tables were the one place in
+// Equipment Results left-aligning them like text. See the Batch 5 (2026-12-13) column-
+// consistency fix below for the full list of what changed and why.
+const _thStyleR = { ..._thStyle, textAlign: 'right' };
+const _tdStyleR = { ..._tdStyle, textAlign: 'right', fontFamily: 'var(--mono)' };
+
+// Batch 5 (Panel Readiness triage, 2026-12-13) — owner note: "align column formatting
+// consistently across every report section (currently inconsistent widths/alignment between
+// sections showing the same kind of data)." Every table in this panel used to size its own
+// columns independently (`width:'max-content'`), which is exactly what broke down inside
+// EquipmentStoreDetailModal below: it renders ONE table per floor-plan zone group (Front
+// Counter, Drive Thru, Prep Area, ...), each sizing its own "Equipment"/"Serial #"/"Cert Date"/
+// "Logged By" columns off that one group's own content -- so column boundaries visibly shifted
+// between adjacent zone sections even though they're the identical 4 columns showing the same
+// kind of data. Fixed with `table-layout:fixed` + a shared <colgroup> per table shape, so every
+// instance of a given table (every zone group here, every store row in the main rollup, every
+// link row in Manage Links) lines up on the same column widths.
+const _fixedTable = { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse', fontSize: 12 };
+const _colgroup = (widths) => h('colgroup', {}, ...widths.map((w, i) => h('col', { key: i, style: { width: w } })));
 
 // ── Store Detail modal (owner request 2026-11-17) — "make the location selectable and open up
 // to a table listing all the equipment on file for that location... by area of restaurant if
@@ -150,7 +172,8 @@ function EquipmentStoreDetailModal({ loc, entries, catalogById, onClose }) {
         ...groups.map(g => div({ key: g.label },
           div({ style: { fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--accent)', fontWeight: 700, marginBottom: 6 } }, `${g.label} (${g.rows.length})`),
           div({ style: { overflowX: 'auto' } },
-            table({ style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: 12 } },
+            table({ style: { ..._fixedTable, minWidth: 480 } },
+              _colgroup(['40%', '20%', '20%', '20%']),
               thead({}, tr({},
                 th({ style: _thStyle }, 'Equipment'), th({ style: _thStyle }, 'Serial #'),
                 th({ style: _thStyle }, 'Cert Date'), th({ style: _thStyle }, 'Logged By'))),
@@ -238,10 +261,11 @@ export function EquipmentResultsPanel({ stores, onClose }) {
           `No equipment logged yet: ${noDataLocs.map(l => sName(l) || l).join(', ')}`),
         rows.length > 0 && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginBottom: 6 } }, 'Click a store name to see every item logged for it, grouped by area.'),
         div({ style: { overflowX: 'auto' } },
-          table({ style: { width: 'max-content', minWidth: '100%', borderCollapse: 'collapse', fontSize: 12.5 } },
+          table({ style: { ..._fixedTable, fontSize: 12.5, minWidth: 560 } },
+            _colgroup(['26%', '16%', '18%', '22%', '18%']),
             thead({}, tr({},
-              th({ style: _thStyle }, 'Store'), th({ style: _thStyle }, 'Items Logged'),
-              th({ style: _thStyle }, 'PQRG Reviewed'), th({ style: _thStyle }, 'Last Activity'), th({ style: _thStyle }, 'By'))),
+              th({ style: _thStyle }, 'Store'), th({ style: _thStyleR }, 'Items Logged'),
+              th({ style: _thStyleR }, 'PQRG Reviewed'), th({ style: _thStyle }, 'Last Activity'), th({ style: _thStyle }, 'By'))),
             h('tbody', {},
               ...rows.map(r => tr({ key: r.loc, style: { borderTop: '1px solid var(--bdr)' } },
                 td({
@@ -249,8 +273,8 @@ export function EquipmentResultsPanel({ stores, onClose }) {
                   onClick: () => setDetailLoc(r.loc),
                   title: 'View all equipment on file for this store',
                 }, sName(r.loc) || r.loc),
-                td({ style: _tdStyle }, r.itemCount),
-                td({ style: _tdStyle }, r.itemCount ? `${r.reviewedCount} / ${r.itemCount}` : '—'),
+                td({ style: _tdStyleR }, r.itemCount),
+                td({ style: _tdStyleR }, r.itemCount ? `${r.reviewedCount} / ${r.itemCount}` : '—'),
                 td({ style: _tdStyle }, fmtDate(r.lastSubmittedAt)),
                 td({ style: _tdStyle }, r.lastSubmittedBy || '—'),
               )),
