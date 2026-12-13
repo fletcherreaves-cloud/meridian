@@ -1,0 +1,22 @@
+// @ts-nocheck
+export default {version:'6.107', date:'2026-12-13', changes:[
+  'Email Digests panel: finished the timing-config rollout that already existed twice (Rowan '
+  + 'pitch tier-A, owner-approved). EOM Digest already had an org_config-backed scheduled-send '
+  + 'HOUR + a UI for it (dispatch #217, buried in EOM Dashboard\'s own "Generate Report" modal); '
+  + 'Weekly Cycle Digest had the SAME org_config mechanism on the send script\'s side '
+  + '(weekly_digest_config) but no browser read/write at all -- nobody could see or change it. '
+  + 'Added loadWeeklyDigestConfig/saveWeeklyDigestConfig (src/lib/supabase.js), the missing '
+  + 'browser half, same shape as loadEomDigestConfig/saveEomDigestConfig. Both digests\' hour '
+  + 'pickers now render directly in the Email Digests panel itself '
+  + '(email-digest-subscriptions-panel.js), reusing the real stored config -- EOM\'s picker here '
+  + 'reads/writes the SAME org_config row EOM Dashboard\'s own control does, so the two can never '
+  + 'disagree. utcHourToCtLabel() moved from eom-dashboard.js to src/utils/date.js so both callers '
+  + 'share one label implementation instead of a second copy. Weekly Platform Digest (the 3rd '
+  + 'catalog entry) deliberately got NO picker: it runs a genuinely fixed once-weekly cron, not an '
+  + 'hourly self-gate like its two siblings, because its first step (record-bundle-size.mjs) runs '
+  + 'a real `vite build` -- its own header comment is explicit that running it more often is the '
+  + 'wrong tradeoff. Making its hour configurable would mean redesigning that schedule, not '
+  + 'finishing an existing rollout, so the panel shows its fixed cadence as plain text instead. '
+  + 'Spot-Check Ruler (the 4th, owner-only digest) is untouched -- confirmed staying owner-only, '
+  + 'not opened to self-serve. 11 new tests.'
+]}

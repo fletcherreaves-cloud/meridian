@@ -5447,6 +5447,38 @@ export async function saveEomDigestConfig({ levels, sendHourUtc } = {}) {
   return { saved: true };
 }
 
+// ── Weekly Cycle Digest schedule config (Rowan pitch tier-A, "finish the timing-config rollout
+// that already exists twice") ──────────────────────────────────────────────────────────────────
+// scripts/weekly-cycle-digest-send.mjs already reads/writes org_config key 'weekly_digest_config'
+// ({ sendHourUtc }, default 23 = ~6pm CDT) and self-gates on it every hour (same
+// hourGatePasses()/loadDigestConfig() shape as eom-digest-send.mjs) -- but until now nothing in
+// the browser could READ or WRITE that row: loadEomDigestConfig/saveEomDigestConfig just above
+// are the only browser-side pair that exist for digest timing. This is that missing half, same
+// shape/pattern, new key only -- no new org_config RLS needed (same table/policies as
+// eom_digest_config). DEFAULT_WEEKLY_DIGEST_CONFIG is the SAME literal the script's own default
+// uses (kept independently here, like DEFAULT_SPOT_CHECK_RULER_CONFIG just below is -- this repo
+// has no shared browser-safe module the Node script and this browser file both import from, and
+// adding one for a single `{sendHourUtc:23}` literal isn't worth a new file).
+export const DEFAULT_WEEKLY_DIGEST_CONFIG = { sendHourUtc: 23 };
+export async function loadWeeklyDigestConfig() {
+  if (!supabase) return DEFAULT_WEEKLY_DIGEST_CONFIG;
+  const { data, error } = await supabase.from('org_config')
+    .select('data').eq('key', 'weekly_digest_config').maybeSingle();
+  if (error) { console.warn('[supabase] loadWeeklyDigestConfig:', error.message); return DEFAULT_WEEKLY_DIGEST_CONFIG; }
+  if (!data?.data) return DEFAULT_WEEKLY_DIGEST_CONFIG;
+  const sendHourUtc = Number.isInteger(data.data.sendHourUtc) ? data.data.sendHourUtc : DEFAULT_WEEKLY_DIGEST_CONFIG.sendHourUtc;
+  return { sendHourUtc };
+}
+
+export async function saveWeeklyDigestConfig({ sendHourUtc } = {}) {
+  if (!supabase) return { saved: false, error: 'Supabase not configured' };
+  const payload = { sendHourUtc: Number.isInteger(sendHourUtc) ? sendHourUtc : DEFAULT_WEEKLY_DIGEST_CONFIG.sendHourUtc };
+  const { error } = await supabase.from('org_config')
+    .upsert({ key: 'weekly_digest_config', data: payload, updated_at: new Date().toISOString() }, { onConflict: 'key,tenant_id' });
+  if (error) { console.warn('[supabase] saveWeeklyDigestConfig:', error.message); return { saved: false, error: error.message }; }
+  return { saved: true };
+}
+
 // ── Spot-Check Ruler weekly digest schedule (task #129, owner req 2026-11-09) ────────────────
 // "needs to be configurable" -- same org_config key/blob + loadX/saveX shape as
 // loadEomDigestConfig/saveEomDigestConfig directly above (no new migration: org_config already
