@@ -159,6 +159,14 @@ export function fobReferenceWindows(asOf) {
     lm:  { s: _mStart(_addM(asOf, -1)), e: _mEnd(_addM(asOf, -1)) },
     l3m: { s: _mStart(_addM(asOf, -3)), e: _mEnd(_addM(asOf, -1)) }, // 3 fully completed months
     l6w: { s: _addD(asOf, -41), e: asOf },                          // rolling 6 weeks
+    // Panel Readiness triage Batch 1 (2026-12-13, owner note: "add a YTD column" -- rename
+    // held for a separate owner decision per that same note, so the column key/label below
+    // stay exactly "ytd"/"YTD", not touched here). Jan 1 of asOf's year through asOf itself --
+    // same "start of period through asOf" shape mtd already uses, just a wider period. Uses the
+    // SAME _resolveWindow/_fobWindowRatio path every other window does, so a FOB-leg metric's
+    // YTD figure is still the real Σdelta÷Σsales dollar-weighted ratio, never an average of MTD
+    // snapshots.
+    ytd: { s: new Date(asOf.getFullYear(), 0, 1), e: asOf },
   };
 }
 
@@ -268,6 +276,7 @@ export function computeFobReferenceTable(ds, locs, asOf = new Date()) {
         l6w: _resolveWindow(ds, loc, metric, windows.l6w, deltasForLoc),
         lm:  _resolveWindow(ds, loc, metric, windows.lm, deltasForLoc),
         mtd: _resolveWindow(ds, loc, metric, windows.mtd, deltasForLoc),
+        ytd: _resolveWindow(ds, loc, metric, windows.ytd, deltasForLoc),
       };
       const projected = _computeProjected(metric, windowVals, asOf);
       const trend = _computeTrend(ds, loc, metric, asOf, deltasForLoc);

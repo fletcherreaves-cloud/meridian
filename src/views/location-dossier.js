@@ -29,6 +29,7 @@ import {
 import { loadStoreDemographics, loadEquipmentEntriesDirect, loadEmployeeSkills } from '../lib/supabase.js';
 import { callSageOnce } from '../lib/sage-client.js';
 import { hasPermission } from '../engine/permissions.js';
+import { statusFill } from '../components/PersonBadge.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -38,8 +39,13 @@ const td = (p, ...c) => h('td', p, ...c);
 const tr = (p, ...c) => h('tr', p, ...c);
 
 const FINDING_ICON = { crit: '🔴', watch: '🟡', ok: '🟢' };
-const FINDING_COLOR = { crit: 'var(--crit)', watch: 'var(--amber)', ok: '#10b981' };
-const FINDING_BG = { crit: 'rgba(239,68,68,.08)', watch: 'rgba(245,158,11,.08)', ok: 'rgba(16,185,129,.08)' };
+// Daybreak crispening (2026-12-13) — this used to be FINDING_COLOR (text/border accent) +
+// FINDING_BG (a 8%-alpha pastel wash) rendering the Top Findings chips as low-opacity-tint-on-
+// border, the exact "faded" shape the Daybreak pass converts to solid fill elsewhere
+// (visit-readiness.js's badgeFill, StatusPill). FINDING_TONE maps each finding severity onto
+// statusFill()'s good/warn/crit so the chip gets a real solid background + matching on-*-fill
+// text instead of a tint — same move, same shared helper, no new palette invented.
+const FINDING_TONE = { crit: 'crit', watch: 'warn', ok: 'good' };
 
 // Phase 3 — same plain-date formatter equipment-results.js's own card already uses, for the
 // Last Graded Visit / Equipment / Personnel cards' dates below.
@@ -300,14 +306,16 @@ export function LocationDossierPanel({ ds, stores, userRole, orgRoles, onClose }
             (() => {
               const { headline, rest } = topFindings(allFindings);
               if (!headline.length) return div({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'No findings flagged for this window.');
-              const chip = f => div({
-                key: f.m,
-                style: {
-                  display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10.5, color: 'var(--text)',
-                  padding: '7px 10px', borderRadius: 8, background: FINDING_BG[f.t] || 'var(--surf2)',
-                  border: '.5px solid ' + (FINDING_COLOR[f.t] || 'var(--bdr)'), flex: '1 1 220px', minWidth: 200,
-                },
-              }, span({ style: { fontSize: 11 } }, FINDING_ICON[f.t] || ''), span(null, f.m));
+              const chip = f => {
+                const { bg, fg } = statusFill(FINDING_TONE[f.t] || 'muted');
+                return div({
+                  key: f.m,
+                  style: {
+                    display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10.5, fontWeight: 600, color: fg,
+                    padding: '7px 10px', borderRadius: 8, background: bg, flex: '1 1 220px', minWidth: 200,
+                  },
+                }, span({ style: { fontSize: 11 } }, FINDING_ICON[f.t] || ''), span(null, f.m));
+              };
               return div(null,
                 div({ style: { display: 'flex', flexWrap: 'wrap', gap: 8 } }, ...headline.map(chip)),
                 rest.length > 0 && (expanded
