@@ -46,6 +46,16 @@ export function Avatar({ name, color, size = 32 }) {
 const STATUS_PILL_FILLS = { good: 'var(--good-fill)', warn: 'var(--warn-fill)', crit: 'var(--crit-fill)', muted: 'var(--muted-fill)' };
 const STATUS_PILL_TEXT = { good: 'var(--on-good-fill)', warn: 'var(--on-gold-fill)', crit: 'var(--on-crit-fill)', muted: 'var(--on-muted-fill)' };
 
+// Exported (2026-12-13, Daybreak alert-banner/heatmap pass) so a status GRID/CELL -- not just
+// StatusPill's own pill shape -- can use the identical good/warn/crit/muted fill+text pair
+// instead of re-deriving it. First real consumers: patch-heatmap.js's store/patch grid cells and
+// smg-voice.js's Daypart/Performance tables, both converted off a hand-rolled alpha-tint
+// (`color + '18'`/`'22'`) onto this. Same "check whether a helper exists before writing one" rule
+// this file's own header already states for avatar/pill markup, extended to status-colored cells.
+export function statusFill(tone) {
+  return { bg: STATUS_PILL_FILLS[tone] || STATUS_PILL_FILLS.muted, fg: STATUS_PILL_TEXT[tone] || STATUS_PILL_TEXT.muted };
+}
+
 // Inline glyphs matching the mockup's own icon+pill pattern exactly (checkmark/clock/x), read
 // directly off its real markup rather than guessed -- no new dependency, same `currentColor`
 // trick the rest of this file's icon-ish glyphs (StepCircle's checkmark, IconButton) already use
@@ -235,6 +245,55 @@ export function UnderlineTabs({ tabs, value, onChange }) {
 // accent (`var(--amber)`), not black/white (owner go-ahead: "add an optional color prop"). Every
 // pre-existing call site (time-off.js x3, shell.js, both tests) passes neither prop and is
 // unaffected -- verified by reading each one before adding these.
+// ── AlertBanner (Daybreak alert-banner pass, 2026-12-13) ────────────────────────────────────
+// Owner, live, looking at the Swing Alarm's banners: "lets do the redesign with daybreak to the
+// those alerts as well. and anywhere else we are using the faded/pastel look. Need to button up
+// with the crisp and sharp unless there is a good reason not to." Before this, the app's whole
+// family of full-width top-of-app alert strips (shell.js's DataErrorBanner/ViewAsBanner/
+// UpdateAvailableBanner/AnnouncementBanner, SwingAlarm.js's two banners) each hand-rolled the
+// SAME shape -- `background:'rgba(color,.14)'` + `.5px solid rgba(color,.45)'` border, a 10%-tint-
+// on-border look -- independently, four and five separate times. That's the exact "faded/pastel"
+// idiom the Daybreak pass already replaced for StatusPill above (see --good-fill/--warn-fill's own
+// comment in meridian.css, "flat full-saturation backgrounds... replacing the old 10%-tint-on-
+// border look everywhere it's used") -- this is that same move for the alert-banner shape, pulled
+// into one shared component per CLAUDE.md's "check whether a helper exists before writing one"
+// instead of a 6th/7th hand copy. Solid -fill background, matching -on-*-fill text, no border --
+// the tint-on-border look is gone entirely, same as StatusPill's own conversion.
+// `tone`: 'crit'|'warn'|'info'|'muted' -- 'info' is new here (ALERT_TONE_FILL/_TEXT below), for
+// the neutral/informational banners (UpdateAvailableBanner, AnnouncementBanner's info severity)
+// that have no equivalent in StatusPill's good/warn/crit/muted set. var(--info-fill)/
+// var(--on-info-fill) (meridian.css) are fixed, theme-independent tokens, same reasoning and same
+// measured-contrast discipline as --good-fill/--warn-fill/--muted-fill's own comment there.
+const ALERT_TONE_FILL = { crit: 'var(--crit-fill)', warn: 'var(--warn-fill)', info: 'var(--info-fill)', muted: 'var(--muted-fill)' };
+const ALERT_TONE_TEXT = { crit: 'var(--on-crit-fill)', warn: 'var(--on-gold-fill)', info: 'var(--on-info-fill)', muted: 'var(--on-muted-fill)' };
+
+// Exported so a call site can color its OWN extra markup (an action button, an icon) to match
+// the banner's tone without re-deriving the tone->color map itself -- every converted call site
+// below uses this rather than hand-copying the two consts above.
+export function alertTone(tone = 'info') {
+  return { bg: ALERT_TONE_FILL[tone] || ALERT_TONE_FILL.info, fg: ALERT_TONE_TEXT[tone] || ALERT_TONE_TEXT.info };
+}
+
+// `children` is read defensively (single value OR an array -- React.createElement only wraps
+// 2+ variadic args into an array; exactly one stays unwrapped) rather than assumed to be one
+// shape, then spread as POSITIONAL children of the inner div -- never rendered as a single raw
+// array child, which is what would trigger React's "each child in a list needs a key" warning
+// for callers passing more than one child (an action button alongside the message text).
+export function AlertBanner({ tone = 'info', label, children, onClick, title }) {
+  const { bg, fg } = alertTone(tone);
+  const kids = children == null ? [] : Array.isArray(children) ? children : [children];
+  return div({
+    onClick, title,
+    style: {
+      display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: '6px 12px',
+      background: bg, color: fg, fontSize: 11, fontFamily: 'var(--mono)',
+      cursor: onClick ? 'pointer' : 'default',
+    },
+  },
+    label != null && span({ style: { fontWeight: 800, flexShrink: 0 } }, label),
+    ...kids);
+}
+
 export function CapsuleToggle({ options, value, onChange, activeBg, activeFg }) {
   // Same mobile-scroll fix as UnderlineTabs above (owner report, 2026-12-07) -- a wrapped capsule
   // (e.g. the Reports "Scope" tier picker, which can run to 7 options) used to stack onto a

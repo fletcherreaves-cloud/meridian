@@ -20,6 +20,7 @@ import * as React from 'react';
 import { KIND_LABEL } from '../engine/swing-detect.js';
 import { ackKey } from '../engine/swing-feed.js';
 import { contextSummary, aiScourForSwing } from '../engine/swing-context.js';
+import { AlertBanner, StatusPill } from './PersonBadge.js';
 
 const metricRow = (m) => span({ key: m.key, style: { fontSize: 11.5, color: 'var(--text2,#9aa4b2)', padding: '3px 0', lineHeight: 1.45, display: 'block' } },
   span({ style: { color: 'var(--text,#e8eaed)', fontWeight: 600 } }, m.label + ': '),
@@ -148,14 +149,41 @@ const _fmtFreshDate = (d) => d instanceof Date
   ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
   : '';
 
+// Quiet indicator for staleness that's a known, already-acknowledged standing condition (the dar
+// stream's QSR_COMPLIANCE_PAUSE) rather than a new, unexplained problem — owner, live, 2026-12-13,
+// looking at this exact banner: "we need to account for the fact that will remain that way until
+// and if i can resolve auto pulls from qsrsoft. until then, no need to show that constantly."
+// This does NOT turn the staleness check off — it still runs, still has a real verdict, still
+// shows SOMETHING — it just downshifts from a full-width shouting banner to a small badge, since
+// a standing, already-known condition is not an alert. Muted tone (not warn/crit): this is a
+// statement of fact ("here's why it's old"), not a severity escalation. StatusPill, not a new
+// one-off badge — PersonBadge.js's own shared primitive, per CLAUDE.md's "check PersonBadge.js
+// before writing new avatar/pill markup."
+function SwingFreshnessBadge({ freshness }) {
+  const dateStr = _fmtFreshDate(freshness.latestDate);
+  return div({ style: { display: 'flex', justifyContent: 'flex-end', padding: '3px 12px 0', background: 'var(--surf)' } },
+    h(StatusPill, {
+      tone: 'muted', icon: 'clock',
+      label: `DAR paused — data as of ${dateStr}`,
+      title: `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
+        + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. This is the `
+        + `already-known standing condition${freshness.pausedReason ? ' (' + freshness.pausedReason + ')' : ''}, `
+        + `not a new problem — the alarm keeps showing the most recent complete week it has.`,
+    }));
+}
+
 // Staleness banner for the alarm's own underlying feed (Wren's finding #1, 2026-12-12 —
 // memory/finding-dar-pause-ripple-audit-2026-12-12.md). Pure observability: this does not
 // change what the alarm reads, it only says out loud when the rows it's already reading
-// haven't advanced in a while, same "as of"/fallback-warning convention at-a-glance.js's
-// `_spanTag` already uses (amber, italic, a tooltip with the full explanation) so this reads
-// as the same kind of note a Meridian user has already seen elsewhere, not a new idiom.
+// haven't advanced in a while.
+//
+// Daybreak alert-banner pass (2026-12-13) — reserve THIS loud, full-width, solid-fill banner for
+// staleness that is NOT already explained by a flagged stream pause (a genuine new problem); a
+// staleness verdict the pause already explains gets the quiet badge above instead. See
+// `swingFeedFreshness`'s own `explainedByPause` comment (swing-feed.js) for how that's decided.
 function SwingFreshnessBanner({ freshness }) {
   if (!freshness || freshness.severity === 'ok') return null;
+  if (freshness.explainedByPause) return h(SwingFreshnessBadge, { freshness });
   const dateStr = _fmtFreshDate(freshness.latestDate);
   const crit = freshness.severity === 'crit';
   const headline = crit
@@ -164,18 +192,13 @@ function SwingFreshnessBanner({ freshness }) {
   const detail = crit
     ? `may be missing swings since then — nothing newer than ${dateStr} has been checked`
     : 'may be missing events since then';
-  return div({
-    style: {
-      display: 'flex', alignItems: 'center', gap: 8, padding: '5px 12px',
-      background: 'rgba(245,158,11,.13)', borderBottom: '.5px solid rgba(245,158,11,.45)',
-      fontSize: 11, color: '#f59e0b', fontStyle: 'italic', fontFamily: 'var(--mono)',
-    },
+  return h(AlertBanner, {
+    tone: crit ? 'crit' : 'warn', label: headline,
     title: `Swing Alarm's underlying sales data (qsrActSummaryRows) last advanced on ${dateStr}, `
       + `${freshness.staleDays} day${freshness.staleDays === 1 ? '' : 's'} ago. The alarm keeps `
       + `showing the most recent complete week it has — it cannot see anything that happened `
       + `after ${dateStr}.`,
   },
-    span({ style: { fontWeight: 700, fontStyle: 'normal' } }, headline),
     span(null, '— ' + detail));
 }
 
@@ -211,21 +234,17 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
   if (!rest.length) return staleBanner;
 
   const worst = rest[0];
+  // Daybreak alert-banner pass (2026-12-13) — same solid-fill AlertBanner as the staleness
+  // banner above, replacing the old `rgba(245,158,11,.13)` pastel bar (the exact look the owner
+  // flagged live, in this same screenshot, as needing the crisp/Daybreak treatment).
   return h(React.Fragment, null,
     staleBanner,
-    div({
-      style: {
-        display: 'flex', alignItems: 'center', gap: 10, padding: '5px 12px',
-        background: 'rgba(245,158,11,.13)', borderBottom: '.5px solid rgba(245,158,11,.45)',
-        fontSize: 11, color: '#fcd34d', fontFamily: 'var(--mono)', cursor: onOpenPanel ? 'pointer' : 'default',
-      },
-      onClick: () => onOpenPanel && onOpenPanel(),
+    h(AlertBanner, {
+      tone: 'warn', label: '📉 SWING WATCH', onClick: () => onOpenPanel && onOpenPanel(),
       title: rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
     },
-      span({ style: { fontWeight: 700 } }, '📉 SWING WATCH'),
-      span(null, rest.length === 1
+      span({ style: { flex: '1 1 240px', minWidth: 0 } }, rest.length === 1
         ? worst.title
         : `${rest.length} stores moving sharply vs LY — worst: ${worst.title}`),
-      div({ style: { flex: 1 } }),
-      span({ style: { opacity: .8 } }, 'view →')));
+      onOpenPanel && span({ style: { opacity: .85, flexShrink: 0 } }, 'view →')));
 }
