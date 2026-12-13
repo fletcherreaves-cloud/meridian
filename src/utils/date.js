@@ -169,4 +169,18 @@ function lastClosedBusinessDay(now=new Date()){
   return d;
 }
 
-export { addD, addDR, dKey, nDK, dowOf, sodOf, eodOf, setWeekStartDay, weekStartOf, weekKeyOf, mwStart, nwStart, fmtDI, fmtRng, nDays, rngMode, dFmt, dFmtShort, dFmtDow, thisWeek, businessDate, lastClosedBusinessDay, spanTagInfo };
+// utcHourToCtLabel — labels a stored UTC hour (an org_config-backed scheduled-send hour, e.g.
+// eom_digest_config.sendHourUtc) in CT for an hour-picker <select>, e.g. utcHourToCtLabel(23) ->
+// "6:00 PM CT". Moved here from eom-dashboard.js (dispatch #217's original "⚙️ Scheduled send"
+// row) so a second caller (the Email Digests panel, which surfaces the SAME stored hours for
+// eom_digest/weekly_cycle_digest without duplicating the label logic a second time) can import
+// it without reaching into a 5000-line view file. Uses TODAY's date so the label reflects
+// whichever of CDT/CST is currently in effect — the value STORED is always the plain UTC hour;
+// only the on-screen label moves with DST. No DST-aware precision beyond what a single hour
+// dropdown reasonably implies is needed here (same as the original dispatch's own scope note).
+function utcHourToCtLabel(hourUtc){
+  const d=new Date(); d.setUTCHours(hourUtc,0,0,0);
+  return new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',minute:'2-digit',hourCycle:'h12'}).format(d)+' CT';
+}
+
+export { addD, addDR, dKey, nDK, dowOf, sodOf, eodOf, setWeekStartDay, weekStartOf, weekKeyOf, mwStart, nwStart, fmtDI, fmtRng, nDays, rngMode, dFmt, dFmtShort, dFmtDow, thisWeek, businessDate, lastClosedBusinessDay, spanTagInfo, utcHourToCtLabel };
