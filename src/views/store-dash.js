@@ -2655,7 +2655,7 @@ function RankingTab({stores, ds, settings, dateRange, onDateChange, defaultMetri
   // location on the GC-vs-LY ranking, not just genuinely new ones. Root cause: lyQuality()/
   // firstRealTradingDate() (engine/vs-ly.js) look for a store's real grand-opening in
   // ds.qsrActSummaryRows (eager-loaded only 60 days — App.js's own _stQsrsoftActSummary
-  // default) with ds.laborRows as fallback, but laborRows is ALSO only eager-loaded 400 days
+  // default) with laborRows as fallback, but that field is ALSO only eager-loaded 400 days
   // (App.js's own wideLoaders comment on laborRows) unless something calls
   // ensureLazyFillWide('laborRows') -- this panel never did. So for every established store,
   // the earliest day found within that narrow window reads as "the grand opening" itself,
