@@ -222,6 +222,12 @@ export function CustomReportBuilderPanel({ ds, stores, can, onClose }) {
     title: 'Custom Report Builder', icon: '🧩', onBack: onClose, articleKey: 'custom_report_builder_guide',
     subtitlePrefix: 'Pick any metrics, side by side, over a date range and scope — save and share',
     stores: (stores && stores.length) ? stores : _allStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
+    // Panel Readiness triage (2026-12-13), Batch 5: cascading/multi-select location dropdown
+    // (grouped-by-state multi-select + "+ Add group" quick-pick), matching the pattern dozens of
+    // other panels already use via LocationSelector's multi:true -- see ReportShell.js's
+    // locationMulti comment. Previously this was ReportShell's single-pick flat dropdown, the
+    // one real "flat dropdown" the owner's note was about.
+    locationMulti: true,
     onRun: run, getExportData,
   },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 18 } },
