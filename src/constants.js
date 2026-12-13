@@ -845,23 +845,20 @@ const OPTIONAL_PANELS = [
   // no longer has a sidebar entry to toggle, having been folded into Signals' Correlations tab.
   // Still registered in panel-registry.js as kind:'internal' so old deep links redirect there.
   { id:'compare',       label:'Store Compare',      icon:'⇄',  perm:'analytics.store',    cat:'Store & Analytics', blurb:'Side-by-side comparison of two or more stores.' },
-  { id:'gm-brief',      label:'GM Letters',         icon:'👨‍💼', perm:'analytics.store',   cat:'Store & Analytics', blurb:'Auto-drafted GM coaching letters.' },
+  // gm-brief, district-lens, aiscan, why-engine, priority-brief — REMOVED from this Panel Manager
+  // toggle list 2026-12-13 (owner review, dec-panel-readiness-promotions): all 5 were promoted to
+  // kind:'nav' in panel-registry.js (always visible in their section), so a toggle entry here that
+  // still claimed to control their visibility would have been stale and, for anyone who'd
+  // previously switched panelVis[id] on, would have double-rendered the panel (once in its
+  // section via kind:'nav', once more in the Deep Dive block via this list + panelVis) -- same
+  // "promotion must clear its OPTIONAL_PANELS twin entry" pattern as record-day/perf-calc/
+  // corr-explorer/channel-intel below, just in the opposite direction (those redirect a retired
+  // id; these simply stop being toggle-gated).
   // channel-intel — REMOVED from this Panel Manager toggle list (dispatch #201, 2026-08-28): it
   // no longer has a sidebar entry to toggle, having been folded into 3PO Delivery's Overview
   // tab. Still registered in panel-registry.js as kind:'internal' so old deep links redirect there.
   { id:'dar-daypart',   label:'DAR Analysis',       icon:'⏱', perm:'analytics.store',    cat:'Store & Analytics', blurb:'Daypart-level DAR (daily activity) analysis.' },
   { id:'pmix',          label:'Product Mix',        icon:'🍔', perm:'analytics.store',    cat:'Store & Analytics', blurb:'Product-mix breakdown by store/period.' },
-  { id:'district-lens', label:'District Lens',      icon:'🌐', perm:'analytics.district', cat:'Store & Analytics', blurb:'District-wide lens / rollup view.' },
-  { id:'aiscan',        label:'Anomaly Scan',       icon:'🔍', perm:'analytics.ai',       cat:'AI', blurb:'AI anomaly scan across metrics.' },
-  { id:'why-engine',    label:'Why Engine',         icon:'🔬', perm:'analytics.ai',       cat:'AI', blurb:'Root-cause "why" explainer for a metric move.' },
-  // perm 'analytics.district', not 'analytics.brief' (RBAC audit §4.6, task #88, 2026-12-06) --
-  // matches the real dispatch-site check (App.js, modal==='priority-brief') and the panel's own
-  // documented intended role set (DistrictPriorityBrief's header comment, analytics.js). Kept in
-  // sync with that dispatch-site check deliberately: this entry is what sees() (shell.js) reads
-  // to decide whether the nav/toggle item even shows -- leaving it at 'analytics.brief' after
-  // tightening the dispatch-site check alone would have shown the toggle to manager/gm/sm_am_dm
-  // and then silently no-op'd on click.
-  { id:'priority-brief',label:'Priority Actions',   icon:'🎯', perm:'analytics.district', cat:'AI', blurb:'AI-ranked priority actions for the period.' },
 ];
 const PANEL_VIS_KEY = 'mf.optionalPanelVis';   // localStorage {id: true} — absent/false = hidden
 function loadPanelVis() {

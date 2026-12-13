@@ -757,7 +757,7 @@ function LocationIntelligence({store,allStores,ds,settings,scope,onClose,embedde
     // HEADER (embedded call shape only -- store-analytics.js's inline tab, dispatch #200. No
     // shell of any kind here, unchanged from before this dispatch's route conversion.)
     div({style:{padding:'11px 18px',borderBottom:'.5px solid var(--bdr)',display:'flex',alignItems:'center',gap:8,flexShrink:0,background:'var(--surf2)',flexWrap:'wrap'}},
-      div({style:{fontSize:'13px',fontWeight:800,color:'var(--amber)',flexShrink:0}},'📊 Location Intelligence'),
+      div({style:{fontSize:'13px',fontWeight:800,color:'var(--amber)',flexShrink:0}},'📊 Market Intelligence (AI)'),
       ...headerControls
     ),
     bodyEl
@@ -769,7 +769,9 @@ function LocationIntelligence({store,allStores,ds,settings,scope,onClose,embedde
   // top-level one; see App.js's own import comment).
   return h(RoutePanelShell,{
     icon:'📊',
-    title:'Location Intelligence',
+    // Renamed 2026-12-13 (dec-panel-readiness-renames item 7) -- matches the sidebar nav label
+    // in panel-registry.js's 'loc-intel' entry; the two used to disagree.
+    title:'Market Intelligence (AI)',
     subtitle:h(InfoIcon,{articleKey:'loc_intel_guide'}),
     onBack:onClose,
     headerExtra:div({style:{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}},...headerControls),

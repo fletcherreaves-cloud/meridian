@@ -915,12 +915,19 @@ function _logMfEventsWrite(label, obj) {
 // file's own header for the exact scope of this pass.
 
 // ── Workflow Guide content (owner request 2026-11-02: "role-based ... Getting Started tool",
-// decided as "different content per role") ──────────────────────────────────────────────────
-// `maxLevel` is the LEAST senior role level (DEFAULT_ROLES' "lower = more authority" scale,
-// owner/admin=1 ... sm_am_dm=7) that still sees this section; omitted = every role sees it. The
-// WEEKLY/MONTHLY district-wide lock cadence and the dev/automation overview are OM-and-above
-// (level<=4) workflows a GM/AS/SM-AM-DM doesn't run; DAILY and the feature reference apply at
-// every level, so they carry no maxLevel at all.
+// decided as "different content per role"; gating redone 2026-12-13, dec-panel-readiness-
+// workflow-help-split -- owner approved "one page with role-conditional sections" over two
+// maintained pages) ──────────────────────────────────────────────────────────────────────────
+// `requiresPerm` names a real permissions.js key the viewer's role must hold for this section to
+// show; omitted = every role sees it. Previously gated by a role-LEVEL cutoff (`maxLevel:4`),
+// which was a proxy for "upload/projection-capable" and drifted from the real permission grid:
+// level<=4 included `manager` (level 3) and excluded `area_supervisor`/`gm` (levels 5/6), but
+// `data.upload` is actually false for manager and true for area_supervisor/gm (permissions.js).
+// `projections.own` is the real gate on step 1 of both the WEEKLY and MONTHLY sections (locking
+// the projection) and is deliberately narrower still -- true only for admin/owner/vp/do (owner-
+// stated 2026-11-07: "DO/VP and above"), false for om/area_supervisor/gm/manager/sm_am_dm, so
+// that's the key these two sections now check. DAILY and the feature reference apply at every
+// level, so they carry no requiresPerm at all.
 const WORKFLOW_GUIDE_SECTIONS = [
   {day:'DAILY (Every day you open the app)',color:'#10b981',items:[
     {t:'1. Load fresh data',d:'Upload the latest QSRSoft Operations Report (Sales + Service + Controls + FOB sheets) and Register Audit. Drag files onto the Data Manager or use the Load button. Target: data no older than 3 days. Also load Labor Analysis for Shift Analysis features.'},
@@ -928,14 +935,14 @@ const WORKFLOW_GUIDE_SECTIONS = [
     {t:'3. Review Priority Brief',d:'Click 🎯 Priority Brief for a tiered AI summary — Critical / Watch / Performance stores with specific coaching directives. Use this as your morning standup guide.'},
     {t:'4. Spot-check a store',d:'Click any store in District View → Store Dashboard. Review the Overview tab for OEPE, Labor%, TPPH, Cash O/S. Go to Shift Analysis for day-of-week patterns and channel mix. Open Intelligence Brief for AI-generated coaching letter.'},
   ]},
-  {day:'WEEKLY (Every Wednesday — start of work week)',color:'#f59e0b',maxLevel:4,items:[
+  {day:'WEEKLY (Every Wednesday — start of work week)',color:'#f59e0b',requiresPerm:'projections.own',items:[
     {t:'1. Lock the weekly projection',d:'Open ▦ Projections (sidebar → Forecasting and Labor Projections — promoted out of Test Kitchen, v5.685) — this is the only grid with lock/override (Planning → Monthly tab is the monthly Targets editor and has no lock mechanic). Review stores with AI-generated forecasts. Check MAPE ±% next to store name — high MAPE = less reliable forecast. Double-click any cell to override. Lock rows when satisfied. Deadline: 10 days before week start.'},
     {t:'2. Run Projection vs Actuals report',d:'◑ Proj vs Actuals (sidebar → Forecasting and Labor Projections) — 2–4 week backtest shows how accurate prior forecasts were. Stores consistently missing by >5% need recalibration in DI Calibration.'},
     {t:'3. Check DI Calibration for drifting stores',d:'◎ DI Calibration (sidebar → Forecasting and Labor Projections, per-store). ⚠ drift warning = 2W MAPE significantly worse than 6W MAPE. Run ↺ Recalibrate on drifting stores. Run Calibrate All monthly.'},
     {t:'4. Review Food Cost',d:'Open Food Cost from the sidebar (was "FOB Analysis"). Root-Cause Priority Matrix shows the highest-dollar coaching opportunities ranked by store + component. Focus on the top 3 items first.'},
     {t:'5. Generate Intelligence Briefs',d:'From any store: Intelligence Brief tab → Generate. For your weekly district review, use GM Letters to generate store-specific coaching letters for each manager.'},
   ]},
-  {day:'MONTHLY (By the 15th of prior month)',color:'var(--crit)',maxLevel:4,items:[
+  {day:'MONTHLY (By the 15th of prior month)',color:'var(--crit)',requiresPerm:'projections.own',items:[
     {t:'1. Lock the monthly projection',d:'Open the Projections grid (▦ Projections, sidebar → Forecasting and Labor Projections) and set the period to Month — Planning → Monthly tab is the monthly Targets editor, not a projection-locking path. Review all stores monthly totals with weekly sub-totals. Approve all stores. Deadline: 15th of the prior month.'},
     {t:'2. Calibrate all forecast models',d:'◎ DI Calibration (sidebar → Forecasting and Labor Projections) → Calibrate All. Updates every store model with latest 6+ weeks of actuals. Run monthly or whenever a store\'s MAPE is trending up. Takes ~15 seconds for all stores.'},
     {t:'3. Review channel mix',d:'Open 3PO Delivery → Overview tab (Channel Intel was folded into this panel). Review Breakfast, MOP, Kiosk, and Delivery mix per store vs district average. Stores with unusually low digital mix may be missing sales opportunities.'},
@@ -950,7 +957,9 @@ const WORKFLOW_GUIDE_SECTIONS = [
     {t:'Food Cost',d:'Food Over Base analysis with Root-Cause Priority Matrix. Ranked by dollar impact per (store, component) — location appears first, then component. Expand any row for per-store breakdown. Use Print button for PDF export.'},
     {t:'Competitive Impact',d:'Tag competition events in the Calendar (competitor opening, promotion, closure) using the Competition event type. Shift Analysis → Competitive Impact then shows sales impact vs DOW baseline for those dates.'},
   ]},
-  {day:'AS NEEDED — Automation Candidates',color:'#94a3b8',maxLevel:4,items:[
+  // 'data.upload', not 'projections.own' -- this section is about data-loading cadence/
+  // automation, not the projection-lock workflow the two sections above gate on.
+  {day:'AS NEEDED — Automation Candidates',color:'#94a3b8',requiresPerm:'data.upload',items:[
     {t:'Auto-actions currently handled',d:'• Data loading: manual (drag-drop weekly) · • Calibration: auto when 10+ new points · • Signals: refresh on load · • Deadline alerts: live calculated · • Session restore: opt-in banner on return visit'},
     {t:'Data freshness targets',d:'Operations Report: weekly minimum, daily for active projection periods · Labor Analysis: with every Operations Report · Register Audit: weekly · 3 Peaks: monthly · OpsTargets: when targets change'},
     {t:'Future automation candidates',d:'• Weekly brief email Wednesdays · • Auto-lock reminder Sundays (T-10 days) · • Monthly alert on the 10th · • MAPE alert when accuracy drops >3 points week-over-week'},
@@ -962,8 +971,12 @@ const WORKFLOW_GUIDE_SECTIONS = [
 // wiring has to fail a real render test, not just a duplicated-logic unit test (CLAUDE.md's
 // "would this verification still pass if reverted" rule).
 export function WorkflowGuidePanel({ userRole, orgRoles, onClose, onStartTour }) {
-  const myLevel = getRoleById(userRole, orgRoles)?.level ?? 1;
-  const sections = WORKFLOW_GUIDE_SECTIONS.filter(s => s.maxLevel == null || myLevel <= s.maxLevel);
+  // An unresolvable role fails OPEN (shows every section) -- same as this component always did
+  // (previously via `getRoleById(...)?.level ?? 1`, level 1 bypassing every gate). hasPermission()
+  // itself returns false for a role it can't find, which would fail CLOSED here instead, so that
+  // case is checked explicitly rather than left to hasPermission's own default.
+  const roleResolved = !!getRoleById(userRole, orgRoles);
+  const sections = WORKFLOW_GUIDE_SECTIONS.filter(s => s.requiresPerm == null || !roleResolved || hasPermission(userRole, s.requiresPerm, orgRoles));
   return h(ModalShell,{
     title:'📖 Meridian — Workflow Guide',
     subtitle:h('span',null,sections.length!==WORKFLOW_GUIDE_SECTIONS.length
@@ -5942,8 +5955,11 @@ function App() {
         // own comment) so At A Glance's checklist clears without needing a full app reload.
         onWeeklyCommitted:refreshWeeklyCommits})),
       routePanel==='report'&&h(RoutePanelShell,{
-        title:'📊 Date-Range Comprehensive Report',
-        subtitle:h('span',null,'Compares all metrics for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
+        // Renamed 2026-12-13 (dec-panel-readiness-renames item 6) -- kept in sync with the nav
+        // label in panel-registry.js's 'report' entry, same mismatch the owner flagged for
+        // Market Intelligence/Forecast Brief (item 7); fixed here in the same pass.
+        title:'📊 Daily Performance Scorecard',
+        subtitle:h('span',null,'Sales vs. projection, guest counts, TPPH, labor %, and avg check -- with our custom scoring -- for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
         onBack:()=>goBack(),
       }, h(DateRangeReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack(),
         // Deep-link into the store's own Store Dashboard -- same goRoute(null)+goStore
@@ -6160,7 +6176,10 @@ function App() {
       // RoutePanelShell directly here, same treatment as security/signals/morning-brief above.
       routePanel==='one-pager'&&h(StoreOnePager,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='brief'&&h(RoutePanelShell,{
-        icon:'🧠',title:'Intelligence Brief — '+briefScope.label,
+        // Renamed 2026-12-13 (dec-panel-readiness-renames item 7) -- matches the sidebar nav
+        // label in panel-registry.js's 'brief' entry ("Forecast Brief" used to open a panel
+        // titled "Intelligence Brief"; the two now agree).
+        icon:'🧠',title:'Performance Brief (AI) — '+briefScope.label,
         subtitle:h('span',null,'AI-powered analysis · Sales trends · Ops correlations · Actionable coaching roadmap',h(InfoIcon,{articleKey:'brief_guide'})),
         onBack:()=>goBack(),bodyStyle:{padding:0},
       }, h(LocationBrief,{
