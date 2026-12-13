@@ -690,7 +690,17 @@ function DriveThruLane({ sorted, station, activeLocs }) {
 }
 
 // ── Main panel ───────────────────────────────────────────────────────────────
-export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDeveloper }) {
+// `initialStation` (dispatch 2026-12-13, owner report: "we have an identified issue with KVS
+// timing and we are directing to DT Speed of service. Let's direct to KVS in this instance") --
+// one-shot deep-link seam, same shape as every other panel's `initialMode`/`initialScope` in
+// App.js (e.g. FOBAnalysisPanel's `initialMode`, SMGVoicePanel's `initialScope`). Lets a caller
+// that already knows WHICH station a finding is about (game-plan.js's RULE_PANEL_PARAMS,
+// KVS_USAGE_LOW -> {station:'kitchen'}) land here on that tab instead of this panel's own 'dt'
+// default -- validated against the real STATION_FIELDS keys below so a stale/bad value can never
+// desync the `station` state from what's actually selectable; falls back to 'dt' exactly as
+// before when omitted or invalid, so every existing caller (none pass it yet beyond the new
+// RULE_PANEL_PARAMS-driven ones) is unaffected.
+export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDeveloper, initialStation }) {
   // Dispatch #110 item 3 -- was a hardcoded PERIODS=[30d,60d,90d] <select>; now the shared
   // DateRangeControl (7/14/28/30/60/90/180 presets + custom start/end), matching security-panel.js/
   // forms-panel.js's own adoption. Default unchanged in spirit (was 90d).
@@ -709,7 +719,8 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
   // Dispatch #128 Part 3 -- which station drives Store Ranking + the trend/daypart charts. The
   // "Speed of Service by Station" boxes double as this selector (click to switch), so every
   // station gets DT's full interactive treatment, not just static avg boxes.
-  const [station,   setStation]   = React.useState('dt'); // 'dt' | 'fc' | 'kitchen' | 'bev'
+  const [station,   setStation]   = React.useState(() =>
+    STATION_FIELDS.some(f => f.key === initialStation) ? initialStation : 'dt'); // 'dt' | 'fc' | 'kitchen' | 'bev'
   // Owner ask 2026-12-10 ("build the drive-thru lane next") -- Store Ranking's alternate view.
   // 'table' stays the default (unchanged behavior); 'lane' is opt-in. See DriveThruLane below.
   const [storeViewMode, setStoreViewMode] = React.useState('table'); // 'table' | 'lane'

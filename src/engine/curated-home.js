@@ -116,6 +116,12 @@ function storeItems(stores) {
         id: st.loc + ':' + f.id, ruleId: f.id, severity: f.severity, category: f.category, icon: f.icon,
         headline: f.headline, detail: f.detail, action: f.action,
         scope: 'store', storesAffected: [st.name || st.loc],
+        // storesAffectedLocs -- parallel array of real locs (same index as storesAffected),
+        // additive alongside the display-name array so a UI chip can deep-link to the exact
+        // store a finding is about without re-deriving a loc from a display NAME (names aren't
+        // guaranteed unique/reversible the way a loc is). Added 2026-12-13, owner ask ("take
+        // users to specific events... point them to the exact issue").
+        storesAffectedLocs: [unpadLoc(st.loc)],
       });
     }
   }
@@ -146,13 +152,14 @@ function patternItems(stores, altitude, altWord) {
     const n = hits.length;
     const worstSev = hits.some(s => (s.flags.find(f => f.id === ruleId) || {}).severity === 'RED') ? 'RED' : 'AMBER';
     const names = hits.map(s => s.name || s.loc);
+    const locs = hits.map(s => unpadLoc(s.loc)); // parallel to `names` -- see storeItems() above
     const headline = (n === total && total > 1)
       ? `${rule.name} is showing across all ${total} stores in your ${altWord} — this isn't a one-store issue`
       : `${n} of ${total} store${total === 1 ? '' : 's'} in your ${altWord} ${n === 1 ? 'is' : 'are'} flagging ${rule.name}`;
     items.push({
       id: ruleId, ruleId, severity: worstSev, category: rule.category, icon: rule.icon,
       headline, detail: rule.detail, action: rule.action,
-      scope: altitude, storesAffected: names,
+      scope: altitude, storesAffected: names, storesAffectedLocs: locs,
     });
   }
   return items.sort((a, b) => SEV_RANK[b.severity] - SEV_RANK[a.severity] || b.storesAffected.length - a.storesAffected.length);

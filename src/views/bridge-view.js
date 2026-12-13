@@ -22,11 +22,11 @@ import {
   districtNeedsAttention, computeDistrictComposite, districtDataHealth,
 } from '../engine/bridge-home.js';
 import { leakVerdict, coherenceVerdict } from '../engine/composite-indices.js';
-import { RULE_PANEL, RULE_PANEL_LABEL } from '../engine/game-plan.js';
+import { RULE_PANEL, RULE_PANEL_LABEL, RULE_PANEL_PARAMS } from '../engine/game-plan.js';
 import { severityColor } from '../engine/stream-freshness.js';
 import { RollupStat, NeedsAttentionList, PatchStandingsCard, fmtPct, fmtDollar } from './patch-plan-view.js';
 import { RegionCard } from './operator-ledger-view.js';
-import { GamePlanFormat } from './game-plan-view.js';
+import { GamePlanFormat, StoreChip } from './game-plan-view.js';
 import { PatchPlanFormat } from './patch-plan-view.js';
 
 const h = React.createElement;
@@ -82,12 +82,17 @@ function TodaysPatternCard({ item, rollup, onNav }) {
         color: item.severity === 'RED' ? 'var(--crit,#b4432c)' : 'var(--amber,#b2790f)' } }, "Today's biggest pattern"),
       h('h2', { style: { margin: 0, fontSize: 'clamp(16px,2.4vw,19px)', fontWeight: 700, color: 'var(--text,#2b241a)' } }, item.headline),
       item.detail && div({ style: { fontSize: 13, color: 'var(--text3,#7a6f5c)', lineHeight: 1.55 } }, item.detail),
+      // Each chip deep-links to that SPECIFIC store's finding (owner ask 2026-12-13: "point them
+      // to the exact issue without them having to search or dig deeper... if they are going to
+      // do that they might as well stay in QSRSoft") -- same StoreChip curated-home.js's own
+      // identical chip list uses, falling back to a plain tag when no real loc/destination
+      // panel resolves (never a dead click target).
       item.storesAffected?.length > 0 && div({ style: { display: 'flex', flexWrap: 'wrap', gap: 5 } },
-        item.storesAffected.slice(0, 8).map(s => span({ key: s, style: {
-          fontSize: 10.5, fontWeight: 600, padding: '2px 9px', borderRadius: 999,
-          background: 'var(--bg,#f6f1e4)', color: 'var(--text3,#7a6f5c)',
-        } }, s))),
-      panelId && onNav && h('button', { type: 'button', onClick: () => onNav(panelId), style: {
+        item.storesAffected.slice(0, 8).map((s, i) => h(StoreChip, {
+          key: s, name: s, loc: item.storesAffectedLocs?.[i], ruleId: item.ruleId, onNav,
+          color: 'var(--text3,#7a6f5c)', bg: 'var(--bg,#f6f1e4)',
+        }))),
+      panelId && onNav && h('button', { type: 'button', onClick: () => onNav(panelId, RULE_PANEL_PARAMS[item.ruleId]), style: {
         marginTop: 2, padding: '4px 10px', borderRadius: 999, border: '1px solid var(--bdr,#e4dac4)',
         background: 'var(--bg,#f6f1e4)', color: 'var(--text3,#7a6f5c)', fontSize: 11, fontWeight: 700,
         cursor: 'pointer', alignSelf: 'flex-start',

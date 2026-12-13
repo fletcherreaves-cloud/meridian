@@ -125,7 +125,9 @@ describe('Game Plan — "3 things worth a few minutes" drill-through + review ch
     const goBtn = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Go to Security'));
     expect(goBtn).toBeTruthy();
     await act(async () => { goBtn.click(); });
-    expect(onNav).toHaveBeenCalledWith('security');
+    // dispatch 2026-12-13 -- onNav's 2nd arg: RULE_PANEL_PARAMS[ruleId] (CASH_OS/DRAWER_OPENS
+    // both carry {domain:'cash'}). See engine/game-plan.js's RULE_PANEL_PARAMS.
+    expect(onNav).toHaveBeenCalledWith('security', { domain: 'cash' });
     // Drilling in counts as reviewing -- the checkbox for THAT item is now checked (✓).
     const checkboxes = [...container.querySelectorAll('button[aria-label]')].filter(b => /reviewed/i.test(b.getAttribute('aria-label')));
     expect(checkboxes.some(b => b.textContent === '✓')).toBe(true);

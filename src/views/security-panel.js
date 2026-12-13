@@ -1958,7 +1958,17 @@ function buildSecurityPrintHtml({ groups, domain, rulesById, revealed, itemInfoF
 // entry takes no props beyond userRole/onClose) letting the existing Table-view test suite keep
 // asserting Table's own content/wiring without first clicking the toggle on every one of its ~70
 // render call sites; the real default below ('command') is untouched for every actual user.
-export function SecurityPanel({ userRole, viewAsScope, assignmentRows, onClose, initialView }) {
+// `initialScope`/`initialDomain` (dispatch 2026-12-13, owner ask: "take users to specific
+// events to speed up the click to deep dive... point them to the exact issue without them
+// having to search or dig deeper") ARE real, used-by-App.js seams, same one-shot-deep-link shape
+// as `eomInitialMode`/`fobAnalysisInitialMode`/SMGVoicePanel's `initialScope` -- a per-store
+// chip on a Curated-Home/Bridge finding (curated-home.js/bridge-view.js's StoreChip,
+// game-plan.js's RULE_PANEL_PARAMS) can land here already scoped to that exact store/domain
+// instead of this panel's own all-stores Command Center default. `initialScope` takes a real
+// loc string (matching this panel's own `scope` state shape, {level,value}); `initialDomain`
+// takes one of the real `domain` values ('cash'|'inventory'|'labor'|'events'). Both are no-ops
+// when omitted -- every existing caller (incl. the `initialView` test seam above) is unaffected.
+export function SecurityPanel({ userRole, viewAsScope, assignmentRows, onClose, initialView, initialScope, initialDomain }) {
   const [permState, setPermState] = React.useState('checking'); // checking | denied | allowed
   const [dataState, setDataState] = React.useState('idle');     // idle | loading | loaded | error
   const [rawFindings, setRawFindings] = React.useState([]);
@@ -1983,8 +1993,11 @@ export function SecurityPanel({ userRole, viewAsScope, assignmentRows, onClose, 
     [rawFindings, allowedLocs]
   );
   const [rules, setRules] = React.useState([]);
-  const [domain, setDomain] = React.useState('cash'); // 'cash' | 'inventory' | 'labor' | 'events'
-  const [scope, setScope] = React.useState({ level: 'all' });
+  const DOMAIN_IDS = ['cash', 'inventory', 'labor', 'events'];
+  const [domain, setDomain] = React.useState(() =>
+    DOMAIN_IDS.includes(initialDomain) ? initialDomain : 'cash'); // 'cash' | 'inventory' | 'labor' | 'events'
+  const [scope, setScope] = React.useState(() =>
+    initialScope ? { level: 'store', value: initialScope } : { level: 'all' });
   const [ruleFilter, setRuleFilter] = React.useState(null);
   const [minSignals, setMinSignals] = React.useState(1);
   // dispatch #100 -- date-range filter, on windowEnd (see windowEndInRange's own comment for why).

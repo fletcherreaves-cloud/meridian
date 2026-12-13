@@ -98,12 +98,17 @@ describe('Curated Home Phase 2 — graphical summary + drill-through', () => {
     const securityLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Go to Security'));
     expect(securityLink, 'Security drill-through link not found for DRAWER_OPENS').toBeTruthy();
     await act(async () => { securityLink.click(); });
-    expect(onNav).toHaveBeenCalledWith('security');
+    // dispatch 2026-12-13 -- onNav's 2nd arg: RULE_PANEL_PARAMS[ruleId] (DRAWER_OPENS ->
+    // {domain:'cash'}), threaded through so SecurityPanel can land pre-scoped. See
+    // engine/game-plan.js's RULE_PANEL_PARAMS.
+    expect(onNav).toHaveBeenCalledWith('security', { domain: 'cash' });
 
     const sosLink = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Go to DT Speed of Service'));
     expect(sosLink, 'DT Speed of Service drill-through link not found for DAYPART_OEPE').toBeTruthy();
     await act(async () => { sosLink.click(); });
-    expect(onNav).toHaveBeenCalledWith('dt-sos');
+    // DAYPART_OEPE carries no RULE_PANEL_PARAMS entry (only KVS_USAGE_LOW does) -- undefined,
+    // unchanged from this rule's pre-existing single-arg behavior.
+    expect(onNav).toHaveBeenCalledWith('dt-sos', undefined);
   });
 
   it('renders no drill-through links at all when onNav is not supplied (no dead buttons)', async () => {
