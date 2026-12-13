@@ -15,7 +15,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, unpadLoc } from '../constants.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl, resolveDatePreset } from '../components/PanelControls.js';
 import { loadLifeLenzShiftPay, loadLifeLenzShiftAssignments, logAppAccess } from '../lib/supabase.js';
 import {
   weeklyCrewRates, detectRateSteps, managementRateChanges, lifelenzRosterRateChanges, payImpact,
@@ -38,13 +38,29 @@ function defaultLookbackRange(weeks = 12) {
   return { s: _dstr(s), e: _dstr(e) };
 }
 
+// Panel Readiness triage (2026-12-13), Batch 5 — owner note: add a date-range selector (this
+// report's lookback window was a hardcoded 12 weeks with no UI control at all). Weeks, not the
+// shared DATE_RANGE_PRESETS' days, since this report's own window is naturally week-shaped
+// (crew rate detection is a weekly series) — same DateRangeControl component every other report
+// panel uses, just a report-specific preset list. '12w' keeps the exact prior default.
+const PAY_HISTORY_DATE_PRESETS = [
+  { id: '4w',  label: '4 Weeks',  days: 28 },
+  { id: '12w', label: '12 Weeks', days: 84 },
+  { id: '26w', label: '26 Weeks', days: 182 },
+  { id: '52w', label: '52 Weeks', days: 364 },
+];
+
 const money = v => v == null ? '—' : (v < 0 ? '-$' + Math.abs(v).toFixed(2) : '$' + v.toFixed(2));
 const moneyRound = v => v == null ? '—' : (v < 0 ? '-$' + Math.round(Math.abs(v)).toLocaleString() : '$' + Math.round(v).toLocaleString());
 const rate = v => v == null ? '—' : '$' + v.toFixed(2);
 
 export function PayRateHistoryPanel({ ds, stores, onClose }) {
   const { useState, useMemo, useEffect } = React;
-  const [range] = useState(defaultLookbackRange);
+  // Panel Readiness triage (2026-12-13), Batch 5 — was a fixed 12-week lookback with no way to
+  // widen or narrow it; now a real, user-adjustable date-range control (see PAY_HISTORY_DATE_
+  // PRESETS above). Default unchanged (12 weeks via resolveDatePreset, same shared helper every
+  // other report's date picker uses).
+  const [range, setRange] = useState(() => resolveDatePreset('12w', PAY_HISTORY_DATE_PRESETS) || defaultLookbackRange());
   const [dataState, setDataState] = useState('loading'); // loading | loaded | error
   const [shiftPay, setShiftPay] = useState([]);
   const [shiftAssignments, setShiftAssignments] = useState([]);
@@ -60,18 +76,25 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
   // Best-effort, fires once on mount, never blocks the panel.
   useEffect(() => { logAppAccess('panel_view', 'pay-rate-history').catch(() => {}); }, []);
 
+  // `stores` is the panel's already-RBAC-scoped store list (App.js's scopedStores, memoized) —
+  // narrows loadLifeLenzShiftPay's otherwise-unconditional full-table pull to whichever
+  // locations this viewer can actually see, same as loadLifeLenzShiftAssignments already does.
+  // No-op for an owner/admin viewing every store (same superset either way); a real reduction
+  // for any narrower role.
+  const scopeLocs = useMemo(() => (stores || []).map(s => String(s.loc)), [stores]);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const [pay, assignments] = await Promise.all([
-        loadLifeLenzShiftPay({}),
-        loadLifeLenzShiftAssignments({ start: range.s, end: range.e }),
+        loadLifeLenzShiftPay({ locs: scopeLocs }),
+        loadLifeLenzShiftAssignments({ start: range.s, end: range.e, locs: scopeLocs }),
       ]);
       if (cancelled) return;
       setShiftPay(pay); setShiftAssignments(assignments); setDataState('loaded');
     })().catch(() => { if (!cancelled) setDataState('error'); });
     return () => { cancelled = true; };
-  }, [range.s, range.e]);
+  }, [range.s, range.e, scopeLocs]);
 
   // ── Crew: derive change-points from the joined weekly series ──
   const crewChanges = useMemo(() => {
@@ -219,6 +242,8 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
             mode: 'full', variant: 'dropdown', multi: true, value: locSel, onChange: setLocSel,
           }),
           locSel.level !== 'all' && btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => setLocSel({ level: 'all', id: null }) }, '✕ Clear (' + locSelLabel + ')'),
+          span({ style: { fontSize: '9px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', marginLeft: 8 } }, 'Crew Window'),
+          h(DateRangeControl, { presets: PAY_HISTORY_DATE_PRESETS, value: range, onChange: setRange, variant: 'dropdown' }),
         ),
         div({ style: { display: 'flex', gap: 16, marginBottom: 14, fontSize: '10px', color: 'var(--text3)', flexWrap: 'wrap' } },
           span(null, filteredChanges.length + ' change' + (filteredChanges.length === 1 ? '' : 's') + ' detected' + (locSel.level !== 'all' ? ' · ' + locSelLabel : '')),
