@@ -19,8 +19,9 @@
 # whether any run even started. Neither file replaces the other; do not merge them.
 #
 # Detection + retrigger logic (staleness math, GitHub REST calls, at-most-one-retrigger-
-# per-incident throttle via a tracking issue) all live in the script — see its own header
-# comment for the full design.
+# per-incident throttle via a tracking issue, and — added 2026-12-13 — email/SMS push
+# notification + a comment throttle on continued escalation) all live in the script — see
+# its own header comment for the full design.
 
 name: Scheduled-Run Reliability Watchdog
 
@@ -78,3 +79,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GITHUB_TOKEN:              ${{ secrets.GITHUB_TOKEN }}
           QSRSOFT_DEBUG:             ${{ github.event.inputs.debug || '0' }}
+          # 2026-12-13 -- push notification parity with sync-failure-watch.yml (see
+          # scripts/scheduled-pull-watchdog.mjs's header comment on that date). Reuses the
+          # SAME Resend key every other notification sender in this repo already has.
+          RESEND_API_KEY:            ${{ secrets.RESEND_API_KEY }}

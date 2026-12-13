@@ -160,15 +160,30 @@ export const STREAMS = [
   { key: 'complianceAudit', label: 'LifeLenz Compliance Audit', dsField: 'complianceAuditRows', dateField: 'shiftDate', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Labor-compliance violations (meal/rest break, minor-labor-law) with a $ cost per violation.' },
   { key: 'employeePerformance', label: 'LifeLenz Employee Performance', dsField: 'employeePerformanceRows', dateField: 'periodEnd', cadenceDays: 1, group: 'people', vendor: 'LifeLenz API (Data Explorer)', what: 'Per-employee reliability scorecard — attendance %, drop/pickup/swap activity, worked hours.' },
   // LifeLenz's own hourly Daily Activity Report (2026-11-17) -- standing in for the 'dar' entry
-  // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused. Rows
-  // carry a derived `dt` business-date (4am Central cutover), hence the dateField override --
-  // same shape as scheduleVariance/complianceAudit above. Same `group:'sales'` as the paused
-  // QSRSoft 'dar' entry so this stream's own freshness is checked independently (CLAUDE.md's
-  // per-stream, not pooled, staleness rule) without masking or being masked by it.
+  // above (qsr_daily_activity_rollup, PAUSED for compliance) while that pull stays paused.
+  // 🔴 FOUND LIVE 2026-12-13 (owner report: Live Ops showing stale DAR data, dispatch
+  // finding-lifelenz-dar-watchdog-dateCol-2026-12-13.md) -- this entry used to read
+  // `dateField: 'dt'`. `dt` IS the right join key for displaying this data (a derived business
+  // date, 4am Central cutover), but it is a `date` column (supabase/schema-lifelenz-dar.sql),
+  // day granularity only -- it does NOT move hour to hour the way an hourly-cadence freshness
+  // check needs. Parsed as that day's midnight UTC, `staleHours` for a stream whose pull is
+  // running PERFECTLY ON SCHEDULE still climbs from ~0 to >24h over the course of every single
+  // day, blowing past this stream's own 4h (cadenceHours:1 + CRIT_GRACE_HOURS:3) threshold for
+  // roughly 20 of every 24 hours -- a false-positive machine, not a real staleness signal. This
+  // is exactly what buried the one REAL ~8-day outage (2026-12-02 -> 2026-12-10) in 500+ noise
+  // escalation comments on GitHub issue #2114 (scheduled-pull-watchdog.mjs only retriggers ONCE
+  // per incident, then just comments forever) -- nobody could tell real staleness from the daily
+  // noise. Fix: key on `updatedAt` (camelCased `updated_at`, a real `timestamptz` the pull
+  // script sets to `now()` on every row of every run -- src/lib/supabase.js's loadLifeLenzDar()
+  // already maps it onto every row) instead of the business-date `dt` -- same fix pattern, same
+  // reasoning, as the `lifelenz` schedule entry's own 2026-11-30 `updated_at` fix above.
+  // Same `group:'sales'` as the paused QSRSoft 'dar' entry so this stream's own freshness is
+  // checked independently (CLAUDE.md's per-stream, not pooled, staleness rule) without masking
+  // or being masked by it.
   // cadenceHours (not cadenceDays) -- this pull genuinely runs hourly (lifelenz-dar-pull.yml's
   // own cron, '5 * * * *'), the one stream in this file that isn't daily. See
   // WARN_GRACE_HOURS/CRIT_GRACE_HOURS above for why cadenceDays:1 was wrong here.
-  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'dt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales', vendor: 'LifeLenz API', what: "LifeLenz's own hourly daily-activity feed — the compliant stand-in for QSRSoft's paused DAR pull." },
+  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'updatedAt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales', vendor: 'LifeLenz API', what: "LifeLenz's own hourly daily-activity feed — the compliant stand-in for QSRSoft's paused DAR pull." },
   // ⚠️ LifeLenz Payroll Readiness (task #85, 2026-11-04) is DELIBERATELY NOT added to this
   // array yet. This file's own standing invariant test (stream-freshness.test.js's "thresholds
   // are per-stream cadence + grace, not the old hardcoded 14 days") requires cadenceDays to be

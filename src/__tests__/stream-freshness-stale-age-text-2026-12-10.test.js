@@ -20,7 +20,9 @@ describe('staleAgeText', () => {
   it('never reads "0 days" for an hour-cadence stream gone critical at just a few hours stale', () => {
     const asOf = new Date();
     const fiveHoursAgo = new Date(asOf.getTime() - 5 * 3600e3);
-    const ds = { lifelenzDarRows: [{ loc: '3708', dt: fiveHoursAgo.toISOString() }] };
+    // updatedAt, not dt -- dt is a day-granularity business-date column and cannot carry
+    // hour-level freshness (2026-12-13 fix, see stream-freshness.js's lifelenzDar comment).
+    const ds = { lifelenzDarRows: [{ loc: '3708', updatedAt: fiveHoursAgo.toISOString() }] };
     const f = streamByKey(ds, 'lifelenzDar', asOf);
     expect(f.severity).toBe('crit'); // 5h > cadenceHours(1) + CRIT_GRACE_HOURS(3) = 4h threshold
     expect(f.staleDays).toBe(0); // the exact value that produced the nonsensical "0 days old" text
@@ -42,7 +44,7 @@ describe('staleAgeText', () => {
     const asOf = new Date();
     const ds = {
       qsrActSummaryRows: [{ loc: '3708', date: asOf }], // paused -- never the worst stream
-      lifelenzDarRows: [{ loc: '3708', dt: new Date(asOf.getTime() - 5 * 3600e3).toISOString() }],
+      lifelenzDarRows: [{ loc: '3708', updatedAt: new Date(asOf.getTime() - 5 * 3600e3).toISOString() }],
     };
     const worst = worstStream(ds, asOf);
     expect(worst.key).toBe('lifelenzDar');
@@ -72,7 +74,7 @@ describe('At-A-Glance alert text for a stale hour-cadence stream (real component
       // dar (qsrActSummaryRows) is compliance-paused -- never counted as the worst stream --
       // present only to clear the "no data loaded" gate with a real sales row.
       qsrActSummaryRows: [{ loc: '3708', date: now, sales: 1000 }],
-      lifelenzDarRows: [{ loc: '3708', dt: new Date(now.getTime() - 5 * 3600e3).toISOString() }],
+      lifelenzDarRows: [{ loc: '3708', updatedAt: new Date(now.getTime() - 5 * 3600e3).toISOString() }],
     };
     const baseProps = {
       stores: [{ loc: '3708' }],
