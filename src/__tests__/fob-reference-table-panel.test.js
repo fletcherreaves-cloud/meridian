@@ -62,6 +62,24 @@ describe('FobReferenceTablePanel', () => {
     expect(container.textContent).toMatch(/\$300,000/);
   });
 
+  // Panel Readiness triage Batch 1 (2026-12-13, owner note: "add a YTD column") -- renders the
+  // real panel so a revert that only touched the engine's windows object, and left this view's
+  // own WINDOW_COLS out of sync, would be caught here.
+  it('renders a YTD column header and a real, non-dash YTD figure', async () => {
+    ({ container, root } = await mount({ ds: buildDs(), stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    const headers = [...container.querySelectorAll('thead th')].map(th => th.textContent);
+    expect(headers).toContain('YTD');
+    // Default metric (Sales Projection) over the fixture's single Sept 2026 month -- YTD
+    // (Jan 1, 2026 through today) must include that same $300,000 and so can't be "—".
+    const ytdColIdx = headers.indexOf('YTD');
+    const firstDataRow = container.querySelector('tbody tr');
+    const ytdCell = firstDataRow.querySelectorAll('td')[ytdColIdx];
+    expect(ytdCell.textContent).not.toBe('—');
+  });
+
   it('switching the metric dropdown re-renders the table for a different FOB-leg metric', async () => {
     ({ container, root } = await mount({ ds: buildDs(), stores: STORES, onClose: () => {} }));
     const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
