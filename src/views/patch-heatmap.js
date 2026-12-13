@@ -67,6 +67,18 @@ import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { CoachingModal } from './coaching-modal.js';
 import { PayEventModal } from './pay-event-modal.js';
 import { withAlpha } from '../utils/fmt.js';
+import { statusFill } from '../components/PersonBadge.js';
+
+// Daybreak heatmap pass (2026-12-13) — owner, live, naming this grid specifically: "heatmap is
+// another candidate" for the crisp/solid-fill convention, after flagging the Swing Alarm's
+// pastel banners the same way. This grid's cells were `rgba(52,211,153,.08)`/alpha-tinted-18%
+// backgrounds with colored TEXT on top (the exact "faded" look) — now a solid StatusPill-style
+// fill (PersonBadge.js's `statusFill`, the same good/warn/crit/muted tokens StatusPill itself
+// uses) with matching high-contrast on-fill text, same move the rest of the Daybreak pass already
+// made. `key` ('clean'/'warn'/'crit'/'unknown', from statusFromDims below) maps onto StatusPill's
+// tone vocabulary ('good'/'warn'/'crit'/'muted') — two different naming conventions for the same
+// 4 states, not a new taxonomy.
+const CELL_TONE = { clean: 'good', warn: 'warn', crit: 'crit', unknown: 'muted' };
 
 // #208 — which of this grid's dimensions have a coaching-loop metric behind them. Food cost
 // and labor only, per the issue's own scope discipline — Sales/Speed/Controls have no
@@ -306,24 +318,26 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
     // patch health, dollar-weighted) from the store tiles below it, so it's laid out as its
     // own row rather than mixed into one grid with them.
     patches.length > 0 && div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8, paddingBottom: 8, borderBottom: '.5px solid var(--bdr)' } },
-      ...patches.map(p => div({
-        key: p.patch,
-        onClick: () => setSelectedPatch(sel => sel === p.patch ? null : p.patch),
-        title: p.status.key === 'unknown' ? 'No data available' : p.status.label ? `Worst: ${p.status.label}` : 'All dimensions healthy',
-        style: {
-          cursor: 'pointer', borderRadius: 6, padding: '7px 10px', fontSize: '9.5px', minWidth: 130,
-          background: p.status.key === 'clean' ? 'rgba(52,211,153,.08)' : p.status.key === 'unknown' ? 'rgba(148,163,184,.06)' : withAlpha(p.status.color, '18'),
-          border: '1.5px solid ' + (selectedPatch === p.patch ? p.status.color : withAlpha(p.status.color, '45')),
-          display: 'flex', flexDirection: 'column', gap: 2,
+      ...patches.map(p => {
+        const { bg, fg } = statusFill(CELL_TONE[p.status.key]);
+        return div({
+          key: p.patch,
+          onClick: () => setSelectedPatch(sel => sel === p.patch ? null : p.patch),
+          title: p.status.key === 'unknown' ? 'No data available' : p.status.label ? `Worst: ${p.status.label}` : 'All dimensions healthy',
+          style: {
+            cursor: 'pointer', borderRadius: 6, padding: '7px 10px', fontSize: '9.5px', minWidth: 130,
+            background: bg, outline: selectedPatch === p.patch ? '2px solid var(--text)' : 'none',
+            display: 'flex', flexDirection: 'column', gap: 2,
+          },
         },
-      },
-        div({ style: { display: 'flex', alignItems: 'center', gap: 4 } },
-          span({ style: { color: p.status.color, fontWeight: 800, fontSize: '11px' } }, p.status.glyph),
-          span({ style: { color: 'var(--text)', fontWeight: 700, fontSize: '9.5px' } }, p.patch),
-          p.status.label ? span({ style: { color: p.status.color, fontWeight: 700, fontSize: '8px', marginLeft: 'auto' } }, p.status.label) : null,
-        ),
-        span({ style: { color: 'var(--text3)', fontSize: '8px' } }, p.storeCount + ' store' + (p.storeCount !== 1 ? 's' : ''))
-      )),
+          div({ style: { display: 'flex', alignItems: 'center', gap: 4 } },
+            span({ style: { color: fg, fontWeight: 800, fontSize: '11px' } }, p.status.glyph),
+            span({ style: { color: fg, fontWeight: 700, fontSize: '9.5px' } }, p.patch),
+            p.status.label ? span({ style: { color: fg, fontWeight: 700, fontSize: '8px', marginLeft: 'auto', opacity: .85 } }, p.status.label) : null,
+          ),
+          span({ style: { color: fg, opacity: .85, fontSize: '8px' } }, p.storeCount + ' store' + (p.storeCount !== 1 ? 's' : ''))
+        );
+      }),
     ),
     selectedPatchRow && div({ style: {
       marginBottom: 8, padding: '8px 10px', borderRadius: 6, background: 'var(--surf2)',
@@ -345,24 +359,26 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
         : div({ style: { color: 'var(--text3)' } }, 'No auto/emailed data landed for this patch yet.')
     ),
     div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(84px, 1fr))', gap: 5 } },
-      ...cells.map(c => div({
-        key: c.loc,
-        onClick: () => setSelected(sel => sel === c.loc ? null : c.loc),
-        title: c.status.key === 'unknown' ? 'No data available' : c.status.label ? `Worst: ${c.status.label}` : 'All dimensions healthy',
-        style: {
-          cursor: 'pointer', borderRadius: 5, padding: '6px 7px', fontSize: '9.5px',
-          background: c.status.key === 'clean' ? 'rgba(52,211,153,.08)' : c.status.key === 'unknown' ? 'rgba(148,163,184,.06)' : withAlpha(c.status.color, '18'),
-          border: '1px solid ' + (selected === c.loc ? c.status.color : withAlpha(c.status.color, '35')),
-          display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0,
+      ...cells.map(c => {
+        const { bg, fg } = statusFill(CELL_TONE[c.status.key]);
+        return div({
+          key: c.loc,
+          onClick: () => setSelected(sel => sel === c.loc ? null : c.loc),
+          title: c.status.key === 'unknown' ? 'No data available' : c.status.label ? `Worst: ${c.status.label}` : 'All dimensions healthy',
+          style: {
+            cursor: 'pointer', borderRadius: 5, padding: '6px 7px', fontSize: '9.5px',
+            background: bg, outline: selected === c.loc ? '2px solid var(--text)' : 'none',
+            display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0,
+          },
         },
-      },
-        div({ style: { display: 'flex', alignItems: 'center', gap: 4 } },
-          span({ style: { color: c.status.color, fontWeight: 800, fontSize: '10px' } }, c.status.glyph),
-          c.status.label ? span({ style: { color: c.status.color, fontWeight: 700, fontSize: '8.5px' } }, c.status.label) : null,
-        ),
-        span({ style: { color: 'var(--text2)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-          sNameC(c.loc).split(',')[0].trim())
-      ))
+          div({ style: { display: 'flex', alignItems: 'center', gap: 4 } },
+            span({ style: { color: fg, fontWeight: 800, fontSize: '10px' } }, c.status.glyph),
+            c.status.label ? span({ style: { color: fg, fontWeight: 700, fontSize: '8.5px', opacity: .85 } }, c.status.label) : null,
+          ),
+          span({ style: { color: fg, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+            sNameC(c.loc).split(',')[0].trim())
+        );
+      })
     ),
     selectedCell && div({ style: {
       marginTop: 8, padding: '8px 10px', borderRadius: 6, background: 'var(--surf2)',

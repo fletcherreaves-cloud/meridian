@@ -54,6 +54,12 @@
      measures 4.76:1. Do NOT swap any of these three for the theme's own --good/--warn/--text3 —
      that is the exact bug this comment exists to prevent recurring. */
   --good-fill:#10b981;--warn-fill:#f59e0b;--muted-fill:#64748b;--on-muted-fill:#fff;
+  /* --info-fill (Daybreak alert-banner pass, 2026-12-13, PersonBadge.js's new AlertBanner) --
+     same fixed/theme-independent -fill philosophy as the four above, for the one tone they don't
+     cover: a neutral/informational banner (an update notice, an admin bulletin) has no good/warn/
+     crit/muted equivalent. Measured: white text on #2563eb (Tailwind blue-600) is 5.17:1, clear
+     of the 4.5:1 AA floor for small bold text, same bar every other -fill token here was held to. */
+  --info-fill:#2563eb;--on-info-fill:#fff;
 }
 
 /* ════════════════════════════════════════

@@ -13,6 +13,7 @@ import { LocationSelector } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { alertTone } from '../components/PersonBadge.js';
 
 const h = React.createElement;
 const BAND = { 'ready': { c: '#10b981', l: 'Ready' }, 'watch': { c: '#f59e0b', l: 'Watch' }, 'at-risk': { c: '#ef4444', l: 'At risk' } };
@@ -152,7 +153,13 @@ function printStoreReport(s) {
 // this banner is the one place that explains why, so every row doesn't have to repeat it.
 function SuspensionBanner({ susp, inCureCount }) {
   if (!susp) return null;
-  return h('div', { style: { fontSize: 11.5, color: '#111', lineHeight: 1.6, marginBottom: 14, padding: '10px 12px', background: '#fff3cd', border: '.5px solid #e0c060', borderRadius: 8, display: 'flex', gap: 8, alignItems: 'flex-start' } },
+  // Daybreak pass (2026-12-13) -- was a hardcoded, non-token `#fff3cd`/`#111` pastel-yellow card,
+  // not a theme token at all (so it rendered an unchanged bright-yellow-on-black-text box even on
+  // a dark surface) -- the "never ad-hoc colors, never hardcode outside the token system" rule
+  // CLAUDE.md's theme section already states, applied here to a card that had never been checked
+  // against it. Now the same warn-tone solid fill every other converted banner in this pass uses.
+  const { bg, fg } = alertTone('warn');
+  return h('div', { style: { fontSize: 11.5, color: fg, lineHeight: 1.6, marginBottom: 14, padding: '10px 12px', background: bg, borderRadius: 8, display: 'flex', gap: 8, alignItems: 'flex-start' } },
     h('span', { style: { fontSize: 15 } }, '⏸'),
     h('div', null,
       h('b', null, susp.label), ` — ${susp.reason} `,
