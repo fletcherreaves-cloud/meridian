@@ -20,7 +20,7 @@ const NOW = '2026-10-20T12:00:00';
 function buildFixture() {
   const qsrActSummaryRows = [], schedRows = [], laborRows = [], opsLaborRows = [];
   for (const d of [1, 2, 3, 4]) {
-    qsrActSummaryRows.push({ loc: '3708', date: D(d), actVsNeed: -5, actHrs: 50, sales: 5000 });
+    qsrActSummaryRows.push({ loc: '3708', date: D(d), actVsNeed: -5, actHrs: 50, sales: 5000, gc: 250 });
     schedRows.push({ loc: '3708', date: D(d), schedTotHrs: 55 });
     laborRows.push({ loc: '3708', date: D(d), laborPct: 0.25 });
     opsLaborRows.push({ loc: '3708', date: D(d), otDollar: 80 });
@@ -90,6 +90,24 @@ describe('LaborOpportunityCostPanel', () => {
     // A non-signed column (OT $) must NOT get an arrow or a direction tooltip -- it's never negative.
     const otDollarText = container.textContent;
     expect(otDollarText).toContain('$320');
+  });
+
+  // Panel Readiness triage Batch 1 (2026-12-13, owner note: "show TPPH ahead of SPPH") --
+  // renders the real panel, not just LABOR_OPP_COLUMNS in isolation, so a revert that
+  // reordered the array but left a hand-written header somewhere out of sync would be caught.
+  it('renders the Trans/Person-Hr column ahead of Sales/Person-Hr', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+    ({ container, root } = await mount({ ds: buildFixture(), stores: STORES, onClose: () => {} }));
+    const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
+    await act(async () => { runBtn.click(); await Promise.resolve(); });
+
+    const headerText = [...container.querySelectorAll('thead th')].map(th => th.textContent).join('|');
+    const tpphIdx = headerText.indexOf('Trans/Person-Hr');
+    const spphIdx = headerText.indexOf('Sales/Person-Hr');
+    expect(tpphIdx).toBeGreaterThan(-1);
+    expect(spphIdx).toBeGreaterThan(-1);
+    expect(tpphIdx).toBeLessThan(spphIdx);
   });
 
   it('after a run, CSV export fires with the real headers and figures', async () => {

@@ -43,12 +43,17 @@ function sumMetric(key, ds, loc, start, end) {
 // (actVsSchedOppTotal/actVsSchedAvgHrs) are signed vs the SCHEDULE instead (positive = ran over
 // the plan) — a real difference per this file's own header (planning accuracy vs execution
 // accuracy), so one tooltip wording would misdescribe the other. null = not signed at all.
+// tpphAvg added ahead of spphAvg (Panel Readiness triage Batch 1, 2026-12-13, owner note:
+// "show TPPH ahead of SPPH") -- 'tpph' is an existing metric-source.js registry key (same
+// srcs/derive chain schedule-summary.js/signals already read), so this is the same
+// metricValueForRange period-average pattern spphAvg already uses, just a second rate column.
 export const LABOR_OPP_COLUMNS = [
   { key: 'otDollarTotal', label: 'OT $ (Total)', unit: '$', signedBasis: null },
   { key: 'oppCostDollarTotal', label: 'Opportunity Cost $ (Total)', unit: '$', signedBasis: 'needed' },
   { key: 'actVsSchedOppTotal', label: 'Act-vs-Sched Opportunity $ (Total)', unit: '$', signedBasis: 'sched' },
   { key: 'actVsNeedAvgHrs', label: 'Act vs Needed Hrs (Avg/day)', unit: 'hrs', signedBasis: 'needed' },
   { key: 'actVsSchedAvgHrs', label: 'Act vs Sched Hrs (Avg/day)', unit: 'hrs', signedBasis: 'sched' },
+  { key: 'tpphAvg', label: 'Trans/Person-Hr (Avg)', unit: 'rate', signedBasis: null },
   { key: 'spphAvg', label: 'Sales/Person-Hr (Avg)', unit: '$/hr', signedBasis: null },
 ];
 
@@ -62,6 +67,7 @@ export function buildLaborOpportunityCostReport(ds, { locs, range } = {}) {
     actVsSchedOppTotal: sumMetric('actVsSchedOpp', ds, loc, range.s, range.e),
     actVsNeedAvgHrs: metricValueForRange('actVsNeed', ds, { loc, start: range.s, end: range.e }),
     actVsSchedAvgHrs: metricValueForRange('actVsSched', ds, { loc, start: range.s, end: range.e }),
+    tpphAvg: metricValueForRange('tpph', ds, { loc, start: range.s, end: range.e }),
     spphAvg: metricValueForRange('spph', ds, { loc, start: range.s, end: range.e }),
   }));
 }
@@ -70,7 +76,7 @@ export function buildLaborOpportunityCostReport(ds, { locs, range } = {}) {
 // keys above, which are this report's own per-row rollups) -- same keys sumMetric/
 // metricValueForRange already resolve from, so the daily table and the period total can never
 // disagree on where a number came from.
-export const LABOR_OPP_DAILY_KEYS = ['otDollar', 'oppCostDollar', 'actVsSchedOpp', 'actVsNeed', 'actVsSched', 'spph'];
+export const LABOR_OPP_DAILY_KEYS = ['otDollar', 'oppCostDollar', 'actVsSchedOpp', 'actVsNeed', 'actVsSched', 'tpph', 'spph'];
 
 /** Drill-down: one row per day for a single store, each raw labor-opportunity metric's actual
  * daily value -- the real days behind this report's Totals/Averages, one click away. */

@@ -410,12 +410,23 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // panel (owner decision -- see src/views/live-ops.js's header comment). route:true/
     // kind:'nav' from day one, matching what it already effectively was as Signals' default
     // landing tab (74 -> 75).
+    // 2026-12-13 (Panel Readiness triage Batch 1, memory/plan-panel-readiness-triage-2026-12-13.md
+    // §Batch 1) -- five long-standing showX modals converted to route:true in one pass:
+    // 'revintel' (Revenue) carried its own ModalShell internally (shell-inside-component, same
+    // treatment as pricing-engine); 'priority-brief' (Priority Actions / DistrictPriorityBrief)
+    // had its OWN hand-rolled position:fixed backdrop with NO ModalShell/RoutePanelShell at the
+    // App.js call site at all -- the exact anti-pattern ratchet-modal-backdrop-bypass.test.js
+    // tracks -- now RoutePanelShell inside the component; 'opportunity-dollars' (Opportunity $)
+    // swapped its internal ModalShell for RoutePanelShell, same shell-inside-component shape;
+    // 'dialedin' (DI Calibration) and 'pvsa' (Proj vs Actuals) had no internal chrome at all
+    // (wrapped in ModalShell at the App.js call site only) and are now wrapped in RoutePanelShell
+    // directly at that same call site, same treatment as #192's security/signals (75 -> 80).
     expect(ROUTE_IDS.slice().sort()).toEqual([
       'above-store', 'access-log', 'attention', 'brief', 'cash-variance-pattern', 'channel-mix', 'checklist-fill', 'composite-indices', 'controls-food-cost-link', 'conversion-efficiency', 'crew-schedule', 'curated-home', 'custom-reports', 'customer-complaints',
-      'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-exceptions', 'forecast-reports', 'forms-completion', 'graded-visits',
+      'daily-review', 'daypart-oepe-report', 'delivery-mix', 'delivery-reconciliation', 'dialedin', 'dicompare', 'dt-oepe-report', 'dt-sos', 'eom-dashboard', 'equipment-layout', 'equipment-results', 'events', 'fcst-ref', 'fob-analysis', 'fob-eom', 'fob-reference-table', 'forecast-exceptions', 'forecast-reports', 'forms-completion', 'graded-visits',
       'inventory', 'item-velocity', 'labor-opportunity-cost', 'launch-planner', 'legal', 'live-ops', 'loc-intel', 'location-dossier', 'loss-prevention', 'morning-brief', 'my-reports', 'news', 'oil-efficiency', 'one-pager',
-      'operator-summary', 'pay-rate-history', 'perf-reviews', 'planning', 'price-change-impact', 'pricing-engine', 'proj', 'promo-roi', 'ranking',
-      'report', 'role-explainer', 'sched-hub', 'security', 'signals', 'smg-voice', 'spot-check-ruler-report', 'squadle-checklist', 'store-assessments', 'stream-health', 'targets-vs-actual', 'task-queue', 'time-off', 'trend-report', 'trends', 'visit-readiness',
+      'operator-summary', 'opportunity-dollars', 'pay-rate-history', 'perf-reviews', 'planning', 'price-change-impact', 'pricing-engine', 'priority-brief', 'proj', 'promo-roi', 'pvsa', 'ranking',
+      'report', 'revintel', 'role-explainer', 'sched-hub', 'security', 'signals', 'smg-voice', 'spot-check-ruler-report', 'squadle-checklist', 'store-assessments', 'stream-health', 'targets-vs-actual', 'task-queue', 'time-off', 'trend-report', 'trends', 'visit-readiness',
       'weather-impact', 'weekly-count-status', 'yoy-trends',
     ]);
   });
@@ -518,6 +529,18 @@ describe('route panels (Dispatch27 Workstream E)', () => {
     // 'monthly-proj', 'pace-target', 'yearly-proj', 'unified-targets', 'smart-targets-v2') all
     // rewired to goRoute('planning'), each keeping its setPlanningTab(...) companion call as-is.
     const REMOVED_SETTERS = ['setShowPlanningHub'];
+    const stillCalledTrue = REMOVED_SETTERS.filter(fn => new RegExp(`${fn}\\(\\s*true\\s*\\)`).test(APP));
+    expect(stillCalledTrue, `stale setX(true) call site(s): ${stillCalledTrue.join(', ')}`).toEqual([]);
+    const stillDeclared = REMOVED_SETTERS.filter(fn => new RegExp(`const \\[show${fn.slice(7)},\\s*${fn}\\]`).test(APP));
+    expect(stillDeclared, `stale useState declaration(s): ${stillDeclared.join(', ')}`).toEqual([]);
+  });
+
+  it('Panel Readiness triage Batch 1 (2026-12-13): no setShowX(true) call site survives for the five converted booleans', () => {
+    // Same regression class as #55 Part B / #192 / #205 / #206 / #207 above, for this batch's
+    // five: revintel/priority-brief/opportunity-dollars/dialedin/pvsa.
+    const REMOVED_SETTERS = [
+      'setShowRevIntel', 'setShowPriorityBrief', 'setShowOpportunity', 'setShowDialedIn', 'setShowPVSA',
+    ];
     const stillCalledTrue = REMOVED_SETTERS.filter(fn => new RegExp(`${fn}\\(\\s*true\\s*\\)`).test(APP));
     expect(stillCalledTrue, `stale setX(true) call site(s): ${stillCalledTrue.join(', ')}`).toEqual([]);
     const stillDeclared = REMOVED_SETTERS.filter(fn => new RegExp(`const \\[show${fn.slice(7)},\\s*${fn}\\]`).test(APP));

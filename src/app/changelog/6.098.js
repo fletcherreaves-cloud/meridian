@@ -1,27 +1,30 @@
 // @ts-nocheck
 export default {version:'6.098', date:'2026-12-13', changes:[
-  'Panel Readiness Triage Batch 3 -- Leaderboards\' GC-vs-LY ranking showed "🔰 New store" next '
-  + 'to literally every location, not just genuinely new ones (owner report). Root cause: '
-  + 'lyQuality()/firstRealTradingDate() (engine/vs-ly.js) look for a store\'s real grand-opening '
-  + 'in ds.qsrActSummaryRows (App.js\'s own eager-load default: only 60 days) with ds.laborRows '
-  + 'as fallback -- but laborRows is ALSO only eager-loaded 400 days by default, and '
-  + 'store-dash.js\'s RankingTab (the real component behind Leaderboards) never called '
-  + 'ensureLazyFillWide(\'laborRows\') -- the exact tier the Records panel ("Best Day Sales," '
-  + '2026-09-15) already uses for the identical "needs real 2022+ depth" need -- to get real '
-  + 'breadth. So the earliest day inside that narrow ~400-day window read as "the grand opening" '
-  + 'for EVERY store, old or new: monthsOld computed to roughly the window\'s own width (~13 '
-  + 'months), always under the 24-month honeymoon threshold lyQuality() checks against. The '
-  + 'engine itself has no bug -- its own test suite already states the intended principle; the '
-  + 'gap was purely that its real caller never gave it the depth to tell the difference.',
-  'Fixed: RankingTab now calls ensureLazyFillWide(\'laborRows\') when the GC metric is selected '
-  + '(scoped -- it\'s the only mode this comparison runs in). gcLyQualityMap\'s existing useMemo '
-  + 'already depends on ds.laborRows, so it recomputes automatically once the wide fetch '
-  + 'replaces it.',
-  'New test: dispatch-leaderboards-new-store-badge-2026-12-13.test.js (3 tests) -- renders the '
-  + 'REAL RankingTab with the REAL lazy-fill wiring and an old, established store (a laborRows '
-  + 'fixture shaped exactly like the real eager default: a solid recent 400-day block, nothing '
-  + 'earlier, until the wide loader resolves with genuine ~10-year-old evidence): confirms the '
-  + 'badge wrongly shows on the narrow data alone (reproducing the exact reported bug) and '
-  + 'disappears once the wide fetch lands. Full writeup: '
-  + 'memory/finding-panel-readiness-batch3-persistence-2026-12-13.md.',
+  'Panel Readiness triage Batch 1 (owner\'s Panel_Readiness.xlsx audit, memory/'
+  + 'plan-panel-readiness-triage-2026-12-13.md) -- Daybreak solid-fill/crispening pass '
+  + '(StatusPill/statusFill/AlertBanner/left-accent-bar cards replacing hand-rolled '
+  + 'translucent-alpha washes and badges) on Revenue (store-analytics.js), Location Dossier, '
+  + 'Food Cost, Scheduling, Projections, and Anomaly Scan.',
+  'Panel-not-popup conversion (RoutePanelShell/route:true) for Revenue, Priority Actions, '
+  + 'Opportunity $, DI Calibration, and Proj vs Actuals -- all five were still a showX modal '
+  + 'flag; District Priority Brief (Priority Actions) additionally had its OWN hand-rolled '
+  + 'position:fixed backdrop with no ModalShell wrapper at all, the exact anti-pattern '
+  + 'ratchet-modal-backdrop-bypass.test.js tracks. Events\' Calendar/Impact/Rules tabs are '
+  + 'flagged, not converted -- that merge is real, ~2000-line-touching redesign work this '
+  + 'environment can\'t visually verify, already scoped as deliberate follow-on in '
+  + 'events-panel.js\'s own header comment.',
+  'Location-selector fix, checked first per the dispatch\'s own instruction: of the 8 panels '
+  + 'named (District Lens, Priority Actions, DT Speed of Service, Opportunity $, Weekly Count '
+  + 'Status, Graded Visits, Pricing Engine, Form Completions), 7 already use the shared '
+  + 'LocationSelector component via a variant (dropdown/progressive) the tier-label bug never '
+  + 'touched -- no code change. District Lens has no location-scope selector of any kind, '
+  + 'hand-rolled or shared, to convert; flagged as its own finding rather than invented.',
+  'Small additive items: DT Speed of Service\'s Kitchen (MFY) station icon changed to a '
+  + 'KVS-reading 🖥️ (was a generic 🍔); Store One-Pager\'s "Store Context" print section '
+  + 'hidden (reversibly); Needs Attention states the represented data date explicitly; DT OEPE '
+  + 'w/o Parked + OEPE w/o Parked by Daypart bold the MTD column (the one still-filling '
+  + 'window); Labor Opportunity Cost adds a TPPH column immediately ahead of SPPH (a genuinely '
+  + 'new metric -- the report only had SPPH before); FOB Reference Table adds a YTD window '
+  + '(Jan 1 of asOf\'s year through asOf, same real Σdelta÷Σsales path every other window '
+  + 'uses) -- rename held for a separate owner decision per that note.',
 ]}
