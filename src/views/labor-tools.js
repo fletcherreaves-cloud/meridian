@@ -52,7 +52,7 @@ import { fobSnapshotByStore } from '../engine/eom-inventory.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { ExportDropdown } from './store-dash.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 
 // #164 triage finding 2: a district/operator/patch labor-% TARGET must be sales-weighted the
@@ -2271,6 +2271,7 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded, userRole,
   // 'all'|'ok'|'fl'|loc string shape, same pattern labor-analysis.js/skills-matrix.js/
   // dt-speedofservice.js/graded-visits.js use. Non-null overrides `selLoc`.
   const [multiLocs, setMultiLocs] = uSt(null);
+  const customGroups = useCustomLocationGroups();
   const [tab,      setTab]       = uSt('overview');
   const [sortMet,  setSortMet]   = uSt('laborPct');
   const [sortDir,  setSortDir]   = uSt(1);
@@ -3046,8 +3047,8 @@ function LaborAnalyticsPanel({stores, ds, settings, onClose, embedded, userRole,
           // translated at the UI boundary only (same scopeToSelectorValue/selectorValueToScope
           // pattern report-subscriptions.js/above-store-onepager.js established).
           h(LocationSelector, {
-            stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-            mode: 'full', variant: 'dropdown', multi: true,
+            stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+            mode: 'full', variant: 'checklist', multi: true,
             value: multiLocs ? { level: 'multi', ids: multiLocs }
               : selLoc === 'all' ? { level: 'all', id: null }
               : selLoc === 'ok' ? { level: 'state', id: 'OK' }

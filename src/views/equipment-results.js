@@ -17,7 +17,7 @@
 import * as React from 'react';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
-import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
+import { LocationSelector, locationSelectorLocs, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { buildEquipmentStoreSummary, buildEquipmentStoreDetail } from '../engine/equipment-survey.js';
 import {
@@ -195,6 +195,7 @@ function EquipmentStoreDetailModal({ loc, entries, catalogById, onClose }) {
 // ── Main panel ───────────────────────────────────────────────────────────────────────────────
 export function EquipmentResultsPanel({ stores, onClose }) {
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [catalog, setCatalog] = useState(null);
   const [entries, setEntries] = useState(null);
   const [links, setLinks] = useState([]);
@@ -239,8 +240,8 @@ export function EquipmentResultsPanel({ stores, onClose }) {
     subtitle: h('span', null, 'Equipment Profile survey — what\'s been logged per store, and the crew walkthrough link itself', h(InfoIcon, { articleKey: 'equipment_results_guide' })),
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
       h(LocationSelector, {
-        stores: storeList, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        value: locValue, onChange: setLocValue, mode: 'full', variant: 'dropdown', multi: true,
+        stores: storeList, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+        value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true,
       }),
       btn({ className: 'btn btn-sm', onClick: copyActive }, copied ? 'Copied ✓' : activeLink ? '📋 Copy Survey Link' : '🔗 Create Survey Link'),
       btn({ className: 'btn btn-sm', onClick: () => setManageOpen(true) }, '⚙️ Manage Links'),

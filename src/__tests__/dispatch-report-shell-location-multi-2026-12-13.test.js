@@ -54,23 +54,25 @@ describe('ReportShell -- locationMulti opt-in', () => {
     expect(locSelect.multiple).toBe(false);
   });
 
-  it('renders the real multi-select listbox + quick-add group dropdown when locationMulti is true, and Run passes every checked store', async () => {
+  // 2026-12-14 (location-selector rollout, owner's 2nd message: "make sure they both have the
+  // circle selection options") -- ReportShell's locationMulti:true path now renders the SAME
+  // circle-row ('checklist' variant) UI the rest of the app's multi-select pickers use, not the
+  // plain native <select multiple> listbox this test used to assert. The "+ Add group" quick-pick
+  // dropdown is unchanged (owner explicitly said to keep it) and is still a real <select>.
+  it('renders circle rows (not a native <select multiple>) + the quick-add group dropdown when locationMulti is true, and Run passes every checked store', async () => {
     const onRun = vi.fn(async () => {});
     ({ container, root } = await mount({
       title: 'Custom Report Builder', stores: STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
       locationMulti: true, onRun, getExportData: () => ({ title: 't', headers: [], rows: [] }), children: null,
     }));
-    const selects = [...container.querySelectorAll('select')];
-    const multiSelect = selects.find(s => s.multiple);
-    expect(multiSelect, 'expected a <select multiple> listbox').toBeTruthy();
-    const quickAdd = selects.find(s => !s.multiple && [...s.options].some(o => o.textContent.includes('Add group')));
+    expect(container.querySelector('select[multiple]')).toBeNull();
+    const quickAdd = [...container.querySelectorAll('select')].find(s => [...s.options].some(o => o.textContent.includes('Add group')));
     expect(quickAdd, 'expected the "+ Add group" quick-pick dropdown').toBeTruthy();
 
-    const option = [...multiSelect.options].find(o => o.textContent.includes('Ardmore'));
-    await act(async () => {
-      option.selected = true;
-      multiSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const rows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const ardmoreRow = rows.find(r => r.textContent.includes('Ardmore'));
+    expect(ardmoreRow, 'expected a circle row for Ardmore').toBeTruthy();
+    await act(async () => { ardmoreRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
     const runBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Run Report');
     await act(async () => { runBtn.click(); await Promise.resolve(); });

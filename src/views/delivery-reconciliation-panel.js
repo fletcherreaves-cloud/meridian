@@ -11,7 +11,7 @@
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle, useCustomLocationGroups } from '../components/PanelControls.js';
 import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily, loadDoorDashTransactions, loadDoorDashPayoutSummary } from '../lib/supabase.js';
 import {
   buildPeriodRows, locsMissingTaxRate, checkOrdersTax, compareQsrTransactionsVsUberEatsDaily,
@@ -251,6 +251,7 @@ function FacilitatorRemittanceTable({ rows, totalRow }) {
 export function DeliveryReconciliationPanel({ onClose }) {
   const { useState, useMemo, useEffect } = React;
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [orderFilter, setOrderFilter] = useState('flagged'); // 'flagged' | 'all'
   const [dailyFilter, setDailyFilter] = useState('flagged'); // 'flagged' | 'all'
   const [ddOrderFilter, setDdOrderFilter] = useState('flagged'); // 'flagged' | 'all' -- DoorDash's own Per-Transaction Tax Check
@@ -390,7 +391,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
     subtitle: 'Uber Eats + DoorDash — payout periods (derived date range) + per-order/per-transaction tax verification',
     onBack: onClose,
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scopeValue, onChange: setScopeValue, variant: 'dropdown', multi: true }),
+      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
       // Loads once on mount and caches in state (see the effect above) -- after uploading a new
       // export through the normal Data Manager flow, this is how to see it without closing and
       // reopening the whole panel. Resetting `data` to null re-triggers that same effect.

@@ -12,7 +12,7 @@ import {
 } from '../engine/composite-indices.js';
 import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
 import { Bar } from './visit-readiness.js';
 import { withAlpha } from '../utils/fmt.js';
 
@@ -144,6 +144,7 @@ export function CompositeIndicesPanel({ ds, stores, onClose }) {
   const { useState, useMemo } = React;
   const [tab, setTab] = useState('leak'); // 'leak' | 'coherence'
   const [sel, setSel] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [openRow, setOpenRow] = useState(null);
 
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_LOCS/the hierarchy used to
@@ -191,8 +192,8 @@ export function CompositeIndicesPanel({ ds, stores, onClose }) {
       TabBtn('leak', '💸 Profit-Leak Index'),
       TabBtn('coherence', '🧭 Operational Coherence'),
       h(LocationSelector, {
-        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown', multi: true, value: sel, onChange: setSel,
+        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+        mode: 'full', variant: 'checklist', multi: true, value: sel, onChange: setSel,
       })),
   },
     div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },

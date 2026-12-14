@@ -62,20 +62,22 @@ function clickGenerate() {
 }
 
 describe('LocationBrief — real location/patch scope selector', () => {
-  it('renders a real LocationSelector dropdown (multi-select listbox), not just fixed scope buttons', async () => {
+  // 2026-12-14 UPDATE (location-selector rollout) -- this call site (mode:'full', multi:true)
+  // converted from variant:'dropdown' (a native <select multiple> listbox) to variant:'checklist'
+  // (circle rows), per the owner's "make sure they both have the circle selection options" ask.
+  it('renders a real LocationSelector (circle-row checklist), not just fixed scope buttons', async () => {
     await mount({ scope: 'district', scopeLabel: 'Test District' });
-    const multiSelect = [...container.querySelectorAll('select')].find(s => s.multiple);
-    expect(multiSelect, 'expected a multi-select LocationSelector listbox').toBeTruthy();
+    expect(container.querySelector('select[multiple]')).toBeNull();
+    const storeRows = container.querySelectorAll('[role="checkbox"][data-kind="store"]');
+    expect(storeRows.length, 'expected real store circle rows').toBeGreaterThan(0);
   }, 20000);
 
   it('narrowing the scope selector to one store changes the Generate button label and the locs sent', async () => {
     await mount({ scope: 'district', scopeLabel: 'Test District' });
-    const multiSelect = [...container.querySelectorAll('select')].find(s => s.multiple);
-    const option = [...multiSelect.options].find(o => o.value === LOC_A);
-    await act(async () => {
-      option.selected = true;
-      multiSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const storeRow = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes(LOC_A));
+    expect(storeRow, 'expected a circle row for LOC_A').toBeTruthy();
+    await act(async () => { storeRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Custom (1 store)');
     await clickGenerate();
     const context = callSageStream.mock.calls[0][0][0].content;

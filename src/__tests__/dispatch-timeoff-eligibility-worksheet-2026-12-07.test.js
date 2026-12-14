@@ -16,6 +16,10 @@ const applyAutoGrant = vi.fn().mockResolvedValue({ error: null, applied: true })
 const printReportHTML = vi.fn();
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: null,
   loadTimeOffPolicies: vi.fn().mockResolvedValue(null),
   saveTimeOffBalance: (...a) => saveTimeOffBalance(...a),
@@ -130,9 +134,11 @@ describe('Reports > Eligibility worksheet', () => {
 
     const customTab = [...container.querySelectorAll('button')].find(b => b.textContent.trim() === 'Custom');
     await act(async () => { customTab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    const sel = container.querySelector('select[multiple]');
-    const opt3708 = [...sel.querySelectorAll('option')].find(o => o.value === '3708');
-    await act(async () => { opt3708.selected = true; sel.dispatchEvent(new Event('change', { bubbles: true })); });
+    // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
+    // <select multiple>) to variant:'checklist' (circle rows); pick via the store row instead.
+    const row3708 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes('3708'));
+    await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
     // Store 3708 only: Alex and Casey, not Bailey/Dana (store 6178).
     expect(container.textContent).toContain('Alex Rivera');

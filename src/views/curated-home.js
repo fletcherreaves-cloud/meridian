@@ -41,7 +41,7 @@
 import * as React from 'react';
 import { sName, operatorGroups, unpadLoc, INV_ORG_COORDS, STORE_NAMES } from '../constants.js';
 import { withAlpha } from '../utils/fmt.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import {
   loadUserSetting, saveUserSetting, loadInvCountSessions, saveRecommendation,
   loadOpenRecommendations, updateRecommendationOutcome,
@@ -715,21 +715,21 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
 
   // Cascading scope flexibility, continued -- the picker itself. Reuses the SAME LocationSelector
   // every other panel in this app uses (full All -> State -> Patch -> Store hierarchy, plus
-  // multi-select for an arbitrary set), with the real operatorGroups() map passed as its
-  // `customGroups` so "any group of operators" is a real tier (`level:'group'`), not a separate
-  // control -- one picker covers operator/state/patch/store/multi, per "check whether a helper
-  // exists before writing one." Default (`homeScope` unset, `{level:'all'}`) is every store this
-  // account's own RLS-scoped `ds` already covers -- the SAME real assignment it always showed,
-  // never narrower, never wider. Same local-first/cloud-confirm persistence pattern as
-  // operatorGroup/format above.
-  // Not memoized (cheap -- a handful of real operators) so a live org_config reload (same
-  // setLiveOperators() mechanism operatorPicker's own plain Object.keys(operatorGroups()) call
-  // already relies on, unmemoized, just below) is reflected immediately rather than frozen at
-  // this component's first render.
-  const operatorCustomGroups = Object.entries(operatorGroups() || {}).map(([name, locs]) => ({ id: name, name, locs }));
+  // multi-select for an arbitrary set). Default (`homeScope` unset, `{level:'all'}`) is every
+  // store this account's own RLS-scoped `ds` already covers -- the SAME real assignment it
+  // always showed, never narrower, never wider. Same local-first/cloud-confirm persistence
+  // pattern as operatorGroup/format above.
+  // 2026-12-14 (location-selector rollout) -- this used to fake "any group of operators" by
+  // passing operatorGroups() in AS `customGroups` (so it rendered under the Group tier,
+  // level:'group'), because buildLocationHierarchy had no real Operator tier yet. It does now
+  // (sourced the same live operatorOf() way, as its own `operators` tier) -- so this passes the
+  // REAL customGroups (ad hoc saved sets, e.g. "MRG Restaurants") instead and gets operator
+  // grouping for free from the tier that now exists for it, rather than overloading Group to
+  // mean two different things depending on which picker you're looking at.
+  const customGroups = useCustomLocationGroups();
   const homeScopeTree = React.useMemo(
-    () => buildLocationHierarchy(canFlexScope ? (scopedBrief.stores || []) : [], INV_ORG_COORDS, STORE_NAMES, operatorCustomGroups),
-    [canFlexScope, scopedBrief, operatorCustomGroups]);
+    () => buildLocationHierarchy(canFlexScope ? (scopedBrief.stores || []) : [], INV_ORG_COORDS, STORE_NAMES, customGroups),
+    [canFlexScope, scopedBrief, customGroups]);
   const [homeScope, setHomeScopeState] = React.useState(() => {
     try {
       const raw = localStorage.getItem(HOME_SCOPE_LS_KEY);
@@ -911,8 +911,8 @@ export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName,
     span({ style: { fontSize: 11, color: 'var(--text3,#6b7280)' } }, 'Viewing:'),
     h(LocationSelector, {
       stores: scopedBrief.stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-      customGroups: operatorCustomGroups, value: homeScope, onChange: setHomeScope,
-      variant: 'dropdown', multi: true,
+      customGroups, value: homeScope, onChange: setHomeScope,
+      variant: 'checklist', multi: true,
     }),
   );
 

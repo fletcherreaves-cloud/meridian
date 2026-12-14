@@ -21,7 +21,7 @@
 // when Monthly mode is picked.
 import * as React from 'react';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector, simpleSelectStyle } from '../components/PanelControls.js';
+import { LocationSelector, simpleSelectStyle, useCustomLocationGroups } from '../components/PanelControls.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
 import { loadQsrRawItemDetail } from '../lib/supabase.js';
@@ -214,6 +214,7 @@ function reportCSV(rows, mode) {
 
 export function CountTimingReportModal({ stores, rawDetail, period, onClose }) {
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [mode, setMode] = useState('latest');
   const [trendN, setTrendN] = useState(3);
   const [trendPeriods, setTrendPeriods] = useState({}); // period -> rawDetail rows, fetched on demand
@@ -288,7 +289,7 @@ export function CountTimingReportModal({ stores, rawDetail, period, onClose }) {
     // was hardcoded to Object.keys(STORE_NAMES) (every company store), independent of the real
     // `stores` prop this modal receives -- a simulated lower role could still see every other
     // store's name listed as a selectable option. Derive it from the real `stores` prop instead.
-    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locValue, onChange: setLocValue, mode: 'full', variant: 'dropdown', multi: true }),
+    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true }),
     h('select', {
       value: mode, onChange: e => setMode(e.target.value),
       style: simpleSelectStyle,

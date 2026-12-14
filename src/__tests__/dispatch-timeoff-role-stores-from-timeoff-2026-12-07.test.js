@@ -17,6 +17,10 @@ import { act } from 'react';
 
 const fromMock = vi.fn();
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { from: (...a) => fromMock(...a) },
   writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
 }));

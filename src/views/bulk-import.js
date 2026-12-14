@@ -45,7 +45,7 @@ import {
 } from '../engine/bulk-onboarding.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
 import { exportReportCSV } from '../utils/report-export.js';
 
@@ -148,7 +148,7 @@ function rowEligibility(row) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // One row's editor card
 // ═══════════════════════════════════════════════════════════════════════════════
-function ImportRow({ row, onEdit }) {
+function ImportRow({ row, onEdit, customGroups }) {
   const { status, diffs, storeUnset } = useMemo(() => rowEligibility(row), [row]);
   const noEmail = !row.email;
   const needsAck = status === 'needs_ack';
@@ -205,8 +205,8 @@ function ImportRow({ row, onEdit }) {
       h(SegmentedPills, { value: row.storeScope, onChange: v => setField({ storeScope: v }), options: scopeOptions }),
       row.storeScope === 'custom' && div({ style: { marginTop: 6 } },
         h(LocationSelector, {
-          stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-          mode: 'full', variant: 'dropdown', multi: true, value: { level: 'multi', ids: row.locs || [] },
+          stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+          mode: 'full', variant: 'checklist', multi: true, value: { level: 'multi', ids: row.locs || [] },
           // The inner picker's own "All" pill switches this ROW to scope:'all' outright (same
           // meaning, no giant explicit loc list carried under 'custom') rather than being treated
           // as just another multi-select value.
@@ -234,6 +234,11 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
   const [duplicateEmails, setDuplicateEmails] = useState(_draft?.duplicateEmails || []);
   const [rows, setRows] = useState(_draft?.rows || []); // null until first parse
   const [parsed, setParsed] = useState(!!_draft);
+  // Hoisted here, not inside ImportRow (owner ask: location-selector rollout, 2026-12-14) --
+  // ImportRow renders once per staged person, and useCustomLocationGroups() fires its own
+  // Supabase load on mount, so calling it per-row would mean one load per row instead of one
+  // for the whole review table.
+  const customGroups = useCustomLocationGroups();
   const [restoredNotice, setRestoredNotice] = useState(!!_draft);
   const [staging, setStaging] = useState(false);
   const [stageSummary, setStageSummary] = useState('');
@@ -434,7 +439,7 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
           `${duplicateEmails.length} duplicate email${duplicateEmails.length === 1 ? '' : 's'} in the file — kept the last occurrence of each.`),
         loadingCtx && div({ style: { fontSize: 11, color: 'var(--text3)' } }, 'Checking against existing users and staged invites…'),
         div({ style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-          rows.map((row, i) => h(ImportRow, { key: row.key, row, onEdit: next => updateRow(i, next) }))),
+          rows.map((row, i) => h(ImportRow, { key: row.key, row, customGroups, onEdit: next => updateRow(i, next) }))),
         div({ style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
           div({ style: { fontSize: 11, color: 'var(--text3)' } },
             `${counts.ready} ready · ${counts.needsAck} need acknowledgment · ${counts.noop} already up to date · ${counts.blocked} need a store or email`),

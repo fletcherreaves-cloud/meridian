@@ -10,6 +10,12 @@
 // sentinel ['all']) that buildReport/exportCSV already read — same pattern this repo's
 // panel-contract.md §3 documents for above-store-onepager.js's scopeToSelectorValue/
 // selectorValueToScope.
+//
+// 2026-12-14 UPDATE (location-selector rollout) — this exact call site (mode:'full',
+// variant:'pills', multi:true) converted again, to variant:'checklist' (circle rows), per the
+// owner's "make sure they both have the circle selection options" ask. Updated this test's
+// assertions from pill-button text to the checklist's circle-row shape; the underlying wiring
+// (selLocs/CSV filename) this test actually proves is unchanged.
 import { describe, it, expect, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -44,15 +50,17 @@ describe('DateRangeReport LOCATIONS row uses the real LocationSelector, not a ha
     const ds = { loaded: true, storeIds: ['3708', '6178'] };
     const m = mount({ stores: STORES, ds, settings: {}, userEvents: {}, onClose: () => {} });
     const buttons = [...m.container.querySelectorAll('button')].map(b => b.textContent);
-    // LocationSelector's own fixed label, not the old hand-rolled "All Stores" text.
-    expect(buttons).toContain('All Locations');
+    // The checklist variant's own fixed toolbar labels, not the old hand-rolled "All Stores" text.
+    expect(buttons).toContain('All');
     expect(buttons).not.toContain('All Stores');
-    // Real state tier, which the old flat `stores.map` row never had at all.
-    expect(buttons).toContain('OK');
-    expect(buttons).toContain('FL');
-    // Individual store pills still present (storeLabel renders "loc — name").
-    expect(buttons.some(t => t.includes('3708'))).toBe(true);
-    expect(buttons.some(t => t.includes('6178'))).toBe(true);
+    // Real state tier (a group header, not a pill button, in the checklist variant), which the
+    // old flat `stores.map` row never had at all.
+    expect(m.container.textContent).toContain('OK');
+    expect(m.container.textContent).toContain('FL');
+    // Individual store circle rows still present (storeLabel renders "loc — name").
+    const storeRows = [...m.container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    expect(storeRows.some(r => r.textContent.includes('3708'))).toBe(true);
+    expect(storeRows.some(r => r.textContent.includes('6178'))).toBe(true);
     unmount(m);
   });
 
@@ -69,9 +77,10 @@ describe('DateRangeReport LOCATIONS row uses the real LocationSelector, not a ha
     const clicks = [];
     HTMLAnchorElement.prototype.click = function () { clicks.push(this.download); };
 
-    const storeBtn = [...m.container.querySelectorAll('button')].find(b => (b.textContent || '').includes('6178'));
-    expect(storeBtn, 'store pill for 6178 not found').toBeTruthy();
-    await act(async () => { storeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const storeRow = [...m.container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes('6178'));
+    expect(storeRow, 'store circle row for 6178 not found').toBeTruthy();
+    await act(async () => { storeRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
     const genBtn = [...m.container.querySelectorAll('button')].find(b => b.textContent.includes('Generate Report'));
     await act(async () => {

@@ -13,6 +13,10 @@ import { lastClosedBusinessDay } from '../utils/date.js';
 const loadUserSettingMock = vi.fn();
 const saveUserSettingMock = vi.fn();
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel that uses
+  // LocationSelector's checklist variant (curated-home.js's own scope picker included).
+  loadCustomLocationGroups: async () => [],
   loadUserSetting: (...args) => loadUserSettingMock(...args),
   saveUserSetting: (...args) => saveUserSettingMock(...args),
   // Task #125/#128 -- HuddleNarrative also loads count-cycle session history on mount; none of

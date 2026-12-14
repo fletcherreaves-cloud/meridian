@@ -11,7 +11,8 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { lastClosedBusinessDay } from '../utils/date.js';
-import { supervisorOf } from '../constants.js';
+import { supervisorOf, operatorOf } from '../constants.js';
+import { loadCustomLocationGroups } from '../lib/supabase.js';
 import { Z } from './ModalShell.js';
 
 const h = React.createElement;
@@ -207,6 +208,15 @@ export function DateRangeControl({ presets = DATE_RANGE_PRESETS, value, onChange
 // `stores` so a group referencing a now-removed/renamed store doesn't surface a dangling id.
 // Optional and additive — every existing caller that doesn't pass it gets byte-identical
 // behavior (tree.groups is simply []).
+// Operator tier (task: location-selector rollout, 2026-12-14 — owner ask: "add all the patches
+// and operator groups and any other grouping we have"). Sourced from constants.js's LIVE
+// operatorOf() (same live-or-seed resolver admin.js/analytics.js/store-dash.js already read for
+// the 'operator' grouping mode in location-groups.js's buildGroupSections) — never a static
+// re-derivation. Unlike State/Patch above, Operator doesn't depend on invOrgCoords having a
+// `meta` entry for the loc at all (operatorGroups() is its own flat map keyed by loc, nothing to
+// do with INV_ORG_COORDS), so it's computed outside the `if (!meta) return` early-exit that
+// State/Patch are gated behind — a store missing from invOrgCoords can still have a real
+// operator and shouldn't lose that tier just because it has no state/patch meta.
 export function buildLocationHierarchy(stores, invOrgCoords, storeNames, customGroups) {
   const locs = (stores || [])
     .map((s) => String(s.loc))
@@ -216,7 +226,10 @@ export function buildLocationHierarchy(stores, invOrgCoords, storeNames, customG
 
   const byState = {};
   const byPatch = {};
+  const byOperator = {};
   locs.forEach((l) => {
+    const op = operatorOf(l);
+    if (op) (byOperator[op] ||= []).push(l);
     const meta = invOrgCoords?.[l];
     if (!meta) return;
     (byState[meta.state] ||= []).push(l);
@@ -226,11 +239,25 @@ export function buildLocationHierarchy(stores, invOrgCoords, storeNames, customG
 
   const states = Object.keys(byState).sort().map((id) => ({ id, label: id, locs: byState[id] }));
   const patches = Object.keys(byPatch).sort().map((id) => ({ id, label: id, locs: byPatch[id] }));
+  const operators = Object.keys(byOperator).sort().map((id) => ({ id, label: id, locs: byOperator[id] }));
   const groups = (customGroups || [])
     .map((g) => ({ id: g.id, label: g.name, locs: (g.locs || []).filter((l) => locSet.has(String(l))) }))
     .filter((g) => g.locs.length);
 
-  return { locs, states, patches, groups, storeLabel: (l) => (storeNames?.[l] ? l + ' — ' + storeNames[l] : l) };
+  return { locs, states, patches, operators, groups, storeLabel: (l) => (storeNames?.[l] ? l + ' — ' + storeNames[l] : l) };
+}
+
+// Shared customGroups loader (task: location-selector rollout, 2026-12-14) — every call site
+// that wants custom groups available in its LocationSelector was about to copy-paste the same
+// useState+useEffect+loadCustomLocationGroups() triplet store-dash.js/store-analytics.js already
+// had independently. One hook, one place to fix if the load semantics ever change. Read-only —
+// a caller that also needs to EDIT groups (the two Enterprise Overview pencil/trash entry points,
+// the Settings manager) still owns its own addLocationGroup/saveCustomLocationGroups wiring;
+// this only covers the "make groups selectable here" half every other panel needs.
+export function useCustomLocationGroups() {
+  const [groups, setGroups] = React.useState([]);
+  React.useEffect(() => { loadCustomLocationGroups().then(setGroups).catch(() => {}); }, []);
+  return groups;
 }
 
 // Pure: a LocationSelector {level,id} value <-> the single flat string an HTML <select> option
@@ -300,6 +327,18 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
     // changes from a native listbox to a clickable row with a round indicator, filled when
     // selected. `mode==='store'` renders a flat list; `mode==='full'` groups rows by state (same
     // grouping the dropdown variant's <optgroup>s already use).
+    //
+    // 2026-12-14 (owner's own correction of the location-selector request, read as the
+    // controlling spec over his first message): "make sure they BOTH have the circle selection
+    // options beside each store OR GROUP" -- the quick-add select above stays exactly as it was
+    // (that part he said is fine), but Patch/Operator/Group each ALSO get their own section of
+    // circle rows now, same visual language as the per-store row below (round indicator, filled
+    // when the whole tier's member locs are all selected, click toggles the whole set via the
+    // same toggleLocs() a quick-add pick already used -- same "is this group fully selected"
+    // predicate the single-pick pills branch's own tier rows use further down this file:
+    // `g.locs.every(l=>ids.includes(l))`). Only for mode!=='store' (a store-only picker's tree
+    // has nothing in these tiers worth a circle row for, same gate the quick-add select already
+    // used).
     if (variant === 'checklist') {
       const quickAdd = (e) => {
         const raw = e.target.value;
@@ -309,35 +348,65 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         const level = raw.slice(0, i), id = raw.slice(i + 1);
         const group = level === 'state' ? tree.states.find((s) => s.id === id)
           : level === 'patch' ? tree.patches.find((p) => p.id === id)
+          : level === 'operator' ? (tree.operators || []).find((o) => o.id === id)
           : (tree.groups || []).find((g) => g.id === id);
         if (group) toggleLocs(group.locs);
       };
+      const circleIndicator = (on) => span({ style: {
+        width: 16, height: 16, borderRadius: '50%', flexShrink: 0, boxSizing: 'border-box',
+        border: '1.5px solid ' + (on ? 'var(--accent,#f5bc00)' : 'var(--bdr2)'),
+        background: on ? 'var(--accent,#f5bc00)' : 'transparent',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+      } }, on ? span({ style: { width: 6, height: 6, borderRadius: '50%', background: '#000' } }) : null);
       const row = (l) => {
         const on = ids.includes(l);
         return div({
-          key: l, onClick: () => toggleLocs([l]), role: 'checkbox', 'aria-checked': on,
+          key: l, onClick: () => toggleLocs([l]), role: 'checkbox', 'aria-checked': on, 'data-kind': 'store',
           style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12.5, color: 'var(--text)' },
           onMouseEnter: e => { e.currentTarget.style.background = 'var(--surf2)'; },
           onMouseLeave: e => { e.currentTarget.style.background = 'transparent'; },
         },
-          span({ style: {
-            width: 16, height: 16, borderRadius: '50%', flexShrink: 0, boxSizing: 'border-box',
-            border: '1.5px solid ' + (on ? 'var(--accent,#f5bc00)' : 'var(--bdr2)'),
-            background: on ? 'var(--accent,#f5bc00)' : 'transparent',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          } }, on ? span({ style: { width: 6, height: 6, borderRadius: '50%', background: '#000' } }) : null),
+          circleIndicator(on),
           span(null, tree.storeLabel(l)),
         );
       };
+      // A circle row for a whole Patch/Operator/Group member -- same shape as row() above, but
+      // toggles every loc in the tier member at once and reflects "fully selected", not "this
+      // one loc selected". `data-kind` (distinct from the store row's) lets a test (or a future
+      // reader) tell "a row for one store" from "a row for a whole tier" without relying on
+      // label text — real seeded Patch/Operator data exists for every real store loc, so a test
+      // fixture using real loc ids will ALWAYS also render tier rows now; a bare
+      // `[role="checkbox"]` count is no longer "just the stores" the way it was before this tier
+      // rendering existed (caught by this task's own update to
+      // dispatch-location-selector-checklist-2026-12-08.test.js).
+      const tierRow = (g, keyPrefix, kind) => {
+        const on = g.locs.length > 0 && g.locs.every((l) => ids.includes(l));
+        return div({
+          key: keyPrefix + g.id, onClick: () => toggleLocs(g.locs), role: 'checkbox', 'aria-checked': on, 'data-kind': kind,
+          style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12.5, color: 'var(--text)' },
+          onMouseEnter: e => { e.currentTarget.style.background = 'var(--surf2)'; },
+          onMouseLeave: e => { e.currentTarget.style.background = 'transparent'; },
+        },
+          circleIndicator(on),
+          span(null, g.label + ' (' + g.locs.length + ')'),
+        );
+      };
+      const tierLabel = (text) => div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', padding: '4px 8px' } }, text);
+      const tierSection = (label, items, keyPrefix, kind) => (items && items.length)
+        ? div({ key: 'tier-' + keyPrefix }, tierLabel(label), items.map((g) => tierRow(g, keyPrefix, kind)))
+        : null;
+      const hasTiers = mode !== 'store' && ((tree.patches.length || 0) + (tree.operators?.length || 0) + (tree.groups?.length || 0) > 0);
       return div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
         div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-          mode !== 'store' && (tree.states.length || tree.patches.length || tree.groups?.length)
+          mode !== 'store' && (tree.states.length || tree.patches.length || tree.operators?.length || tree.groups?.length)
             ? h('select', { value: '', onChange: quickAdd, title: 'Add/remove a whole group at once', style: _selectStyle },
                 h('option', { value: '' }, '+ Add group…'),
                 tree.states.length ? h('optgroup', { label: 'By State' },
                   ...tree.states.map((s) => h('option', { key: 'qst-' + s.id, value: `state:${s.id}` }, s.label))) : null,
                 tree.patches.length ? h('optgroup', { label: 'By Patch' },
                   ...tree.patches.map((p) => h('option', { key: 'qpt-' + p.id, value: `patch:${p.id}` }, p.label))) : null,
+                tree.operators?.length ? h('optgroup', { label: 'By Operator' },
+                  ...tree.operators.map((o) => h('option', { key: 'qop-' + o.id, value: `operator:${o.id}` }, o.label))) : null,
                 tree.groups?.length ? h('optgroup', { label: 'Groups' },
                   ...tree.groups.map((g) => h('option', { key: 'qgr-' + g.id, value: `group:${g.id}` }, '🔧 ' + g.label))) : null,
               )
@@ -346,7 +415,13 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
           btn({ style: _pillStyle(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'Clear'),
           span({ style: { fontSize: 10, color: 'var(--text3)' } }, isAll ? 'All stores' : `${ids.length} selected`),
         ),
-        div({ style: { maxHeight: 220, overflowY: 'auto', border: '.5px solid var(--bdr)', borderRadius: 8, padding: 4 } },
+        div({ style: { maxHeight: 280, overflowY: 'auto', border: '.5px solid var(--bdr)', borderRadius: 8, padding: 4 } },
+          hasTiers ? div({ key: 'tiers' },
+            tierSection('Patch', tree.patches, 'pt-', 'patch'),
+            tierSection('Operator', tree.operators, 'op-', 'operator'),
+            tierSection('Group', tree.groups, 'gr-', 'group'),
+            tierLabel('Store'),
+          ) : null,
           mode === 'store'
             ? tree.locs.map(row)
             : tree.states.map((s) => div({ key: 'g-' + s.id },
@@ -372,6 +447,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         const level = raw.slice(0, i), id = raw.slice(i + 1);
         const group = level === 'state' ? tree.states.find((s) => s.id === id)
           : level === 'patch' ? tree.patches.find((p) => p.id === id)
+          : level === 'operator' ? (tree.operators || []).find((o) => o.id === id)
           : (tree.groups || []).find((g) => g.id === id);
         if (group) toggleLocs(group.locs);
       };
@@ -386,13 +462,15 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
             : tree.states.map((s) => h('optgroup', { key: 'st-' + s.id, label: s.label },
                 ...s.locs.map((l) => h('option', { key: l, value: l }, tree.storeLabel(l))))),
         ),
-        mode !== 'store' && (tree.states.length || tree.patches.length || tree.groups?.length)
+        mode !== 'store' && (tree.states.length || tree.patches.length || tree.operators?.length || tree.groups?.length)
           ? h('select', { value: '', onChange: quickAdd, title: 'Add/remove a whole group at once', style: _selectStyle },
               h('option', { value: '' }, '+ Add group…'),
               tree.states.length ? h('optgroup', { label: 'By State' },
                 ...tree.states.map((s) => h('option', { key: 'qst-' + s.id, value: `state:${s.id}` }, s.label))) : null,
               tree.patches.length ? h('optgroup', { label: 'By Patch' },
                 ...tree.patches.map((p) => h('option', { key: 'qpt-' + p.id, value: `patch:${p.id}` }, p.label))) : null,
+              tree.operators?.length ? h('optgroup', { label: 'By Operator' },
+                ...tree.operators.map((o) => h('option', { key: 'qop-' + o.id, value: `operator:${o.id}` }, o.label))) : null,
               tree.groups?.length ? h('optgroup', { label: 'Groups' },
                 ...tree.groups.map((g) => h('option', { key: 'qgr-' + g.id, value: `group:${g.id}` }, '🔧 ' + g.label))) : null,
             )
@@ -423,6 +501,12 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         ...tree.patches.map((p) => btn({
           key: 'pt-' + p.id, style: _pillStyle(p.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(p.locs),
         }, p.label)),
+      ) : null,
+      mode !== 'store' && (tree.operators || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        _tierLabel('Operator'),
+        ...(tree.operators || []).map((o) => btn({
+          key: 'op-' + o.id, style: _pillStyle(o.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(o.locs),
+        }, o.label)),
       ) : null,
       mode !== 'store' && (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         _tierLabel('Group'),
@@ -456,6 +540,11 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         ...tree.states.map((s) => h('option', { key: 'st-' + s.id, value: `state:${s.id}` }, s.label))) : null,
       tree.patches.length ? h('optgroup', { label: 'By Patch' },
         ...tree.patches.map((p) => h('option', { key: 'pt-' + p.id, value: `patch:${p.id}` }, p.label))) : null,
+      // Operator tier (2026-12-14 — same reasoning as the Groups optgroup just below: the
+      // pill-mode render further down already has an Operator row, so leaving this native-select
+      // branch without one would be the same silent-gap bug the 2026-11-02 Groups fix closed.
+      tree.operators?.length ? h('optgroup', { label: 'By Operator' },
+        ...tree.operators.map((o) => h('option', { key: 'op-' + o.id, value: `operator:${o.id}` }, o.label))) : null,
       // Custom saved groups (2026-11-01 — see buildLocationHierarchy's own comment). Missing
       // from this branch until now: the pill-mode render below already includes a group pill
       // per tree.groups, so a panel converted to variant:'dropdown' while also passing
@@ -548,6 +637,12 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         key: 'pt-' + p.id, style: _pillStyle(value?.level === 'patch' && value?.id === p.id), onClick: () => pick('patch', p.id),
       }, p.label)),
     ) : null,
+    (tree.operators || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+      _tierLabel('Operator'),
+      ...tree.operators.map((o) => btn({
+        key: 'op-' + o.id, style: _pillStyle(value?.level === 'operator' && value?.id === o.id), onClick: () => pick('operator', o.id),
+      }, o.label)),
+    ) : null,
     (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('Group'),
       ...tree.groups.map((g) => btn({
@@ -570,6 +665,7 @@ export function locationSelectorLocs(value, tree) {
   if (!value || value.level === 'all') return tree.locs;
   if (value.level === 'state') return (tree.states.find((s) => s.id === value.id) || {}).locs || [];
   if (value.level === 'patch') return (tree.patches.find((p) => p.id === value.id) || {}).locs || [];
+  if (value.level === 'operator') return (tree.operators || []).find((o) => o.id === value.id)?.locs || [];
   if (value.level === 'group') return (tree.groups || []).find((g) => g.id === value.id)?.locs || [];
   if (value.level === 'store') return value.id ? [value.id] : [];
   // multi (2026-11-02) — an explicit, arbitrary loc list from the `multi:true` picker. Filtered

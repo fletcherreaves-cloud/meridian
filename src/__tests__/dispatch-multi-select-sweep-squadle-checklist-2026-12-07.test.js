@@ -9,8 +9,14 @@
 // aggregate across the chosen scope, so an arbitrary custom combination of stores is a real,
 // valuable selection here.
 //
-// Renders the REAL SquadleChecklistPanel, picks 2 of 3 real stores in the dropdown multi-select,
-// and confirms the per-store rollup table narrows to exactly those two.
+// Renders the REAL SquadleChecklistPanel, picks 2 of 3 real stores, and confirms the per-store
+// rollup table narrows to exactly those two.
+//
+// 2026-12-14 UPDATE (location-selector rollout) -- this panel's LocationSelector converted from
+// variant:'dropdown' (a native <select multiple>) to variant:'checklist' (circle rows), so the
+// picking mechanism below changed from driving a <select>'s .selected/change event to clicking
+// each store's own circle row. The assertion this test exists for (narrows the rollup to exactly
+// the picked stores) is unchanged.
 import { describe, it, expect, afterEach } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -51,21 +57,18 @@ describe('SquadleChecklistPanel -- multi:true (multi-select sweep, 2026-12-07)',
     expect(container.textContent).toContain('5183 — Chickasha-So 4th');
     expect(container.textContent).toContain('6178 — Chipley-St Rd 77');
 
-    const select = container.querySelector('select[multiple]');
-    expect(select, 'dropdown multi-select not found').toBeTruthy();
-    const opt3708 = [...select.options].find(o => o.value === '3708');
-    const opt5183 = [...select.options].find(o => o.value === '5183');
-    expect(opt3708 && opt5183, 'expected store options not found in the multi-select').toBeTruthy();
-    opt3708.selected = true;
-    opt5183.selected = true;
-    act(() => { select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const row3708 = storeRows.find(r => r.textContent.includes('3708 — Ardmore-Broadway'));
+    const row5183 = storeRows.find(r => r.textContent.includes('5183 — Chickasha-So 4th'));
+    expect(row3708 && row5183, 'expected store circle rows not found').toBeTruthy();
+    act(() => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    act(() => { row5183.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
-    // The multi-select's own <option> list legitimately still lists every store as a pickable
-    // candidate even once narrowed, so strip the <select> subtrees before the "not rendered"
-    // check (same caveat dispatch-sweep-panel-contract-visit-readiness-multi-2026-12-01.test.js's
-    // own multi-select test documents).
+    // The checklist's own row list legitimately still lists every store as a pickable candidate
+    // even once narrowed, so strip those rows before the "not rendered" check (same caveat the
+    // old native-<select> version of this test documented for its <option> list).
     const clone = container.cloneNode(true);
-    clone.querySelectorAll('select').forEach(s => s.remove());
+    clone.querySelectorAll('select, [role="checkbox"]').forEach(s => s.remove());
     expect(clone.textContent).toContain('3708 — Ardmore-Broadway');
     expect(clone.textContent).toContain('5183 — Chickasha-So 4th');
     expect(clone.textContent).not.toContain('6178 — Chipley-St Rd 77');

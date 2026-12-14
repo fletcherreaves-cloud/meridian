@@ -206,6 +206,10 @@ const AUDIT_ROWS = [
 ];
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadTimeOffAuditLog: vi.fn().mockResolvedValue(AUDIT_ROWS),
   decideTimeOffRequest: vi.fn().mockResolvedValue({ error: null }),
   decideBalanceChangeRequest: vi.fn().mockResolvedValue({ error: null }),
