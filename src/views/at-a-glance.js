@@ -754,6 +754,16 @@ function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
   const todayRows = React.useMemo(() => (darRows || []).filter(r => r && r.dt === todayStr), [darRows, todayStr]);
   const intraday = React.useMemo(() => intradayPace(todayRows), [todayRows]);
   const period = React.useMemo(() => allLocs.length ? periodPace(ds, allLocs) : null, [ds, allLocs]);
+  // v6.088 root-caused WHY Hourly/Daily are null (intradayPace needs QSRSoft's own
+  // proj_sales_dollars/proj_total_transactions, which only tier-1 rows carry — the Nov 17
+  // compliance pause means every row since is tier-2 LifeLenz or tier-3 manual fallback, neither
+  // of which has ever had an hourly $ plan field) but still just rendered a bare "—", same as
+  // every other "no error, no placeholder, no explanation" case this exact root cause produced
+  // elsewhere (fixed on Signals/Live Ops in finding-liveops-plan-unavailable-banner-2026-12-13.md
+  // via the same `_src` tag check). Owner flagged this tile specifically on 2026-12-14 without
+  // that explanation having been carried over here — same fix, same tag, this component.
+  const allFallback = todayRows.length > 0 && todayRows.every(r => r._src === 'lifelenz' || r._src === 'manual');
+  const planPausedSub = 'QSRSoft hourly plan paused since Nov 17 — LifeLenz fallback has no $ plan field';
 
   const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
   const head = cardHead({ icon: '⏱', title: 'Tracking to Plan', subtitle: 'District $ pacing vs plan — hourly, daily, weekly, monthly, YTD' });
@@ -761,16 +771,17 @@ function TrackingToPlanTile({ ds, stores, darRows, onNav }) {
   if (!period && !intraday) return card(head, div({ style: { padding: 16, fontSize: 11, color: 'var(--text3,#6b7280)', textAlign: 'center' } }, 'No sales or projection data loaded yet.'));
 
   const paceColor = p => p == null ? 'var(--text3)' : p >= 100 ? '#10b981' : p >= 95 ? '#d97706' : '#ef4444';
-  const cell = (label, pct, sub) => div({ key: label, style: { flex: '1 1 0', minWidth: 86, padding: '8px 10px', borderRight: '.5px solid var(--bdr)' } },
+  const cell = (label, pct, sub, display) => div({ key: label, style: { flex: '1 1 0', minWidth: 86, padding: '8px 10px', borderRight: '.5px solid var(--bdr)' } },
     div({ style: { fontSize: 9, color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, label),
-    div({ style: { fontSize: 16, fontWeight: 800, fontFamily: 'var(--mono)', color: paceColor(pct), marginTop: 2 } }, pct == null ? '—' : Math.round(pct) + '%'),
+    div({ style: { fontSize: display ? 11 : 16, fontWeight: 800, fontFamily: display ? 'inherit' : 'var(--mono)', color: paceColor(pct), marginTop: 2 } }, display || (pct == null ? '—' : Math.round(pct) + '%')),
     sub && div({ style: { fontSize: 8.5, color: 'var(--text3)', marginTop: 1 } }, sub));
 
   const money = n => '$' + Math.round(n || 0).toLocaleString();
+  const dailyPct = intraday && intraday.fullProj > 0 ? (intraday.projectedEOD / intraday.fullProj * 100) : null;
   return card(head,
     div({ style: { display: 'flex', flexWrap: 'wrap' } },
-      cell('Hourly', intraday?.pacePct, intraday ? money(intraday.doneActual) + ' so far' : null),
-      cell('Daily', intraday && intraday.fullProj > 0 ? (intraday.projectedEOD / intraday.fullProj * 100) : null, intraday ? 'proj. ' + money(intraday.projectedEOD) + ' EOD' : null),
+      cell('Hourly', intraday?.pacePct, intraday ? money(intraday.doneActual) + ' so far' : (allFallback ? planPausedSub : null), (!intraday && allFallback) ? 'paused' : null),
+      cell('Daily', dailyPct, intraday ? 'proj. ' + money(intraday.projectedEOD) + ' EOD' : (allFallback ? planPausedSub : null), (dailyPct == null && allFallback) ? 'paused' : null),
       cell('Weekly', period?.weekly?.pacePct, period ? money(period.weekly.actual) + ' of ' + money(period.weekly.plan) : null),
       cell('Monthly', period?.monthly?.pacePct, period ? money(period.monthly.actual) + ' of ' + money(period.monthly.plan) : null),
       cell('YTD', period?.ytd?.pacePct, period ? money(period.ytd.actual) + ' of ' + money(period.ytd.plan) : null)),
@@ -1480,6 +1491,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   },[]);
   const [showSecCfg,setShowSecCfg] = React.useState(false);
   const [lbMetric,setLbMetric] = React.useState('sales'); // leaderboard selected metric
+  const [pulseView,setPulseView] = React.useState('bullet'); // District Pulse selected chart view (bullet/scorecard/gauge)
   const saveSecs = s=>{setSecs(s);try{localStorage.setItem('mf_kpi_secs',JSON.stringify(s));}catch{};saveUserSetting('kpi_secs',s).catch(()=>{});};
   // ── Per-section collapse (mobile, session-only) ───────────────
   const [collapsedSecs, setCollapsedSecs] = React.useState({});
@@ -2584,7 +2596,25 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const s=f=>sumOf(ctrlScoped,f);
     // Field names match exactly what parseCtrlData stores. T-Reds/Promo/Cash O/S are SIGNED,
     // zero-legitimate fields (anyMode=true) — a real 0% is a good result, not "no data" (2026-08-04).
+    // 🔴 FOUND LIVE 2026-12-14 (owner report: Controls & Integrity showing T-Red After/Before %
+    // AND Count all blank/zero at once, a step further than the 2026-12-13 count-vs-pct mismatch
+    // mapOpsCashSheetRow already fixed). Measured directly (service-role REST): qsr_cash_sheet
+    // (ctrlAuto's ONLY source for tRedAPct/tRedBPct/tRedACnt/tRedBCnt — see the opsCashRows layer
+    // above) has zero rows after 2026-11-17, same QSRSoft-ops-pull compliance pause as
+    // qsr_daily_activity. Unlike Cash O/S %/Promo %/Refunds/POS Overrings (which also land on
+    // ctrlAuto rows via the still-fresh EMAILED glimpseRows/cashRows layers), T-Red has no such
+    // fallback: the emailed cash_sheet_daily stream's own T-Red-shaped columns (tRedVoidCnt/
+    // tRedDeletedCnt, loadCash() in supabase.js) are a DIFFERENT metric (void/deleted transactions,
+    // not the "before/after manager correction" T-Red this tile shows) and were never wired here.
+    // So every ctrlScoped row has tRedAPct/tRedACnt/tRedBPct/tRedBCnt structurally undefined —
+    // `sumOf`'s `r.field||0` then confidently summed that absence to a real-looking "0" (the
+    // Count fields), while `avgOf`'s anyMode filter correctly dropped them to null → "—" (the %
+    // fields) — same "sum can't tell missing from zero" shape the Aug-2026 avgOf fix addressed,
+    // just on the opposite function this time. `hasTRed` lets the render layer tell "QSRSoft T-Red
+    // pull is paused, not 0 incidents" from a real future 0, instead of guessing from the numbers.
+    const hasTRed=ctrlScoped.some(r=>r.tRedAPct!=null||r.tRedACnt!=null||r.tRedBPct!=null||r.tRedBCnt!=null);
     return{
+      hasTRed,
       // T-Reds (correct field names)
       tRedBPct:a('tRedBPct',true),tRedBCnt:s('tRedBCnt'),
       tRedAPct:a('tRedAPct',true),tRedACnt:s('tRedACnt'),
@@ -4067,9 +4097,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             div({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',letterSpacing:'.5px',
               textTransform:'uppercase',marginBottom:5}},'Integrity Metrics'),
             [
-              {label:'T-Red After %',val:ctrlSec.tRedAPct,ok:ctrlSec.okTRedAPct,fl:ctrlSec.flTRedAPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
-              {label:'T-Red After Count',val:ctrlSec.tRedACnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
-              {label:'T-Red Before %',val:ctrlSec.tRedBPct,ok:ctrlSec.okTRedBPct,fl:ctrlSec.flTRedBPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
+              {label:'T-Red After %',val:ctrlSec.tRedAPct,ok:ctrlSec.okTRedAPct,fl:ctrlSec.flTRedAPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low',unavailable:!ctrlSec.hasTRed},
+              {label:'T-Red After Count',val:ctrlSec.tRedACnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low',unavailable:!ctrlSec.hasTRed},
+              {label:'T-Red Before %',val:ctrlSec.tRedBPct,ok:ctrlSec.okTRedBPct,fl:ctrlSec.flTRedBPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low',unavailable:!ctrlSec.hasTRed},
               {label:'Promo/Disc %',val:ctrlSec.promoPct,ok:ctrlSec.okPromoPct,fl:ctrlSec.flPromoPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
               {label:'Cash O/S %',val:ctrlSec.cashOSPct,ok:ctrlSec.okCashOSPct,fl:ctrlSec.flCashOSPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
               {label:'Cash O/S $',val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>(v<0?'(':'')+'$'+Math.abs(v).toFixed(2)+(v<0?')':''),goodDir:'low'},
@@ -4080,9 +4110,13 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               div({key:i,style:{display:'flex',alignItems:'center',gap:8,padding:'3px 0',
                 borderBottom:i<8?'.5px solid var(--bdr)':'none'}},
                 div({style:{fontSize:'9px',color:'var(--text3)',width:130,flexShrink:0}},row.label),
-                div({style:{fontSize:'10px',fontFamily:'var(--mono)',fontWeight:600,color:'var(--text)',width:64}},
-                  row.val!=null?row.fmt(row.val):'—'),
-                div({style:{flex:1}},MktBadge({ok:row.ok,fl:row.fl,fmt:row.fmt}))
+                div({style:{fontSize:'10px',fontFamily:'var(--mono)',fontWeight:600,
+                  color:row.unavailable?'var(--text3)':'var(--text)',width:64}},
+                  row.unavailable?'paused':(row.val!=null?row.fmt(row.val):'—')),
+                div({style:{flex:1}},row.unavailable
+                  ?span({style:{fontSize:'8px',color:'var(--text3)',fontStyle:'italic'}},
+                    'QSRSoft Cash Sheet pull paused since Nov 17 — no T-Red data from any source')
+                  :MktBadge({ok:row.ok,fl:row.fl,fmt:row.fmt}))
               )
             )
           ):div({style:{padding:'12px',textAlign:'center',color:'var(--text3)',fontSize:'10px'}},'No controls data — upload Operations Report'))
@@ -4297,88 +4331,105 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           const scoreTone=overallScore>=75?'good':overallScore>=50?'warn':'crit';
           const scoreFill={good:'var(--good-fill)',warn:'var(--warn-fill)',crit:'var(--crit-fill)'}[scoreTone];
           const scoreFillText={good:'var(--on-good-fill)',warn:'var(--on-gold-fill)',crit:'var(--on-crit-fill)'}[scoreTone];
-          const cx=100,cy=100,maxR=68;
-          const RAD=d=>d*Math.PI/180;
-          const pt=(a,r)=>[cx+r*Math.cos(RAD(a)),cy+r*Math.sin(RAD(a))];
-          const gPoly=r=>METRICS.map(m=>pt(m.angle,r)).map(([x,y])=>x.toFixed(1)+','+y.toFixed(1)).join(' ');
-          const dataPoly=METRICS.map(m=>pt(m.angle,maxR*m.score)).map(([x,y])=>x.toFixed(1)+','+y.toFixed(1)).join(' ');
+          // Dispatch #237 (2026-12-14): the radar forced five different-unit metrics onto one
+          // shared ring (a missing metric just dented the polygon instead of reading as "no
+          // data"), so three alternatives were mocked up for comparison
+          // (memory artifact "District Pulse — chart alternatives"). Owner call: use all three,
+          // user-selectable, rather than pick a single winner — so this is a tab switcher, not a
+          // replacement-by-one. All three read off the same METRICS/overallScore computed above;
+          // none of them re-derive the numbers.
+          const barRow=(m,i,compact)=>{
+            const pct=Math.round(m.score*100);
+            const barClr=pct>=75?'#10b981':pct>=50?'var(--warn)':'var(--crit)';
+            return div({key:'row'+i,style:{display:'flex',alignItems:'center',gap:compact?8:10,
+              padding:compact?'6px 0':'8px 0',
+              borderBottom:i<METRICS.length-1?'.5px dashed var(--bdr)':'none'}},
+              div({style:{width:compact?18:96,flex:'none',fontSize:'10px'}},
+                compact?span({style:{display:'inline-block',width:8,height:8,borderRadius:'50%',background:barClr}})
+                       :(m.icon+' '+m.label)),
+              compact&&div({style:{width:72,flex:'none',fontSize:'9px',fontWeight:700,color:'var(--text)'}},m.short),
+              div({style:{flex:1,position:'relative',height:compact?8:10,background:'var(--surf3)',
+                borderRadius:compact?4:5,overflow:'hidden'}},
+                div({style:{position:'absolute',left:0,top:0,height:'100%',width:pct+'%',
+                  background:barClr,borderRadius:compact?4:5,transition:'width .6s ease'}})
+              ),
+              div({style:{width:compact?112:132,flex:'none',textAlign:'right',fontSize:'9px',fontFamily:'monospace'}},
+                span({style:{color:barClr,fontWeight:700}},m.display),
+                span({style:{color:'var(--text3)',marginLeft:4,fontFamily:'inherit'}},m.hint.replace('Target: ',''))
+              )
+            );
+          };
+          const kpiCard=(m,i)=>{
+            const pct=Math.round(m.score*100);
+            const barClr=pct>=75?'#10b981':pct>=50?'var(--warn)':'var(--crit)';
+            return div({key:'kpi'+i,style:{padding:'10px 12px',borderLeft:'3px solid '+barClr,
+              background:'var(--surf2)',borderRadius:6}},
+              div({style:{fontSize:'8px',color:'var(--text3)',fontWeight:700,letterSpacing:'.5px',
+                textTransform:'uppercase'}},m.icon+' '+m.label),
+              div({style:{fontSize:'18px',fontWeight:800,marginTop:4,fontFamily:'monospace',color:barClr}},m.display),
+              div({style:{fontSize:'7px',color:'var(--text3)',marginTop:3}},m.hint)
+            );
+          };
+          const PULSE_TABS=[['bullet','📊 Bullet Graph'],['scorecard','🗂 Scorecard'],['gauge','🎯 Gauge']];
           return div({style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,overflow:'hidden'}},
             tileHead({icon:'🎯',label:'District Pulse',id:'radar',extra:[
-              // The radar composites five metrics off FOUR different sources (sales/labor =
-              // labInRange, OEPE = svcEffective, T-Reds = ctrlEffective, FOB = fobAuto), which
-              // can span different windows. Tag their union — the honest outer span of
-              // everything feeding the shape — rather than picking one and implying the rest
-              // match it.
+              // The underlying numbers composite five metrics off FOUR different sources
+              // (sales/labor = labInRange, OEPE = svcEffective, T-Reds = ctrlEffective,
+              // FOB = fobAuto), which can span different windows. Tag their union — the honest
+              // outer span of everything feeding the score — rather than picking one and
+              // implying the rest match it. Unchanged by the chart-view switch below.
               _spanTag([...labInRange,...(svcEffective.rows||[]),...(ctrlEffective.rows||[]),...(fobAuto||[])]),
               span({style:{fontSize:'9px',color:'var(--text3)',marginRight:4}},'Performance vs Targets'),
             ]}),
-            !collapsedSecs['radar']&&div({style:{padding:'12px',display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}},
-              // SVG Radar
-              div({style:{flex:'0 0 auto',position:'relative'}},
-                h('svg',{viewBox:'0 0 200 200',style:{width:180,height:180}},
-                  // Background pentagons
-                  ...[1,.67,.33].map((pct,gi)=>
-                    h('polygon',{key:'g'+gi,points:gPoly(maxR*pct),
-                      fill:'none',stroke:'var(--bdr)',strokeWidth:.5})
-                  ),
-                  // Axis spokes
-                  ...METRICS.map((m,i)=>{
-                    const [ax,ay]=pt(m.angle,maxR);
-                    return h('line',{key:'sp'+i,x1:100,y1:100,x2:ax.toFixed(1),y2:ay.toFixed(1),
-                      stroke:'var(--bdr)',strokeWidth:.5});
-                  }),
-                  // Data fill polygon
-                  h('polygon',{points:dataPoly,
-                    fill:scoreClr+'33',stroke:scoreClr,strokeWidth:1.5,strokeLinejoin:'round'}),
-                  // Target ring (outer pentagon)
-                  h('polygon',{points:gPoly(maxR),fill:'none',stroke:scoreClr,strokeWidth:.5,strokeDasharray:'2,2',opacity:.4}),
-                  // Vertex dots on data polygon
-                  ...METRICS.map((m,i)=>{
-                    const [dx,dy]=pt(m.angle,maxR*m.score);
-                    return h('circle',{key:'dot'+i,cx:dx.toFixed(1),cy:dy.toFixed(1),r:3,
-                      fill:scoreClr,stroke:'var(--surf)',strokeWidth:1});
-                  }),
-                  // Axis labels
-                  ...METRICS.map((m,i)=>{
-                    const [lx,ly]=pt(m.angle,maxR*1.32);
-                    const ta=lx<cx-4?'end':lx>cx+4?'start':'middle';
-                    return h('g',{key:'lab'+i},
-                      h('text',{x:lx.toFixed(1),y:(ly-3).toFixed(1),textAnchor:ta,fontSize:6.5,
-                        style:{fill:'var(--text2)'},fontWeight:'600'},m.short),
-                      h('text',{x:lx.toFixed(1),y:(ly+5).toFixed(1),textAnchor:ta,fontSize:5.5,
-                        fill:scoreClr,fontFamily:'monospace'},m.display)
-                    );
-                  }),
-                  // Center score
-                  h('circle',{cx:100,cy:100,r:16,fill:scoreFill,stroke:scoreClr,strokeWidth:.5}),
-                  h('text',{x:100,y:98,textAnchor:'middle',dominantBaseline:'middle',
-                    fontSize:13,fontWeight:700,fill:scoreFillText,fontFamily:'monospace'},overallScore),
-                  h('text',{x:100,y:111,textAnchor:'middle',fontSize:4.5,opacity:.8,style:{fill:scoreFillText}},'SCORE')
+            !collapsedSecs['radar']&&div({style:{padding:'12px'}},
+              div({style:{display:'flex',gap:3,marginBottom:10,flexWrap:'wrap'}},
+                PULSE_TABS.map(([k,l])=>
+                  btn({key:k,style:{fontSize:'9px',padding:'3px 8px',borderRadius:4,cursor:'pointer',fontWeight:600,
+                    background:pulseView===k?'var(--amber)':'var(--surf3)',
+                    color:pulseView===k?'var(--navy)':'var(--text3)',border:'none'},
+                    onClick:()=>setPulseView(k)},l)
                 )
               ),
-              // Metric legend
-              div({style:{flex:1,minWidth:0}},
-                div({style:{fontSize:'9px',color:'var(--text3)',fontWeight:700,letterSpacing:'.5px',
-                  textTransform:'uppercase',marginBottom:6}},'Metric Breakdown'),
-                ...METRICS.map((m,i)=>{
-                  const pct=Math.round(m.score*100);
-                  const barClr=pct>=75?'#10b981':pct>=50?'var(--warn)':'var(--crit)';
-                  return div({key:'leg'+i,style:{marginBottom:5}},
-                    div({style:{display:'flex',justifyContent:'space-between',marginBottom:2}},
-                      span({style:{fontSize:'8px',color:'var(--text)',fontWeight:500}},m.icon+' '+m.label),
-                      span({style:{fontSize:'8px',fontFamily:'monospace',color:barClr,fontWeight:700}},m.display)
-                    ),
-                    div({style:{background:'var(--surf3)',borderRadius:2,height:4,overflow:'hidden'}},
-                      div({style:{width:pct+'%',height:'100%',background:barClr,
-                        borderRadius:2,transition:'width .6s ease'}})
-                    ),
-                    div({style:{fontSize:'6px',color:'var(--text3)',marginTop:1}},m.hint)
-                  );
-                }),
-                div({style:{marginTop:8,paddingTop:6,borderTop:'.5px solid var(--bdr)',
+              pulseView==='bullet'&&div(null,
+                ...METRICS.map((m,i)=>barRow(m,i,false)),
+                div({style:{marginTop:8,paddingTop:8,borderTop:'.5px solid var(--bdr)',
                   display:'flex',justifyContent:'space-between',alignItems:'center'}},
-                  div({style:{fontSize:'8px',color:'var(--text3)'}},'Overall District Health'),
-                  div({style:{fontSize:'13px',fontWeight:800,fontFamily:'monospace',color:scoreClr}},overallScore+'/100')
+                  div({style:{fontSize:'9px',color:'var(--text3)'}},'Overall District Health'),
+                  div({style:{fontSize:'14px',fontWeight:800,fontFamily:'monospace',color:scoreClr}},overallScore+'/100')
+                )
+              ),
+              pulseView==='scorecard'&&div({style:{display:'grid',
+                gridTemplateColumns:'repeat(auto-fit,minmax(110px,1fr))',gap:8}},
+                ...METRICS.map((m,i)=>kpiCard(m,i)),
+                div({style:{padding:'10px 12px',borderLeft:'3px solid '+scoreClr,
+                  background:'var(--surf2)',borderRadius:6}},
+                  div({style:{fontSize:'8px',color:'var(--text3)',fontWeight:700,letterSpacing:'.5px',
+                    textTransform:'uppercase'}},'🎯 Overall'),
+                  div({style:{fontSize:'22px',fontWeight:800,marginTop:4,fontFamily:'monospace',color:scoreClr}},
+                    overallScore,span({style:{fontSize:'10px',color:'var(--text3)',fontWeight:600}},'/100')),
+                  div({style:{fontSize:'7px',color:'var(--text3)',marginTop:3}},'composite — see breakdown')
+                )
+              ),
+              pulseView==='gauge'&&div({style:{display:'flex',gap:16,alignItems:'center',flexWrap:'wrap'}},
+                div({style:{flex:'0 0 auto',textAlign:'center',width:180}},
+                  div({style:{position:'relative',width:180,height:100}},
+                    h('svg',{viewBox:'0 0 200 120',width:180,height:108,style:{position:'absolute',left:0,top:0}},
+                      h('path',{d:'M20 100 A80 80 0 0 1 180 100',fill:'none',stroke:'var(--surf3)',
+                        strokeWidth:16,strokeLinecap:'round'}),
+                      h('path',{d:'M20 100 A80 80 0 0 1 180 100',fill:'none',stroke:scoreClr,
+                        strokeWidth:16,strokeLinecap:'round',strokeDasharray:'251.33',
+                        strokeDashoffset:(251.33*(1-overallScore/100)).toFixed(2)})
+                    ),
+                    div({style:{position:'absolute',left:0,right:0,top:40,textAlign:'center'}},
+                      div({style:{fontSize:'32px',fontWeight:800,color:'var(--text)',lineHeight:1,
+                        fontFamily:'monospace'}},overallScore),
+                      div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2}},'/ 100')
+                    )
+                  ),
+                  div({style:{fontSize:'9px',fontWeight:700,color:'var(--text2)',marginTop:4}},'Overall District Health')
+                ),
+                div({style:{flex:1,minWidth:220}},
+                  ...METRICS.map((m,i)=>barRow(m,i,true))
                 )
               )
             )
