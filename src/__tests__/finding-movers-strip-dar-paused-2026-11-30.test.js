@@ -67,6 +67,21 @@ function render(ds) {
   return { container, root };
 }
 
+// 2026-12-14 fix: `querySelectorAll('div')` returns elements in document order (ancestors
+// before descendants), so a plain `.find()` for the first div whose textContent includes
+// 'Movers' grabbed the outermost AtAGlance root div (which also contains that substring,
+// since the real Movers strip is nested inside it) -- not the strip itself. That silently
+// scoped every assertion below to the WHOLE rendered page instead of just the strip, which
+// only became visible once the page started containing other, unrelated text these tests
+// check for ('paused': At-A-Glance's Controls & Integrity T-Red cells also legitimately show
+// it now, for a different, unrelated reason -- see finding-controls-tred-unavailable-vs-zero-
+// 2026-12-14.md). Picking the SMALLEST matching div reliably finds the innermost (most
+// specific) container instead.
+function findStrip(container) {
+  const matches = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Movers'));
+  return matches.reduce((best, d) => (!best || d.textContent.length < best.textContent.length) ? d : best, null);
+}
+
 describe('"Today\'s Movers" strip — no more permanently-frozen state (resolved 2026-12-02)', () => {
   let container, root;
   afterEach(() => { if (root) act(() => { root.unmount(); }); container?.remove(); container = null; root = null; });
@@ -77,7 +92,7 @@ describe('"Today\'s Movers" strip — no more permanently-frozen state (resolved
       darRow('6178', new Date(2026, 10, 17), 8135, 10000),
     ];
     ({ container, root } = render({ qsrActSummaryRows: rows }));
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes('Movers'));
+    const strip = findStrip(container);
     expect(strip).toBeTruthy();
     expect(strip.textContent).toContain('📊 Today’s Movers');
     expect(strip.textContent).not.toContain('frozen');
@@ -102,7 +117,7 @@ describe('"Today\'s Movers" strip — no more permanently-frozen state (resolved
       ],
     };
     ({ container, root } = render(ds));
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes('Movers'));
+    const strip = findStrip(container);
     expect(strip).toBeTruthy();
     expect(strip.textContent).toContain('as of Dec 1');
     expect(strip.textContent).not.toContain('as of Nov 17');
@@ -118,7 +133,7 @@ describe('"Today\'s Movers" strip — no more permanently-frozen state (resolved
       ],
     };
     ({ container, root } = render(ds));
-    const strip = [...container.querySelectorAll('div')].find(d => d.textContent.includes('Movers'));
+    const strip = findStrip(container);
     expect(strip.textContent).toContain('Ardmore-Broadway');
     expect(strip.textContent).toContain('Chipley-St Rd 77');
     expect(strip.textContent).toContain('28.29'); // (12829-10000)/10000
