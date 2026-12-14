@@ -42,6 +42,27 @@ overridden. The LY (364-day-back) comparison leg for a backfilled day is NOT tak
 (which has no history that far back) -- it's the store's own real `product_sales`/`transactions`
 from the matching date a year earlier, which predates the pause and is unaffected by it.
 
+Real Operations Report weekly totals override the LifeLenz backfill when one exists (added 2026-12-14)
+----------------------------------------------------------------------------------------------------
+Measured 2026-12-14 against 4 weeks of the owner's real "Operations Report" exports (true QSRSoft
+corporate figures, unaffected by the pull pause): LifeLenz's `net_sales`/`transactions` run a
+consistent ~20% BELOW the true QSRSoft `Product Sales`/`STW GC` figures for a week that is 100%
+LifeLenz-sourced -- not a completeness problem (see `memory/finding-lifelenz-dar-sales-basis-
+mismatch-2026-12-14.md`), a real difference in how the two vendors define "net sales." The
+"-0.04% diff, essentially exact" claim two paragraphs below is WRONG for anything beyond the
+single day/store it was measured on -- kept here, struck through in spirit, as a record of what
+this script used to (wrongly) assume, not as current guidance.
+
+Owner's decision, same day: keep uploading the weekly Operations Report (already a routine) and
+use those as ground truth instead. `fetch_ops_report_week_overrides()` matches each of the 13
+needed Wed-Tue weeks against a `pending_reports` row named `Operations Report <start> to
+<end>...xlsx` with an EXACT date-range match, downloads it from Supabase Storage, and parses its
+real per-store Product Sales/Product Sales LY/STW GC/STW GC LY straight from the raw XML (no
+pip deps, same constraint as the rest of this script). A matched week's comp % and guest-count
+legs come from that file outright, no WEEK_MIN_DAYS check (it's ground truth, not a partial
+day-level sum) -- the LifeLenz backfill below still runs and still feeds any week WITHOUT a
+matching upload, so this is additive, never a regression for an uncovered week.
+
 Monthly comps use genuine calendar-to-calendar sums, not the `ly_` shadow fields
 ----------------------------------------------------------------------------------
 `ly_product_sales`/`ly_transactions` in qsr_daily_activity_rollup are 364-day-back (52-week,
@@ -115,6 +136,180 @@ def fetch_rollup_rows(base_url, key, since_iso):
             break
         page += 1
     return rows
+
+
+def fetch_pending_ops_reports(base_url, key):
+    """All pending_reports rows for report_type='ops_report' -- these are the owner's manually
+    (or local-watcher) uploaded weekly Operations Report exports. Small table (~20 rows as of
+    2026-12-14), single page is enough, but paginate anyway for safety."""
+    rows = []
+    page = 0
+    page_size = 1000
+    fields = 'id,filename,storage_path,source,uploaded_at'
+    while True:
+        url = (f"{base_url}/rest/v1/pending_reports"
+               f"?select={fields}&report_type=eq.ops_report"
+               f"&order=uploaded_at.asc&offset={page*page_size}&limit={page_size}")
+        req = urllib.request.Request(url, headers={'apikey': key, 'Authorization': f'Bearer {key}'})
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read())
+        rows.extend(data)
+        if len(data) < page_size:
+            break
+        page += 1
+    return rows
+
+
+def download_storage_object(base_url, key, bucket, storage_path):
+    url = f"{base_url}/storage/v1/object/{bucket}/{quote(storage_path, safe='/')}"
+    req = urllib.request.Request(url, headers={'apikey': key, 'Authorization': f'Bearer {key}'})
+    with urllib.request.urlopen(req) as resp:
+        return resp.read()
+
+
+OPS_REPORT_FILENAME_RE = re.compile(
+    r'Operations Report (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})')
+
+
+def parse_ops_report_weekly_sales(xlsx_bytes):
+    """Parse a period-summary Operations Report's 'Sales ...' sheet straight from the raw XML --
+    same no-pip-install constraint as the rest of this script, so no openpyxl here. Pulls the
+    per-store weekly Product Sales/Product Sales LY (cols F/G) and STW GC/STW GC LY (cols J/K) --
+    the two fields this script's week_sum/gcL6W/gcL2W need, straight from QSRSoft corporate
+    (ground truth, unaffected by the DAR-pull compliance pause). Returns
+    {loc: {'salesCur','salesLY','gcCur','gcLY'}}, or {} if no 'Sales ...' sheet is found.
+
+    Measured 2026-12-14: a file matching the exact same 'Operations Report <start> to
+    <end>...xlsx' naming convention can ALSO be a genuine DAILY export (one row per store PER
+    DATE, column B a real date, totals spread across different columns entirely) -- confirmed
+    live against 'Operations Report 2026-11-11 to 2026-11-17.xlsx' as queued in pending_reports,
+    which silently produced -100% comps for every store before this guard existed, because
+    column F there is a PERCENTAGE cell, not Product Sales. Column B being a date cell (t="d")
+    on the first real data row is the tell -- bail to {} rather than misreading columns that
+    mean something else in that shape. A duplicate loc across rows (the daily shape repeats each
+    store once per date) is the same tell, checked as a second guard in case the first store's
+    row 3 data cell happens to be blank."""
+    import io
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as z:
+        wb_xml = z.read('xl/workbook.xml').decode()
+        m = re.search(r'<sheet name="(Sales [^"]*)"[^>]*r:id="(rId\d+)"', wb_xml)
+        if not m:
+            return {}
+        rid = m.group(2)
+        rels_xml = z.read('xl/_rels/workbook.xml.rels').decode()
+        m2 = re.search(r'Id="' + re.escape(rid) + r'"[^>]*Target="([^"]+)"', rels_xml)
+        sheet_xml = z.read('xl/' + m2.group(1)).decode()
+        shared = parse_shared_strings(z)
+
+    b3 = re.search(r'<c r="B3"([^>]*)>', sheet_xml)
+    if b3 and re.search(r't="d"', b3.group(1)):
+        return {}  # column B is a real date here -- this is a daily export, wrong shape entirely
+
+    out = {}
+    seen_locs = set()
+    for row_m in re.finditer(r'<row r="(\d+)"[^>]*>(.*?)</row>', sheet_xml, re.DOTALL):
+        row_num = int(row_m.group(1))
+        if row_num < 3:
+            continue  # rows 1-2 are the two header rows
+        body = row_m.group(2)
+        a_m = re.search(r'<c r="A\d+"[^>]* t="s"[^>]*>\s*<v>(\d+)</v>\s*</c>', body)
+        if not a_m:
+            continue
+        ssi = int(a_m.group(1))
+        loc_text = shared[ssi] if ssi < len(shared) else None
+        try:
+            loc = str(int(loc_text))
+        except (TypeError, ValueError):
+            continue  # a "Total" row or similar, not a real store
+        if loc in seen_locs:
+            return {}  # same store twice -- a daily shape (one row per date), not weekly totals
+        seen_locs.add(loc)
+
+        def cell(col):
+            cm = re.search(r'<c r="' + col + r'\d+"[^>]*>\s*<v>([-\d.eE]+)</v>\s*</c>', body)
+            return float(cm.group(1)) if cm else None
+
+        sales_cur, sales_ly, gc_cur, gc_ly = cell('F'), cell('G'), cell('J'), cell('K')
+        if sales_cur is None or sales_ly is None:
+            continue
+        out[loc] = {'salesCur': sales_cur, 'salesLY': sales_ly, 'gcCur': gc_cur, 'gcLY': gc_ly}
+    return out
+
+
+def load_local_ops_report_overrides(dir_path, week_endings):
+    """Same exact-week-match semantics as fetch_ops_report_week_overrides, but scanning a local
+    directory instead of the Supabase queue -- for a week's export that reached this session
+    directly (e.g. attached to the chat that's running this script) rather than through the
+    owner's own watch-folder/in-app upload pipeline. Never fabricates a match: a file whose
+    filename date range doesn't exactly equal one of week_endings' (week_end-6, week_end) pairs
+    is silently skipped, same as the Supabase path."""
+    import glob
+    import os
+    want = {(add_days(we, -6).isoformat(), we.isoformat()): we for we in week_endings}
+    overrides = {}
+    for path in glob.glob(os.path.join(dir_path, '*.xlsx')):
+        m = OPS_REPORT_FILENAME_RE.search(os.path.basename(path))
+        if not m:
+            continue
+        key_pair = (m.group(1), m.group(2))
+        we = want.get(key_pair)
+        if not we:
+            continue
+        with open(path, 'rb') as f:
+            weekly = parse_ops_report_weekly_sales(f.read())
+        for loc, vals in weekly.items():
+            overrides[(loc, we.isoformat())] = vals
+        log(f"  ✓ week ending {we.isoformat()}: real Ops Report totals loaded from local file "
+            f"({os.path.basename(path)!r}, {len(weekly)} stores)")
+    return overrides
+
+
+def fetch_ops_report_week_overrides(base_url, key, week_endings):
+    """For every week in week_endings that has a REAL weekly Operations Report on file (an exact
+    Wed-Tue match, by filename date range, to a 'Operations Report <start> to <end>...xlsx' pull
+    queued in pending_reports) -- download it from Supabase Storage and parse its true
+    QSRSoft-sourced weekly totals. Returns {(loc, week_end_iso): {...}}, used to override the
+    LifeLenz-derived week_sum() figure for exactly the weeks real ground truth exists for; every
+    other week keeps using the existing day-level computation untouched. A week with no matching
+    file (the in-progress current week, or one simply not yet uploaded) is left for the caller's
+    normal fallback -- this function never fabricates a match.
+
+    Many of these pending_reports rows are resends, partial weeks, or month-to-date cumulative
+    snapshots (e.g. 'Operations Report 2026-12-01 to 2026-12-08') from the same watch folder --
+    those simply won't exactly match any (week_end-6, week_end) pair and are silently skipped,
+    not an error. `processed` on these rows is left alone (false forever under the live
+    daily-only ops_report guard) -- this function does not claim or consume them."""
+    want = {(add_days(we, -6).isoformat(), we.isoformat()): we for we in week_endings}
+    candidates = {}  # (start,end) -> most-recent-by-uploaded_at row
+    for r in fetch_pending_ops_reports(base_url, key):
+        m = OPS_REPORT_FILENAME_RE.search(r['filename'])
+        if not m:
+            continue
+        key_pair = (m.group(1), m.group(2))
+        if key_pair not in want:
+            continue
+        prev = candidates.get(key_pair)
+        if prev is None or r['uploaded_at'] > prev['uploaded_at']:
+            candidates[key_pair] = r
+
+    overrides = {}
+    for key_pair, we in want.items():
+        row = candidates.get(key_pair)
+        if not row:
+            continue
+        bucket = 'reports' if row['source'] == 'manual' else 'qsr-reports'
+        try:
+            content = download_storage_object(base_url, key, bucket, row['storage_path'])
+            weekly = parse_ops_report_weekly_sales(content)
+        except Exception as e:
+            log(f"  ⚠️  could not read Ops Report {row['filename']!r} for week ending "
+                f"{we.isoformat()} ({e}) -- falling back to the LifeLenz-derived figure for it")
+            continue
+        for loc, vals in weekly.items():
+            overrides[(loc, we.isoformat())] = vals
+        log(f"  ✓ week ending {we.isoformat()}: real Ops Report totals loaded "
+            f"({row['filename']!r}, {len(weekly)} stores)")
+    return overrides
 
 
 def fetch_lifelenz_dar_rows(base_url, key, since_iso):
@@ -224,15 +419,21 @@ def backfill_from_lifelenz(by_loc_dt, lifelenz_daily):
     return filled, skipped_incomplete
 
 
-def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
-    for r in rows:
-        r['loc'] = str(int(r['loc']))  # strip zero-padding
-
-    # last complete business week (Wed-Tue) ending on/before today
+def week_endings_through(today):
+    """The 13 trailing complete business week (Wed-Tue) endings on/before today -- factored out
+    so main() can compute the same weeks compute() will use, to fetch Ops Report overrides for
+    exactly the right (loc, week_end) keys before compute() runs."""
     last_tue = today
     while last_tue.weekday() != 1:  # Monday=0 .. Tuesday=1
         last_tue -= datetime.timedelta(days=1)
-    week_endings = [add_days(last_tue, -7 * i) for i in range(12, -1, -1)]
+    return [add_days(last_tue, -7 * i) for i in range(12, -1, -1)]
+
+
+def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None, ops_report_overrides=None):
+    for r in rows:
+        r['loc'] = str(int(r['loc']))  # strip zero-padding
+
+    week_endings = week_endings_through(today)
 
     # most recently CLOSED calendar month
     closed_y, closed_m = today.year, today.month - 1
@@ -328,12 +529,30 @@ def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
             return None
         return cur_sales / ly_sales - 1
 
+    ops_report_overrides = ops_report_overrides or {}
+
+    def week_gc(loc, we):
+        """(trans, ly_trans) for one week -- the real Ops Report's STW GC/STW GC LY when an
+        override exists AND both legs are present, else the day-level week_sum figure."""
+        ov = ops_report_overrides.get((loc, we.isoformat()))
+        if ov and ov.get('gcCur') is not None and ov.get('gcLY') is not None:
+            return ov['gcCur'], ov['gcLY']
+        _, _, trans, ly_trans, _ = week_sum(loc, we)
+        return trans, ly_trans
+
     out = {'weekEndings': [w.isoformat() for w in week_endings], 'months': months, 'locs': locs,
            'weekly': {}, 'monthly': {}, 'lyMonth': {}, 'gcL6W': {}, 'gcL2W': {}}
 
     for loc in locs:
         weekly = []
         for we in week_endings:
+            ov = ops_report_overrides.get((loc, we.isoformat()))
+            if ov:
+                # Real QSRSoft-sourced weekly totals (ground truth, unaffected by the DAR-pull
+                # pause) -- trusted outright, no WEEK_MIN_DAYS check (that guard exists only to
+                # protect the LifeLenz-derived figure from a too-thin week of day-level data).
+                weekly.append(ov['salesCur'] / ov['salesLY'] - 1 if ov['salesLY'] > 0 else None)
+                continue
             sales, ly_sales, _, _, n = week_sum(loc, we)
             weekly.append(sales / ly_sales - 1 if ly_sales > 0 and n >= WEEK_MIN_DAYS else None)
         out['weekly'][loc] = weekly
@@ -344,10 +563,10 @@ def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
 
         t6 = lt6 = t2 = lt2 = 0
         for we in week_endings[-6:]:
-            _, _, trans, ly_trans, _ = week_sum(loc, we)
+            trans, ly_trans = week_gc(loc, we)
             t6 += trans; lt6 += ly_trans
         for we in week_endings[-2:]:
-            _, _, trans, ly_trans, _ = week_sum(loc, we)
+            trans, ly_trans = week_gc(loc, we)
             t2 += trans; lt2 += ly_trans
         out['gcL6W'][loc] = t6 / lt6 - 1 if lt6 > 0 else None
         out['gcL2W'][loc] = t2 / lt2 - 1 if lt2 > 0 else None
@@ -595,6 +814,12 @@ def main():
     ap.add_argument('--output', default=None, help='defaults to overwriting --input')
     ap.add_argument('--forecast-month', required=True, help='YYYY-MM, e.g. 2026-11')
     ap.add_argument('--today', default=None, help='ISO date override, default = real today')
+    ap.add_argument('--ops-report-dir', default=None,
+                     help="optional local directory of 'Operations Report <start> to <end>...xlsx' "
+                          "files -- same exact-week-match + parse as the Supabase-queued ones "
+                          "(fetch_ops_report_week_overrides), for a week whose export reached this "
+                          "session directly rather than through the owner's own upload pipeline. "
+                          "A local file wins over a Supabase-queued one for the same week.")
     args = ap.parse_args()
 
     import os
@@ -638,7 +863,18 @@ def main():
     lifelenz_daily = aggregate_lifelenz_daily(lifelenz_rows)
     log(f"Pulled {len(lifelenz_rows)} lifelenz_dar rows ({sum(len(v) for v in lifelenz_daily.values())} store-days).")
 
-    data = compute(rows, today, fy, fm, lifelenz_daily)
+    log("Checking for real Operations Report weekly totals to use as ground truth in place of "
+        "the LifeLenz backfill (owner's own weekly QSRSoft export, per-week exact match only)...")
+    weeks_needed = week_endings_through(today)
+    ops_report_overrides = fetch_ops_report_week_overrides(base_url, key, weeks_needed)
+    if args.ops_report_dir:
+        local = load_local_ops_report_overrides(args.ops_report_dir, weeks_needed)
+        ops_report_overrides.update(local)  # local file wins over a Supabase-queued one
+    if not ops_report_overrides:
+        log("  (none matched any of the 13 weeks this run needs -- every week falls back to the "
+            "LifeLenz-derived figure, same as before this feature existed)")
+
+    data = compute(rows, today, fy, fm, lifelenz_daily, ops_report_overrides)
 
     forecast_label = f"{MONTH_ABBR[fm-1]}-{fy}"
     log(f"Patching {args.input} -> {output} for forecast month {forecast_label}...")
