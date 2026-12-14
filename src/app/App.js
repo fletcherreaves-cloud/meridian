@@ -6189,9 +6189,12 @@ function App() {
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
         title:'Morning Intelligence Brief',
-        subtitle:h('span',null,'Correlation engine · 12 rules · '+Object.keys(STORE_NAMES).length+' stores · Sorted by priority',h(InfoIcon,{articleKey:'morning_brief_guide'})),
+        // Was Object.keys(STORE_NAMES).length — always "28 stores" regardless of role or the
+        // top-nav scope pill, since the panel itself ignored both until this same dispatch
+        // (2026-12-14) wired aagStores in below. Now reflects the real scope this brief runs over.
+        subtitle:h('span',null,'Correlation engine · 12 rules · '+aagStores.length+' stores · Sorted by priority',h(InfoIcon,{articleKey:'morning_brief_guide'})),
         onBack:()=>goBack(),
-      }, h(MorningBriefPanel,{ds,settings,customSignalDefs,darRows,refreshDar,effectiveRole})),
+      }, h(MorningBriefPanel,{ds,settings,customSignalDefs,darRows,refreshDar,effectiveRole,stores:aagStores})),
       // Curated Home Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §2, task #92) -- same
       // engine as Daily Brief above, role-cascaded voice + a user-chosen format.
       routePanel==='curated-home'&&h(RoutePanelShell,{
