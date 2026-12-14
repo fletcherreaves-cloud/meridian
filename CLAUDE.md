@@ -118,6 +118,46 @@ measured against ground truth (store `0003708`/`2026-11-14` exact match to a liv
 query), and the refresh-token rotation itself was confirmed working (`updated_at` advanced
 after the run). Full verification detail in that memory file's "RESOLVED" section.
 
+**🛑 STANDING FACT, not an open question — read this before diagnosing ANY blank/zero tile on a
+post-2026-11-17 date (owner-mandated 2026-12-14, after this got re-discovered as if new multiple
+times in one session).** `qsr_daily_activity`/`qsr_daily_activity_rollup` (QSRSoft DAR) and
+`qsr_cash_sheet` (QSRSoft Operations Report API pull) are **schedule-paused indefinitely** since
+2026-11-16/17 for the Security Notice compliance triage above — their GitHub Actions `on.schedule`
+blocks are literally commented out in `.github/workflows/qsrsoft-dar-pull.yml` /
+`qsrsoft-ops-pull.yml`. This is **not an outage to re-find** — it is the deliberate, permanent
+state until the owner says otherwise. **The owner has been manually uploading real replacement
+data every single day since the pause** (Data Manager's DAR Excel upload → `dar_rows`; Operations
+Report → `ops_rows`/`ctrl_rows`, also auto-fed daily by the `ops_report` email-parse HANDLER since
+2026-11-30) — confirmed live 2026-12-14: `dar_rows`/`ctrl_rows` both current through *today*, while
+`qsr_daily_activity`/`qsr_cash_sheet` sit frozen at 2026-11-17. **So a blank/zero tile for a
+post-pause date is never "the stream is down" — it is a WIRING gap**: some reader of
+`qsr_daily_activity`/`qsr_cash_sheet` that was never hooked up to the already-built fallback. Two
+real, already-fixed examples, both found live 2026-12-14 by actually tracing the read path instead
+of re-diagnosing the pause: (1) `src/lib/supabase.js`'s `loadQsrActSummary` — the loader behind
+`ds.qsrActSummaryRows`, the FIRST tier metric-source.js's own `gc`/`sales` chains check (Net Sales,
+Guest Count, Store Leaderboard, District Pulse Sales-vs-LY all read through it) — was the one
+`qsr_daily_activity` reader in the whole file never wired through `withDarAutoFallback`'s 3-tier
+chain (every sibling reader — `loadDailyActivity`/`loadDaypartActivity`/`loadOepeHourlyActivity`/
+`loadDailyActivityRange`/`loadDailyActivityRangeForStore`/App.js's `refreshDar` — already was).
+Fixed by wiring it in the same way, plus reading `trans_scrubbed` as a fallback for guest count
+(the LifeLenz/manual tiers never set plain `transactions`, only the scrubbed field). (2)
+`at-a-glance.js`'s `ctrlAuto` sourced T-Red exclusively from the now-dead `qsr_cash_sheet` with no
+fallback at all, even though `ctrlRows` (fed by the same `ops_report` email pipeline) has carried
+real T-Red data the whole time — fixed with a field-level backfill into `ctrlAuto`, careful not to
+let it swallow a day covered ONLY by manual data (the exact whole-row-override trap
+`dispatch-223-autofirst-merge.test.js` already guards). **The mandatory check, every time, before
+writing anything up as a finding:** (a) does this panel read `ds.qsrActSummaryRows`/`ctrlEffective`/
+a `metric-source.js` chain, or does it bypass them for a raw `qsr_daily_activity`/`qsr_cash_sheet`
+read; (b) if it's a `supabase.js` loader, does it already call `withDarAutoFallback` (or, for a
+field `withDarAutoFallback`'s whole-row semantics don't fit, a field-level backfill like
+`ctrlAuto`'s) — grep the loader before concluding anything is missing. **Never claim something is
+fixed without actually running it**: write the test against real mock data proving the fallback
+path produces real numbers (not just that the code compiles), the same standard
+`dispatch-qsr-act-summary-dar-manual-fallback-2026-12-14.test.js` sets. If a tile is STILL blank
+after confirming its reader already goes through the fallback chain correctly, that's a genuine new
+finding worth writing up — but confirm the wiring first, every time, rather than re-reporting the
+pause itself as the explanation.
+
 ---
 
 ## RBAC Roles (most → least access)

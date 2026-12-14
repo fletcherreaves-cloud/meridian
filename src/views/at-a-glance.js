@@ -2034,8 +2034,38 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       const key=kk(l);const ex=byKey.get(key)||{loc:l.loc,date:l.date};
       byKey.set(key,{...ex, otHrs:ex.otHrs??l.otHrs,otDollar:ex.otDollar??l.otDollar});
     }
+    // T-Red field-level backfill from ctrlRows (2026-12-14, owner report: T-Red showing
+    // "paused" on dates well past the Nov 17 qsr_cash_sheet freeze). ctrlRows is no longer
+    // manual-upload-only: since the 2026-11-30 'ops_report' email-parse HANDLER (dispatch
+    // #33/#34), it's also populated automatically from the owner's emailed Operations Report
+    // every day the pull runs (confirmed live: ctrl_rows max date 2026-12-13, vs qsr_cash_sheet
+    // frozen at 2026-11-17) — same auto-fresh trust tier as glimpseRows/cashRows above, not the
+    // lower-trust "fill a day auto doesn't cover at all" tier ctrlEffective's final
+    // mergeFresh(ctrlAuto, ctrlRows) still applies for every OTHER field.
+    // Without this loop, a day where glimpseRows/cashRows already produced a ctrlAuto entry (true
+    // of nearly every day, since those emails never stopped) permanently loses ctrlRows' T-Red
+    // data at the mergeFresh step below — mergeFresh is whole-row, so "auto already covers this
+    // day" discards the whole manual/ctrlRows row for that day, T-Red fields included, even
+    // though ctrlAuto's own T-Red fields are undefined (qsr_cash_sheet-sourced, dead since Nov
+    // 17). Filling T-Red into ctrlAuto itself, gap-only (ex.field??c.field), fixes this without
+    // changing mergeFresh's existing whole-row semantics for every other field.
+    for(const c2 of (ds?.ctrlRows||[])){
+      const key=kk(c2);
+      // Only fill INTO a day another auto source already covers — don't create a new ctrlAuto
+      // entry from a bare T-Red fill. Creating one here would make mergeFresh(ctrlAuto, ctrlRows)
+      // below see this day as auto-covered and discard ctrlRows' WHOLE row (promoPct, cash O/S,
+      // etc. included) for a manual-only day — the exact whole-row-override trap the dispatch
+      // #223 tests guard (`src/__tests__/dispatch-223-autofirst-merge.test.js`). A day with no
+      // other auto source stays uncovered here, so ctrlEffective's final mergeFresh still lets
+      // ctrlRows win that day in full, T-Red included.
+      if(!byKey.has(key))continue;
+      const ex=byKey.get(key);
+      byKey.set(key,{...ex,
+        tRedAPct:ex.tRedAPct??c2.tRedAPct,tRedACnt:ex.tRedACnt??c2.tRedACnt,
+        tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt});
+    }
     return [...byKey.values()];
-  }),[ds?.glimpseRows?.length,ds?.cashRows?.length,ds?.opsCashRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsLaborRows?.length]);
+  }),[ds?.glimpseRows?.length,ds?.cashRows?.length,ds?.opsCashRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsLaborRows?.length,ds?.ctrlRows?.length]);
   // Dispatch #223 / issue #362 judgment call: this was mergeFresh(manual ctrlRows, ctrlAuto) —
   // manual as primary, the identical auto-first inversion the issue named at
   // labInRange/channelRows, just unflagged. Neither ctrlAuto's own header comment above nor
@@ -2597,21 +2627,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // Field names match exactly what parseCtrlData stores. T-Reds/Promo/Cash O/S are SIGNED,
     // zero-legitimate fields (anyMode=true) — a real 0% is a good result, not "no data" (2026-08-04).
     // 🔴 FOUND LIVE 2026-12-14 (owner report: Controls & Integrity showing T-Red After/Before %
-    // AND Count all blank/zero at once, a step further than the 2026-12-13 count-vs-pct mismatch
-    // mapOpsCashSheetRow already fixed). Measured directly (service-role REST): qsr_cash_sheet
-    // (ctrlAuto's ONLY source for tRedAPct/tRedBPct/tRedACnt/tRedBCnt — see the opsCashRows layer
-    // above) has zero rows after 2026-11-17, same QSRSoft-ops-pull compliance pause as
-    // qsr_daily_activity. Unlike Cash O/S %/Promo %/Refunds/POS Overrings (which also land on
-    // ctrlAuto rows via the still-fresh EMAILED glimpseRows/cashRows layers), T-Red has no such
-    // fallback: the emailed cash_sheet_daily stream's own T-Red-shaped columns (tRedVoidCnt/
-    // tRedDeletedCnt, loadCash() in supabase.js) are a DIFFERENT metric (void/deleted transactions,
-    // not the "before/after manager correction" T-Red this tile shows) and were never wired here.
-    // So every ctrlScoped row has tRedAPct/tRedACnt/tRedBPct/tRedBCnt structurally undefined —
-    // `sumOf`'s `r.field||0` then confidently summed that absence to a real-looking "0" (the
-    // Count fields), while `avgOf`'s anyMode filter correctly dropped them to null → "—" (the %
-    // fields) — same "sum can't tell missing from zero" shape the Aug-2026 avgOf fix addressed,
-    // just on the opposite function this time. `hasTRed` lets the render layer tell "QSRSoft T-Red
-    // pull is paused, not 0 incidents" from a real future 0, instead of guessing from the numbers.
+    // AND Count all blank/zero at once). Root cause: qsr_cash_sheet (ctrlAuto's original ONLY
+    // source for tRedAPct/tRedBPct/tRedACnt/tRedBCnt — the opsCashRows layer above) has zero rows
+    // after 2026-11-17, same QSRSoft-ops-pull compliance pause as qsr_daily_activity.
+    // ✅ FIXED same day: ctrlAuto now also fills T-Red fields from ctrlRows (the ops_report
+    // email-parse HANDLER's Controls sheet, confirmed fresh through 2026-12-13 — see the
+    // dedicated ctrlRows loop above, right before this useMemo's `return`). `hasTRed` below still
+    // guards the render layer for the rare day NEITHER source has T-Red (reads "paused" instead
+    // of a confident false "0"), but that should now be uncommon rather than every day.
     const hasTRed=ctrlScoped.some(r=>r.tRedAPct!=null||r.tRedACnt!=null||r.tRedBPct!=null||r.tRedBCnt!=null);
     return{
       hasTRed,

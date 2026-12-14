@@ -4264,6 +4264,22 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
     }
   }
   if (failedPages) _recordDataError('qsr act summary (hourly fallback)', failedPages, pages, 'run supabase/schema-qsr-daily-summary.sql to replace ~40 requests with 1');
+  // 🔴 FOUND LIVE 2026-12-14 (owner report: Net Sales/Guest Count/Store Leaderboard/District
+  // Pulse Sales-vs-LY all reading $0/blank for every day since the 2026-11-17 QSRSoft DAR
+  // compliance pause — distinct from, and more serious than, the T-Red finding earlier this
+  // same day). Root cause: this is the ONE qsr_daily_activity reader in the whole file that was
+  // never wired through withDarAutoFallback's 3-tier chain (loadDailyActivity/loadDaypartActivity/
+  // loadOepeHourlyActivity/loadDailyActivityRange/loadDailyActivityRangeForStore/App.js's
+  // refreshDar all were — see that function's own header comment, which explicitly lists its
+  // callers and never names this one). Both legs of this function's existing two-tier chain
+  // (the rollup TABLE probe above, and this hourly pagination) read ONLY qsr_daily_activity/
+  // qsr_daily_activity_rollup — both frozen at 2026-11-17 — with no fallback at all, so
+  // ds.qsrActSummaryRows (the FIRST tier metric-source.js's own `gc`/`sales` chains check) has
+  // been structurally empty for the whole district for 27+ days, even though the owner has been
+  // uploading real data into dar_rows (Data Manager's manual DAR Excel upload) every single day
+  // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
+  // in the same way every other reader already is.
+  data = await withDarAutoFallback(data, { startDt: cutoffStr });
   const map = {};
   for (const r of data || []) {
     const loc = String(parseInt(r.loc, 10)); // strip zero-padding ("0003708" → "3708")
@@ -4285,8 +4301,12 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
     // GC = real transaction count (matches ly_transactions used for LY). healthy+unhealthy is
     // a near-empty KVS order-health count (~1/day) — sourcing GC from it made avg check
     // (sales ÷ gc) explode and GC-vs-LY read ~-100% (Notes 35: the $21M/wk opportunity bug).
-    map[key].gc           += r.transactions    || 0;
-    map[key].txns         += r.transactions    || 0;   // true transaction count (for TPPH)
+    // `?? r.trans_scrubbed`: withDarAutoFallback's LifeLenz/manual tiers never set plain
+    // `transactions` (only the scrubbed field — see darRowsToDailyActivityShape's/
+    // lifelenzDarToDailyActivityShape's own header comments) — without this fallback a
+    // fallback-tier row silently summed to a false 0 guest count instead of the real one.
+    map[key].gc           += (r.transactions ?? r.trans_scrubbed) || 0;
+    map[key].txns         += (r.transactions ?? r.trans_scrubbed) || 0;   // true transaction count (for TPPH)
     map[key]._dtTotal     += r.dt_untilserve   || 0;
     map[key]._dtStore     += r.dt_untilstore   || 0;
     map[key]._dtCars      += r.dt_trans_cnt    || 0;
