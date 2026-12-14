@@ -298,7 +298,11 @@ export function LocationDossierPanel({ ds, stores, userRole, orgRoles, onClose }
             }, narrativeLoading ? 'Generating…' : '🧠 Generate Narrative'),
             narrative && div({
               style: { marginTop: 8, fontSize: 11, lineHeight: 1.6, color: 'var(--text)', padding: '10px 12px', background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 8 },
-            }, narrative),
+            },
+              narrative,
+              div({ style: { marginTop: 10, paddingTop: 8, borderTop: '.5px solid var(--bdr)', fontSize: 9.5, color: 'var(--text3)', lineHeight: 1.5 } },
+                'Assembled from this store’s real metrics and findings above, with AI writing the summary — AI can make mistakes, so verify it for accuracy before acting on it.'),
+            ),
           ),
           // ── Top Findings — a severity-colored status strip, not a plain list ────────────
           div({ style: { marginBottom: 16 } },

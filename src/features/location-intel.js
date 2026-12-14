@@ -359,7 +359,8 @@ function liGenerateExportHTML(stats,roadmap,aiContent,mode,districtName){
     +(corrHTML?'<div class="sec"><div class="sec-title">\uD83D\uDCC8 Operational Correlations</div>'+corrHTML+'</div>':'')
     +(dowHTML?'<div class="sec"><div class="sec-title">\uD83D\uDCC5 Day-of-Week Sales Patterns</div>'+dowHTML+'</div>':'')
     +(wxHTML?'<div class="sec"><div class="sec-title">\uD83C\uDF26 Weather Impact Analysis</div>'+wxHTML+'</div>':'')
-    +(mode==='ai'&&aiContent?'<div class="sec"><div class="sec-title">\uD83E\uDD16 AI Intelligence Brief</div><div class="ai-txt">'+esc(aiContent)+'</div></div>':'')
+    +(mode==='ai'&&aiContent?'<div class="sec"><div class="sec-title">\uD83E\uDD16 AI Intelligence Brief</div><div class="ai-txt">'+esc(aiContent)+'</div>'
+      +'<div style="margin-top:12px;padding-top:8px;border-top:0.5px solid #e2e8f0;font-size:8.5px;color:#94a3b8;line-height:1.5">This narrative was written by AI from the real statistics above \u2014 AI can make mistakes, so verify it for accuracy before acting on or sharing it.</div></div>':'')
     +'<div class="footer">Meridian \u00b7 Location Intelligence \u00b7 '+now+' \u00b7 Confidential \u2014 For internal use only</div>'
     +'</body></html>';
 }
@@ -632,7 +633,9 @@ function LocationIntelligence({store,allStores,ds,settings,scope,onClose,embedde
             div({style:{fontSize:'10px',color:'var(--text3)',marginTop:8}},'Analyzing historical patterns and building your roadmap. Usually 15-30 seconds.')),
           aiContent&&div({style:S.sec},
             div({style:S.secHdr},'🤖 AI-Generated Intelligence Brief'),
-            div({style:{padding:'14px 16px',whiteSpace:'pre-wrap',fontSize:'12px',lineHeight:1.85,color:'var(--text)'}},aiContent)
+            div({style:{padding:'14px 16px',whiteSpace:'pre-wrap',fontSize:'12px',lineHeight:1.85,color:'var(--text)'}},aiContent),
+            div({style:{padding:'0 16px 12px',fontSize:'9.5px',color:'var(--text3)',lineHeight:1.5}},
+              'Written by AI from the real statistics above — AI can make mistakes, so verify it for accuracy before acting on or sharing it.')
           ),
           aiContent&&stats&&roadmap.length>0&&div({style:{...S.sec,marginTop:12}},
             div({style:S.secHdr},'💰 Statistical Backing — Growth Roadmap'),

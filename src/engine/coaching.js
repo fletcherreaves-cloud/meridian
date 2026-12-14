@@ -314,8 +314,13 @@ function GMCoachingBrief({stores, ds, settings, userEvents, onClose}) {
   };
 
   // ── Copy / Print (parametrized so batch cards reuse the same logic) ────────
+  // Disclaimer text travels with the letter everywhere it leaves this panel — clipboard,
+  // print/PDF — per the owner's AI-disclosure ask (2026-12-14): assembled from this store's
+  // real trend/findings data with AI writing the narrative, and AI can make mistakes, so it
+  // gets verified before it's used.
+  const AI_LETTER_DISCLAIMER = 'This letter was assembled from this store’s real trend data and findings, with AI writing the narrative. AI can make mistakes — verify for accuracy before sharing.';
   const doCopy = (loc,text,setCopiedFlag) => {
-    navigator.clipboard.writeText('COACHING LETTER — '+(STORE_NAMES[loc]||loc)+'\n\n'+text)
+    navigator.clipboard.writeText('COACHING LETTER — '+(STORE_NAMES[loc]||loc)+'\n\n'+text+'\n\n— '+AI_LETTER_DISCLAIMER)
       .then(()=>{setCopiedFlag(true);setTimeout(()=>setCopiedFlag(false),2000);});
   };
   const doPrint = (loc,text) => {
@@ -329,13 +334,16 @@ function GMCoachingBrief({stores, ds, settings, userEvents, onClose}) {
 '<style>body{font-family:\'Georgia\',serif;max-width:620px;margin:40px auto;color:#111;line-height:1.7;font-size:15px}'+
 'h1{font-size:22px;font-weight:800;margin-bottom:4px;font-family:\'Arial Black\',sans-serif}'+
 '.meta{color:#6b7280;font-size:12px;margin-bottom:28px;padding-bottom:16px;border-bottom:2px solid #000}'+
-'.brief{white-space:pre-line}@media print{body{margin:20px}}</style></head><body>'+
+'.brief{white-space:pre-line}'+
+'.disclaimer{margin-top:26px;padding-top:12px;border-top:1px solid #d1d5db;color:#6b7280;font-size:10.5px;font-family:-apple-system,Helvetica Neue,Arial,sans-serif;line-height:1.5}'+
+'@media print{body{margin:20px}}</style></head><body>'+
 '<div class="no-print" style="margin-bottom:20px">'+
 '  <button onclick="window.print()" style="background:#0f172a;color:white;border:none;padding:8px 18px;border-radius:6px;cursor:pointer;font-size:13px">🖨 Print / Save PDF</button>'+
 '</div>'+
 '<h1>Coaching Letter</h1>'+
 '<div class="meta">'+storeName+' · '+now+'</div>'+
 '<div class="brief"><p style="margin:0">'+formatted+'</p></div>'+
+'<div class="disclaimer">'+esc(AI_LETTER_DISCLAIMER)+'</div>'+
 '</body></html>';
     printHtml(html, { autoPrint: false });
   };
@@ -431,7 +439,7 @@ function GMCoachingBrief({stores, ds, settings, userEvents, onClose}) {
 
   return h(ModalShell,{
     title:'GM Coaching Letters',icon:'👨‍💼',onClose,maxWidth:760,zIndex:Z.nested,
-    subtitle:h('span',null,'AI-drafted, data-grounded coaching for your GMs — every letter is a draft for your review',h(InfoIcon,{articleKey:'gm_letters'})),
+    subtitle:h('span',null,'Assembled from this store’s real trend data and findings, with AI writing the letter — AI can make mistakes, so review for accuracy before sharing',h(InfoIcon,{articleKey:'gm_letters'})),
     headerExtra: div({style:{display:'flex',gap:3}},
       ...[['single','Single Store'],['batch','All 27 (Batch)']].map(([id,l])=>
         btn({key:id,style:{fontSize:'9px',padding:'4px 10px',borderRadius:'var(--r)',
