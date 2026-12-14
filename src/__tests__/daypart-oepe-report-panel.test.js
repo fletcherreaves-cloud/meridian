@@ -21,6 +21,10 @@ import { act } from 'react';
 
 const loadOepeHourlyActivityMock = vi.fn();
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadOepeHourlyActivity: (...args) => loadOepeHourlyActivityMock(...args),
 }));
 

@@ -18,7 +18,7 @@ import {
 import { buildVlhGuideIndex, guideVsReportedByStoreDaypart } from '../engine/vlh-guide.js';
 import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { mark as _mark } from '../utils/click-trace.js';
 
 const h = React.createElement;
@@ -237,6 +237,7 @@ export function LaborAllocationPanel({ ds, stores, settings, onClose, embedded }
   // mode:'full'/variant:'dropdown', the identical shape labor-tools.js's LaborAnalyticsPanel
   // already uses for its own header control.
   const [storeLocSel, setStoreLocSel] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
 
   useEffect(() => {
     setLoading(true);
@@ -299,8 +300,8 @@ export function LaborAllocationPanel({ ds, stores, settings, onClose, embedded }
                 background: daypart === dp ? 'rgba(245,188,0,.14)' : 'var(--surf2)',
                 color: daypart === dp ? 'var(--amber)' : 'var(--text2)' } }, dp))),
           h(LocationSelector, {
-            stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-            mode: 'full', variant: 'dropdown', multi: true, value: storeLocSel, onChange: setStoreLocSel,
+            stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+            mode: 'full', variant: 'checklist', multi: true, value: storeLocSel, onChange: setStoreLocSel,
           })),
         h(PerStoreTable, { byStore, daypart, tpphTargets, onSaveTarget: handleSaveTarget, locs: storeLocFilterLocs }))
     : tab === 'overnight' ? h(OvernightTable, { byStore, openness, excessByStore, storeLaborConfig })

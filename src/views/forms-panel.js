@@ -38,7 +38,7 @@ import {
   computeFormStoreDayRollup, computeFormSummary, apiWindowForDays,
   formatDuration, sortOccurrencesForDisplay, localDayKey,
 } from '../engine/forms-completion.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 // WARN_GRACE_DAYS/CRIT_GRACE_DAYS reused from stream-freshness.js rather than re-deriving new
 // grace numbers -- same "a daily stream silent 2 days is an incident" calibration every other
@@ -236,6 +236,7 @@ export function FormsCompletionPanel({ onClose, stores, userRole }) {
   // other 4-level panel already uses (opportunity-dollars.js, top-bottom-performers.js), not a
   // bespoke re-implementation. {level:'all', id:null} is its own "no filter" default.
   const [scope, setScope] = React.useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   // Real date-range control (dispatch #101 part 4) -- null means "use the windowDays pill above,"
   // {id:'custom', s, e} (DateRangeControl's own shape, calendar-day strings) overrides it. The
   // pills stay a working, unchanged shortcut on top of this, per the dispatch's explicit "keep
@@ -316,7 +317,7 @@ export function FormsCompletionPanel({ onClose, stores, userRole }) {
     // Location selector (dispatch #101 part 3) -- All -> State -> Patch -> Store, the shared
     // control per feedback-selector-ui-standard.md.
     div({ style: { padding: '8px 14px', borderBottom: '1px solid var(--bdr)' } },
-      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, variant: 'dropdown', multi: true }),
+      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scope, onChange: setScope, variant: 'checklist', multi: true }),
     ),
     div({ style: { flex: 1, overflowY: 'auto', minHeight: 0 } },
       dataState === 'loading' && div({ style: { padding: '40px 20px', textAlign: 'center', color: 'var(--text3)', fontSize: 13 } }, 'Loading form completions…'),

@@ -15,7 +15,7 @@ import * as React from 'react';
 import { RoutePanelShell } from './ModalShell.js';
 import {
   DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset,
-  LocationSelector, buildLocationHierarchy, locationSelectorLocs, ActionMenu,
+  LocationSelector, buildLocationHierarchy, locationSelectorLocs, ActionMenu, useCustomLocationGroups,
 } from './PanelControls.js';
 import {
   buildReportFilename, exportReportCSV, exportReportXLSX, exportReportPDF, exportReportPDFFromHTML, printReportHTML,
@@ -77,8 +77,13 @@ export function ReportShell({
   // message says to check for that, since a user who doesn't know to look for the address-bar icon
   // has no way to connect it to this feature.
   const [pdfStatus, setPdfStatus] = useState(null);
+  // Only meaningful (and only fetched) for the multi:true consumers -- a single-pick caller
+  // (locationMulti:false, the majority) keeps the plain native-select dropdown, which has no
+  // circle-row/custom-group UI to feed. Called unconditionally per the Rules of Hooks; the fetch
+  // itself is cheap and harmless even when unused (task: location-selector rollout, 2026-12-14).
+  const customGroups = useCustomLocationGroups();
 
-  const tree = useMemo(() => buildLocationHierarchy(stores, invOrgCoords, storeNames), [stores, invOrgCoords, storeNames]);
+  const tree = useMemo(() => buildLocationHierarchy(stores, invOrgCoords, storeNames, customGroups), [stores, invOrgCoords, storeNames, customGroups]);
   const locs = useMemo(() => locationSelectorLocs(locValue, tree), [locValue, tree]);
   const scope = reportScopeLabel(locValue, tree);
 
@@ -161,7 +166,14 @@ export function ReportShell({
     div({ style: { padding: '12px 18px', borderBottom: '.5px solid var(--bdr)', display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' } },
       div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
         h(DateRangeControl, { presets: datePresets, value: range, onChange: setRange, variant: 'dropdown' }),
-        h(LocationSelector, { stores, invOrgCoords, storeNames, value: locValue, onChange: setLocValue, mode: locationMode, variant: 'dropdown', multi: locationMulti }),
+        // variant: locationMulti's own circle-row UI (2026-12-14, owner's 2nd message: "make
+        // sure they both have the circle selection options") only exists for the multi:true
+        // picker (LocationSelector's 'checklist' branch is nested inside its `if (multi)` check)
+        // -- passing 'checklist' with multi:false would silently fall through to the DEFAULT
+        // flat-pill single-pick render instead of the dropdown every non-multi ReportShell
+        // consumer (Loss Prevention Summary, Targets vs Actual, etc.) still expects, so this
+        // stays conditional rather than a blanket swap.
+        h(LocationSelector, { stores, invOrgCoords, storeNames, customGroups, value: locValue, onChange: setLocValue, mode: locationMode, variant: locationMulti ? 'checklist' : 'dropdown', multi: locationMulti }),
       ),
       btn({ className: 'btn btn-primary btn-sm', disabled: running || !range, onClick: run }, running ? 'Running…' : 'Run Report'),
     ),

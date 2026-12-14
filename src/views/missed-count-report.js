@@ -18,7 +18,7 @@
 // Recount Impact already use, keyed on class instead of recommendation text.
 import * as React from 'react';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, getStoreOrg } from '../constants.js';
 import { computeMissedCountItems, missedItemsFromSessions } from '../engine/eom-inventory.js';
 import { DIGEST_CLASS_ORDER, DIGEST_CLASS_LABELS } from '../engine/eom-digest.js';
@@ -120,6 +120,7 @@ function mergeNotes(grouped, notes) {
 
 export function MissedCountReportModal({ stores, onHand, period, onClose }) {
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [asOfOverride, setAsOfOverride] = useState('');
   // Class filter (print, copy, CSV + the on-screen grouped view) — same shape as FOBEOMPanel's
   // "Class Filter (view & print)" (src/views/fob-eom.js: selClasses/updateSelClasses). Empty Set =
@@ -238,7 +239,7 @@ export function MissedCountReportModal({ stores, onHand, period, onClose }) {
     // was hardcoded to Object.keys(STORE_NAMES) (every company store), independent of the real
     // `stores` prop this modal receives -- a simulated lower role could still see every other
     // store's name listed as a selectable option. Derive it from the real `stores` prop instead.
-    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locValue, onChange: setLocValue, mode: 'full', variant: 'dropdown', multi: true }),
+    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true }),
     div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
       span({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'Force count date:'),
       h('input', {

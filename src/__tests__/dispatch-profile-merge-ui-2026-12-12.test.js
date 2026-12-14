@@ -13,6 +13,10 @@ import { act } from 'react';
 const mergeProfiles = vi.fn().mockResolvedValue({ error: null, result: { reassigned_counts: { 'time_off_requests.person_id': 2 } } });
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { auth: { signInWithOtp: vi.fn().mockResolvedValue({ error: null }) }, from: () => ({ select: () => ({ maybeSingle: () => Promise.resolve({ data: null }) }) }) },
   mergeProfiles: (...a) => mergeProfiles(...a),
   stagePendingInvite: vi.fn().mockResolvedValue({ ok: true }),

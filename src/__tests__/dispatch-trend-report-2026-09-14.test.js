@@ -318,6 +318,10 @@ const mockDetailLaborRows = [];
   }
 }
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadQsrActSummary: vi.fn().mockImplementation(daysBack => Promise.resolve(daysBack > 200 ? mockActRows : mockDetailActRows)),
   loadOpsLaborSummary: vi.fn().mockResolvedValue(mockDetailLaborRows),
   loadQsrFob: vi.fn().mockResolvedValue([]),

@@ -18,7 +18,7 @@ import * as React from 'react';
 import { Chart } from 'chart.js/auto';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { ExportDropdown, TT, AX, LEG } from './store-dash.js';
 import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet } from '../lib/supabase.js';
@@ -200,6 +200,7 @@ export function YoyTrendsPanel({ ds, stores, onClose }) {
   );
   const [metricKey, setMetricKey] = useState('sales');
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [yearsBack, setYearsBack] = useState(2); // 3 years total: current + 2 prior (doc default)
 
   const tree = useMemo(() => buildLocationHierarchy(ALL_STORES, INV_ORG_COORDS, STORE_NAMES), [ALL_STORES]);
@@ -256,7 +257,7 @@ export function YoyTrendsPanel({ ds, stores, onClose }) {
         value: metric.key, onChange: e => setMetricKey(e.target.value),
         style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 11, padding: '5px 8px' },
       }, ...PERFORMER_METRICS.map(m => h('option', { key: m.key, value: m.key }, m.label))),
-      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scopeValue, onChange: setScopeValue, variant: 'dropdown', multi: true }),
+      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
       div({ style: { display: 'flex', gap: 4 } },
         ...YEARS_BACK_OPTIONS.map(o => btn({ key: o.yearsBack, style: _pillStyle(yearsBack === o.yearsBack), onClick: () => setYearsBack(o.yearsBack) }, o.label))),
       // Task #99 (onboarding backfill guidance) -- 4 years is the picker's ceiling, not this

@@ -7,7 +7,7 @@
 // (engine/opportunity.js, engine/opportunity-district.js) -- this is presentation only.
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { f$ } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange, trailing6moRange, annualizedFromSixMo } from '../engine/opportunity-district.js';
@@ -47,6 +47,7 @@ export function OpportunityDollars({ stores, ds, onClose, onSelectStore }) {
   const { useState, useMemo } = React;
   const [windowMode, setWindowMode] = useState('mtd');
   const [scope, setScope] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
 
   const tree = useMemo(() => buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES), [stores]);
   const locs = useMemo(() => locationSelectorLocs(scope, tree), [scope, tree]);
@@ -81,7 +82,7 @@ export function OpportunityDollars({ stores, ds, onClose, onSelectStore }) {
       // locationSelectorLocs(scope, tree), which has handled the 'multi' level since 2026-11-02
       // (see panel-contract.md); no other change needed, same as pricing-engine.js's own
       // Cross-Store Compare conversion.
-      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, variant: 'dropdown', multi: true })),
+      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scope, onChange: setScope, variant: 'checklist', multi: true })),
     div({ 'data-testid': 'opportunity-headline', style: { padding: 14, borderBottom: '.5px solid var(--bdr)', display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' } },
       div(null,
         div({ style: { fontSize: 9, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em' } },

@@ -22,6 +22,10 @@ const setTimeOffPin = vi.fn().mockResolvedValue({ error: null });
 const verifyTimeOffPin = vi.fn().mockResolvedValue({ ok: false, locked: false, noPin: false });
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { auth: {}, from: vi.fn() },
   adminForceRelogin: (...a) => adminForceRelogin(...a),
   hasTimeOffPin: (...a) => hasTimeOffPin(...a),

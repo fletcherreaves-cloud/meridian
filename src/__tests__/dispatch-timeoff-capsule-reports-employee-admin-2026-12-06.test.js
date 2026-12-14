@@ -26,6 +26,10 @@ const loadUserSetting = vi.fn().mockResolvedValue(null);
 const saveUserSetting = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { auth: { signOut: (...a) => signOut(...a), getUser: (...a) => getUser(...a), updateUser: (...a) => updateUser(...a) }, from: (...a) => fromMock(...a) },
   loadTimeOffApprovalRouting: vi.fn().mockResolvedValue([]),
   // Teams build (2026-12-07) -- TimeOffProfileScreen's load effect now also fetches temp

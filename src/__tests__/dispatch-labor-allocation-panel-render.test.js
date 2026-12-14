@@ -20,6 +20,10 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadDailyActivityRange: vi.fn(),
   loadStoreLaborConfig: vi.fn(),
   // Task #73 -- LaborAllocationPanel now also loads the real VLH-workbook guide (loadVlhStoreConfigs/

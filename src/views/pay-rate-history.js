@@ -15,7 +15,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, unpadLoc } from '../constants.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl, resolveDatePreset } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl, resolveDatePreset, useCustomLocationGroups } from '../components/PanelControls.js';
 import { loadLifeLenzShiftPay, loadLifeLenzShiftAssignments, logAppAccess } from '../lib/supabase.js';
 import {
   weeklyCrewRates, detectRateSteps, managementRateChanges, lifelenzRosterRateChanges, payImpact,
@@ -71,6 +71,7 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
   // LocationSelector control below AND clicking a store/district row in the rollup (which just
   // sets this same value -- a second way to reach the identical filter, not a separate mechanism).
   const [locSel, setLocSel] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
 
   // Owner request 2026-10-17 (app_access_log) -- wage data is sensitive; log the view.
   // Best-effort, fires once on mount, never blocks the panel.
@@ -238,8 +239,8 @@ export function PayRateHistoryPanel({ ds, stores, onClose }) {
         div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' } },
           span({ style: { fontSize: '9px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Location'),
           h(LocationSelector, {
-            stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-            mode: 'full', variant: 'dropdown', multi: true, value: locSel, onChange: setLocSel,
+            stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+            mode: 'full', variant: 'checklist', multi: true, value: locSel, onChange: setLocSel,
           }),
           locSel.level !== 'all' && btn({ className: 'btn btn-sm', style: { fontSize: '10px' }, onClick: () => setLocSel({ level: 'all', id: null }) }, '✕ Clear (' + locSelLabel + ')'),
           span({ style: { fontSize: '9px', color: 'var(--text3)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', marginLeft: 8 } }, 'Crew Window'),

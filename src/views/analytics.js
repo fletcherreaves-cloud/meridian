@@ -8,7 +8,7 @@ import { businessDate, lastClosedBusinessDay, acknowledge, pruneAcks, partitionA
 import { SEV_META, groupAttentionByStore } from '../engine/attention-feed.js';
 import { pushBlob as _pushBlob, readBlobLocal as _readBlobLocal, hydrateBlob as _hydrateBlob, normalizeDialedIn as _normalizeDialedIn } from '../lib/blob-sync.js';
 import { runWhyEngineScan, diagnoseMiss, runWhyEngineDistrict, CauseLinks } from '../engine/why.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
 import { AlertBanner, statusFill } from '../components/PersonBadge.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
@@ -6822,6 +6822,7 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore
   const [startDate, setStartDate] = React.useState(fmt(addD(today,-13)));
   const [endDate,   setEndDate]   = React.useState(fmt(today));
   const [selLocs,   setSelLocs]   = React.useState(['all']);
+  const customGroups = useCustomLocationGroups();
   const [running,   setRunning]   = React.useState(false);
   const [report,    setReport]    = React.useState(null);
   // Drill-down (Reports-redesign drill-through pass, 2026-12-06): same expand-in-place "Days"
@@ -6987,8 +6988,8 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore
       div({style:{flex:1, minWidth:260}},
         div({style:{fontSize:'9px',color:'var(--text3)',marginBottom:4,fontWeight:600}},'LOCATIONS'),
         h(LocationSelector, {
-          stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-          mode: 'full', variant: 'pills', multi: true,
+          stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+          mode: 'full', variant: 'checklist', multi: true,
           value: selLocsValue, onChange: setSelLocsFromSelector,
         })
       ),
@@ -7364,6 +7365,7 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
   // handed this panel for that scope.
   const [locSel, setLocSel] = React.useState(() =>
     scope==='store' && selStore ? {level:'store', id:selStore} : {level:'all', id:null});
+  const customGroups = useCustomLocationGroups();
   const locTree = React.useMemo(()=>buildLocationHierarchy(stores, INV_ORG_COORDS, STORE_NAMES), [stores]);
   // Real, measured opportunity $ shown alongside any brief — see computeOppMath below for why.
   const [oppMath, setOppMath] = React.useState(null);
@@ -7559,8 +7561,8 @@ function LocationBrief({stores, ds, settings, scope, scopeLabel, onClose, effect
     div({style:{padding:'8px 18px',borderBottom:'.5px solid var(--bdr)',
       display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',flexShrink:0}},
       div({style:{fontSize:'9px',color:'var(--text3)'}},'Scope:'),
-      h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES,
-        value:locSel, onChange:setLocSel, mode:'full', variant:'dropdown', multi:true}),
+      h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, customGroups,
+        value:locSel, onChange:setLocSel, mode:'full', variant:'checklist', multi:true}),
       btn({className:'btn btn-sm btn-a',style:{fontSize:'9px'},disabled:loading||!activeLocs.length,
         onClick:()=>generateBrief(activeLocs,activeLabel)},
         loading?'Generating…':'🧠 Generate for '+activeLabel)
