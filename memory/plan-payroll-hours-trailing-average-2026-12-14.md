@@ -57,18 +57,37 @@ no stored `geid`. Measured directly before writing this:
   unfetched column is the safest way to avoid it drifting into a panel later"). There is no
   precedent in this app for a safe, already-trusted geid↔profile bridge to copy.
 - Asked the owner directly whether QSRSoft's `geid` equals the LifeLenz identifier his daily pull
-  already resolves to a profile. **His answer: "If we need to create a new pool on LifeLenz to
-  simplify this, we can do so when I'm back at the Mac."** Read as: this may need a LifeLenz-side
-  configuration action (a new "pool" — LifeLenz's own terminology, not something this session can
-  set up remotely) rather than a pure code fix. **On hold until he's back at his Mac and can
-  do/confirm whatever that LifeLenz-side step is.**
+  already resolves to a profile. His first answer: "If we need to create a new pool on LifeLenz to
+  simplify this, we can do so when I'm back at the Mac." Follow-up (same day, while traveling): "I'm
+  not certain if the GID passes between QSR Soft and LifeLenz I would assume it does but... my best
+  suggestion should be for you to just try it and see if you can match them."
 
-## Status: ON HOLD
-Do not build the hours-calc wiring yet — the identity bridge has to be settled first, or this ships
-a real risk of attributing the wrong person's hours to a payroll figure. The classification half
-(tier/role → hourly/salaried, including the override plumbing) has no such blocker and could ship
-independently once he sends the exception names, but has no user-visible effect until the hours
-calc itself lands, so there's no rush to build it ahead of the blocker clearing.
+## ✅ MEASURED 2026-12-14 — they do NOT share an ID space. Confirmed live, not assumed.
+Queried both tables directly (service-role REST, same store, `loc=0003708`):
+- `qsr_employee_pay_period_history.geid` real values: `19288885`, `12619773`, `12688952`,
+  `200147688` — short numeric strings (7-9 digits), QSRSoft's own corporate GEID format.
+- `lifelenz_employee_roster.person_key` real values at the SAME store:
+  `01a10dcd-36b5-704c-b0cf-865c8a8f98e0`, `01986719-dd15-7920-9d6d-108a0cfbe567`,
+  `01a10c75-c60b-7650-a9f6-8efc3334c1bb` — UUIDs. Confirmed by `scripts/lifelenz-pull.mjs`'s own
+  schema header (`schema-lifelenz-employee-roster.sql`): `person_key` is LifeLenz's own internal
+  `assignedEmploymentId` from `lifelenz_shift_assignments` — a scheduling-system-generated id,
+  never sourced from a GEID field at all. Numeric-string vs. UUID: there is no collision possible,
+  and no amount of LifeLenz-side "pool" configuration changes that — they are architecturally two
+  separate identifier systems, not a shared id that merely needs exposing.
 
-Next step: once the owner has set up/confirmed the LifeLenz pool (or otherwise answered how
-`geid` resolves for a given Time Off profile), resume from "The math" section above.
+**So: we build the matching connector**, per the owner's own stated fallback. The existing,
+already-trusted pattern to copy is `scripts/lifelenz-pull.mjs`'s `resolveRosterPersonKeys()`: match
+by (loc, normalized name) first; when that fails, fall back to a unique (loc, job_title_code,
+hire_date) match; flag anything not a clean name match (`matched_by` breadcrumb) rather than
+treating it as settled. Point the same approach at `qsr_employee_tenure` (which has geid + a
+full-employee-name column, server-side only — never select the name into anything client-reads;
+see that loader's own comment on why it already withholds it) to resolve `geid` for a Time Off
+profile, server-side, in a pull script with service-role access — same posture as dispatch #148's
+existing hire-date/job-title backfill job, which solves the identical shape of problem already.
+Persist ONLY the resolved mapping (e.g. a `geid` column added to `profiles`, or a small dedicated
+link table) — never a raw name — to the client-readable side.
+
+## Status: dispatched to Wren (2026-12-14, background)
+Identity-bridge build + the hours-calc engine + wiring into the Payroll Entry List, in one dispatch.
+Classification half (tier/role → hourly/salaried, override plumbing) has no identity blocker and
+can ship as part of the same PR.
