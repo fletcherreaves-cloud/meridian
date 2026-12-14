@@ -10,6 +10,10 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel that uses
+  // LocationSelector's checklist variant (curated-home.js's own scope picker included).
+  loadCustomLocationGroups: async () => [],
   loadUserSetting: async () => null,
   saveUserSetting: async () => ({}),
   // Task #125/#128 -- HuddleNarrative also loads count-cycle session history on mount; none of

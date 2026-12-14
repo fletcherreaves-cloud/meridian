@@ -68,21 +68,21 @@ describe('LaborAnalysisPanel -- multi:true (multi-select sweep, 2026-12-07)', ()
     expect(container.textContent).toContain('5183');
     expect(container.textContent).toContain('6178');
 
-    const select = container.querySelector('select[multiple]');
-    expect(select, 'dropdown multi-select not found').toBeTruthy();
-    const opt3708 = [...select.options].find(o => o.value === '3708');
-    const opt5183 = [...select.options].find(o => o.value === '5183');
-    expect(opt3708 && opt5183, 'expected store options not found in the multi-select').toBeTruthy();
-    opt3708.selected = true;
-    opt5183.selected = true;
-    await act(async () => { select.dispatchEvent(new Event('change', { bubbles: true })); });
+    // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
+    // <select multiple>) to variant:'checklist' (circle rows); pick via the store rows instead.
+    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    const row3708 = storeRows.find(r => r.textContent.includes('3708'));
+    const row5183 = storeRows.find(r => r.textContent.includes('5183'));
+    expect(row3708 && row5183, 'expected store circle rows not found').toBeTruthy();
+    await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    await act(async () => { row5183.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
-    // The multi-select's own <option> list legitimately still lists every store as a pickable
-    // candidate even once narrowed, so strip the <select> subtrees before the "not rendered"
-    // check (same caveat dispatch-sweep-panel-contract-visit-readiness-multi-2026-12-01.test.js's
-    // own multi-select test documents).
+    // The checklist's own row list legitimately still lists every store as a pickable candidate
+    // even once narrowed, so strip those rows before the "not rendered" check (same caveat
+    // dispatch-sweep-panel-contract-visit-readiness-multi-2026-12-01.test.js's own multi-select
+    // test documents).
     const clone = container.cloneNode(true);
-    clone.querySelectorAll('select').forEach(s => s.remove());
+    clone.querySelectorAll('select, [role="checkbox"]').forEach(s => s.remove());
     expect(clone.textContent).toContain('3708');
     expect(clone.textContent).toContain('5183');
     expect(clone.textContent).not.toContain('6178');

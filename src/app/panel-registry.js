@@ -216,8 +216,13 @@ export const PANELS = [
   // Promoted out of Test Kitchen 2026-12-09 (owner: "no one else has stress tested anything yet
   // ... Time Off probably needs to come out of test kitchen now, it will go live to a lot of
   // people soon") -- the one-field kind: flip the panel was already set up for; section:'people'
-  // was already its real home, unchanged.
-  { id:'time-off', label:'Time Off', icon:'📅', perm:null, kind:'nav', section:'people', route:true },
+  // was its real home at the time, unchanged by that promotion.
+  // Pulled OUT of People & HR 2026-12-14 (owner request: "move time off from the people in HR
+  // section and the side sidebar to the top underneath Home and district view as its own
+  // persistent item on the sidebar navigation") -- section:'pinned' now (see SECTIONS' own
+  // comment on that id), which shell.js's AppSidebar renders directly, right under Home/District
+  // View, as a plain always-on item rather than a member of a collapsible section.
+  { id:'time-off', label:'Time Off', icon:'📅', perm:null, kind:'nav', section:'pinned', route:true },
   // Daily Review (Notes 75, owner 2026-11-12 night) -- "answer the questions up front each day":
   // Sales/Service/Controls/FOB vs target for yesterday, one store at a time, Service daypart-
   // called-out (engine/daily-review.js). GM-only for now; Supervisor/OM notes still pending.
@@ -429,12 +434,20 @@ export const PANELS = [
   // label-only, same precedent as Guest Voice's 2026-12-09 rename: the id/route/perm/section and
   // every internal identifier (LiveOpsTab, LiveOpsPanel, liveOpsExportSpec, etc.) are unchanged.
   { id:'live-ops', label:'Daily Activity Feed', icon:'⚡', perm:'analytics.store', kind:'nav', section:'daily', route:true },
-  // 'leader-one-pager' (Leadership One-Pager) retired here (dispatch #190, owner-approved
-  // 2026-08-10 decision list) — merged into 'above-store' (Above-Store One-Pager) below, behind
-  // a Rollup/Leadership scope selector inside AboveStoreOnePager. Its content (cascade selector,
-  // opportunity $, action plan, Weekly Review exports) is now LeadershipCascadeBody
-  // (src/views/one-pager.js), embedded there; a stale ?panel=leader-one-pager link redirects to
-  // 'above-store' via routing.js's LEGACY_PANEL_REDIRECTS.
+  // 'leader-one-pager' (Leadership One-Pager) retired as its OWN route (dispatch #190,
+  // owner-approved 2026-08-10 decision list) — merged into 'above-store' (Above-Store One-Pager)
+  // below, behind a Rollup/Leadership scope selector inside AboveStoreOnePager. Its content
+  // (cascade selector, opportunity $, action plan, Weekly Review exports) is now
+  // LeadershipCascadeBody (src/views/one-pager.js), embedded there; a stale
+  // ?panel=leader-one-pager link redirects to 'above-store' via routing.js's
+  // LEGACY_PANEL_REDIRECTS. Re-registered kind:'internal'/host:'above-store' 2026-12-13 (owner
+  // report: not findable in nav search) -- the fully-dropped id meant nestedSearchPanels()
+  // (which only reads PANELS entries with a host field) had nothing to find, unlike every other
+  // tab-folded-into-a-hub retirement (channel-intel, record-day, etc), which kept a stub entry
+  // for exactly this reason. App.js's onOpenModal('leader-one-pager') branch sets
+  // aboveStoreInit:{view:'leadership'} then routes, same destination the legacy URL redirect
+  // already lands on.
+  { id:'leader-one-pager', label:'Leadership One-Pager', icon:'📄', perm:'analytics.district', kind:'internal', section:'reports', host:'above-store' },
   // 'lfz-gap' (LifeLenz Gap) RETIRED (owner decision, live, 2026-12-06 — "retire lfz-gap,
   // consolidate to lifelenz-bridge as the survivor"), per the master RBAC/panel-readiness
   // audit's §4.7 finding (memory/master-rbac-release-recommendation-2026-12-05.md): both panels
@@ -904,6 +917,16 @@ export const VESTIGIAL_STATE = [
 // renders by iterating this array + panelsForSection(), not a hand-built literal list (Job A's
 // "v1 stays literal until v2 is adopted" note no longer applies; v2 is adopted as of Job B).
 export const SECTIONS = [
+  // 'pinned' (owner request 2026-12-14: "move time off from the People & HR section... to the
+  // top underneath Home and district view as its own persistent item") -- declared here so
+  // panelsForSection()/navIndex (shell.js's global nav search) keep treating its members as a
+  // real, placement-truthful group (same CLAUDE.md "section: must be truthful" rule the other
+  // entries below already follow), but shell.js's AppSidebar deliberately EXCLUDES 'pinned' from
+  // the normal per-section render loop -- its members render directly, right after Home/District
+  // View, as plain always-on nav items with no collapsible header, not as a labeled section. Same
+  // "declared in SECTIONS, rendered elsewhere" shape 'admin' already uses (pulled out and
+  // rendered LAST instead of in-order) -- this is the same move, pulled to the FRONT instead.
+  { id:'pinned',             label:'Pinned' },
   { id:'daily',              label:'Daily' },
   { id:'notifications',      label:'Notifications' },
   { id:'reports',            label:'Reports' },

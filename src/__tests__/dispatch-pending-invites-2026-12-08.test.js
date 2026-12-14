@@ -35,6 +35,10 @@ const stagePendingInvite = vi.fn().mockResolvedValue({ ok: true });
 const saveOrgEmailDirectoryEntry = vi.fn().mockResolvedValue({ error: null });
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
   stagePendingInvite: (...a) => stagePendingInvite(...a),
   dismissTimeOffException: (...a) => dismissTimeOffException(...a),

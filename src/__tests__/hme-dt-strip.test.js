@@ -12,7 +12,11 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 const dtRow = { loc: '10422', dt: '2026-11-10', hour_slot: '11:00', dt_untilserve: 150000, dt_untilstore: 150000, dt_heldtime: 0, dt_trans_cnt: 10 };
-vi.mock('../lib/supabase.js', () => ({ loadDtHistory: () => Promise.resolve([dtRow]) }));
+vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [], loadDtHistory: () => Promise.resolve([dtRow]) }));
 
 const { DTSpeedOfServicePanel } = await import('../views/dt-speedofservice.js');
 

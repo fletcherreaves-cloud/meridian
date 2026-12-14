@@ -26,7 +26,7 @@
 // src/views/security-panel.js already uses for a panel-local (non-ds) Supabase read.
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 import { normLoc } from '../engine/insights.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
@@ -875,6 +875,7 @@ export function PricingEnginePanel({ stores, ds, onClose }) {
   const wideNeededAndNotReady = WIDE_RANGES.includes(range) && wideState !== 'loaded';
 
   const [scope, setScope] = uSt({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [tab, setTab] = uSt('rankings'); // 'rankings' | 'lookup'
   const [sortMode, setSortMode] = uSt('high'); // 'high' | 'low' -- $ Contrib table direction
   const [expandedSet, setExpandedSet] = uSt(() => new Set());
@@ -1208,7 +1209,7 @@ export function PricingEnginePanel({ stores, ds, onClose }) {
         'Through ' + maxDate.toISOString().slice(0, 10)),
     ),
     div({ style: { padding: '8px 14px', borderBottom: '.5px solid var(--bdr)' } },
-      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, variant: 'dropdown', multi: true })),
+      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scope, onChange: setScope, variant: 'checklist', multi: true })),
     div({ style: { padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', display: 'flex', gap: 6 } },
       ...[{ id: 'rankings', label: '📊 Rankings' }, { id: 'lookup', label: '🔎 Item Lookup' }, { id: 'cross-store', label: '🏬 Cross-Store' }, { id: 'price-impact', label: '💥 Price Impact' }, { id: 'menu-prices', label: '🏷️ Menu Prices' }].map(t => btn({
         key: t.id, className: 'btn btn-sm',

@@ -118,6 +118,10 @@ describe('timeOffDetailReportCsvRows', () => {
 // in -- loads the audit log lazily (only once the tab is opened, same convention
 // AdminDenialsTab's own effect already uses), filters by status, and shows real rows.
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadTimeOffAuditLog: vi.fn().mockResolvedValue([
     { id: 'a1', targetId: 'req-denied', action: 'request.deny', actorId: 'admin1', after: { comment: 'blackout period' } },
   ]),

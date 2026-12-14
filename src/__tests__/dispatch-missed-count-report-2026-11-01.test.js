@@ -38,6 +38,10 @@ const onHand = [
 // would be read before its own initializer ran. Same pattern push-subscribe.test.js already uses.
 const sessionsHolder = vi.hoisted(() => ({ rows: [] }));
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }), upsert: async () => ({ data: null, error: null }) }) },
   loadQsrOnHand: async () => onHand,
   loadInvCountSessions: async () => sessionsHolder.rows,

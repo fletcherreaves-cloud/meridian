@@ -7,7 +7,7 @@
 // Config tab edits the "gathered" fixed-hours inputs (maintenance/prep/lobby/24hr).
 import * as React from 'react';
 import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { analyzeSheet, aggregateGroup, analyzeStore, fracToTime, deriveBand1FromSchedule, mergeAutoManualWeek } from '../engine/labor-analysis.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -99,6 +99,7 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
   // 'all'|'fl'|'ok'|'__patch__X'|loc string shape, same pattern skills-matrix.js/
   // dt-speedofservice.js/graded-visits.js use for this identical shape. Non-null overrides `scope`.
   const [multiLocs, setMultiLocs] = useState(null);
+  const customGroups = useCustomLocationGroups();
   const [weekStart, setWeekStart] = useState(null); // selected week (ISO Monday); null = current week
   const [sched, setSched] = useState([]);           // raw daily lifelenz_schedule rows (auto source)
   const [manual, setManual] = useState({ weekStart: null, rows: {} }); // MBI upload / lifelenz_labor_week (gap-fill)
@@ -339,8 +340,8 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
   };
 
   const scopeSelect = h(LocationSelector, {
-    stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-    mode: 'full', variant: 'dropdown', multi: true,
+    stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+    mode: 'full', variant: 'checklist', multi: true,
     value: multiLocs ? { level: 'multi', ids: multiLocs }
       : scope === 'all' ? { level: 'all', id: null }
       : scope === 'fl' ? { level: 'state', id: 'FL' }

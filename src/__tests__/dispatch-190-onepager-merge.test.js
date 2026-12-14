@@ -50,8 +50,17 @@ async function renderPanel(root, extraProps) {
 }
 
 describe('dispatch #190 item 1 — registry: leader-one-pager retired, above-store survives', () => {
-  it('leader-one-pager is no longer a registered panel', () => {
-    expect(PANEL_BY_ID['leader-one-pager']).toBeUndefined();
+  // Re-registered 2026-12-13 (owner report: not findable in nav search) as a kind:'internal'
+  // stub, host:'above-store' -- same pattern every other tab-folded-into-a-hub retirement
+  // (channel-intel, record-day) already uses so nestedSearchPanels() has something to find.
+  // It is NOT its own route again -- the `isRoutePanelId`/`parseRoute` assertions below are
+  // unaffected, since those only ever cared about route:true ids.
+  it('leader-one-pager is registered as an internal stub (host: above-store), not its own route', () => {
+    const p = PANEL_BY_ID['leader-one-pager'];
+    expect(p).toBeTruthy();
+    expect(p.kind).toBe('internal');
+    expect(p.host).toBe('above-store');
+    expect(p.route).toBeFalsy();
   });
 
   it('above-store is still registered, route:true, unchanged label', () => {

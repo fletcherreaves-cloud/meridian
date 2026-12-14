@@ -19,6 +19,10 @@ let _onHandByPeriod = {};
 let _overrides = {};
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadQsrOnHand: vi.fn(({ period } = {}) => Promise.resolve(_onHandByPeriod[period] || [])),
   loadWeeklyCountDayOverrides: vi.fn(() => Promise.resolve(_overrides)),
 }));

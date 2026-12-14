@@ -72,7 +72,7 @@ import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, d
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { exportReportCSV, exportReportPDF, printReportHTML } from '../utils/report-export.js';
 import { printHtml } from '../utils/print-html.js';
 import { withAlpha } from '../utils/fmt.js';
@@ -1696,6 +1696,7 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
 // person gets a disabled, differently-worded pill instead of an active "Invite" button) -- a
 // person is never simply missing from this list once they qualify as manager-level+.
 export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, profileDatesByPersonId, jobCodeTable }) {
+  const customGroups = useCustomLocationGroups();
   const [search, setSearch] = useState('');
   const [busyKey, setBusyKey] = useState(null);
   const [msgByKey, setMsgByKey] = useState({});
@@ -1785,7 +1786,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
           storeScope === 'own' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Recommended -- each person is scoped to the store on their roster record, not the whole district.'),
           storeScope === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)', marginTop: 4 } }, 'Unrestricted -- every store\'s data. Only for a DO/OM/VP-tier invite that genuinely needs it.'),
           storeScope === 'custom' && div({ style: { marginTop: 6 } },
-            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: customLocValue, onChange: setCustomLocValue }))),
+            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: customLocValue, onChange: setCustomLocValue }))),
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
           h('input', { type: 'text', list: 'roster-invite-position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
@@ -2119,6 +2120,7 @@ const MANUAL_ROLE_OPTIONS = DEFAULT_ROLES;
 export { POSITION_TAG_SUGGESTIONS };
 
 export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdBy = null }) {
+  const customGroups = useCustomLocationGroups();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('manager');
@@ -2271,7 +2273,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
         // pick individual stores freely, or use "+ Add group…" to bulk-add/remove a whole
         // State/Patch at once as a shortcut, never a constraint -- any store can still be added or
         // dropped on its own regardless of which groups it belongs to.
-        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue })),
+        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
       div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Position tag (optional)'),
         h('input', { type: 'text', list: 'position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
           style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }),
@@ -2650,6 +2652,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [rosterInviteOpen, setRosterInviteOpen] = useState(false);
   const [addUserOpen, setAddUserOpen] = useState(false);
   // Bulk Import (owner ask, live, 2026-12-08): a standalone tool for onboarding many people at
@@ -3040,7 +3043,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
-      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue }),
+      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
         ['all', ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
           key: id, onClick: () => setRoleFilter(id),
@@ -3301,6 +3304,7 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
   const [locValue, setLocValue] = useState(
     currentLocs && currentLocs.length ? { level: 'multi', ids: currentLocs.map(unpadLoc) } : { level: 'all', id: null }
   );
+  const customGroups = useCustomLocationGroups();
   // Position tag (owner ask, 2026-12-08) -- independent of `role` (which drives permission
   // templates) and of profiles.job_title_code (LifeLenz-roster-driven, hourly-employee scoped,
   // auto-synced -- see that column's own comment). Purely an admin-set label for later batch
@@ -3336,7 +3340,7 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
         // by screenshot, a plain native <select multiple> listbox under variant:'dropdown'.
         // 'checklist' (new in PanelControls.js) replaces it with a per-store row + selection
         // circle, keeping the same quick-add-group/All/Clear toolbar.
-        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
+        h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue })),
       div(null,
         lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Position tag (optional)'),
         h('input', { type: 'text', list: 'position-tag-options', value: positionTag, onChange: e => setPositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
@@ -3412,6 +3416,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
   const [inviteRole, setInviteRole] = useState('manager');
   const [inviteStoreScope, setInviteStoreScope] = useState('own');
   const [inviteCustomLocValue, setInviteCustomLocValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [invitePositionTag, setInvitePositionTag] = useState('');
   const [inviteBusyKey, setInviteBusyKey] = useState(null);
   const [inviteMsgByKey, setInviteMsgByKey] = useState({});
@@ -3503,7 +3508,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
         inviteStoreScope === 'own' && div({ style: { fontSize: 10.5, color: 'var(--text3)', marginTop: 4 } }, 'Recommended -- each person is scoped to the store on their roster record, not the whole district.'),
         inviteStoreScope === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)', marginTop: 4 } }, 'Unrestricted -- every store\'s data. Only for a DO/OM/VP-tier invite that genuinely needs it.'),
         inviteStoreScope === 'custom' && div({ style: { marginTop: 6 } },
-          h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: inviteCustomLocValue, onChange: setInviteCustomLocValue }))),
+          h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: inviteCustomLocValue, onChange: setInviteCustomLocValue }))),
       div(null,
         div({ style: { fontSize: 10.5, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Position tag (optional) -- applies to whoever you invite below'),
         h('input', { type: 'text', list: 'sync-invite-position-tag-options', value: invitePositionTag, onChange: e => setInvitePositionTag(e.target.value), placeholder: 'e.g. GM, AM, Office Staff',
@@ -4926,6 +4931,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // lands there regardless of what sub-section was showing before.
   useEffect(() => { if (jumpTo && jumpTo.section) setSection(jumpTo.section); }, [jumpTo]);
   const [tier, setTier] = useState('organization');
+  const customGroups = useCustomLocationGroups();
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
   const [individualPersonId, setIndividualPersonId] = useState('');
   const [changing, setChanging] = useState(false);
@@ -5187,8 +5193,8 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
       // tier uses. scopeValue is already {level:'multi', ids:[...]} (reportsTierScope's default
       // for this tier), so setScopeValue is a drop-in onChange.
       tier === 'custom' && h(LocationSelector, {
-        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown', multi: true, value: scopeValue, onChange: setScopeValue,
+        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+        mode: 'full', variant: 'checklist', multi: true, value: scopeValue, onChange: setScopeValue,
       }),
       tier !== 'custom' && changing && div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
         // Search box (owner ask, 2026-12-06) -- only once a tier's own instance list is long
@@ -7365,6 +7371,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
   const [audienceType, setAudienceType] = useState('bulk');
   const [groupRoles, setGroupRoles] = useState(new Set());
   const [groupLocValue, setGroupLocValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [individualSearch, setIndividualSearch] = useState('');
   const [individualSelected, setIndividualSelected] = useState(new Set());
   const [sending, setSending] = useState(false);
@@ -7450,7 +7457,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
               }))),
           div(null,
             div({ style: { fontSize: 10.5, color: 'var(--text3)', marginBottom: 4 } }, 'Store(s) -- leave on "All Stores" to match every store'),
-            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'checklist', multi: true, value: groupLocValue, onChange: setGroupLocValue })),
+            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: groupLocValue, onChange: setGroupLocValue })),
           !groupRoles.size && groupLocValue.level === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)' } },
             'Neither axis is set -- this will match nobody. Pick at least a role or a store, or switch to "Everyone".')),
         audienceType === 'individual' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },

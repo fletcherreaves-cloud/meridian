@@ -21,7 +21,7 @@
 // shareable artifact.
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
 import { loadQsrOnHand, loadWeeklyCountDayOverrides } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, detectWeeklyCountDay,
@@ -139,6 +139,7 @@ export function WeeklyCountStatusPanel({ stores, ds, settings, onClose, initialS
     if (iv !== 'all') return { level: 'store', id: iv };
     return { level: 'all', id: null };
   });
+  const customGroups = useCustomLocationGroups();
   const scope = locScope.level === 'state' ? locScope.id.toLowerCase()
     : locScope.level === 'patch' ? 'grp:' + locScope.id
     : locScope.level === 'store' ? locScope.id : 'all';
@@ -291,7 +292,7 @@ export function WeeklyCountStatusPanel({ stores, ds, settings, onClose, initialS
     // `stores` prop and of the `locs` fix above -- a simulated lower role could still see every
     // other store's name listed as a selectable option, even though picking one would produce no
     // data once scoped. Derive it from the real `stores` prop instead.
-    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locScope, onChange: setLocScope, mode: 'full', variant: 'dropdown', multi: true }),
+    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locScope, onChange: setLocScope, mode: 'full', variant: 'checklist', multi: true }),
     h('input', {
       type: 'date', value: pickedDate, onChange: e => setPickedDate(e.target.value),
       title: 'Pick any day — the roster resolves to that day\'s whole calendar week',

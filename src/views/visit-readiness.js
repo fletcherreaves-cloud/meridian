@@ -9,7 +9,7 @@ import { computeVisitReadiness, analyzeGradedVisits, srcMeta, daysSince, activeV
 import { readinessReportHTML, readinessAuditCSV, reportFileBase, fmtMetric } from './visit-readiness-report.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { alertTone } from '../components/PersonBadge.js';
@@ -728,6 +728,7 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
     if (iv !== 'all') return { level: 'store', id: iv };
     return { level: 'all', id: null };
   });
+  const customGroups = useCustomLocationGroups();
   const scope = locScope.level === 'state' ? locScope.id.toLowerCase()
     : locScope.level === 'patch' ? 'grp:' + locScope.id
     : locScope.level === 'store' ? locScope.id : 'all';
@@ -780,7 +781,7 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
   },
     // ── Scope + report options ──
     h('div', { style: { padding: '0 0 10px', borderBottom: '.5px solid var(--bdr)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h(LocationSelector, { stores: Object.keys(STORE_NAMES).map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locScope, onChange: setLocScope, mode: 'full', variant: 'dropdown', multi: true }),
+      h(LocationSelector, { stores: Object.keys(STORE_NAMES).map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locScope, onChange: setLocScope, mode: 'full', variant: 'checklist', multi: true }),
       h('span', { style: { fontSize: 9.5, color: 'var(--text3)' } }, scopeLabel + ' · ' + (res.stores || []).length + ' with data'),
       h('span', { style: { flex: 1 } })),
 

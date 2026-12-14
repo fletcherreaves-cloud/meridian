@@ -16,7 +16,7 @@ import * as React from 'react';
 import { STORE_NAMES, getStoreOrg, INV_ORG_COORDS, supervisorGroups } from '../constants.js';
 import { flattenSquadleRecords, computeSquadleStoreDayRollup, computeSquadleSummary, extractFlaggedItems } from '../engine/squadle-checklist.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -40,6 +40,7 @@ export function SquadleChecklistPanel({ ds, onClose }) {
   // 'all'|'fl'|'ok'|'__patch__X'|loc string shape, same pattern labor-analysis.js/
   // skills-matrix.js use. Non-null overrides `selLoc`.
   const [multiLocs, setMultiLocs] = useState(null);
+  const customGroups = useCustomLocationGroups();
   const [windowDays, setWindowDays] = useState(7);
 
   const rawRows = ds?.squadleChecklistRows || [];
@@ -84,8 +85,8 @@ export function SquadleChecklistPanel({ ds, onClose }) {
     onBack: onClose,
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
       h(LocationSelector, {
-        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown', multi: true,
+        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+        mode: 'full', variant: 'checklist', multi: true,
         value: multiLocs ? { level: 'multi', ids: multiLocs }
           : selLoc === 'all' ? { level: 'all', id: null }
           : selLoc === 'fl' ? { level: 'state', id: 'FL' }

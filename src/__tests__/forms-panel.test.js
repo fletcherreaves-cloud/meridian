@@ -14,6 +14,10 @@ import { act } from 'react';
 const loadQsrFormsCompletionMock = vi.fn();
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadQsrFormsCompletion: (...args) => loadQsrFormsCompletionMock(...args),
 }));
 
@@ -230,16 +234,14 @@ describe('FormsCompletionPanel — dispatch #101: per-occurrence detail, locatio
     // matches locationSelectorLocs's own contract, same as every other LocationSelector consumer.
     expect(loadQsrFormsCompletionMock.mock.calls[0][0].locs).toEqual([STORE_B, STORE_A]);
 
-    // LocationSelector here renders as variant:'dropdown', multi:true (multi-select sweep,
-    // 2026-12-07) -- a native `<select multiple>` of bare loc values, not the single-pick
-    // `store:`-prefixed dropdown this test used before that conversion.
-    const select = container.querySelector('select[multiple]');
-    const storeOption = [...select.querySelectorAll('option')].find(o => o.value === STORE_B);
-    expect(storeOption).toBeTruthy();
-    await act(async () => {
-      storeOption.selected = true;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    // LocationSelector here renders as variant:'checklist', multi:true (converted from
+    // variant:'dropdown' under the 2026-12-14 location-selector rollout, itself a conversion of
+    // the single-pick `store:`-prefixed dropdown this test used before the 2026-12-07 multi-
+    // select sweep) -- a circle row per store, not a native `<select multiple>`.
+    const storeRow = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes(STORE_B));
+    expect(storeRow).toBeTruthy();
+    await act(async () => { storeRow.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush(container);
     expect(loadQsrFormsCompletionMock).toHaveBeenCalledTimes(2);
     expect(loadQsrFormsCompletionMock.mock.calls[1][0].locs).toEqual([STORE_B]);
