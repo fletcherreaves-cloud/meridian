@@ -5,7 +5,7 @@
 // (opportunity.js / one-pager.js). Sources metrics through the shared resolvers
 // (metric-source auto-first, DEFAULT_TARGETS) and uses the dashboard's canonical
 // dollar-weighted FOB% (Σ components ÷ Σ prodSales) — never a re-derived formula.
-import { metricSeries, metricAvg, metricRate } from './metric-source.js';
+import { metricSeries, metricAvg, metricRate, metricSumCoverage } from './metric-source.js';
 import { matchedVsLY } from './vs-ly.js';
 import { computeScheduleRollup, FIXED_FLOOR_SEG_MIN, FIXED_FLOOR_SEG_MAX, FIXED_FLOOR_COMBINED_MAX } from './schedule-summary.js';
 import { resolveLaborTarget } from './labor-basis.js';
@@ -16,11 +16,18 @@ const monthOf = d => (typeof d === 'string' ? d : (d && d.toISOString ? d.toISOS
 const inRange = (d, range) => { const k = (typeof d === 'string' ? d : (d && d.toISOString ? d.toISOString() : '')).slice(0, 10); return k >= range.s && k <= range.e; };
 
 // Sum / count of a metric's daily values for one loc over a range (auto-first per day).
+// `coverage` (2026-12-14, "presence vs completeness guard" audit — see metricSumCoverage's own
+// comment in metric-source.js) is additive: every existing caller that only reads `.sum`/`.days`
+// is unaffected. It is daysPresent/expectedDays for this ONE loc over `range` — the same signal
+// computeWeeklyTrend already gates the 6-Week Sales Trend chart on, now available to every other
+// sum-type consumer of this helper (netSales/gc/projGC/projSales below, buildMetricNow's gc,
+// buildPerLocationRows' netSales, buildReviewActuals' projSales) without each one re-deriving it.
+// Exposed here, not acted on here — whether/how the One-Pager should surface a low-coverage
+// window is a display judgment call, left to the caller (see memory/finding-completeness-
+// guard-audit-2026-12-14.md for why this file doesn't also gate netSales itself).
 function sumSeries(ds, loc, range, key) {
-  const s = metricSeries(ds, loc, range, key);
-  let sum = 0, n = 0;
-  for (const k in s) { sum += s[k]; n++; }
-  return { sum, days: n };
+  const { sum, days, coverage } = metricSumCoverage(ds, loc, range, key);
+  return { sum, days, coverage };
 }
 
 // Dispatch #153 (2026-08-27) — OEPE/R2P/TPPH current-period figures. metricAvg is a flat
@@ -187,6 +194,13 @@ export function buildOnePagerInputs(ds, fobRows, locs, range) {
       // gc$ = pos0(projSales/day − actualSales/day) × days — a bounded, sane $ shortfall vs plan.
       salesPerDay:     days ? netSales / days : null,
       projSalesPerDay: projSales.days ? projSales.sum / projSales.days : null,
+      // Additive, 2026-12-14 (completeness-guard audit) — daysPresent/expectedDays for netSales'
+      // own window, the same (loc x day) presence signal computeWeeklyTrend already gates the
+      // 6-Week Sales Trend chart on. Not acted on here (netSales/avgCheck/the header $ figures
+      // above are unchanged) — whether the One-Pager should show a low-coverage flag is a display
+      // decision for the owner, not decided by this data-adapter layer. See that audit's memory
+      // file for why.
+      salesCoverage: sales.coverage,
     };
   });
 }

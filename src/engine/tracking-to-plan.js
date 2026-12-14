@@ -11,7 +11,7 @@
 // than declining to build a number because nothing precomputed it. The derivation is stated
 // explicitly in `method` below so it is never mistaken for a real uploaded weekly/YTD budget.
 import { mergedTargetsForLocMonth } from './review-engine.js';
-import { metricSeries } from './metric-source.js';
+import { metricSeries, metricSumCoverage } from './metric-source.js';
 
 // Intraday $ + GC pace vs QSRSoft's own hour-by-hour projection, for one date's
 // qsr_daily_activity rows (hour_slot granularity, App.js's shared `darRows`/`refreshDar`).
@@ -59,10 +59,21 @@ function districtMonthTarget(ds, locs, year, month) {
 // (vs-LY comparisons across the whole app depend on its current behavior); metricSeries's
 // per-metric sourcing is already correct and already the standing-rule-mandated path for a
 // plain metric total, so this widget uses that instead of carrying the bug forward.
+// Returns {total, coverage} — coverage (2026-12-14, "presence vs completeness guard" audit) is
+// daysPresent/expectedDays across every (loc x day) cell in `range`, the same signal
+// computeWeeklyTrend (at-a-glance.js) already gates its own district-$ total on. This widget had
+// NONE before — a straight sum with zero completeness awareness, same gap class as the Nov 17
+// DAR-pause-transition partial day that motivated this audit. Exposed on periodPace's returned
+// weekly/monthly/ytd objects below; not acted on here (whether the home-screen widget should show
+// a low-coverage flag for a given window is a display decision, left to its caller — see
+// memory/finding-completeness-guard-audit-2026-12-14.md).
 function districtActual(ds, locs, range) {
-  let total = 0;
-  for (const loc of locs) total += Object.values(metricSeries(ds, loc, range, 'sales')).reduce((a, b) => a + b, 0);
-  return total;
+  let total = 0, daysSum = 0, expectedSum = 0;
+  for (const loc of locs) {
+    const c = metricSumCoverage(ds, loc, range, 'sales');
+    total += c.sum; daysSum += c.days; expectedSum += c.expectedDays;
+  }
+  return { total, coverage: expectedSum > 0 ? daysSum / expectedSum : 0 };
 }
 
 export function periodPace(ds, locs, { today = new Date() } = {}) {
@@ -72,24 +83,26 @@ export function periodPace(ds, locs, { today = new Date() } = {}) {
   const dailyRunRate = dim > 0 ? monthTarget / dim : 0;
 
   const monthStart = new Date(y, m - 1, 1);
-  const monthActual = districtActual(ds, locs, { s: monthStart, e: today });
+  const month = districtActual(ds, locs, { s: monthStart, e: today });
   const monthPlanToDate = dailyRunRate * d;
 
   const weekStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
-  const weekActual = districtActual(ds, locs, { s: weekStart, e: today });
+  const week = districtActual(ds, locs, { s: weekStart, e: today });
   const weekPlanToDate = dailyRunRate * 7;
 
   let ytdTarget = 0;
   for (let mm = 1; mm < m; mm++) ytdTarget += districtMonthTarget(ds, locs, y, mm);
   ytdTarget += monthPlanToDate; // current month's elapsed-day share
   const yearStart = new Date(y, 0, 1);
-  const ytdActual = districtActual(ds, locs, { s: yearStart, e: today });
+  const ytd = districtActual(ds, locs, { s: yearStart, e: today });
 
   const pct = (actual, plan) => plan > 0 ? (actual / plan * 100) : null;
   return {
-    weekly:  { actual: weekActual,  plan: weekPlanToDate,  pacePct: pct(weekActual, weekPlanToDate) },
-    monthly: { actual: monthActual, plan: monthPlanToDate, pacePct: pct(monthActual, monthPlanToDate), fullMonthTarget: monthTarget },
-    ytd:     { actual: ytdActual,   plan: ytdTarget,        pacePct: pct(ytdActual, ytdTarget) },
+    // `coverage` added 2026-12-14 (completeness-guard audit) — additive, every pre-existing field
+    // (actual/plan/pacePct/fullMonthTarget) is unchanged. See districtActual's own comment.
+    weekly:  { actual: week.total,  plan: weekPlanToDate,  pacePct: pct(week.total, weekPlanToDate),   coverage: week.coverage },
+    monthly: { actual: month.total, plan: monthPlanToDate, pacePct: pct(month.total, monthPlanToDate), coverage: month.coverage, fullMonthTarget: monthTarget },
+    ytd:     { actual: ytd.total,   plan: ytdTarget,        pacePct: pct(ytd.total, ytdTarget),         coverage: ytd.coverage },
     method: "Weekly/monthly/YTD plan is derived from each store's own official monthly $ target "
       + '(run-rate = target ÷ days in month) -- Meridian has no separately-uploaded weekly or YTD budget.',
   };
