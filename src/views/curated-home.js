@@ -540,7 +540,15 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
       span({ style: { fontSize: 18, lineHeight: 1 } }, '🗣️'),
       div({ style: { flex: 1, minWidth: 0 } },
         state.text
-          ? span({ style: { fontSize: '13.5px', color: 'var(--text,#111827)', lineHeight: 1.6 } }, state.text)
+          ? React.createElement(React.Fragment, null,
+              span({ style: { fontSize: '13.5px', color: 'var(--text,#111827)', lineHeight: 1.6 } }, state.text),
+              // AI-disclosure ask (2026-12-14) -- one short AI-written line on a home-screen
+              // tile, so a hover affordance rather than a full disclaimer sentence inline (same
+              // InfoIcon-style precedent forecast.js's own "?" badges use elsewhere in the app).
+              span({
+                title: 'Written by AI from today’s real flags and trends — AI can make mistakes, so verify before acting.',
+                style: { fontSize: 10, color: 'var(--text3,#6b7280)', marginLeft: 6, cursor: 'default' },
+              }, 'ⓘ'))
           : state.error
           ? span({ style: { fontSize: '12.5px', color: 'var(--crit,#dc2626)' } }, state.error)
           : span({ style: { fontSize: '12.5px', color: 'var(--text3,#6b7280)' } }, 'No huddle note yet for today.'),

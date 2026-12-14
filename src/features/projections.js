@@ -533,7 +533,10 @@ function PreForecastBrief({stores,ds,settings,userEvents,weekStart,projPeriod,lo
             generating?'⏳ Generating…':'Generate Summary')
         ),
         aiSummary
-          ?div({style:{fontSize:'10px',color:'var(--text2)',lineHeight:1.7}},aiSummary)
+          ?React.createElement(React.Fragment,null,
+              div({style:{fontSize:'10px',color:'var(--text2)',lineHeight:1.7}},aiSummary),
+              div({style:{fontSize:'8.5px',color:'var(--text3)',marginTop:8,lineHeight:1.5}},
+                'Assembled from the real data points above, with AI writing the summary — AI can make mistakes, so verify it for accuracy before acting on it.'))
           :div({style:{fontSize:'9px',color:'var(--text3)',fontStyle:'italic'}},
               'Click "Generate Summary" for an AI-powered executive brief of this projection period.')
       )

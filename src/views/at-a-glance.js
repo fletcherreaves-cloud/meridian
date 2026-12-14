@@ -3015,12 +3015,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // multi-control rows already use.
       !headerScrolled&&div({style:{display:'flex',alignItems:'center',flexWrap:'wrap',gap:10}},
         div({style:{display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:'3px 10px',flex:'1 1 320px',minWidth:0}},
-          div({style:{fontSize:'11px',lineHeight:1.5,
+          div({style:{fontSize:'11px',lineHeight:1.5,display:'flex',alignItems:'center',gap:5,
             // Same stopgap-undo as the greeting above -- var(--text) is correct again now that
             // the surface behind it is a real token, not a parallel white-alpha patch.
             color:commentMode==='ai'&&aiComment?'var(--text)':ruleComment.color}},
-            commentMode==='rule'?ruleComment.text:
-            aiLoading?'Generating...':(aiComment||ruleComment.text)),
+            span(null,commentMode==='rule'?ruleComment.text:
+              aiLoading?'Generating...':(aiComment||ruleComment.text)),
+            // AI-disclosure ask (2026-12-14): the AI Narrative reads this district's own real
+            // numbers (see the summary built in fetchAIComment) and writes the sentence — a tiny
+            // hover affordance rather than a full sentence inline, since this is a one-line
+            // dashboard comment, not a saved document.
+            commentMode==='ai'&&aiComment&&!aiLoading&&span({
+              title:'Assembled from this district’s real data; AI wrote this sentence and can make mistakes — verify before acting.',
+              style:{fontSize:'8px',color:'var(--text3)',cursor:'default',flexShrink:0}},'ⓘ')),
           div({style:{fontSize:'9px',color:ageClr,whiteSpace:'nowrap',flexShrink:0}},
             '● Data: '+(latestLab?latestLab.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' ('+dataAge+'d ago)':'Not loaded')),
           // Sales-reconciliation badge — a genuine good/warn StatusPill fit (reconciled vs.
