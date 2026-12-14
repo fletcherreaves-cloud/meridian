@@ -3612,16 +3612,34 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
           const signals=[
             {icon:'💰',label:SHOW_VSLY_COMP_340?'Sales vs LY (comp)':'Sales (Period)',
-             val:svLY!=null?(svLY>=0?'+':'')+(svLY*100).toFixed(2)+'%':'—',
+             // #340: while the vs-LY comp is off, this row's VALUE+STATUS used to also collapse
+             // to '—'/No Data even when sl (real period totals) existed -- the sub-line right
+             // next to it was already showing "$1677K total · N guests" at the same time,
+             // which read as the tile contradicting itself (owner report, 2026-12-14). The
+             // period total itself is real, trusted data (it's not the vs-LY comp #340 flagged
+             // as a false alarm), so it's the right thing to show here once the flag is off.
+             val:SHOW_VSLY_COMP_340
+               ?(svLY!=null?(svLY>=0?'+':'')+(svLY*100).toFixed(2)+'%':'—')
+               :(sl?'$'+(sl.totSales/1000).toFixed(0)+'K':'—'),
              sub:sl?'$'+(sl.totSales/1000).toFixed(0)+'K total · '+(sl.totGC||0).toLocaleString()+' guests':'Load Operations Report',
-             col:svLY==null?'var(--text3)':svLY>=0.01?'#10b981':svLY>=-0.03?'#f59e0b':'#ef4444',
-             dot:svLY==null?'—':svLY>=0?'🟢':svLY>=-0.03?'🟡':'🔴',
+             col:SHOW_VSLY_COMP_340
+               ?(svLY==null?'var(--text3)':svLY>=0.01?'#10b981':svLY>=-0.03?'#f59e0b':'#ef4444')
+               :(sl?'var(--text)':'var(--text3)'),
+             dot:SHOW_VSLY_COMP_340
+               ?(svLY==null?'—':svLY>=0?'🟢':svLY>=-0.03?'🟡':'🔴')
+               :(sl?'🟢':'—'),
              nav:()=>onOpenModal&&onOpenModal('ranking:t2w')},
             {icon:'👥',label:SHOW_VSLY_COMP_340?'Guest Count vs LY (comp)':'Guest Count (Period)',
-             val:gcVLY!=null?(gcVLY>=0?'+':'')+(gcVLY*100).toFixed(2)+'%':'—',
+             val:SHOW_VSLY_COMP_340
+               ?(gcVLY!=null?(gcVLY>=0?'+':'')+(gcVLY*100).toFixed(2)+'%':'—')
+               :(sl?(sl.totGC||0).toLocaleString():'—'),
              sub:sl?'Check Avg: $'+(sl.avgChk||0).toFixed(2)+(avgChkVLY!=null?' ('+(avgChkVLY>=0?'+':'')+(avgChkVLY*100).toFixed(2)+'% vs LY)':''):'No guest count data',
-             col:gcVLY==null?'var(--text3)':gcVLY>=0?'#10b981':gcVLY>=-0.03?'#f59e0b':'#ef4444',
-             dot:gcVLY==null?'—':gcVLY>=0?'🟢':gcVLY>=-0.03?'🟡':'🔴',
+             col:SHOW_VSLY_COMP_340
+               ?(gcVLY==null?'var(--text3)':gcVLY>=0?'#10b981':gcVLY>=-0.03?'#f59e0b':'#ef4444')
+               :(sl?'var(--text)':'var(--text3)'),
+             dot:SHOW_VSLY_COMP_340
+               ?(gcVLY==null?'—':gcVLY>=0?'🟢':gcVLY>=-0.03?'🟡':'🔴')
+               :(sl?'🟢':'—'),
              nav:()=>onOpenModal&&onOpenModal('ranking:gc')},
             {icon:'👷',label:'Labor %',
              val:labor!=null?(labor*100).toFixed(2)+'%':'—',
