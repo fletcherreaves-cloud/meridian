@@ -1,48 +1,24 @@
 // @ts-nocheck
-export default {version:'6.111', date:'2026-12-14', changes:[
-  'At A Glance: drag-and-drop layout editor (owner ask: "any panel can be arranged in any '
-  + 'order... a place to enter edit screen layout mode, then allow user to adjust how they want '
-  + 'and save setting then back to live with updated placements"). The renamed "Sections ☰" '
-  + 'control -> "✏️ Edit Layout" puts the home screen into an edit mode where every on grid tile '
-  + 'gets a visible ⠿ drag handle; drag one to any position (or use the ↑/↓ arrows, still there, '
-  + 'for keyboard/non-pointer use) and the whole tile grid reorders live. Drops commit through '
-  + 'the exact same saveSecs() persistence moveSec/toggleSec already used (localStorage '
-  + 'mf_kpi_secs + Supabase user setting kpi_secs) -- no new storage mechanism, save-on-drop '
-  + '(same immediacy as the existing toggle/arrow controls, called out explicitly in the panel\'s '
-  + 'own instruction line rather than left ambiguous). Drag mechanics reuse equipment-layout.js\'s '
-  + 'startDrag TECHNIQUE (pointer events, a floating ghost div, document.elementFromPoint hit-'
-  + 'testing) -- the drop LOGIC is different on purpose (classic list-reorder: nearest tile + '
-  + 'before/after by cursor position, not a fixed-zone drop).',
-  'The real prerequisite fix, confirmed by reading the code before writing anything: the main '
-  + 'tile grid was a long FIXED document-order sequence of 24 `secs.find(s=>s.id===x&&s.on)&&'
-  + 'EXPR` arguments to one div() call. moveSec() (the ↑/↓ buttons) already reordered and '
-  + 'persisted the `secs` array, but the grid never read that order back out when rendering -- so '
-  + 'reordering only ever changed row order INSIDE the Configure KPI Sections panel\'s own list, '
-  + 'never the live layout, since v6.0-something\'s introduction of per-section toggles. New '
-  + '`GRID_ORDER_IDS` (the grid\'s real, fixed child order, named once) + `reorderGridChildren()` '
-  + '(module-scope, pure) re-sequence that already-built array of 24 tile nodes to match `secs`\' '
-  + 'live order, by id -- every tile\'s own content/props/conditionals/altitude-gating/_mark '
-  + 'wrapping is completely untouched, only two small insertions at the grid\'s open/close wrap '
-  + 'the existing children in the reorder call. Zero visual change for anyone who never opens Edit '
-  + 'Layout and has never clicked an arrow before.',
-  'Product call, flagged rather than silently decided: 5 ids -- the page-top Scanner Pulse/'
-  + 'Today\'s Movers/Action Checklist/Loaded Data strips, plus "This Week — District Projection" '
-  + '(confirmed, by reading its own render site, to already be a separate top-level sibling AFTER '
-  + 'the grid, not a grid child at all, despite living inside Projections & Forecasting\'s section '
-  + 'in Configure KPI Sections) -- stay toggle-only and fixed-position in this pass, not drag-'
-  + 'reorderable. Each is its own full-width render root outside the grid\'s auto-fill layout, so '
-  + 'dragging one into a grid-shaped slot has no sensible meaning without a much bigger '
-  + 'restructure. Their ↑/↓ arrows are now disabled with a 📌 "fixed position" badge in the edit '
-  + 'panel, rather than left as a silent no-op (the exact bug this dispatch fixes for the other '
-  + '24). A full-width tile (Patch Heatmap/Bullseye) CAN be dragged to/from any position among '
-  + 'the small tiles -- the auto-fill grid sizes each item\'s own row regardless of neighbors, so '
-  + 'there\'s no layout reason to forbid mixing them.',
-  '10 new tests (at-a-glance-drag-reorder-2026-12-14.test.js): reorderGridChildren unit-tested in '
-  + 'isolation (re-sequences by id, skips an id with no node, appends an unrecognized id rather '
-  + 'than dropping it); GRID_ORDER_IDS has no duplicates and excludes every page-furniture id; '
-  + 'and -- the one assertion that actually distinguishes "wired into the grid" from "a reorder '
-  + 'helper nothing calls," per dispatch16\'s "would this verification still pass if reverted" '
-  + 'rule -- the REAL AtAGlance component rendered with a reordered `secs` array actually flips '
-  + 'which tile\'s text appears first in the DOM. Also: entering Edit Layout adds real drag '
-  + 'handles + a Done button and removes them on exit; page-furniture arrows render disabled.',
+export default {version:'6.111', date:'2026-12-13', changes:[
+  'Store Compare rebuilt cross-domain (owner: "go with making it cross domain", approving the '
+  + 'full A-E rebuild pitch). (A) Promoted out of the Panel Manager optional-toggle list to '
+  + "kind:'nav'/route:true -- removed from constants.js's OPTIONAL_PANELS too, not just the "
+  + 'kind: flip (the exact double-registration gap just found and fixed this round for 5 other '
+  + 'panels). (B) Sales Trend tab replaced with a real Trend tab: an active metric picker '
+  + '(Sales/Guest Count/Labor %/OEPE/TPPH/KVS/DT Parked %/OT Hours, all auto-first sourced via '
+  + 'metric-source.js) and a real period control (DateRangeControl, replacing the old hardcoded '
+  + '42-day-ago cut), plus vs-LY badges (matchedVsLY) for the two metrics vs-ly.js actually '
+  + 'covers. (C) A District Avg reference column on every scorecard metric, plus a Patch Avg '
+  + 'column when the selected stores share one supervisor patch. (D) Export (ExportDropdown '
+  + 'CSV/print) + Save-this-set (reuses the existing custom-location-groups mechanism, '
+  + 'LocationGroupPicker/org_config, shared app-wide) + the automatic screenshot-share button '
+  + "every RoutePanelShell panel now gets for free. (E) Broadened beyond the original 9 ops/"
+  + 'controls metrics to genuinely cross-domain: Visit Readiness (computeVisitReadiness, the '
+  + "real Visit Readiness panel engine), Guest Voice OSAT + Accuracy B2B (ds.smgFullscale's own "
+  + 'latest-month fields), and a Monthly Sales Target column sourced from the real merged-'
+  + "targets chain (tolMergedTarget) -- which already carries whatever Smart Targets' own "
+  + "Apply action wrote into ds.monthlyTargets. Smart Targets' own peer-blended per-metric "
+  + 'computation lives entirely inside SmartTargetsPanel\'s internal useMemo chain (adjustments/'
+  + 'backtest/peer-sets, not a reusable pure function) -- deliberately not duplicated, per this '
+  + "repo's standing rule against re-deriving another subsystem's scoring."
 ]}
