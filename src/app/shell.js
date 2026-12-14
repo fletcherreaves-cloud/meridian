@@ -1592,7 +1592,7 @@ function DeveloperStrip({ ds, sessionBanner, onClearSession }) {
   );
 }
 
-function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
+function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
                     onOpenModal, onLoadFiles, onSaveSession, onRestoreSession, loadMsg, setView,
                     sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
                     betaMode, onToggleBeta, devStripOn, onToggleDevStrip, accessibleLocs,
@@ -1751,8 +1751,22 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
           onChange:s=>onScopeChange&&onScopeChange(s),
         })
       ),
-      // Date range picker — controls all views
-      h(DatePicker,{value:dateRange,onChange:onDateChange}),
+      // Date range picker — owner audit (2026-12-14): this comment used to claim it "controls
+      // all views," which was never true and is exactly the confusion the owner flagged ("if I
+      // set a date range on that selector, does it affect what I'm actually looking at... I
+      // think it could cause confusion with users thinking they're actually updating the data
+      // they're looking at"). Measured against every real consumer in App.js: only At A Glance
+      // (view==='command'), Store Dashboard + its Forecast Audit modal (view==='store'), and
+      // Needs Attention (routePanel==='attention') actually read `dateRange` — District View and
+      // Leaderboards were both PASSED it with neither ever reading it (dead props, now removed at
+      // their own call sites in App.js; see those comments). Every other panel (Daily Brief,
+      // Analytics, Labor Tools, Projections, Signals, FOB/Food Cost, Visit Readiness, Time Off,
+      // Calendar Manager, every Reports Hub sub-report, etc.) has always had its own independent
+      // date control, untouched by this one. Rather than wire this into dozens of unrelated
+      // panels' already-correct local date logic, the fix is this gate: the picker's own
+      // presence is now the signal -- showing only where it is actually live, hidden everywhere
+      // else, so a visible picker always means "this changes what you're looking at."
+      (view==='command'||view==='store'||routePanel==='attention')&&h(DatePicker,{value:dateRange,onChange:onDateChange}),
       // Load-status toast (the Load button itself now lives in the profile menu — Notes 27 #8).
       // Portaled to document.body (see loadMsgAnchorRef/loadMsgCoords above) -- a plain nested
       // position:'absolute' div here got clipped into the right-actions row's own vertical

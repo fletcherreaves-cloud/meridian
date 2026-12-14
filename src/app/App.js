@@ -5792,7 +5792,7 @@ function App() {
 
       // Slim topbar
       h(AppTopbar,{
-        view, setView, selStore, stores, ds, settings,
+        view, routePanel, setView, selStore, stores, ds, settings,
         dateRange, onDateChange: setDateRange,
         locScope, onScopeChange: setLocScope,
         loadMsg,
@@ -5949,7 +5949,7 @@ function App() {
           // happened, no error either. Added here to match the shell handler's exact gate.
           else if(modal==='priority-brief')perm('analytics.district')&&goRoute('priority-brief');
         }}),
-      view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,dateRange,userEvents,onSelectStore:goStore}),
+      view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,userEvents,onSelectStore:goStore}),
       // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,
       // regardless of whether the user actually arrived here from District/Org/Patch view or from
       // inside some other panel's drill-down (goStore is called from a dozen+ places). Now goBack()
@@ -6143,7 +6143,7 @@ function App() {
       // (same treatment as count-cycle-panel.js got in dispatch #55 Part B), so it's called
       // directly too.
       routePanel==='attention'&&h(AttentionPanel,{stores:scopedStores,ds,dateRange,swingAcks,swingItems,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack(),onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents}),
-      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds,settings,dateRange,onDateChange:setDateRange,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds,settings,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       routePanel==='security'&&h(RoutePanelShell,{
         title:'🔒 Security',
         subtitle:h(InfoIcon,{articleKey:'security_panel_guide'}),
