@@ -37,6 +37,7 @@ import {
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
   saveFeatureRequest, stagePendingInvite, loadPendingInvites, loadQsrPayPeriods,
+  loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
   mergeProfiles,
@@ -64,6 +65,7 @@ import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE,
 } from '../engine/time-off-grants.js';
+import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
@@ -5540,7 +5542,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
     section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson }),
-    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies }),
+    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
     section === 'adminactions' && h(AdminActionAuditTab, {
       requests, roster, nameOf, storeLabelOf, onOpenPerson,
@@ -6680,7 +6682,27 @@ function AdminInviteStatusTab({ report, onOpenPerson }) {
 // [] back and this tab falls back to a plain manual Start/End date picker instead (never a
 // guessed/computed biweekly anchor -- see this dispatch's own explicit instruction not to build
 // one), so the report still works, just without the auto-default.
-function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
+// One "Amount" cell for a Payroll Entry List row -- factored out so the on-screen list can show a
+// visible "(avg)" badge whenever a real 4-pay-period trailing average was substituted, per this
+// repo's own standing rule that a newly-automated figure must name its basis rather than look
+// indistinguishable from the flat default. `eff` is classifyAndAverage()'s own result (see
+// src/engine/payroll-hours.js) -- this function does no classification itself, only rendering.
+function _payrollAmountCell(r, eff) {
+  const showsRealAvg = eff.source === 'trailing_avg' && displayUnitLabel(eff.policies, r.bucket) === 'hrs';
+  return span({ style: { fontSize: 12, color: showsRealAvg ? 'var(--accent,#f5bc00)' : 'var(--text2)', fontWeight: showsRealAvg ? 700 : 400 } },
+    r.daysRequested != null ? fmtDaysCount(r.daysRequested, eff.policies, r.bucket) : '—',
+    showsRealAvg && h('span', { key: 'avg-badge', title: `Real 4-pay-period trailing average: ${eff.avgHoursPerDay.toFixed(2)} hrs/day`, style: { marginLeft: 4, fontSize: 10, fontWeight: 700, opacity: .8 } }, '(avg)'));
+}
+
+// Real trailing-average hours (owner ask, 2026-12-14) -- see
+// memory/plan-payroll-hours-trailing-average-2026-12-14.md for the full ask + the three
+// AskUserQuestion-locked decisions this implements, and src/engine/payroll-hours.js /
+// src/engine/time-off-grants.js for the pure math + classification this component only WIRES.
+// `jobCodeTable` reuses the SAME admin-managed-tiers-over-hardcoded-fallback convention every
+// other benefit-tier consumer in this file already uses (AdminGrantCarryoverTab/
+// AdminEligibilityTab's own identical `benefitTiers.length ? jobCodeTableFromTiers(benefitTiers)
+// : GRANT_TABLE_BY_JOB_CODE` line) -- never a third, drifted copy of that fallback rule.
+function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profileRosterDates = [], benefitTiers = [] }) {
   const [periods, setPeriods] = useState([]);
   const [loadingPeriods, setLoadingPeriods] = useState(true);
   const [periodStart, setPeriodStart] = useState('');
@@ -6711,6 +6733,72 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
   const list = useMemo(() => payrollManualEntryList({ requests, periodStart, periodEnd: periodEnd || null }),
     [requests, periodStart, periodEnd]);
 
+  const jobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
+  const jobTitleCodeByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r.jobTitleCode);
+    return m;
+  }, [profileRosterDates]);
+
+  // geid link + pay-period history (owner ask, 2026-12-14) -- qsr_geid_link is read once per
+  // mount (small, admin/owner/do-only, see loadQsrGeidLinks' own header); a caller outside that
+  // role gets [] back and every row below simply falls through to the flat admin-set number,
+  // same degrade-to-flat posture the pay-period picker above already has for the SAME RLS gate.
+  const [geidLinks, setGeidLinks] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    loadQsrGeidLinks().then(rows => { if (alive) setGeidLinks(rows); });
+    return () => { alive = false; };
+  }, []);
+  const geidByPersonId = useMemo(() => new Map(geidLinks.map(l => [l.profileId, l.geid])), [geidLinks]);
+
+  // Only pulls pay-period history for people who (a) are actually in THIS pay period's list and
+  // (b) classify as hourly -- never the whole roster, per loadQsrPayPeriodHistoryForGeids' own
+  // "scope the read to what this batch actually needs" discipline.
+  const geidsNeeded = useMemo(() => {
+    const s = new Set();
+    for (const r of list.rows) {
+      const basis = classifyAndAverage({
+        personId: r.personId, bucket: r.bucket, jobTitleCode: jobTitleCodeByPersonId.get(r.personId),
+        payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, policies,
+      }).basis;
+      if (basis !== 'hourly') continue;
+      const geid = geidByPersonId.get(r.personId);
+      if (geid) s.add(geid);
+    }
+    return [...s];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list.rows, jobTitleCodeByPersonId, geidByPersonId, policies, jobCodeTable]);
+
+  const [payHistoryByGeid, setPayHistoryByGeid] = useState(new Map());
+  useEffect(() => {
+    let alive = true;
+    if (!geidsNeeded.length) { setPayHistoryByGeid(new Map()); return; }
+    loadQsrPayPeriodHistoryForGeids(geidsNeeded).then(rows => {
+      if (alive) setPayHistoryByGeid(avgHoursPerDayByGeid(rows));
+    });
+    return () => { alive = false; };
+  }, [geidsNeeded]);
+
+  const avgHoursPerDayByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const [personId, geid] of geidByPersonId) {
+      const avg = payHistoryByGeid.get(geid);
+      if (avg) m.set(personId, avg.avgHoursPerDay);
+    }
+    return m;
+  }, [geidByPersonId, payHistoryByGeid]);
+
+  // The one place both the on-screen list and the CSV/PDF export below resolve a row's
+  // effective display policies -- so the two can never disagree on whether a given row got the
+  // real trailing average or the flat default.
+  function effectiveFor(r) {
+    return classifyAndAverage({
+      personId: r.personId, bucket: r.bucket, jobTitleCode: jobTitleCodeByPersonId.get(r.personId),
+      payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId, policies,
+    });
+  }
+
   // Grouped by store, people A-Z within each -- same grouping/sort convention Balances Report's
   // own per-store detail (balanceDetailGroups, above) already uses, so this never invents a
   // second "how to order a store-scoped list" rule. District/patch (no loc) sorts last.
@@ -6733,7 +6821,10 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
   // same as every button-disabled-on-empty-state convention elsewhere in this file.
   const fileBase = `time-off-payroll-entry_${periodStart || 'no-period'}_${periodEnd || 'open'}`;
   function doExportCsv() {
-    const { headers, rows } = payrollManualEntryListCsvRows(list, { nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt: new Date().toLocaleString() });
+    const { headers, rows } = payrollManualEntryListCsvRows(list, {
+      nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt: new Date().toLocaleString(),
+      jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId,
+    });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
   const [pdfStatus, setPdfStatus] = useState('idle');
@@ -6741,7 +6832,10 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = payrollManualEntryListCsvRows(list, { nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt });
+      const { headers, rows } = payrollManualEntryListCsvRows(list, {
+        nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt,
+        jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId,
+      });
       await exportReportPDF({
         filename: fileBase, title: 'Payroll Entry List',
         subtitle: `${periodStart ? fmtDate(periodStart) : '—'} – ${periodEnd ? fmtDate(periodEnd) : '(open)'} · Generated ${generatedAt}`,
@@ -6803,7 +6897,7 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
             } },
               span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, BUCKET_LABEL[r.bucket] || r.bucket),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.daysRequested != null ? fmtDaysCount(r.daysRequested, policies, r.bucket) : '—'),
+              _payrollAmountCell(r, effectiveFor(r)),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.startDate === r.endDate ? fmtDate(r.startDate) : `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
               span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
             )),
