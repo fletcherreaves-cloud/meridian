@@ -6248,7 +6248,7 @@ function App() {
         // label in panel-registry.js's 'brief' entry ("Forecast Brief" used to open a panel
         // titled "Intelligence Brief"; the two now agree).
         icon:'🧠',title:'Performance Brief (AI) — '+briefScope.label,
-        subtitle:h('span',null,'AI-powered analysis · Sales trends · Ops correlations · Actionable coaching roadmap',h(InfoIcon,{articleKey:'brief_guide'})),
+        subtitle:h('span',null,'Assembled from real sales trends and ops correlations, with AI writing the narrative — AI can make mistakes, so verify before acting',h(InfoIcon,{articleKey:'brief_guide'})),
         onBack:()=>goBack(),bodyStyle:{padding:0},
       }, h(LocationBrief,{
         stores:briefScope.locs?stores.filter(s=>briefScope.locs.includes(s.loc)):stores,

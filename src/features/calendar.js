@@ -1451,6 +1451,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
   <p>Review untagged sales anomalies · Tap to add context · Submit when done</p>
 </div>
 <div class="meta">Generated ${now} · ${rows.length} anomaly${rows.length!==1?'ies':''} to review · Threshold ±${threshold}%</div>
+${Object.values(suggestions).some(Boolean)?'<div class="meta" style="color:#0071e3">💡 suggestions above were written by AI from the sales-variance numbers — AI can make mistakes, so use your own judgment, not just the suggestion.</div>':''}
 <div id="cards">${rowsHtml}</div>
 <div id="complete" class="complete-banner" style="display:none">✅ Review complete! Downloading your responses…</div>
 <div class="footer">
