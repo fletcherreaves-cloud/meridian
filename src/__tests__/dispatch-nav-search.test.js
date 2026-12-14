@@ -86,21 +86,24 @@ describe('nav search', () => {
   // District Lens itself was later promoted kind:'optional' -> 'nav' and removed from
   // constants.js's OPTIONAL_PANELS (Panel Readiness promotions, 2026-12-13) -- it's now always
   // findable regardless of panelVis, so it's no longer a valid example of a panelVis-gated
-  // optional panel. Swapped to 'compare' (Store Compare), still kind:'optional'.
+  // optional panel. First swapped to 'compare' (Store Compare), then 'compare' itself was
+  // promoted kind:'optional' -> 'nav' the same day (Store Compare cross-domain rebuild) and
+  // removed from OPTIONAL_PANELS too -- swapped again to 'revintel' (Revenue), still
+  // kind:'optional'.
   it('an optional panel toggled on in panelVis is now findable through search, same as any nav panel', () => {
-    const { container, onOpenModal } = mountSidebar({ panelVis: { 'compare': true } });
+    const { container, onOpenModal } = mountSidebar({ panelVis: { 'revintel': true } });
     const input = container.querySelector('input[placeholder="🔍 Search…"]');
-    act(() => { setNativeValue(input, 'Store Compare'); });
-    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'Store Compare');
-    expect(match, 'Store Compare should appear in search results once panelVis enables it').toBeTruthy();
+    act(() => { setNativeValue(input, 'Revenue'); });
+    const match = [...container.querySelectorAll('div')].find(d => d.textContent === 'Revenue');
+    expect(match, 'Revenue should appear in search results once panelVis enables it').toBeTruthy();
     act(() => { match.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(onOpenModal).toHaveBeenCalledWith('compare');
+    expect(onOpenModal).toHaveBeenCalledWith('revintel');
   });
 
   it('an optional panel NOT toggled on in panelVis stays out of search (the fix is scoped to visible optional panels, not a blanket add)', () => {
     const { container } = mountSidebar({ panelVis: {} });
     const input = container.querySelector('input[placeholder="🔍 Search…"]');
-    act(() => { setNativeValue(input, 'Store Compare'); });
+    act(() => { setNativeValue(input, 'Revenue'); });
     expect(container.textContent).toContain('No matches.');
   });
 

@@ -31,13 +31,22 @@
 // Each wiring gets a real render-level test per CLAUDE.md's "would this verification still pass
 // if reverted?" rule -- mounts the ACTUAL component, clicks the real "?" InfoIcon control, and
 // asserts the real article title appears.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const h = React.createElement;
+
+// Store Compare rebuild (2026-12-13) added a saved-comparison-set mount effect
+// (loadCustomLocationGroups) to MultiStoreComparison -- mocked so this test never makes a real
+// Supabase round trip (this sandbox has real VITE_SUPABASE_URL/ANON_KEY set), same pattern
+// dispatch-performance-summary-tile-2026-11-01.test.js already uses for the identical call.
+vi.mock('../lib/supabase.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, loadCustomLocationGroups: async () => [], saveCustomLocationGroups: async () => ({ saved: true }) };
+});
 
 let container, root;
 afterEach(() => {
