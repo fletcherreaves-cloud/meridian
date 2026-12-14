@@ -1,4 +1,11 @@
 // @ts-nocheck
+// Zero-dependency diacritic/case/whitespace fold, reused (not re-implemented) for the org-chart
+// name-collision safeguard below -- see that section's own header comment for why this file
+// imports the tiny src/utils/person-name.js module rather than engine/org-structure-match.js
+// (which defines the same function but drags in that file's much heavier bulk-onboarding.js ->
+// permissions.js -> panel-registry.js chain, which constants.js -- imported by nearly everything
+// -- should not acquire).
+import { normalizePersonName } from './utils/person-name.js';
 
 const DEFAULT_TARGETS={
   '3708':{tOepe:140,tTpph:5.6,tKvst:45,tKvsu:0.7,tPark:0.15,tAvgCheck:10.52,tProdSales:111513.16,tR2p:95,tLabor:0.22,tCrewLabor:0.21,tBonusLabor:0.2175,tCombLabor:0.2492,tGrowth:0.038,tRedBPct:0.0572,tRedBAvg:2.85,tRedBDollar:6485.62,tRedAPct:0.0033,tRedAAvg:2.58,tRedADollar:379.71,tPromoCnt:899.0,tPromoPct:0.0302,tPromoAmt:3420.74,tDiscCoupPct:0.0135,tDrawer:56.0,tPosOverPct:0.004088,tPosOverAmt:455.91,tRefundCnt:22.0,tRefundPct:0.001635,tRefundAmt:182.32,tRefundCash:49.6,tManRefPct:0.0,tManRefAmt:0.0,tCashOSPct:-0.0006,tCashOSAmt:-66.65,tFOBBase:0.04,tCompWaste:0.002,tRawWaste:0.0035,tCondiment:0.0205,tEmpFood:0.002,tStatLoss:0.0105,tUnex:0.0,tFOBTarget:0.0385,tFOBTotal:0.2795,tFOBBonusBase:0.0375,tPaperCost:0.039,tOpSupply:2938.761005,tOsat:0.82,tOsatB2B:0.04,tVoiceEAD:0.75,t1800Contacts:6,tDigAppPct:0.272508163909489,tDigAppGCRD:265.1,tMcdGCRD:61.34917582417583,tMcdWait:180,tMcdStars:4.5,tCrewStaffing:58,tShiftLeaders:8.7,tManagers:11,tHeadcount:68,tToShiftLeader:0.34440000000000004,tToCrew090:0.28890000000000005,tToCrewYTD:0.026036999999999998},
@@ -918,9 +925,64 @@ function latestEffective(loc, date, rows, valueOf) {
   }
   return best;
 }
+// ── Org-chart name-collision safeguard (2026-12-14, Weekly Count Status "Zukarr Eaves (3)"
+// finding) ────────────────────────────────────────────────────────────────────────────────────
+// Measured directly against live production org_config ('app_settings'): the flat
+// `supervisorGroups` map had THREE keys for one person -- 'Zukarr Eaves', 'ZüKarr Eaves' (capital
+// K), 'Zükarr Eaves' (lowercase k) -- all mapping to the identical 3-store list, plus a second,
+// unrelated pair, 'Ashley Podraza' (canonical) / 'Ashley Podroza' (typo), both mapping to the same
+// 3 stores. The live `orgAssignments` effective-dated timeline had the same person's 3 rows under
+// the single misspelled string 'Zukarr Eaves'. Either shape renders a spelling bug as a phantom
+// extra Patch/Operator/Group circle row the moment a human re-types an org chart -- this is a
+// recurring class of bug, not a one-off, so it is fixed once here rather than by hand-editing the
+// one name the owner happened to screenshot (that live-data fix is separate, not this file's job).
+//
+// Placed here, right before whoRan(), because whoRan() -- not just the *Groups() map accessors
+// further below -- is the OTHER real surface this exact bug reaches: buildLocationHierarchy()'s
+// Patch tier (src/components/PanelControls.js, the literal call path behind the owner's
+// screenshot) resolves a store's supervisor via supervisorOf() -> whoRan() -> latestEffective(),
+// reading orgAssignments() rows DIRECTLY -- never through supervisorGroups()/groupsAt(). Fixing
+// only the *Groups() accessors would have left the actual reported rendering path unfixed; this
+// is why whoRan()'s own return value is canonicalized below, not just _filterClosedFromGroups'.
+//
+// Two layers, cheapest-and-most-general first:
+//   1. Any two raw keys that fold to the IDENTICAL normalized form (case/whitespace/diacritics
+//      only -- normalizePersonName, src/utils/person-name.js) always collapse to one, with no
+//      table entry needed. Catches 'Zukarr Eaves' / 'ZüKarr Eaves' / 'ZuKarr Eaves' automatically,
+//      including a variant nobody has typed into org_config yet.
+//   2. A small, explicit, hand-maintained alias table for a real MIS-SPELLING that normalization
+//      alone can't fold away (a genuine letter substitution, not diacritic/case noise) -- e.g.
+//      'Ashley Podraza' vs 'Ashley Podroza'. Add the next one found here; do not add a second
+//      mechanism.
+// Canonical strings below are exactly the spellings DEF_SETTINGS' own seed maps already use, so
+// the common (today, no live override) case canonicalizes to a no-op -- see
+// _canonicalizePersonName's/_canonicalizeGroupKeys' own reference-equality notes.
+const _PERSON_NAME_ALIASES = {
+  'ZüKarr Eaves':   ['Zukarr Eaves', 'ZuKarr Eaves', 'Zükarr Eaves'],
+  'Ashley Podraza': ['Ashley Podroza'],
+};
+// normalizePersonName(variant) -> canonical display name, built once from the table above.
+const _PERSON_NAME_ALIAS_LOOKUP = (() => {
+  const out = {};
+  for (const [canonical, variants] of Object.entries(_PERSON_NAME_ALIASES)) {
+    out[normalizePersonName(canonical)] = canonical;
+    for (const v of variants) out[normalizePersonName(v)] = canonical;
+  }
+  return out;
+})();
+// Canonicalizes a single person-name string (the alias table only -- a lone string has no sibling
+// key to fold against, so layer 1 above doesn't apply to it). Used by whoRan() below and by
+// _canonicalizeGroupKeys() further down, so there is exactly one place that knows the alias table.
+function _canonicalizePersonName(raw) {
+  if (!raw) return raw;
+  return _PERSON_NAME_ALIAS_LOOKUP[normalizePersonName(raw)] || raw;
+}
 // Supervisor of a store as-of a date (latest start ≤ date; '' start = always effective).
+// Canonicalized (see header above) so a misspelled orgAssignments row -- the exact shape of the
+// live "Zukarr Eaves (3)" bug -- never reaches a caller (buildLocationHierarchy's Patch tier,
+// one-pager.js, inventory.js, morning-brief.js, pipeline.js) under its raw, unfixed spelling.
 function whoRan(loc, date, list) {
-  return latestEffective(loc, date, list || orgAssignments(), a => a.supervisor);
+  return _canonicalizePersonName(latestEffective(loc, date, list || orgAssignments(), a => a.supervisor));
 }
 // Derive the { supervisor: [locs] } map as-of a date from the timeline.
 function groupsAt(date, list) {
@@ -1004,17 +1066,47 @@ function isStoreNotYetOpenOn(loc, storeOpenDates, asOf) {
 let _liveStoreLifecycle = null;
 function setLiveStoreLifecycle(m) { if (m && typeof m === 'object' && Object.keys(m).length) _liveStoreLifecycle = m; }
 function _currentStoreLifecycle() { return _liveStoreLifecycle || DEF_SETTINGS.storeLifecycle; }
-// Shared by supervisorGroups()/doGroups()/omGroups()/operatorGroups(): filters every group's loc
-// array down to not-yet-closed stores, via the SAME activeStoreIds() smart-targets.js already
-// uses. Returns `groups` UNCHANGED (same object reference) when nothing is closed, so the existing
+// Merges any group-map keys that are really the same person (the alias table above, PLUS any two
+// keys that fold to the identical normalized form even with no table entry -- see whoRan()'s own
+// header comment for the two-layer rule), deduping their loc lists. Reference-stable: returns
+// `groups` UNCHANGED (same object) when every key already normalizes to a distinct form AND is
+// already spelled per the alias table -- the common case -- so the `toBe(DEF_SETTINGS.xGroups)`
+// reference-equality tests _filterClosedFromGroups' own header note describes below keep passing
+// when nothing actually collides.
+function _canonicalizeGroupKeys(groups) {
+  if (!groups) return groups;
+  const keys = Object.keys(groups);
+  const buckets = new Map(); // normalized(canonical) -> { canonical, rawKeys: [] }
+  for (const k of keys) {
+    const canonical = _canonicalizePersonName(k);
+    const bucketKey = normalizePersonName(canonical);
+    if (!buckets.has(bucketKey)) buckets.set(bucketKey, { canonical, rawKeys: [] });
+    buckets.get(bucketKey).rawKeys.push(k);
+  }
+  const collapsed = [...buckets.values()].some(b => b.rawKeys.length > 1 || b.rawKeys[0] !== b.canonical);
+  if (!collapsed) return groups;
+  const out = {};
+  for (const { canonical, rawKeys } of buckets.values()) {
+    const locSet = new Set();
+    for (const k of rawKeys) for (const l of (groups[k] || [])) locSet.add(l);
+    out[canonical] = [...locSet];
+  }
+  return out;
+}
+
+// Shared by supervisorGroups()/doGroups()/omGroups()/operatorGroups(): canonicalizes any
+// duplicate-spelling keys (above), then filters every group's loc array down to not-yet-closed
+// stores, via the SAME activeStoreIds() smart-targets.js already uses. Returns `groups` UNCHANGED
+// (same object reference) when nothing collided and nothing is closed, so the existing
 // `toBe(DEF_SETTINGS.xGroups)` reference-equality tests these four accessors already had keep
-// passing unchanged in the (today, default) case where no store has closed.
+// passing unchanged in the (today, default) case where no store has closed and no name collides.
 function _filterClosedFromGroups(groups) {
+  const canon = _canonicalizeGroupKeys(groups);
   const lifecycle = _currentStoreLifecycle();
-  if (!lifecycle || !Object.keys(lifecycle).length) return groups;
+  if (!lifecycle || !Object.keys(lifecycle).length) return canon;
   const today = new Date();
   const out = {};
-  for (const [name, locs] of Object.entries(groups || {})) out[name] = activeStoreIds(locs, lifecycle, today);
+  for (const [name, locs] of Object.entries(canon || {})) out[name] = activeStoreIds(locs, lifecycle, today);
   return out;
 }
 
