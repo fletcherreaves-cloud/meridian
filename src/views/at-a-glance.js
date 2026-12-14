@@ -184,6 +184,66 @@ const span=(p,...c)=>h('span',p,...c);
 const btn=(p,...c)=>h('button',p,...c);
 const tr=(p,...c)=>h('tr',p,...c);
 
+// ── Drag-and-drop layout editor — prerequisite refactor (owner ask, 2026-12-14: "any panel can
+// be arranged in any order... drag and drop... mechanics used in the equipment layout") ──────
+// Before this, the main tile grid below was a long FIXED document-order sequence of
+// `secs.find(s=>s.id==='x'&&s.on)&&EXPR` arguments to one div() call. moveSec() (the ↑/↓ buttons
+// in Configure KPI Sections) already reordered and persisted the `secs` array, but nothing ever
+// read that order back out when building the grid -- so reordering only ever changed the order
+// of ROWS INSIDE THE CONFIG PANEL ITSELF, never the live layout (confirmed by reading this file
+// before starting, per the dispatch's own "measure it" instruction: grepped every
+// `secs.find(s=>s.id===` call site and found none of them gated on array position/index, only
+// on the `on` boolean). GRID_ORDER_IDS/reorderGridChildren below are the fix.
+//
+// GRID_ORDER_IDS is the real, FIXED document order of the main auto-fill tile grid's children,
+// below -- it must name exactly the ids that are actual positional children of that one div()
+// call, in that call's own argument order, or reorderGridChildren can't tell which computed node
+// is which. It deliberately does NOT include 'week-district-projection' or the four "page
+// furniture" strips (scanner-pulse / todays-movers / action-checklist / loaded-data-strip) --
+// all five are genuinely separate render roots outside the grid entirely (own full-width
+// layout, not a grid cell), and this pass's product call is that they stay toggle-only and
+// fixed-position rather than drag-reorderable. See PAGE_FURNITURE_SEC_IDS below and this file's
+// final report for the "why," not just the "what."
+const GRID_ORDER_IDS=['attention','visit-readiness-today','tracking-to-plan','coaching-loop',
+  'eom-sb','opportunity','eom-recount','count-fob-pulse','sage','tolerance','manual-pulls',
+  'intelligence','patch-heatmap','bullseye','projections','lock-deadlines','sales','labor',
+  'service','controls','fob','digital','radar','leaderboard'];
+
+// Ids whose grid cell already spans the full row (gridColumn:'1 / -1' baked into the tile's own
+// render, same as before this refactor) -- used only so the edit-mode drag wrapper can mirror
+// that span on its own outer wrapper div, never to restrict where a full-width tile can be
+// dropped. Product call (flagged, not blocking): a full-width tile can be dragged to/from any
+// position among the small tiles -- the auto-fill grid gives each item its own row sizing
+// regardless of neighbors, so there's no layout reason to forbid mixing them.
+const FULL_WIDTH_SEC_IDS=new Set(['patch-heatmap','bullseye']);
+
+// Re-sequence the grid's already-computed children to match `secsArr`'s current order, by id.
+// `nodes` is passed in UNCHANGED, computed in the exact original fixed order -- zero change to
+// any tile's own content/props/conditionals/altitude-gating/_mark wrapping. This function's only
+// job is the re-sequencing, so a revert of either half (this function, or the two call-site
+// edits around the grid) is independently detectable -- see
+// at-a-glance-drag-reorder-2026-12-14.test.js's "would this fail if reverted" render test.
+// Falls back gracefully: an id `secsArr` doesn't carry yet is skipped (never a crash); an id in
+// `ids` that `secsArr` hasn't caught up to yet (shouldn't happen in practice -- the component's
+// own hydration merges in every DEF_SECS id) is appended at the end rather than silently dropped.
+const reorderGridChildren=(secsArr,ids,nodes)=>{
+  const byId={};
+  ids.forEach((id,i)=>{byId[id]=nodes[i];});
+  const ensureKey=(id,n)=>(n&&typeof n==='object'&&n.key==null)?React.cloneElement(n,{key:id}):n;
+  const used=new Set();
+  const out=[];
+  (secsArr||[]).forEach(s=>{
+    if(!(s.id in byId))return;
+    used.add(s.id);
+    out.push(ensureKey(s.id,byId[s.id]));
+  });
+  ids.forEach((id,i)=>{
+    if(used.has(id))return;
+    out.push(ensureKey(id,nodes[i]));
+  });
+  return out;
+};
+
 // #340 — Sales vs LY / Guest Count vs LY (and the avg-check-vs-LY figure that shares the
 // same suspect inputs) are a FALSE ALARM, not a real decline: DAR (qsr_daily_activity_rollup)
 // measures the district flat (Aug 3-11 ~$289K/day vs Aug 12-15 ~$286K/day, matching the
@@ -1337,8 +1397,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   const DEF_SECS=[
     // Owner decision (home-screen widgets discussion, 2026-10-08): the front door leads
     // with "find the store that needs me today" — leads the grid by default, but like
-    // every other section here can be reordered or turned off via Sections ☰ below,
-    // which is the "configurable front door" the owner asked for.
+    // every other section here can be reordered (drag, or ↑/↓) or turned off via
+    // ✏️ Edit Layout below (renamed from "Sections ☰" 2026-12-14, when reordering started
+    // actually driving the live grid's order), which is the "configurable front door" the
+    // owner asked for.
     {id:'attention',label:'Needs You Today',icon:'🔴',on:true},
     {id:'visit-readiness-today',label:'Visit Readiness',icon:'🛡️',on:true},
     {id:'tracking-to-plan',label:'Tracking to Plan',icon:'⏱',on:true},
@@ -1386,6 +1448,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     {id:'loaded-data-strip',label:'Loaded Data',icon:'📂',on:true},
     {id:'labor',label:'Labor (standalone)',icon:'👥',on:false},
   ];
+  // Drag-and-drop layout editor (owner ask, 2026-12-14): these 5 ids -- the 4 above plus
+  // 'week-district-projection' -- each render as their own full-width render root OUTSIDE the
+  // main tile grid (scanner-pulse/todays-movers/action-checklist/loaded-data-strip above it,
+  // week-district-projection below it; see each one's own render-site comment), not as a cell
+  // inside the grid's auto-fill layout. Product call for this pass: they stay on/off-togglable
+  // (unchanged, via this same Configure KPI Sections panel) but NOT drag-reorderable among
+  // themselves or with the grid tiles -- dragging a page strip into a grid-shaped slot has no
+  // sensible layout meaning without a much bigger restructure (making every one of them a real
+  // grid cell), which is out of scope here. Their ↑/↓ arrows are disabled in edit mode below for
+  // the same reason moveSec() was a no-op on the grid before this dispatch: an arrow that
+  // reorders `secs` but renders no visible change is worse than no arrow. Flagged explicitly in
+  // the PR description as a product-judgment call, not silently decided.
+  const PAGE_FURNITURE_SEC_IDS=new Set(['scanner-pulse','todays-movers','action-checklist','loaded-data-strip','week-district-projection']);
   const [secs,setSecs] = React.useState(()=>{
     try{const s=JSON.parse(localStorage.getItem('mf_kpi_secs')||'null');if(!s)return DEF_SECS;const merged=[...s];DEF_SECS.forEach(d=>{if(!merged.find(m=>m.id===d.id))merged.push(d);});return merged;}catch(e){return DEF_SECS;}
   });
@@ -1453,6 +1528,116 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const idx=secs.findIndex(s=>s.id===id);if(idx<0)return;
     const n=[...secs];const to=idx+dir;if(to<0||to>=n.length)return;
     [n[idx],n[to]]=[n[to],n[idx]];saveSecs(n);
+  };
+
+  // ── Edit Layout: drag-to-reorder ───────────────────────────────
+  // Owner ask (2026-12-14, verbatim): "let's make it where any panel can be arranged in any
+  // order... You could use the mechanics used in the equipment layout if you can figure out how
+  // to wire it." Reuses equipment-layout.js's startDrag TECHNIQUE verbatim in spirit -- pointer
+  // events, a floating ghost div that follows the cursor via document.body + fixed positioning,
+  // document.elementFromPoint() hit-testing under the cursor -- but the DROP LOGIC is different
+  // on purpose: equipment layout drops an item into one of several FIXED named zones
+  // (data-zone); this is classic LIST reorder (nearest tile + before/after by cursor position),
+  // so it hit-tests `[data-sec-id]` instead and splices into `secs`' own array. Commits through
+  // the exact existing saveSecs -- same mf_kpi_secs/kpi_secs round-trip moveSec/toggleSec already
+  // use, no new storage mechanism. Only reachable from the drag handle this file renders in edit
+  // mode (showSecCfg), on an already-`on` grid tile -- see dragWrapTile below.
+  const [draggingSecId,setDraggingSecId] = React.useState(null);
+  const [dragInsert,setDragInsert] = React.useState(null); // {id, before} — which tile's edge the ghost is nearest
+  // Nearest-center hit test among every currently-rendered draggable tile, tie-broken by
+  // reading order (same row: left/right by x; different row: by y) -- simple and good enough
+  // for an auto-fill grid whose row heights vary by content, without needing to read computed
+  // grid-template geometry to know which tiles share a row.
+  const nearestSecSlot = (x,y,excludeId) => {
+    const els = Array.from(document.querySelectorAll('[data-sec-id]'));
+    let best=null, bestD=Infinity;
+    for (const el of els) {
+      const sid = el.getAttribute('data-sec-id');
+      if (sid===excludeId) continue;
+      const r = el.getBoundingClientRect();
+      const cx=r.left+r.width/2, cy=r.top+r.height/2;
+      const d=(cx-x)*(cx-x)+(cy-y)*(cy-y);
+      if (d<bestD) { bestD=d; best={id:sid,cx,cy}; }
+    }
+    if (!best) return null;
+    const before = Math.abs(y-best.cy)>8 ? (y<best.cy) : (x<best.cx);
+    return {id:best.id, before};
+  };
+  const commitSecReorder = (dragId,target) => {
+    if (!target || target.id===dragId) return;
+    const order = secs.map(s=>s.id).filter(id=>id!==dragId);
+    let idx = order.indexOf(target.id);
+    if (idx<0) return;
+    if (!target.before) idx+=1;
+    order.splice(idx,0,dragId);
+    const reordered = order.map(oid=>secs.find(s=>s.id===oid)).filter(Boolean);
+    saveSecs(reordered); // save-on-drop, same immediacy as toggleSec/moveSec — no separate "Save" step
+  };
+  const startSecDrag = (e,id) => {
+    e.preventDefault(); e.stopPropagation();
+    const info = secs.find(s=>s.id===id);
+    if (!info) return;
+    setDraggingSecId(id);
+    const ghost = document.createElement('div');
+    ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;opacity:.92;'
+      + 'transform:translate(-50%,-130%) scale(1.03);background:var(--surf2);border:1px solid var(--bdr2);'
+      + 'border-radius:6px;padding:5px 10px;font-size:11px;color:var(--text);box-shadow:0 8px 24px rgba(0,0,0,.5);'
+      + 'display:flex;align-items:center;gap:6px;white-space:nowrap;';
+    ghost.innerHTML = '<span>'+(info.icon||'▦')+'</span><span>'+info.label+'</span>';
+    document.body.appendChild(ghost);
+    const move=(x,y)=>{ghost.style.left=x+'px';ghost.style.top=y+'px';};
+    move(e.clientX,e.clientY);
+    let lastKey='';
+    function onMove(ev) {
+      move(ev.clientX,ev.clientY);
+      ghost.style.display='none';
+      document.elementFromPoint(ev.clientX,ev.clientY); // keep parity with equipment-layout's pattern (hides ghost before hit-testing)
+      ghost.style.display='';
+      const target = nearestSecSlot(ev.clientX,ev.clientY,id);
+      const key = target ? target.id+(target.before?'b':'a') : '';
+      if (key!==lastKey) { lastKey=key; setDragInsert(target); }
+    }
+    function onUp(ev) {
+      document.removeEventListener('pointermove',onMove);
+      document.removeEventListener('pointerup',onUp);
+      ghost.remove();
+      const target = nearestSecSlot(ev.clientX,ev.clientY,id);
+      setDraggingSecId(null);
+      setDragInsert(null);
+      commitSecReorder(id,target);
+    }
+    document.addEventListener('pointermove',onMove);
+    document.addEventListener('pointerup',onUp);
+  };
+  // Wraps an already-rendered grid tile with a visible drag handle + insertion-point indicator,
+  // only while showSecCfg (edit mode) is on. Reads the tile's own React key as its DEF_SECS id --
+  // reorderGridChildren() above guarantees every node reaching here has one. A falsy node (tile
+  // toggled off) or one with no key passes through untouched.
+  const dragWrapTile = node => {
+    if (!node) return node;
+    const id = node.key;
+    if (id==null) return node;
+    const isDragging = draggingSecId===id;
+    const insBefore = dragInsert && dragInsert.id===id && dragInsert.before;
+    const insAfter = dragInsert && dragInsert.id===id && !dragInsert.before;
+    return div({key:id,'data-sec-id':id,style:{position:'relative',
+      gridColumn:FULL_WIDTH_SEC_IDS.has(id)?'1 / -1':undefined,
+      opacity:isDragging?.35:1,transition:'opacity .15s',
+      outline:'1.5px dashed var(--bdr2)',outlineOffset:3,borderRadius:10}},
+      insBefore&&div({style:{position:'absolute',top:-9,left:4,right:4,height:3,
+        background:'var(--amber)',borderRadius:2,zIndex:6}}),
+      insAfter&&div({style:{position:'absolute',bottom:-9,left:4,right:4,height:3,
+        background:'var(--amber)',borderRadius:2,zIndex:6}}),
+      div({style:{position:'absolute',top:-11,right:10,zIndex:6,
+        background:'var(--amber)',color:'var(--navy)',fontSize:'9px',fontWeight:700,
+        padding:'3px 9px',borderRadius:12,cursor:isDragging?'grabbing':'grab',
+        display:'flex',alignItems:'center',gap:4,boxShadow:'0 2px 6px rgba(0,0,0,.3)',
+        touchAction:'none',userSelect:'none'},
+        onPointerDown:e=>startSecDrag(e,id),
+        title:'Drag to reorder'},
+        '⠿ Drag'),
+      node
+    );
   };
 
   // ── Action checklist ─────────────────────────────────────────
@@ -3015,12 +3200,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // multi-control rows already use.
       !headerScrolled&&div({style:{display:'flex',alignItems:'center',flexWrap:'wrap',gap:10}},
         div({style:{display:'flex',alignItems:'baseline',flexWrap:'wrap',gap:'3px 10px',flex:'1 1 320px',minWidth:0}},
-          div({style:{fontSize:'11px',lineHeight:1.5,
+          div({style:{fontSize:'11px',lineHeight:1.5,display:'flex',alignItems:'center',gap:5,
             // Same stopgap-undo as the greeting above -- var(--text) is correct again now that
             // the surface behind it is a real token, not a parallel white-alpha patch.
             color:commentMode==='ai'&&aiComment?'var(--text)':ruleComment.color}},
-            commentMode==='rule'?ruleComment.text:
-            aiLoading?'Generating...':(aiComment||ruleComment.text)),
+            span(null,commentMode==='rule'?ruleComment.text:
+              aiLoading?'Generating...':(aiComment||ruleComment.text)),
+            // AI-disclosure ask (2026-12-14): the AI Narrative reads this district's own real
+            // numbers (see the summary built in fetchAIComment) and writes the sentence — a tiny
+            // hover affordance rather than a full sentence inline, since this is a one-line
+            // dashboard comment, not a saved document.
+            commentMode==='ai'&&aiComment&&!aiLoading&&span({
+              title:'Assembled from this district’s real data; AI wrote this sentence and can make mistakes — verify before acting.',
+              style:{fontSize:'8px',color:'var(--text3)',cursor:'default',flexShrink:0}},'ⓘ')),
           div({style:{fontSize:'9px',color:ageClr,whiteSpace:'nowrap',flexShrink:0}},
             '● Data: '+(latestLab?latestLab.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})+' ('+dataAge+'d ago)':'Not loaded')),
           // Sales-reconciliation badge — a genuine good/warn StatusPill fit (reconciled vs.
@@ -3141,9 +3333,18 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         archivedCl.length>0&&btn({style:{fontSize:'9px',color:'var(--text3)',background:'none',border:'none',cursor:'pointer'},
           onClick:()=>setShowArchive(!showArchive)},
           (showArchive?'Hide':'Show')+' archive ('+archivedCl.length+')'),
-        btn({style:{fontSize:'10px',color:'var(--text3)',background:'none',border:'none',cursor:'pointer',
-          padding:'2px 6px',borderRadius:3,border:'.5px solid var(--bdr)'},
-          onClick:()=>setShowSecCfg(!showSecCfg)},'Sections ☰')
+        // Renamed from "Sections ☰" (owner ask, 2026-12-14: "a place to enter edit screen layout
+        // mode... adjust how they want and save setting then back to live"). Same boolean
+        // (showSecCfg) now doubles as the edit-mode flag for the grid's drag handles below, not
+        // just this panel's own visibility -- one toggle, one mental model ("I'm editing the
+        // layout" / "I'm done"), not two separately-tracked states that could drift apart.
+        btn({style:{fontSize:'10px',color:showSecCfg?'var(--navy)':'var(--text3)',
+          background:showSecCfg?'var(--amber)':'none',cursor:'pointer',
+          padding:'2px 8px',borderRadius:3,fontWeight:showSecCfg?700:400,
+          border:showSecCfg?'none':'.5px solid var(--bdr)'},
+          onClick:()=>setShowSecCfg(!showSecCfg),
+          title:showSecCfg?'Exit layout editing':'Reorder, add, or remove KPI tiles'},
+          showSecCfg?'✓ Done Editing':'✏️ Edit Layout')
       ),
 
       // Daybreak 3rd pass (2026-12-09) left this as a full bordered/tinted card per row,
@@ -3196,27 +3397,55 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         )
       ),
 
-      // ── SECTION CONFIG PANEL ──────────────────────────────────
+      // ── SECTION CONFIG / EDIT LAYOUT PANEL ────────────────────
+      // Owner ask (2026-12-14): "a place to enter edit screen layout mode, then allow user to
+      // adjust how they want and save setting then back to live with updated placements and
+      // selections." This panel still does the on/off + ↑/↓ reorder it always did (now actually
+      // wired to the live grid's order, not just this list's own) -- the NEW part is that
+      // showSecCfg also puts the grid itself into drag mode below (dragWrapTile), so a user who'd
+      // rather drag tiles directly in place than use these arrows can do either, side by side.
+      // Saves on every change (toggle, arrow, or drop), same as moveSec/toggleSec always did --
+      // no separate unsaved-draft state to lose track of, stated plainly in the instruction line.
       showSecCfg&&div({style:{background:'var(--surf2)',borderBottom:'.5px solid var(--bdr)',
         padding:'10px 24px'}},
-        div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)',marginBottom:8}},'⚙ Configure KPI Sections'),
+        div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:8,flexWrap:'wrap',gap:8}},
+          div(null,
+            div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)'}},'✏️ Edit Layout'),
+            div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2}},
+              'Drag any tile below by its ⠿ handle to reorder it, or use ↑/↓ here. Toggle a tile on/off with the chip. Changes save immediately.')
+          ),
+          btn({style:{fontSize:'10px',padding:'4px 12px',borderRadius:5,cursor:'pointer',fontWeight:700,
+            background:'var(--amber)',color:'var(--navy)',border:'none',flexShrink:0},
+            onClick:()=>setShowSecCfg(false)},'✓ Done — Back to Live')
+        ),
         div({style:{display:'flex',flexWrap:'wrap',gap:6}},
-          secs.map((s,i)=>
-            div({key:s.id,style:{display:'flex',alignItems:'center',gap:6,padding:'4px 8px',
+          secs.map((s,i)=>{
+            // Page-furniture ids (see PAGE_FURNITURE_SEC_IDS's own comment, above DEF_SECS):
+            // still toggle on/off here, but the arrows are disabled -- each renders in its own
+            // fixed full-width spot outside the grid, so reordering them in this array has no
+            // visible effect, the exact silent-no-op moveSec() used to be for EVERY section
+            // before this dispatch. Marked with 📌 rather than just quietly disabling, so it
+            // reads as "fixed on purpose," not "broken."
+            const fixed=PAGE_FURNITURE_SEC_IDS.has(s.id);
+            return div({key:s.id,style:{display:'flex',alignItems:'center',gap:6,padding:'4px 8px',
               borderRadius:5,background:s.on?'rgba(245,158,11,.12)':'var(--surf3)',
               border:'.5px solid '+(s.on?'rgba(245,158,11,.3)':'var(--bdr)')}},
-              btn({style:{fontSize:'9px',background:'none',border:'none',cursor:'pointer',color:'var(--text3)'},
-                onClick:()=>moveSec(s.id,-1),disabled:i===0},'↑'),
-              btn({style:{fontSize:'9px',background:'none',border:'none',cursor:'pointer',color:'var(--text3)'},
-                onClick:()=>moveSec(s.id,1),disabled:i===secs.length-1},'↓'),
+              btn({style:{fontSize:'9px',background:'none',border:'none',
+                cursor:fixed?'default':'pointer',color:'var(--text3)',opacity:fixed?.3:1},
+                onClick:()=>moveSec(s.id,-1),disabled:fixed||i===0},'↑'),
+              btn({style:{fontSize:'9px',background:'none',border:'none',
+                cursor:fixed?'default':'pointer',color:'var(--text3)',opacity:fixed?.3:1},
+                onClick:()=>moveSec(s.id,1),disabled:fixed||i===secs.length-1},'↓'),
               span({style:{fontSize:'12px'}},s.icon),
               span({style:{fontSize:'10px',color:s.on?'var(--amber)':'var(--text3)'}},s.label),
+              fixed&&span({style:{fontSize:'8px',color:'var(--text3)'},
+                title:'Always renders in its own fixed spot on the page — not part of the draggable tile grid'},'📌'),
               btn({style:{fontSize:'9px',padding:'1px 6px',borderRadius:3,cursor:'pointer',
                 background:s.on?'var(--amber)':'var(--surf3)',
                 color:s.on?'var(--navy)':'var(--text3)',border:'none'},
                 onClick:()=>toggleSec(s.id)},s.on?'On':'Off')
-            )
-          )
+            );
+          })
         )
       ),
 
@@ -3302,6 +3531,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // Gap widened 10->14 (5th pass) -- closer to the mockup's own 20px KPI-row gap, read down
       // to fit this grid's real density (up to 11 tiles, not the mockup's 2-3 per row).
       !noData&&div({style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(min(380px,100%),1fr))',gap:14}},
+        // Drag-and-drop layout editor's prerequisite refactor (see reorderGridChildren's own
+        // header comment, module scope, above): every child below this line is UNCHANGED --
+        // same content, same props, same conditionals, same altitude-gating, same _mark
+        // wrapping, in the exact same fixed document order as before this dispatch. The only
+        // new thing is that this whole array is now re-sequenced to match `secs`' live order
+        // (by id) before it renders, and -- only in edit mode -- each tile gets wrapped with a
+        // drag handle. Do not reorder these lines to "match" a desired layout; the grid's
+        // ACTUAL visible order comes from `secs` now, not from this array's source order.
+        ...reorderGridChildren(secs,GRID_ORDER_IDS,[
 
         // ── NEEDS YOU TODAY (front door, leads by owner decision) ──
         secs.find(s=>s.id==='attention'&&s.on)&&h(NeedsYouTodayTile,{key:'attention',ds,stores,dateRange,onNav,onOpenStore}),
@@ -4197,6 +4435,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             })()
           )
         ))),
+        ]).map(n=>n&&showSecCfg?dragWrapTile(n):n), // re-sequence by secs' order, then (edit mode only) add drag handles
       ), // end grid
 
       // ── DISTRICT PROJECTIONS MINI TABLE ────────────────────────
@@ -4341,4 +4580,4 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 }
 
 
-export { AtAGlance, computeWeeklyTrend, QUICK_LINKS, quickLinkHref };
+export { AtAGlance, computeWeeklyTrend, QUICK_LINKS, quickLinkHref, reorderGridChildren, GRID_ORDER_IDS };

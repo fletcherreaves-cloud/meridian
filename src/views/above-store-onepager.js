@@ -484,7 +484,7 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
           const daysSuffix = e.totalDays > 1 ? ` (${e.totalDays}d)` : '';
           return `<li>${dateLabel} — ${esc(e.label || et.label)}${daysSuffix}</li>`; }).join('')}</ul></div>`
       : '';
-    const aiHtml = ai ? `<div style="page-break-inside:avoid"><h2 style="margin:14px 0 4px;font-size:12px;text-transform:uppercase;color:#666">🧠 Analysis</h2><p style="font-size:11px;line-height:1.5">${esc(ai).replace(/\n/g, '<br>')}</p></div>` : '';
+    const aiHtml = ai ? `<div style="page-break-inside:avoid"><h2 style="margin:14px 0 4px;font-size:12px;text-transform:uppercase;color:#666">🧠 Analysis</h2><p style="font-size:11px;line-height:1.5">${esc(ai).replace(/\n/g, '<br>')}</p><p style="font-size:9.5px;color:#999;margin-top:6px">Assembled from this scope’s real rollup above, with AI writing the read — AI can make mistakes, so verify it for accuracy before acting on it.</p></div>` : '';
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>Above-Store One-Pager — ${esc(scopeLabel)}</title>
       <style>body{font:12px -apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:28px;max-width:760px}h1{font-size:17px;margin:0 0 2px}.sub{color:#666;font-size:11px;margin-bottom:14px}table td,table th{padding:3px 6px}table td{border-top:.5px solid #ddd}@media print{body{margin:12px}}</style></head>
       <body><h1>Above-Store One-Pager — ${esc(scopeLabel)}</h1><div class="sub">${esc(range.label)} (${range.s} → ${range.e}) · printed ${new Date().toLocaleDateString()}</div>
@@ -687,7 +687,9 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
         (ai || aiBusy || aiErr) ? div({ style: { border: '.5px solid rgba(129,140,248,.35)', background: 'rgba(129,140,248,.06)', borderRadius: 8, padding: '10px 12px' } },
           div({ style: { fontSize: '10px', fontWeight: 800, color: '#a5b4fc', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 4 } }, '🧠 Analysis'),
           aiErr ? div({ style: { fontSize: '11px', color: '#fca5a5' } }, aiErr)
-          : div({ style: { fontSize: '11.5px', color: 'var(--text2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' } }, ai || 'Thinking…')) : null,
+          : div({ style: { fontSize: '11.5px', color: 'var(--text2)', lineHeight: 1.5, whiteSpace: 'pre-wrap' } }, ai || 'Thinking…'),
+          ai && !aiBusy && div({ style: { fontSize: '9px', color: 'var(--text3)', marginTop: 8, lineHeight: 1.5 } },
+            'Assembled from this scope’s real rollup above, with AI writing the read — AI can make mistakes, so verify it for accuracy before acting on it.')) : null,
         div({ style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(400px,100%),1fr))', gap: 12 } },
         // Sales / GC
         showP('sales') && Section('Sales / GC', '💵', 'sales',

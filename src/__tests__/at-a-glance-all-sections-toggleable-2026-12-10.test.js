@@ -38,9 +38,13 @@ const NEW_SECTIONS = [
   { id: 'count-fob-pulse', label: 'Count & FOB Pulse' },
 ];
 
+// Renamed from "Sections ☰" to "✏️ Edit Layout" (dispatch: drag-and-drop layout editor,
+// 2026-12-14) -- same boolean/same panel, just a clearer label now that it also puts the grid
+// into drag mode. Matched by a stable substring that survives either its "editing" or "live"
+// label state (the button also reads "✓ Done Editing" once toggled on).
 const clickSectionsButton = container => {
-  const btnEl = Array.from(container.querySelectorAll('button')).find(b => b.textContent.includes('Sections ☰'));
-  expect(btnEl, 'Sections ☰ toggle button not found').toBeTruthy();
+  const btnEl = Array.from(container.querySelectorAll('button')).find(b => b.textContent.includes('Edit Layout') || b.textContent.includes('Done Editing'));
+  expect(btnEl, 'Edit Layout toggle button not found').toBeTruthy();
   act(() => { btnEl.click(); });
 };
 
