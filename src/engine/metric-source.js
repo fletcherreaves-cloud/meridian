@@ -1388,6 +1388,48 @@ export function metricAvg(ds, locs, range, key) {
   return n ? sum / n : null;
 }
 
+// ── metricSumCoverage — the general SUM-type completeness signal (2026-12-14, "presence vs
+// completeness guard" audit) ─────────────────────────────────────────────────────────────────
+// computeWeeklyTrend (at-a-glance.js, dispatch #300) already gates its district-$-total on
+// whether a (loc x day) window's cells are actually PRESENT — coverage = daysPresent / expected
+// — rather than summing whatever happens to resolve and calling it the period total. That guard
+// was built once, inline, for exactly one chart. This is the same arithmetic pulled out so any
+// OTHER sum-type period total (a $ total, a guest-count total — never a rate/ratio, which
+// metricSumRatio above already protects a different way) can expose the identical signal instead
+// of summing with zero completeness awareness, which is what a grep of this codebase found at
+// several call sites (sumSeries in one-pager-data.js, districtActual in tracking-to-plan.js) when
+// auditing the same class of gap that let a severely-partial DAR-pause-transition day (Nov 17,
+// 2026 — ~24% of a real day, still "present" so it counted at face value) silently drag the
+// 6-Week Sales Trend's one week into a false -6.40% comp before the underlying row was corrected
+// (memory/finding-nov17-dar-pause-partial-day-correction-2026-12-14.md).
+//
+// Returns the SUM (never an average) plus how much of the requested (loc x day) grid actually
+// resolved a value, so a caller can decide what "too sparse to trust" means for its own display
+// — this file doesn't make that call. Mirrors metricSeries' own day-keying (`_dk`, UTC-based) so a
+// caller's range can be Date objects OR 'YYYY-MM-DD' strings interchangeably, same as every other
+// metricSeries()-based helper in this file.
+//
+// NOTE: like computeWeeklyTrend's own guard, this only detects an ABSENT (loc,day) cell, never a
+// cell that resolved a real-looking value far below what that day actually did (a present-but-
+// wrong row — the literal Nov 17 case above). No field in this data model distinguishes "a
+// genuinely slow/closed hour" from "the pull stopped here" (CLAUDE.md's hour_slot-completeness
+// note makes the same point for qsr_daily_activity_rollup's always-24-slot shape) — that class of
+// error has no structural guard and is caught by reconciling against ground truth, not code.
+export function metricSumCoverage(ds, locs, range, key) {
+  const list = Array.isArray(locs) ? locs : [locs];
+  const rs = _dk(range.s), re = _dk(range.e);
+  const expectedDaysPerLoc = Math.max(1, Math.round((new Date(re) - new Date(rs)) / 86400000) + 1);
+  const expected = list.length * expectedDaysPerLoc;
+  let sum = 0, days = 0;
+  for (const loc of list) {
+    const series = metricSeries(ds, loc, range, key);
+    const vals = Object.values(series);
+    days += vals.length;
+    sum += vals.reduce((a, b) => a + b, 0);
+  }
+  return { sum, days, expectedDays: expected, coverage: expected > 0 ? days / expected : 0 };
+}
+
 // Dispatch #77's deferred numerator/denominator gap, resolved. A ratio metric's `derive` is
 // marked `kind: 'ratio'` exactly when its two `inputs` genuinely ARE [numerator, denominator]
 // (a plain division) — NOT every 2-input derive (oppCostDollar's gap*rate is a PRODUCT,

@@ -68,7 +68,11 @@ const ROOT = 'src';
 // Converted to a neutral `var(--surf2)` surface + a solid `borderLeft` accent bar in `b.c` — same
 // "neutral surface + solid left accent bar" shape already applied repeatedly in at-a-glance.js —
 // which removes both concat sites as a side effect of the visual fix, not the goal.
-const CEILING = 81;
+// Lowered 81->80 2026-12-14 (District Pulse chart-alternatives tab switcher, at-a-glance.js):
+// `fill: scoreClr + '33'` was the old radar SVG's data-polygon fill tint — removed along with the
+// whole radar (replaced by a bullet-graph/scorecard/gauge tab switcher per task #237), not
+// converted to withAlpha(), so the site itself is gone rather than fixed.
+const CEILING = 80;
 
 // Matches `<value> + '<2 hex chars>'` (any quote style). Two shapes for <value>, alternated:
 //   1. A literal var() reference — 'var(--crit)' + '18' — the dispatch's own #351/#368 example.

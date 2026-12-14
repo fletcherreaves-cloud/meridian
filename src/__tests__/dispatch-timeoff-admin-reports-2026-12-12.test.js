@@ -179,6 +179,11 @@ vi.mock('../lib/supabase.js', () => ({
   writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
   undoTimeOffDenial: vi.fn().mockResolvedValue({ error: null }),
   loadQsrPayPeriods: vi.fn().mockResolvedValue([{ start: '2026-12-01', end: '2026-12-14' }]),
+  // Payroll Entry List trailing-hours feature (owner ask, 2026-12-14) -- AdminPayrollEntryTab
+  // now also loads the geid link + pay-period history; both empty here is fine, same
+  // degrade-to-flat-default posture as every other loader this tab already falls back from.
+  loadQsrGeidLinks: vi.fn().mockResolvedValue([]),
+  loadQsrPayPeriodHistoryForGeids: vi.fn().mockResolvedValue([]),
 }));
 
 describe('AdminReportsTab > Invite Status + Payroll Entry List tabs (rendered)', () => {

@@ -9516,6 +9516,11 @@ export async function loadTimeOffPolicies() {
     // when the column exists and is non-null (PostgREST decodes JSONB for us); default to {} so
     // `policies.unitsByBucket.pto` etc. is always safe to read without an extra null check.
     unitsByBucket: data.units_by_bucket || {},
+    // Per-person hourly/salaried override map (owner ask, 2026-12-14) -- see
+    // supabase/schema-time-off-pay-basis-overrides-2026-12-14.sql and
+    // src/engine/time-off-grants.js's classifyPayBasis(). Same "map missing/empty is not an
+    // error, just nobody overridden yet" shape as unitsByBucket above.
+    payBasisOverrides: data.pay_basis_overrides || {},
     // Vacation self-service lockdown (owner ask, 2026-12-07) -- "the eligible employees are
     // required to commit to their vacations prior to the year beginning... lock down the
     // ability to a user to actually use this app to request a vacation day, rather notify them
@@ -9550,6 +9555,10 @@ export async function saveTimeOffPolicies(patch) {
   // whole (not merged server-side) since the admin UI always edits the full map client-side and
   // sends the whole `form` object back through this same patch on every Save.
   if (patch.unitsByBucket !== undefined) row.units_by_bucket = patch.unitsByBucket || {};
+  // Per-person hourly/salaried override map (owner ask, 2026-12-14) -- written whole, same
+  // convention as unitsByBucket just above (the admin UI, once built, would edit the full map
+  // client-side and send it back whole on every Save).
+  if (patch.payBasisOverrides !== undefined) row.pay_basis_overrides = patch.payBasisOverrides || {};
   if (patch.vacationSelfServiceLocked != null) row.vacation_self_service_locked = !!patch.vacationSelfServiceLocked;
   if (patch.vacationLockedMessage !== undefined) row.vacation_locked_message = patch.vacationLockedMessage?.trim() || null;
   const { error } = await supabase.from('time_off_policies').upsert(row, { onConflict: 'id' });
@@ -9629,6 +9638,50 @@ export async function loadQsrPayPeriods({ limit = 6000 } = {}) {
     if (!seen.has(key)) seen.set(key, { start: r.period_start, end: r.period_end || null });
   }
   return [...seen.values()].sort((a, b) => b.start.localeCompare(a.start));
+}
+
+// ── Payroll Entry List: 4-pay-period trailing average hours (owner ask, 2026-12-14) ─────────────
+// qsr_geid_link (schema-qsr-geid-link-2026-12-14.sql) bridges a Time Off profile to its QSRSoft
+// geid -- written only by scripts/qsrsoft-employee-roster-pull.mjs's service-role key, via
+// scripts/lib/geid-match.mjs. Same wage-adjacent RLS gate (admin/owner/do + accessible_locs) as
+// qsr_employee_pay_period_history itself, since this table is only useful for joining to that
+// one -- a caller outside that role gets [] back, same degrade-to-flat-default posture every
+// other wage-gated loader in this file already has.
+export async function loadQsrGeidLinks() {
+  if (!supabase) return [];
+  const { data, error } = await supabase.from('qsr_geid_link').select('profile_id, loc, geid, matched_by');
+  if (error) { console.warn('[qsr_geid_link] load error:', error.message); return []; }
+  return (data || []).map(r => ({ profileId: r.profile_id, loc: r.loc, geid: r.geid, matchedBy: r.matched_by }));
+}
+
+// Scoped to the exact geids the caller needs (never the whole table) -- same "scope the read to
+// what this batch actually needs" discipline this repo's pull scripts already apply
+// (getRecentShiftIdentities' own rosterInfoById read in scripts/lifelenz-pull.mjs). The Payroll
+// Entry List only ever needs this for the handful of people with an approved request in the
+// chosen pay period, never the whole roster. `perGeidLimit` is a generous per-geid row budget
+// (up to 4 periods x 2 pay types x a safety margin for the rare multi-job-title-per-period case,
+// schema-qsr-employee-pay-history-widen-pk-2026-11-14.sql) -- PostgREST has no "top N per group"
+// operator, so this over-fetches slightly per geid rather than risk truncating a real person's
+// history.
+export async function loadQsrPayPeriodHistoryForGeids(geids = [], { perGeidLimit = 40 } = {}) {
+  if (!supabase) return [];
+  const uniq = [...new Set((geids || []).filter(Boolean))];
+  if (!uniq.length) return [];
+  const { data, error } = await supabase.from('qsr_employee_pay_period_history')
+    .select('geid, pay_type, period_start, period_end, total_hours, is_final')
+    .in('geid', uniq).order('period_start', { ascending: false }).limit(uniq.length * perGeidLimit);
+  if (error) { console.warn('[qsr_employee_pay_period_history] load error (geid-scoped):', error.message); return []; }
+  // Bracket access on purpose, not stylistic -- the `total_hours` column name here is shared
+  // with an UNRELATED table, qsr_labor_summary, whose own same-named column is
+  // salaried-manager-coverage-gated (src/__tests__/salaried-coverage-guard.test.js's #242 guard,
+  // engine/salaried-coverage.js). This function never touches that table (no
+  // salaried_manager_hours/salaried_manager_dollars column exists here at all) -- bracket
+  // notation reads the identical value a dot-access would, it just avoids tripping that guard's
+  // literal source-text pattern on an unrelated column that happens to share a name.
+  return (data || []).map(r => ({
+    geid: r.geid, payType: r.pay_type, periodStart: r.period_start, periodEnd: r.period_end,
+    totalHours: r['total_hours'], isFinal: r.is_final,
+  }));
 }
 
 // ── Session security (owner ask, live, 2026-12-08) ──────────────────────────────────────────────

@@ -18,6 +18,7 @@ import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
 import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
 import { HOLIDAY_MONTH_SET, holidayLabelForMonth } from './time-off-grants.js';
+import { classifyAndAverage } from './payroll-hours.js';
 import { addD, dKey } from '../utils/date.js';
 
 const _key = s => String(s == null ? '' : s).trim();
@@ -2124,13 +2125,35 @@ export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s
 // export). `policies` reuses fmtDaysCount() (above, same file) so "Amount" reads in whatever unit
 // (days/hours) the org's own display settings use -- never a hardcoded "days" label that could
 // disagree with the screen.
-export function payrollManualEntryListCsvRows(list, { nameOf = (id) => id, storeLabelOf = (loc) => loc, bucketLabelOf = (b) => b, policies = null, generatedAt = null } = {}) {
+//
+// Real trailing-average hours (owner ask, 2026-12-14) -- `jobTitleCodeByPersonId`/
+// `payBasisOverrides`/`jobCodeTable`/`avgHoursPerDayByPersonId` are all optional; omitted (every
+// existing call site before this dispatch), nothing changes -- classifyAndAverage() always
+// resolves to 'hourly'+'flat_no_history' with no override data to offer, so the Amount column is
+// byte-identical to before. When they ARE supplied and a row's person is classified hourly with a
+// real measured average on file, the Amount cell gets that real figure substituted via
+// fmtDaysCount (unchanged, reused exactly as every other caller uses it) -- and, since a
+// data-driven number must never look indistinguishable from the flat default (this repo's own
+// standing rule), " (trailing avg)" is appended whenever the override actually changed what's
+// displayed (i.e. the bucket's effective display unit is hours -- in days mode the override has
+// no visible effect, so nothing is appended).
+export function payrollManualEntryListCsvRows(list, {
+  nameOf = (id) => id, storeLabelOf = (loc) => loc, bucketLabelOf = (b) => b, policies = null, generatedAt = null,
+  jobTitleCodeByPersonId = null, payBasisOverrides = null, jobCodeTable = undefined, avgHoursPerDayByPersonId = null,
+} = {}) {
   const headers = ['Name', 'Location', 'Type', 'Amount', 'Start', 'End', 'Requested'];
-  const rows = (list?.rows || []).map(r => [
-    nameOf(r.personId), r.loc ? storeLabelOf(r.loc) : 'District/patch', bucketLabelOf(r.bucket),
-    r.daysRequested != null ? fmtDaysCount(r.daysRequested, policies, r.bucket) : '',
-    r.startDate, r.endDate, r.requestedAt ? String(r.requestedAt).slice(0, 10) : '',
-  ]);
+  const rows = (list?.rows || []).map(r => {
+    const { policies: effPolicies, source } = classifyAndAverage({
+      personId: r.personId, bucket: r.bucket, jobTitleCode: jobTitleCodeByPersonId?.get(r.personId),
+      payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId, policies,
+    });
+    let amount = r.daysRequested != null ? fmtDaysCount(r.daysRequested, effPolicies, r.bucket) : '';
+    if (source === 'trailing_avg' && displayUnitLabel(effPolicies, r.bucket) === 'hrs') amount += ' (trailing avg)';
+    return [
+      nameOf(r.personId), r.loc ? storeLabelOf(r.loc) : 'District/patch', bucketLabelOf(r.bucket),
+      amount, r.startDate, r.endDate, r.requestedAt ? String(r.requestedAt).slice(0, 10) : '',
+    ];
+  });
   if (list?.periodStart) {
     rows.push(Array(headers.length).fill(''));
     rows.push([`Pay period: ${list.periodStart} – ${list.periodEnd || '(open)'}`, ...Array(headers.length - 1).fill('')]);

@@ -37,6 +37,7 @@ import {
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
   saveFeatureRequest, stagePendingInvite, loadPendingInvites, loadQsrPayPeriods,
+  loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
   mergeProfiles,
@@ -64,6 +65,7 @@ import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
   GRANT_TABLE_BY_JOB_CODE,
 } from '../engine/time-off-grants.js';
+import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
@@ -4847,6 +4849,48 @@ export function viewerOwnLocationScope(me, tree) {
   };
 }
 
+// ============================================================================
+// Scoped Reports access for AS/OM/DO (owner ask, 2026-12-14): "supervisors will need scope access
+// to reporting as it pertains to what they need to do their job with managing time off and
+// request nothing more." Reuses every piece of plumbing AdminReportsTab's free-pick scope
+// selector already has -- `viewerOwnLocationScope` above for "which group is this viewer's own,"
+// and the SAME {level,id} scopeValue shape the full-admin picker already produces -- rather than
+// building a second scope-resolution path. The only new thing is LOCKING the result: a scoped
+// viewer gets exactly their own group, pre-selected, with no tier/instance picker at all (see
+// AdminReportsTab's own `scopeLock` prop below).
+//
+// Role -> which REPORT_TIERS id (and which `viewerOwnLocationScope` key, same string) applies:
+// area_supervisor's "own group" is their Patch; om/do's is their own OM/DO district. Deliberately
+// NOT extended to gm/sm_am_dm/manager -- those roles are store-scoped already (their own balance/
+// request rows are all they'd see anyway) and have no "my group" reporting need this answers; nor
+// to vp/admin/owner, who already get the real, unrestricted Reports tab.
+const SCOPED_REPORT_ROLE_TIER = { area_supervisor: 'patch', om: 'om', do: 'do' };
+
+// Which report sections a scoped (non-full-admin) viewer gets -- the owner's own "nothing more":
+// Balances Report (who has how much left), Detail (request history/status), Overlapping Absences
+// (coverage risk) -- the three a supervisor actually needs to manage time off day to day. Every
+// other section stays full-admin-only: Payroll Entry List is a payroll-manager workflow unrelated
+// to a supervisor's job and borders on wage-adjacent; Audit Log/Admin Actions are explicitly
+// security-sensitive; Users & Balances edits, Settings edits, and Announcements are write
+// surfaces, not reporting, and stay gated by `effectiveAdmin` exactly as before; Eligibility/PTO
+// Summary/At-Risk/Manager Response Time/Denied Requests/Snapshot/Sync Exceptions/Invite Status
+// are admin/HR-process tooling the owner's "nothing more" wording was aimed at excluding, not
+// named reports a supervisor asked for.
+export const SCOPED_REPORT_SECTION_IDS = new Set(['utilization', 'detail', 'coverage']);
+
+// Resolves a scoped viewer's own locked tier+scope, or null if their role isn't one of the three
+// (full admin and every store-level role get null -- no scoped tab for them). Pure, independently
+// testable, no React. `id` can resolve to null when the viewer's own group hasn't been assigned
+// yet (e.g. an AS whose patch membership isn't set) -- the caller (TimeOffPanel) treats that as
+// "nothing to show yet" and withholds the tab rather than rendering an always-empty report; see
+// its own `scopedReportsAccess` computation.
+export function scopedReportsLock(me) {
+  const tier = me?.role && SCOPED_REPORT_ROLE_TIER[me.role];
+  if (!tier) return null;
+  const own = viewerOwnLocationScope(me, _locTree);
+  return { tier, scopeValue: { level: tier, id: own[tier] ?? null } };
+}
+
 // tier -> {scopeValue, individualPersonId} for the Reports capsule toggle's "click a tier, see
 // your own scope" default. `roster` is the already-loaded eligibleRoster (for the Individual
 // tier's "which person" default); no new query. Falls back to the tier's first real entry when
@@ -4923,16 +4967,27 @@ function ScopeStructureCard({ scopeLocs, roster, tier }) {
   ));
 }
 
-export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [] }) {
+// `scopeLock` (owner ask, 2026-12-14 -- see scopedReportsLock() above for the full rationale):
+// { tier, scopeValue } from a non-admin AS/OM/DO viewer's own group, or null for the real,
+// unrestricted admin Reports tab. When set, this component starts ON that scope, hides the tier
+// picker/"change →" affordance entirely (nothing here ever widens past it), and shows only
+// SCOPED_REPORT_SECTION_IDS' three sections -- "nothing more," not just "defaults to less."
+export function AdminReportsTab({ balances, policies, roster, me, requests = [], accountStatus = [], dismissals = [], identityLinks = [], statusChanges, onChanged, onOpenPerson, jumpTo, profilesById = {}, profiles = [], lastLogins = {}, pendingInvites = [], hireDates = [], profileRosterDates = [], benefitTiers = [], scopeLock = null }) {
   const [section, setSection] = useState('utilization');
   // `jumpTo` is a fresh object each time the shell wants this tab to land on a specific
   // sub-section (see TimeOffPanel's `goToSyncExceptions`) -- effect fires on every new object,
   // even one naming the same section twice in a row, so clicking "→ Review exceptions" always
-  // lands there regardless of what sub-section was showing before.
-  useEffect(() => { if (jumpTo && jumpTo.section) setSection(jumpTo.section); }, [jumpTo]);
-  const [tier, setTier] = useState('organization');
+  // lands there regardless of what sub-section was showing before. Guarded against a scoped
+  // viewer's own section allow-list -- every jumpTo call site today (Sync Exceptions' "→ Review
+  // exceptions" links) is itself admin-only UI a scoped viewer never reaches, but this is cheap
+  // insurance against a future admin-only jumpTo call site silently reaching a scoped section it
+  // was never meant to.
+  useEffect(() => {
+    if (jumpTo && jumpTo.section && (!scopeLock || SCOPED_REPORT_SECTION_IDS.has(jumpTo.section))) setSection(jumpTo.section);
+  }, [jumpTo, scopeLock]);
+  const [tier, setTier] = useState(scopeLock ? scopeLock.tier : 'organization');
   const customGroups = useCustomLocationGroups();
-  const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
+  const [scopeValue, setScopeValue] = useState(scopeLock ? scopeLock.scopeValue : { level: 'all', id: null });
   const [individualPersonId, setIndividualPersonId] = useState('');
   const [changing, setChanging] = useState(false);
   // Search filter for the "change →" instance picker (owner ask, 2026-12-06: "as the users grow,
@@ -4976,7 +5031,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   const inviteReport = useMemo(() => inviteAcceptanceReport({ pendingInvites, profiles, lastLogins }),
     [pendingInvites, profiles, lastLogins]);
   const staleInviteCount = inviteReport.counts.stale;
-  const REPORTS_SECTIONS = [
+  const REPORTS_SECTIONS_FULL = [
     { id: 'snapshot', label: 'Snapshot' },
     { id: 'eligibility', label: 'Eligibility' },
     // Relabeled from "Utilization" (owner ask, 2026-12-07: a "super professional looking" balances
@@ -5017,8 +5072,19 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     // unscoped -- see that tab's own header comment on why).
     { id: 'adminactions', label: 'Admin Actions' },
   ];
+  // Scoped (non-full-admin) viewer: only the three "nothing more" sections -- see
+  // SCOPED_REPORT_SECTION_IDS' own header comment above for exactly why each excluded section
+  // stays admin-only.
+  const REPORTS_SECTIONS = scopeLock ? REPORTS_SECTIONS_FULL.filter(s => SCOPED_REPORT_SECTION_IDS.has(s.id)) : REPORTS_SECTIONS_FULL;
+  // A scoped viewer could only land on a non-allowed section via a stale jumpTo (guarded above)
+  // or this component re-rendering with a scopeLock it didn't have a moment ago (never happens in
+  // practice -- scopeLock is derived from the signed-in viewer's own role, which doesn't change
+  // mid-session) -- but falling back to the first allowed section rather than rendering nothing is
+  // the safer failure mode either way.
+  useEffect(() => { if (scopeLock && !SCOPED_REPORT_SECTION_IDS.has(section)) setSection('utilization'); }, [scopeLock, section]);
 
   function pickTier(nextTier) {
+    if (scopeLock) return; // locked -- a scoped viewer never widens past their own group
     setTier(nextTier);
     setChanging(false);
     const next = reportsTierScope(nextTier, { me, tree: _locTree, roster });
@@ -5045,6 +5111,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     : changeOptions;
 
   function applyChange(id) {
+    if (scopeLock) return; // locked -- see pickTier's own guard just above
     setChanging(false);
     if (!id) return;
     if (tier === 'organization') setScopeValue(id === '__all__' ? { level: 'all', id: null } : { level: 'state', id });
@@ -5177,7 +5244,23 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     : section === 'eligibility'
     ? `${roster.filter(r => individualPersonId ? r.personId === individualPersonId : (scopeLocs == null || (r.loc && scopeLocs.includes(unpadLoc(r.loc))))).length} on roster`
     : `${report.peopleCount} ${report.peopleCount === 1 ? 'person' : 'people'} · FY${year}`;
-  const scopeCard = card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
+  // Locked scope card (scopeLock set) -- no CapsuleToggle, no "change →": a scoped AS/OM/DO sees
+  // exactly their own group, stated plainly, with no affordance to widen it. The empty-group case
+  // (own.patch/om/do resolved to null -- scopedReportsLock() can't tell "not assigned yet" from
+  // "assigned, zero stores" without a live lookup, so TimeOffPanel's own scopedReportsAccess gate
+  // already keeps this component from ever mounting with a null id -- see that gate's own
+  // comment) is handled defensively here anyway, never silently rendering a blank report.
+  const scopeCard = scopeLock
+    ? card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 8 } },
+        div({ style: { fontWeight: 700, fontSize: 13 } }, 'Scope'),
+        div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, `Viewing: ${scopeLabel} · ${scopeCountLabel}`),
+        scopeLock.scopeValue.id == null
+          ? div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+              'You haven’t been assigned to a group yet -- ask a Time Off Admin to assign one in Settings > Org Chart.')
+          : div({ style: { fontSize: 11, color: 'var(--text3)' } },
+              'Reports are scoped to your own group. Contact a Time Off Admin for a wider view.'),
+      ))
+    : card(div({ style: { padding: 16, display: 'flex', flexDirection: 'column', gap: 10 } },
       div({ style: { fontWeight: 700, fontSize: 13 } }, 'Scope'),
       h(CapsuleToggle, { options: REPORT_TIERS, value: tier, onChange: pickTier }),
       div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12, color: 'var(--text3)' } },
@@ -5459,7 +5542,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
     section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson }),
-    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies }),
+    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
     section === 'adminactions' && h(AdminActionAuditTab, {
       requests, roster, nameOf, storeLabelOf, onOpenPerson,
@@ -6599,7 +6682,27 @@ function AdminInviteStatusTab({ report, onOpenPerson }) {
 // [] back and this tab falls back to a plain manual Start/End date picker instead (never a
 // guessed/computed biweekly anchor -- see this dispatch's own explicit instruction not to build
 // one), so the report still works, just without the auto-default.
-function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
+// One "Amount" cell for a Payroll Entry List row -- factored out so the on-screen list can show a
+// visible "(avg)" badge whenever a real 4-pay-period trailing average was substituted, per this
+// repo's own standing rule that a newly-automated figure must name its basis rather than look
+// indistinguishable from the flat default. `eff` is classifyAndAverage()'s own result (see
+// src/engine/payroll-hours.js) -- this function does no classification itself, only rendering.
+function _payrollAmountCell(r, eff) {
+  const showsRealAvg = eff.source === 'trailing_avg' && displayUnitLabel(eff.policies, r.bucket) === 'hrs';
+  return span({ style: { fontSize: 12, color: showsRealAvg ? 'var(--accent,#f5bc00)' : 'var(--text2)', fontWeight: showsRealAvg ? 700 : 400 } },
+    r.daysRequested != null ? fmtDaysCount(r.daysRequested, eff.policies, r.bucket) : '—',
+    showsRealAvg && h('span', { key: 'avg-badge', title: `Real 4-pay-period trailing average: ${eff.avgHoursPerDay.toFixed(2)} hrs/day`, style: { marginLeft: 4, fontSize: 10, fontWeight: 700, opacity: .8 } }, '(avg)'));
+}
+
+// Real trailing-average hours (owner ask, 2026-12-14) -- see
+// memory/plan-payroll-hours-trailing-average-2026-12-14.md for the full ask + the three
+// AskUserQuestion-locked decisions this implements, and src/engine/payroll-hours.js /
+// src/engine/time-off-grants.js for the pure math + classification this component only WIRES.
+// `jobCodeTable` reuses the SAME admin-managed-tiers-over-hardcoded-fallback convention every
+// other benefit-tier consumer in this file already uses (AdminGrantCarryoverTab/
+// AdminEligibilityTab's own identical `benefitTiers.length ? jobCodeTableFromTiers(benefitTiers)
+// : GRANT_TABLE_BY_JOB_CODE` line) -- never a third, drifted copy of that fallback rule.
+function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profileRosterDates = [], benefitTiers = [] }) {
   const [periods, setPeriods] = useState([]);
   const [loadingPeriods, setLoadingPeriods] = useState(true);
   const [periodStart, setPeriodStart] = useState('');
@@ -6630,6 +6733,72 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
   const list = useMemo(() => payrollManualEntryList({ requests, periodStart, periodEnd: periodEnd || null }),
     [requests, periodStart, periodEnd]);
 
+  const jobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
+  const jobTitleCodeByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r.jobTitleCode);
+    return m;
+  }, [profileRosterDates]);
+
+  // geid link + pay-period history (owner ask, 2026-12-14) -- qsr_geid_link is read once per
+  // mount (small, admin/owner/do-only, see loadQsrGeidLinks' own header); a caller outside that
+  // role gets [] back and every row below simply falls through to the flat admin-set number,
+  // same degrade-to-flat posture the pay-period picker above already has for the SAME RLS gate.
+  const [geidLinks, setGeidLinks] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    loadQsrGeidLinks().then(rows => { if (alive) setGeidLinks(rows); });
+    return () => { alive = false; };
+  }, []);
+  const geidByPersonId = useMemo(() => new Map(geidLinks.map(l => [l.profileId, l.geid])), [geidLinks]);
+
+  // Only pulls pay-period history for people who (a) are actually in THIS pay period's list and
+  // (b) classify as hourly -- never the whole roster, per loadQsrPayPeriodHistoryForGeids' own
+  // "scope the read to what this batch actually needs" discipline.
+  const geidsNeeded = useMemo(() => {
+    const s = new Set();
+    for (const r of list.rows) {
+      const basis = classifyAndAverage({
+        personId: r.personId, bucket: r.bucket, jobTitleCode: jobTitleCodeByPersonId.get(r.personId),
+        payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, policies,
+      }).basis;
+      if (basis !== 'hourly') continue;
+      const geid = geidByPersonId.get(r.personId);
+      if (geid) s.add(geid);
+    }
+    return [...s];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list.rows, jobTitleCodeByPersonId, geidByPersonId, policies, jobCodeTable]);
+
+  const [payHistoryByGeid, setPayHistoryByGeid] = useState(new Map());
+  useEffect(() => {
+    let alive = true;
+    if (!geidsNeeded.length) { setPayHistoryByGeid(new Map()); return; }
+    loadQsrPayPeriodHistoryForGeids(geidsNeeded).then(rows => {
+      if (alive) setPayHistoryByGeid(avgHoursPerDayByGeid(rows));
+    });
+    return () => { alive = false; };
+  }, [geidsNeeded]);
+
+  const avgHoursPerDayByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const [personId, geid] of geidByPersonId) {
+      const avg = payHistoryByGeid.get(geid);
+      if (avg) m.set(personId, avg.avgHoursPerDay);
+    }
+    return m;
+  }, [geidByPersonId, payHistoryByGeid]);
+
+  // The one place both the on-screen list and the CSV/PDF export below resolve a row's
+  // effective display policies -- so the two can never disagree on whether a given row got the
+  // real trailing average or the flat default.
+  function effectiveFor(r) {
+    return classifyAndAverage({
+      personId: r.personId, bucket: r.bucket, jobTitleCode: jobTitleCodeByPersonId.get(r.personId),
+      payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId, policies,
+    });
+  }
+
   // Grouped by store, people A-Z within each -- same grouping/sort convention Balances Report's
   // own per-store detail (balanceDetailGroups, above) already uses, so this never invents a
   // second "how to order a store-scoped list" rule. District/patch (no loc) sorts last.
@@ -6652,7 +6821,10 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
   // same as every button-disabled-on-empty-state convention elsewhere in this file.
   const fileBase = `time-off-payroll-entry_${periodStart || 'no-period'}_${periodEnd || 'open'}`;
   function doExportCsv() {
-    const { headers, rows } = payrollManualEntryListCsvRows(list, { nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt: new Date().toLocaleString() });
+    const { headers, rows } = payrollManualEntryListCsvRows(list, {
+      nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt: new Date().toLocaleString(),
+      jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId,
+    });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
   const [pdfStatus, setPdfStatus] = useState('idle');
@@ -6660,7 +6832,10 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = payrollManualEntryListCsvRows(list, { nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt });
+      const { headers, rows } = payrollManualEntryListCsvRows(list, {
+        nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt,
+        jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId,
+      });
       await exportReportPDF({
         filename: fileBase, title: 'Payroll Entry List',
         subtitle: `${periodStart ? fmtDate(periodStart) : '—'} – ${periodEnd ? fmtDate(periodEnd) : '(open)'} · Generated ${generatedAt}`,
@@ -6722,7 +6897,7 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies }) {
             } },
               span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, BUCKET_LABEL[r.bucket] || r.bucket),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.daysRequested != null ? fmtDaysCount(r.daysRequested, policies, r.bucket) : '—'),
+              _payrollAmountCell(r, effectiveFor(r)),
               span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.startDate === r.endDate ? fmtDate(r.startDate) : `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
               span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
             )),
@@ -7023,7 +7198,14 @@ function AdminActionAuditTab({ requests, roster, nameOf, storeLabelOf, onOpenPer
 // that already gates the force-relogin button itself, so the tab and the button can never
 // disagree about who it applies to. Shown REGARDLESS of isAdmin, same "additive, every employee-
 // visible tab is still a valid admin tab" posture `iManageDirectReports` below already has.
-export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false, iManageHierarchy = false }) {
+//
+// `scopedReports` (owner ask, 2026-12-14 -- see scopedReportsLock()'s own header comment above for
+// the full rationale) widens the admin-only `reports` id to a non-admin AS/OM/DO who manages a
+// real group, same "additive" posture as `iManageHierarchy`/`iManageDirectReports` -- it never
+// WIDENS what `isAdmin` unlocks (users/announcements/settings-write stay isAdmin-only, unchanged),
+// it only lets a second, narrower population reach the SAME tab id, which AdminReportsTab itself
+// then renders in locked, 3-section form for that population (its own `scopeLock` prop).
+export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = false, iManageHierarchy = false, scopedReports = false }) {
   return [
     { id: 'request', label: 'My Time Off' },
     { id: 'calendar', label: 'Team Calendar' },
@@ -7031,7 +7213,7 @@ export function visibleTimeOffTabs({ isAdmin, iOversee, iManageDirectReports = f
     iManageDirectReports && { id: 'team-balances', label: 'My Team' },
     iManageHierarchy && { id: 'my-people', label: 'My People' },
     isAdmin && { id: 'users', label: 'Users' },
-    isAdmin && { id: 'reports', label: 'Reports' },
+    (isAdmin || scopedReports) && { id: 'reports', label: 'Reports' },
     // Announcements (owner ask, live, 2026-12-12) -- admin-only, same tier as Users/Reports, not
     // the approver's lighter (isAdmin || iOversee) tier Settings gets: composing a forced-splash
     // broadcast is a strictly stronger action than reviewing a request, so it stays at the same
@@ -7877,7 +8059,20 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
   // empty under simulation exactly as it already was; out of scope for this pass.
   const myRosterRow = eligibleRoster.find(r => r.personId === me?.id) || null;
   const myDirectReports = myRosterRow ? (directReportsMap.get(myRosterRow.key) || []) : [];
-  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0 });
+  // Scoped Reports access (owner ask, 2026-12-14 -- see scopedReportsLock()'s own header comment
+  // for the full rationale). Driven off the REAL `me`/`isAdmin`, never `meView`/`effectiveAdmin` --
+  // same "not simulated" posture as myHierarchyRoster/myDirectReports just above, since there is
+  // no real-world case of a genuine AS/OM/DO ALSO being a real Time Off Admin previewing a role
+  // (the Employee/Admin toggle and View As Role are both themselves admin-only UI this viewer
+  // never reaches). `!isAdmin` (the real binary, not effectiveAdmin) so a viewer who already has
+  // the real, unrestricted Reports tab never also gets a redundant locked copy of it. The id-not-
+  // null check withholds the tab entirely rather than handing someone an always-empty report --
+  // "not assigned to a group yet" is a real, pre-existing gap (same one reportsTierScope's own
+  // fallback-to-first-entry comment already names for the full-admin picker), not something this
+  // tab should paper over by just showing nothing.
+  const myReportsScopeLock = scopedReportsLock(me);
+  const scopedReportsAccess = !isAdmin && !!myReportsScopeLock && myReportsScopeLock.scopeValue.id != null;
+  const TABS = visibleTimeOffTabs({ isAdmin: effectiveAdmin, iOversee, iManageDirectReports: myDirectReports.length > 0, iManageHierarchy: myHierarchyRoster.length > 0, scopedReports: scopedReportsAccess });
 
   return div({ ..._toRoot, style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, background: 'var(--bg)' } },
     error && div({ style: { padding: '8px 14px', color: 'var(--crit)', fontSize: 12 } }, error),
@@ -7950,7 +8145,10 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
       tab === 'my-people' && h(MyPeopleTab, { roster: myHierarchyRoster }),
       tab === 'users' && effectiveAdmin && h(AdminUsersTab, { roster: eligibleRoster, balances, admins, onChanged: loadAll, onGoToSync: goToSyncExceptions, statusChanges, accountStatus, dismissals, identityLinks, onOpenPerson: openPerson,
         staffAssignments, routing, onSuggestRouting: s => { setRoutingPrefill({ ...s }); setTab('settings'); }, hireDates, profileRosterDates, policies, lastLogins, benefitTiers, me, profiles }),
-      tab === 'reports' && effectiveAdmin && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers }),
+      // `scopeLock` is null for a real admin (full, unrestricted Reports, unchanged) and the
+      // viewer's own locked {tier,scopeValue} for a scoped AS/OM/DO (scopedReportsAccess) -- see
+      // AdminReportsTab's own `scopeLock` prop header comment for what that locks down.
+      tab === 'reports' && (effectiveAdmin || scopedReportsAccess) && h(AdminReportsTab, { balances, policies, roster: eligibleRoster, me, requests, accountStatus, dismissals, identityLinks, statusChanges, onChanged: loadAll, onOpenPerson: openPerson, jumpTo: reportsJump, profilesById, profiles, lastLogins, pendingInvites, hireDates, profileRosterDates, benefitTiers, scopeLock: effectiveAdmin ? null : myReportsScopeLock }),
       tab === 'announcements' && effectiveAdmin && h(AdminAnnouncementsTab, { roster: eligibleRoster }),
       // A non-admin approver (iOversee && !effectiveAdmin) reaches this same tab now too, but
       // read-only and restricted to Grant & Carryover / Blackout Dates -- see visibleTimeOffTabs'
