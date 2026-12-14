@@ -5771,13 +5771,12 @@ function App() {
         if(modal==='attention')      goRoute('attention');
         if(modal==='forms-print')    setShowFormsPrint(true);
         if(modal==='checklist-fill') goRoute('checklist-fill');
-        // 'leader-one-pager' is no longer a registry id (dispatch #190 folded it into
-        // 'above-store') and never reaches onOpenModal any more — no nav pill references it, and
-        // an `onOpenModal handler registered' with no matching PANEL_BY_ID entry fails
-        // src/__tests__/panel-registry.test.js's registry-integrity check, so no dispatch line
-        // lives here for it. A stale ?panel=leader-one-pager URL is handled separately, at the
-        // routing layer, by routing.js's LEGACY_PANEL_REDIRECTS + the aboveStoreInit initializer
-        // above (which opens 'above-store' straight into its Leadership Cascade scope).
+        // 'leader-one-pager' re-registered kind:'internal'/host:'above-store' (owner report
+        // 2026-12-13: not findable via nav search) so nestedSearchPanels() can surface it; this
+        // branch is what a search click needs since onOpenModal(id) is nestedSearchPanels()'s
+        // only wiring (shell.js's own comment on that call) -- same {view:'leadership'} the
+        // aboveStoreInit initializer above sets for a stale ?panel=leader-one-pager URL.
+        if(modal==='leader-one-pager'){setAboveStoreInit({view:'leadership'});goRoute('above-store');}
         if(modal==='metric-lineage')   setShowMetricLineage(true);
         if(modal==='forms-library')    setShowFormsLibrary(true);
       }
@@ -5793,7 +5792,7 @@ function App() {
 
       // Slim topbar
       h(AppTopbar,{
-        view, setView, selStore, stores, ds, settings,
+        view, routePanel, setView, selStore, stores, ds, settings,
         dateRange, onDateChange: setDateRange,
         locScope, onScopeChange: setLocScope,
         loadMsg,
@@ -5950,7 +5949,7 @@ function App() {
           // happened, no error either. Added here to match the shell handler's exact gate.
           else if(modal==='priority-brief')perm('analytics.district')&&goRoute('priority-brief');
         }}),
-      view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,dateRange,userEvents,onSelectStore:goStore}),
+      view==='district'&&!selStore&&!routePanel&&h(DistrictGrid,{stores:scopedStores,ds,settings,userEvents,onSelectStore:goStore}),
       // onBack was hardcoded to `()=>{setView('district');setSelStore(null);}` -- always District,
       // regardless of whether the user actually arrived here from District/Org/Patch view or from
       // inside some other panel's drill-down (goStore is called from a dozen+ places). Now goBack()
@@ -6144,7 +6143,7 @@ function App() {
       // (same treatment as count-cycle-panel.js got in dispatch #55 Part B), so it's called
       // directly too.
       routePanel==='attention'&&h(AttentionPanel,{stores:scopedStores,ds,dateRange,swingAcks,swingItems,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack(),onCoachingSaved:refreshCoachingCycles,onPayEventSaved:refreshPayEvents}),
-      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds,settings,dateRange,onDateChange:setDateRange,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      routePanel==='ranking'&&h(LeaderboardPanel,{stores:scopedStores,ds,settings,defaultMetric:rankingDefault,mode:leaderboardMode,onModeChange:setLeaderboardMode,perm,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       routePanel==='security'&&h(RoutePanelShell,{
         title:'🔒 Security',
         subtitle:h(InfoIcon,{articleKey:'security_panel_guide'}),
@@ -6190,9 +6189,12 @@ function App() {
       routePanel==='morning-brief'&&h(RoutePanelShell,{
         icon:'☀️',
         title:'Morning Intelligence Brief',
-        subtitle:h('span',null,'Correlation engine · 12 rules · '+Object.keys(STORE_NAMES).length+' stores · Sorted by priority',h(InfoIcon,{articleKey:'morning_brief_guide'})),
+        // Was Object.keys(STORE_NAMES).length — always "28 stores" regardless of role or the
+        // top-nav scope pill, since the panel itself ignored both until this same dispatch
+        // (2026-12-14) wired aagStores in below. Now reflects the real scope this brief runs over.
+        subtitle:h('span',null,'Correlation engine · 12 rules · '+aagStores.length+' stores · Sorted by priority',h(InfoIcon,{articleKey:'morning_brief_guide'})),
         onBack:()=>goBack(),
-      }, h(MorningBriefPanel,{ds,settings,customSignalDefs,darRows,refreshDar,effectiveRole})),
+      }, h(MorningBriefPanel,{ds,settings,customSignalDefs,darRows,refreshDar,effectiveRole,stores:aagStores})),
       // Curated Home Phase 1 (memory/plan-overnight-notes-72-2026-11-06.md §2, task #92) -- same
       // engine as Daily Brief above, role-cascaded voice + a user-chosen format.
       routePanel==='curated-home'&&h(RoutePanelShell,{

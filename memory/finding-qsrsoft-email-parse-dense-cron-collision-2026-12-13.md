@@ -157,3 +157,19 @@ actually triggered on schedule, and would still need the cash-O/S/refund reconci
 resolved first (which it wasn't, in either direction, in this session — no live Supabase access).
 That migration remains available as a future option if, after this fix, the streams are STILL
 chronically stale for a reason that turns out not to be scheduling.
+
+## Update 2026-12-14 — SQL applied live
+
+Ran `schema-external-heartbeat-email-parse-baseline-2026-12-13.sql` via the Supabase Management
+API in a live session with the owner (standing DDL authorization, CLAUDE.md Dev Rules). Verified
+directly, not assumed:
+
+- `cron.schedule(...)` returned `[{"schedule":9}]` (HTTP 201).
+- Re-queried `cron.job`: `{"jobid":9,"jobname":"external-heartbeat-email-parse-baseline","schedule":"0 18,21 * * *","active":true}` — job exists, correct schedule, active.
+- Current state at time of run (2026-12-14T14:17Z): `cash_sheet_daily`/`sales_ledger_daily`/`daily_glimpse_daily` all `max(date) = 2026-12-12` — the pre-existing ~2-day lag, unchanged yet, as expected (the first heartbeat-triggered dispatch hasn't fired at 18:00/21:00 UTC today).
+
+**Not yet confirmed recovered** — this only confirms the trigger is now live, not that the
+baseline crons are landing on time. Re-check per the "what confirmed recovered looks like"
+section above (Actions run timing + `last row date` closing to ~1 day) starting 2026-12-15 or
+later, after at least one full 18:00/21:00 UTC cycle has had a chance to fire and land. Do not
+un-mute `notifyMuted` on either STREAMS entry until that's actually observed.

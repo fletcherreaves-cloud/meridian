@@ -767,6 +767,26 @@ actual code — this note nearly caused a duplicate reimplementation.
   the work reached `main`. Two near-misses in one session: the `event_token` enumeration sat on an
   unmerged branch, and a `checkout -B <branch> origin/main` run immediately after a commit silently
   discarded it — **never `checkout -B` a branch you have just committed to.**
+- **Literal-fidelity review — a dispatch's diff gets checked against the original ask, by
+  someone who didn't write it, before it merges (owner-approved 2026-12-14, standing rule).**
+  The "independently check the diff" step above catches wrong code; it doesn't by itself catch
+  *solved-the-wrong-thing* — a technically correct PR that quietly narrowed, widened, or
+  reinterpreted scope, reviewed by the same person who wrote the dispatch and can anchor on
+  their own framing of it. So every dispatched PR, whatever station built it, gets one more
+  explicit gate before merge: hand a reviewer ONLY the original ask (the owner's verbatim
+  request, or the dispatch prompt quoting it) and the final diff — never the implementer's own
+  summary, never the chat that led to it — and get a plain verdict: does this literally deliver
+  what was asked, yes/no, and if no, what's missing or drifted.
+  **Rotate who reviews — never fix one station as "the auditor."** A standing reviewer across
+  every dispatch becomes a bottleneck and, worse, starts rubber-stamping from familiarity, which
+  is the exact failure this gate exists to prevent. In practice: whichever station (or the
+  coordinator itself, reading cold) did NOT do the work does the check; for a coordinator-
+  authored change with no second station available, re-read the diff fresh against the original
+  ask text alone, not against memory of the dispatch's own reasoning that produced it.
+  A mismatch is not an automatic revert — it's a reported finding (what was asked vs. what
+  shipped) that the coordinator decides on, same as any other review finding. This does not
+  replace independent diff review or the suite/build verification above; it is the added layer
+  that checks product fidelity, not code correctness.
 - **Never break working features.** Every commit should leave the app fully functional.
 - `npm run build` must pass clean before commit.
 - No TypeScript — plain JS with `// @ts-nocheck`.

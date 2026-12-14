@@ -316,7 +316,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       background:active?'var(--adim)':'transparent',
       color:active?'var(--amber)':'var(--text3)',
       transition:'all .15s',justifyContent:navCollapsed?'center':'flex-start',
-      position:'relative',fontSize:'12.5px',fontWeight:active?600:400,
+      position:'relative',fontSize:'12px',fontWeight:active?600:400,
       borderLeft:navCollapsed?'none':'1.5px solid var(--bdr)'},
       onClick:(...a)=>{onClick(...a);closeMobile();}, title:navCollapsed?label:undefined,
       onMouseEnter:e=>{e.currentTarget.style.background=active?'var(--adim)':'var(--surf2)';},
@@ -325,8 +325,11 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
         background:active?'var(--amber)':'var(--bdr2)'}},null),
       !navCollapsed&&span(null,label)
     );
+  // Category/section header -- bumped 7px -> 8px (owner ask 2026-12-13, alongside dialing the
+  // panel-item sizes below back down from v5.986's bump) so the section headers read a touch
+  // more legibly against the now-smaller item rows beneath them.
   const navLabel = (l) =>
-    div({style:{padding:'4px 14px 2px',fontSize:'7px',fontWeight:700,
+    div({style:{padding:'4px 14px 2px',fontSize:'8px',fontWeight:700,
       textTransform:'uppercase',letterSpacing:'.7px',color:'var(--text3)',marginTop:8}},(l));
   const navItem = (label, icon, onClick, active, badge, disabled) =>
     div({style:{display:'flex',alignItems:'center',gap:navCollapsed?0:8,
@@ -335,7 +338,9 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       color:disabled?'var(--text3)':(active?'var(--amber)':'var(--text2)'),
       opacity:disabled?0.45:1,
       transition:'all .15s',justifyContent:navCollapsed?'center':'flex-start',
-      position:'relative',fontSize:'13.5px',fontWeight:active?600:400},
+      // Dialed back from v5.986's 13.5px (owner ask 2026-12-13) -- 12.5px, not a full revert to
+      // that version's own 12px, splitting the difference the owner asked for.
+      position:'relative',fontSize:'12.5px',fontWeight:active?600:400},
       // Stable hook for OnboardingTour.js's spotlight steps -- matched by exact label text, same
       // coupling this file already accepts for the collapse-toggle's `title` string (matched by
       // tests). Only 'Home' carries a hook here; every other nav item's `data-tour` prop is
@@ -748,12 +753,23 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       navItem('Home',              '⌂', ()=>{pushDestination?.(); setView('command'); goRoute?.(null);},         view==='command'&&!routePanel),
       pi('analytics.district',    'District View',    '⊞', ()=>{pushDestination?.(); setSelStore?.(null); setView('district'); goRoute?.(null);},   view==='district'&&!routePanel),
 
+      // Time Off (owner request 2026-12-14: "move time off from the people in HR section...
+      // to the top underneath Home and district view as its own persistent item on the sidebar
+      // navigation") -- a plain always-on nav item, same treatment as Home/District View right
+      // above, not a member of a collapsible section. Registry's own section:'pinned'
+      // (panel-registry.js) keeps this placement truthful for panelsForSection/navIndex (global
+      // nav search still finds it, grouped as 'Pinned'); the per-section loop just below
+      // explicitly excludes that section id so it never ALSO renders there.
+      navP('time-off'),
+
       // ── Section-driven body (dispatch #54 Job B) ─────────────────────────────
-      // Every section except 'admin' renders in SECTIONS order; 'admin' is pulled out and
-      // rendered LAST (after Test Kitchen and the optional-panel spread), matching where it's
-      // always visually sat -- see renderSection()'s own comment for why this is section-driven
-      // now instead of the v1 hand-built list Job A deliberately preserved.
-      ...SECTIONS.filter(s => s.id !== 'admin').flatMap(s => renderSection(s.id) || []),
+      // Every section except 'admin'/'pinned' renders in SECTIONS order; 'admin' is pulled out
+      // and rendered LAST (after Test Kitchen and the optional-panel spread), matching where it's
+      // always visually sat; 'pinned' is pulled out and rendered FIRST instead, directly above
+      // (see the navP('time-off') line just above and SECTIONS' own comment on 'pinned') -- see
+      // renderSection()'s own comment for why this is section-driven now instead of the v1
+      // hand-built list Job A deliberately preserved.
+      ...SECTIONS.filter(s => s.id !== 'admin' && s.id !== 'pinned').flatMap(s => renderSection(s.id) || []),
 
       // ── TEST KITCHEN + Optional panels ───────────────────────────
       // Derived -- see renderTestKitchen() above. A 'proj' duplicate ("Proj Workflow", same
@@ -1576,7 +1592,7 @@ function DeveloperStrip({ ds, sessionBanner, onClearSession }) {
   );
 }
 
-function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
+function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange, onDateChange, locScope, onScopeChange,
                     onOpenModal, onLoadFiles, onSaveSession, onRestoreSession, loadMsg, setView,
                     sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
                     betaMode, onToggleBeta, devStripOn, onToggleDevStrip, accessibleLocs,
@@ -1735,8 +1751,22 @@ function AppTopbar({view, selStore, stores, ds, settings, dateRange, onDateChang
           onChange:s=>onScopeChange&&onScopeChange(s),
         })
       ),
-      // Date range picker — controls all views
-      h(DatePicker,{value:dateRange,onChange:onDateChange}),
+      // Date range picker — owner audit (2026-12-14): this comment used to claim it "controls
+      // all views," which was never true and is exactly the confusion the owner flagged ("if I
+      // set a date range on that selector, does it affect what I'm actually looking at... I
+      // think it could cause confusion with users thinking they're actually updating the data
+      // they're looking at"). Measured against every real consumer in App.js: only At A Glance
+      // (view==='command'), Store Dashboard + its Forecast Audit modal (view==='store'), and
+      // Needs Attention (routePanel==='attention') actually read `dateRange` — District View and
+      // Leaderboards were both PASSED it with neither ever reading it (dead props, now removed at
+      // their own call sites in App.js; see those comments). Every other panel (Daily Brief,
+      // Analytics, Labor Tools, Projections, Signals, FOB/Food Cost, Visit Readiness, Time Off,
+      // Calendar Manager, every Reports Hub sub-report, etc.) has always had its own independent
+      // date control, untouched by this one. Rather than wire this into dozens of unrelated
+      // panels' already-correct local date logic, the fix is this gate: the picker's own
+      // presence is now the signal -- showing only where it is actually live, hidden everywhere
+      // else, so a visible picker always means "this changes what you're looking at."
+      (view==='command'||view==='store'||routePanel==='attention')&&h(DatePicker,{value:dateRange,onChange:onDateChange}),
       // Load-status toast (the Load button itself now lives in the profile menu — Notes 27 #8).
       // Portaled to document.body (see loadMsgAnchorRef/loadMsgCoords above) -- a plain nested
       // position:'absolute' div here got clipped into the right-actions row's own vertical

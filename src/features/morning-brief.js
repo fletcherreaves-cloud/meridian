@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, EVENT_TYPES, whoRan, supervisorGroups, getStoreOrg } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, EVENT_TYPES, whoRan, getStoreOrg } from '../constants.js';
 import { CONTACTS, STORE_STAFF, setLiveStoreStaff, setLiveContacts, getReportRecipients, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM } from '../engine/contact-directory.js';
 import { dKey, addD } from '../utils/date.js';
 import { supabase, loadLifeLenzShiftAssignments, withDarAutoFallback } from '../lib/supabase.js';
@@ -12,6 +12,26 @@ import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 import { oepeSeconds, hourSlotLabel } from '../utils/oepe.js';
 import { managersOnDuty, canRevealAttributedName } from '../engine/shift-roster.js';
 import { classifyObviousPair } from '../engine/signal-registry.js';
+import { buildLocationHierarchy, LocationSelector, locationSelectorLocs } from '../components/PanelControls.js';
+import { printHtml } from '../utils/print-html.js';
+
+// Lazy, same established pattern as at-a-glance.js/record-day.js/dt-speedofservice.js (dispatch
+// #130/#136) -- the ExportDropdown + its own small module graph only loads once a caller
+// actually renders it, not on every MorningBriefPanel mount.
+const LazyExportDropdown = React.lazy(() =>
+  import('../views/store-dash.js').then(m => ({ default: m.ExportDropdown }))
+);
+
+// Column spec for the CSV/JSON export (standard ExportDropdown, replacing the old one-off
+// "📤 Export Brief" raw-HTML-file download below) -- the same per-store metrics the printed
+// report's own metricsHTML already surfaces, so the two outputs never disagree on what a
+// store's numbers were.
+const BRIEF_EXPORT_COLUMNS = [
+  {key:'store',label:'Store'}, {key:'supervisor',label:'Supervisor'}, {key:'severity',label:'Severity'},
+  {key:'flags',label:'Flags'}, {key:'sales',label:'Sales'}, {key:'projSales',label:'Projected'},
+  {key:'vsProjPct',label:'vs Proj %'}, {key:'oepe',label:'OEPE (s)'}, {key:'kvst',label:'KVS (s)'},
+  {key:'laborPct',label:'Labor %'},
+];
 
 const h = React.createElement;
 const div    = (p, ...c) => h('div',    p, ...c);
@@ -508,14 +528,23 @@ function evaluateStoreCorrelations(data){
 }
 
 // ── Compute full district morning brief ──────────────────────────────────────
-function computeMorningBrief(ds, targetDate, darByLoc, managersByLoc){
+function computeMorningBrief(ds, targetDate, darByLoc, managersByLoc, scopeLocs){
   // ds is null for one render on fresh app load (App.js's useState(null), before IDB/cloud
   // hydration resolves) -- every read below assumes ds ITSELF is truthy (ds.laborRows||[]),
   // so a caller that renders before hydration (e.g. Curated Home set as the default landing
   // panel, task #68) throws "Cannot read properties of null (reading 'laborRows')" on that
   // first pass. Default to {} here, once, rather than null-guarding every read site.
   ds = ds || {};
-  const stores = Object.keys(STORE_NAMES).map(loc=>{
+  // `scopeLocs` (owner ask, 2026-12-14: "should it drive off of the selection on the top nav
+  // bar... should arrive off of the role gating") -- OPTIONAL and additive. Every existing
+  // caller that omits it (tests, CuratedHomePanel) gets the exact same behavior as before: every
+  // store in STORE_NAMES. A caller that passes it (MorningBriefPanel below, once App.js hands it
+  // a real role+locScope-scoped loc list) gets a brief genuinely built over just those stores --
+  // undefined means "no scope given", an explicit [] means "zero stores in scope", which stays
+  // zero rather than silently falling back to everything (a real, valid state: a role whose
+  // accessible_locs or current patch selection matches no store).
+  const baseLocs = scopeLocs ? scopeLocs.map(String) : Object.keys(STORE_NAMES);
+  const stores = baseLocs.filter(loc=>STORE_NAMES[loc]).map(loc=>{
     const data = assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc);
     const flags = evaluateStoreCorrelations(data);
     const severity = flags.some(f=>f.severity==='RED') ? 'RED'
@@ -986,7 +1015,7 @@ export function worstOepeSlot(dar, {minTrans = 3, worst = true} = {}){
   return best ? {...best, label: hourSlotLabel(best.slot)} : null;
 }
 
-function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar, effectiveRole}){
+function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar, effectiveRole, stores}){
   const uSt=React.useState, uM=React.useMemo, uCB=React.useCallback, uE=React.useEffect;
   // peaksSvcRows/peaksSalesRows are lazy-loaded (egress audit, 2026-11-20) -- trigger once here
   // so every downstream read in this panel (computeStoreNorms, getLatestBriefDate's date
@@ -996,8 +1025,31 @@ function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar,
   const [briefDate, setBriefDateRaw] = uSt(()=>getLatestBriefDate(ds));
   const [expanded, setExpanded] = uSt(null);
   const [filter, setFilter] = uSt('ALL'); // ALL | RED | AMBER | GREEN
-  const [supervisorFilter, setSupervisorFilter] = uSt('ALL');
   const [generating, setGenerating] = uSt(false);
+
+  // Scope selector (owner ask, 2026-12-14: "should it drive off of the selection on the top nav
+  // bar... should arrive off of the role gating... should we just simply have a scope selector on
+  // that panel"). Investigated first, per CLAUDE.md's "measure it" rule, rather than guessing:
+  // this panel previously received no `stores`/locScope/accessibleLocs prop at all --
+  // computeMorningBrief built its store list from the literal STORE_NAMES constant, ignoring
+  // both the global top-nav All/OK/FL pill AND the signed-in role's own access (RLS already
+  // scopes `ds` itself server-side, but the brief still listed every OTHER store as a blank
+  // "NODATA" card instead of simply not showing them). `stores` is the fix: App.js now hands this
+  // panel the SAME role+locScope-scoped list (`aagStores`) At A Glance already uses, and this
+  // builds the identical All→State→Patch→Store LocationSelector every other scoped report in the
+  // app uses (analytics.js's brief generator, Opportunity $, Pay Rate History) over THAT list --
+  // narrowing further here can only ever narrow within what the top nav + role already allow,
+  // never widen past it. Replaces the old `supervisorFilter` pill row below, which only hid cards
+  // from the display list without touching the KPI pulse counts above them (an inconsistency of
+  // its own) and duplicated the SAME patch grouping LocationSelector's own "patch" tier already
+  // derives from `supervisorOf()` -- CLAUDE.md's "check whether a helper exists before writing
+  // one" rule, applied to a control that already existed here under a different name.
+  // `stores` is OPTIONAL (undefined, not []) so every caller that doesn't pass it (existing
+  // tests, CuratedHomePanel's own internal brief computation) keeps today's "every store"
+  // behavior unchanged -- see computeMorningBrief's own comment on the same distinction.
+  const locTree = uM(()=>buildLocationHierarchy(stores||[], INV_ORG_COORDS, STORE_NAMES), [stores]);
+  const [locSel, setLocSel] = uSt({level:'all', id:null});
+  const activeLocs = uM(()=>stores ? locationSelectorLocs(locSel, locTree) : null, [stores, locSel, locTree]);
 
   // ⚠️ Fixed 2026-11-21 (owner report: "viewing yesterday's results is still showing 2 days ago
   // actuals"). The "re-sync date if ds changes" effect below used to call plain `setBriefDate`
@@ -1026,17 +1078,22 @@ function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar,
   const darByLoc = useBriefDarByLoc(briefDate, darRows);
   const managersByLoc = useBriefManagersByLoc(briefDate);
 
-  const brief = uM(()=>computeMorningBrief(ds, briefDate, darByLoc, managersByLoc),[ds, briefDate, darByLoc, managersByLoc]);
+  const brief = uM(()=>computeMorningBrief(ds, briefDate, darByLoc, managersByLoc, activeLocs),[ds, briefDate, darByLoc, managersByLoc, activeLocs]);
   const filtered = uM(()=>{
-    let s = brief.stores;
-    if(filter!=='ALL') s=s.filter(st=>st.severity===filter);
-    if(supervisorFilter!=='ALL') s=s.filter(st=>st.supervisor===supervisorFilter);
-    return s;
-  },[brief,filter,supervisorFilter]);
+    if(filter==='ALL') return brief.stores;
+    return brief.stores.filter(st=>st.severity===filter);
+  },[brief,filter]);
 
   const dateStr = briefDate instanceof Date ? briefDate.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'}) : '';
   const {red,amber,green,noData,totalFlags} = brief.summary;
-  const supervisors = uM(()=>Object.keys(supervisorGroups()),[]);
+
+  // Export rows (standard ExportDropdown, see BRIEF_EXPORT_COLUMNS above) -- the FULL scoped
+  // brief, independent of the on-screen severity toggle just above (`filter`), so a CSV/JSON
+  // export never silently drops a store the printed report still includes.
+  const exportRows = uM(()=>brief.stores.filter(s=>s.hasData||s.flags.length>0).map(s=>({
+    store:s.name, supervisor:s.supervisor, severity:s.severity, flags:s.flags.length,
+    sales:s.sales, projSales:s.projSales, vsProjPct:s.salesVsExp, oepe:s.oepe, kvst:s.kvst, laborPct:s.laborPct,
+  })),[brief]);
 
   // Data source coverage pills
   const dsCoverage = uM(()=>{
@@ -1080,12 +1137,33 @@ function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar,
             onChange:e=>{ if(e.target.value) setBriefDate(new Date(e.target.value+'T12:00:00')); },
             style:{background:'var(--surf3)',border:'1px solid var(--bdr)',
                    borderRadius:'7px',padding:'6px 10px',color:'var(--text,#111827)',fontSize:'12px',cursor:'pointer'}}),
+          // Real location/patch scope selector — only rendered once a real role+locScope-scoped
+          // `stores` list exists to build it from (see this component's own header comment on
+          // `stores` being optional/additive). Same All→State→Patch→Store hierarchy, same
+          // `mode:'full', variant:'dropdown'` compact treatment analytics.js's own brief-scope
+          // selector uses for an identical "pick a scope, generate/view a brief" case.
+          stores && h('div',{style:{display:'flex',alignItems:'center',gap:5}},
+            h('span',{style:{fontSize:'10px',color:'#4a6080'}},'Scope:'),
+            h(LocationSelector,{stores, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES,
+              value:locSel, onChange:setLocSel, mode:'full', variant:'dropdown'})),
+          // Standard export + print controls (owner ask, 2026-12-14), replacing the old one-off
+          // "📤 Export Brief" raw-.html-file download: ExportDropdown (CSV/JSON of the scoped
+          // brief's per-store rows, the same shared component every other panel's Export control
+          // uses) + a real 🖨 Print button via printHtml() (the shared in-page overlay/iframe
+          // print flow — see print-html.js's own header for why this replaced window.open+
+          // document.write app-wide: it silently failed to open a second tab on iOS, especially
+          // inside the home-screen PWA, with no way back short of force-quitting).
+          exportRows.length>0 && h(React.Suspense,{fallback:h('span',{style:{fontSize:'11px',color:'#4a6080'}},'⬇')},
+            h(LazyExportDropdown,{rows:exportRows, columns:BRIEF_EXPORT_COLUMNS,
+              title:'Morning Brief '+dateStr,
+              filename:'morning-brief-'+(briefDate instanceof Date?briefDate.toISOString().slice(0,10):'export')})),
           h('button',{
-            onClick:()=>exportBriefHTML(brief),
+            onClick:()=>printHtml(buildBriefHTML(brief),{autoPrint:false}),
+            title:'Print a formatted copy of this brief',
             style:{background:'rgba(245,158,11,.15)',border:'1px solid rgba(245,158,11,.3)',
                    color:'#f59e0b',borderRadius:'7px',padding:'7px 14px',cursor:'pointer',
                    fontSize:'12px',fontWeight:600}},
-            '📤 Export Brief'),
+            '🖨 Print'),
         )
       )
     ),
@@ -1112,20 +1190,6 @@ function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar,
 
     // ── Today's hourly pace (from qsr_daily_activity) ───────────────────────
     h(TodayPaceCard, {date: briefDate, darRows}),
-
-    // ── Filters row ──────────────────────────────────────────────────────────
-    h('div',{style:{display:'flex',gap:'6px',marginBottom:'14px',flexWrap:'wrap',alignItems:'center'}},
-      h('span',{style:{fontSize:'11px',color:'#4a6080',marginRight:'4px'}},'Supervisor:'),
-      ['ALL',...supervisors].map(sup=>
-        h('button',{key:sup,
-          onClick:()=>setSupervisorFilter(sup),
-          style:{padding:'4px 10px',borderRadius:'99px',border:'1px solid',fontSize:'11px',
-                 fontWeight:600,cursor:'pointer',
-                 background:supervisorFilter===sup?'rgba(245,158,11,.15)':'transparent',
-                 borderColor:supervisorFilter===sup?'rgba(245,158,11,.4)':'var(--bdr)',
-                 color:supervisorFilter===sup?'#f59e0b':'#4a6080'}},sup)
-      ),
-    ),
 
     // ── Store cards ──────────────────────────────────────────────────────────
     filtered.length===0
@@ -1165,7 +1229,13 @@ function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar,
 }
 
 // ── Export standalone brief HTML ─────────────────────────────────────────────
-function exportBriefHTML(brief){
+// Pure: builds the formatted standalone HTML report, same content as before -- only the
+// TRIGGER changed (owner ask, 2026-12-14: "our standard print control options"). Used to end in
+// a raw Blob+anchor-click .html FILE DOWNLOAD, which matched neither of the app's two real
+// export/print conventions (ExportDropdown's CSV/JSON, or printHtml()'s in-page print overlay)
+// -- a user had to separately open the downloaded file and print it themselves. The caller now
+// hands this string straight to printHtml() instead.
+function buildBriefHTML(brief){
   const dateStr = brief.date instanceof Date
     ? brief.date.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})
     : 'Unknown Date';
@@ -1281,13 +1351,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 </body>
 </html>`;
 
-  const blob=new Blob([html],{type:'text/html'});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;
-  a.download='Meridian_Morning_Brief_'+brief.date.toISOString().slice(0,10)+'.html';
-  a.click();
-  URL.revokeObjectURL(url);
+  return html;
 }
 
 
@@ -1348,7 +1412,7 @@ function storeDistance(locA, locB) {
 // Fixed 2026-09-03.
 function regionalRadius(loc){return getStoreOrg(loc)==='emerald'?80:150;}
 
-export { computeMorningBrief, getLatestBriefDate, MorningBriefPanel, StoreBriefCard, exportBriefHTML, getReportRecipients, storeDistance, regionalRadius, STORE_STAFF, CONTACTS, setLiveStoreStaff, setLiveContacts, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM };
+export { computeMorningBrief, getLatestBriefDate, MorningBriefPanel, StoreBriefCard, buildBriefHTML, getReportRecipients, storeDistance, regionalRadius, STORE_STAFF, CONTACTS, setLiveStoreStaff, setLiveContacts, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM };
 // useBriefDarByLoc is already exported inline (export function, above) -- re-exported here isn't
 // needed, but noted for discoverability: it's the shared DAR-aggregation hook both MorningBriefPanel
 // and CuratedHomePanel (views/curated-home.js) call.

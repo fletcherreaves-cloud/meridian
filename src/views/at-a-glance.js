@@ -3120,13 +3120,27 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // -- a real, modest reduction, not a redesign of the hero identity block itself (the
     // 2026-12-10 Daybreak rewrite above is otherwise untouched: var(--surf2) surface, 36px icon
     // chip, PageTitle, scroll-collapse). The bigger win is below: 3 stacked rows merged into 1.
+    // Mobile real-estate pass (owner, live, 2026-12-14 — follow-up to the 2026-12-13 condensing
+    // dispatch, looking at this exact header on a phone: "it still takes up a lot of real
+    // estate"). Two targeted, CSS-only changes (no new JS/isMb state — matches this file's
+    // existing convention of flexWrap/clamp over window-width tracking):
+    //  1. Horizontal padding now `clamp(12px,4vw,24px)` instead of a flat 24px — unchanged at
+    //     desktop widths (4vw already exceeds 24px past ~600px, so it clamps to the same 24px
+    //     this app has always used there) but genuinely tighter on a phone (≈16px at 390px).
+    //  2. The title row below gained `flexWrap:'wrap'` — previously this row's two ends (the
+    //     icon+title on the left, the date-range chip+export+print on the right) were forced
+    //     onto one line by `justifyContent:'space-between'` with no wrap, which on a narrow
+    //     phone squeezed "At a Glance" itself into 2 lines ("At a"/"Glance") to make room. With
+    //     wrap, the right cluster simply drops to its own line when it doesn't fit, freeing the
+    //     title to stay on one line — the same wrap convention the comment/toggle row two blocks
+    //     below this one already uses for an identical squeeze.
     div({style:{background:'var(--surf2)',borderBottom:'1px solid var(--bdr)',
-      padding:headerScrolled?'6px 24px':'14px 24px 10px',
+      padding:headerScrolled?'6px 24px':'14px clamp(12px,4vw,24px) 10px',
       flexShrink:0,transition:'padding .2s ease'}},
 
       // Title row — always visible, compact when scrolled
-      div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',
-        marginBottom:headerScrolled?0:6}},
+      div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',flexWrap:'wrap',
+        rowGap:4,marginBottom:headerScrolled?0:6}},
         div({style:{display:'flex',alignItems:'center',gap:10,minWidth:0}},
           // Icon chip in a tinted square — the exact `cardHead()` vocabulary (var(--adim)
           // background, scaled up here: 36px vs cardHead's 24px, for a page-level hero rather
@@ -3152,12 +3166,17 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             !headerScrolled&&(userName
               ?div({style:{fontSize:'13px',color:'var(--text2)',marginTop:2,fontWeight:500}},
                   greetWord+', '+userName+'!')
+              // Mobile real-estate pass (2026-12-14): shortened from "(Add your name in
+              // Settings ✎)" -- on a narrow phone that sentence alone wrapped across 2-3 lines,
+              // the single biggest avoidable cost in this header for any signed-in user with no
+              // name set yet. The full explanation isn't lost -- it's still the `title` tooltip,
+              // same pattern as the recon badge's own tooltip two blocks below.
               :div({style:{fontSize:'12px',color:'var(--text3)',marginTop:2}},
                   greetWord+'!  ',
                   span({style:{fontSize:'10px',color:'var(--amber)',cursor:'pointer'},
                     onClick:()=>{}/* Settings is a separate nav */,
                     title:'Go to Settings → Your Name to personalize your greeting'},
-                    '(Add your name in Settings ✎)')))
+                    '(Add your name ✎)')))
           )
         ),
         // Period label + print/export controls — always visible

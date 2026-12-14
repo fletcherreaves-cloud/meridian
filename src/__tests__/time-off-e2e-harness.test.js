@@ -672,13 +672,17 @@ describe('Time-Off-only restricted user (panel_access_overrides -> canSeePanel)'
 
   // 2026-12-09: Time Off was promoted out of Test Kitchen (kind:'test-kitchen' -> kind:'nav',
   // the usual one-field flip -- owner: going live to a lot of people soon) -- its section was
-  // always 'people' (set from day one per the standing promotion rule), so this restricted
-  // user's one visible panel now shows up there instead of in Test Kitchen.
-  it('the real registry consumers agree: only Time Off, in the people section, nowhere in Test Kitchen', () => {
+  // 'people' at the time (set from day one per the standing promotion rule), so this restricted
+  // user's one visible panel showed up there instead of in Test Kitchen.
+  // 2026-12-14: Time Off moved again, this time to section:'pinned' (owner request: pull it out
+  // of People & HR into its own persistent top-level sidebar item, see panel-registry.js's own
+  // comment on that id) -- updated here to match; still exactly one visible panel, nowhere in
+  // Test Kitchen, just under a different section id now.
+  it('the real registry consumers agree: only Time Off, in the pinned section, nowhere in Test Kitchen', () => {
     const u = fx.scenarios.restrictedUser;
     const sees = p => canSeePanel(p, ctx(u.id, u.role, fx.panelAccessOverrides));
     for (const s of SECTIONS) {
-      const expected = s.id === 'people' ? ['time-off'] : [];
+      const expected = s.id === 'pinned' ? ['time-off'] : [];
       expect(panelsForSection(s.id, sees, { includeTestKitchen: false }).map(p => p.id), s.id).toEqual(expected);
     }
     expect(testKitchenPanels(sees).map(p => p.id)).toEqual([]);

@@ -2342,7 +2342,10 @@ function DistrictOverviewPanels({allStores, settings}) {
   );
 }
 
-function DistrictGrid({stores, ds, settings, dateRange, userEvents, onSelectStore}) {
+// dateRange dropped (2026-12-14, owner-flagged topbar date-selector audit) -- it was destructured
+// here but never read anywhere in this function; passing it implied the global topbar DatePicker
+// drove this view when it never did. See shell.js's AppTopbar DatePicker-gating comment.
+function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
   // #189: same pattern as AtAGlance (at-a-glance.js) — one of 4 possible active-panel views.
   const _rt0 = performance.now();
   React.useLayoutEffect(() => { _traceRender('DistrictGrid', 'render+commit', performance.now() - _rt0); });
@@ -2649,7 +2652,10 @@ function ExportDropdown({rows, columns, title, filename, extraHTML, btnClassName
 // always computed (METRICS/localStats/groups/sorted all unchanged), just with the RoutePanelShell
 // wrapper peeled off -- what was its title/subtitle/headerExtra now renders as ordinary top rows,
 // since the host owns the outer shell.
-function RankingTab({stores, ds, settings, dateRange, onDateChange, defaultMetric, onSelectStore}) {
+// dateRange/onDateChange dropped (2026-12-14, owner-flagged topbar date-selector audit) -- see
+// LeaderboardPanel's own header comment above for why. The "Filter period" row just below is
+// unaffected: it already drove itself off local rankRange/activePreset state, never off these.
+function RankingTab({stores, ds, settings, defaultMetric, onSelectStore}) {
   const [metric, setMetric] = useState(defaultMetric||'score');
   const [groupDim, setGroupDim] = useState('store');   // store | patch | operator | state (Notes 25 #5)
   // Sync if defaultMetric changes (when opened from different nav sources)
@@ -2848,7 +2854,11 @@ function RankingTab({stores, ds, settings, dateRange, onDateChange, defaultMetri
           })),
         }),
       ),
-      onDateChange&&div({style:{padding:'5px 14px',borderBottom:'.5px solid var(--bdr)',display:'flex',gap:3,flexWrap:'wrap',alignItems:'center',background:'var(--surf2)',marginBottom:6}},
+      // Unconditional now (was `onDateChange&&...`, 2026-12-14 date-selector audit cleanup) --
+      // this filter-period row is RankingTab's own self-contained control (drives rankRange/DR
+      // above, not the removed onDateChange round-trip), so it was never actually optional; the
+      // old gate just happened to always be true since every real call site passed the callback.
+      div({style:{padding:'5px 14px',borderBottom:'.5px solid var(--bdr)',display:'flex',gap:3,flexWrap:'wrap',alignItems:'center',background:'var(--surf2)',marginBottom:6}},
         span({style:{fontSize:'8px',color:'var(--text3)',alignSelf:'center',marginRight:4}},'Filter period:'),
         DR_PRESETS.map(p=>btn({key:p.id,className:'btn btn-sm',
           style:{fontSize:'8px',padding:'2px 6px',
@@ -2860,7 +2870,6 @@ function RankingTab({stores, ds, settings, dateRange, onDateChange, defaultMetri
             setRankRange({s:r.s,e:r.e,id:p.id});
             setActivePreset(p.id);
             setCustomOpen(false);
-            onDateChange&&onDateChange({...r,preset:p.id,label:p.l});
           }},p.l)),
         btn({key:'custom',className:'btn btn-sm',
           style:{fontSize:'8px',padding:'2px 6px',
@@ -2880,7 +2889,6 @@ function RankingTab({stores, ds, settings, dateRange, onDateChange, defaultMetri
               const s=new Date(customS+'T00:00:00'),e=new Date(customE+'T00:00:00');
               setRankRange({s,e,id:'custom'});
               setActivePreset('custom');
-              onDateChange&&onDateChange({s,e,preset:'custom',label:'Custom: '+customS+' – '+customE});
             }},'Apply'))
       ),
       // Group-by dimension (Notes 25 #5): rank stores or rolled-up groups
@@ -2973,7 +2981,14 @@ const LEADERBOARD_MODES = [
   { key:'top-bottom', label:'🏆 Top/Bottom',  perm:'analytics.district' },
 ];
 
-function LeaderboardPanel({stores, ds, settings, dateRange, onDateChange, defaultMetric, mode, onModeChange, onSelectStore, onClose, perm}) {
+// dateRange/onDateChange dropped (2026-12-14, owner-flagged topbar date-selector audit) --
+// RankingTab below never read the `dateRange` prop (its own comment already said its ranking is
+// "self-contained... NOT dependent on App-level dateRange round-trip"), but it WAS still calling
+// onDateChange to mirror its own preset picks into the global App.js dateRange -- a real trap in
+// exactly the direction the owner flagged: picking a filter period here could silently change
+// what a DIFFERENT panel (At A Glance, Store Dashboard) shows next, with no visible link between
+// the two. Removed both ends of that round-trip; RankingTab's own date-preset UI is unaffected.
+function LeaderboardPanel({stores, ds, settings, defaultMetric, mode, onModeChange, onSelectStore, onClose, perm}) {
   const allowed = LEADERBOARD_MODES.filter(m => !perm || perm(m.perm));
   const firstAllowed = (allowed[0] && allowed[0].key) || 'ranking';
   const [localMode, setLocalMode] = useState(allowed.some(m=>m.key===mode) ? mode : firstAllowed);
@@ -3001,7 +3016,7 @@ function LeaderboardPanel({stores, ds, settings, dateRange, onDateChange, defaul
         onClick:()=>setMode(md.key)},
         md.label)),
     ),
-    localMode==='ranking'    && h(RankingTab,    {stores,ds,settings,dateRange,onDateChange,defaultMetric,onSelectStore}),
+    localMode==='ranking'    && h(RankingTab,    {stores,ds,settings,defaultMetric,onSelectStore}),
     localMode==='record-day' && h(RecordDayTab,  {stores,ds}),
     localMode==='top-bottom' && allowed.some(m=>m.key==='top-bottom') && h(TopBottomTab,  {stores,ds,onSelectStore}),
   );

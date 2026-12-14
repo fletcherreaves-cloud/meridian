@@ -174,10 +174,13 @@ describe('buildTimeOffOnlyOverrideRows + canSeePanel — isRestrictedToTimeOffOn
 describe('render-through: the real sidebar/Test-Kitchen panel lists collapse to nothing once locked', () => {
   // 2026-12-09: 'time-off' was promoted out of Test Kitchen (kind:'test-kitchen' -> kind:'nav',
   // the usual one-field flip -- owner: going live to a lot of people soon). Its section was
-  // always 'people', so it now surfaces through panelsForSection('people', ...) directly,
-  // same as any other nav panel, instead of only through the includeTestKitchen path.
+  // 'people' at the time, so it surfaced through panelsForSection('people', ...) directly, same
+  // as any other nav panel, instead of only through the includeTestKitchen path.
+  // 2026-12-14: moved again to section:'pinned' (owner request: pull Time Off out of People &
+  // HR into its own persistent top-level sidebar item, see panel-registry.js's SECTIONS comment
+  // on that id) -- updated here to match.
   it('panelsForSection/testKitchenPanels never surface any panel OTHER than time-off itself', () => {
-    // time-off (kind:'nav', section:'people') is deliberately still visible through these same
+    // time-off (kind:'nav', section:'pinned') is deliberately still visible through these same
     // functions -- that's the one real nav surface this person should have. The property under
     // test is that NOTHING ELSE is, not that these lists are empty outright.
     const overrides = buildTimeOffOnlyOverrideRows('restricted-1');
@@ -185,7 +188,7 @@ describe('render-through: the real sidebar/Test-Kitchen panel lists collapse to 
     const sectionIds = [...new Set(PANELS.map(p => p.section))];
     for (const sectionId of sectionIds) {
       const ids = panelsForSection(sectionId, sees).map(p => p.id);
-      const expected = sectionId === 'people' ? ['time-off'] : [];
+      const expected = sectionId === 'pinned' ? ['time-off'] : [];
       expect(ids, sectionId).toEqual(expected);
       const withTk = panelsForSection(sectionId, sees, { includeTestKitchen: true }).map(p => p.id);
       expect(withTk.every(id => id === 'time-off')).toBe(true);
