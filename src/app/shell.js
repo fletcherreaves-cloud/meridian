@@ -753,12 +753,23 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       navItem('Home',              '⌂', ()=>{pushDestination?.(); setView('command'); goRoute?.(null);},         view==='command'&&!routePanel),
       pi('analytics.district',    'District View',    '⊞', ()=>{pushDestination?.(); setSelStore?.(null); setView('district'); goRoute?.(null);},   view==='district'&&!routePanel),
 
+      // Time Off (owner request 2026-12-14: "move time off from the people in HR section...
+      // to the top underneath Home and district view as its own persistent item on the sidebar
+      // navigation") -- a plain always-on nav item, same treatment as Home/District View right
+      // above, not a member of a collapsible section. Registry's own section:'pinned'
+      // (panel-registry.js) keeps this placement truthful for panelsForSection/navIndex (global
+      // nav search still finds it, grouped as 'Pinned'); the per-section loop just below
+      // explicitly excludes that section id so it never ALSO renders there.
+      navP('time-off'),
+
       // ── Section-driven body (dispatch #54 Job B) ─────────────────────────────
-      // Every section except 'admin' renders in SECTIONS order; 'admin' is pulled out and
-      // rendered LAST (after Test Kitchen and the optional-panel spread), matching where it's
-      // always visually sat -- see renderSection()'s own comment for why this is section-driven
-      // now instead of the v1 hand-built list Job A deliberately preserved.
-      ...SECTIONS.filter(s => s.id !== 'admin').flatMap(s => renderSection(s.id) || []),
+      // Every section except 'admin'/'pinned' renders in SECTIONS order; 'admin' is pulled out
+      // and rendered LAST (after Test Kitchen and the optional-panel spread), matching where it's
+      // always visually sat; 'pinned' is pulled out and rendered FIRST instead, directly above
+      // (see the navP('time-off') line just above and SECTIONS' own comment on 'pinned') -- see
+      // renderSection()'s own comment for why this is section-driven now instead of the v1
+      // hand-built list Job A deliberately preserved.
+      ...SECTIONS.filter(s => s.id !== 'admin' && s.id !== 'pinned').flatMap(s => renderSection(s.id) || []),
 
       // ── TEST KITCHEN + Optional panels ───────────────────────────
       // Derived -- see renderTestKitchen() above. A 'proj' duplicate ("Proj Workflow", same

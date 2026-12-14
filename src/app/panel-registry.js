@@ -216,8 +216,13 @@ export const PANELS = [
   // Promoted out of Test Kitchen 2026-12-09 (owner: "no one else has stress tested anything yet
   // ... Time Off probably needs to come out of test kitchen now, it will go live to a lot of
   // people soon") -- the one-field kind: flip the panel was already set up for; section:'people'
-  // was already its real home, unchanged.
-  { id:'time-off', label:'Time Off', icon:'📅', perm:null, kind:'nav', section:'people', route:true },
+  // was its real home at the time, unchanged by that promotion.
+  // Pulled OUT of People & HR 2026-12-14 (owner request: "move time off from the people in HR
+  // section and the side sidebar to the top underneath Home and district view as its own
+  // persistent item on the sidebar navigation") -- section:'pinned' now (see SECTIONS' own
+  // comment on that id), which shell.js's AppSidebar renders directly, right under Home/District
+  // View, as a plain always-on item rather than a member of a collapsible section.
+  { id:'time-off', label:'Time Off', icon:'📅', perm:null, kind:'nav', section:'pinned', route:true },
   // Daily Review (Notes 75, owner 2026-11-12 night) -- "answer the questions up front each day":
   // Sales/Service/Controls/FOB vs target for yesterday, one store at a time, Service daypart-
   // called-out (engine/daily-review.js). GM-only for now; Supervisor/OM notes still pending.
@@ -912,6 +917,16 @@ export const VESTIGIAL_STATE = [
 // renders by iterating this array + panelsForSection(), not a hand-built literal list (Job A's
 // "v1 stays literal until v2 is adopted" note no longer applies; v2 is adopted as of Job B).
 export const SECTIONS = [
+  // 'pinned' (owner request 2026-12-14: "move time off from the People & HR section... to the
+  // top underneath Home and district view as its own persistent item") -- declared here so
+  // panelsForSection()/navIndex (shell.js's global nav search) keep treating its members as a
+  // real, placement-truthful group (same CLAUDE.md "section: must be truthful" rule the other
+  // entries below already follow), but shell.js's AppSidebar deliberately EXCLUDES 'pinned' from
+  // the normal per-section render loop -- its members render directly, right after Home/District
+  // View, as plain always-on nav items with no collapsible header, not as a labeled section. Same
+  // "declared in SECTIONS, rendered elsewhere" shape 'admin' already uses (pulled out and
+  // rendered LAST instead of in-order) -- this is the same move, pulled to the FRONT instead.
+  { id:'pinned',             label:'Pinned' },
   { id:'daily',              label:'Daily' },
   { id:'notifications',      label:'Notifications' },
   { id:'reports',            label:'Reports' },
