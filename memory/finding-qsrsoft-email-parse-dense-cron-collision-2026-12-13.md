@@ -173,3 +173,138 @@ baseline crons are landing on time. Re-check per the "what confirmed recovered l
 section above (Actions run timing + `last row date` closing to ~1 day) starting 2026-12-15 or
 later, after at least one full 18:00/21:00 UTC cycle has had a chance to fire and land. Do not
 un-mute `notifyMuted` on either STREAMS entry until that's actually observed.
+
+## Update 2026-12-14, evening — first full cycle confirmed; re-measured the cash O/S/refund
+## reconciliation with live Supabase data (closing out the rest of task #232)
+
+This session has `SUPABASE_SERVICE_ROLE_KEY`/`VITE_SUPABASE_URL` live (the earlier pass that
+root-caused the cron collision did not — see that pass's own "not checked / not available"
+note above). Every number below is a real PostgREST `content-range`/row read against
+`oiajpwdcihgvhofntjcn.supabase.co`, via `apikey` + `Authorization: Bearer` with the service-role
+key — credential and observation both named, per CLAUDE.md's standing rule.
+
+### 1. The baseline heartbeat's first full cycle landed exactly on time
+
+`gh api .../actions/workflows/qsrsoft-email-parse.yml/runs` for 2026-12-14: the two
+`workflow_dispatch` runs with an EMPTY `SCHEDULE_CRON` (the new `external-heartbeat-email-parse-
+baseline` pg_cron job, no `dense` input) fired at **18:00:00Z** and **21:00:01Z** — to the
+second, not the 9–14h-late drift measured before the fix — and both logged
+`Found N report(s) to parse` + a real `Upserted: {...cash_sheet_daily:108, sales_ledger_daily:108,
+daily_glimpse_daily:108...}`. (Run ids `49354659286`/`49391504586`.) The sibling dense-EOM-tick
+runs at the identical timestamps (`49354665707`/`49391500627`, `SCHEDULE_CRON: */30 * * * *`)
+correctly no-opped — "outside the EOM count window" — confirming the two schedules no longer
+collide.
+
+Direct table read, before vs. after today's cycle:
+- At SQL-apply time (2026-12-14T14:17Z, see above): `max(date)` for both tables = `2026-12-12`.
+- Now (2026-12-14T23:23Z, after both baseline runs): `max(date)` for both tables = **2026-12-13**,
+  with full 27/27-store coverage on every day back through September (`select=date`, counted
+  per day, zero short days for `cash_sheet_daily`; `sales_ledger_daily` is 28/27 on 13 dates
+  2026-11-16→11-28 — a real extra distinct loc code (`44689`, confirmed via `select=loc` for
+  2026-11-20; not a duplicate of an existing store, and not present in `cash_sheet_daily` for
+  the same date), not investigated further, not part of this task's scope, flagging only so a
+  future pass doesn't mistake it for row corruption).
+
+This is exactly one day of improvement from exactly one full heartbeat cycle — strong evidence
+the mechanical fix works, but it is **one data point, not "a few days."** `notifyMutedReason` on
+both STREAMS entries was updated in place (this PR) with this same evidence, rather than
+un-muting outright. **Do not un-mute before re-checking again on/after 2026-12-17.**
+
+One more wrinkle worth recording for whoever does that re-check: the watchdog's own 40h
+threshold (24h cadence + 16h grace) is tight for a once/twice-daily EMAIL stream whose freshest
+row is always "yesterday" relative to the report's own send time — checked late in the UTC day
+(e.g. 23:00Z, as this measurement was), `staleHours` for a perfectly-on-schedule stream can
+already read ~47h, over the 40h line, simply because the *next* day's data hasn't landed yet.
+That is almost certainly why issue #1263/#1531 haven't auto-closed today even though the
+pipeline is now provably on-schedule — not evidence the fix didn't work. Don't recalibrate this
+threshold blind; it needs the same "measured distribution, not a first guess" treatment as the
+swing alarm and count-completeness thresholds, and a few more days of real `staleHours` samples
+from a genuinely-fixed stream is exactly the distribution to measure it from.
+
+### 2. Cash O/S / refund reconciliation (cash_sheet_daily vs. qsr_cash_sheet) — re-measured
+
+The 2026-08-27 audit (dispatch #165) found cash O/S matching only 75% (101/135), refunds only
+44% (60/135), and flagged this as "genuinely open, not a redundancy candidate." Re-measured now
+the pipeline runs reliably, over two windows:
+
+- **2026-12-08→12-13 (post-fix window):** `qsr_cash_sheet` returned **zero rows** for this
+  range — see §3 below, this is expected, not a new bug.
+- **2026-11-08→11-17 (last window where `qsr_cash_sheet` still has data):** 270 `cash_sheet_daily`
+  rows / 272 `qsr_cash_sheet` rows (loc normalized int-vs-zero-padded, `date`=`dt`, `qsr_cash_sheet`'s
+  real shape is `metrics` jsonb — `metrics.cash_over_or_short`/`cash_refunds_amt`/`overring_amt`,
+  confirmed by reading a live sample row, not assumed from the 2026-08-27 audit's column names).
+  Excluding 2026-11-17 (the trailing day — `qsr_cash_sheet`'s own last/possibly-partial pull, see
+  §3; including it drops match rates sharply on exactly that one date across many stores, the
+  signature of a partial-day row, not a field disagreement):
+  - **cash_os:** 222/243 match (**91.4%**, was 75%)
+  - **cash_ref_amt:** 242/243 match (**99.6%**, was 44%)
+  - **pos_over_amt:** 240/243 match (**98.8%**, was 79%)
+
+  All three fields reconcile far better than the August audit found. The most likely explanation
+  (not separately proven) is that August's numbers were measured against a pipeline that was
+  *already* intermittently failing (this very finding's own root cause — the dense-cron
+  collision predates its 2026-11-29 trigger, going by how far back the chronic staleness
+  stretches), so some of that 44–79% gap was itself a symptom of partial/incomplete email
+  ingestion, not a field-definition disagreement. Now that the pipeline runs on schedule, the
+  fields largely agree.
+
+### 3. The residual ~8.6% cash_os gap is real, localized, and NOT the already-fixed weekly-
+### rollup bug — flagging for the owner, not wiring a fallback
+
+The leftover 21/243 `cash_os` mismatches are not spread evenly — they're large (hundreds to low
+thousands of dollars) on a specific subset of store-days, while the matching field stays small
+(single/double digits) on the rest. Broadened to all of November (`cash_sheet_daily`, Nov 1–25,
+675 store-days): **50 store-days across 12 of 27 stores** show `|cash_os| > 100`, and one store in
+particular — **loc 33222** — shows it on **16 of 25 days**, e.g. `2026-11-13: -2355.70`,
+`2026-11-16: -1996.22`, interspersed with normal small values (`11-15: 0.97`, `11-19: 0.95`) from
+the exact same upsert batch (`updated_at` identical to the second) — so this isn't a batch/import
+artifact, it's genuinely different values on different real business dates.
+
+Checked and ruled out as the cause:
+- **Not dispatch #172's weekly-rollup-mislabeled-as-daily bug** (already fixed, and guarded
+  against in `HANDLERS` by skipping `weekly|monthly` filenames for `cash-sheet`) — that bug hits
+  one Monday row per week; the anomalous loc-33222 dates span Wed/Thu/Fri/Sat/Mon with no weekly
+  pattern, and plenty of in-between normal-magnitude days.
+- **Not a parser column mis-map** — `parseCashSheet`'s `cashOS` column matcher (`fc(h,'Cash
+  Over/Short','Cash Over Short $','Cash O/S $')`) is unambiguous and already carries two rounds
+  of real-header-name fixes from the 2026-08-27 audit; nothing about it explains a store-specific,
+  intermittent 100x-magnitude blowup.
+
+Not chased further in this pass — doing so would mean pulling the actual QSRSoft Cash Sheet
+Extract CSV for one of loc 33222's flagged days and reading the raw "Cash Over/Short" cell by
+eye (or getting the owner/GM's own drawer-count record for that date), neither of which is
+available from Supabase alone. **This is the genuine Tier-C judgment call task #232 asked for**:
+a real, measured, store-localized discrepancy between two independently-sourced numbers that
+both claim to be the same thing, with no way from this session to say which one is right.
+Recommended next step for whoever picks this up: pull `cash_sheet_extract_daily_*` source CSVs
+(or ask QSRSoft/the GM) for loc 33222 on 2026-11-13 ($-2355.70 claimed) and see which number the
+report itself actually shows — that would settle whether this is a parser bug after all or a
+real store-level cash-handling issue.
+
+### 4. Why "prefer the API source" isn't actually available right now, independent of the above
+
+`qsr_cash_sheet` (and its siblings `qsr_sales_mix`/`qsr_service_stats`, all from
+`qsrsoft-ops-pull.mjs`) stopped updating after **2026-11-17** — confirmed both from the table
+(`max(dt) = 2026-11-17`) and from `.github/workflows/qsrsoft-ops-pull.yml` itself, whose native
+`schedule:` cron is commented out with an explicit header citing the QSRSoft Operator Security
+Notice (2026-11-16) — a day before the last successful run. This is **not a new finding**: it's
+the same deliberate compliance pause `stream-freshness.js`'s `QSR_COMPLIANCE_PAUSE` constant and
+`memory/finding-qsrsoft-security-notice-2026-11-16.md` already document for the credential-login
+pulls (`opsCash`/`opsLabor`/`opsService`/`dar`/etc., all `paused:true` in `STREAMS`). It matters
+here only as context: even setting the cash_os/refund disagreement aside, reordering
+`metric-source.js`'s `cashOSAmt`/`cashRefAmt`/etc. chains to prefer `opsCashRows` ahead of the
+(now-fixed) emailed streams would mean preferring a source that has been frozen for a month over
+one that updates daily again — the opposite of what CLAUDE.md's "API over email" rule intends
+when both are actually live. No chain-order change was made.
+
+### What's left open after this pass
+
+- `notifyMuted` stays `true` on `cashSheet`/`salesLedger` — re-check on/after 2026-12-17 (Actions
+  timing + `last row date`, per §1) before flipping it and closing #1531/#1263.
+- The loc-33222-class cash_os discrepancy (§3) is unresolved and needs a human with the source
+  report or the store's own drawer count — flagged, not fixed, not silently routed around.
+- The watchdog's 40h staleness threshold may be slightly tight for a once/twice-daily email
+  stream (§1) — worth recalibrating once a confirmed-fixed stream has a few days of real
+  `staleHours` samples to measure against, not before.
+- The `sales_ledger_daily` 28-vs-27-store anomaly (Nov 16–28, §1) is unexplained and unrelated to
+  task #232 — noted so it isn't mistaken for data corruption later, not investigated here.
