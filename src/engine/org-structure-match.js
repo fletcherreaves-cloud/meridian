@@ -53,6 +53,14 @@
 // person who exactly matches operatorGroups() BY NAME is the one case this file does suggest
 // 'owner' for, since that match is not a coarse hint — it's the literal org chart.
 import { positionTagHintFromRoleHint } from './bulk-onboarding.js';
+// normalizePersonName moved to src/utils/person-name.js (2026-12-14, Zükarr/ZuKarr duplicate-
+// patch-row safeguard) — zero-dependency home so src/constants.js can reuse the exact same fold
+// without importing this file's much heavier chain (bulk-onboarding.js -> permissions.js ->
+// panel-registry.js). Re-exported here unchanged so every existing import of
+// normalizePersonName/nameSimilarity from this file (profile-dedup.js, this file's own tests)
+// keeps working with no call-site changes.
+import { normalizePersonName } from '../utils/person-name.js';
+export { normalizePersonName };
 
 // Below this similarity score, a name comparison isn't shown as a candidate at all (too weak to
 // be useful, and showing it would read as this tool guessing). Chosen so a single-character typo
@@ -60,18 +68,6 @@ import { positionTagHintFromRoleHint } from './bulk-onboarding.js';
 // "Ashley Podraza") while two different short first names (e.g. "Ashley" vs "Ashlee" alone, no
 // last name typed) do not get silently treated as the same person later in the picker.
 export const FUZZY_THRESHOLD = 0.82;
-
-// Lowercase, trim, collapse internal whitespace, and fold diacritics (NFKD then strip combining
-// marks) — same normalization intent as parsers/index.js's/supabase.js's own `_normOrgName`
-// (lowercase+trim+single-space), PLUS diacritic folding, which those don't do and this file
-// needs: constants.js's own real seed data spells one supervisor "ZüKarr Eaves", and an admin
-// typing a plain-ASCII "Zukarr Eaves" into the invite form must resolve to the SAME normalized
-// key, not a fuzzy near-miss.
-export function normalizePersonName(s) {
-  return String(s == null ? '' : s)
-    .normalize('NFKD').replace(/[̀-ͯ]/g, '')
-    .trim().toLowerCase().replace(/\s+/g, ' ');
-}
 
 // Classic Levenshtein edit distance (iterative DP, O(len(a)*len(b))) — no library needed for
 // strings this short (person names).
