@@ -91,9 +91,9 @@ course you can reword it"):
 
 ## Verification
 
-- `npm run build` — clean, payload budget unaffected (807.24 KB / 850 KB gzipped eager total,
-  same headroom as before this change — no new static imports, every edit touched an existing
-  lazy-loaded panel's own file).
+- `npm run build` — clean, payload budget unaffected (807.18 KB / 850 KB gzipped eager total,
+  measured after merging this branch onto the current `main` tip — no new static imports, every
+  edit touched an existing lazy-loaded panel's own file).
 - `npx vitest run` — full suite green (see PR for the run this was checked against).
 - No existing test asserted the exact strings this change reworded (`AI-drafted, data-grounded
   coaching...`, `AI-powered analysis · Sales trends...`) — checked by grep before editing, so no
