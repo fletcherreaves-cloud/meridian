@@ -143,15 +143,20 @@ def fetch_lifelenz_dar_rows(base_url, key, since_iso):
 
 
 def aggregate_lifelenz_daily(rows):
-    """{loc: {dt_str: {'product_sales': sum(net_sales), 'transactions': sum(transactions)}}} --
-    loc unpadded to match qsr_daily_activity_rollup's convention."""
+    """{loc: {dt_str: {'product_sales': sum(net_sales), 'transactions': sum(transactions),
+    'n_rows': count}}} -- loc unpadded to match qsr_daily_activity_rollup's convention. n_rows
+    (count of hourly source rows summed into that day) is NOT business data -- it exists only so
+    backfill_from_lifelenz can detect a day lifelenz_dar itself hasn't finished capturing yet
+    (see there)."""
     out = {}
     for r in rows:
         loc = str(int(r['loc']))
         dt_str = r['dt']
-        bucket = out.setdefault(loc, {}).setdefault(dt_str, {'product_sales': 0, 'transactions': 0})
+        bucket = out.setdefault(loc, {}).setdefault(
+            dt_str, {'product_sales': 0, 'transactions': 0, 'n_rows': 0})
         bucket['product_sales'] += r['net_sales'] or 0
         bucket['transactions'] += r['transactions'] or 0
+        bucket['n_rows'] += 1
     return out
 
 
@@ -161,20 +166,50 @@ def add_days(d, n):
     return d + datetime.timedelta(days=n)
 
 
+LIFELENZ_COMPLETENESS_FLOOR = 0.75
+LIFELENZ_FULL_DAY_ROWS = 24
+"""A (loc, dt) with fewer than LIFELENZ_COMPLETENESS_FLOOR of a full day's hourly rows is NOT
+trusted as a complete day (see backfill_from_lifelenz). Measured 2026-12-14: lifelenz_dar's
+hourly row count per (loc, dt) is identical across every store on a given date (checked 3 stores
+directly), so a shortfall is a real, fleet-wide gap in LifeLenz's own ingestion for that date,
+not a quiet restaurant or a real short day. Confirmed live: 2026-11-23/24/30 and
+2026-12-07/08/09 sat at 12-16 rows against a 18-24 norm for every store checked, and those exact
+days carried daily totals 30-45% below the surrounding pattern -- consistent with a
+partially-captured day, not a real sales swing.
+
+The "full day" baseline is this fixed 24 (a 4am-4am business day at hourly grain -- the real
+observed ceiling on every settled day across the fleet), NOT each store's own max row count in
+the pull window: a per-store max was tried first and measured broken the same day -- one date
+(2026-11-21) carried 25-32 rows for several stores, clearly overlapping/duplicate records (the
+day's own dollar total was unremarkable, not doubled, so this isn't double-counted revenue, just
+inflated row counts), and using THAT as "best observed" pushed the floor itself above 18 for
+those stores, which then wrongly flagged perfectly normal 18-23-row days as incomplete too."""
+
+
 def backfill_from_lifelenz(by_loc_dt, lifelenz_daily):
     """Fill any (loc, dt) that qsr_daily_activity_rollup has NO row for at all, using LifeLenz's
     daily-aggregated net_sales/transactions as a same-basis stand-in for product_sales/
     transactions (see module docstring). Never touches a (loc, dt) that already has a real
-    QSRSoft row. The LY (364-day-back) leg is read from the store's own REAL historical row
-    (by_loc_dt), not from LifeLenz, which has no data that far back -- that historical row
-    predates the compliance pause and is unaffected by it. Returns the sorted list of
-    (loc, dt_str) pairs actually filled, for logging/audit."""
-    filled = []
+    QSRSoft row. A day lifelenz_dar itself hasn't finished capturing (see
+    LIFELENZ_COMPLETENESS_FLOOR) is also left alone -- NOT backfilled, so it stays genuinely
+    missing and week_sum/month_own_sum's existing "skip a day with no row" behavior applies,
+    exactly as it would for a QSRSoft gap. Trusting a partial day here as if it were the whole
+    day's revenue is what silently crushed Nov/Dec comp %'s before this guard existed (measured
+    2026-12-14, see module docstring and memory/ for the full writeup). The LY (364-day-back) leg
+    is read from the store's own REAL historical row (by_loc_dt), not from LifeLenz, which has no
+    data that far back -- that historical row predates the compliance pause and is unaffected by
+    it. Returns (filled, skipped_incomplete) -- both sorted lists of (loc, dt_str) pairs, for
+    logging/audit."""
+    filled, skipped_incomplete = [], []
+    floor = LIFELENZ_FULL_DAY_ROWS * LIFELENZ_COMPLETENESS_FLOOR
     for loc, by_dt in lifelenz_daily.items():
         real_days = by_loc_dt.get(loc, {})
         for dt_str, agg in by_dt.items():
             if dt_str in real_days:
                 continue  # a real QSRSoft row exists for this day -- never override it
+            if agg['n_rows'] < floor:
+                skipped_incomplete.append((loc, dt_str))
+                continue  # lifelenz_dar hasn't finished capturing this day -- leave it missing
             d = datetime.date.fromisoformat(dt_str)
             ly_row = real_days.get(add_days(d, -364).isoformat())
             by_loc_dt.setdefault(loc, {})[dt_str] = {
@@ -185,7 +220,8 @@ def backfill_from_lifelenz(by_loc_dt, lifelenz_daily):
             }
             filled.append((loc, dt_str))
     filled.sort()
-    return filled
+    skipped_incomplete.sort()
+    return filled, skipped_incomplete
 
 
 def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
@@ -216,7 +252,7 @@ def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
     for r in rows:
         by_loc_dt.setdefault(r['loc'], {})[r['dt']] = r
 
-    lifelenz_filled = backfill_from_lifelenz(by_loc_dt, lifelenz_daily or {})
+    lifelenz_filled, lifelenz_skipped = backfill_from_lifelenz(by_loc_dt, lifelenz_daily or {})
     if lifelenz_filled:
         gap_locs = sorted({loc for loc, _ in lifelenz_filled}, key=int)
         gap_lo = min(dt for _, dt in lifelenz_filled)
@@ -225,8 +261,27 @@ def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
             f"({gap_lo}..{gap_hi}, {len(gap_locs)} store(s)) -- product_sales/transactions only, "
             f"approximated via LifeLenz net_sales/transactions (see module docstring for the "
             f"measured ±bias). Not a QSRSoft row; no store/date left silently blank.")
+    if lifelenz_skipped:
+        skip_dts = sorted({dt for _, dt in lifelenz_skipped})
+        log(f"⚠️  Skipped {len(lifelenz_skipped)} (loc,dt) lifelenz_dar row(s) as INCOMPLETE "
+            f"(< {int(LIFELENZ_COMPLETENESS_FLOOR*100)}% of a full {LIFELENZ_FULL_DAY_ROWS}-hour "
+            f"day's rows) -- dates: {skip_dts}. These stay genuinely missing (no row at all), not "
+            f"filled with a partial day's revenue; they'll silently drop out of any weekly/monthly "
+            f"comp that needs them, same as a real QSRSoft gap.")
+
+    WEEK_MIN_DAYS = 5
+    """A week needs at least this many of its 7 days with a real matched pair before its comp %
+    is trusted -- the weekly analog of month_comp's min_days=25. Added 2026-12-14 alongside the
+    lifelenz completeness guard: that guard alone can still leave a week with only 3-4 real days
+    (e.g. week ending 2026-12-01 had 4 of 7 days excluded as incomplete), and computing a ratio
+    off that few days is the same "fabricate from insufficient data" problem month_comp already
+    guards against, just smaller. A blank cell here beats a number nobody should trust."""
 
     def week_sum(loc, week_end):
+        """n counts only days with a REAL PAIR (both this-year and matched-LY-year legs present)
+        -- not just any day with a current-side row. A backfilled day whose 364-day-back LY match
+        wasn't found in by_loc_dt has `ly_product_sales is None`; counting it toward n anyway
+        would hide exactly the kind of partial week WEEK_MIN_DAYS exists to catch (see callers)."""
         start = add_days(week_end, -6)
         sales = ly_sales = trans = ly_trans = n = 0
         d = start
@@ -238,7 +293,8 @@ def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
                 ly_sales += row['ly_product_sales'] or 0
                 trans += row['transactions'] or 0
                 ly_trans += row['ly_transactions'] or 0
-                n += 1
+                if row.get('ly_product_sales') is not None:
+                    n += 1
             d = add_days(d, 1)
         return sales, ly_sales, trans, ly_trans, n
 
@@ -279,7 +335,7 @@ def compute(rows, today, forecast_year, forecast_month, lifelenz_daily=None):
         weekly = []
         for we in week_endings:
             sales, ly_sales, _, _, n = week_sum(loc, we)
-            weekly.append(sales / ly_sales - 1 if ly_sales > 0 else None)
+            weekly.append(sales / ly_sales - 1 if ly_sales > 0 and n >= WEEK_MIN_DAYS else None)
         out['weekly'][loc] = weekly
 
         out['monthly'][loc] = [month_comp(loc, y, m) for (y, m) in months]
