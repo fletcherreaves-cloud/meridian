@@ -844,7 +844,12 @@ const OPTIONAL_PANELS = [
   // corr-explorer — REMOVED from this Panel Manager toggle list (dispatch #195, 2026-08-28): it
   // no longer has a sidebar entry to toggle, having been folded into Signals' Correlations tab.
   // Still registered in panel-registry.js as kind:'internal' so old deep links redirect there.
-  { id:'compare',       label:'Store Compare',      icon:'⇄',  perm:'analytics.store',    cat:'Store & Analytics', blurb:'Side-by-side comparison of two or more stores.' },
+  // compare — REMOVED from this Panel Manager toggle list (owner decision 2026-12-13, "Store
+  // Compare - go with making it cross domain"): promoted to kind:'nav'/route:true in
+  // panel-registry.js. Removing it here too, not just flipping kind: there, is the fix for the
+  // exact gap this round found on 5 other panels -- leaving an id in OPTIONAL_PANELS after
+  // promotion still gates it hidden-by-default via panelVis, a second mechanism kind: alone
+  // doesn't touch.
   // gm-brief, district-lens, aiscan, why-engine, priority-brief — REMOVED from this Panel Manager
   // toggle list 2026-12-13 (owner review, dec-panel-readiness-promotions): all 5 were promoted to
   // kind:'nav' in panel-registry.js (always visible in their section), so a toggle entry here that

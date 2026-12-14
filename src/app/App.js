@@ -1765,7 +1765,8 @@ function App() {
   // showLifeLenzBridge — dispatch #105 correction: replaced by routePanel==='lifelenz-bridge',
   // then dispatch #106 Phase B folded that route into routePanel==='forecast-reports' (see
   // routePanel above) as one of ForecastReportsPanel's two internal tabs.
-  const [showCompare, setShowCompare]  = useState(false);
+  // showCompare — RETIRED (Store Compare rebuild, 2026-12-13): replaced by
+  // routePanel==='compare' (see routePanel above).
   // showRevIntel — RETIRED (Panel Readiness triage Batch 1, 2026-12-13): replaced by
   // routePanel==='revintel' (see routePanel above).
   // showTopBottom — RETIRED (dispatch #203, 2026-08-28): merged into LeaderboardPanel as a mode,
@@ -5321,7 +5322,7 @@ function App() {
     showDistrictLens||
     showFormsLibrary||showFormsPrint||showMetricLineage||
     showStoreVlhConfig||showTutorial||
-    showCompare||showDARDaypart||
+    showDARDaypart||
     showDataManager||
     showGMBrief||showWorkflow||showTroubleshoot||showKB||showEmailDigests||showLaborAnalytics||
     showModelAssign||
@@ -5342,7 +5343,7 @@ function App() {
       // a view that's no longer showing any of them.
       if(routePanel){goRoute(null);return;}
       setShowAIScan(false);setShowAbout(false);
-      setShowAudit(false);setShowCompare(false);
+      setShowAudit(false);
       setShowDARDaypart(false);
       // Dispatch #72 A3 -- setShowDev/setShowInsights never existed (no matching useState
       // anywhere in this file): an unconditional ReferenceError on EVERY Escape press, which
@@ -5684,7 +5685,7 @@ function App() {
         if(modal==='forms-reviews') perm('analytics.store')&&setShowFormsReviews(true);
         if(modal==='forecast-audit') perm('analytics.forecasting')&&selStore&&setShowAudit(true);
         if(modal==='revintel')       perm('analytics.store')&&goRoute('revintel');
-        if(modal==='compare')        perm('analytics.store')&&setShowCompare(true);
+        if(modal==='compare')        perm('analytics.store')&&goRoute('compare');
         if(modal==='report')         goRoute('report');
         if(modal==='about')          setShowAbout(true);
         if(modal==='targets')        setShowTargets(true);
@@ -6029,6 +6030,10 @@ function App() {
       // (2026-12-13), same "shell inside the component" pattern as pricing-engine just above
       // (RoutePanelShell now lives inside each of these three components itself).
       routePanel==='revintel'&&h(RevenueIntelligence,{stores:scopedStores,ds,settings,userEvents,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
+      // compare — Store Compare rebuild (owner: "go with making it cross domain", 2026-12-13),
+      // same "shell inside the component" pattern as revintel/pricing-engine just above
+      // (RoutePanelShell now lives inside MultiStoreComparison itself).
+      routePanel==='compare'&&h(MultiStoreComparison,{stores:scopedStores,ds,settings,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       routePanel==='opportunity-dollars'&&h(OpportunityDollars,{stores:scopedStores,ds,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       routePanel==='priority-brief'&&h(DistrictPriorityBrief,{stores:scopedStores,ds,settings,userEvents,effectiveRole,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
       // Dispatch #55 Part B (Job C Batch 1) — six overlay-to-page conversions. sched-hub,
@@ -6380,7 +6385,8 @@ function App() {
     // showRecordDay/showTopBottom — RETIRED (dispatch #203): merged into LeaderboardPanel, see
     // routePanel==='ranking' in the main content area above.
     showAdminPanel&&h(AdminPanel,{onClose:()=>setShowAdminPanel(false),orgRoles,setOrgRoles,userRole:effectiveRole,isDeveloper}),
-    showCompare  &&h(MultiStoreComparison,{stores:scopedStores,ds,settings,onSelectStore:s=>{goStore(s);setShowCompare(false);},onClose:()=>setShowCompare(false)}),
+    // showCompare — RETIRED (Store Compare rebuild, 2026-12-13): replaced by
+    // routePanel==='compare' in the main content area above.
     // showRevIntel/showOpportunity — RETIRED (Panel Readiness triage Batch 1, 2026-12-13):
     // replaced by routePanel==='revintel'/'opportunity-dollars' in the main content area above.
     showKB&&h(KnowledgeBasePanel,{onClose:()=>setShowKB(false)}),

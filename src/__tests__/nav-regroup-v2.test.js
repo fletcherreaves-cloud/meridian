@@ -110,8 +110,10 @@ describe('AppSidebar nav regroup — v2 (default, no settings.navStyle field at 
   // in panelVis, Test Kitchen hidden -- and must find it once the header is expanded.
   // District Lens itself was promoted kind:'optional' -> 'nav' (owner review, Panel Readiness
   // promotions, 2026-12-13) and removed from constants.js's OPTIONAL_PANELS, so it's no longer a
-  // valid example of an optional panel here -- swapped to 'compare' (Store Compare), still
-  // kind:'optional' per that same list, same bug shape either way.
+  // valid example of an optional panel here -- first swapped to 'compare' (Store Compare), then
+  // 'compare' itself was promoted kind:'optional' -> 'nav' (Store Compare cross-domain rebuild,
+  // 2026-12-13, same day) and removed from OPTIONAL_PANELS too -- swapped again to 'revintel'
+  // (Revenue), still kind:'optional' per that same list, same bug shape either way.
   it('an optional panel toggled on in panelVis still renders even when Test Kitchen is hidden (betaMode:true) -- the exact owner-reported bug', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -121,13 +123,13 @@ describe('AppSidebar nav regroup — v2 (default, no settings.navStyle field at 
         view: 'command', setView: () => {}, selStore: 'X', stores: [], ds: {},
         settings: { districtName: 'Test' }, onOpenModal: () => {}, onLoadFiles: () => {},
         onSaveSession: () => {}, onRestoreSession: () => {}, loadMsg: '', perm: () => true,
-        betaMode: true, panelVis: { 'compare': true }, initialCollapsed: false,
+        betaMode: true, panelVis: { 'revintel': true }, initialCollapsed: false,
       }));
     });
     const header = byText(container, 'Deep Dive');
-    expect(header, 'Deep Dive header should still exist -- Store Compare is on even with Test Kitchen hidden').toBeTruthy();
+    expect(header, 'Deep Dive header should still exist -- Revenue is on even with Test Kitchen hidden').toBeTruthy();
     act(() => { header.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(container.textContent).toContain('Store Compare');
+    expect(container.textContent).toContain('Revenue');
     act(() => { root.unmount(); });
     container.remove();
   });
