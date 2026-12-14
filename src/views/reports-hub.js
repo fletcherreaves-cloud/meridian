@@ -56,6 +56,13 @@ export function ReportsHub({ can, onOpenPanel, onLaunchSubscription, onClose }) 
   const totalCount = catalog.length;
   const visibleMatchCount = visibleCats.reduce((s, c) => s + filteredGrouped[c].length, 0);
 
+  // Owner report (2026-12-14, screenshot): description text overrunning its own card and
+  // bleeding into the next column. Root cause -- a grid item's default min-width is 'auto'
+  // (its content's intrinsic width), not 0, so a long, unwrapped description forced these
+  // button cards wider than their 'auto-fill, minmax(220px,1fr)' column instead of wrapping
+  // or truncating inside it. minWidth:0 on the card lets it actually shrink to the column;
+  // the description itself is then clamped to 2 lines with an ellipsis so a very long one
+  // still can't grow the card's height unpredictably.
   const tile = (e) => btn({
     key: e.kind + ':' + (e.id || e.key),
     onClick: () => e.kind === 'panel' ? onOpenPanel(e.id) : onLaunchSubscription(e.key),
@@ -63,11 +70,14 @@ export function ReportsHub({ can, onOpenPanel, onLaunchSubscription, onClose }) 
     style: {
       textAlign: 'left', padding: '10px 12px', borderRadius: 10, cursor: 'pointer',
       border: '.5px solid var(--bdr)', background: 'var(--surf2)',
-      display: 'flex', flexDirection: 'column', gap: 4, minHeight: 64,
+      display: 'flex', flexDirection: 'column', gap: 4, minHeight: 64, minWidth: 0,
     },
   },
-    span({ style: { fontSize: '12.5px', fontWeight: 700, color: 'var(--text)' } }, (e.icon || '📄') + ' ' + e.label),
-    span({ style: { fontSize: '10px', color: 'var(--text3)' } }, e.desc));
+    span({ style: { fontSize: '12.5px', fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (e.icon || '📄') + ' ' + e.label),
+    span({ style: {
+      fontSize: '10px', color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis',
+      display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', wordBreak: 'break-word',
+    } }, e.desc));
 
   return h(RoutePanelShell, {
     title: 'Reports Hub', icon: '🗂', onBack: onClose,
