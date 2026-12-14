@@ -64,6 +64,8 @@ import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { parseEmployeeRosterApi, rosterCounts } from '../src/engine/people-reports.js';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
 import { getFreshToken } from './lib/qsrsoft-auth.mjs';
+import { resolveGeidMatches } from './lib/geid-match.mjs';
+import { unpadLoc } from '../src/constants.js';
 
 const API_BASE   = 'https://api.reports.myqsrsoft.com';
 const ORG_ID     = 'a546d4ef-684a-4f25-8bc0-6580af068875';
@@ -300,6 +302,67 @@ async function upsertTenure(rows) {
   return saved;
 }
 
+// ── profiles <-> geid identity bridge (owner ask, 2026-12-14, Payroll Entry List trailing-hours
+// feature) ──────────────────────────────────────────────────────────────────────────────────
+// See supabase/schema-qsr-geid-link-2026-12-14.sql and scripts/lib/geid-match.mjs for the full
+// why (qsr_employee_pay_period_history is geid-keyed; Time Off profiles are not, and the two are
+// confirmed separate id systems -- a matching connector, not a config change). Runs AFTER
+// upsertTenure() -- same ordering reason scripts/lifelenz-pull.mjs's backfillProfilesFromRoster()
+// already documents for its own equivalent step: this batch's own just-upserted tenure rows
+// (with this run's freshest full_employee_name/job_title_code) are what gets matched.
+//
+// nsn7(): both sides get normalized to the SAME padded 7-char loc before comparing --
+// profiles.accessible_locs may already be padded or not (unpadLoc() handles either), and
+// tenureRows.loc is always padded (toTenureRows() above). Comparing on a mismatched pad would
+// silently match nothing, not throw -- this guards against that class of bug the same way every
+// other QSRSoft-vs-LifeLenz loc join in this repo already has to.
+const nsn7 = n => String(n).padStart(7, '0');
+
+async function backfillGeidLinks(tenureRows) {
+  const empty = { saved: 0, ambiguous: 0, unresolved: 0, jobCodeMatched: 0, jobCodeAmbiguous: 0 };
+  if (!supabase || !tenureRows.length) return empty;
+  const touchedLocs = [...new Set(tenureRows.map(r => r.loc))];
+
+  // Name is read HERE ONLY, server-side with the service-role key, for the duration of this
+  // matching step -- never selected by any client-facing loader (src/lib/supabase.js's
+  // loadQsrGeidLinks() reads only {profile_id, loc, geid, matched_by}, no name column exists on
+  // qsr_geid_link at all). Single-store profiles only (buildEligibleRoster's own
+  // `accessible_locs.length === 1` convention) -- an above-store role is never an hourly/crew
+  // person this feature needs to match.
+  const { data: profileRows, error } = await supabase
+    .from('profiles').select('id, name, job_title_code, hire_date, accessible_locs')
+    .not('name', 'is', null);
+  if (error) { console.warn('[geid-link] profiles read failed:', error.message); return empty; }
+
+  const matcherTenureRows = tenureRows.map(r => ({
+    loc: r.loc, geid: r.geid, fullEmployeeName: r.full_employee_name,
+    jobTitleCode: r.job_title_code, hireDate: r.store_start_date || r.org_start_date,
+  }));
+  const matcherProfileRows = (profileRows || [])
+    .filter(p => p.accessible_locs && p.accessible_locs.length === 1)
+    .map(p => ({
+      profileId: p.id, loc: nsn7(unpadLoc(p.accessible_locs[0])),
+      name: p.name, jobTitleCode: p.job_title_code, hireDate: p.hire_date,
+    }))
+    .filter(p => touchedLocs.includes(p.loc));
+  if (!matcherProfileRows.length) return empty;
+
+  const { matches, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous } = resolveGeidMatches(matcherTenureRows, matcherProfileRows);
+  if (!matches.length) return { saved: 0, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous };
+
+  const now = new Date().toISOString();
+  const upsert = matches.map(m => ({ profile_id: m.profileId, loc: m.loc, geid: m.geid, matched_by: m.matchedBy, updated_at: now }));
+  const { error: upsertErr } = await supabase.from('qsr_geid_link').upsert(upsert, { onConflict: 'tenant_id,profile_id' });
+  if (upsertErr) {
+    // Degrade gracefully if the migration hasn't been run yet -- never take down the tenure
+    // upsert that already succeeded above, same posture as upsertEmployeeRoster()'s own
+    // missing-column guard in scripts/lifelenz-pull.mjs.
+    console.warn('[geid-link] upsert failed (has schema-qsr-geid-link-2026-12-14.sql been run?):', upsertErr.message);
+    return { saved: 0, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous };
+  }
+  return { saved: upsert.length, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous };
+}
+
 async function fetchDirect(token, period) {
   const url = buildUrl(period);
   if (DEBUG) console.log(`[employee-roster] GET ${url.slice(0, 130)}…`);
@@ -458,6 +521,12 @@ async function main() {
   if (rateChanges) console.log(`[employee-roster] ✓ ${rateChanges} pay-rate change(s) recorded`);
   const tenureSaved = await upsertTenure(tenureRows);
   console.log(`[employee-roster] ✓ ${tenureSaved} person rows upserted to qsr_employee_tenure`);
+
+  // geid<->profile identity bridge (owner ask, 2026-12-14) -- additive, independent success, same
+  // "never block or roll back an already-successful earlier write" posture as the rest of this
+  // function. Must run AFTER upsertTenure() -- see backfillGeidLinks()'s own header comment.
+  const geidLink = await backfillGeidLinks(tenureRows);
+  console.log(`[employee-roster] ✓ ${geidLink.saved} geid link(s) saved to qsr_geid_link${geidLink.jobCodeMatched ? ` (${geidLink.jobCodeMatched} via job title + store, not name)` : ''}${geidLink.ambiguous ? `, ${geidLink.ambiguous} ambiguous name match(es)` : ''}${geidLink.unresolved ? `, ${geidLink.unresolved} unresolved` : ''}`);
 
   // #263: a store missing from the response could be a genuine zero-active-employee
   // store, but a THIRD of the district missing at once is far more likely an API/org

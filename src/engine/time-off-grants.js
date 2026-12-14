@@ -388,3 +388,56 @@ export function autoGrantForRosterRow(row, { hireDateByKey = new Map(), asOfYear
 export function eligibilityAnchorDate({ hireDate, jobTitleStartedAt } = {}) {
   return jobTitleStartedAt || hireDate || null;
 }
+
+// ============================================================================
+// Hourly vs. salaried pay-basis classification (owner ask, 2026-12-14, AskUserQuestion-locked
+// decision #1) -- used by the Payroll Entry List's trailing-hours feature (see
+// src/engine/payroll-hours.js) to decide who gets a real measured 4-pay-period average hours/day
+// instead of the flat admin-set day->hours conversion. Owner's verbatim decision, as recorded in
+// memory/plan-payroll-hours-trailing-average-2026-12-14.md: "tier label containing 'Salaried', or
+// the 'GM / Area Supervisor (Dept 30)' tier, = salaried; everything else (including 'Certified
+// Shift Manager') = hourly by default." An unmapped job code (tierLabelForJobCode returns null,
+// e.g. an above-store role with no job code at all, or a title genuinely absent from the benefit
+// guide) also defaults to hourly -- there is no tier to call salaried, and the owner's own
+// wording is "everything else... by default," not "only a recognized hourly tier."
+// ============================================================================
+
+// 'GM / Area Supervisor (Dept 30)' is salaried by name alone (it doesn't contain the literal
+// substring "Salaried"), so it needs its own exact-match entry alongside the regex below.
+const SALARIED_TIER_LABEL_EXACT = new Set(['GM / Area Supervisor (Dept 30)']);
+
+// Resolves a job title code to its tier's display label, using whichever jobCodeTable the caller
+// is on (the hardcoded GRANT_TABLE_BY_JOB_CODE fallback, or jobCodeTableFromTiers(benefitTiers)
+// for the live, admin-managed table) -- same default-parameter convention
+// computeAutoGrantEntitlement already uses, so a caller that never passes one behaves identically
+// whichever table is actually live for this org.
+export function tierLabelForJobCode(jobTitleCode, jobCodeTable = GRANT_TABLE_BY_JOB_CODE) {
+  if (jobTitleCode == null || jobTitleCode === '') return null;
+  const code = String(jobTitleCode).trim();
+  return jobCodeTable[code]?.label || null;
+}
+
+// Pure label->boolean classifier, standalone so a caller that already has a label (e.g. from a
+// Settings-screen row) doesn't need to re-resolve a job code to get the same answer.
+export function isTierLabelSalaried(label) {
+  if (!label) return false; // no tier at all -- "everything else... = hourly by default"
+  if (SALARIED_TIER_LABEL_EXACT.has(label)) return true;
+  return /salaried/i.test(label);
+}
+
+// `payBasisOverrides`: { [personId]: 'hourly' | 'salaried' }, the per-person override plumbing
+// the owner asked to have built now even though the actual exception list (a handful of
+// Assistant GMs who are hourly/salaried against the tier default) isn't ready yet -- see this
+// file's own reference plan doc. Stored on time_off_policies.pay_basis_overrides (jsonb), same
+// "one JSONB column, not N new flat columns" shape as units_by_bucket
+// (schema-time-off-units-by-bucket-2026-12-09.sql) -- see
+// schema-time-off-pay-basis-overrides-2026-12-14.sql. An override wins over the tier default
+// unconditionally when present and valid; any other stored value (a typo, a future third value)
+// is ignored and falls through to the tier default rather than silently matching nothing.
+export function classifyPayBasis({ personId = null, jobTitleCode = null, payBasisOverrides = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE } = {}) {
+  if (personId && payBasisOverrides && Object.prototype.hasOwnProperty.call(payBasisOverrides, personId)) {
+    const ov = payBasisOverrides[personId];
+    if (ov === 'hourly' || ov === 'salaried') return ov;
+  }
+  return isTierLabelSalaried(tierLabelForJobCode(jobTitleCode, jobCodeTable)) ? 'salaried' : 'hourly';
+}

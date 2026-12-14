@@ -224,6 +224,10 @@ vi.mock('../lib/supabase.js', () => ({
   writeTimeOffAuditLog: vi.fn().mockResolvedValue(undefined),
   undoTimeOffDenial: vi.fn().mockResolvedValue({ error: null }),
   loadQsrPayPeriods: vi.fn().mockResolvedValue([]),
+  // Payroll Entry List trailing-hours feature (owner ask, 2026-12-14) -- see the matching note
+  // in dispatch-timeoff-admin-reports-2026-12-12.test.js's own mock.
+  loadQsrGeidLinks: vi.fn().mockResolvedValue([]),
+  loadQsrPayPeriodHistoryForGeids: vi.fn().mockResolvedValue([]),
 }));
 
 const exportReportCSV = vi.fn();
