@@ -136,6 +136,10 @@ const DT_ROW = {
 };
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   loadDtHistory: vi.fn(() => Promise.resolve([DT_ROW])),
   supabase: { rpc: vi.fn() },
   loadSecurityFindings: (...a) => loadSecurityFindingsMock(...a),

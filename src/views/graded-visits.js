@@ -8,7 +8,7 @@ import { ensureLazyFill } from '../engine/metric-source.js';
 import { oepeSeconds } from '../utils/oepe.js';
 import { printHtml } from '../utils/print-html.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector, simpleSelectStyle } from '../components/PanelControls.js';
+import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector, simpleSelectStyle, useCustomLocationGroups } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
@@ -186,6 +186,7 @@ export function GradedVisitsPanel({ ds, onClose }) {
   // 'all'|'fl'|'ok'|'__patch__X'|loc string shape, same pattern labor-analysis.js/
   // skills-matrix.js/dt-speedofservice.js use. Non-null overrides `selLoc`.
   const [multiLocs, setMultiLocs] = useState(null);
+  const customGroups = useCustomLocationGroups();
   const [typeFilter, setTypeFilter] = useState('all');
   // null = All time. Graded visits are sparse (a handful per store per YEAR, not per day like
   // most DateRangeControl consumers), so unlike those panels this one does NOT default to a
@@ -674,8 +675,8 @@ export function GradedVisitsPanel({ ds, onClose }) {
         h('option', { value: 'all' }, 'All Types'),
         types.map(t => h('option', { key: t, value: t }, t))),
       h(LocationSelector, {
-        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown', multi: true,
+        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+        mode: 'full', variant: 'checklist', multi: true,
         value: multiLocs ? { level: 'multi', ids: multiLocs }
           : selLoc === 'all' ? { level: 'all', id: null }
           : selLoc === 'fl' ? { level: 'state', id: 'FL' }

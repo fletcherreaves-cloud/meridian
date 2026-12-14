@@ -3,7 +3,7 @@ import * as React from 'react';
 import { Chart } from 'chart.js/auto';
 import { loadDtHistory } from '../lib/supabase.js';
 import { STORE_NAMES, sName, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
-import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelector } from '../components/PanelControls.js';
+import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 // Dispatch #128 Part 1 -- the DT number below used to sum raw dt_untilserve/dt_trans_cnt
 // directly, which is NOT the reconciled OEPE-without-park formula (#183/#185, r=0.9958 against a
 // real QSRSoft Service report) that tOepe (the per-store target used in Part 2) was calibrated
@@ -718,6 +718,7 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
   // scope, so picking an arbitrary custom combination to compare is this panel's own feature,
   // not a bolt-on.
   const [multiLocs, setMultiLocs] = React.useState(null);
+  const customGroups = useCustomLocationGroups();
   const [sortCol,   setSortCol]   = React.useState('avg');
   const [sortDir,   setSortDir]   = React.useState(1); // 1=asc (fast first), -1=desc
   const [trendMode, setTrendMode] = React.useState('avg'); // 'avg' | 'store' | 'patch'
@@ -949,8 +950,8 @@ export function DTSpeedOfServicePanel({ stores, ds, onClose, userRole, isDevelop
     headerExtra: div({ style:{ display:'flex', alignItems:'center', gap:8, flexWrap:'wrap' }},
       h(DateRangeControl, { presets: DATE_RANGE_PRESETS, value: dateRange, onChange: setDateRange }),
       h(LocationSelector, {
-        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-        mode: 'full', variant: 'dropdown', multi: true,
+        stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+        mode: 'full', variant: 'checklist', multi: true,
         value: multiLocs ? { level: 'multi', ids: multiLocs }
           : orgFilter === 'all' ? { level: 'all', id: null }
           : orgFilter === 'fl' ? { level: 'state', id: 'FL' }

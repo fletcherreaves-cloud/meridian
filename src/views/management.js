@@ -1,12 +1,14 @@
 // @ts-nocheck
 import * as React from 'react';
-import { DEF_SETTINGS, sNameC, STORE_NAMES, groupsAt, seedAssignmentsFromGroups, latestEffective } from '../constants.js';
+import { DEF_SETTINGS, sNameC, STORE_NAMES, INV_ORG_COORDS, groupsAt, seedAssignmentsFromGroups, latestEffective } from '../constants.js';
 import { businessDate } from '../utils/date.js';
-import { logOrgAssignmentChange, logAppAccess, loadRuntimeErrorReports } from '../lib/supabase.js';
+import { logOrgAssignmentChange, logAppAccess, loadRuntimeErrorReports, loadCustomLocationGroups, saveCustomLocationGroups } from '../lib/supabase.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { InfoIcon, calibrateWeather } from '../engine/forecast.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { PullScheduleEditor } from './pull-schedule-settings.js';
+import { LocationGroupPicker } from '../components/LocationGroupPicker.js';
+import { addLocationGroup, updateLocationGroup, removeLocationGroup } from '../engine/location-groups.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -703,6 +705,74 @@ function GroupsEditor({S, onUpdate, field, title, note}) {
   );
 }
 
+// Custom Location Groups — Settings-based manager (task: location-selector rollout, 2026-12-14,
+// owner message 1: "the set up for the custom grouping is in settings in QSR Soft... ability to
+// set it up would be nice"). NOT a new backend — src/engine/location-groups.js's CRUD
+// (addLocationGroup/updateLocationGroup/removeLocationGroup) and src/lib/supabase.js's
+// loadCustomLocationGroups/saveCustomLocationGroups already exist and are already live (the two
+// Enterprise Overview pencil/trash entry points in store-dash.js/store-analytics.js use them
+// today). This is a second, more discoverable entry point onto the SAME functions — a list of
+// existing groups with Edit/Delete per row and a "+ New Group" button that opens the same
+// LocationGroupPicker modal those two panels already use. The two inline entry points are left
+// exactly as they are (additive, not a removal), per the task's own instruction.
+//
+// `stores` is a flat {loc} list built from STORE_NAMES the same way ~10 other non-pipeline
+// callers of LocationSelector/buildLocationHierarchy already do when they have no live
+// buildStore() pipeline output on hand (targets-editor.js, above-store-onepager.js, etc. — see
+// `Object.keys(STORE_NAMES).map(...)` grep).
+const _SETTINGS_ALL_STORES = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+
+function CustomGroupsManager() {
+  const [groups, setGroups] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [editing, setEditing] = useState(null); // existing group being edited, or null = new
+
+  useEffect(() => {
+    let live = true;
+    loadCustomLocationGroups().then(g => { if (live) { setGroups(g); setLoading(false); } }).catch(() => setLoading(false));
+    return () => { live = false; };
+  }, []);
+
+  const persist = async (next) => {
+    setGroups(next); // optimistic — same pattern store-dash.js's saveGroups() already uses
+    await saveCustomLocationGroups(next).catch(() => {});
+  };
+
+  return div({className:'set-sec'},
+    div({className:'set-sec-t'},'🔧 Custom Location Groups'),
+    div({className:'set-note'},
+      'A saved, named set of stores of your own choosing — the same custom groups available in every location selector across the app (Store Dashboard\'s and Store Analytics\' own Enterprise Overview grouping UI can also create/edit these, this is just a second, more central place to manage them all).'),
+    div({style:{marginBottom:10}},
+      btn({className:'btn btn-sm btn-a',onClick:()=>{setEditing(null);setPickerOpen(true);}},'➕ New Group')
+    ),
+    loading ? div({style:{fontSize:'10px',color:'var(--text3)'}},'Loading…')
+      : !groups.length ? div({style:{fontSize:'10px',color:'var(--text3)'}},'No custom groups saved yet.')
+      : groups.map(g => div({key:g.id,className:'set-row'},
+          div({style:{display:'flex',gap:6,alignItems:'center',justifyContent:'space-between'}},
+            div(null,
+              div({className:'set-lbl',style:{margin:0,fontWeight:600}},g.name),
+              div({style:{fontSize:'9px',color:'var(--text3)'}},g.locs.length+' location'+(g.locs.length===1?'':'s')),
+            ),
+            div({style:{display:'flex',gap:4}},
+              btn({className:'btn btn-sm',style:{padding:'1px 8px',fontSize:'9px'},onClick:()=>{setEditing(g);setPickerOpen(true);}},'✎ Edit'),
+              btn({className:'btn btn-sm btn-red',style:{padding:'1px 8px',fontSize:'9px'},
+                onClick:()=>{if(confirm('Delete group "'+g.name+'"?')) persist(removeLocationGroup(groups,g.id));}},'🗑 Delete'),
+            ),
+          ),
+        )),
+    pickerOpen && h(LocationGroupPicker,{
+      stores:_SETTINGS_ALL_STORES, invOrgCoords:INV_ORG_COORDS, storeNames:STORE_NAMES, editGroup:editing,
+      onClose:()=>setPickerOpen(false),
+      onSave:async({id,name,locs})=>{
+        const next = id ? updateLocationGroup(groups,id,{name,locs}) : addLocationGroup(groups,{name,locs});
+        await persist(next);
+        setPickerOpen(false);
+      },
+    }),
+  );
+}
+
 function Settings({settings, onUpdate, onClose, userRole, isDeveloper, onClearAll, onOpenStoreNotes, onOpenAdmin}) {
   const S=settings;
   const [activeSection, setActiveSection] = useState('org-identity');
@@ -737,6 +807,7 @@ function Settings({settings, onUpdate, onClose, userRole, isDeveloper, onClearAl
           background:'var(--surf2)',padding:'8px 0',overflowY:'auto'}},
           ...[['org-identity','🏢 Organization'],['forecast','📐 Forecast'],['labor','👥 Labor'],
               ['metrics','📊 Metrics'],['operators','🏢 Operators'],['dos','🏛 DOs'],['supervisors','🗂 Patches'],['gms','👔 GMs'],['roles','🧑‍💼 Roles'],['oms','⚙ OMs'],['store-status','🔁 Store Status'],
+              ['location-groups','🔧 Custom Groups'],
               ['store-notes','📍 Store Notes'],
               ...(onOpenAdmin?[['users','👥 Users']]:[]),
               // ⚠️ CORRECTED (RBAC audit, 2026-09-16): 'developer' is not a real profiles.role
@@ -932,6 +1003,7 @@ function Settings({settings, onUpdate, onClose, userRole, isDeveloper, onClearAl
         activeSection==='store-status'&&h(StoreStatusEditor,{S,onUpdate}),
         activeSection==='oms'&&h(GroupsEditor,{S,onUpdate,field:'omGroups',title:'Operations Manager (OM) Groups',
           note:'Scaffold — empty by default. Add OMs and their store numbers here whenever ready; no code change needed.'}),
+        activeSection==='location-groups'&&h(CustomGroupsManager),
         activeSection==='dev'&&React.createElement(DevDashboard, {settings, onUpdate}),
 
         activeSection==='store-notes'&&div({className:'set-sec'},

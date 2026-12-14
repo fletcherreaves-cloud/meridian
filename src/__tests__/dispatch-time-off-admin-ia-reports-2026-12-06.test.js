@@ -56,6 +56,10 @@ const grantTimeOffAdmin = vi.fn().mockResolvedValue({ error: null });
 const saveOrgEmailDirectoryEntry = vi.fn().mockResolvedValue({ error: null });
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { auth: { signInWithOtp: (...a) => signInWithOtp(...a) }, from: (...a) => fromMock(...a) },
   stagePendingInvite: (...a) => stagePendingInvite(...a),
   savePanelAccessOverridesBatch: (...a) => savePanelAccessOverridesBatch(...a),
@@ -336,14 +340,12 @@ describe('AdminReportsTab render', () => {
     await act(async () => { customTab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
 
     expect(container.textContent).toContain('no locations selected');
-    const sel = container.querySelector('select[multiple]');
-    expect(sel).toBeTruthy();
-    const opt3708 = [...sel.querySelectorAll('option')].find(o => o.value === '3708');
-    expect(opt3708).toBeTruthy();
-    await act(async () => {
-      opt3708.selected = true;
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
+    // <select multiple>) to variant:'checklist' (circle rows); pick via the store row instead.
+    const row3708 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes('3708'));
+    expect(row3708).toBeTruthy();
+    await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Custom: 1 location');
     // Only 3708's balance (10 granted) is in scope now, not 6178's (8 granted) -- proves
     // scopeLocs actually narrowed the report, not just the label text.
@@ -366,17 +368,14 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     }));
     expect(container.textContent).toContain('Alex Rivera');
     expect(container.textContent).toContain('Jordan Casey');
-    // LocationSelector is now variant:'dropdown', multi:true (multi-select sweep, 2026-12-07) --
-    // a native `<select multiple>` of bare loc values, not the single-pick `store:`-prefixed
-    // dropdown this test used before that conversion.
-    const locSelect = container.querySelector('select[multiple]');
-    expect(locSelect).toBeTruthy();
-    const opt3708 = [...locSelect.options].find(o => o.value === '3708');
-    expect(opt3708).toBeTruthy();
-    await act(async () => {
-      opt3708.selected = true;
-      locSelect.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    // LocationSelector is variant:'checklist', multi:true (converted from variant:'dropdown'
+    // under the 2026-12-14 location-selector rollout, itself a conversion of the single-pick
+    // `store:`-prefixed dropdown this test used before the 2026-12-07 multi-select sweep) -- a
+    // circle row per store, not a native `<select multiple>`.
+    const row3708 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes('3708'));
+    expect(row3708).toBeTruthy();
+    await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(container.textContent).toContain('Alex Rivera');
     expect(container.textContent).not.toContain('Jordan Casey');
   });

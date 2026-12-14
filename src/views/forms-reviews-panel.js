@@ -25,7 +25,7 @@ import { loadQsrFormsReviews } from '../lib/supabase.js';
 import {
   computeReviewFormSummary, sortReviewOccurrencesForDisplay, CONTENT_ACCESSIBLE_FORM_IDS,
 } from '../engine/forms-reviews.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, DateRangeControl, useCustomLocationGroups } from '../components/PanelControls.js';
 import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
 
 const h = React.createElement;
@@ -181,6 +181,7 @@ export function FormsReviewsPanel({ onClose, stores }) {
   const [rows, setRows] = React.useState([]);
   const [windowDays, setWindowDays] = React.useState(30);
   const [scope, setScope] = React.useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [customRange, setCustomRange] = React.useState(null);
   const [expandedFormId, setExpandedFormId] = React.useState(null);
   const [expandedOccurrenceKey, setExpandedOccurrenceKey] = React.useState(null);
@@ -250,7 +251,7 @@ export function FormsReviewsPanel({ onClose, stores }) {
       }, `Using ${customRange.s} → ${customRange.e} — Clear`),
     ),
     div({ style: { padding: '8px 14px', borderBottom: '1px solid var(--bdr)' } },
-      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, variant: 'dropdown', multi: true }),
+      h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scope, onChange: setScope, variant: 'checklist', multi: true }),
     ),
     div({ style: { flex: 1, overflowY: 'auto', minHeight: 0 } },
       dataState === 'loading' && div({ style: { padding: '40px 20px', textAlign: 'center', color: 'var(--text3)', fontSize: 13 } }, 'Loading review forms…'),

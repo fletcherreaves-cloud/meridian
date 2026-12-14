@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { escapeHtml } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet } from '../lib/supabase.js';
@@ -252,6 +252,7 @@ export function TrendReportPanel({ ds, stores, onClose }) {
   const [viewMode, setViewMode] = useState('detail'); // 'detail' | 'summary'
   const [metricKey, setMetricKey] = useState('laborPct');
   const [scopeValue, setScopeValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [rankMode, setRankMode] = useState('all');
   // Real per-day {loc,date,sales,gc} rows for Email Summary's Sales/GC comps -- fetched fresh
   // on first entering that mode, NOT read from `ds` (whose default load is only 60 days back,
@@ -354,7 +355,7 @@ export function TrendReportPanel({ ds, stores, onClose }) {
       // locationSelectorLocs(scopeValue, tree), which has handled the 'multi' level since
       // 2026-11-02 (see panel-contract.md); no other change needed, same as pricing-engine.js's
       // own Cross-Store Compare conversion.
-      viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scopeValue, onChange: setScopeValue, variant: 'dropdown', multi: true }),
+      viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
       viewMode === 'detail' && div({ style: { display: 'flex', gap: 4 } },
         ...RANK_MODES.map(rm => btn({ key: rm.id, style: _pillStyle(rankMode === rm.id), onClick: () => setRankMode(rm.id) }, rm.label))),
       btn({

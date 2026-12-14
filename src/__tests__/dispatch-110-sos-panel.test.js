@@ -54,7 +54,11 @@ addRow('3708', '2026-08-11', '12:00', 150, 20);
 addRow('5183', '2026-08-10', '08:00', 250, 20);
 addRow('5183', '2026-08-11', '12:00', 250, 20);
 
-vi.mock('../lib/supabase.js', () => ({ loadDtHistory: vi.fn(() => Promise.resolve(rows)) }));
+vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [], loadDtHistory: vi.fn(() => Promise.resolve(rows)) }));
 
 // Fake Chart.js -- records every construction (config) and destruction, no-ops draw entirely
 // (happy-dom's canvas has no real 2D context). Mirrors this file's own destroy/re-create
@@ -182,15 +186,14 @@ describe('Dispatch #110 -- Speed of Service panel', () => {
     // BOTH of the old buggy deps constant: series.length stays 1 (avg mode is always exactly
     // one series) and weeks.join(',') stays the same two Mondays (both stores report the same
     // two weeks) -- the exact shape dispatch #110 describes. Only the series' VALUES change.
-    // Org filter is now LocationSelector's variant:'dropdown', multi:true (multi-select sweep,
-    // 2026-12-07) -- a native `<select multiple>` of bare loc values, not the single-pick
-    // `store:`-prefixed dropdown this test used before that conversion.
-    const orgSelect = container.querySelector('select[multiple]');
-    expect(orgSelect).toBeTruthy();
-    const opt3708 = [...orgSelect.options].find(o => o.value === '3708');
-    expect(opt3708).toBeTruthy();
-    opt3708.selected = true;
-    await act(async () => { orgSelect.dispatchEvent(new Event('change', { bubbles: true })); });
+    // Org filter is LocationSelector's variant:'checklist', multi:true (converted from
+    // variant:'dropdown' under the 2026-12-14 location-selector rollout, itself a conversion
+    // of the single-pick `store:`-prefixed dropdown this test used before the 2026-12-07
+    // multi-select sweep) -- a circle row per store, not a native `<select multiple>`.
+    const row3708 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes('3708'));
+    expect(row3708).toBeTruthy();
+    await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush(container);
 
     const after = trendConfigs().slice(-1)[0];
@@ -213,11 +216,10 @@ describe('Dispatch #110 -- Speed of Service panel', () => {
     // 2 patches in scope (Robert Spencer for 3708, Krystiana Langford for 5183).
     expect(before.data.datasets.filter(d => !d.isRef).length).toBe(2);
 
-    const orgSelect = container.querySelector('select[multiple]');
-    const opt5183 = [...orgSelect.options].find(o => o.value === '5183');
-    expect(opt5183).toBeTruthy();
-    opt5183.selected = true;
-    await act(async () => { orgSelect.dispatchEvent(new Event('change', { bubbles: true })); });
+    const row5183 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+      .find(r => r.textContent.includes('5183'));
+    expect(row5183).toBeTruthy();
+    await act(async () => { row5183.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     await flush(container);
 
     const after = trendConfigs().slice(-1)[0];

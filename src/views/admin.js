@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
-import { LocationSelector, locationSelectorLocs, buildLocationHierarchy } from '../components/PanelControls.js';
+import { LocationSelector, locationSelectorLocs, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
 import {
   PERMISSION_GROUPS, DEFAULT_ROLES,
   getOrgRoles, saveOrgRoles, pushOrgRolesToSupabase,
@@ -788,6 +788,7 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('manager');
   const [locValue, setLocValue] = useState({ level: 'all', id: null });
+  const customGroups = useCustomLocationGroups();
   const [positionTag, setPositionTag] = useState('');
   const [accessType, setAccessType] = useState('full');
   const [grantAdmin, setGrantAdmin] = useState(false);
@@ -1024,7 +1025,7 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
         renderOrgSuggestion('stores'),
         div(null,
           div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Accessible Stores (blank = all)'),
-          h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: locValue, onChange: setLocValue }))),
+          h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue }))),
 
       // ── Step 4: Account Access (optional) ───────────────────────────────────
       step === 4 && div({ style: { display: 'flex', flexDirection: 'column', gap: 12 } },
@@ -1634,6 +1635,7 @@ function AnnouncementsTab({ orgRoles } = {}) {
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState(() => emptyAnnouncementForm());
   const [showForm, setShowForm] = useState(false);
+  const customGroups = useCustomLocationGroups();
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -1747,7 +1749,7 @@ function AnnouncementsTab({ orgRoles } = {}) {
         }, r.label)))),
     div(null,
       div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Store scope (blank = every store)'),
-      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, mode: 'full', variant: 'dropdown', multi: true, value: form.locScope, onChange: v => setForm(f => ({ ...f, locScope: v })) })),
+      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: form.locScope, onChange: v => setForm(f => ({ ...f, locScope: v })) })),
     div(null,
       div({ style: { fontSize: 10.5, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 } }, 'Expires (blank = no expiry)'),
       inp({ type: 'date', value: form.expiresAt, onChange: e => setForm(f => ({ ...f, expiresAt: e.target.value })), style: { ...inputStyle } })),

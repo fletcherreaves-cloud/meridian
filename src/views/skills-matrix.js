@@ -8,7 +8,7 @@ import * as React from 'react';
 import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, INV_ORG_COORDS } from '../constants.js';
 import { loadEmployeeSkills } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
-import { LocationSelector } from '../components/PanelControls.js';
+import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -67,6 +67,7 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
   // dt-speedofservice.js/graded-visits.js use for this identical string scope pattern. Non-null
   // means "ignore `store`, use this set instead."
   const [multiLocs, setMultiLocs] = useState(null);
+  const customGroups = useCustomLocationGroups();
   const [q, setQ] = useState('');
   const [sortBy, setSortBy] = useState('name');   // 'name' | 'role' | job key
   const [minRating, setMinRating] = useState(0);   // dim cells below this
@@ -243,8 +244,8 @@ export function SkillsMatrixPanel({ ds, onClose, embedded }) {
           div({ style: { fontSize: 9, color: 'var(--text3)' } }, 'LifeLenz People List → skills matrix. Each station rated 1–5 (red→green). Click a station header to sort; ≥3 = proficient.')),
         h('input', { value: q, onChange: e => setQ(e.target.value), placeholder: 'Search name / title…', style: { ...selStyle, minWidth: 140 } }),
         h(LocationSelector, {
-          stores: stores.map(([loc]) => ({ loc })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
-          mode: 'full', variant: 'dropdown', multi: true,
+          stores: stores.map(([loc]) => ({ loc })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups,
+          mode: 'full', variant: 'checklist', multi: true,
           value: multiLocs ? { level: 'multi', ids: multiLocs }
             : store === 'all' ? { level: 'all', id: null }
             : store === 'fl' ? { level: 'state', id: 'FL' }

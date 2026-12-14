@@ -42,7 +42,13 @@ describe('LocationSelector -- variant:"checklist"', () => {
     }));
     expect(container.textContent).toContain('Ardmore');
     expect(container.textContent).toContain('Chipley');
-    const rows = [...container.querySelectorAll('[role="checkbox"]')];
+    // Scoped to data-kind="store" (task: location-selector rollout, 2026-12-14) -- these are
+    // real store locs (Ardmore/Chipley/Chickasha), so once Patch/Operator tier rows exist
+    // (added this same task) they ALSO render [role="checkbox"] rows for whichever real
+    // patch/operator actually owns these stores live. A bare [role="checkbox"] count is no
+    // longer "just the stores" -- see that test file's own new "tier rows" describe block below
+    // for coverage of those.
+    const rows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
     expect(rows).toHaveLength(3);
     const ardmoreRow = rows.find(r => r.textContent.includes('Ardmore'));
     expect(ardmoreRow.getAttribute('aria-checked')).toBe('true');

@@ -19,6 +19,10 @@ const updateCustomReportMock = vi.fn(async () => ({ error: 'no-op' }));
 const deleteCustomReportMock = vi.fn(async () => ({ error: 'no-op' }));
 
 vi.mock('../lib/supabase.js', () => ({
+  // Task: location-selector rollout (2026-12-14) -- PanelControls.js's shared
+  // useCustomLocationGroups() hook now reaches through here from any mounted panel
+  // that uses LocationSelector's checklist variant.
+  loadCustomLocationGroups: async () => [],
   supabase: { auth: { getUser: async () => ({ data: { user: { id: 'u1', email: 'fletcher.reaves@mcreaves.com' } } }) } },
   loadCustomReports: (...a) => loadCustomReportsMock(...a),
   saveCustomReport: (...a) => saveCustomReportMock(...a),
