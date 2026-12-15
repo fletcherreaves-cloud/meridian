@@ -61,6 +61,19 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
+    // 2026-12-15 INCIDENT: this sandbox's shell carries the REAL VITE_SUPABASE_URL / anon key /
+    // service-role key, and ~85 test files import supabase.js or scripts that read them while
+    // assuming "no live Supabase in this sandbox". Several agent sessions running the full suite
+    // concurrently fired thousands of live REST calls per 5 minutes (edge-log user-agent
+    // 'HappyDOM') at the production project, which timed out (HTTP 522) and put the live app into
+    // 'Can't reach the server'. CI has no such keys, so a test that passes in CI passes with them
+    // blank. Blank them for every test worker unless a developer deliberately opts in with
+    // MERIDIAN_LIVE_TESTS=1. A test that needs env still sets it itself via vi.stubEnv (which
+    // runs after this and wins).
+    env: process.env.MERIDIAN_LIVE_TESTS === '1' ? {} : {
+      VITE_SUPABASE_URL: '', VITE_SUPABASE_ANON_KEY: '',
+      SUPABASE_URL: '', SUPABASE_ANON_KEY: '', SUPABASE_SERVICE_ROLE_KEY: '',
+    },
     // .claude/worktrees/** holds per-agent git worktrees (each a full checkout, left in place
     // after the agent finishes so its branch stays inspectable) -- vitest's default exclude list
     // doesn't know about them, so every `npx vitest run` in the main checkout was ALSO discovering
