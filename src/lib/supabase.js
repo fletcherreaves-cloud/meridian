@@ -4543,6 +4543,30 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
   return _finalizeQsrAct(_accumulateQsrActHourlyRows(data));
 }
 
+// Last-year "shadow" slice of the DAR rollup, for vs-ly.js's guest-count (and sales) LY leg.
+// (2026-12-15, owner: "make the fix and then turn back on" the At-A-Glance vs-LY comp.)
+// WHY: ds.qsrActSummaryRows is a 60-day window, so the same loc's row exactly 364 days back --
+// the only LY source for any day whose own ly_* fields are empty (every post-2026-11-17 day: the
+// LifeLenz/dar_rows fallback tiers carry no LY) -- is never loaded. Sales has labor_rows'
+// 364-day shadow; labor_rows has NO guest-count column at all, so GC vs LY was blank or garbage.
+// This is a lazy ds field (`qsrActLyRows`, metric-source.js LAZY_FILL_SOURCES; fetched once the
+// first time vs-ly.js runs), NOT part of the startup waterfall. It reads qsr_daily_activity_rollup
+// only: those are 2025 rows, finalized history, so no withDarAutoFallback (and the pause is
+// irrelevant) -- 4 narrow columns, ~60 days x 28 stores ≈ 1,700 rows = 2 pages. Window =
+// [today-364-daysBack, today-364+2], i.e. exactly the LY days of the app's 60-day current window.
+export async function loadQsrActLyShadow(daysBack = 60) {
+  if (!supabase) return [];
+  const iso = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+  const from = iso(364 + daysBack), to = iso(364 - 2);
+  const data = await fetchAll((a, b) => supabase.from('qsr_daily_activity_rollup')
+    .select('loc,dt,product_sales,transactions').gte('dt', from).lte('dt', to)
+    .order('dt').order('loc').range(a, b), 1000, 'qsr act LY shadow');
+  return (data || []).map(r => ({
+    loc: String(parseInt(r.loc, 10)), date: new Date(r.dt + 'T00:00:00'),
+    sales: r.product_sales || 0, allNetSales: r.product_sales || 0, gc: r.transactions || 0, _isLyShadow: true,
+  }));
+}
+
 // Daily product-sales per (loc,date) for a window. Used by Smart Targets.
 //
 // REWRITTEN 2026-08-08 — this hung the Smart Targets panel indefinitely ("Loading sales

@@ -2324,7 +2324,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       ...ledDay.filter(r=>r.updatedAt).map(r=>new Date(r.updatedAt).getTime()));
     return {date:dayDate,refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
       behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,source:darDay.length>0?'dar':'ledger'};
-  }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,allLocs]);
+  }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,ds?.qsrActLyRows?.length,allLocs]);
 
   // ── Model health ───────────────────────────────────────────────
   const hlth=React.useMemo(()=>_mark('compute:hlth',()=>{

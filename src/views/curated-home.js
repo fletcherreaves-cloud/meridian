@@ -616,7 +616,7 @@ function HuddleNarrative({ stores, altitude, scopeKey, dateKey }) {
 export function CuratedHomePanel({ ds, settings, role, darRows, onNav, userName, viewAsScope, dataReady = true }) {
   const [briefDate] = React.useState(() => getLatestBriefDate(ds));
   const darByLoc = useBriefDarByLoc(briefDate, darRows);
-  const brief = React.useMemo(() => computeMorningBrief(ds, briefDate, darByLoc), [ds, briefDate, darByLoc]);
+  const brief = React.useMemo(() => computeMorningBrief(ds, briefDate, darByLoc, undefined, undefined, role), [ds, briefDate, darByLoc, role]);
 
   const altitude = altitudeForRole(role);
 

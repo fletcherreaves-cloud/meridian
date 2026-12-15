@@ -412,11 +412,11 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements } from '../lib/supabase.js';
+import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
-import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, canSeePanel } from '../engine/permissions.js';
+import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
 import { canOwnPanel } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
@@ -650,7 +650,7 @@ export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onC
 // panels hidden from the sidebar. Lists each with a blurb; the switch shows/hides its nav
 // entry (persisted to localStorage). Nothing is deleted — hidden panels keep their modal
 // routing. Also the future basis for per-tenant module flags.
-export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, onClose, isDeveloper, globalDisabled, onToggleGlobal }) {
+export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, sees, onClose, isDeveloper, globalDisabled, onToggleGlobal }) {
   const [coreOpen, setCoreOpen] = React.useState(false);
 
   // Owner request 2026-10-17 (app_access_log) -- only ever mounted behind the caller's own
@@ -686,7 +686,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
   // onOpenModal(id) call some OTHER panel might make -- a reachability control, not a hard
   // access boundary (real data access stays RLS-gated regardless).
   const coreRow = (p) => {
-    const allowed = !p.perm || !perm || perm(p.perm);
+    const allowed = sees ? sees(p) : (!p.perm || !perm || perm(p.perm));
     const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
     return div({ key:p.id, style:{ display:'flex', alignItems:'center', gap:10, padding:'7px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.4,
       border:'.5px solid '+(killed?'rgba(244,63,94,.35)':'var(--bdr)'), background:killed?'rgba(244,63,94,.06)':'var(--surf2)' } },
@@ -694,7 +694,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
       div({ style:{ flex:1, minWidth:0, fontSize:12, fontWeight:700, color:'var(--text)' } }, p.label,
         killed ? span({ style:{ fontSize:9, color:'var(--crit)', fontWeight:500, marginLeft:6 } }, 'off for everyone') : null),
       !allowed ? span({ style:{ fontSize:9, color:'var(--text3)' } }, 'no access') : null,
-      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — hides it from the sidebar and search for every role, including your own',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — hides it from the sidebar and search for every role except admin/owner (they still see it, so they can verify the fix)',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
         span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
         sw(killed, 'var(--crit)')));
@@ -714,7 +714,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
   // ever") and must not be collapsed into one switch.
   const row = (p) => {
     const on = !!(vis && vis[p.id]);
-    const allowed = !p.perm || !perm || perm(p.perm);
+    const allowed = sees ? sees(p) : (!p.perm || !perm || perm(p.perm));
     const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
     return div({ key:p.id,
       style:{ display:'flex', alignItems:'flex-start', gap:10, padding:'9px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.5,
@@ -726,7 +726,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
             span({ style:{ fontSize:9, color:'var(--text3)', fontWeight:500, marginLeft:6 } }, killed?'off for everyone':(on?'shown':'hidden'))),
           div({ style:{ fontSize:10, color:'var(--text3)', marginTop:2, lineHeight:1.4 } }, p.blurb))),
       allowed ? sw(on && !killed) : span({ style:{ fontSize:9, color:'var(--text3)', alignSelf:'center' } }, 'no access'),
-      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — overrides every role, including your own',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — overrides every role except admin/owner',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
         span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
         sw(killed, 'var(--crit)')));
@@ -1426,6 +1426,7 @@ function App() {
     configureLazyFill({
       setDs,
       loaders: {
+        qsrActLyRows: () => loadQsrActLyShadow(60),
         auditRows: loadAuditRows, wasteRows: loadQsrWaste, pmixRows: loadPmixRows, qsrSalesQtrHourRows: loadQsrSalesQuarterHour,
         // 2026-12-01 manual-pull-folder expansion — see metric-source.js's LAZY_FILL_SOURCES
         // comment and memory/finding-manual-pull-folder-expansion-2026-12-01.md.
@@ -2630,7 +2631,9 @@ function App() {
             // (engine/curated-home.js) -- see its own comment for the full reasoning (why
             // routePanel===null && view==='command' is the correct "nothing claimed this slot
             // yet" check, and why district altitude is deliberately excluded).
-            if (shouldDefaultToCuratedHome({ routePanel, view, roleId: data.role, hasBriefPerm: perm('analytics.brief') })) {
+            // hasBriefPerm now asks the real panel gate (bundle-aware), not the analytics.brief key: a role
+            // without B1 (curated-home) must not be redirected there and bounced straight back by the route guard.
+            if (shouldDefaultToCuratedHome({ routePanel, view, roleId: data.role, hasBriefPerm: canSeePanel(PANEL_BY_ID['curated-home'], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) })) {
               goRoute('curated-home');
             }
             // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
@@ -5319,7 +5322,9 @@ function App() {
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
   // off even for admin/owner, unlike isPanelEnabledForRole's own per-role level-1 bypass.
-  const panelEnabled = (id) => isPanelGloballyEnabled(id, globalDisabledPanels) && isPanelEnabledForRole(id, effectiveRole, orgRoles);
+  // CHANGED 2026-12-15 (card 2(g)): the systemwide list is a kill switch for every role EXCEPT
+  // admin/owner (isPanelKilledForRole exempts level 1) -- it used to hide the panel from them too.
+  const panelEnabled = (id) => !isPanelKilledForRole(id, effectiveRole, orgRoles, globalDisabledPanels) && isPanelEnabledForRole(id, effectiveRole, orgRoles);
   // Panel access overrides (dispatch 2026-12-06) — the ONE function every panel-visibility call
   // site (shell.js's nav/search index, any future modal-open gate) should route through now,
   // instead of composing perm(p.perm) && panelEnabled(p.id) inline the way panelEnabled's own
@@ -5338,6 +5343,13 @@ function App() {
     roleId: effectiveRole, userId, roles: orgRoles,
     overrides: panelAccessOverrides, globalList: globalDisabledPanels,
   });
+  // Click-path gate for the onOpenModal chains below (card 2, 2026-12-15). Every `perm('<key>')&&goRoute(..)`
+  // line in those chains is the CLICK-path twin of the sidebar's seesPanel(): for a role on the bundle
+  // model the bundle -- not the panel's perm key -- decides, so a GM who is shown `proj` by bundle B8
+  // (GM lacks analytics.forecasting) must also be able to OPEN it. Returns a perm-shaped function bound
+  // to the modal being opened; shadowed as `perm` at the top of each chain so the ~100 call sites stay
+  // untouched. A role on the legacy model, or a modal that is not a registry panel, gets the real perm().
+  const panelGate = (modal) => panelGateFor(modal, { roleId: effectiveRole, roles: orgRoles, perm, sees: seesPanel });
   // Minimal top-level shell (dispatch 2026-12-06) — true only once this user's ENTIRE visible
   // panel surface (every panel in PANEL_BY_ID/PANELS, not just the nav-rendered subset) reduces
   // to exactly the Time Off panel. Pure, derived from seesPanel alone — no admin toggle, no
@@ -5363,7 +5375,11 @@ function App() {
   // whether a currently-open route is still allowed: the route itself, and the role actually in
   // effect (a "View as Role" switch while a disallowed panel is open should also back out of it).
   React.useEffect(() => {
-    if (routePanel && !seesPanel(PANEL_BY_ID[routePanel])) goRoute(null);
+    // 'legal' (Terms & Privacy) is exempt (2026-12-15): it is reached from the profile menu, not the
+    // sidebar, and is in no bundle by design (card 3: nothing outside the bundles shows in the
+    // sidebar/search), so without this exemption the bundle model would bounce every non-admin
+    // straight back out of a compliance page they are required to be able to read.
+    if (!routeStillAllowed(routePanel, seesPanel)) goRoute(null);
   }, [routePanel, effectiveRole]);
 
   // Render
@@ -5622,6 +5638,7 @@ function App() {
       seesPanel,
       onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
       onOpenModal: (modal) => {
+        const perm = panelGate(modal);
         if(modal==='ranking'||modal.startsWith('ranking:')) perm('analytics.store')&&(setRankingDefault(modal.includes(':')?modal.split(':')[1]:'score'),setLeaderboardMode('ranking'),goRoute('ranking'));
         if(modal==='aiscan')         perm('analytics.ai')&&setShowAIScan(p=>!p);
         if(modal==='why-engine')     perm('analytics.ai')&&setShowWhyEngine(true);
@@ -5921,6 +5938,7 @@ function App() {
         devStripOn,
         onToggleDevStrip: canViewAsRole ? toggleDevStrip : null,
         onOpenModal: (modal) => {
+          const perm = panelGate(modal);
           if(modal==='settings')     setShowSettings(true);
           if(modal==='user-settings') setShowUserSettings(true);
           if(modal==='workflow')     setShowWorkflow(true);
@@ -6003,6 +6021,7 @@ function App() {
         // other navigation in this file (owner ask 2026-12-10, back-navigation stack above).
         onNav:v=>{ if(v==='district'){ pushDestination(); setView(v); } else goRoute(v); },
         onOpenModal:(modal)=>{
+          const perm = panelGate(modal);
           if(modal==='ranking'||modal.startsWith('ranking:')){
             setRankingDefault(modal.includes(':')?modal.split(':')[1]:'score');
             setLeaderboardMode('ranking');
@@ -6140,7 +6159,7 @@ function App() {
         // Count Cycle's own "🗓 Weekly Count Status report" link (count-cycle-panel.js) —
         // a small, dedicated callback rather than reusing AppSidebar's own onOpenModal (which
         // is an inline literal, not a named binding this scope can reach without a wider edit).
-        onOpenModal:(modal)=>{ if(modal==='weekly-count-status') perm('analytics.store')&&goRoute('weekly-count-status'); },
+        onOpenModal:(modal)=>{ if(modal==='weekly-count-status') panelGate(modal)('analytics.store')&&goRoute('weekly-count-status'); },
         onClose:()=>{setEomInitialMode(null);setEomInitialStore(null);goBack();}}),
       // above-store — Dispatch #160 (panel-contract pass): RoutePanelShell now lives inside
       // AboveStoreOnePager itself, same "shell inside the component" pattern as sched-hub/
@@ -6435,7 +6454,7 @@ function App() {
     // sched-hub — Dispatch #55 Part B: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside SchedulingHubPanel itself; see routePanel==='sched-hub').
     // Panel Manager (Notes 24): show/hide + reference for optional/experimental panels
-    showPanelManager&&h(PanelManagerPanel,{vis:panelVis,perm,onToggle:togglePanelVis,onShowAll:()=>setAllPanelVis(true),onHideAll:()=>setAllPanelVis(false),onClose:()=>setShowPanelManager(false),isDeveloper,globalDisabled:globalDisabledPanels,onToggleGlobal:toggleGlobalDisabled}),
+    showPanelManager&&h(PanelManagerPanel,{vis:panelVis,perm,sees:seesPanel,onToggle:togglePanelVis,onShowAll:()=>setAllPanelVis(true),onHideAll:()=>setAllPanelVis(false),onClose:()=>setShowPanelManager(false),isDeveloper,globalDisabled:globalDisabledPanels,onToggleGlobal:toggleGlobalDisabled}),
     // PerformanceCalculator render line — RETIRED (dispatch #199, 2026-08-28): see
     // perfReviewsEntry above and the perf-calc modal handler.
     // MetricCorrelationExplorer render line — RETIRED (dispatch #195, 2026-08-28): see

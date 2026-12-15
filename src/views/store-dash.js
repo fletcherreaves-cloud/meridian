@@ -2760,7 +2760,7 @@ function RankingTab({stores, ds, settings, defaultMetric, onSelectStore}) {
       qual[loc]=lyQuality(ds,loc,DR);
     });
     return {gcVsLYMap:pct,gcLyQualityMap:qual};
-  },[stores,ds.laborRows,ds.qsrActSummaryRows,DR.s,DR.e]);
+  },[stores,ds.laborRows,ds.qsrActSummaryRows,ds.qsrActLyRows,DR.s,DR.e]);
 
   // Quick date presets for Rankings
   const DR_PRESETS=[

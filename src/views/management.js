@@ -806,7 +806,7 @@ function Settings({settings, onUpdate, onClose, userRole, isDeveloper, onClearAl
         div({style:{width:140,flexShrink:0,borderRight:'.5px solid var(--bdr)',
           background:'var(--surf2)',padding:'8px 0',overflowY:'auto'}},
           ...[['org-identity','🏢 Organization'],['forecast','📐 Forecast'],['labor','👥 Labor'],
-              ['metrics','📊 Metrics'],['operators','🏢 Operators'],['dos','🏛 DOs'],['supervisors','🗂 Patches'],['gms','👔 GMs'],['roles','🧑‍💼 Roles'],['oms','⚙ OMs'],['store-status','🔁 Store Status'],
+              ['metrics','📊 Metrics'],['operators','🏢 Operators'],['dos','🏛 DOs'],['supervisors','🗂 Patches'],['gms','👔 GMs'],['roles','🧑‍💼 Staff assignments'],['oms','⚙ OMs'],['store-status','🔁 Store Status'],
               ['location-groups','🔧 Custom Groups'],
               ['store-notes','📍 Store Notes'],
               ...(onOpenAdmin?[['users','👥 Users']]:[]),

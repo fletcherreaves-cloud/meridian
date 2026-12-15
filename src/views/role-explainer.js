@@ -18,7 +18,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { PANELS, SECTIONS } from '../app/panel-registry.js';
-import { PERMISSION_GROUPS, getRoleById, hasPermission, isPanelEnabledForRole } from '../engine/permissions.js';
+import { PERMISSION_GROUPS, getRoleById, hasPermission, canSeePanel } from '../engine/permissions.js';
 import { altitudeForRole } from '../engine/curated-home.js';
 import { STORE_NAMES, sName } from '../constants.js';
 
@@ -49,8 +49,7 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
   // the pre-override formula when no `seesPanel` prop is passed, so a caller/test that predates
   // this change (or a future render site that doesn't have the full App.js override state in
   // scope) still gets a sane, non-crashing answer.
-  const sees = seesPanel || ((p) =>
-    (!p.perm || hasPermission(userRole, p.perm, orgRoles)) && isPanelEnabledForRole(p.id, userRole, orgRoles));
+  const sees = seesPanel || ((p) => canSeePanel(p, { roleId: userRole, roles: orgRoles }));
 
   const grantedGroups = React.useMemo(() => PERMISSION_GROUPS
     .map(g => ({ group: g.group, items: g.items.filter(it => hasPermission(userRole, it.key, orgRoles)) }))
