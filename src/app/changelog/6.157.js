@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.157', date:'2026-12-16', changes:[
+export default {version:'6.157', date:'2026-12-15', changes:[
   'Owner decisions on the role/panel bundles (follow-up to v6.154). Panels the first bundle cut handed to some roles '
   + 'are reverted to "keep it as it is currently": GM no longer gains proj, ranking, top-bottom, labor-opportunity-cost, '
   + 'lfz-gap, the forecast reports or the trend reports; Area Supervisor no longer gains above-store, district-lens or '

@@ -615,7 +615,10 @@ export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onC
   const holdCtx = React.useContext(PanelHoldContext);
   const allowed = SCHED_TABS.filter(t => (!perm || perm(t.perm)) && !tabHiddenByHold(holdCtx, t.panelId));
   const first = (allowed[0] && allowed[0].id) || 'scheduling';
-  const [tab, setTab] = useState(initialTab && allowed.some(t => t.id === initialTab) ? initialTab : first);
+  const [tabSel, setTab] = useState(initialTab && allowed.some(t => t.id === initialTab) ? initialTab : first);
+  // Clamp: if the hold list arrives AFTER mount (cold device, before the org_config sync) and the user is
+  // already on a tab that just became held, fall back to the first allowed tab instead of rendering it.
+  const tab = allowed.some(t => t.id === tabSel) ? tabSel : first;
   const common = { ds, stores, settings, onClose, embedded: true, onPayEventSaved, userRole, isDeveloper };
   const active =
     tab === 'analytics' ? h(LaborAnalyticsPanel, common) :
