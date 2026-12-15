@@ -801,11 +801,19 @@ function TodayPaceCard({date, darRows}) {
 
   React.useEffect(() => {
     if(sharedMatch || !supabase) return; // shared data covers this date
+    // withDarAutoFallback (dispatch 2026-12-14 sweep) -- this own-fetch path only runs when
+    // `briefDate` differs from the shared darRows date (always 'today' per App.js's refreshDar),
+    // i.e. whenever the owner picks a different date on Morning Brief's own date field. Every
+    // such date since 2026-11-16 falls inside QSRSoft's DAR compliance pause (CLAUDE.md) and this
+    // fetch had zero fallback -- "Today's District Pace" would silently never render for any
+    // picked date since the pause, the same class useBriefDarByLoc's own fix (just below) already
+    // closed for the rest of this panel. Same 3-tier chain (LifeLenz DAR, then dar_rows manual).
     supabase.from('qsr_daily_activity')
       .select('hour_slot,dt,product_sales,mean_sales,proj_sales_dollars,ly_product_sales')
       .eq('dt', targetDate)
       .order('hour_slot')
-      .then(({data}) => setOwnRows(data || []));
+      .then(({data}) => withDarAutoFallback(data || [], { startDt: targetDate, endDt: targetDate }))
+      .then(rows => setOwnRows(rows || []));
   }, [targetDate, sharedMatch]);
 
   if(!rows) return h('div',{style:{padding:'10px 14px',background:'var(--surf2)',borderRadius:8,
@@ -1412,7 +1420,7 @@ function storeDistance(locA, locB) {
 // Fixed 2026-09-03.
 function regionalRadius(loc){return getStoreOrg(loc)==='emerald'?80:150;}
 
-export { computeMorningBrief, getLatestBriefDate, MorningBriefPanel, StoreBriefCard, buildBriefHTML, getReportRecipients, storeDistance, regionalRadius, STORE_STAFF, CONTACTS, setLiveStoreStaff, setLiveContacts, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM };
+export { computeMorningBrief, getLatestBriefDate, MorningBriefPanel, StoreBriefCard, buildBriefHTML, getReportRecipients, storeDistance, regionalRadius, STORE_STAFF, CONTACTS, setLiveStoreStaff, setLiveContacts, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM, TodayPaceCard };
 // useBriefDarByLoc is already exported inline (export function, above) -- re-exported here isn't
 // needed, but noted for discoverability: it's the shared DAR-aggregation hook both MorningBriefPanel
 // and CuratedHomePanel (views/curated-home.js) call.

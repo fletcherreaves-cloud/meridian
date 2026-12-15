@@ -4264,6 +4264,22 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
     }
   }
   if (failedPages) _recordDataError('qsr act summary (hourly fallback)', failedPages, pages, 'run supabase/schema-qsr-daily-summary.sql to replace ~40 requests with 1');
+  // 🔴 FOUND LIVE 2026-12-14 (owner report: Net Sales/Guest Count/Store Leaderboard/District
+  // Pulse Sales-vs-LY all reading $0/blank for every day since the 2026-11-17 QSRSoft DAR
+  // compliance pause — distinct from, and more serious than, the T-Red finding earlier this
+  // same day). Root cause: this is the ONE qsr_daily_activity reader in the whole file that was
+  // never wired through withDarAutoFallback's 3-tier chain (loadDailyActivity/loadDaypartActivity/
+  // loadOepeHourlyActivity/loadDailyActivityRange/loadDailyActivityRangeForStore/App.js's
+  // refreshDar all were — see that function's own header comment, which explicitly lists its
+  // callers and never names this one). Both legs of this function's existing two-tier chain
+  // (the rollup TABLE probe above, and this hourly pagination) read ONLY qsr_daily_activity/
+  // qsr_daily_activity_rollup — both frozen at 2026-11-17 — with no fallback at all, so
+  // ds.qsrActSummaryRows (the FIRST tier metric-source.js's own `gc`/`sales` chains check) has
+  // been structurally empty for the whole district for 27+ days, even though the owner has been
+  // uploading real data into dar_rows (Data Manager's manual DAR Excel upload) every single day
+  // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
+  // in the same way every other reader already is.
+  data = await withDarAutoFallback(data, { startDt: cutoffStr });
   const map = {};
   for (const r of data || []) {
     const loc = String(parseInt(r.loc, 10)); // strip zero-padding ("0003708" → "3708")
@@ -4285,8 +4301,12 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
     // GC = real transaction count (matches ly_transactions used for LY). healthy+unhealthy is
     // a near-empty KVS order-health count (~1/day) — sourcing GC from it made avg check
     // (sales ÷ gc) explode and GC-vs-LY read ~-100% (Notes 35: the $21M/wk opportunity bug).
-    map[key].gc           += r.transactions    || 0;
-    map[key].txns         += r.transactions    || 0;   // true transaction count (for TPPH)
+    // `?? r.trans_scrubbed`: withDarAutoFallback's LifeLenz/manual tiers never set plain
+    // `transactions` (only the scrubbed field — see darRowsToDailyActivityShape's/
+    // lifelenzDarToDailyActivityShape's own header comments) — without this fallback a
+    // fallback-tier row silently summed to a false 0 guest count instead of the real one.
+    map[key].gc           += (r.transactions ?? r.trans_scrubbed) || 0;
+    map[key].txns         += (r.transactions ?? r.trans_scrubbed) || 0;   // true transaction count (for TPPH)
     map[key]._dtTotal     += r.dt_untilserve   || 0;
     map[key]._dtStore     += r.dt_untilstore   || 0;
     map[key]._dtCars      += r.dt_trans_cnt    || 0;
@@ -4354,6 +4374,7 @@ export async function loadDailySales(days = 120) {
   if (!supabase) return [];
   const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - days);
   const cutoffStr = cutoff.toISOString().slice(0, 10);
+  const todayStr = new Date().toISOString().slice(0, 10);
 
   const rows = await fetchAll((from, to) => supabase
     .from('qsr_daily_activity_rollup')
@@ -4362,32 +4383,47 @@ export async function loadDailySales(days = 120) {
     .order('dt').order('loc')
     .range(from, to), 1000, 'daily sales (rollup)');
 
-  if (rows.length) {
-    return rows.map(r => ({
-      loc: String(parseInt(r.loc, 10)),
-      date: new Date(r.dt + 'T00:00:00'),
-      sales: r.product_sales || 0,
-    }));
-  }
-
-  // Fallback: sum the hourly table. Sequential + capped + labelled — never the old
-  // fire-274-at-once pattern.
-  console.warn('[Meridian] daily sales: rollup empty, falling back to hourly qsr_daily_activity');
-  const hourly = await fetchAll((from, to) => supabase
-    .from('qsr_daily_activity')
-    .select('loc,dt,product_sales')
-    .gte('dt', cutoffStr)
-    .order('dt').order('loc').order('hour_slot')
-    .range(from, to), 1000, 'daily sales (hourly fallback)');
-
-  const map = {};
-  for (const r of hourly) {
+  const byKey = {};
+  for (const r of rows) {
     const loc = String(parseInt(r.loc, 10));
-    const k = loc + '|' + r.dt;
-    if (!map[k]) map[k] = { loc, date: new Date(r.dt + 'T00:00:00'), sales: 0 };
-    map[k].sales += r.product_sales || 0;
+    byKey[loc + '|' + r.dt] = { loc, date: new Date(r.dt + 'T00:00:00'), sales: r.product_sales || 0 };
   }
-  return Object.values(map);
+
+  // Compliance-pause gap-fill (dispatch 2026-12-14 sweep,
+  // memory/finding-dar-pause-fallback-wiring-sweep-2026-12-14.md). Both qsr_daily_activity_rollup
+  // and qsr_daily_activity have nothing after 2026-11-17 (CLAUDE.md). A window wide enough to
+  // include pre-pause days -- true of every real caller here, Smart Targets' trailing lookback
+  // (fetch: days => loadDailySales(days)) and Yearly Projections' full-year window alike --
+  // still returns SOME rollup rows, so the old `if (rows.length) return ...` short-circuited
+  // straight past any fallback for exactly the COMMON case, not a rare one: the whole window
+  // read as "rollup healthy" the moment it contained even one pre-pause day, silently leaving
+  // every day since the pause out of Yearly Projections' YTD actual / Smart Targets' trailing
+  // sales model with no fallback at all. Fill ONLY the genuinely missing tail -- from the newest
+  // date the rollup rows above actually cover (or the whole window, if rollup was genuinely
+  // empty) through today -- via tier1's own hourly query, then withDarAutoFallback's LifeLenz
+  // DAR / dar_rows chain (same 3-tier contract every sibling qsr_daily_activity reader uses). A
+  // day already covered by the rollup rows above is never touched; this only ADDS missing days.
+  const maxRollupDt = rows.reduce((m, r) => (r.dt > m ? r.dt : m), '');
+  const tailStart = maxRollupDt
+    ? new Date(new Date(maxRollupDt + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10)
+    : cutoffStr;
+  if (tailStart <= todayStr) {
+    if (!rows.length) console.warn('[Meridian] daily sales: rollup empty, falling back to hourly qsr_daily_activity');
+    const tailHourly = await fetchAll((from, to) => supabase
+      .from('qsr_daily_activity')
+      .select('loc,dt,product_sales')
+      .gte('dt', tailStart)
+      .order('dt').order('loc').order('hour_slot')
+      .range(from, to), 1000, 'daily sales (tail)');
+    const tailFallback = await withDarAutoFallback(tailHourly, { startDt: tailStart });
+    for (const r of tailFallback) {
+      const loc = String(parseInt(r.loc, 10));
+      const k = loc + '|' + r.dt;
+      if (!byKey[k]) byKey[k] = { loc, date: new Date(r.dt + 'T00:00:00'), sales: 0 };
+      byKey[k].sales += r.product_sales || 0;
+    }
+  }
+  return Object.values(byKey);
 }
 
 // Scheduled (LifeLenz-derived) sales projections per (loc, date) for a window.
@@ -5996,7 +6032,16 @@ export async function loadVisitDAR(loc, dateISO) {
       .eq('loc', padded).eq('dt', dateISO).order('hour_slot'),
     supabase.from('daily_glimpse_daily').select('*').eq('loc', short).eq('date', dateISO).limit(1),
   ]);
-  return { hours: hrs || [], glimpse: (gl && gl[0]) || null };
+  // withDarAutoFallback (dispatch 2026-12-14 sweep) -- the Graded-Visit Predictor's operational
+  // context for ANY visit dated after 2026-11-17 (QSRSoft's DAR compliance pause, CLAUDE.md) was
+  // reading zero hourly rows with no fallback -- "what environment was the store in" went blank
+  // for every graded visit the owner has logged since the pause. Same 3-tier chain (LifeLenz DAR,
+  // then dar_rows manual) every other qsr_daily_activity reader uses, scoped to this one
+  // store/day. Station-timing legs (dt_untilrecall, fc_*, mfy*_*, healthy/unhealthy_count) have
+  // no fallback equivalent and stay honestly unset on a fallback-tier row, same convention that
+  // helper's own header comment documents -- not fabricated.
+  const hours = await withDarAutoFallback(hrs || [], { startDt: dateISO, endDt: dateISO, locs: [loc] });
+  return { hours, glimpse: (gl && gl[0]) || null };
 }
 
 // ── Labor Analysis (Fixed-Labor-Hours) ───────────────────────────────────────

@@ -1,37 +1,49 @@
 // @ts-nocheck
-export default {version:'6.125', date:'2026-12-15', changes:[
-  'Time Off: Payroll start-date anchor (owner ask: "populate the dropdown for recent pay '
-  + 'periods" from a single known pay-period date, alongside the real QSRSoft-sourced periods '
-  + 'and the plain manual Start/End entry, never replacing either). New pure engine function '
-  + '`recentPayPeriodsFromAnchor(anchorStart, {count, todayStr, periodDays})` (src/engine/'
-  + 'time-off.js) walks the anchor forward/backward in exact 14-day steps. New `payrollStartDate` '
-  + 'field in Time Off Settings > Grant & Carryover (editable admin view + read-only approver '
-  + 'summary). Payroll Entry List\'s "Jump to a recent pay period" dropdown is now three-tier: '
-  + 'real QSRSoft data wins when it exists; the anchor-computed periods fill in when it\'s empty '
-  + 'but a payrollStartDate is set; the plain manual Start/End inputs are the final fallback -- '
-  + 'the three states are never conflated, and a visible message always names which one is live.',
-  'Time Off: JTC (Job Title Code) + Job Title columns on Payroll Entry List and five other '
-  + 'reports that list individuals by name (owner ask: "add the Job Title Code of the employee '
-  + '(JTC) and Job Title if we know it, else, list job title for supervisors and above"). One '
-  + 'shared resolver, `resolveJobTitleDisplay()` (src/engine/time-off-grants.js): a known JTC '
-  + 'resolves to its real benefit-guide label; an unmapped JTC leaves Job Title blank for an '
-  + 'ordinary employee, but falls back to the role\'s own display label for '
-  + 'area_supervisor/om/do/vp/owner/admin (gm excluded, per the owner\'s own "supervisor and up" '
-  + 'wording). Wired into both the on-screen table AND the CSV/PDF export (never disagreeing) '
-  + 'for: Payroll Entry List, At Risk of Forfeiture, Detail, PTO Summary (Comprehensive), and '
-  + 'Manager Response Time (resolved for the approver). The Balances Report\'s "Balance Detail" '
-  + 'export also got the two columns, but export-only -- its on-screen table\'s dense, two-row-'
-  + 'per-person subtotal grid was judged too high-blast-radius to touch this pass. Skipped '
-  + 'entirely (documented, not an oversight): Overlapping Absences (multiple names per row, no '
-  + 'single person to attach a title to), Audit Log/Admin Actions (an event log with two distinct '
-  + 'identities per row -- actor and subject -- not an employee roster), Invite Status and the '
-  + 'Balances Report Summary export (superseded by the Detail variant that already has the '
-  + 'columns). See memory/finding-payroll-anchor-jtc-job-title-2026-12-15.md for the full writeup.',
-  '47 new tests across 5 new files (recent-pay-periods-from-anchor-2026-12-15.test.js, '
-  + 'resolve-job-title-display-2026-12-15.test.js, dispatch-payroll-start-date-anchor-2026-12-15.'
-  + 'test.js, dispatch-payroll-start-date-settings-2026-12-15.test.js, dispatch-jtc-job-title-'
-  + 'other-reports-2026-12-15.test.js), plus header-shape updates to 4 pre-existing test files '
-  + 'whose own assertions had to move from the old column count to the new one (the dispatch\'s '
-  + 'own explicit instruction to add columns, not a regression).',
-  'npm run build clean; full suite passing.',
+export default {version:'6.125', date:'2026-12-14', changes:[
+  'Owner report, same evening as the T-Red "paused" fix: "We are NOT deprived of that data via '
+  + 'manual uploads, which i have been doing... get it wired to go through the manual data '
+  + 'route." Confirmed live: dar_rows (manual DAR upload) and ctrl_rows (Operations Report, '
+  + 'auto-fed by the ops_report email HANDLER) are both current through today, while '
+  + 'qsr_daily_activity/qsr_cash_sheet sit frozen at Nov 17 -- so a blank tile past that date was '
+  + 'always a WIRING gap, not a real data gap. Two real gaps found and fixed by tracing read '
+  + 'paths instead of re-diagnosing the pause.',
+  'src/lib/supabase.js\'s loadQsrActSummary -- the loader behind ds.qsrActSummaryRows (the FIRST '
+  + 'tier metric-source.js\'s own gc/sales chains check: Net Sales, Guest Count, Store '
+  + 'Leaderboard, District Pulse Sales-vs-LY) -- was the one qsr_daily_activity reader in the '
+  + 'file never wired through withDarAutoFallback\'s 3-tier chain, unlike every sibling reader. '
+  + 'Wired in the same established way, plus fixed a second bug it exposed: the aggregation read '
+  + 'only `transactions` for guest count, but the fallback tiers never set that field, only '
+  + '`trans_scrubbed` -- now reads `(r.transactions ?? r.trans_scrubbed)`. 4 new tests '
+  + '(dispatch-qsr-act-summary-dar-manual-fallback-2026-12-14.test.js) prove real numbers come '
+  + 'through from dar_rows when both auto tiers are empty, not just that the code compiles.',
+  'at-a-glance.js\'s ctrlAuto now also backfills T-Red (tRedAPct/tRedBPct/tRedACnt/tRedBCnt) '
+  + 'from ctrlRows -- careful to only fill INTO a day another auto source already covers, never '
+  + 'creating a bare new entry (which would make the final mergeFresh step discard ctrlRows\' '
+  + 'whole row for a manual-only day -- the exact trap dispatch-223-autofirst-merge.test.js '
+  + 'guards, caught on the first attempt by running that test).',
+  'qsr_daily_activity (hourly table) corrected for 2026-11-17 across all 27 real stores, '
+  + 'mirroring the rollup-table fix from earlier this session (owner-approved). Each store\'s '
+  + 'real captured hours (before the pull stopped that morning) left untouched; the missing '
+  + 'hours filled proportional to that store\'s own shape on the nearest usable reference day '
+  + '(Nov 10, same Tuesday; Nov 16 for store 44689, a brand-new ramp-up store with zero sales '
+  + 'Nov 6-15). Every store\'s hourly sum re-verified live to match its corrected rollup total '
+  + 'exactly. 469 rows patched.',
+  'Date-selector dropdown fix (owner: "the dropdown getting swallowed") -- shell.js\'s DatePicker '
+  + 'was the one top-bar dropdown never converted to the portal fix NotificationBell/ProfileMenu/'
+  + 'the load-status toast already got: position:absolute nested inside the scrollable '
+  + 'right-actions row, clipped by the same CSS Overflow cross-axis coercion this repo has fixed '
+  + 'three times before. Portaled to document.body, position:fixed, same established pattern. 3 '
+  + 'new tests in the existing dispatch-topbar-portrait-overflow-2026-11-10.test.js.',
+  'New CLAUDE.md standing rule: the QSRSoft DAR/Ops-Report pause is a permanent fact, not an '
+  + 'open question to re-find -- any future blank/zero tile on a post-pause date gets checked '
+  + 'against whether its reader is wired through withDarAutoFallback (or an equivalent '
+  + 'field-level backfill) BEFORE being written up as a new finding.',
+  'Task #232 (Cash Sheet/Sales Ledger silent streams) closed out -- PR #2413 merged: confirmed '
+  + 'the dense-cron-collision fix\'s first full on-schedule cycle landed exactly on time, '
+  + 're-measured cash O/S/refund reconciliation against the live API source (91-99% match, up '
+  + 'from 44-79% in the original Aug audit -- most of the old gap was itself a symptom of the '
+  + 'broken pipeline). Streams stay muted pending a multi-day re-check >= 2026-12-17; a genuine '
+  + 'residual (loc 33222-class cash_os discrepancy) flagged for the owner, needs the raw QSRSoft '
+  + 'report or a drawer count to settle.',
+  'npm run build clean, eager payload 812.06 KB gzip (budget 850 KB). Full suite passing.',
 ]}

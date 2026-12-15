@@ -103,7 +103,22 @@ const ROOT = 'src/views';
 // was never counted) both already established as acceptable here -- it answers "is there enough
 // history," never reads a metric VALUE from the raw row. See
 // dispatch-onepager-vsly-window-widen-2026-10-13.test.js.
-const CEILING = 139;
+// 2026-12-14: +2 -- at-a-glance.js's ctrlAuto gained a new `ds?.ctrlRows` read (the T-Red
+// paused-vs-zero fix, same session) to backfill tRedAPct/tRedACnt/tRedBPct/tRedBCnt from the
+// ops_report email-parse pipeline (ctrlRows is no longer manual-upload-only -- it's auto-fed
+// daily since the 2026-11-30 HANDLER, confirmed live fresh through 2026-12-13, vs qsr_cash_sheet
+// frozen at 2026-11-17). This is the SAME category ctrlAuto's own pre-existing reads of
+// glimpseRows/cashRows/opsCashRows/qsrActSummaryRows/opsLaborRows already are (building the
+// auto-first MERGE other code then reads through) -- those don't match this ratchet's 3-field
+// regex, so they were never counted, but ctrlRows is one of the 3 tracked fields and this is a
+// genuine new site, not a false positive. Not a panel reading a raw row to shortcut a metric
+// value -- ctrlSec (the actual panel-facing consumer) still reads only through ctrlEffective's
+// already-merged rows, unchanged. The count is +2, not +1 -- the new loop itself is one site,
+// and ctrlAuto's own useMemo dependency array gained a second `ds?.ctrlRows?.length` entry
+// (correctness requirement: the memo must re-run when ctrlRows changes) which also matches this
+// ratchet's plain-text regex. Caught by independently recomputing the real count rather than
+// trusting a one-line mental diff -- this file's own standing rule.
+const CEILING = 141;
 
 const PATTERN = /\bds\??\.(laborRows|ctrlRows|opsRows)\b/g;
 

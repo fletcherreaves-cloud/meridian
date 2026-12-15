@@ -7,7 +7,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { qualifiesForRestricted, searchTerms, buildMemorySearchResult } from './memory-kb.js';
 import { aggregateLifelenzLabor, LIFELENZ_LABOR_NOTE } from './lifelenz-labor-agg.js';
-import { aggregateLaborSummary, LABOR_SUMMARY_NOTE } from './labor-summary-agg.js';
+import { aggregateLaborSummary, LABOR_SUMMARY_NOTE, ACT_VS_NEED_PAUSE_NOTE } from './labor-summary-agg.js';
 import { aggregateForecastSnapshots, districtForecastStats, FORECAST_SNAPSHOTS_NOTE } from './forecast-snapshots-agg.js';
 import { fetchAllRows } from './paginate.js';
 import { applyStreamEvent } from './stream-events.js';
@@ -742,13 +742,18 @@ async function runTool(name: string, input: Record<string, unknown>, allowed: Se
     const districtOtDollar = stores.reduce((s, r) => s + r.ot_dollar_total, 0);
 
     const sc = applyScope(stores, allowed);
+    // Dispatch 2026-12-14 sweep -- see ACT_VS_NEED_PAUSE_NOTE's own header comment
+    // (labor-summary-agg.js): no fallback exists for this leg, so name the gap explicitly rather
+    // than let it read as a quietly-zero or quietly-stale figure whenever the rollup table came
+    // back completely empty for the requested window.
+    const notes = rollup.data?.length ? [LABOR_SUMMARY_NOTE] : [LABOR_SUMMARY_NOTE, ACT_VS_NEED_PAUSE_NOTE];
     return JSON.stringify({
       date_range: startDate === endDate ? startDate : `${startDate} to ${endDate}`,
       district_total_ot_dollar: Math.round(districtOtDollar),
       district_store_count: stores.length,
       stores: sc.stores,
       ...(sc.restricted ? { access: 'restricted', hidden_stores: sc.hidden, scope_note: SCOPE_NOTE } : {}),
-      note: LABOR_SUMMARY_NOTE,
+      note: notes.join(' '),
     });
   }
 

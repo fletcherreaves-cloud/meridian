@@ -58,13 +58,31 @@ function DatePicker({value, onChange}) {
   const [activeP, setActiveP] = useState('next_wk');
   const [cs, setCs] = useState(fmtDI(safe.s));
   const [ce, setCe] = useState(fmtDI(safe.e));
-  const ref = useRef(null);
+  // 🔴 FOUND LIVE 2026-12-14 (owner report: the date-selector dropdown "getting swallowed").
+  // Root cause: this was the one dropdown in the top bar's right-actions row that was never
+  // converted to NotificationBell's/ProfileMenu's own portal fix (task #119 / dispatch
+  // 2026-11-10, see ProfileMenu's comment above). `.drp-popup` rendered position:'absolute'
+  // nested INSIDE that row, which has overflowX:'auto' — per the CSS Overflow spec, a
+  // non-'visible' value on one axis forces the OTHER axis to COMPUTE as 'auto' too, even when
+  // that axis is explicitly pinned to 'visible' (the row's overflowY:'visible' pin does not
+  // survive this coercion, same trap documented at that row's own comment). So the popup was
+  // clipped to the row's own box — exactly the "one line visible, rest swallowed" symptom.
+  // Fixed the same way as Bell/Profile: portal to document.body, positioned from the toggle's
+  // own screen coordinates (position:'fixed', not 'absolute' — unaffected by any ancestor's
+  // overflow). The outside-click-to-close mechanism switches from a document 'mousedown'
+  // listener (which checked DOM containment under `ref` — broken once the popup portals OUTSIDE
+  // that subtree, since every click inside it would misread as "outside" and instantly close)
+  // to the same full-screen backdrop click-catcher Bell/Profile already use.
+  const toggleRef = useRef(null);
+  const [coords, setCoords] = useState(null);
 
-  useEffect(() => {
-    const handler = e => { if(ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
+  const toggle = () => {
+    if (!open && toggleRef.current) {
+      const r = toggleRef.current.getBoundingClientRect();
+      setCoords({ top: r.bottom + 6, right: window.innerWidth - r.right });
+    }
+    setOpen(o => !o);
+  };
 
   const applyPreset = p => {
     const r = p.fn(); setActiveP(p.id);
@@ -85,28 +103,34 @@ function DatePicker({value, onChange}) {
   const badgeCls = mode==='future'?'badge-fut':mode==='past'?'badge-hist':'badge-mix';
   const modeLabel = mode==='future'?'PROJ':mode==='past'?'HIST':'MIXED';
 
-  return div({className:'drp', ref},
-    btn({className:'drp-btn', onClick:()=>setOpen(o=>!o)},
+  return div({className:'drp', ref:toggleRef},
+    btn({className:'drp-btn', onClick:toggle},
       span(null,'📅'),
       span(null, safe.label||fmtRng(safe.s,safe.e)),
       span({style:{opacity:.5,fontSize:'10px'}}, ' ('+days+'d)'),
       span(null,' ▾')
     ),
-    open && div({className:'drp-popup'},
-      div({className:'drp-presets'},
-        DATE_PRESETS.map(p => btn({key:p.id, className:'drp-pre'+(activeP===p.id?' on':''), onClick:()=>applyPreset(p)}, p.l))
+    open && coords && createPortal(
+      div(null,
+        div({ onClick: () => setOpen(false), style: { position: 'fixed', inset: 0, zIndex: 200 } }),
+        div({className:'drp-popup', style:{position:'fixed', top:coords.top, right:coords.right, zIndex:201}},
+          div({className:'drp-presets'},
+            DATE_PRESETS.map(p => btn({key:p.id, className:'drp-pre'+(activeP===p.id?' on':''), onClick:()=>applyPreset(p)}, p.l))
+          ),
+          div({className:'drp-custom'},
+            h('label',null,'From'),
+            inp({type:'date', value:cs, onChange:e=>setCs(e.target.value)}),
+            h('label',null,'To'),
+            inp({type:'date', value:ce, onChange:e=>setCe(e.target.value)}),
+            btn({className:'btn btn-a btn-sm', onClick:applyCustom}, 'Apply')
+          ),
+          div({className:'drp-foot'},
+            span({className:'drp-foot-l'}, fmtRng(safe.s,safe.e)+' · '+days+' day'+(days!==1?'s':'')),
+            span({className:'badge-fut '+badgeCls, style:{padding:'2px 7px',borderRadius:'99px',fontSize:'9px',fontWeight:700}}, modeLabel)
+          )
+        )
       ),
-      div({className:'drp-custom'},
-        h('label',null,'From'),
-        inp({type:'date', value:cs, onChange:e=>setCs(e.target.value)}),
-        h('label',null,'To'),
-        inp({type:'date', value:ce, onChange:e=>setCe(e.target.value)}),
-        btn({className:'btn btn-a btn-sm', onClick:applyCustom}, 'Apply')
-      ),
-      div({className:'drp-foot'},
-        span({className:'drp-foot-l'}, fmtRng(safe.s,safe.e)+' · '+days+' day'+(days!==1?'s':'')),
-        span({className:'badge-fut '+badgeCls, style:{padding:'2px 7px',borderRadius:'99px',fontSize:'9px',fontWeight:700}}, modeLabel)
-      )
+      document.body,
     )
   );
 }
