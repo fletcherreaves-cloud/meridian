@@ -209,9 +209,12 @@ describe('AdminReportsTab -- "Balances Report" (owner ask, 2026-12-07: polished,
     await click(btn);
     expect(exportReportCSV).toHaveBeenCalledTimes(1);
     const { headers, rows } = exportReportCSV.mock.calls[0][0];
-    expect(headers).toEqual(['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available']);
+    // Updated 2026-12-14/15 (JTC + Job Title columns dispatch) -- 'JTC'/'Job Title' appended;
+    // blank here since this fixture's roster/profileRosterDates/benefitTiers carry no job-title
+    // data for Alex Rivera.
+    expect(headers).toEqual(['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available', 'JTC', 'Job Title']);
     const p1Vac = rows.find(r => r[0] === 'Alex Rivera' && r[2] === 'Vacation');
-    expect(p1Vac).toEqual(['Alex Rivera', '3708 — Ardmore-Broadway', 'Vacation', 10, 2, 2, 0, 10]);
+    expect(p1Vac).toEqual(['Alex Rivera', '3708 — Ardmore-Broadway', 'Vacation', 10, 2, 2, 0, 10, '', '']);
   });
 
   it('"⬇ Balance Detail (PDF)" calls exportReportPDF with the same headers/rows as the CSV export, plus title/subtitle naming the scope and year', async () => {

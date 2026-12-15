@@ -115,7 +115,9 @@ describe('timeOffComprehensiveReportRows', () => {
     ];
     const report = timeOffComprehensiveReport({ balances, policies, requests, year, asOfDate: '2026-01-01' });
     const { headers, rows } = timeOffComprehensiveReportRows(report, { nameOf, storeLabelOf, generatedAt: 'Dec 8, 2026' });
-    expect(headers).toEqual(['Name', 'Store', 'Vacation Avail', 'Vacation Used YTD', 'PTO Avail', 'PTO Used YTD', 'At-Risk Days', 'Upcoming (count)', 'Next Scheduled', 'Denied YTD']);
+    // Updated 2026-12-14/15 (JTC + Job Title columns dispatch) -- 'JTC'/'Job Title' appended;
+    // every pre-existing column/index below is unaffected since they're appended at the end.
+    expect(headers).toEqual(['Name', 'Store', 'Vacation Avail', 'Vacation Used YTD', 'PTO Avail', 'PTO Used YTD', 'At-Risk Days', 'Upcoming (count)', 'Next Scheduled', 'Denied YTD', 'JTC', 'Job Title']);
     const p1Row = rows.find(r => r[0] === 'Alex Rivera');
     expect(p1Row[1]).toBe('Freeport');
     expect(p1Row[6]).toBeCloseTo(13, 5); // at-risk days
