@@ -6,9 +6,9 @@
 // communication, not a one-off export. Print/CSV follow the same printHtml pattern smart-
 // targets.js and the One-Pager panels already use (see utils/print-html.js).
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, locationScopeLabel, useCustomLocationGroups } from '../components/PanelControls.js';
 import { escapeHtml } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet } from '../lib/supabase.js';
@@ -104,7 +104,35 @@ function SortableTh({ col, label, align, sort, onSort }) {
   }, label, active ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '');
 }
 
-function PeriodSection({ period, metric, rankMode, priorPoints }) {
+// The "All Locations | Top 25% | Top 50% | Bottom 50% | Bottom 25%" control is NOT a location
+// picker -- it is a RANKING filter on the per-store rows already inside the chosen location scope
+// (rankFilterRows keeps the stores whose percentile for this metric falls in the chosen band).
+// Owner, live 2026-12-15: it read as a second location picker ("there are 2 location pickers on
+// this panel"), mostly because its first pill was literally labelled "All Locations" and it sat
+// in the header row next to the real picker, in the same pill style. Now: a labelled "Show:"
+// segmented control in the table toolbar (one joined group, not loose pills), with the first
+// option reading "All ranks". The engine's RANK_MODES ids/labels are untouched; only the label
+// shown here differs.
+const RANK_LABEL = { all: 'All ranks' };
+function RankFilter({ rankMode, setRankMode, scopeLabel }) {
+  return div({ 'data-rank-filter': 'true', style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+    span({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Show:'),
+    div({ role: 'group', 'aria-label': 'Filter stores by rank', style: { display: 'inline-flex', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', overflow: 'hidden', maxWidth: '100%', flexWrap: 'wrap' } },
+      ...RANK_MODES.map((rm, i) => btn({
+        key: rm.id, type: 'button', 'aria-pressed': rankMode === rm.id, onClick: () => setRankMode(rm.id),
+        style: {
+          padding: '4px 11px', border: 'none', borderLeft: i ? '.5px solid var(--bdr)' : 'none', borderRadius: 0,
+          background: rankMode === rm.id ? 'var(--adim)' : 'transparent', color: rankMode === rm.id ? 'var(--amber)' : 'var(--text2)',
+          fontSize: 11, fontWeight: rankMode === rm.id ? 700 : 400, cursor: 'pointer',
+        },
+      }, RANK_LABEL[rm.id] || rm.label))),
+    span({ style: { fontSize: 10, color: 'var(--text3)' } }, 'ranked within ' + scopeLabel),
+  );
+}
+
+const combinedLabel = (scopeLabel) => (!scopeLabel || scopeLabel === 'All stores' ? 'All Locations' : scopeLabel);
+
+function PeriodSection({ period, metric, rankMode, priorPoints, scopeLabel }) {
   const { useState } = React;
   const [sort, setSort] = useState(null); // null = natural rank order
   const onSort = (col) => setSort(s => (s?.col === col ? { col, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: 'asc' }));
@@ -118,7 +146,8 @@ function PeriodSection({ period, metric, rankMode, priorPoints }) {
       div({ style: { display: 'flex', alignItems: 'center', gap: 14 } },
         h(MiniTrend, { points: priorPoints, direction: metric.direction }),
         div({ style: { textAlign: 'right' } },
-          div({ style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'All Locations'),
+          // The combined figure is for the stores IN SCOPE -- it read "All Locations" even when the picker was narrowed to 3 stores.
+          div({ style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } }, combinedLabel(scopeLabel)),
           div({ style: { fontSize: 20, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' } }, fmtTrendValue(period.combined, metric.unit)),
         ),
       ),
@@ -149,7 +178,7 @@ function exportCSV(metric, sections, scopeLabel) {
   const lines = [`Performance Trends — ${metric.label} (${scopeLabel})`, ''];
   for (const period of sections) {
     lines.push(`${period.label} (${period.s} to ${period.e})`);
-    lines.push(`All Locations,${fmtTrendValue(period.combined, metric.unit)}`);
+    lines.push(`${combinedLabel(scopeLabel).replace(/,/g, ' ')},${fmtTrendValue(period.combined, metric.unit)}`);
     lines.push('Rank,Loc #,Location,Value,Percentile');
     for (const r of period.rows) lines.push(`${r.rank},${r.loc},${sNameC(r.loc)},${fmtTrendValue(r.value, metric.unit)},${r.pct ?? ''}`);
     lines.push('');
@@ -165,7 +194,7 @@ function exportCSV(metric, sections, scopeLabel) {
 function printReport(metric, sections, scopeLabel) {
   const rowsHtml = sections.map(period => `
     <h3>${escapeHtml(period.label)} <span style="font-weight:400;color:#888;font-size:12px">(${period.s} to ${period.e})</span></h3>
-    <div style="margin:4px 0 8px;font-size:14px"><b>All Locations:</b> ${fmtTrendValue(period.combined, metric.unit)}</div>
+    <div style="margin:4px 0 8px;font-size:14px"><b>${escapeHtml(combinedLabel(scopeLabel))}:</b> ${fmtTrendValue(period.combined, metric.unit)}</div>
     <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:18px">
       <thead><tr style="background:#f3f4f6"><th style="text-align:left;padding:5px 8px;border:1px solid #ddd">Rank</th><th style="text-align:left;padding:5px 8px;border:1px solid #ddd">Loc #</th><th style="text-align:left;padding:5px 8px;border:1px solid #ddd">Location</th><th style="text-align:right;padding:5px 8px;border:1px solid #ddd">${escapeHtml(metric.label)}</th></tr></thead>
       <tbody>${period.rows.map(r => `<tr><td style="padding:4px 8px;border:1px solid #ddd">#${r.rank}</td><td style="padding:4px 8px;border:1px solid #ddd">${escapeHtml(String(r.loc))}</td><td style="padding:4px 8px;border:1px solid #ddd">${escapeHtml(sNameC(r.loc))}</td><td style="text-align:right;padding:4px 8px;border:1px solid #ddd">${fmtTrendValue(r.value, metric.unit)}</td></tr>`).join('')}</tbody>
@@ -334,7 +363,10 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   // (Sales, Guest Count) and identical to combined for 'rate' metrics, which were never affected.
   const combinedTrendPoints = [...sections].reverse().map(p => ({ value: p.pace }));
 
-  const scopeLabel = scopeValue.level === 'all' ? 'All Locations' : scopeValue.level === 'state' ? scopeValue.id + ' Locations' : scopeValue.level === 'patch' ? 'Patch ' + scopeValue.id : sName(scopeValue.id);
+  // One description of the scope for the picker's closed button, the "ranked within" caption, the
+// combined-figure label, and the CSV/print headers. The old inline ternary had no 'multi' branch
+// (the shape the picker has emitted since 2026-11-10) and fell through to sName(undefined).
+const scopeLabel = locationScopeLabel(scopeValue, tree);
 
   // ── Email Summary data (Combined/OK/FL, fixed) ──────────────────────────────────────────
   const allLocs = tree.locs;
@@ -365,13 +397,13 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
         value: metric.key, onChange: e => setMetricKey(e.target.value),
         style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 11, padding: '5px 8px' },
       }, ...TREND_REPORT_METRICS.map(m => h('option', { key: m.key, value: m.key }, m.label))),
+      // collapsed:true (2026-12-15, owner: "the location picker should definitely not be fully
+      // visible. needs to be a dropdown"): ONE button stating the scope, the checklist lives in its popover.
       // multi:true (sweep:panel-contract, 2026-11-10) -- scopedLocs already routes through
       // locationSelectorLocs(scopeValue, tree), which has handled the 'multi' level since
       // 2026-11-02 (see panel-contract.md); no other change needed, same as pricing-engine.js's
       // own Cross-Store Compare conversion.
-      viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
-      viewMode === 'detail' && div({ style: { display: 'flex', gap: 4 } },
-        ...RANK_MODES.map(rm => btn({ key: rm.id, style: _pillStyle(rankMode === rm.id), onClick: () => setRankMode(rm.id) }, rm.label))),
+      viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true, collapsed: true }),
       btn({
         className: 'btn btn-sm', disabled: viewMode === 'detail' && (detailLoading || detailRows == null),
         onClick: () => (viewMode === 'summary' ? exportSummaryCSV(scopeTables) : exportCSV(metric, sections, scopeLabel)),
@@ -398,8 +430,9 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
         ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
           'Loading ~' + Math.round(detailDaysBack / 30) + ' months of history so Two Months Back reflects the full month…')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
+          h(RankFilter, { rankMode, setRankMode, scopeLabel }),
           ...sections.map((period, i) => h(PeriodSection, {
-            key: period.key, period, metric, rankMode,
+            key: period.key, period, metric, rankMode, scopeLabel,
             priorPoints: combinedTrendPoints.slice(0, sections.length - i),
           })),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
