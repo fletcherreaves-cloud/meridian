@@ -2170,18 +2170,103 @@ export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hou
   if (!supabase) return tier1Rows || [];
   const locSet = locs && locs.length ? new Set(locs.map(_unpadLocStr)) : null;
   const slotSet = hourSlots && hourSlots.length ? new Set(hourSlots) : null;
+  const slotOk = (hr) => !slotSet || slotSet.has(hr);
 
-  const llRows = lifelenzDarToDailyActivityShape(await loadLifeLenzDar({ start: startDt, end: endDt, locs }))
-    .filter(r => !slotSet || slotSet.has(r.hour_slot));
-  if (llRows.length) return llRows;
+  // Tier 2 vs tier 3 is chosen PER DATE on COMPLETENESS, not "tier 2 wins whenever it is
+  // non-empty" (v6.147, owner-reported 2026-12-15: Performance Trends Nov -7.47% / Dec -12.51%
+  // against the owner's own Operations Report, which says Nov +2.42% / Dec MTD +4.22%).
+  // Measured live that day: lifelenz_dar is a partial stream on most days -- e.g. 336 of 672
+  // expected (28 stores x 24 hours) rows on 2026-12-07, $132K of a true $297K -- yet it matches
+  // the Operations Report to within $50 on every day it IS complete (672 rows), while dar_rows
+  // (the owner's own daily manual upload) matched the Operations Report to <0.1% on every day
+  // it was checked. The old whole-window rule returned the partial LifeLenz rows for the entire
+  // window the moment ONE row existed, silently discarding the complete manual data.
+  const llAll = lifelenzDarToDailyActivityShape(await loadLifeLenzDar({ start: startDt, end: endDt, locs }));
+  const llByDate = new Map();
+  for (const r of llAll) { const a = llByDate.get(r.dt); if (a) a.push(r); else llByDate.set(r.dt, [r]); }
+  const llLocCount = new Set(llAll.map(r => r.loc)).size;
+  // A date is COMPLETE when LifeLenz carries (almost) every store-hour of the window's stores.
+  const llComplete = (dt) => (llByDate.get(dt) || []).length >= Math.floor(llLocCount * 24 * 0.98);
+  const completeDates = new Set([...llByDate.keys()].filter(llComplete));
 
-  const manualRaw = await loadDarRows({ daysBack: _darManualDaysBack(startDt) });
-  const filtered = manualRaw.filter(r =>
-    _inDarDateWindow(r.date, startDt, endDt)
-    && (!locSet || locSet.has(_unpadLocStr(r.loc)))
-    && (!slotSet || slotSet.has(r.hour))
-  );
-  return darRowsToDailyActivityShape(filtered);
+  // Nothing missing from LifeLenz for the window -> no need to read the (much larger) manual table.
+  const spanCovered = !!(startDt && endDt && llByDate.size
+    && [...llByDate.keys()].sort()[0] <= startDt && [...llByDate.keys()].sort().slice(-1)[0] >= endDt);
+  if (llByDate.size && completeDates.size === llByDate.size && spanCovered) {
+    return llAll.filter(r => slotOk(r.hour_slot));
+  }
+
+  // Manual tier: only dates LifeLenz does NOT fully cover (bounded read; dar_rows carries up to 96
+  // quarter-hour rows per store-day). When LifeLenz has no rows at all this is the old tier-3 read.
+  const manualShaped = await _loadManualDarShaped({
+    startDt, endDt, locSet, skipDates: completeDates,
+  });
+  const manualByDate = new Map();
+  for (const r of manualShaped) { const a = manualByDate.get(r.dt); if (a) a.push(r); else manualByDate.set(r.dt, [r]); }
+
+  const out = [];
+  for (const [dt, rows] of llByDate) {
+    if (completeDates.has(dt) || !manualByDate.has(dt)) out.push(...rows);   // complete, or nothing better exists
+  }
+  for (const [dt, rows] of manualByDate) {
+    if (!completeDates.has(dt)) out.push(...rows);
+  }
+  return out.filter(r => slotOk(r.hour_slot));
+}
+
+// dar_rows, windowed and normalized to hourly end-time slots. Two real shapes live in the table
+// (measured 2026-12-15): hourly uploads (24 slots/day, Nov) and 15-minute uploads (96 slots/day,
+// Dec 1+). Every consumer of this shape expects hourly slots, so quarter-hour rows are collapsed
+// into the hour they end in ("05:15"/"05:30"/"05:45"/"06:00" -> "06:00", the same end-of-interval
+// convention qsr_daily_activity.hour_slot uses). Sales/GC are summed; OEPE/R2P/CTP, which are
+// already-finished per-slot averages, are guest-count-weighted.
+async function _loadManualDarShaped({ startDt, endDt, locSet, skipDates }) {
+  const data = await fetchAll((from, to) => {
+    let q = supabase.from('dar_rows').select('*').order('date', { ascending: false }).range(from, to);
+    q = q.gte('date', startDt || new Date(Date.now() - _darManualDaysBack(startDt) * 86400000).toISOString().slice(0, 10));
+    if (endDt) q = q.lte('date', endDt);
+    return q;
+  }, 1000, 'dar_rows (fallback window)');
+  const raw = (data || []).map(r => ({
+    loc: r.loc, date: new Date(r.date + 'T00:00:00'), hour: r.hour,
+    oepe: r.oepe, oepePk: r.oepe_pk, r2p: r.r2p, ctp: r.ctp, sales: r.sales, gc: r.gc, check: r.check_avg,
+  }));
+  const filtered = raw.filter(r => _inDarDateWindow(r.date, startDt, endDt)
+    && (!locSet || locSet.has(_unpadLocStr(r.loc))));
+  const shaped = darRowsToDailyActivityShape(filtered).filter(r => !(skipDates && skipDates.has(r.dt)));
+  return _collapseManualToHourly(shaped);
+}
+
+function _hourEndSlot(slot) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(slot || ''));
+  if (!m) return slot;
+  const hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+  return String(mm === 0 ? hh : hh + 1).padStart(2, '0') + ':00';
+}
+
+export function _collapseManualToHourly(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = r.loc + '|' + r.dt + '|' + _hourEndSlot(r.hour_slot);
+    const g = groups.get(key); if (g) g.push(r); else groups.set(key, [r]);
+  }
+  const out = [];
+  for (const [key, g] of groups) {
+    const slot = _hourEndSlot(g[0].hour_slot);
+    if (g.length === 1 && g[0].hour_slot === slot) { out.push(g[0]); continue; }
+    const sum = (f) => g.reduce((a, r) => a + (Number(r[f]) || 0), 0);
+    const wavg = (f) => {
+      const w = g.filter(r => r[f] != null && Number(r.trans_scrubbed) > 0);
+      if (w.length) return w.reduce((a, r) => a + r[f] * r.trans_scrubbed, 0) / w.reduce((a, r) => a + r.trans_scrubbed, 0);
+      const v = g.filter(r => r[f] != null); return v.length ? v.reduce((a, r) => a + r[f], 0) / v.length : undefined;
+    };
+    out.push({
+      _src: 'manual', loc: g[0].loc, dt: g[0].dt, hour_slot: slot,
+      product_sales: sum('product_sales'), prod_sales_scrubbed: sum('prod_sales_scrubbed'), trans_scrubbed: sum('trans_scrubbed'),
+      _mdOepeSec: wavg('_mdOepeSec'), _mdR2pSec: wavg('_mdR2pSec'), _mdCtpSec: wavg('_mdCtpSec'),
+    });
+  }
+  return out;
 }
 
 // ── Pay-rate history (owner request 2026-10-15) ───────────────────────────────────────────────
