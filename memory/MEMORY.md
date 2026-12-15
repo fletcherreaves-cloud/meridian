@@ -4818,3 +4818,4 @@ not estimated. That pass indexed the 61 most load-bearing (see "📇 Previously 
 is the expected state right now; treat the printed count as a floor on what a future indexing
 pass still owes, not evidence the index is broken. An index nobody can verify drifts back — run
 this, don't trust the habit of "I added it."*
+- [finding-dar-fallback-per-date-completeness-2026-12-15](finding-dar-fallback-per-date-completeness-2026-12-15.md) — withDarAutoFallback picks LifeLenz vs dar_rows per DATE on completeness; owner's Ops Reports as ground truth; 15-min dar_rows collapse; Dec 12-14 dar_rows overlay open
