@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { attachFindingMeta } from './finding-rules.js';
-import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, DEF_SETTINGS, whoRan } from '../constants.js';
+import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, DEF_SETTINGS, whoRan } from '../constants.js';
 import { dKey, addD } from '../utils/date.js';
 import { bLocIdx, compute6wk, locRows } from '../engine/forecast.js';
 import { matchedVsLY } from './vs-ly.js';
@@ -629,6 +629,15 @@ function buildStore(loc,ds,settings){
   const concern=hasCrit?(Math.abs(p.cashOSPct||0)>.005?'Cash O/S >0.5%':(p.tRedAPct||(t.tRedAPct||0)*1.5)>0&&(p.tRedAPct||0)>(t.tRedAPct||0)*1.5?'T-Red After elevated':(p.otHrs||0)>5?'OT >5 hrs/day':'Multiple flags'):((p.oepe||0)>t.tOepe+15&&t.tOepe>0)?'OEPE over target':((p.laborPct||0)>laborTarget+.02&&laborTarget>0)?'Labor% over target':null;
   const strength=!hasCrit?(cs>=90?'Controls: Elite':os>=90?'Ops: Elite':cs>=80?'Controls: Strong':os>=80?'Ops: Strong':null):null;
   const sc2=STORE_COORDS[loc]||{};
+  // Item 9, UI/UX review 2026-12-15: STORE_COORDS (sc2) only ever carries lat/lon/tz — it has
+  // never had a `state` field, so `state:sc2.state||''` was always '' for every one of the 27
+  // real stores, FL included, and store-analytics.js's header fell back to its own literal
+  // 'OK' default regardless of the real state (invisible for OK stores, actively wrong for FL
+  // ones; this is what produced the reported "#31357, , OK" — the missing city left a bare
+  // comma, and the state only happened to read correctly there because OK is also this
+  // component's fallback). INV_ORG_COORDS[loc].state is a real, populated field for all 27
+  // stores (constants.js) — use it instead.
+  const orgCoords2=INV_ORG_COORDS[loc]||{};
   const staff=STORE_STAFF[loc]||{};
   // #363 — sup/supEmail now resolve LIVE via whoRan (constants.js's effective-dated
   // supervisor timeline, the same source patch-heatmap.js's patchByLoc and every other
@@ -646,7 +655,7 @@ function buildStore(loc,ds,settings){
     if(locs.includes(loc)){operator=op.replace(' (EA)','');break;}
   }
   return{loc,name,t,p,p2,p4,vel,opsScore:os,ctrlScore:cs,opsScoreBlended:osBlended,ctrlScoreBlended:csBlended,pSales,pLY,findings,hasCrit,concern,strength,
-    city:sc2.city||'',state:sc2.state||'',addr:sc2.addr||'',org:sc2.org||'MCDOK',
+    city:sc2.city||'',state:orgCoords2.state||sc2.state||'',addr:sc2.addr||'',org:sc2.org||'MCDOK',
     gm:staff.gm||'',gmEmail:staff.gmEmail||'',
     sup:supName,supEmail,
     operator,
