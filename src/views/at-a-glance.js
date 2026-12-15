@@ -15,7 +15,7 @@
 // by the time ds/stores are ready (T1 alone can take several seconds) — see App.js.
 import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc } from '../constants.js';
-import { dKey, addD, mwStart, spanTagInfo, businessDate } from '../utils/date.js';
+import { dKey, addD, mwStart, spanTagInfo, businessDate, lastClosedBusinessDay } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
 import { f$, fP, fmtCompact$ } from '../utils/fmt.js';
@@ -32,7 +32,8 @@ import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
-import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText } from '../engine/stream-freshness.js';
+import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText, staleSentence } from '../engine/stream-freshness.js';
+import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
 import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
@@ -1744,17 +1745,17 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // sync, delta or full-replace, length-changing or not -- the one signal that can't go stale this
   // way. See memory/finding-ataglance-worstauto-length-dep-2026-12-13.md.
   const worstAuto=React.useMemo(()=>worstStream(ds,today),
-    STREAMS.map(s=>ds?.[s.dsField]));
+    [...STREAMS.map(s=>ds?.[s.dsField]), ds?.streamsLoading]);
 
   // Auto-generate checklist items from app state
   const autoItems = React.useMemo(()=>_mark('compute:autoItems',()=>{
     const items=[];
     const worst = worstAuto;
     if(worst?.severity==='crit') items.push({id:'auto_data_stale',priority:'high',
-      text:worst.label+' is '+staleAgeText(worst)+' old — auto-sync may be down',
+      text:worst.label+' '+staleSentence(worst,'old')+' — auto-sync may be down',
       detail:'Check the daily pull (Signals → Sync), or upload an Operations Report as fallback.'});
     else if(worst?.severity==='warn') items.push({id:'auto_data_warn',priority:'medium',
-      text:worst.label+' is '+staleAgeText(worst)+' old — verify auto-sync',detail:''});
+      text:worst.label+' '+staleSentence(worst,'old')+' — verify auto-sync',detail:''});
     // Owner decision 2026-11-09 (Rolling Forecast — Commit & Drift): re-pointed from the old
     // single-overwritten-blob lockedProjections (user_settings/org_config 'locked_projections')
     // to forecast_commits -- same slot, same checklist shape, Lock→Commit label only. weekly
@@ -2094,7 +2095,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       const ex=byKey.get(key);
       byKey.set(key,{...ex,
         tRedAPct:ex.tRedAPct??c2.tRedAPct,tRedACnt:ex.tRedACnt??c2.tRedACnt,
-        tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt});
+        tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt,
+        // Cash O/S (Duet third-check card 2): the Operations Report's Controls sheet is the SETTLED
+        // figure; the emailed Glimpse/Cash Sheet layers above are an early snapshot taken before the
+        // day's deposit is keyed in (72/84 store-days >$100 off the owner's exports, each miss ==
+        // that day's deposit — see metric-source.js cashOSPct). Same precedence as the metric chain.
+        cashOSPct:c2.cashOSAmt!=null?c2.cashOSPct:ex.cashOSPct,cashOSAmt:c2.cashOSAmt!=null?c2.cashOSAmt:ex.cashOSAmt});
     }
     return [...byKey.values()];
   }),[ds?.glimpseRows?.length,ds?.cashRows?.length,ds?.opsCashRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsLaborRows?.length,ds?.ctrlRows?.length]);
@@ -2333,8 +2339,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // #171 — was the same pooled dataAge>14/>7 check as autoItems (same bug, same fix):
     // named per-stream via worstAuto instead of a pooled max that only alarms once every
     // feed is stale simultaneously.
-    if(worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' old'});
-    else if(worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' stale'});
+    if(worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' '+staleSentence(worstAuto,'old')});
+    else if(worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' '+staleSentence(worstAuto,'stale')});
     else good.push(dataAge===0?'data loaded today':'data is '+dataAge+'d old');
     // Re-pointed to forecast_commits -- see the matching comment on the auto_locks checklist
     // item above.
@@ -2671,8 +2677,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       tRedAPct:a('tRedAPct',true),tRedACnt:s('tRedACnt'),
       // Promo — now correctly mapped to Promo Pct group (separate from Discount)
       promoPct:a('promoPct',true),promoCnt:s('promoCnt'),promoAmt:s('promoAmt'),
-      // Cash
-      cashOSPct:a('cashOSPct',true),cashOSAmt:s('cashOSAmt'),
+      // Cash — Duet third-check card 2: the tile's own range, graded by the SAME dollar-weighted,
+      // Operations-Report-confirmed-first resolver every alert card uses (cash-integrity.js), over the
+      // toolbar window clipped to the last CLOSED business day, and LABELLED with that window so a
+      // December toolbar can never read as November. The old figure was a mean of per-store-day %s
+      // (a('cashOSPct')) over ctrlEffective, whose rows lead with the early emailed snapshot.
+      ...(()=>{
+        const _lc=lastClosedBusinessDay();
+        const _e=effectiveDateRange&&effectiveDateRange.e&&effectiveDateRange.e>_lc?_lc:(effectiveDateRange&&effectiveDateRange.e);
+        if(!effectiveDateRange||!effectiveDateRange.s||!_e||effectiveDateRange.s>_e) return {cashOSPct:a('cashOSPct',true),cashOSAmt:s('cashOSAmt'),cashWindow:null};
+        const cd=evaluateCashIntegrityDistrict(ds,allLocs,{range:{s:effectiveDateRange.s,e:_e}});
+        if(cd.pct==null) return {cashOSPct:a('cashOSPct',true),cashOSAmt:s('cashOSAmt'),cashWindow:null};
+        return {cashOSPct:cd.pct,cashOSAmt:cd.amt,cashWindow:formatCashWindow(cd.from,cd.to)};
+      })(),
       // Refunds — separate cash and cashless in parseCtrlData
       cashRefCnt:s('cashRefCnt'),cashRefAmt:s('cashRefAmt'),
       cashlessRefCnt:s('cashlessRefCnt'),cashlessRefAmt:s('cashlessRefAmt'),
@@ -2713,7 +2730,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       })(),
       isStale:ctrlSt,staleLabel:ctrlStaleLbl,
     };
-  }),[ctrlEffective,allLocs,okLocs,flLocs,labInRange]);
+  }),[ds,effectiveDateRange,ctrlEffective,allLocs,okLocs,flLocs,labInRange]);
 
   // ── FOB section ───────────────────────────────────────────────
   const fobSec=React.useMemo(()=>_mark('compute:fobSec',()=>{
@@ -4190,8 +4207,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               {label:'T-Red After Count',val:ctrlSec.tRedACnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low',unavailable:!ctrlSec.hasTRed},
               {label:'T-Red Before %',val:ctrlSec.tRedBPct,ok:ctrlSec.okTRedBPct,fl:ctrlSec.flTRedBPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low',unavailable:!ctrlSec.hasTRed},
               {label:'Promo/Disc %',val:ctrlSec.promoPct,ok:ctrlSec.okPromoPct,fl:ctrlSec.flPromoPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
-              {label:'Cash O/S %',val:ctrlSec.cashOSPct,ok:ctrlSec.okCashOSPct,fl:ctrlSec.flCashOSPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
-              {label:'Cash O/S $',val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>(v<0?'(':'')+'$'+Math.abs(v).toFixed(2)+(v<0?')':''),goodDir:'low'},
+              {label:'Cash O/S %'+(ctrlSec.cashWindow?' · '+ctrlSec.cashWindow:''),val:ctrlSec.cashOSPct,ok:ctrlSec.okCashOSPct,fl:ctrlSec.flCashOSPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
+              {label:'Cash O/S $'+(ctrlSec.cashWindow?' · '+ctrlSec.cashWindow:''),val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>(v<0?'(':'')+'$'+Math.abs(v).toFixed(2)+(v<0?')':''),goodDir:'low'},
               {label:'Cash Refunds',val:ctrlSec.cashRefCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
               {label:'POS Overrings',val:ctrlSec.overringCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
               {label:'OT Hours',val:ctrlSec.otHrs,ok:null,fl:null,fmt:v=>(v||0).toFixed(1)+'h',goodDir:'low'},

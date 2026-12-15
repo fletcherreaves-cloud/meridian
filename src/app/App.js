@@ -412,7 +412,7 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadQsrActLyShadow, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements } from '../lib/supabase.js';
+import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
@@ -2166,6 +2166,17 @@ function App() {
   const [t3Settled, setT3Settled] = useState(false);
   const [peaksSvcSettled, setPeaksSvcSettled] = useState(false);
   const curatedHomeReady = computeCuratedHomeReady({ cloudStreamsReady, laborMergeSettled, t3Settled, peaksSvcSettled });
+  // Duet third-check card 9 (2026-12-15): clear ds.streamsLoading once every startup tier has settled
+  // (T3 settling implies T1 and T2 did) so stream-freshness.js starts treating a still-empty stream as
+  // a real "no date received yet" instead of as one that simply hasn't arrived. Depends on the flag
+  // itself too, so a late performFullIDBRestore setDs(restoredDs) that re-seeds it after T3 is flipped
+  // straight back off rather than hiding empty streams forever. Also flips off with no Supabase
+  // (nothing is ever going to arrive).
+  const _streamsLoadingNow = !!(ds && ds.streamsLoading);
+  React.useEffect(() => {
+    if (!_streamsLoadingNow) return;
+    if (t3Settled || !supabase) setDs(prev => (prev && prev.streamsLoading ? { ...prev, streamsLoading: false } : prev));
+  }, [t3Settled, _streamsLoadingNow]);
 
   // Auto-migrate flat targets → v2 on startup
 
@@ -2223,6 +2234,10 @@ function App() {
           lifelenzDarRows:_opfsLifelenzDar||[], lifelenzDarDailyRows:aggregateLifelenzDarDaily(_opfsLifelenzDar||[]),
           hmeDtRows:_opfsHmeDt||[], squadleChecklistRows:_opfsSquadle||[],
           targets:{}, monthlyTargets:_opfsTargets||{}, monthlyTargetsMeta:_opfsTargetsMeta||null, allMonthlyTargets:_opfsAllTargets||{}, allYearlyTargets:{}, smgVoicePerf:_opfsVoicePerf||[], loaded:labor.length>0,
+          // Duet third-check card 9: an EMPTY stream array in ds means "fetch not landed yet" until the
+          // startup tiers finish — stream-freshness.js skips empty arrays while this is true (flipped off
+          // by the t3Settled effect below), instead of reporting every one as "no usable date".
+          streamsLoading:true,
           ...(_traceMark('bIdx+bLocIdx (all streams)', () => ({
             laborIdx:bIdx(labor), opsIdx:bIdx(ops), ctrlIdx:bIdx(ctrl),
             laborByLoc:bLocIdx(labor), opsByLoc:bLocIdx(ops), ctrlByLoc:bLocIdx(ctrl), darByLoc:bLocIdx(dar),
@@ -2296,7 +2311,7 @@ function App() {
           lifelenzDarRows:_opfsLifelenzDar||[], lifelenzDarDailyRows:aggregateLifelenzDarDaily(_opfsLifelenzDar||[]),
           hmeDtRows:_opfsHmeDt||[], squadleChecklistRows:_opfsSquadle||[],
           targets:{}, monthlyTargets:{}, monthlyTargetsMeta:null, allMonthlyTargets:{}, allYearlyTargets:{},
-          smgVoicePerf:[], loaded:false,
+          smgVoicePerf:[], loaded:false, streamsLoading:true,
           laborIdx:{}, opsIdx:{}, ctrlIdx:{},
           laborByLoc:{}, opsByLoc:{}, ctrlByLoc:{}, darByLoc:{},
           weatherIdx:{}, wxByDate:{}, storeIds:[], lastActual:{}, launchPlanByLoc:{},
@@ -4111,6 +4126,23 @@ function App() {
       // memory/finding-curated-home-race-fix-2026-12-05.md's "What's still open" named.
       // Promise.allSettled above never rejects, so this always fires once T3 is done either way.
       setT3Settled(true);
+
+      // Duet third-check card 9: the two heavy streams whose fetch can come back partial (the Squadle
+      // checklist records are ~255 MB of JSON a month; HME is a vendor API) get re-run on their own
+      // while they are still incomplete — 20 s, then 40 s, then 60 s after startup settles — so a
+      // transient timeout heals without the owner reloading. Mirrors data-source-names.js's
+      // AUTO_RETRIED_LABELS (the banner only promises a retry for these). Each re-run's fetchAll clears
+      // its own registry entry when it comes back whole, which also clears the banner.
+      const _retryIncomplete = async (attempt) => {
+        try {
+          const bad = dataLoadErrors().map(e => e.label);
+          if (!bad.length || attempt > 3) return;
+          if (bad.includes('squadle_checklist_records')) await _stSquadle();
+          if (bad.includes('hme_dt_daily')) await _stHmeDt();
+        } catch (e) { console.warn('[Meridian] incomplete-stream retry failed:', e); }
+        setTimeout(() => _retryIncomplete(attempt + 1), 20000 * (attempt + 1));
+      };
+      setTimeout(() => _retryIncomplete(1), 20000);
 
     })();
   },[]);
