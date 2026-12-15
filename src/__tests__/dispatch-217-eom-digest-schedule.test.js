@@ -175,10 +175,10 @@ describe('parseExcludeEmails — dispatch: DIGEST_EXCLUDE drops named addresses 
   });
 
   it('a single address parses to a one-element array', () => {
-    expect(parseExcludeEmails('a@mcdok.com')).toEqual(['a@mcdok.com']);
+    expect(parseExcludeEmails('u01@meridian.test')).toEqual(['u01@meridian.test']);
   });
 
   it('a comma-separated list parses to each address, whitespace tolerated', () => {
-    expect(parseExcludeEmails(' a@mcdok.com , b@emeraldarches.com ')).toEqual(['a@mcdok.com', 'b@emeraldarches.com']);
+    expect(parseExcludeEmails(' u01@meridian.test , u02@ea.meridian.test ')).toEqual(['u01@meridian.test', 'u02@ea.meridian.test']);
   });
 });

@@ -85,7 +85,7 @@ describe('AddUserManuallyModal: Super Admin', () => {
       });
       const { container } = await mount(React.createElement(AddUserManuallyModal, { onChanged: vi.fn(), onClose: vi.fn() }));
       await act(async () => { setNativeValue(container.querySelector('input[type="text"]'), 'Molly McGill'); });
-      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'molly@mcdok.com'); });
+      await act(async () => { setNativeValue(container.querySelector('input[type="email"]'), 'u01@meridian.test'); });
       await act(async () => { findButton(container, 'Time Off Admin').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
       const superCheckbox = container.querySelector('#super-admin-toggle');
       await act(async () => { superCheckbox.click(); });
@@ -151,7 +151,7 @@ describe('AdminAdminsListTab: promote/demote Super Admin', () => {
 });
 
 describe('RosterInviteModal: Account Access Type + Time Off Admin (previously missing entirely)', () => {
-  const roster = [{ key: 'r1', personKey: 'lz1', name: 'Pat Taylor', role: 'gm', loc: '3708', jobTitleCode: '00647', preferredEmail: 'pat@mcdok.com' }];
+  const roster = [{ key: 'r1', personKey: 'lz1', name: 'Pat Taylor', role: 'gm', loc: '3708', jobTitleCode: '00647', preferredEmail: 'u02@meridian.test' }];
 
   it('defaults to "Full Meridian access" -- no lockdown unless explicitly switched (matches AddUserManuallyModal\'s own default)', async () => {
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));

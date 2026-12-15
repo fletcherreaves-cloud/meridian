@@ -58,7 +58,7 @@ beforeEach(() => { vi.clearAllMocks(); });
 // and Hugh Bonner's real shape: assigned in the org roster, no Time Off account yet.
 const roster = [{
   key: 'ash1', name: 'Ashley Podraza', loc: '6972', personKey: 'org-ash1',
-  provenance: 'staff_assignment', preferredEmail: 'Ashley@mcdok.com',
+  provenance: 'staff_assignment', preferredEmail: 'u01@meridian.test',
 }];
 
 describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in link', () => {
@@ -70,9 +70,9 @@ describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in l
     expect(container.textContent).toContain('Ashley Podraza');
     await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(signInWithOtp.mock.calls[0][0].email).toBe('Ashley@mcdok.com');
+    expect(signInWithOtp.mock.calls[0][0].email).toBe('u01@meridian.test');
     expect(dismissTimeOffException).toHaveBeenCalledWith({ loc: '6972', candidateKey: 'org-ash1', reason: 'invited' });
-    expect(container.textContent).toContain('Sign-in link sent to Ashley@mcdok.com');
+    expect(container.textContent).toContain('Sign-in link sent to u01@meridian.test');
     expect(onChanged).toHaveBeenCalled();
   });
 

@@ -44,7 +44,7 @@ import { streamByKey, severityColor } from '../engine/stream-freshness.js';
 import { buildEomDigest, classStatusesFromProgress, DIGEST_CLASS_ORDER, DIGEST_CLASS_LABELS, UNASSIGNED_KEY } from '../engine/eom-digest.js';
 import { CountTimingReportModal } from './count-timing-report.js';
 import { MissedCountReportModal } from './missed-count-report.js';
-import { resolveDigestRecipients } from '../engine/contact-directory.js';
+import { resolveDigestRecipients, contactDirectoryHealth, subscribeContactDirectory } from '../engine/contact-directory.js';
 import { flagUnmatchedTransfers } from '../engine/eom-parsers.js';
 import { parseExternalFob, reconcileFob } from '../engine/fob-crosscheck.js';
 import { buildDistrictSummary, COMP_META, CLASS_META } from '../engine/eom-district-summary.js';
@@ -2416,9 +2416,15 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // about to be sent at this level/scope -- excluding someone removes them from whichever
   // specific group(s) they'd actually appear in (recipientsFor()'s own exclude filter runs
   // per-group), so this doesn't need to track exclusions per-group separately.
+  // 2026-12-15: the addresses come from the admin-only org_contact_directory table (App.js loads it
+  // after the profile role resolves), so the panel can render BEFORE they exist. Re-resolve when
+  // the load lands, and say plainly when the list is unavailable instead of rendering nothing.
+  const [dirVersion, setDirVersion] = useState(0);
+  useEffect(() => subscribeContactDirectory(() => setDirVersion(v => v + 1)), []);
+  const dirHealth = useMemo(() => contactDirectoryHealth(), [dirVersion]);
   const digestRecipients = useMemo(() =>
     [...new Set(digest.groups.flatMap(g => resolveDigestRecipients(digestLevel, g.key, g.stores)))].sort(),
-    [digest.groups, digestLevel]);
+    [digest.groups, digestLevel, dirVersion]);
   useEffect(() => { setExcludedEmails(new Set()); }, [digestLevel, digestOpen]);
   const toggleExcluded = useCallback((email) => {
     setExcludedEmails(prev => {
@@ -4095,6 +4101,10 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
         // touching the underlying routing rules. Everyone defaults to checked; the Send button's
         // title doesn't change, but Send only passes an `exclude` input when something's
         // unchecked, matching the normal-case "nobody excluded" path exactly as before.
+        !dirHealth.complete ? div({ 'data-testid': 'eom-digest-directory-banner', style: { background: 'var(--surf2)', border: dirHealth.state === 'restricted' ? '1px solid var(--bdr2)' : '1px solid var(--crit)', borderRadius: '8px', padding: '8px 12px', marginBottom: '10px', fontSize: '11.5px', color: dirHealth.state === 'restricted' ? 'var(--text3)' : 'var(--crit)' } },
+          dirHealth.state === 'restricted'
+            ? '📬 Recipient addresses are visible to Admin/Owner only. The send still resolves its own recipients server-side.'
+            : `⚠️ ${dirHealth.message}`) : null,
         digestRecipients.length ? div({ style: { background: 'var(--surf2)', border: '1px solid var(--bdr2)', borderRadius: '8px', padding: '10px 12px', marginBottom: '14px' } },
           div({ style: { fontWeight: 700, fontSize: '12px', color: 'var(--text)', marginBottom: '8px' } },
             `📬 Recipients (${digestRecipients.length - excludedEmails.size}/${digestRecipients.length})`),

@@ -38,7 +38,7 @@ import { fetchFobSnapshotForStore, resolveFobTargets, buildFobTargetReport } fro
 import { sessionsFromLog } from '../src/engine/count-cycle.js';
 import { buildSpotCheckRuler, rankStoresByGap } from '../src/engine/spot-check-ruler.js';
 import { postResend, gateRecipients } from './lib/resend-notify.mjs';
-import { recipientsFor } from './lib/eom-digest-notify.mjs';
+import { recipientsFor, reportContactDirectoryHealth } from './lib/eom-digest-notify.mjs';
 
 const DEBUG = process.env.QSRSOFT_DEBUG === '1';
 const FORCE = process.env.RULER_DIGEST_FORCE === '1';
@@ -208,6 +208,9 @@ async function main() {
   const ranked = rankStoresByGap(rulers);
   const { subject, html } = buildDigestEmailHtml(ranked, period);
   const recipients = await recipientsFor('district', 'ALL', [], []);
+  // 2026-12-15: addresses come from org_contact_directory now -- an empty/unreachable table must
+  // turn this run red (sync-failure-watch.yml), not quietly send to an empty recipient list.
+  if (!reportContactDirectoryHealth('spot-check-ruler-digest').ok) process.exitCode = 1;
   // Owner-only safety gate (resend-notify.mjs's EMAIL_DIGESTS_OWNER_ONLY_GATE) -- caps the
   // actual Resend send to the owner's own address only, until other recipients are ready.
   const sendTo = gateRecipients(recipients);

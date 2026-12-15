@@ -2605,6 +2605,12 @@ function App() {
             .then(setPanelAccessOverrides).catch(()=>{});
           if (data?.role) {
             setUserRole(data.role);
+            // Contact directory (2026-12-15) -- the real GM/supervisor/operator addresses live in the
+            // admin-only org_contact_directory table, not in the repo. Loaded with THIS user's own
+            // session (RLS serves it to admin/owner only; other roles short-circuit to 'restricted'
+            // with no request). Dynamic import: contact-directory.js is already in the graph via
+            // pipeline.js -> morning-brief.js, this adds nothing to the entry chunk. Never throws.
+            import('../engine/contact-directory.js').then(m => m.loadContactDirectory(supabase, { role: data.role })).catch(()=>{});
             // Altitude-aware default landing (fresh-eyes role audit, 2026-11-11 --
             // memory/finding-fresh-eyes-role-audit-2026-11-11.md §4, owner-approved
             // "implement all of the items"). Headline finding: every role used to land on

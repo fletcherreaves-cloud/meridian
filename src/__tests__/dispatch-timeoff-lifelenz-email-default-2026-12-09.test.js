@@ -10,7 +10,7 @@
 // query against lifelenz_employee_contact (2026-12-09) found 15 real rows carrying the exact
 // domain `noop.lifelenz.net`, clearly distinct from every real provider in the same table
 // (1354 @gmail.com, 138 @icloud.com, 88 @yahoo.com, 15 @outlook.com, 14 @hotmail.com, plus a
-// handful of real @mcdok.com/@emeraldarches.com work addresses already entered directly into
+// handful of real work-domain work addresses already entered directly into
 // LifeLenz for some people).
 import { describe, it, expect } from 'vitest';
 import { buildEligibleRoster, isSyntheticLifelenzEmail } from '../engine/time-off.js';
@@ -26,8 +26,8 @@ describe('isSyntheticLifelenzEmail', () => {
 
   it('does not flag a real provider domain', () => {
     expect(isSyntheticLifelenzEmail('real.person@gmail.com')).toBe(false);
-    expect(isSyntheticLifelenzEmail('real.person@mcdok.com')).toBe(false);
-    expect(isSyntheticLifelenzEmail('real.person@emeraldarches.com')).toBe(false);
+    expect(isSyntheticLifelenzEmail('u04@meridian.test')).toBe(false);
+    expect(isSyntheticLifelenzEmail('u03@ea.meridian.test')).toBe(false);
   });
 
   it('does not flag a lookalike domain that merely contains the placeholder as a substring', () => {
@@ -45,20 +45,20 @@ describe('buildEligibleRoster -- LifeLenz email is primary by default (owner ask
   it('a real LifeLenz contact email wins as preferredEmail over a work-domain email', () => {
     const profiles = [{ id: 'u1', name: 'Gina GM', role: 'gm', person: 'geid-1', accessible_locs: ['3708'] }];
     const lifelenzContact = [{ personKey: 'geid-1', email: 'gina.real@gmail.com' }];
-    const orgEmails = [{ loc: '3708', name: 'Gina GM', email: 'Gina@mcdok.com', roleHint: 'gm' }];
+    const orgEmails = [{ loc: '3708', name: 'Gina GM', email: 'u02@meridian.test', roleHint: 'gm' }];
     const roster = buildEligibleRoster({ profiles, lifelenzContact, orgEmails });
     const row = roster.find(r => r.name === 'Gina GM');
     expect(row.preferredEmail).toBe('gina.real@gmail.com');
-    expect(row.domainEmail).toBe('Gina@mcdok.com'); // kept, just not the winner
+    expect(row.domainEmail).toBe('u02@meridian.test'); // kept, just not the winner
   });
 
   it('a placeholder LifeLenz email (noop.lifelenz.net) falls through to the work-domain email', () => {
     const profiles = [{ id: 'u2', name: 'Sam Supervisor', role: 'area_supervisor', person: 'geid-2', accessible_locs: ['3708'] }];
     const lifelenzContact = [{ personKey: 'geid-2', email: 'geid-2@noop.lifelenz.net' }];
-    const orgEmails = [{ loc: '3708', name: 'Sam Supervisor', email: 'Sam@mcdok.com', roleHint: 'supervisor' }];
+    const orgEmails = [{ loc: '3708', name: 'Sam Supervisor', email: 'u05@meridian.test', roleHint: 'supervisor' }];
     const roster = buildEligibleRoster({ profiles, lifelenzContact, orgEmails });
     const row = roster.find(r => r.name === 'Sam Supervisor');
-    expect(row.preferredEmail).toBe('Sam@mcdok.com');
+    expect(row.preferredEmail).toBe('u05@meridian.test');
     expect(row.email).toBe('geid-2@noop.lifelenz.net'); // still shown on file, never hidden
   });
 
@@ -73,10 +73,10 @@ describe('buildEligibleRoster -- LifeLenz email is primary by default (owner ask
 
   it('a real work email already entered directly into LifeLenz (not via org_email_directory) still wins as LifeLenz, unaffected', () => {
     const profiles = [{ id: 'u4', name: 'Direct Work Email', role: 'gm', person: 'geid-4', accessible_locs: ['3708'] }];
-    const lifelenzContact = [{ personKey: 'geid-4', email: 'direct@mcdok.com' }];
+    const lifelenzContact = [{ personKey: 'geid-4', email: 'u01@meridian.test' }];
     const roster = buildEligibleRoster({ profiles, lifelenzContact });
     const row = roster.find(r => r.name === 'Direct Work Email');
-    expect(row.preferredEmail).toBe('direct@mcdok.com');
+    expect(row.preferredEmail).toBe('u01@meridian.test');
   });
 
   it('no LifeLenz contact at all still falls back to the profile/manual email, then domain email, as before', () => {
