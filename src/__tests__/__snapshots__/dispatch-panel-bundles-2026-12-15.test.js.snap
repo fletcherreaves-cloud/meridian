@@ -1,0 +1,13 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles > card 3 close-out numbers (panels visible per role) 1`] = `
+{
+  "area_supervisor": 54,
+  "do": 55,
+  "gm": 44,
+  "manager": 4,
+  "office_staff": 12,
+  "om": 54,
+  "vp": 46,
+}
+`;
