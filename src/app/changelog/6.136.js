@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.133', date:'2026-12-15', changes:[
+export default {version:'6.136', date:'2026-12-15', changes:[
   'UI/UX review (automated screen-by-screen pass, 2026-12-15) — three signal-correctness bugs '
   + 'fixed, each measured against the real component, not just reasoned about.',
   '"Needs You Today": every finding-driven card (cash integrity among them) rendered with NO '

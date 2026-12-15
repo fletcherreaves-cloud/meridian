@@ -876,7 +876,11 @@ function sparkPoints(trace, granularity) {
   for (const t of trace) {
     const wk = dKey(weekStartOf(t.date));
     const b = (byWeek[wk] || (byWeek[wk] = { fob: 0, sales: 0 }));
-    b.fob += t.delta.fob; b.sales += t.delta.sales;
+    // 2026-12-15: delta.sales can now be null (a day with no usable sales figure, e.g. a
+    // "fob-contributors" manual snapshot — see variance-trace.js's fobDailyTrace comment) rather
+    // than a fabricated 0. `|| 0` here is correct either way: a null contributes nothing to the
+    // week's sales sum, same as a genuine $0 day would.
+    b.fob += t.delta.fob; b.sales += t.delta.sales || 0;
   }
   return Object.keys(byWeek).sort().map(wk => ({ date: wk, value: byWeek[wk].sales > 0 ? byWeek[wk].fob / byWeek[wk].sales : null }))
     .filter(p => p.value != null);

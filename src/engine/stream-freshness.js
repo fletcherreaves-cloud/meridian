@@ -246,7 +246,23 @@ export const STREAMS = [
   // cadenceHours (not cadenceDays) -- this pull genuinely runs hourly (lifelenz-dar-pull.yml's
   // own cron, '5 * * * *'), the one stream in this file that isn't daily. See
   // WARN_GRACE_HOURS/CRIT_GRACE_HOURS above for why cadenceDays:1 was wrong here.
-  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'updatedAt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales', vendor: 'LifeLenz API', what: "LifeLenz's own hourly daily-activity feed — the compliant stand-in for QSRSoft's paused DAR pull." },
+  // `caveat` (2026-12-15, dispatch — production data check): re-measured directly against
+  // sales_ledger_daily (an independent, unpaused source) for Dec 9-13 2026, since
+  // metric-source.js's `sales`/`gc` chains have read `lifelenzDarDailyRows` as their 3rd
+  // fallback since 2026-11-18 and it is effectively the PRIMARY live Net Sales/Guest Count
+  // source district-wide right now (qsrActSummaryRows frozen since the Nov 17 compliance
+  // pause). District-total comparison: 2026-12-09 net sales -39.8%, 2026-12-10 -34.9%,
+  // 2026-12-11 -2.3%, 2026-12-12 -1.8%, 2026-12-13 -1.6% (lifelenz_dar vs sales_ledger_daily;
+  // guest-count gap tracks the same shape). NOT a uniform ~15% bias and NOT a store-coverage
+  // gap (both sources carried all 27/28 locs every day checked) — two of five days ran far
+  // outside the ~1-2% variance memory/finding-lifelenz-dar-schema-2026-11-17.md's own
+  // reconciliation measured, for a reason not yet root-caused. Per this repo's "measure it,
+  // don't reason about it" + "don't silently fix the numbers" rules: this is a FLAG, not a
+  // correction — no metric-source.js chain, weight, or stored value changes here. Re-measure
+  // before trusting an absolute Net Sales/GC dollar figure sourced through this chain on a day
+  // this hasn't been specifically checked; re-verify this exact comparison once a root cause is
+  // found and clear this caveat only after re-measuring a clean run of days.
+  { key: 'lifelenzDar', label: 'LifeLenz DAR', dsField: 'lifelenzDarRows', dateField: 'updatedAt', cadenceHours: 1, watchdogGraceHours: CRIT_GRACE_HOURS, group: 'sales', vendor: 'LifeLenz API', what: "LifeLenz's own hourly daily-activity feed — the compliant stand-in for QSRSoft's paused DAR pull.", caveat: 'Unreconciled accuracy gap measured 2026-12-15 (Dec 9-13: -40% to -2% vs an independent sales source, not yet root-caused) — treat an absolute Net Sales/GC figure sourced through this chain as unverified until re-checked.' },
   // ⚠️ LifeLenz Payroll Readiness (task #85, 2026-11-04) is DELIBERATELY NOT added to this
   // array yet. This file's own standing invariant test (stream-freshness.test.js's "thresholds
   // are per-stream cadence + grace, not the old hardcoded 14 days") requires cadenceDays to be
@@ -489,8 +505,19 @@ export function streamByKey(ds, key, asOf = new Date()) {
 // single time it goes critical, producing exactly this nonsensical "0 days old" alert. Mirrors
 // src/views/stream-health.js's own ageLabel() display convention (hours under 24, days
 // otherwise) -- that panel already got this right; the alert-text call sites hadn't adopted it.
+// 2026-12-15 (dispatch, production data check, owner report: "LifeLenz labor/schedule is
+// Infinity days old") -- this had no guard for the Infinity case at all (unlike
+// stream-health.js's sibling ageLabel(), which already special-cases it as "no usable date
+// yet"). A stream whose `ds[dsField]` IS loaded (an array) but every row's dateField is
+// null/unparseable never resolves a latestDate, so streamFreshness() returns staleDays:Infinity
+// -- and `Infinity > 0` is true, so this function happily returned the literal string
+// "Infinity days". Every call site builds a "<label> is <staleAgeText> old/stale" sentence
+// (At-A-Glance's autoItems/ruleComment), so the fix keeps that same fragment contract but
+// returns a phrase that still reads sanely plugged into it, instead of a numeric literal that
+// can never legitimately be the day count of anything.
 export function staleAgeText(f) {
   if (!f) return '';
+  if (f.staleDays === Infinity) return 'an unknown amount of time (no usable date on record)';
   if (f.staleDays > 0 || f.staleHours == null) return f.staleDays + (f.staleDays === 1 ? ' day' : ' days');
   const hrs = Math.max(1, Math.round(f.staleHours));
   return hrs + (hrs === 1 ? ' hour' : ' hours');

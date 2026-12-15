@@ -56,6 +56,30 @@ describe('staleAgeText', () => {
     expect(staleAgeText({ staleDays: 3, staleHours: null })).toBe('3 days');
     expect(staleAgeText({ staleDays: 1, staleHours: 20 })).toBe('1 day');
   });
+
+  // 2026-12-15 (dispatch, production data check, owner report: "LifeLenz labor/schedule is
+  // Infinity days old"). streamFreshness() returns staleDays:Infinity for a stream that IS
+  // loaded into ds (an array) but never resolves a usable date off any row -- `Infinity > 0` is
+  // true, so this function used to return the literal string "Infinity days" verbatim, unlike
+  // stream-health.js's sibling ageLabel() which already special-cased this.
+  it('never reads "Infinity days" for a stream with no usable date on any loaded row', () => {
+    const asOf = new Date();
+    // A real loaded array (not absent -- that's the "not loaded this session" case, which
+    // streamFreshness skips entirely) whose only row's dateField is unparseable/missing.
+    const ds = { schedRows: [{ loc: '3708', updatedAt: null }] };
+    const f = streamByKey(ds, 'lifelenz', asOf);
+    expect(f.staleDays).toBe(Infinity);
+    expect(f.severity).toBe('crit'); // Infinity > any threshold -- confirms this is reachable, not theoretical
+    const text = staleAgeText(f);
+    expect(text).not.toMatch(/Infinity/i);
+    expect(text).not.toBe('');
+  });
+
+  it('a full alert sentence built from an Infinity-staleDays entry reads sanely, not "is Infinity days old"', () => {
+    const f = { label: 'LifeLenz labor/schedule', staleDays: Infinity, staleHours: Infinity, severity: 'crit' };
+    const sentence = f.label + ' is ' + staleAgeText(f) + ' old — auto-sync may be down';
+    expect(sentence).not.toMatch(/Infinity/i);
+  });
 });
 
 describe('At-A-Glance alert text for a stale hour-cadence stream (real component, not just the engine)', () => {

@@ -154,4 +154,19 @@ describe('StreamHealthPanel', () => {
     await act(async () => { btn.click(); await Promise.resolve(); });
     expect(row.textContent).toMatch(/GitHub API error 502/);
   });
+
+  // 2026-12-15 (dispatch, production data check) — lifelenzDar's own `caveat` field (an
+  // unreconciled accuracy gap, NOT a staleness issue) must render visibly on its row, distinct
+  // from the staleness dot/label, and must not leak onto a stream with no caveat set.
+  it('renders a visible caveat line for a stream that carries one (lifelenzDar), and none for a stream that does not', async () => {
+    await mount({
+      schedRows: [{ updatedAt: new Date().toISOString() }],
+      lifelenzDarRows: [{ loc: '3708', updatedAt: new Date().toISOString() }],
+    });
+    const darRow = rowFor('lifelenzDar');
+    expect(darRow.textContent).toMatch(/⚠/);
+    expect(darRow.textContent).toMatch(/[Uu]nreconciled accuracy gap/);
+    const schedRow = rowFor('lifelenz');
+    expect(schedRow.textContent).not.toMatch(/[Uu]nreconciled accuracy gap/);
+  });
 });
