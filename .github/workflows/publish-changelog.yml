@@ -1,0 +1,47 @@
+name: Publish Changelog
+
+# Publishes src/app/changelog/<version>.js into the admin/owner/developer-only `app_changelog`
+# table (supabase/schema-app-changelog-2026-12-15.sql) so the About panel can show it to those
+# roles. The client bundle no longer contains any changelog text, so a version that merges to main
+# but is never published is simply invisible in About until this runs.
+#
+# Trigger: a push to main that touches the changelog files or the publisher, plus manual dispatch.
+# It is deliberately NOT scheduled, so it is outside sync-failure-watch.yml's scope (that watcher
+# and its test cover cron workflows only). A failure here shows as a red run on the main commit
+# that caused it; re-run it from the Actions tab once fixed. Idempotent upsert, so a re-run is safe.
+#
+# Prerequisite: the DDL file above must have been run first, or the upsert fails with a clear
+# "relation does not exist" error and the dry-run validation still passes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/app/changelog/**'
+      - 'scripts/publish-changelog.mjs'
+      - '.github/workflows/publish-changelog.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: publish-changelog
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Validate (dry run)
+        run: node scripts/publish-changelog.mjs
+      - name: Publish changelog to app_changelog
+        run: node scripts/publish-changelog.mjs --apply
+        env:
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
