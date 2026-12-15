@@ -145,6 +145,21 @@ export const KIND_LABEL = {
  * Turn a swing into an attention-feed item (same shape as src/engine/attention-feed.js
  * so it ranks alongside every other signal).
  */
+// 2026-12-15 (dispatch, production data check, owner report: "the Momentum Watch banner
+// still headlines a 4-week-old alert... with contradictory wording"). `runTxt` used to read
+// unconditionally "this week" for a one-week swing (`swing.run<=1`) — a claim about RIGHT NOW
+// that the banner has no way to back up once its underlying feed (qsrActSummaryRows, paused for
+// QSRSoft compliance since 2026-11-17 — see swing-feed.js's swingFeedFreshness) has been frozen
+// for weeks: the item's own `detail` field already shows the real week-ending date
+// (`swing.to`), so "this week" directly contradicted the date sitting right next to it. Using
+// the swing's own real date instead of a relative claim removes the contradiction regardless of
+// whether the feed is live or frozen — it is equally accurate either way, just more honest when
+// stale. `swing.to` is a 'YYYY-MM-DD' string (weeklyBuckets' own `label`).
+const _shortDate = (ymd) => {
+  const d = new Date(ymd + 'T12:00:00');
+  return isNaN(d) ? ymd : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+
 export function swingItem(loc, swing, storeName = String, metricLabel = 'Sales') {
   if (!swing) return null;
   const dir = swing.direction === 'down' ? 'down' : 'up';
@@ -152,7 +167,7 @@ export function swingItem(loc, swing, storeName = String, metricLabel = 'Sales')
   const pct = `${swing.pct >= 0 ? '+' : ''}${swing.pct.toFixed(1)}%`;
   const guests = swing.guestPct != null
     ? ` · guests ${swing.guestPct >= 0 ? '+' : ''}${swing.guestPct.toFixed(1)}%` : '';
-  const runTxt = swing.run > 1 ? `${swing.run} weeks running` : 'this week';
+  const runTxt = swing.run > 1 ? `${swing.run} weeks running` : `week of ${_shortDate(swing.to)}`;
   return {
     id: `swing-${loc}-${metricLabel.toLowerCase()}`,
     severity: swing.severity,

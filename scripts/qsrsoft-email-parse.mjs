@@ -22,6 +22,11 @@ import { fileURLToPath } from 'url';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
+// 2026-12-15 (dispatch, production data check): reused, not reimplemented — same precedent as
+// weekly-cycle-digest-send.mjs/eom-notification-resend.mjs/spot-check-ruler-digest.mjs/
+// eom-digest-send.mjs, which already cross-import from this module. See the 'onhand' handler's
+// post-upsert block below for why.
+import { deriveSessionRows, deriveItemHistoryRows } from './qsrsoft-onhand-pull.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT  = join(__dir, '..');
@@ -586,6 +591,37 @@ async function main() {
         const dn = await upsertRows('dar_rows', toDarRowsPayload(rows), 'loc,date,hour');
         summary.dar_rows = (summary.dar_rows || 0) + dn;
         if (DEBUG) console.log(`  ✓ ${p.filename} → dar_rows: ${dn} row(s)`);
+      }
+      // 2026-12-15 (dispatch, production data check): confirmed live, inv_count_sessions and
+      // qsr_onhand_item_history both froze at 2026-11-17 while qsr_onhand itself kept updating
+      // daily through today — because deriveSessionRows()/deriveItemHistoryRows() only ever ran
+      // inside qsrsoft-onhand-pull.mjs (one of the ~33 paused credential-login scripts), and this
+      // handler's own manual-upload fallback (added 2026-11-28, see its own comment above) only
+      // ever wrote the rolling-latest qsr_onhand table, never the two append-only history tables
+      // those functions build. Weekly Count Status / CountFobPulseTile's cycleCompliance / the
+      // Variance Trace drill-down all read those two history tables, so they went blind to real
+      // counting activity the whole time the manual fallback carried qsr_onhand alone.
+      //
+      // Fix: reuse the SAME derivation the automated pull uses (imported above, not
+      // reimplemented), fed from this (loc,period)'s FULL current qsr_onhand snapshot — not just
+      // the rows in THIS upload — since deriveSessionRows' own class-coverage math needs the
+      // complete universe for each class to compute `class_total`/`covered` correctly, exactly
+      // the same input shape the automated pull feeds it.
+      if (p.report_type === 'onhand' && rows.length) {
+        const locPeriods = [...new Set(rows.map(r => `${r.loc}|${r.period}`))];
+        let sessN = 0, histN = 0;
+        for (const key of locPeriods) {
+          const [loc, period] = key.split('|');
+          const { data: full, error: fullErr } = await sb.from('qsr_onhand')
+            .select('loc,period,wrin,descr,cls,cases,packs,loose,total_units,unit_price,on_hand_amt,last_counted')
+            .eq('loc', loc).eq('period', period);
+          if (fullErr) { console.warn(`  ⚠ qsr_onhand re-read failed for ${loc} ${period}: ${fullErr.message}`); continue; }
+          if (!full || !full.length) continue;
+          sessN += await upsertRows('inv_count_sessions', deriveSessionRows(loc, period, full), 'loc,count_date,cls', ['count_date', 'cls']);
+          histN += await upsertRows('qsr_onhand_item_history', deriveItemHistoryRows(loc, period, full), 'loc,count_date,wrin', ['count_date', 'wrin']);
+        }
+        if (sessN) { summary.inv_count_sessions = (summary.inv_count_sessions || 0) + sessN; if (DEBUG) console.log(`  ✓ ${p.filename} → inv_count_sessions: ${sessN} row(s)`); }
+        if (histN) { summary.qsr_onhand_item_history = (summary.qsr_onhand_item_history || 0) + histN; if (DEBUG) console.log(`  ✓ ${p.filename} → qsr_onhand_item_history: ${histN} row(s)`); }
       }
     } catch (e) {
       failed++;

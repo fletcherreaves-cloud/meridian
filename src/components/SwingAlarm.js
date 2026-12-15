@@ -272,6 +272,18 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
     : null;
 
   const worst = rest[0];
+  // 2026-12-15 (dispatch, production data check, owner report: the banner "still headlines a
+  // 4-week-old alert ... with contradictory wording"). These items are built from
+  // ds.qsrActSummaryRows, which froze on 2026-11-17 (QSR compliance pause) — buildSwingFeed has
+  // no staleness awareness of its own, so once the feed stops moving it keeps re-detecting and
+  // re-displaying the SAME swing, forever, with no visual difference from a fresh one. The
+  // SwingFreshnessBanner/Badge above already measures and explains this — but only as a
+  // SEPARATE row; the loud warn-tone "📉 MOMENTUM WATCH" bar itself was untouched by it. Once the
+  // feed is frozen badly enough to be 'crit' (same threshold the freshness banner itself already
+  // uses), grey this bar out (tone 'muted', same treatment the freshness badge uses) and say so
+  // in both the label and the title, rather than headlining a month-old swing with the same
+  // visual weight as a brand-new one.
+  const feedFrozen = freshness && freshness.severity === 'crit';
   // Daybreak alert-banner pass (2026-12-13) — same solid-fill AlertBanner as the staleness
   // banner above, replacing the old `rgba(245,158,11,.13)` pastel bar (the exact look the owner
   // flagged live, in this same screenshot, as needing the crisp/Daybreak treatment).
@@ -283,8 +295,12 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
   return h(React.Fragment, null,
     loudFreshBanner,
     h(AlertBanner, {
-      tone: 'warn', label: '📉 MOMENTUM WATCH', onClick: () => onOpenPanel && onOpenPanel(),
-      title: rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
+      tone: feedFrozen ? 'muted' : 'warn',
+      label: feedFrozen ? '📉 MOMENTUM WATCH (frozen data)' : '📉 MOMENTUM WATCH',
+      onClick: () => onOpenPanel && onOpenPanel(),
+      title: (feedFrozen
+        ? `This data hasn't advanced since the underlying feed froze — not a new finding. `
+        : '') + rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
     },
       span({ style: { flex: '1 1 240px', minWidth: 0 } }, rest.length === 1
         ? worst.title

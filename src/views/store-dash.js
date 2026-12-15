@@ -19,6 +19,7 @@ import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engi
 import { lastPriceChangeByStore } from '../engine/price-events.js';
 import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
 import { aggregateAutoPeaks } from '../engine/daypart-peaks.js';
+import { worstStream, staleAgeText, STREAMS } from '../engine/stream-freshness.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, isValidCustomRange, LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
@@ -2411,6 +2412,33 @@ function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
   const distScore = stores.length?Math.round(stores.reduce((a,s)=>a+(s.opsScore*0.6+s.ctrlScore*0.4),0)/stores.length):0;
   const critCount = stores.reduce((a,s)=>a+s.findings.filter(f=>f.t==='crit').length,0);
 
+  // 2026-12-15 (dispatch, production data check, owner report: "District View's own Data Status
+  // still says Live" while the real streams feeding it have been stale/paused for weeks). This
+  // tile used to be a blanket `ds.loaded ? 'Live' : 'Mock'` -- true the moment ANY data loaded
+  // this session, with no regard for whether any individual auto stream has gone stale or was
+  // deliberately paused (the QSRSoft compliance pause, stream-freshness.js's STREAMS). Wired to
+  // the SAME per-stream worst() check At-A-Glance's own checklist/freshness badges already use,
+  // so this tile can never disagree with those -- 'crit' reads "Stale", 'warn' reads "Delayed",
+  // anything else (including every stream being 'paused', which worstStream() never surfaces as
+  // worst) still reads "Live".
+  // Deps from STREAMS itself (same fixed-length-array precedent as at-a-glance.js's own
+  // `worstAuto` memo, see that file's 2026-11-30 comment) -- never from `Object.keys(ds)`, whose
+  // own key set can grow across a session as lazy-loaded fields land, which would change this
+  // array's LENGTH and break React's hook-dependency contract.
+  const worstAutoStream = React.useMemo(()=>ds&&ds.loaded?worstStream(ds):null,
+    [ds&&ds.loaded, ...STREAMS.map(s=>ds?.[s.dsField])]);
+  const dataStatusLabel = !ds||!ds.loaded ? 'Mock'
+    : worstAutoStream?.severity==='crit' ? `Stale (${worstAutoStream.label})`
+    : worstAutoStream?.severity==='warn' ? `Delayed (${worstAutoStream.label})`
+    : 'Live';
+  const dataStatusColor = !ds||!ds.loaded ? '#94a3b8'
+    : worstAutoStream?.severity==='crit' ? '#ef4444'
+    : worstAutoStream?.severity==='warn' ? '#f59e0b'
+    : '#10b981';
+  const dataStatusTitle = worstAutoStream
+    ? `${worstAutoStream.label} is ${staleAgeText(worstAutoStream)} old — the worst of every auto-pulled/emailed stream this session has loaded. A deliberately paused stream (QSRSoft compliance pause) never counts as the worst here.`
+    : (ds&&ds.loaded ? 'Every auto-pulled/emailed stream loaded this session is current (or deliberately paused, never a false "Live").' : '');
+
   return div(null,
     // District summary bar
     div({style:{display:'flex',gap:8,padding:'8px 0 14px',flexWrap:'wrap',alignItems:'center'}},
@@ -2418,11 +2446,11 @@ function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
        {l:'Stores Loaded',v:(ds&&ds.storeIds?ds.storeIds.length:0)+'/'+Object.keys(STORE_NAMES).length,c:ds&&ds.loaded?'#10b981':'#94a3b8'},
        {l:'Critical Findings',v:critCount,c:critCount>0?'#ef4444':'#10b981'},
        {l:'Watch Flags',v:stores.reduce((a,s)=>a+s.findings.filter(f=>f.t==='warn'||f.t==='watch').length,0),c:'#f59e0b'},
-       {l:'Data Status',v:ds&&ds.loaded?'Live':'Mock',c:ds&&ds.loaded?'#10b981':'#94a3b8',/* click removed — showDataStatus not implemented */},
+       {l:'Data Status',v:dataStatusLabel,c:dataStatusColor,title:dataStatusTitle,/* click removed — showDataStatus not implemented */},
       ].map((k,i)=>div({key:i,className:'kpi-card',
         style:{flex:1,minWidth:100,cursor:k.click?'pointer':'default',
           outline:k.click?'.5px solid var(--bdr)':'none'},
-        onClick:k.click||undefined,title:k.click?'Click for details':''},
+        onClick:k.click||undefined,title:k.click?'Click for details':(k.title||'')},
         div({className:'kpi-l'},k.l),
         div({className:'kpi-v',style:{color:k.c,fontSize:'18px'}},k.v)
       ))

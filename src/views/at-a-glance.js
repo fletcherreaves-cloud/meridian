@@ -1046,17 +1046,36 @@ function CountFobPulseTile({ ds, onOpenModal }) {
 
   // District FOB% for the window, dollar-weighted (never average a ratio of ratios — same rule
   // DEFAULT_TARGETS/every other aggregate in this app already follows).
+  //
+  // 2026-12-15 (dispatch, production data check): the fixed 1-/7-day window used to divide by
+  // whatever `delta.sales` came back, including a FABRICATED zero from a "fob-contributors"
+  // manual snapshot (qsrsoft-email-parse.mjs, 2026-12-01 — deliberately leaves prod_sales_amt
+  // NULL rather than write a wrong proxy, see that handler's own comment). variance-trace.js's
+  // fobDailyTrace now returns `delta.sales:null` for exactly that case instead of 0, so this
+  // tile can tell "no usable sales this day" from "zero sales this day" — skip the former
+  // rather than let it drag a real $-cost numerator over a fabricated $0 denominator, which is
+  // what produced a blank/"—" FOB% here even while qsr_fob carried real cost-component rows
+  // through the same window. If the requested window has NO day with a usable sales figure at
+  // all (every scraped-pull day has aged out of the window, only contributors-manual snapshots
+  // remain), widen the lookback — same "fall back to the most recent real snapshot" precedent
+  // fobByMonth's 2026-12-10 fix already uses at the month grain — up to 60 days, rather than
+  // silently reporting nothing.
   const fobPct = React.useMemo(() => {
     if (!locs.length || !ds?.qsrFobRows?.length) return null;
-    const sinceD = new Date(); sinceD.setDate(sinceD.getDate() - (gran === 'daily' ? 1 : 7));
-    const since = sinceD.toISOString().slice(0, 10);
-    let fob = 0, sales = 0;
-    for (const loc of locs) {
-      for (const t of fobDailyTrace(ds.qsrFobRows, { loc, period: null, since })) {
-        fob += t.delta.fob; sales += t.delta.sales;
+    const windowDays = gran === 'daily' ? 1 : 7;
+    for (const lookback of [windowDays, 14, 30, 60]) {
+      const sinceD = new Date(); sinceD.setDate(sinceD.getDate() - lookback);
+      const since = sinceD.toISOString().slice(0, 10);
+      let fob = 0, sales = 0;
+      for (const loc of locs) {
+        for (const t of fobDailyTrace(ds.qsrFobRows, { loc, period: null, since })) {
+          if (t.delta.sales == null) continue; // no usable sales figure this day — don't fabricate a $0 denominator
+          fob += t.delta.fob; sales += t.delta.sales;
+        }
       }
+      if (sales > 0) return fob / sales;
     }
-    return sales > 0 ? fob / sales : null;
+    return null;
   }, [locs, ds?.qsrFobRows, gran]);
 
   const card = (...kids) => h('div', { style: { background: 'var(--surf2,#151821)', border: '.5px solid var(--bdr,#2a2f3a)', borderRadius: RC, overflow: 'hidden' } }, ...kids);
