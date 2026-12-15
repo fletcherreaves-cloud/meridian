@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, MODEL_CODE_LABELS, STORE_COORDS, EVENT_TYPES, EVENT_TYPE_GROUPS, getKB, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, STORE_KB, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, supervisorOf, isStoreNotYetOpenOn, activeStoreLocs, activeStoreCount } from '../constants.js';
 import { dKey, addD, dowOf, dFmt, nDK, weekStartOf } from '../utils/date.js';
+import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 import { isHoliday } from '../utils/holidays.js';
 import { forecastDay, getWeatherNote, getDIRecommendation, fetchLY, getStoreOrg, getModelAssignment, InfoIcon, fetchRow } from '../engine/forecast.js';
 import { businessDate, lastClosedBusinessDay, acknowledge, pruneAcks, partitionAcked, ATTENTION_ACK_SETTING_KEY, buildAckHistory } from '../engine/swing-feed.js';
@@ -7916,7 +7917,11 @@ function ProjectionVsActualsReport({stores, ds, settings, userEvents, onClose}) 
     ? (customStart&&customEnd?'the '+customStart+' to '+customEnd+' range':'the selected custom range')
     : 'the last '+weeksBack+' weeks';
 
+  // Closed-store note: the weeks picked (or custom range) may start on/before a since-closed store's last day, and
+  // this report totals over `stores` (the ACTIVE roster) -- say so rather than silently understate (card 5 review).
+  const _pvsaStart = (rangeMode==='custom'&&customStart) ? customStart : (()=>{const d=new Date();while(d.getDay()!==2)d.setDate(d.getDate()-1);d.setDate(d.getDate()-6-(weeksBack-1)*7);return d;})();
   return h(React.Fragment,null,
+    h(ClosedStoreNote,{s:_pvsaStart,style:{padding:'4px 18px 0'}}),
     // Controls toolbar
     div({style:{padding:'10px 18px',borderBottom:'.5px solid var(--bdr)',
       display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',flexShrink:0}},

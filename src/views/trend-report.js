@@ -194,7 +194,7 @@ const fmtSummaryCell = (c, r) => (c.comp ? fmtCompPct(r[c.key]) : fmtTrendValue(
 // Plain-words explanation shown under the table, in print, and in tooltips -- the number AND what it
 // means (project voice rule). Keep the wording in ONE place so screen/print/CSV agree.
 const COMP_NOTE = 'Sales comp and GC comp are same-store: only store-days with real sales both this year and on the same date last year count, ' +
-  'so a new, relocated or closed store cannot inflate or drag the comp. The small line under each is every store, including those ' +
+  'so a store with no last-year base, or no sales this year, is kept out of the headline (a closed store still counts for the days it traded). The small line under each is every store, including those ' +
   'without a last-year base, and matches the Operations Report sales/guest-count totals when the same stores and days are included.';
 
 function ScopeSummaryTable({ title, rows }) {

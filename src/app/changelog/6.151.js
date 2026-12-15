@@ -64,6 +64,16 @@ export default {version:'6.151', date:'2026-12-15', changes:[
   + 'Actuals, EOM, Labor Analytics, Forecast reports, Performance Trends and similar) still understate a '
   + 'window that reaches back before 11/10 by 18213\'s days -- locsForWindow is the tool to wire each. '
   + 'Intelligence Summary / District Pulse "Target" lines read "Default target" when no store has a target.',
+  'ROUND 4 (third review): window sums. FIXED for a closed store\'s traded days: Home (all rollups + trend), '
+  + 'Date Range Report, Performance Trends Email Summary. NOTED (one visible line, built from the roster '
+  + 'lifecycle, not hardcoded -- "Totals exclude closed store <name> (closed <date>) for days it traded") on the '
+  + 'panels that still total over the active roster: EOM Dashboard (selected period), Projection vs Actuals '
+  + '(selected weeks / custom range), Labor Analysis (selected week), Forecast Reports (60-day lookback). The note '
+  + 'disappears once the window starts after the close. Roster provenance transitions are now a pure, tested '
+  + 'reducer (engine/roster-source.js); a cloud row with NO storeLifecycle key counts as not known (fallback), '
+  + 'distinct from an explicit {}; the fallback banner is built from FALLBACK_STORE_LIFECYCLE + store names and '
+  + 'says it is a last-known default. The comp note no longer says a closed store cannot affect the comp. The '
+  + 'lazyRoster ratchet now covers views/features/engine/app/components and const/let/var.',
   'PERFORMANCE TRENDS (after #2455): Email Summary derives its stores from the `stores` prop, which is now the '
   + 'ACTIVE roster, so old Lindsay (18213) fell out of the all-stores line (Nov +2.42% -> +3.80%, Dec 1-14 +4.22% '
   + '-> +6.36%). computeScopeSummary now widens each period with any closed store that traded in the window OR in '

@@ -1171,6 +1171,17 @@ function isStoreActiveInWindow(loc, s, e, storeLifecycle, storeOpenDates) {
   if (opened && eStr < opened) return false;
   return true;
 }
+// Closed stores that TRADED in [s,e]: {loc,name,closedDate}[] from the roster lifecycle (live settings, else the
+// last-known fallback) -- never a hardcoded store. Used by panels that sum over `stores` (the active roster) and
+// so omit those days: they show a one-line note instead of silently understating a window.
+function closedStoresInWindow(s, e, storeLifecycle) {
+  const lc = storeLifecycle || _rosterLifecycle() || {};
+  const sStr = _asOfStr(s), today = businessDate();
+  return Object.entries(lc)
+    .filter(([, d]) => d && d <= today && sStr <= d)            // already closed, and the window starts on/before its last day
+    .map(([loc, d]) => ({ loc, name: STORE_NAMES[loc] || loc, closedDate: d }))
+    .sort((a, b) => a.closedDate.localeCompare(b.closedDate));
+}
 // activeLocs (as of today) + any extra (closed) locs that were open at some point in [s,e]. De-duplicated.
 function locsForWindow(activeLocs, extraLocs, s, e, storeLifecycle, storeOpenDates) {
   const out = [...(activeLocs || [])];
@@ -1294,4 +1305,4 @@ function setLiveDefaultTargets(targets) {
 // reviews.reviewee_loc/orgAssignments() are unpadded, e.g. "3708") -- reusing this one
 // definition rather than a second copy, per the standing "check whether a helper exists
 // before writing one" rule (dispatch16, 2026-08-17).
-export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, lazyRoster, isStoreActive, isStoreActiveInWindow, locsForWindow, activeStoreLocs, activeStoreCount, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };
+export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, lazyRoster, isStoreActive, isStoreActiveInWindow, locsForWindow, closedStoresInWindow, activeStoreLocs, activeStoreCount, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };

@@ -40,12 +40,23 @@ describe('raw Object.keys(STORE_NAMES) uses never grow (active roster for user-v
     const over = Object.entries(counts).filter(([f, n]) => n > (CEILING[f] || 0)).map(([f, n]) => `${f}: ${n} > ${CEILING[f] || 0}`);
     expect(over).toEqual([]);
   });
-  it('every module-level roster constant is lazy (a frozen ALL_LOCS bakes 28 on a first-ever visit)', () => {
+  it('every MODULE-LEVEL roster constant is lazy -- views, features, engine, app, components; const/let/var (a frozen ALL_LOCS bakes 28 on a first-ever visit)', () => {
     const frozen = [];
-    for (const f of walk(path.join(root, 'src/views'))) {
-      const src = fs.readFileSync(f, 'utf8');
-      for (const m of src.matchAll(/^const [A-Za-z_]+ = activeStoreLocs\(/gm)) frozen.push(path.relative(root, f) + ': ' + m[0]);
+    for (const dir of ['src/views', 'src/features', 'src/engine', 'src/app', 'src/components']) {
+      for (const f of walk(path.join(root, dir))) {
+        const src = fs.readFileSync(f, 'utf8');
+        // column-0 declarations only: an indented one is inside a function/component and is evaluated per render.
+        for (const m of src.matchAll(/^(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*[^;\n]*\bactiveStoreLocs\(/gm)) {
+          if (!/lazyRoster\(/.test(m[0])) frozen.push(path.relative(root, f) + ': ' + m[0]);
+        }
+      }
     }
     expect(frozen).toEqual([]);
+  });
+  it('the detector itself catches a frozen constant (self-check)', () => {
+    const re = /^(?:export\s+)?(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*=\s*[^;\n]*\bactiveStoreLocs\(/gm;
+    expect('const ALL_LOCS = activeStoreLocs();'.match(re)).toBeTruthy();
+    expect('let X = activeStoreLocs().map(l => l);'.match(re)).toBeTruthy();
+    expect('  const inside = activeStoreLocs();'.match(re)).toBeNull();      // indented = per-render, fine
   });
 });

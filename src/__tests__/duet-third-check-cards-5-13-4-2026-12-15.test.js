@@ -359,13 +359,10 @@ describe('round 3 -- roster never wedges, never silently 28, and module constant
     expect(ALL.map(l => l).length).toBe(27);
     expect(Array.isArray(ALL)).toBe(true);
   });
-  it('App.js: rosterSource has a no-Supabase branch, a 10 s watchdog, only a KNOWN source seeds the singletons, and a visible fallback notice (no mount harness for App)', () => {
+  it('App.js: only a KNOWN source seeds the singletons, and the fallback notice is rendered (no mount harness for App; transitions are tested in roster-source-reducer)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');
-    expect(src).toMatch(/if \(!supabase\) \{ setCloudStreamsReady\(true\); setLaborMergeSettled\(true\); setRosterSource\(/);
-    expect(src).toMatch(/setTimeout\(\(\)=>setRosterSource\(s=>s==='pending'\?'fallback':s\),10000\)/);
     expect(src).toMatch(/if\(rosterKnown\)\{ setLiveStoreLifecycle\(settings\?\.storeLifecycle\)/);
     expect(src).toMatch(/rosterSource==='fallback'&&div\(\{role:'status'/);
-    expect(src).toMatch(/Object\.keys\(sv\.storeLifecycle\)\.length/);
   });
   it('closed-store history in the date-range report: App passes built closed stores as a SEPARATE prop (never listed)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');

@@ -23,7 +23,7 @@ const ReactDOM = { createRoot }
 import { addD, addDR, dKey, nDK, dowOf, sodOf, eodOf, setWeekStartDay, mwStart, nwStart, fmtDI, fmtRng, nDays, rngMode, dFmt, dFmtShort, dFmtDow, thisWeek, businessDate } from '../utils/date.js';
 import { mark as _traceMark, reportRender as _traceRender } from '../utils/click-trace.js';
 import { isHoliday, getHolidayAdj, buildHolidays, HOLIDAY_MAP } from '../utils/holidays.js';
-import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveStoreOpenDates, activeStoreLocs, activeStoreCount, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
+import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, activeStoreLocs, activeStoreCount, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs, shouldDefaultToCuratedHome } from '../engine/curated-home.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
 import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
@@ -456,6 +456,7 @@ const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
 import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs, buildDrillStore } from '../engine/pipeline.js';
+import { initialRosterSource, rosterSourceReduce, isRosterKnown, ROSTER_WATCHDOG_MS } from '../engine/roster-source.js';
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
@@ -1600,17 +1601,19 @@ function App() {
   // watchdog: constants.js's last-known closures apply and a visible notice says so). Only a KNOWN source seeds the
   // live singletons the no-argument activeStoreLocs()/activeStoreCount() read -- pending/fallback leave them null so
   // constants falls back to FALLBACK_STORE_LIFECYCLE instead of a default `{}` posing as "nothing has closed".
-  const [rosterSource, setRosterSource] = useState(()=>{
-    try{ const sv=JSON.parse(localStorage.getItem('mf_settings')||'{}'); return (sv&&sv.storeLifecycle&&typeof sv.storeLifecycle==='object'&&Object.keys(sv.storeLifecycle).length)?'persisted':'pending'; }catch{ return 'pending'; }
+  const [rosterSource, _setRosterSource] = useState(()=>{
+    try{ return initialRosterSource(JSON.parse(localStorage.getItem('mf_settings')||'{}')); }catch{ return initialRosterSource(null); }
   });
+  // every transition goes through the pure reducer (engine/roster-source.js, behaviorally tested)
+  const dispatchRoster = useCallback(ev=>_setRosterSource(s=>rosterSourceReduce(s,ev)),[]);
   const rosterReady = rosterSource!=='pending';
-  const rosterKnown = rosterSource==='persisted'||rosterSource==='cloud';
+  const rosterKnown = isRosterKnown(rosterSource);
   if(rosterKnown){ setLiveStoreLifecycle(settings?.storeLifecycle); setLiveStoreOpenDates(settings?.storeOpenDates); }
   // settings as the roster should read them: while the lifecycle is NOT known, strip the default `{}` so the
   // roster helpers use the constants fallback rather than an empty map.
   const rosterSettings = useMemo(()=>rosterKnown?settings:{...settings,storeLifecycle:undefined,storeOpenDates:undefined},[settings,rosterKnown]);
   // Watchdog: a hung org_config fetch must not hold `stores` empty forever.
-  useEffect(()=>{ const t=setTimeout(()=>setRosterSource(s=>s==='pending'?'fallback':s),10000); return ()=>clearTimeout(t); },[]);
+  useEffect(()=>{ const t=setTimeout(()=>dispatchRoster({type:'watchdog'}),ROSTER_WATCHDOG_MS); return ()=>clearTimeout(t); },[dispatchRoster]);
   // Keep the live org singletons (constants.js) in sync with settings so panels that don't
   // receive `settings` (DT Speed, Skills Matrix, Graded Visits) reflect an org edit immediately
   // + cross-device. supervisorGroups() derives from the effective-dated assignments timeline;
@@ -2443,7 +2446,7 @@ function App() {
     // Curated Home residual-race fix (2026-12-05): the loadLaborRows() merge below never runs
     // in this branch, so laborMergeSettled must flip here too or curatedHomeReady wedges false
     // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
-    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); setRosterSource(s=>s==='persisted'?s:'fallback'); return; }
+    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); dispatchRoster({type:'noSupabase'}); return; }
     setSupabaseClient(supabase);
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
     loadLaborRows().then(sbRows=>{
@@ -2557,8 +2560,7 @@ function App() {
       }).catch(()=>{});
     // Roster gate (see rosterReady above): the app_settings .then above has already queued its setSettings by
     // the time this runs, so the merged storeLifecycle lands in the same batch as the flag.
-    const _rosterFallback=()=>setRosterSource(s=>s==='persisted'?s:'fallback');
-    _orgConfigBatch.then(cfg=>{ if(cfg&&cfg['app_settings']) setRosterSource('cloud'); else _rosterFallback(); },_rosterFallback);
+    _orgConfigBatch.then(cfg=>dispatchRoster({type:'cloud',cfg}),()=>dispatchRoster({type:'cloudFailed'}));
     // Sync store registry from Supabase (Track-B onboarding plumbing) — a future tenant's
     // STORE_NAMES/DEFAULT_TARGETS override, mutated in place onto the constants.js seed.
     // No row for this owner yet → no-op, identical behavior.
@@ -6011,7 +6013,8 @@ function App() {
       div({className:'mf-main-content',style:{flex:1,overflowY:'auto',padding:'0 16px 32px'}},
       // ── Session restore banner (shown on startup if IDB session found) ────
       rosterSource==='fallback'&&div({role:'status',style:{margin:'8px 0',padding:'6px 12px',fontSize:11,borderRadius:6,background:'var(--surf2)',border:'.5px solid var(--warn)',color:'var(--text2)'}},
-        'Store list not confirmed from the cloud settings (offline or unavailable) — using the last-known closed store (Lindsay-Wal-Mart, closed 2026-11-10). Reload to retry.'),
+        'Store list not confirmed from the cloud settings (offline, unavailable, or no closed-store list saved yet) — using the built-in last-known default: '
+        +Object.entries(FALLBACK_STORE_LIFECYCLE).map(([loc,d])=>sName(loc)+' closed '+d).join('; ')+'. Reload to retry.'),
       sessionBanner&&h(SessionBanner,{
         session:sessionBanner,
         onDismiss:()=>setSessionBanner(null),

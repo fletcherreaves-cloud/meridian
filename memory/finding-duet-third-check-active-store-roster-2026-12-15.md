@@ -83,3 +83,19 @@ exports `TabDigestRow`; App.js `rosterSource`/`rosterSettings`/`closedStoresBuil
 Trends (after #2455): `TrendReportPanel` takes `closedLocs` (App `scopedClosedLocs`); `computeScopeSummary(ds, actRows, activeLocs,
 periods, extra)` widens per period with closed stores open in the window OR the LY window. Without it the all-stores
 line drifts (+2.42 -> +3.80 Nov, +4.22 -> +6.36 Dec). New prop/arg for the #2454 union: `closedLocs`, `extra`.
+
+## Round 4 (third review)
+
+- **Window sums — fixed vs noted.** FIXED (closed store's traded days included): Home, Date Range Report (`closedStores`),
+  Trends Email Summary (`closedLocs`). NOTED via `ClosedStoreNote` (text from `closedStoresInWindow`, i.e. the lifecycle):
+  EOM Dashboard, Projection vs Actuals, Labor Analysis, Forecast Reports. Still silently active-only (no note): any other
+  panel with its own date picker over `stores`; wire with `locsForWindow` or add the note.
+- **rosterSource** is `engine/roster-source.js` (pure reducer; tested in `roster-source-reducer-2026-12-15.test.js`). A cloud
+  `app_settings` row WITHOUT a `storeLifecycle` key = not known -> fallback; explicit `{}` = nothing closed -> cloud.
+- **Fallback is not tenant-scoped.** `FALLBACK_STORE_LIFECYCLE` (18213) applies to any tenant whose cloud settings are
+  missing. Cheap restriction not available (no tenant id in the client roster path); harm is nil in practice because an
+  NSN is globally unique -- a second operator cannot own store 18213, so the fallback can only hide a loc their data lacks.
+  If a future tenant ever shares a store number, move the fallback into org_config.
+- **lazyRoster caveat:** `useMemo(() => ALL_LOCS..., [])` consumers compute once and do NOT react to a later roster change
+  (the Proxy identity is stable). Fine for first-visit correctness; add the roster to deps if a panel must update live.
+- `rosterReady` stays a plain, obviously named const in App.js (for Osei's `computeAagGates` fold in #2454).
