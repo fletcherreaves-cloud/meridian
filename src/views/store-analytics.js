@@ -14,7 +14,7 @@ import { ModelHealthBadge } from './model-health-badge.js';
 import { LocationIntelligence, liComputeAll, liBuildRoadmap } from '../features/location-intel.js';
 import { FoodCostCockpitTab, LaborCockpitTab, CashControlsCockpitTab, useFobRowsWithFallback, computeFoodCostHeadline, CTRL_DRIVERS } from './store-cockpit.js';
 import { TH, f$, fPct, fP, grade } from '../utils/fmt.js';
-import { supabase } from '../lib/supabase.js';
+import { supabase, withDarAutoFallback } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { AlertBanner } from '../components/PersonBadge.js';
 import { metricSeries, metricDaily, metricAvg, metricRate, ensureLazyFill, isLazyFillPending, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError } from '../engine/metric-source.js';
@@ -1812,8 +1812,19 @@ function DaypartPaceCard({loc}) {
       .eq('dt', targetDate)
       .eq('loc', nsn)
       .order('hour_slot')
-      .then(({data, error}) => {
-        setRows(error ? [] : (data || []));
+      // withDarAutoFallback (dispatch 2026-12-14 sweep) -- this card always targets 'today' or
+      // 'yesterday' (daypartTargetDate above), i.e. a date inside QSRSoft's DAR compliance pause
+      // (frozen since 2026-11-17, CLAUDE.md) for the entire duration of the pause, with zero
+      // fallback. Every store's Daypart Pace card was silently reading "no data for this
+      // period" for every store, every day, since the pause -- the exact blank-tile class this
+      // sweep exists to close. Falls through to LifeLenz DAR then dar_rows manual upload, same
+      // 3-tier contract every other qsr_daily_activity reader in the app already uses; fields
+      // with no fallback equivalent (mean_sales/proj_sales_dollars/ly_product_sales/
+      // total_needed_hours) simply stay 0/undefined on a fallback-tier row, same honest-gap
+      // convention withDarAutoFallback's own header comment documents, never fabricated.
+      .then(({data, error}) => withDarAutoFallback(error ? [] : (data || []), { startDt: targetDate, endDt: targetDate, locs: [loc] }))
+      .then(rows => {
+        setRows(rows || []);
         setLoading(false);
       });
   }, [loc, dateOpt]);
@@ -3111,5 +3122,5 @@ function MultiStoreComparison({stores, ds, settings, onSelectStore, onClose}) {
   );
 }
 
-export { ShiftAnalysisTab, ModelComparisonPanel, RevenueIntelligence, RegisterAuditTab, StoreDash, StoreRecordsTab, MultiStoreComparison, RevealName };
+export { ShiftAnalysisTab, ModelComparisonPanel, RevenueIntelligence, RegisterAuditTab, StoreDash, StoreRecordsTab, MultiStoreComparison, RevealName, DaypartPaceCard };
 
