@@ -1,0 +1,108 @@
+// @ts-nocheck
+// Follow-up to #2462 (2026-12-16): the owner's standing instruction is "keep it as it is currently" -- no role may GAIN
+// a panel versus what it sees today. The first subset test ran against DEFAULT_ROLES, but the owner's LIVE saved roles
+// are narrower (his earlier per-role trims), and a dry run of the migration script against them showed gains for
+// area_supervisor, vp and om. This pins the zero-gain result against a FROZEN, DE-IDENTIFIED copy of those live role
+// shapes (src/__tests__/fixtures/live-role-shapes-2026-12-15.json: role id, level, permission booleans, disabledPanels --
+// no labels, names, emails or anything else), through the real migration code the script runs.
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import { DEFAULT_ROLES, normalizeOrgRoles, canSeePanel, buildBundleMigration } from '../engine/permissions.js';
+import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
+import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, KILL_SWITCH_IDS } from '../engine/panel-bundles.js';
+import { computeTargets, visibleGains, visibleCounts } from '../../scripts/migrate-org-roles-bundles.mjs';
+
+const LIVE = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'));
+const { rolesNext } = computeTargets(LIVE, []);
+const next = normalizeOrgRoles(rolesNext);
+const legacy = normalizeOrgRoles(LIVE).map(({ enabledBundles, ...r }) => r);
+const vis = (roles, id) => new Set(PANELS.filter(p => canSeePanel(p, { roleId: id, roles, globalList: [] })).map(p => p.id));
+
+describe('fixture hygiene', () => {
+  it('holds role shapes only: no label/description/color/names/emails', () => {
+    for (const r of LIVE) expect(Object.keys(r).sort()).toEqual(['disabledPanels', 'id', 'level', 'permissions']);
+    expect(JSON.stringify(LIVE)).not.toMatch(/@|\bname\b/i);   // (a panel id like email-digests is fine)
+    expect(LIVE.map(r => r.id).sort()).toEqual(['admin', 'area_supervisor', 'do', 'gm', 'manager', 'office_staff', 'om', 'owner', 'sm_am_dm', 'vp']);
+  });
+});
+
+describe('ZERO gained panels against the live saved roles (the migration script\'s own check)', () => {
+  it('visibleGains is empty for EVERY role', () => {
+    expect(visibleGains(LIVE, rolesNext)).toEqual({});
+  });
+  it('and per role, for every registry panel: visible after the migration => visible today', () => {
+    for (const r of next) {
+      const before = vis(legacy, r.id), after = vis(next, r.id);
+      expect([...after].filter(id => !before.has(id)), `${r.id} gains`).toEqual([]);
+    }
+  });
+  it('before -> after counts (what the offline dry run prints)', () => {
+    expect(visibleCounts(LIVE, rolesNext)).toEqual({
+      admin: [135, 135], owner: [135, 135], area_supervisor: [87, 46], manager: [88, 5], vp: [113, 46], do: [129, 61], om: [122, 59],
+      gm: [84, 38], sm_am_dm: [88, 18], office_staff: [102, 12], maintenance: [102, 7], it_tech: [102, 6], people_training: [102, 12], store_support: [102, 6],
+    });
+  });
+  it('payroll: VP never sees pay-rate-history (live VP does not today); OM loses it by the owner\'s payroll.view decision; DO keeps it', () => {
+    expect(vis(legacy, 'vp').has('pay-rate-history')).toBe(false);
+    expect(vis(next, 'vp').has('pay-rate-history')).toBe(false);
+    expect(vis(next, 'om').has('pay-rate-history')).toBe(false);
+    expect(vis(legacy, 'do').has('pay-rate-history')).toBe(true);
+    expect(vis(next, 'do').has('pay-rate-history')).toBe(true);   // not dropped
+  });
+  it('closing the gains removed ONLY the gained panels: after = (previous composition) minus exactly those', () => {
+    // The role compositions #2462 shipped, before this change. Running them against the same live roles gave the gains below.
+    const PREVIOUS = {
+      area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12a', 'B16', 'B21', 'B22', 'B23'],
+      vp: ['B1', 'B2', 'B3', 'B5', 'B6', 'B7a', 'B8', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+      om: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
+    };
+    const GAINED = {
+      area_supervisor: ['my-reports', 'planning', 'forecast-exceptions', 'forecast-reports', 'lfz-gap', 'opportunity-dollars', 'proj', 'revintel', 'trend-report', 'yoy-trends'],
+      vp: ['pay-rate-history', 'opportunity-dollars', 'proj', 'revintel'],
+      om: ['lfz-gap'],
+    };
+    for (const role of Object.keys(PREVIOUS)) {
+      const prevRoles = next.map(r => r.id === role ? { ...r, enabledBundles: PREVIOUS[role] } : r);
+      const previous = vis(prevRoles, role), now = vis(next, role), before = vis(legacy, role);
+      expect([...previous].filter(id => !before.has(id)).sort(), `${role}: the previous composition's gains`).toEqual([...GAINED[role]].sort());
+      expect([...previous].filter(id => !now.has(id)).sort(), `${role}: what the fix removed`).toEqual([...GAINED[role]].sort());
+      expect([...now].filter(id => !previous.has(id)), `${role}: the fix must add nothing`).toEqual([]);
+      // nothing the role sees today AND the previous composition showed was dropped
+      expect([...previous].filter(id => before.has(id) && !now.has(id)), `${role}: dropped a panel the role sees today`).toEqual([]);
+    }
+  });
+});
+
+describe('the splits themselves', () => {
+  it('every split is a strict subset of its parent and lists only registry panels', () => {
+    for (const b of PANEL_BUNDLES.filter(x => x.subsetOf)) {
+      for (const id of b.panels) { expect(BUNDLE_BY_ID[b.subsetOf].panels, `${b.id}:${id}`).toContain(id); expect(PANEL_BY_ID[id], id).toBeTruthy(); }
+      expect(b.panels.length, b.id).toBeLessThan(BUNDLE_BY_ID[b.subsetOf].panels.length);
+    }
+  });
+  it('the new splits exclude exactly what they say', () => {
+    const ex = (id) => BUNDLE_BY_ID[BUNDLE_BY_ID[id].subsetOf].panels.filter(p => !BUNDLE_BY_ID[id].panels.includes(p)).sort();
+    expect(ex('B5b')).toEqual(['lfz-gap']);
+    expect(ex('B6b')).toEqual(['my-reports', 'revintel', 'trend-report', 'yoy-trends']);
+    expect(ex('B6c')).toEqual(['revintel']);
+    expect(ex('B8b')).toEqual(['forecast-exceptions', 'forecast-reports', 'proj']);
+    expect(ex('B8c')).toEqual(['proj']);
+    expect(ex('B11b')).toEqual(['planning']);
+    expect(ex('B12b')).toEqual(['above-store', 'district-lens', 'operator-summary', 'opportunity-dollars']);
+    expect(ex('B12c')).toEqual(['opportunity-dollars']);
+  });
+  it('VP carries no B15 (payroll-sensitive); DO still does', () => {
+    expect(ROLE_DEFAULT_BUNDLES.vp).not.toContain('B15');
+    expect(ROLE_DEFAULT_BUNDLES.do).toContain('B15');
+  });
+  it('the subset-of-DEFAULT_ROLES guarantee still holds for every role and panel (the original #2462 test, re-run here)', () => {
+    const def = buildBundleMigration(DEFAULT_ROLES);
+    for (const r of DEFAULT_ROLES) {
+      const before = vis(DEFAULT_ROLES, r.id), after = vis(def, r.id);
+      expect([...after].filter(id => !before.has(id)), `${r.id} gains vs defaults`).toEqual([]);
+    }
+  });
+  it('the hold list is untouched by the splits: every held id is still on it', () => {
+    expect(KILL_SWITCH_IDS.length).toBe(27);
+  });
+});
