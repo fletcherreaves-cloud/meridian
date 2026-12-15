@@ -529,12 +529,15 @@ control must not be labelled "All Locations" and must not look like a pill row �
 "Show:" segmented control (see `RankFilter` in `trend-report.js`).
 
 **Rollout state (this PR):** collapsed on Performance Trends, YoY Trends, Delivery Reconciliation,
-Pricing Engine Cross-Store Compare, Opportunity Dollars, Count Timing, Missed Count (their tests do not
-drive the inline checklist). **Not converted, with the reason:** Forms (`forms-panel.js`), Forms Reviews,
-Visit Readiness, Weekly Count Status — each has tests that click inline store rows
+Pricing Engine Cross-Store Compare, Opportunity Dollars (full suite green with it on). **Not converted,
+with the reason:** Forms (`forms-panel.js`), Forms Reviews, Visit Readiness, Weekly Count Status, Count
+Timing, Missed Count — each has tests that click inline store rows or the inline Add-group select
 (`forms-panel.test.js`, `forms-reviews-panel.test.js`, `dispatch-multi-select-sweep-*`,
-`weekly-count-status-report.test.js`, `dispatch-sweep-panel-contract-visit-readiness-multi-*`); adding
-the prop is one line but those tests must open the popover first. Still inline and unreviewed for
+`weekly-count-status-report.test.js`, `dispatch-sweep-panel-contract-visit-readiness-multi-*`,
+`dispatch-count-timing-report-2026-10-31.test.js`, `dispatch-missed-count-report-2026-11-01.test.js`);
+adding the prop is one line but those tests must open the popover first. **Do not find "the tests that
+cover panel X" by grepping for X's source filename** — the count-timing/missed-count tests did not match
+that grep and were only caught by the full run. Still inline and unreviewed for
 fit: graded-visits, skills-matrix, dt-speedofservice, analytics (2), labor-tools, labor-analysis,
 composite-indices, pay-rate-history, squadle-checklist-panel, equipment-results, labor-allocation,
 curated-home (multi-line call sites / bespoke layouts).
