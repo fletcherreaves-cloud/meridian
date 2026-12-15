@@ -88,6 +88,31 @@ const _pillStyle = (active) => ({
   fontSize: '10px', fontWeight: active ? 700 : 400, cursor: 'pointer',
 });
 
+// Daybreak solid-fill pill, for LocationSelector's own pill rows only (owner, live, 2026-12-14:
+// "location selector work needs the same rigor[,] still wrong here" — a direct screenshot of
+// THIS control's "All"/Patch/Operator pills, sitting one screen below the topbar scope filter
+// immediately to their right which Daybreak already converted, same day, to a solid fill
+// (shell.js's OK/FL/All `CapsuleToggle`, 2026-12-10 topbar pass). Measured side by side: the
+// topbar "All" computed to a solid rgb(10,10,10) fill; THIS panel's "All" pill computed to
+// `rgba(255,90,31,.1)` background / `rgba(245,158,11,.4)` border — the exact 10%-tint-on-border
+// look StatusPill/AlertBanner's own comments call out as what Daybreak replaced everywhere else
+// (meridian.css's `--good-fill` comment; PersonBadge.js's AlertBanner header). `_pillStyle` above
+// is untouched and still used by DateRangeControl's `variant:'pills'` (lines ~172/175) — that's a
+// different control the owner did not flag this round, so converting it is left for its own pass
+// rather than widening this one's blast radius past the location selector itself.
+// Not `CapsuleToggle`: these pills are independently togglable (several tiers "fully selected" at
+// once in `multi` mode), not one mutually-exclusive segmented choice, so a shared single-active
+// container doesn't fit — same solid `var(--accent,#f5bc00)` fill + black text the checklist
+// variant's own `circleIndicator` already uses for "on" a few lines below, so a selected pill and
+// a selected circle now read as the same one filled-gold idiom instead of two different eras.
+const _pillStyleSolid = (active) => ({
+  padding: '4px 12px', borderRadius: 'var(--r)',
+  border: active ? 'none' : '.5px solid var(--bdr)',
+  background: active ? 'var(--accent,#f5bc00)' : 'transparent',
+  color: active ? '#000' : 'var(--text2)',
+  fontSize: '10px', fontWeight: active ? 700 : 400, cursor: 'pointer',
+});
+
 const _dateInputStyle = {
   background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)',
   color: 'var(--text)', fontSize: '11px', padding: '4px 8px',
@@ -411,8 +436,8 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
                   ...tree.groups.map((g) => h('option', { key: 'qgr-' + g.id, value: `group:${g.id}` }, '🔧 ' + g.label))) : null,
               )
             : null,
-          btn({ style: _pillStyle(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All'),
-          btn({ style: _pillStyle(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'Clear'),
+          btn({ style: _pillStyleSolid(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All'),
+          btn({ style: _pillStyleSolid(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'Clear'),
           span({ style: { fontSize: 10, color: 'var(--text3)' } }, isAll ? 'All stores' : `${ids.length} selected`),
         ),
         div({ style: { maxHeight: 280, overflowY: 'auto', border: '.5px solid var(--bdr)', borderRadius: 8, padding: 4 } },
@@ -475,8 +500,8 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
                 ...tree.groups.map((g) => h('option', { key: 'qgr-' + g.id, value: `group:${g.id}` }, '🔧 ' + g.label))) : null,
             )
           : null,
-        btn({ style: _pillStyle(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All'),
-        btn({ style: _pillStyle(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'Clear'),
+        btn({ style: _pillStyleSolid(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All'),
+        btn({ style: _pillStyleSolid(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'Clear'),
         span({ style: { fontSize: 10, color: 'var(--text3)' } }, isAll ? 'All stores' : `${ids.length} selected`),
       );
     }
@@ -487,37 +512,37 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
     // ticket flagged, so it gets the same fix rather than drifting from its sibling branch.
     return div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
       div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-        btn({ style: _pillStyle(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All Locations'),
-        btn({ style: _pillStyle(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'None'),
+        btn({ style: _pillStyleSolid(isAll), onClick: () => onChange?.({ level: 'all', id: null }) }, 'All Locations'),
+        btn({ style: _pillStyleSolid(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'None'),
       ),
       mode !== 'store' && tree.states.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         _tierLabel('State'),
         ...tree.states.map((s) => btn({
-          key: 'st-' + s.id, style: _pillStyle(s.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(s.locs),
+          key: 'st-' + s.id, style: _pillStyleSolid(s.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(s.locs),
         }, s.label)),
       ) : null,
       mode !== 'store' && tree.patches.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         _tierLabel('Patch'),
         ...tree.patches.map((p) => btn({
-          key: 'pt-' + p.id, style: _pillStyle(p.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(p.locs),
+          key: 'pt-' + p.id, style: _pillStyleSolid(p.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(p.locs),
         }, p.label)),
       ) : null,
       mode !== 'store' && (tree.operators || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         _tierLabel('Operator'),
         ...(tree.operators || []).map((o) => btn({
-          key: 'op-' + o.id, style: _pillStyle(o.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(o.locs),
+          key: 'op-' + o.id, style: _pillStyleSolid(o.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(o.locs),
         }, o.label)),
       ) : null,
       mode !== 'store' && (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         _tierLabel('Group'),
         ...(tree.groups || []).map((g) => btn({
-          key: 'gr-' + g.id, style: _pillStyle(g.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(g.locs),
+          key: 'gr-' + g.id, style: _pillStyleSolid(g.locs.every((l) => ids.includes(l))), onClick: () => toggleLocs(g.locs),
         }, '🔧 ' + g.label)),
       ) : null,
       tree.locs.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         _tierLabel('Store'),
         ...tree.locs.map((l) => btn({
-          key: 'lc-' + l, style: _pillStyle(ids.includes(l)), onClick: () => toggleLocs([l]),
+          key: 'lc-' + l, style: _pillStyleSolid(ids.includes(l)), onClick: () => toggleLocs([l]),
         }, tree.storeLabel(l))),
       ) : null,
     );
@@ -559,9 +584,9 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
 
   if (mode === 'store') {
     return div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-      btn({ style: _pillStyle(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
+      btn({ style: _pillStyleSolid(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
       ...tree.locs.map((l) => btn({
-        key: l, style: _pillStyle(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
+        key: l, style: _pillStyleSolid(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
       }, tree.storeLabel(l))),
     );
   }
@@ -592,19 +617,19 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
       : [];
     return div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
       div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-        btn({ style: _pillStyle(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
+        btn({ style: _pillStyleSolid(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
         ...tree.states.map((s) => btn({
-          key: 'st-' + s.id, style: _pillStyle(activeStateId === s.id), onClick: () => pick('state', s.id),
+          key: 'st-' + s.id, style: _pillStyleSolid(activeStateId === s.id), onClick: () => pick('state', s.id),
         }, s.label)),
       ),
       statePatches.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         ...statePatches.map((p) => btn({
-          key: 'pt-' + p.id, style: _pillStyle(activePatchId === p.id), onClick: () => pick('patch', p.id),
+          key: 'pt-' + p.id, style: _pillStyleSolid(activePatchId === p.id), onClick: () => pick('patch', p.id),
         }, p.label)),
       ) : null,
       scopedLocs.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
         ...scopedLocs.map((l) => btn({
-          key: 'lc-' + l, style: _pillStyle(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
+          key: 'lc-' + l, style: _pillStyleSolid(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
         }, tree.storeLabel(l))),
       ) : null,
     );
@@ -623,36 +648,36 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
   // (no patches, no groups) are simply omitted rather than rendering an empty labeled row.
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } },
     div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-      btn({ style: _pillStyle(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
+      btn({ style: _pillStyleSolid(value?.level === 'all'), onClick: () => pick('all', null) }, 'All Locations'),
     ),
     tree.states.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('State'),
       ...tree.states.map((s) => btn({
-        key: 'st-' + s.id, style: _pillStyle(value?.level === 'state' && value?.id === s.id), onClick: () => pick('state', s.id),
+        key: 'st-' + s.id, style: _pillStyleSolid(value?.level === 'state' && value?.id === s.id), onClick: () => pick('state', s.id),
       }, s.label)),
     ) : null,
     tree.patches.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('Patch'),
       ...tree.patches.map((p) => btn({
-        key: 'pt-' + p.id, style: _pillStyle(value?.level === 'patch' && value?.id === p.id), onClick: () => pick('patch', p.id),
+        key: 'pt-' + p.id, style: _pillStyleSolid(value?.level === 'patch' && value?.id === p.id), onClick: () => pick('patch', p.id),
       }, p.label)),
     ) : null,
     (tree.operators || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('Operator'),
       ...tree.operators.map((o) => btn({
-        key: 'op-' + o.id, style: _pillStyle(value?.level === 'operator' && value?.id === o.id), onClick: () => pick('operator', o.id),
+        key: 'op-' + o.id, style: _pillStyleSolid(value?.level === 'operator' && value?.id === o.id), onClick: () => pick('operator', o.id),
       }, o.label)),
     ) : null,
     (tree.groups || []).length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('Group'),
       ...tree.groups.map((g) => btn({
-        key: 'gr-' + g.id, style: _pillStyle(value?.level === 'group' && value?.id === g.id), onClick: () => pick('group', g.id),
+        key: 'gr-' + g.id, style: _pillStyleSolid(value?.level === 'group' && value?.id === g.id), onClick: () => pick('group', g.id),
       }, '🔧 ' + g.label)),
     ) : null,
     tree.locs.length ? div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
       _tierLabel('Store'),
       ...tree.locs.map((l) => btn({
-        key: 'lc-' + l, style: _pillStyle(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
+        key: 'lc-' + l, style: _pillStyleSolid(value?.level === 'store' && value?.id === l), onClick: () => pick('store', l),
       }, tree.storeLabel(l))),
     ) : null,
   );
