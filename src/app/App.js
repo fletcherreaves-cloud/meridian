@@ -1084,6 +1084,40 @@ export function maxUpdatedAt(rows, since) {
   return max;
 }
 
+// ── Watermark-after-commit guard (At-A-Glance loading-race fix, 2026-12-15) ───────────────────
+// Every watermark-delta-sync pilot below (and _stCloudEmailReport/_stQsrsoftActSummary further
+// down) used to persist its freshly-computed watermark to localStorage BEFORE its matching
+// `setDs(prev => { if (!prev) return prev; ...merge...})` call had any chance to actually land
+// in `ds`. `ds` starts `null` and is seeded exactly once, by performFullIDBRestore's own
+// `setDs(restoredDs)` — which fires from a SEPARATE top-level useEffect, with NO ordering
+// guarantee against this effect's own live network fetches. `_stLifelenz`'s own 2026-11-21
+// comment already named this exact cross-effect race for the watermark READ side ("this stage
+// and performFullIDBRestore's OPFS restore fire from two SEPARATE top-level useEffects with no
+// guaranteed ordering between their async completions") and solved it for that one case by
+// moving the watermark into localStorage — but every pilot's WRITE side still has the race's
+// unfixed twin: when performFullIDBRestore's restore loses that race (plausible, and more
+// likely the more delta-sync pilots exist side by side, since each one shrinks its OWN fetch to
+// a small delta while performFullIDBRestore's own IDB-read cost is unchanged or grows with the
+// cache), `prev` is null, the updater's `if (!prev) return prev` bails out, and the fetched
+// delta is silently dropped from `ds` for the rest of that session — but the watermark had
+// ALREADY advanced. Every later delta-sync (this session or a future login) then asks the
+// server only for rows newer than a point that was never actually merged in, so the real data
+// is not merely stale, it is unrecoverable until the source table itself advances past that
+// watermark again on its own. Measured live 2026-12-15 against the Digital Sales Mix tile:
+// sales_ledger_daily/cash_sheet_daily both hold a full, current Dec 9-13 dataset server-side,
+// yet the tile read 0%/"0 of 27 stores reporting" — the merge had been dropped by exactly this
+// race, not a missing or wrong source.
+// Fix: callers move their `localStorage.setItem` for the new watermark value to INSIDE the same
+// setDs updater, after the `if (!prev) return prev` guard — i.e. call this helper from the
+// updater's success path instead of before calling setDs at all. The watermark now advances if
+// and only if the merge actually committed: the success path is byte-for-byte unchanged (same
+// value, same tick), and on the race-loss path the watermark is left untouched, so the next
+// attempt (the next T1/T2 cycle, a later login, or a manual Data Manager "↻ Sync") naturally
+// re-asks for the same delta instead of silently skipping it forever. This does not change what
+// any watermark means or when it would normally advance on the success path — only when the
+// one-time startup race is lost does behavior change, and only to "retry," never to "wedge."
+export const _commitWatermark = (key, value) => { if (value) { try { localStorage.setItem(key, value); } catch {} } };
+
 // ── Watermark delta-sync merge, Wave 1 pilot #1 (egress, 2026-11-22) ──────────────────────────
 // lifelenz_dar's real PK is (loc, start_time) (supabase/schema-lifelenz-dar.sql) — loadLifeLenzDar
 // returns both verbatim as `loc`/`startTime`, so a key built from them is collision-free and
@@ -3023,9 +3057,8 @@ function App() {
         // even with 0 rows, so the window-prune in the merge still runs against a stale cache.
         if (since && !rows.length) return;
         const newWatermark = maxUpdatedAt(rows, since);
-        if (newWatermark) {
-          try { localStorage.setItem(LIFELENZ_SCHED_WATERMARK_KEY, newWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev => {
           if (!prev) return prev;
           const merged = mergeLifelenzScheduleDelta(prev.schedRows, rows, {});
@@ -3035,6 +3068,7 @@ function App() {
           // instead of blanking until this same live fetch runs again. Fire-and-forget —
           // a failed write just means next login falls back to today's behavior.
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_SCHED_WATERMARK_KEY, newWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${rows.length} LifeLenz schedule rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3050,9 +3084,8 @@ function App() {
         const jobRows = await loadLifeLenzJobHours({ since });
         if (since && !jobRows.length) return;
         const newWatermark = maxUpdatedAt(jobRows, since);
-        if (newWatermark) {
-          try { localStorage.setItem(LIFELENZ_JOB_HOURS_WATERMARK_KEY, newWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeLifelenzJobHoursDelta(prev.jobHours, jobRows, {});
@@ -3060,6 +3093,7 @@ function App() {
           // Cache-first pilot #4 / Phase 1.5 (egress, 2026-11-22) — see db/index.js's
           // opfsSave() v7 comment / memory/plan-egress-reduction-2026-11-20.md Section 15/16.
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_JOB_HOURS_WATERMARK_KEY, newWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${jobRows.length} LifeLenz per-job rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3083,14 +3117,14 @@ function App() {
         for (const r of attDeltaRows) {
           if (r.pulledAt && (!attNewWatermark || r.pulledAt > attNewWatermark)) attNewWatermark = r.pulledAt;
         }
-        if (attNewWatermark) {
-          try { localStorage.setItem(LIFELENZ_ATTENDANCE_WATERMARK_KEY, attNewWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const lifelenzAttendanceRows = mergeLifelenzAttendanceDelta(prev.lifelenzAttendanceRows, attDeltaRows, {});
           const next = {...prev, lifelenzAttendanceRows};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_ATTENDANCE_WATERMARK_KEY, attNewWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${attSince ? 'Delta-synced' : 'Loaded'} ${attDeltaRows.length} LifeLenz attendance rows from Supabase${attSince ? ' (watermark sync)' : ''}`);
@@ -3109,9 +3143,8 @@ function App() {
         const svRows = await loadLifeLenzScheduleVariance({ since });
         if (since && !svRows.length) return;
         const newWatermark = maxUpdatedAt(svRows, since);
-        if (newWatermark) {
-          try { localStorage.setItem(LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY, newWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeLifelenzScheduleVarianceDelta(prev.scheduleVarianceRows, svRows, {});
@@ -3123,6 +3156,7 @@ function App() {
           const svDailyRows = dailyScheduleVariance(merged);
           const next = {...prev, scheduleVarianceRows: merged, scheduleVarianceDailyRows: svDailyRows};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_SCHEDULE_VARIANCE_WATERMARK_KEY, newWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${svRows.length} LifeLenz schedule-variance rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3140,9 +3174,8 @@ function App() {
         const caRows = await loadLifeLenzComplianceAudit({ since });
         if (since && !caRows.length) return;
         const newWatermark = maxUpdatedAt(caRows, since);
-        if (newWatermark) {
-          try { localStorage.setItem(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY, newWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeLifelenzComplianceAuditDelta(prev.complianceAuditRows, caRows, {});
@@ -3153,6 +3186,7 @@ function App() {
           const caDailyRows = dailyComplianceAudit(merged);
           const next = {...prev, complianceAuditRows: merged, complianceAuditDailyRows: caDailyRows};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_COMPLIANCE_AUDIT_WATERMARK_KEY, newWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${caRows.length} LifeLenz compliance-audit rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3174,14 +3208,14 @@ function App() {
         const epRows = await loadLifeLenzEmployeePerformance({ since });
         if (since && !epRows.length) return;
         const newWatermark = maxUpdatedAt(epRows, since);
-        if (newWatermark) {
-          try { localStorage.setItem(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY, newWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeLifelenzEmployeePerformanceDelta(prev.employeePerformanceRows, epRows, {});
           const next = {...prev, employeePerformanceRows: merged};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_EMPLOYEE_PERFORMANCE_WATERMARK_KEY, newWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${epRows.length} LifeLenz employee-performance rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3201,14 +3235,14 @@ function App() {
         const prRows = await loadLifeLenzPayrollReadiness({ since });
         if (since && !prRows.length) return;
         const newWatermark = maxUpdatedAt(prRows, since);
-        if (newWatermark) {
-          try { localStorage.setItem(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY, newWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeLifelenzPayrollReadinessDelta(prev.payrollReadinessRows, prRows, {});
           const next = {...prev, payrollReadinessRows: merged};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_PAYROLL_READINESS_WATERMARK_KEY, newWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${prRows.length} LifeLenz payroll-readiness rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3238,15 +3272,15 @@ function App() {
         // window-prune in the merge still runs against a stale cache.
         if (since && !ldRows.length) return;
         const newWatermark = maxUpdatedAt(ldRows, since);
-        if (newWatermark) {
-          try { localStorage.setItem(LIFELENZ_DAR_WATERMARK_KEY, newWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeLifelenzDarDelta(prev.lifelenzDarRows, ldRows, {});
           const ldDaily = aggregateLifelenzDarDaily(merged);
           const next={...prev, lifelenzDarRows: merged, lifelenzDarDailyRows: ldDaily};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(LIFELENZ_DAR_WATERMARK_KEY, newWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${since ? 'Delta-synced' : 'Loaded'} ${ldRows.length} LifeLenz DAR rows from Supabase${since ? ' (watermark sync)' : ''}`);
@@ -3264,14 +3298,14 @@ function App() {
         const hmeRows = await loadHmeDtRows({ since: hmeSince });
         if (hmeSince && !hmeRows.length) return;
         const hmeNewWatermark = maxUpdatedAt(hmeRows, hmeSince);
-        if (hmeNewWatermark) {
-          try { localStorage.setItem(HME_DT_WATERMARK_KEY, hmeNewWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeHmeDtDelta(prev.hmeDtRows, hmeRows, {});
           const next = {...prev, hmeDtRows: merged};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(HME_DT_WATERMARK_KEY, hmeNewWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${hmeSince ? 'Delta-synced' : 'Loaded'} ${hmeRows.length} HME Cloud DT rows from Supabase${hmeSince ? ' (watermark sync)' : ''}`);
@@ -3287,30 +3321,33 @@ function App() {
         const tsRows = await loadQsrMcpTimeSliceSummary({ since: tsSince });
         if (!(tsSince && !tsRows.length)) {
           const tsNewWatermark = maxUpdatedAt(tsRows, tsSince);
-          if (tsNewWatermark) {
-            try { localStorage.setItem(QSR_MCP_TIME_SLICE_WATERMARK_KEY, tsNewWatermark); } catch {}
-          }
+          // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance
+          // the watermark once this merge actually lands in `ds`, not before.
           setDs(prev=>{
             if(!prev) return prev;
             const merged = mergeQsrMcpDelta(prev.qsrMcpTimeSliceRows, tsRows, {});
             const next = {...prev, qsrMcpTimeSliceRows: merged};
             opfsSave(next).catch(()=>{});
+            _commitWatermark(QSR_MCP_TIME_SLICE_WATERMARK_KEY, tsNewWatermark);
             return next;
           });
           console.log(`[Meridian] ✓ ${tsSince ? 'Delta-synced' : 'Loaded'} ${tsRows.length} QSRSoft MCP Time Slice Summary rows from Supabase${tsSince ? ' (watermark sync)' : ''}`);
         }
+        // Service & Controls tile race (At-A-Glance loading-race fix, 2026-12-15): this is the
+        // Service tile's own stream (ds.qsrMcpServiceTimeStatsRows) -- the same unconditional
+        // watermark-before-commit bug let a stale cached window (e.g. a prior Nov 10-17 OPFS
+        // snapshot) survive indefinitely even though this fetch was pulling real current-week
+        // rows every load; the watermark just never let the merge happen. See _commitWatermark.
         const stsSince = localStorage.getItem(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY) || null;
         const stsRows = await loadQsrMcpServiceTimeStats({ since: stsSince });
         if (!(stsSince && !stsRows.length)) {
           const stsNewWatermark = maxUpdatedAt(stsRows, stsSince);
-          if (stsNewWatermark) {
-            try { localStorage.setItem(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY, stsNewWatermark); } catch {}
-          }
           setDs(prev=>{
             if(!prev) return prev;
             const merged = mergeQsrMcpDelta(prev.qsrMcpServiceTimeStatsRows, stsRows, {});
             const next = {...prev, qsrMcpServiceTimeStatsRows: merged};
             opfsSave(next).catch(()=>{});
+            _commitWatermark(QSR_MCP_SERVICE_TIME_STATS_WATERMARK_KEY, stsNewWatermark);
             return next;
           });
           console.log(`[Meridian] ✓ ${stsSince ? 'Delta-synced' : 'Loaded'} ${stsRows.length} QSRSoft MCP Service Time Stats rows from Supabase${stsSince ? ' (watermark sync)' : ''}`);
@@ -3330,14 +3367,14 @@ function App() {
         const sqRows = await loadSquadleChecklistRecords({ since: sqSince });
         if (sqSince && !sqRows.length) return;
         const sqNewWatermark = maxUpdatedAt(sqRows, sqSince);
-        if (sqNewWatermark) {
-          try { localStorage.setItem(SQUADLE_WATERMARK_KEY, sqNewWatermark); } catch {}
-        }
+        // Watermark-after-commit guard (see _commitWatermark's own comment) — only advance the
+        // watermark once this merge actually lands in `ds`, not before.
         setDs(prev=>{
           if(!prev) return prev;
           const merged = mergeSquadleDelta(prev.squadleChecklistRows, sqRows, {});
           const next = {...prev, squadleChecklistRows: merged};
           opfsSave(next).catch(()=>{});
+          _commitWatermark(SQUADLE_WATERMARK_KEY, sqNewWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${sqSince ? 'Delta-synced' : 'Loaded'} ${sqRows.length} Squadle checklist rows from Supabase${sqSince ? ' (watermark sync)' : ''}`);
@@ -3550,9 +3587,12 @@ function App() {
           const iso = r.refreshedAt ? r.refreshedAt.toISOString() : null;
           if (iso && (!qsrActNewWatermark || iso > qsrActNewWatermark)) qsrActNewWatermark = iso;
         }
-        if (qsrActNewWatermark) {
-          try { localStorage.setItem(QSR_ACT_SUMMARY_WATERMARK_KEY, qsrActNewWatermark); } catch {}
-        }
+        // R2P/OEPE/park/KVS home-screen race (At-A-Glance loading-race fix, 2026-12-15): this is
+        // qsrActSummaryRows -- At-A-Glance's r2p/oepe/park/kvst layer reads it FIRST, ahead of
+        // opsServiceRows/glimpseRows/opsRows. The unconditional watermark-before-commit bug let
+        // this merge get silently dropped (and the watermark advance anyway) whenever
+        // performFullIDBRestore's own setDs(restoredDs) lost the cross-effect race below, which
+        // is exactly what left R2P blank with no error. See _commitWatermark's own comment.
         const _mkIdx=(rows)=>{const idx={};for(const r of rows){if(!r.loc||!r.date)continue;const k=r.loc+'_'+dKey(r.date);if(!idx[k])idx[k]=[];idx[k].push(r);}return idx;};
         setDs(prev=>{
           if(!prev)return prev;
@@ -3570,6 +3610,7 @@ function App() {
           // instead of waiting on this same T1 fetch again. Fire-and-forget, same as
           // _stLifelenz's write-back.
           opfsSave(next).catch(()=>{});
+          _commitWatermark(QSR_ACT_SUMMARY_WATERMARK_KEY, qsrActNewWatermark);
           return next;
         });
         console.log(`[Meridian] ✓ ${qsrActSince ? 'Delta-synced' : 'Loaded'} ${qsrActDeltaRows.length} QSRSoft act summary rows${qsrActSince ? ' (watermark sync)' : ''}`);
@@ -3704,11 +3745,17 @@ function App() {
         const glimpseNew = maxUpdatedAt(glimpse, glimpseSince);
         const cashNew = maxUpdatedAt(cash, cashSince);
         const ledgerNew = maxUpdatedAt(ledger, ledgerSince);
-        try {
-          if (glimpseNew) localStorage.setItem(GLIMPSE_WATERMARK_KEY, glimpseNew);
-          if (cashNew) localStorage.setItem(CASH_WATERMARK_KEY, cashNew);
-          if (ledgerNew) localStorage.setItem(SALES_LEDGER_WATERMARK_KEY, ledgerNew);
-        } catch {}
+        // Digital Sales tile race (At-A-Glance loading-race fix, 2026-12-15): ledgerNew/cashNew
+        // used to persist to localStorage HERE, before this stage's setDs(prev=>{if(!prev)...})
+        // below had any chance to actually land in `ds`. `ds` starts null and is seeded by
+        // performFullIDBRestore's own setDs(restoredDs), which fires from a separate top-level
+        // useEffect with no ordering guarantee against this one's network fetches -- when that
+        // restore lost the race, salesLedgerRows/cashRows never merged THIS load, yet the
+        // watermark had already advanced, so every later delta-sync asked the server only for
+        // rows newer than a point that was never actually merged in. Measured live 2026-12-15:
+        // sales_ledger_daily/cash_sheet_daily both hold a full, current Dec 9-13 dataset, while
+        // the Digital Sales Mix tile read 0%/"0 of 27 stores reporting" -- the merge had been
+        // dropped by exactly this race. See _commitWatermark's own comment for the general fix.
         setDs(prev=>{
           if(!prev)return prev;
           const next={...prev,
@@ -3722,6 +3769,9 @@ function App() {
           // had an effectively permanently-empty cache for all three. Fire-and-forget, same
           // pattern as _stLifelenz/_stQsrsoftActSummary.
           opfsSave(next).catch(()=>{});
+          _commitWatermark(GLIMPSE_WATERMARK_KEY, glimpseNew);
+          _commitWatermark(CASH_WATERMARK_KEY, cashNew);
+          _commitWatermark(SALES_LEDGER_WATERMARK_KEY, ledgerNew);
           return next;
         });
         console.log(`[Meridian] ✓ ${(glimpseSince||cashSince||ledgerSince) ? 'Delta-synced' : 'Loaded'} cloud email reports — glimpse:${glimpse.length} cash:${cash.length} ledger:${ledger.length}`);
