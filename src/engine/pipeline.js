@@ -347,7 +347,18 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   // computeCtrlScore already uses, just above) means it only fires once at least 5 real
   // store-days of the corrected pipeline have actually backed the average — not off a single
   // leftover stale-zero row, and not off an average diluted by a pile of them.
-  if((p._cov?.cashOSPct||0)>=5 && Math.abs(p.cashOSPct||0)>.005) f.push({rule:'cashOS',t:'crit',m:'CRITICAL — CASH INTEGRITY: Cash Over/Short averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales. Exceeds 0.5% threshold. Immediate video audit and deposit cross-reference required. This is the highest-priority integrity signal in the system.'});
+  // 🛑 Owner-approved course correction (2026-12-15, same dispatch as the backfill below):
+  // gate this on an ACTUAL verification check, not just on the parser fix having shipped.
+  // p._cashOSMaskedZero (forecast.js's compute6wk, cashOSPctMaskedZero in metric-source.js)
+  // re-derives whether any day in this store's window still shows the exact masking signature
+  // (a stored 0% next to a real nonzero dollar figure) EVERY time this runs — so a still-
+  // un-backfilled row, a partial backfill, or a future parser regression demotes this to a
+  // WATCH instead of silently re-firing the same false-positive CRITICAL wave the backfill
+  // was written to end.
+  if((p._cov?.cashOSPct||0)>=5 && Math.abs(p.cashOSPct||0)>.005){
+    if(!p._cashOSMaskedZero) f.push({rule:'cashOS',t:'crit',m:'CRITICAL — CASH INTEGRITY: Cash Over/Short averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales. Exceeds 0.5% threshold. Immediate video audit and deposit cross-reference required. This is the highest-priority integrity signal in the system.'});
+    else f.push({rule:'cashOSUnverified',t:'watch',m:'WATCH — CASH O/S DATA UNVERIFIED: Cash Over/Short is averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales, but at least one day in this window still shows a stored 0% alongside a real nonzero dollar figure — the exact stale-data signature from the 2026-12-15 cash_os_pct bug. Not promoted to CRITICAL until that day'+'’'+'s figure is confirmed correct.'});
+  }
   if((t.tRedAPct||0)>0&&(p.tRedAPct||0)>t.tRedAPct*1.5) f.push({rule:'tRedAfter',t:'crit',m:'CRITICAL — POS INTEGRITY: Post-close T-Reds at '+((p.tRedAPct||0)*100).toFixed(2)+'% vs '+(t.tRedAPct*100).toFixed(2)+'% target ('+((p.tRedAPct/t.tRedAPct-1)*100).toFixed(2)+'% over). After-close voids are the easiest and most common mechanism for skimming. Cross-reference register video for all after-hours activity.'});
   if((p.otHrs||0)>5) f.push({rule:'overtime',t:'crit',m:'CRITICAL — OVERTIME: Averaging '+(p.otHrs||0).toFixed(1)+' hrs/day of OT. At '+'$'+(p.avgRate||12).toFixed(2)+'/hr avg rate, this is adding ~$'+Math.round((p.otHrs||0)*1.5*(p.avgRate||12))+'/day in premium cost. Primary cause is typically scheduling structure, not traffic volume. Immediate schedule restructure required.'});
   if(p.hasPettyCash) f.push({rule:'pettyCash',t:'crit',m:'CRITICAL — PETTY CASH: Activity detected. This organization does not use petty cash — any amount present is an automatic integrity flag requiring immediate investigation.'});

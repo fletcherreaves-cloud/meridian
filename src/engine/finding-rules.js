@@ -50,6 +50,16 @@ export const FINDING_RULES = {
                  dollars: (p) => Math.min(Math.abs(p.cashOSPct || 0), CASH_OS_SANITY_CAP_PCT) * daily(p),
                  suspect: (p) => Math.abs(p.cashOSPct || 0) > CASH_OS_SANITY_CAP_PCT,
                  dollarBasis: 'day' },
+  // 2026-12-15 (cash_os_pct backfill + verification gate, memory/finding-cash-os-pct-backfill-
+  // and-verification-gate-2026-12-15.md) — buildBrief demotes the CRITICAL cashOS rule above to
+  // this WATCH-level sibling when p._cashOSMaskedZero is true (a day in the window still shows
+  // the exact pre-backfill masking signature). Same category/icon/dollars shape as cashOS so any
+  // consumer reading FINDING_RULES[f.rule] for a watch-tier finding renders this one no
+  // differently from an ordinary Controls finding — it is a confidence/verification distinction
+  // in the alert text, not a new kind of thing.
+  cashOSUnverified: { category: 'Controls', icon: '💵',
+                 dollars: (p) => Math.min(Math.abs(p.cashOSPct || 0), CASH_OS_SANITY_CAP_PCT) * daily(p),
+                 dollarBasis: 'day' },
   tRedAfter:   { category: 'Controls',   icon: '🧾', dollars: (p, t) => pos((p.tRedAPct || 0) - (t.tRedAPct || 0)) * daily(p), dollarBasis: 'day' },
   pettyCash:   { category: 'Controls',   icon: '💵', dollars: () => 0 },   // amount isn't averaged onto p — see notes
   deposit:     { category: 'Controls',   icon: '🏦', dollarBasis: 'day', dollars: (p) => {

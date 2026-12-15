@@ -1375,6 +1375,28 @@ export function metricSeries(ds, loc, range, key, _depth = 0) {
   return out;
 }
 
+// Detects the EXACT masking signature behind the 2026-12-15 cash_os_pct bug (memory/finding-
+// cash-sheet-os-pct-never-derived-2026-12-15.md): a resolved cashOSPct of exactly 0 for a day
+// whose SOURCE ROW was not itself derived (source !== 'derived' — the derive fn already
+// guards div-by-zero into null, never a false 0) while that same day's raw cashOSAmt is
+// genuinely non-zero. all_net_sales > 0 and cash_os != 0 can never legitimately produce a
+// literal 0.00000 percentage — if this ever returns true, the stored percentage and the
+// stored dollar figure have gone inconsistent again (a still-un-backfilled historical row, a
+// parser regression, or a backfill that hasn't finished), and the caller should NOT trust
+// cashOSPct for this store/window. This is a live correctness check, not a one-time migration
+// flag — it keeps checking the invariant every time the CRITICAL cash-integrity alert would
+// fire, so "the parser fix shipped" can never again be mistaken for "the number is right."
+export function cashOSPctMaskedZero(ds, loc, range) {
+  const series = metricSeriesWithSource(ds, loc, range, 'cashOSPct');
+  for (const dk in series) {
+    const { value, source } = series[dk];
+    if (value !== 0 || source === 'derived') continue;
+    const amt = metricDaily(ds, loc, new Date(dk + 'T12:00:00'), 'cashOSAmt');
+    if (amt != null && Math.abs(amt) > 1) return true;
+  }
+  return false;
+}
+
 // Mean of the daily values across one or more locs over a range (auto-first per day).
 // The standard aggregate for a RATE metric (labor %, OEPE, TPPH…) — never averages a
 // pre-rolled average, it means the raw daily values from the freshest source per day.

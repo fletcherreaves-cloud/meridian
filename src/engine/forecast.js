@@ -13,7 +13,7 @@ function normSlice(s){return PEAK_SLICES[s.toLowerCase().trim()]||s.toLowerCase(
 import { isHoliday, getHolidayAdj } from '../utils/holidays.js';
 import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, AE_DI_PARAMS, STORE_COORDS } from '../constants.js';
 import { TH, grade } from '../utils/fmt.js';
-import { metricDaily, metricAvg, metricSeries, ensureLazyFill } from './metric-source.js';
+import { metricDaily, metricAvg, metricSeries, ensureLazyFill, cashOSPctMaskedZero } from './metric-source.js';
 import { weightedRecencyProjection, robustBaseline, median, mad, _isNum as _stIsNum } from './smart-targets.js';
 import { impactWeight } from './events-import.js';
 
@@ -1079,6 +1079,14 @@ function compute6wk(loc,ds,wb){
     for(const f in COV_CHAIN_KEY) c[f]=Object.keys(metricSeries(ds,loc,_range,COV_CHAIN_KEY[f])).length;
     return c;
   })();
+  // Live cash-integrity verification (2026-12-15, memory/finding-cash-sheet-os-pct-never-
+  // derived-2026-12-15.md) — r._cov.cashOSPct>=5 above only proves N days resolved to SOME
+  // value; it can't tell a real 0% apart from the exact stale-zero masking signature that bug
+  // produced on every un-backfilled cash_sheet_daily row. cashOSPctMaskedZero re-checks that
+  // invariant every call (not just once, at fix time) so the CRITICAL cash-integrity alert in
+  // pipeline.js's buildBrief can require the number be actually verified, not merely that the
+  // parser fix has shipped.
+  r._cashOSMaskedZero=cashOSPctMaskedZero(ds,loc,_range);
   // ✅ FIXED (mass-review notes 70, 2026-10-13) — kvsu used to be the one metric in this
   // function still read straight off raw opsL (manual Ops upload only), bypassing
   // metric-source.js's auto-first 'kvsHealthy' chain (glimpseRows→opsServiceRows→
