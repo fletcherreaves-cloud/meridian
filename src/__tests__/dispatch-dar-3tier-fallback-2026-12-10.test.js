@@ -139,12 +139,18 @@ describe('withDarAutoFallback — tier 1 (real data already present)', () => {
 });
 
 describe('withDarAutoFallback — tier 2 (LifeLenz DAR)', () => {
-  it('falls back to LifeLenz DAR, tagged _src:"lifelenz", when tier1 is empty', async () => {
-    __fakeConfig.lifelenz_dar = { rows: [llDbRow()] };
-    __fakeConfig.dar_rows = { rows: [manualDbRow()] }; // present too -- tier 2 must win, not tier 3
+  it('falls back to LifeLenz DAR, tagged _src:"lifelenz", when tier1 is empty and LifeLenz covers the day COMPLETELY', async () => {
+    // v6.147: tier 2 beats tier 3 per DATE only when LifeLenz carries the whole day (every store x
+    // 24 hours). A partial LifeLenz day now yields to the manual upload -- see
+    // dispatch-dar-per-date-completeness-2026-12-15.test.js for that half of the contract.
+    const fullDay = Array.from({ length: 24 }, (_, h) => llDbRow({
+      start_time: new Date(Date.UTC(2026, 11, 9, 6 + h, 0, 0)).toISOString(),
+    }));
+    __fakeConfig.lifelenz_dar = { rows: fullDay };
+    __fakeConfig.dar_rows = { rows: [manualDbRow()] }; // present too -- complete tier 2 must win, not tier 3
     const out = await withDarAutoFallback([], { startDt: '2026-12-09', endDt: '2026-12-09' });
-    expect(out.length).toBe(1);
-    expect(out[0]._src).toBe('lifelenz');
+    expect(out.length).toBe(24);
+    expect(out.every(r => r._src === 'lifelenz')).toBe(true);
     expect(out[0].loc).toBe('3708'); // loadLifeLenzDar strips the padding
     expect(out[0]._llOepeSec).toBe(232);
   });
