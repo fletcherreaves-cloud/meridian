@@ -586,6 +586,10 @@ describe('permissions.js — projections.own (projection/targets ownership, owne
 // isPanelEnabledForRole/canSeePanel both honor regardless of panel kind.
 describe('permissions.js — district-lens gating (Panel Readiness triage, 2026-12-13)', () => {
   const panel = PANEL_BY_ID['district-lens'];
+  // LEGACY-model fixture (2026-12-15): the 2026-12-13 trim is a disabledPanels entry, which only a role
+  // with no enabledBundles still honors. Under the bundle model the card-3 default rules instead -- see
+  // the last test in this block, which pins the (owner-visible) consequence for area_supervisor.
+  const LEGACY_ROLES = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
   it('district-lens panel exists and is still keyed on analytics.district (the broad key AS needs for other Patch panels)', () => {
     expect(panel).toBeTruthy();
     expect(panel.perm).toBe('analytics.district');
@@ -599,22 +603,26 @@ describe('permissions.js — district-lens gating (Panel Readiness triage, 2026-
   });
   it('area_supervisor (Patch) is denied, even though analytics.district itself is true for that role', () => {
     expect(hasPermission('area_supervisor', 'analytics.district')).toBe(true); // the broad key, unchanged
-    expect(isPanelEnabledForRole('district-lens', 'area_supervisor')).toBe(false); // the panel-specific trim
-    expect(canSeePanel(panel, { roleId: 'area_supervisor', roles: DEFAULT_ROLES })).toBe(false);
+    expect(isPanelEnabledForRole('district-lens', 'area_supervisor', LEGACY_ROLES)).toBe(false); // the panel-specific trim
+    expect(canSeePanel(panel, { roleId: 'area_supervisor', roles: LEGACY_ROLES })).toBe(false);
   });
   it('District+ (om/do/vp) and the top tier still see it — this is a Patch-only trim, not a widening of who is excluded', () => {
     for (const roleId of ['admin', 'owner', 'vp', 'do', 'om']) {
-      expect(canSeePanel(panel, { roleId, roles: DEFAULT_ROLES })).toBe(true);
+      expect(canSeePanel(panel, { roleId, roles: LEGACY_ROLES })).toBe(true);
     }
   });
   it('gm/sm_am_dm/manager stay denied too (analytics.district was already false for them — unaffected by this fix)', () => {
     for (const roleId of ['gm', 'sm_am_dm', 'manager']) {
-      expect(canSeePanel(panel, { roleId, roles: DEFAULT_ROLES })).toBe(false);
+      expect(canSeePanel(panel, { roleId, roles: LEGACY_ROLES })).toBe(false);
     }
   });
   it('priority-brief (the other analytics.district Patch-tier panel) is untouched — area_supervisor still sees it', () => {
     const priorityBrief = PANEL_BY_ID['priority-brief'];
     expect(priorityBrief).toBeTruthy();
-    expect(canSeePanel(priorityBrief, { roleId: 'area_supervisor', roles: DEFAULT_ROLES })).toBe(true);
+    expect(canSeePanel(priorityBrief, { roleId: 'area_supervisor', roles: LEGACY_ROLES })).toBe(true);
+  });
+  it('BUNDLE model (card 3): area_supervisor holds B12, so it DOES see district-lens now (supersedes the 2026-12-13 Patch trim), and priority-brief (in no bundle) is off', () => {
+    expect(canSeePanel(panel, { roleId: 'area_supervisor', roles: DEFAULT_ROLES })).toBe(true);
+    expect(canSeePanel(PANEL_BY_ID['priority-brief'], { roleId: 'area_supervisor', roles: DEFAULT_ROLES })).toBe(false);
   });
 });

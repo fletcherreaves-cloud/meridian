@@ -188,7 +188,7 @@ describe('fixture generator -- realistic, internally consistent, reusable', () =
     expect(avail(s.splitUnderCap, 'vacation')).toBeLessThan(fx.policies.carryoverCapDays);
     expect(avail(s.splitUnderCap, 'pto')).toBeLessThan(fx.policies.carryoverCapDays);
     expect(s.yearBoundary.startDate.slice(0, 4)).not.toBe(s.yearBoundary.endDate.slice(0, 4));
-    expect(fx.panelAccessOverrides.every(o => o.scope_id === s.restrictedUser.id && o.mode === 'deny')).toBe(true);
+    expect(fx.panelAccessOverrides.every(o => o.scope_id === s.restrictedUser.id && (o.mode === 'deny' || (o.mode === 'allow' && o.panel_id === 'time-off')))).toBe(true);
   });
 });
 
@@ -713,7 +713,8 @@ describe('Time-Off-only restricted user (panel_access_overrides -> canSeePanel)'
   it('the overrides are user-scoped: a same-role colleague at the same store is unaffected', () => {
     const colleague = fx.roles.storeStaff[fx.scenarios.restrictedUser.accessible_locs[0]][2];
     expect(colleague.role).toBe('manager');
-    expect(PANELS.filter(p => canSeePanel(p, ctx(colleague.id, colleague.role, fx.panelAccessOverrides))).length).toBeGreaterThan(20);
+    // manager = bundle B16 only (4 panels) since 2026-12-15 -- the colleague keeps those; the restricted user has 1
+    expect(PANELS.filter(p => canSeePanel(p, ctx(colleague.id, colleague.role, fx.panelAccessOverrides))).length).toBe(4);
   });
 
   it('the systemwide kill switch still beats everything, including for the restricted user\'s one panel', () => {
@@ -721,15 +722,17 @@ describe('Time-Off-only restricted user (panel_access_overrides -> canSeePanel)'
     expect(PANELS.filter(p => canSeePanel(p, ctx(u.id, u.role, fx.panelAccessOverrides, ['time-off'])))).toEqual([]);
   });
 
-  it('FINDING: "Time Off only" is a DENY-LIST -- any panel added after the rows were written leaks to the restricted user', () => {
-    // There is no allow-list / default-deny mode in panel_access_overrides: the only way to make a
-    // user Time-Off-only is one deny row per existing panel (146 rows here). The next panel anyone
-    // registers is visible to every "restricted" user automatically. The in-flight restricted-user
-    // shell (App.js/shell.js) may solve this at the shell level -- verify against it when it lands.
+  it('FINDING (CLOSED for roles on panel bundles, 2026-12-15): a panel added after the rows were written no longer leaks to the restricted user', () => {
+    // Before the bundle model "Time Off only" was a DENY-LIST: the next panel anyone registered was
+    // visible to every restricted user (one deny row per EXISTING panel was the only mechanism). A role
+    // on bundles is OFF by default, so a brand-new panel is invisible to the restricted manager until
+    // a bundle holds it. The residual gap is a role still on the legacy model (no enabledBundles).
     const u = fx.scenarios.restrictedUser;
     const brandNew = { id: 'some-future-panel', label: 'Future', perm: null, kind: 'nav', section: 'people' };
-    expect(canSeePanel(brandNew, ctx(u.id, u.role, fx.panelAccessOverrides))).toBe(true);
-    expect(fx.panelAccessOverrides.length).toBe(PANELS.length - 1);
+    expect(canSeePanel(brandNew, ctx(u.id, u.role, fx.panelAccessOverrides))).toBe(false);
+    const legacyRoles = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
+    expect(canSeePanel(brandNew, { roleId: u.role, userId: u.id, roles: legacyRoles, overrides: fx.panelAccessOverrides, globalList: [] })).toBe(true);
+    expect(fx.panelAccessOverrides.length).toBe(PANELS.length); // (n-1) denies + 1 allow
   });
 });
 

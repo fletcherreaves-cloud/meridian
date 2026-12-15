@@ -21,7 +21,13 @@
 // behavior is added).
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
-import { DEFAULT_ROLES, canSeePanel } from '../engine/permissions.js';
+import { DEFAULT_ROLES as CODE_DEFAULT_ROLES, canSeePanel } from '../engine/permissions.js';
+// LEGACY-model fixture (2026-12-15, panel bundles): DEFAULT_ROLES now carry `enabledBundles`, under which
+// disabledPanels and perm keys are not consulted (off-by-default model -- see
+// dispatch-panel-bundles-2026-12-15.test.js). This file asserts the legacy opt-OUT mechanism, which is
+// still live for any role with no enabledBundles (an un-migrated org_roles list, custom roles), so it
+// runs against the roles with that one field stripped.
+const DEFAULT_ROLES = CODE_DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
 import { PANEL_BY_ID, PANELS, isRestrictedToTimeOffOnly } from '../app/panel-registry.js';
 import { shouldShowTutorial, resetTutorial } from '../views/tutorial.js';
 

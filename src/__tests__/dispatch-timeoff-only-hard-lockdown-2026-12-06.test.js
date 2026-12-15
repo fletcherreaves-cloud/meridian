@@ -18,8 +18,14 @@ import { describe, it, expect } from 'vitest';
 import * as React from 'react';
 import ReactDOMServer from 'react-dom/server';
 import {
-  DEFAULT_ROLES, canSeePanel, timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows,
+  DEFAULT_ROLES as CODE_DEFAULT_ROLES, canSeePanel, timeOffLockdownPanelIds, buildTimeOffOnlyOverrideRows,
 } from '../engine/permissions.js';
+// LEGACY-model fixture (2026-12-15, panel bundles): DEFAULT_ROLES now carry `enabledBundles`, under which
+// disabledPanels and perm keys are not consulted (off-by-default model -- see
+// dispatch-panel-bundles-2026-12-15.test.js). This file asserts the legacy opt-OUT mechanism, which is
+// still live for any role with no enabledBundles (an un-migrated org_roles list, custom roles), so it
+// runs against the roles with that one field stripped.
+const DEFAULT_ROLES = CODE_DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
 import { PANELS, PANEL_BY_ID, isRestrictedToTimeOffOnly, panelsForSection, testKitchenPanels } from '../app/panel-registry.js';
 
 global.window = global.window || {

@@ -19,7 +19,8 @@ describe('Stream Health — route-panel render site is no longer perm-blind (dir
   });
 
   it('a generic routePanel permission-guard effect exists, keyed on seesPanel/PANEL_BY_ID[routePanel]', () => {
-    expect(APP_SRC).toMatch(/if\s*\(routePanel\s*&&\s*!seesPanel\(PANEL_BY_ID\[routePanel\]\)\)\s*goRoute\(null\)/);
+    // 2026-12-15: 'legal' (Terms & Privacy) is the one deliberate exemption -- see App.js's own comment.
+    expect(APP_SRC).toMatch(/if\s*\(routePanel\s*&&\s*routePanel\s*!==\s*'legal'\s*&&\s*!seesPanel\(PANEL_BY_ID\[routePanel\]\)\)\s*goRoute\(null\)/);
   });
 });
 

@@ -156,6 +156,10 @@ export function buildTimeOffFixture(opts = {}) {
   const panelAccessOverrides = PANELS.filter(p => p.id !== 'time-off').map(p => ({
     scope_type: 'user', scope_id: restrictedUser.id, panel_id: p.id, mode: 'deny', note: 'fixture: Time Off only',
   }));
+  // + the explicit ALLOW for time-off that buildTimeOffOnlyOverrideRows (permissions.js) ALWAYS writes
+  // ("belt-and-suspenders"). Needed since the 2026-12-15 panel-bundle model: `manager` (B16 only) no
+  // longer sees Time Off through its role, so the restricted user's one visible panel is this ALLOW.
+  panelAccessOverrides.push({ scope_type: 'user', scope_id: restrictedUser.id, panel_id: 'time-off', mode: 'allow', note: 'fixture: Time Off only' });
 
   // office_staff (added 2026-12-06) -- a single ordinary store-scoped login, same shape as any
   // other store-level profile. Exists here solely so time-off-e2e-harness.test.js's "covers every

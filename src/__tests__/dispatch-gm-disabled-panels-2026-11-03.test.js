@@ -6,7 +6,13 @@
 // the existing analytics.store-gated panel set, not a new restriction mechanism (see
 // isPanelEnabledForRole, dispatch-role-panel-toggles-2026-11-02.test.js).
 import { describe, it, expect } from 'vitest';
-import { DEFAULT_ROLES, isPanelEnabledForRole } from '../engine/permissions.js';
+import { DEFAULT_ROLES as CODE_DEFAULT_ROLES, isPanelEnabledForRole } from '../engine/permissions.js';
+// LEGACY-model fixture (2026-12-15, panel bundles): DEFAULT_ROLES now carry `enabledBundles`, under which
+// disabledPanels and perm keys are not consulted (off-by-default model -- see
+// dispatch-panel-bundles-2026-12-15.test.js). This file asserts the legacy opt-OUT mechanism, which is
+// still live for any role with no enabledBundles (an un-migrated org_roles list, custom roles), so it
+// runs against the roles with that one field stripped.
+const DEFAULT_ROLES = CODE_DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
 import { PANEL_BY_ID } from '../app/panel-registry.js';
 import { TIER_PRESET, tierDisabledPanels } from '../engine/rbac-tier-preset.js';
 
