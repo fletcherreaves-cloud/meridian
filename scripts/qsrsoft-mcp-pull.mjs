@@ -23,11 +23,30 @@
 // business day), for all 27 stores, over a trailing window (so a transient failure self-heals on
 // the next run without needing a manual backfill).
 //
+// ⚠️ EMPTY-DAY TRAP (found + fixed 2026-12-15, memory/finding-qsrsoft-mcp-empty-day-2026-12-14.md):
+// MyQSRSoft can return a real HTTP 200 + a well-formed CSV row for a store/day whose report
+// simply isn't ready yet — every numeric field zero/null, not an error, not a missing row. A run
+// that upserts that blindly plants a permanent "zero drive-thru cars, no OEPE" placeholder that
+// looks exactly like a real slow day and never gets corrected, because DAYS_BACK's trailing
+// window used to be short enough (4 days) that by the time the real data landed upstream, this
+// script had already stopped re-checking that date. Measured live 2026-12-15: Dec 14 upserted as
+// 25 placeholder rows (2 stores — 43701/44689 — missing outright) while Dec 12-13 were correct;
+// re-querying the same report for Dec 14 the next day returned real, non-zero data for all 27
+// stores. Fix, two parts: (1) isEmptyReportRow() below skips persisting any store/day whose
+// drive-thru transaction count is 0/null — the one field both reports carry and the one that
+// was zero on every bad row — so a not-yet-ready day is left unwritten instead of planted as a
+// zero; (2) DAYS_BACK widened from 4 to 7 so a day that was genuinely unavailable on one run gets
+// re-pulled and upserted for real on a later run instead of aging out of the window forever.
+// checkStaleness() below additionally logs (and fails the run) if the newest dt in either table
+// falls behind the normal day-after-yesterday cadence, so a stream that stops advancing is
+// caught here rather than only via a downstream panel going blank.
+//
 // Required env vars: VITE_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY (same service-role key every
 // other qsrsoft-*.mjs pull already uses — no new secret needed beyond the one-time
 // qsr_mcp_token_cache seed).
-// Optional: QSRSOFT_MCP_DAYS_BACK (default 4 — a short trailing window; these are completed-day
-// summary reports, not a backfill-heavy stream), QSRSOFT_MCP_DEBUG=1.
+// Optional: QSRSOFT_MCP_DAYS_BACK (default 7 — a trailing window wide enough that a day which
+// comes back empty on one run gets retried and backfilled on a later one instead of aging out;
+// see the empty-day trap note above), QSRSOFT_MCP_DEBUG=1.
 
 import { safeCreateClient } from './lib/safe-supabase-client.mjs';
 import { makeOutcomeTracker } from './lib/pull-outcome.mjs';
@@ -40,7 +59,15 @@ const STORE_NSNS = [
   20475, 24471, 29760, 31357, 32525, 33109, 33222, 33704, 34222, 35064, 35242,
   37566, 38609, 43380, 43701, 44689,
 ];
-const DAYS_BACK = parseInt(process.env.QSRSOFT_MCP_DAYS_BACK || '4', 10);
+const DAYS_BACK = parseInt(process.env.QSRSOFT_MCP_DAYS_BACK || '7', 10);
+// A day that genuinely hasn't happened yet for a long-tenured McDonald's drive-thru is not a
+// real outcome — a 0/null drive-thru transaction count on a report row is the signal MyQSRSoft
+// gives when that store/day's report isn't ready yet (see header "EMPTY-DAY TRAP" note). Both
+// TIME_SLICE_FIELDS and SERVICE_TIME_FIELDS carry total_dt_transactions, so this check applies
+// uniformly to both reports.
+export function isEmptyReportRow(row) {
+  return !row || row.total_dt_transactions == null || row.total_dt_transactions === 0;
+}
 const DEBUG = process.env.QSRSOFT_MCP_DEBUG === '1';
 
 // safeCreateClient (scripts/lib/safe-supabase-client.mjs) rather than createClient() directly —
@@ -217,6 +244,36 @@ export async function shouldSkipRun(supabaseClient, lastRunAt) {
   return { skip: !gate.due, reason: gate.reason, pausedReason: gate.pausedReason };
 }
 
+// Pure staleness check, testable without a Supabase client: both reports are "completed days
+// only" and this pull runs daily, so the newest real dt in either table should normally be
+// yesterday (today's business day isn't complete yet). "older than yesterday minus one day" —
+// i.e. the newest dt is more than 2 days behind today — means a stream has stopped advancing,
+// which the empty-day skip above (by design) can no longer mask as a silently-written zero row.
+// newestDts: { [table]: 'YYYY-MM-DD' | null }. todayISO: 'YYYY-MM-DD'.
+export function checkStalenessPure(newestDts, todayISO) {
+  const thresholdISO = toISO(addDays(new Date(`${todayISO}T00:00:00Z`), -2));
+  const staleTables = Object.entries(newestDts)
+    .filter(([, dt]) => !dt || dt < thresholdISO)
+    .map(([table, dt]) => ({ table, newestDt: dt ?? null }));
+  return { stale: staleTables.length > 0, staleTables, thresholdISO };
+}
+
+async function checkStaleness(todayISO) {
+  const newestDts = {};
+  for (const table of ['qsr_mcp_time_slice_summary', 'qsr_mcp_service_time_stats']) {
+    const { data, error } = await supabase.from(table).select('dt').order('dt', { ascending: false }).limit(1);
+    if (error) { console.warn(`[staleness] could not read newest dt from ${table}:`, error.message); newestDts[table] = null; continue; }
+    newestDts[table] = data?.[0]?.dt ?? null;
+  }
+  const result = checkStalenessPure(newestDts, todayISO);
+  if (result.stale) {
+    for (const { table, newestDt } of result.staleTables) {
+      console.error(`[qsrsoft-mcp-pull] ✗ STALE: ${table}'s newest date is ${newestDt ?? '(none)'}, older than the ${result.thresholdISO} freshness floor — this stream has stopped advancing.`);
+    }
+  }
+  return result;
+}
+
 async function main() {
   const lastRunAt = await getLastRunAt();
   const gate = await shouldSkipRun(supabase, lastRunAt);
@@ -255,11 +312,14 @@ async function main() {
       tracker.fail(`${dateStr}:serviceTime`, e.message);
     }
 
+    let skippedEmptyTimeSlice = 0;
+    let skippedEmptyServiceTime = 0;
     const timeSliceRows = [];
     for (const nsn of STORE_NSNS) {
       const loc = nsn7(nsn);
       const r = timeSliceByLoc[loc];
       if (!r) continue;
+      if (isEmptyReportRow(r)) { skippedEmptyTimeSlice++; continue; } // not ready upstream yet — see header
       timeSliceRows.push({ loc, dt: dateStr, ...r });
     }
     const serviceTimeRows = [];
@@ -267,7 +327,11 @@ async function main() {
       const loc = nsn7(nsn);
       const r = serviceTimeByLoc[loc];
       if (!r) continue;
+      if (isEmptyReportRow(r)) { skippedEmptyServiceTime++; continue; } // not ready upstream yet — see header
       serviceTimeRows.push({ loc, dt: dateStr, ...r });
+    }
+    if (DEBUG && (skippedEmptyTimeSlice > 0 || skippedEmptyServiceTime > 0)) {
+      console.log(`  [${dateStr}] skipped as not-ready-yet (0 DT transactions): timeSlice ${skippedEmptyTimeSlice}, serviceTime ${skippedEmptyServiceTime}`);
     }
 
     const savedTimeSlice = await upsertRows('qsr_mcp_time_slice_summary', timeSliceRows);
@@ -281,12 +345,15 @@ async function main() {
 
   console.log(`[qsrsoft-mcp-pull] ✓ time_slice_summary: ${totalTimeSliceSaved} row(s) saved; service_time_stats: ${totalServiceTimeSaved} row(s) saved, across ${coveredDates.size}/${dates.length} day(s)`);
 
+  const staleness = await checkStaleness(toISO(today));
+
   const code = tracker.finalize({
     requestedUnits,
     totalSaved: totalTimeSliceSaved + totalServiceTimeSaved,
     formatRerun: () => 're-run the whole workflow — no per-day rerun flag exists yet',
   });
   if (code) process.exit(code);
+  if (staleness.stale) process.exit(1); // logged above; fail the run so sync-failure-watch.yml catches it
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
