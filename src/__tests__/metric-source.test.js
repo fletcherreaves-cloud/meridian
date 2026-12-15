@@ -23,7 +23,7 @@ describe('metric-source resolver (auto-first)', () => {
     expect(metricDaily(ds, '1', d('2026-06-03'), 'oepe')).toBeNull();
   });
 
-  it('labor% resolves glimpse → ctrl → labor (auto punched % preferred over manual)', () => {
+  it('labor% resolves ctrl → glimpse → labor (settled-first ctrlRows owner-approved 2026-12-15; Glimpse still beats manual laborRows)', () => {
     // Notes 35: labor% is PUNCHED for all locs; the auto Daily-Glimpse punched % is ordered
     // ahead of the manual Labor rows so a stale manual value can't override the cloud-fresh one.
     const ds = { glimpseRows: [{ loc: '7', date: d('2026-06-05'), laborPct: 0.24 }] };
@@ -34,16 +34,18 @@ describe('metric-source resolver (auto-first)', () => {
       glimpseRows: [{ loc: '7', date: d('2026-06-05'), laborPct: 0.24 }],  // auto punched — wins
     };
     expect(metricDaily(ds2, '7', d('2026-06-05'), 'laborPct')).toBeCloseTo(0.24, 5);
-    // Glimpse wins over Controls too (2026-08-03 correction — parseCtrlData preferred "Actual
-    // Labor %" over "Punched Labor %" when a sheet had both columns, so a manual Controls
-    // upload from before that parser fix can silently hold a non-punched value; Glimpse is
-    // independently confirmed always punched. See project-labor-pct-punched-vs-crew.md).
+    // Controls (the Operations Report's own Punched Labor %) now LEADS Glimpse (owner-approved
+    // settled-first exception, 2026-12-15: ctrl_rows 0.002 pt mean abs diff to the report over 1,171
+    // store-days vs Glimpse 0.08 pt). Before this, Glimpse led because a manual Controls upload from
+    // before the 2026-08-03 parser fix could hold a non-punched value; Nov-Dec rows measured clean.
     const ds3 = { ctrlRows: [{ loc: '7', date: d('2026-06-05'), laborPct: 0.22 }],
                   glimpseRows: [{ loc: '7', date: d('2026-06-05'), laborPct: 0.24 }] };
-    expect(metricDaily(ds3, '7', d('2026-06-05'), 'laborPct')).toBeCloseTo(0.24, 5);
-    // Controls still fills a day Glimpse doesn't cover:
+    expect(metricDaily(ds3, '7', d('2026-06-05'), 'laborPct')).toBeCloseTo(0.22, 5);
+    // Glimpse still fills a day Controls doesn't cover:
     const ds4 = { ctrlRows: [{ loc: '7', date: d('2026-06-06'), laborPct: 0.22 }],
                   glimpseRows: [{ loc: '7', date: d('2026-06-05'), laborPct: 0.24 }] };
+    expect(metricDaily(ds4, '7', d('2026-06-05'), 'laborPct')).toBeCloseTo(0.24, 5);
+    // ...and Controls fills a day Glimpse doesn't:
     expect(metricDaily(ds4, '7', d('2026-06-06'), 'laborPct')).toBeCloseTo(0.22, 5);
   });
 

@@ -2209,12 +2209,17 @@ function _darManualDaysBack(startDt) {
 // only wants specific dayparts/hours (loadDaypartActivity, loadOepeHourlyActivity) must still
 // narrow the fallback tiers the same way it narrows tier 1, or it would silently widen its own
 // payload promise once a fallback tier is actually in use.
-export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hourSlots } = {}) {
+export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hourSlots, qsrBasis } = {}) {
   if (tier1Rows && tier1Rows.length) return tier1Rows;
   if (!supabase) return tier1Rows || [];
   const locSet = locs && locs.length ? new Set(locs.map(_unpadLocStr)) : null;
   const slotSet = hourSlots && hourSlots.length ? new Set(hourSlots) : null;
   const slotOk = (hr) => !slotSet || slotSet.has(hr);
+  // `qsrBasis` (2026-12-15, Performance Trends vs Operations Report) -- Sales/GC SUMMARY readers
+  // only (loadQsrActSummary's tail). See _pickQsrBasisByStoreDay's own comment for the measured
+  // reasons; every other caller leaves this unset and gets the per-DATE completeness behaviour
+  // below, byte-for-byte unchanged.
+  if (qsrBasis) return _qsrBasisFallback({ startDt, endDt, locs, locSet, slotOk });
 
   // Tier 2 vs tier 3 is chosen PER DATE on COMPLETENESS, not "tier 2 wins whenever it is
   // non-empty" (v6.147, owner-reported 2026-12-15: Performance Trends Nov -7.47% / Dec -12.51%
@@ -2258,6 +2263,102 @@ export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hou
   return out.filter(r => slotOk(r.hour_slot));
 }
 
+// ── QSRSoft-basis Sales/GC for the post-pause tail (2026-12-15) ─────────────────────────────────
+// Used ONLY by loadQsrActSummary's tail gap-fill (the loader behind ds.qsrActSummaryRows and the
+// Performance Trends Email Summary's actRows). Picks, PER STORE-DAY, between the repaired dar_rows
+// upload (the owner's daily upload of QSRSoft's own DAR -- the same report, same definitions, as
+// the paused pull, the Operations Report and the LY rollup rows) and LifeLenz DAR (the vendor
+// stand-in), instead of per DATE on LifeLenz's row count alone. Two measured LifeLenz defects the
+// per-date rule cannot see (memory/finding-trends-vs-ops-report-wiring-2026-12-15.md):
+//  1. Row COUNT is not completeness. 2026-11-21 had all 672 store-hour rows (so LifeLenz "won" the
+//     whole date) but store 37566 had 13 of its 24 hours zero-filled (missing_actuals): LifeLenz
+//     $5,453 vs the Operations Report's $12,386. District day $328,358 vs $335,623 (-$7,265) --
+//     exactly the Nov Sales residual.
+//  2. LifeLenz `transactions` is NOT QSRSoft's guest count. On every store-day LifeLenz is complete
+//     it runs +1.9% over the Operations Report's STW GC while its sales tie to the dollar
+//     (Dec 11-14: 33,248 vs 32,640, 29,203 vs 28,647, 23,849 vs 23,297, 27,698 vs 27,148). Mixed
+//     into a total whose LY leg is QSRSoft's count, that is +0.66 pt of false GC growth in Dec.
+// dar_rows matched the Operations Report to the dollar and to the guest on every store-day checked.
+// So manual wins a store-day when it has a full day's slots AND is not materially SHORTER than
+// LifeLenz's (a short manual day is a partial upload; LifeLenz then fills). LifeLenz fills every
+// store-day dar_rows lacks. Cost: the manual read no longer skips LifeLenz-complete dates.
+async function _qsrBasisFallback({ startDt, endDt, locs, locSet, slotOk }) {
+  const llAll = lifelenzDarToDailyActivityShape(await loadLifeLenzDar({ start: startDt, end: endDt, locs }));
+  const manual = await _loadManualDarShaped({ startDt, endDt, locSet, skipDates: null });
+  return _pickQsrBasisByStoreDay(manual, llAll).filter(r => slotOk(r.hour_slot));
+}
+
+export const QSR_BASIS_MIN_MANUAL_SLOTS = 20;      // of 24 hourly slots (rows are collapsed to hourly before this runs)
+export const QSR_BASIS_MANUAL_SHORT_TOLERANCE = 0.98; // manual sales must be >= 98% of LifeLenz's to win
+
+export function _pickQsrBasisByStoreDay(manualRows, lifelenzRows) {
+  const group = (rows) => {
+    const m = new Map();
+    for (const r of rows || []) {
+      const k = _unpadLocStr(r.loc) + '|' + r.dt;
+      const g = m.get(k); if (g) g.push(r); else m.set(k, [r]);
+    }
+    return m;
+  };
+  const man = group(manualRows), ll = group(lifelenzRows);
+  const sales = (rows) => rows.reduce((a, r) => a + (Number(r.product_sales) || 0), 0);
+  const out = [];
+  for (const k of new Set([...man.keys(), ...ll.keys()])) {
+    const m = man.get(k), l = ll.get(k);
+    if (m && !l) { out.push(...m); continue; }
+    if (l && !m) { out.push(...l); continue; }
+    const manualFull = m.length >= QSR_BASIS_MIN_MANUAL_SLOTS;
+    const manualNotShort = sales(m) >= sales(l) * QSR_BASIS_MANUAL_SHORT_TOLERANCE;
+    out.push(...(manualFull && manualNotShort ? m : l));
+  }
+  return out;
+}
+
+// dar_rows' PRIMARY KEY is (loc, date, hour), and the owner has uploaded BOTH an hourly file and a
+// 15-minute file for the same days. Measured 2026-12-15 on store 5985, Dec 12-14: every hour-end
+// key ("08:00", "09:00" ...) holds the HOURLY TOTAL (it overwrote that quarter's row) while the
+// :15/:30/:45 rows still hold their own quarters, so summing all four double-counts the hour --
+// Dec 12 $41,789 / 3,138 GC against the Operations Report's $23,868 / 1,792 (1.75x); Dec 13 1.76x;
+// Dec 14 1.36x. Keeping ONLY the :00 row of each hour recovers the Operations Report to the dollar
+// and the guest (23,868/1,792; 20,431/1,471; 20,004/1,710). Detected per store-day: in an overlaid
+// day nearly EVERY non-empty hour has its :00 value >= the sum of its other three quarters (1.00 of
+// hours on Dec 12-14), in a genuine 15-minute day almost none do (0.00-0.05 on Dec 1-11) -- a
+// bimodal split, so the 0.5 cut is far from both modes. Hourly-grain days have no quarter rows and
+// are never touched. Exported for tests.
+export function repairDarHourlyOverlay(rows) {
+  const byDay = new Map();
+  for (const r of rows || []) {
+    const dk = (r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10));
+    const k = r.loc + '|' + dk;
+    const g = byDay.get(k); if (g) g.push(r); else byDay.set(k, [r]);
+  }
+  const drop = new Set();
+  for (const g of byDay.values()) {
+    const buckets = new Map();
+    let hasQuarter = false;
+    for (const r of g) {
+      const m = /^(\d{1,2}):(\d{2})/.exec(String(r.hour || ''));
+      if (!m) continue;
+      const isZ = m[2] === '00';
+      if (!isZ) hasQuarter = true;
+      const key = _hourEndSlot(r.hour);
+      let b = buckets.get(key); if (!b) { b = { q: 0, z: 0, qRows: [] }; buckets.set(key, b); }
+      if (isZ) b.z += Number(r.sales) || 0; else { b.q += Number(r.sales) || 0; b.qRows.push(r); }
+    }
+    if (!hasQuarter) continue;
+    let nonEmpty = 0, overlaid = 0;
+    for (const b of buckets.values()) {
+      if (b.q + b.z <= 0) continue;
+      nonEmpty++;
+      if (b.z >= b.q) overlaid++;
+    }
+    if (nonEmpty >= 4 && overlaid / nonEmpty > 0.5) {
+      for (const b of buckets.values()) for (const r of b.qRows) drop.add(r);
+    }
+  }
+  return drop.size ? (rows || []).filter(r => !drop.has(r)) : (rows || []);
+}
+
 // dar_rows, windowed and normalized to hourly end-time slots. Two real shapes live in the table
 // (measured 2026-12-15): hourly uploads (24 slots/day, Nov) and 15-minute uploads (96 slots/day,
 // Dec 1+). Every consumer of this shape expects hourly slots, so quarter-hour rows are collapsed
@@ -2275,8 +2376,8 @@ async function _loadManualDarShaped({ startDt, endDt, locSet, skipDates }) {
     loc: r.loc, date: new Date(r.date + 'T00:00:00'), hour: r.hour,
     oepe: r.oepe, oepePk: r.oepe_pk, r2p: r.r2p, ctp: r.ctp, sales: r.sales, gc: r.gc, check: r.check_avg,
   }));
-  const filtered = raw.filter(r => _inDarDateWindow(r.date, startDt, endDt)
-    && (!locSet || locSet.has(_unpadLocStr(r.loc))));
+  const filtered = repairDarHourlyOverlay(raw.filter(r => _inDarDateWindow(r.date, startDt, endDt)
+    && (!locSet || locSet.has(_unpadLocStr(r.loc)))));
   const shaped = darRowsToDailyActivityShape(filtered).filter(r => !(skipDates && skipDates.has(r.dt)));
   return _collapseManualToHourly(shaped);
 }
@@ -4460,7 +4561,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
           .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', tailStart)
           .order('dt').order('loc').order('hour_slot')
           .range(from, to), 1000, 'qsr act summary (tail fallback)');
-        const tailRows = await withDarAutoFallback(tailRaw, { startDt: tailStart });
+        const tailRows = await withDarAutoFallback(tailRaw, { startDt: tailStart, qsrBasis: true });
         out.push(..._accumulateQsrActHourlyRows(tailRows));
       }
       console.log(`[Meridian] qsr act summary via rollup TABLE — ${out.length} rows, ${Math.ceil(rows.length / PAGE)} request(s)`);
@@ -4539,7 +4640,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
   // uploading real data into dar_rows (Data Manager's manual DAR Excel upload) every single day
   // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
   // in the same way every other reader already is.
-  data = await withDarAutoFallback(data, { startDt: cutoffStr });
+  data = await withDarAutoFallback(data, { startDt: cutoffStr, qsrBasis: true });
   return _finalizeQsrAct(_accumulateQsrActHourlyRows(data));
 }
 

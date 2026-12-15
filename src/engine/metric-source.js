@@ -332,8 +332,28 @@ export const METRIC_SOURCES = {
   // — see the `gc` comment above). This one is an exact sales-weighted daily ratio, not an
   // approximation (lifelenz-dar-daily.js), and is already converted from LifeLenz's wire
   // percent to this app's fraction convention at the source.
-  laborPct:  { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'laborPct'], ['lifelenzDarDailyRows', 'labourPercentageOfSales'], ['ctrlRows', 'laborPct'], ['laborRows', 'laborPct']],
-               derive: { inputs: ['laborDollar', 'sales'], fn: (d, s) => (s > 0 && d > 0 ? d / s : null), kind: 'ratio' } },
+  // ✅ OWNER-APPROVED PER-METRIC EXCEPTION, 2026-12-15 -- laborPct is SETTLED-FIRST: ctrlRows (the
+  // Operations Report Controls sheet's "Punched Labor %", fed daily by the ops_report email-parse
+  // HANDLER or uploaded by hand) now LEADS, ahead of the emailed Glimpse and the LifeLenz DAR. Same
+  // ruling and same reasoning as cashOSPct/cashOSAmt below, and like them NOT a repeal of auto-first.
+  // MEASURED against the owner's Operations Report exports (Nov 1-Dec 14): ctrl_rows matches the
+  // report's Punched Labor % at 0.002 pt mean abs diff over 1,171 store-days (793 Nov + 378 Dec, zero
+  // store-days more than 0.5 pt off) while Glimpse is 0.08 pt in Dec with 22 of 378 store-days over
+  // 0.5 pt (Nov 62 of 810) -- the email is an early snapshot. Caveat as for cash: the code cannot
+  // tell an auto-fed ctrlRows row from a stale manual upload, so if the ops_report handler stops,
+  // this chain silently falls back to Glimpse/LifeLenz per day (still correct, just less settled).
+  // Allowlisted in metric-source-order.test.js's SETTLED_FIRST_EXCEPTIONS with this evidence.
+  laborPct:  { mode: 'pos', direction: 'lower', srcs: [['ctrlRows', 'laborPct'], ['glimpseRows', 'laborPct'], ['lifelenzDarDailyRows', 'labourPercentageOfSales'], ['laborRows', 'laborPct']],
+               // numFromRate (2026-12-15, Performance Trends vs Operations Report): metricSumRatio's
+               // numerator leg (laborDollar = qsr_labor_summary crew $) is a paused stream -- it is
+               // frozen at 2026-11-17 and its Nov 17 row is a partial-day stub. Without this, a window
+               // after the pause had NO day with both legs, metricRate fell back to metricAvg -- a flat
+               // mean of store-day percentages (an average of averages): Dec 1-14 read 21.50% against
+               // the Operations Report's Σ punched $ ÷ Σ product sales of 21.00%. With it, a day whose
+               // $ numerator is absent contributes (that day's resolved precomputed laborPct) x (that
+               // day's sales) -- the dollar amount that percentage stands for -- so the period is still
+               // a true Σ$/Σsales (sales-weighted): 20.97%. A real $ numerator always wins its day.
+               derive: { inputs: ['laborDollar', 'sales'], fn: (d, s) => (s > 0 && d > 0 ? d / s : null), kind: 'ratio', numFromRate: true } },
   tpph:      { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'tpph'], ['ctrlRows', 'tpph'], ['laborRows', 'tpph']],
                     derive: { inputs: ['gc', 'actHrs'], fn: (gc, hrs) => (hrs > 0 && gc > 0 ? gc / hrs : null), kind: 'ratio' } },
   // TPPH = transactions ÷ actual hours. TRANSACTIONS AND GUEST COUNTS ARE THE SAME THING
@@ -1514,9 +1534,20 @@ export function metricSumRatio(ds, locs, range, key) {
   for (const loc of list) {
     const numSeries = metricSeries(ds, loc, range, numKey);
     const denSeries = metricSeries(ds, loc, range, denKey);
-    for (const dk in numSeries) {
-      if (denSeries[dk] == null) continue;
-      numSum += numSeries[dk];
+    // Opt-in (derive.numFromRate, laborPct only): a day with a resolved denominator but NO numerator
+    // takes numerator = (the metric's own precomputed per-day rate) x denominator. `derived` entries
+    // are skipped -- they are num/den by construction, so they add nothing and would be circular.
+    let rateSeries = null;
+    if (spec.derive.numFromRate) {
+      const full = metricSeriesWithSource(ds, loc, range, key);
+      rateSeries = {};
+      for (const dk in full) if (full[dk].source !== 'derived') rateSeries[dk] = full[dk].value;
+    }
+    for (const dk in denSeries) {
+      let num = numSeries[dk];
+      if (num == null && rateSeries && rateSeries[dk] != null) num = rateSeries[dk] * denSeries[dk];
+      if (num == null) continue;
+      numSum += num;
       denSum += denSeries[dk];
       n++;
     }
