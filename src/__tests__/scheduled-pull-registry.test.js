@@ -12,11 +12,17 @@ import { PULL_REGISTRY } from '../../scripts/lib/scheduled-pull-registry.mjs';
 
 describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STREAMS', () => {
   it('every STREAMS key has a registry entry', () => {
-    const missing = STREAMS.map(s => s.key).filter(k => !(k in PULL_REGISTRY));
+    // noPullWatch streams (opsSales) are deliberately NOT watched by the pull watchdog -- see the flag's comment in stream-freshness.js.
+    const missing = STREAMS.filter(s => !s.noPullWatch).map(s => s.key).filter(k => !(k in PULL_REGISTRY));
     expect(missing,
       'STREAMS has a key with no scheduled-pull-registry.mjs entry -- the watchdog would ' +
       'silently skip checking it. Add a { table, dateCol, workflowFile } entry.',
     ).toEqual([]);
+  });
+
+  it('a noPullWatch stream is exactly opsSales and has NO registry entry (the watchdog would dispatch a workflow that cannot fix a missed owner upload)', () => {
+    expect(STREAMS.filter(s => s.noPullWatch).map(s => s.key)).toEqual(['opsSales']);
+    expect('opsSales' in PULL_REGISTRY).toBe(false);
   });
 
   it('the registry lists no key that is not in STREAMS (no phantom coverage)', () => {
@@ -47,7 +53,7 @@ describe('scheduled-pull-registry.mjs stays in step with stream-freshness.js STR
 
   it('sanity: finds a non-trivial number of streams (guards against a broken import)', () => {
     expect(STREAMS.length).toBeGreaterThanOrEqual(9);
-    expect(Object.keys(PULL_REGISTRY).length).toBe(STREAMS.length);
+    expect(Object.keys(PULL_REGISTRY).length).toBe(STREAMS.filter(s => !s.noPullWatch).length);
   });
 
   // QSRSoft Operator Security Notice compliance pause (2026-11-16) -- STREAMS' `paused` flag

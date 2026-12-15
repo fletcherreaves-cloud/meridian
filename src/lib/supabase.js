@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
+import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser } from '../engine/app-notifications.js';
@@ -3241,6 +3242,32 @@ export async function loadOpsRows(daysBack = 400) {
 }
 
 // ── Controls rows ─────────────────────────────────────────────────────────────
+// ── ops_sales_daily: the Operations Report SALES sheet (Product Sales / All Net Sales / STW GC + LY +
+// channels), one row per (loc, date). supabase/schema-ops-sales-daily.sql; mapping shared with the
+// email-parse handler and the backfill script (src/lib/ops-sales-map.js). Manual Operations Report
+// uploads save here from the client (same shape ctrl_rows/fob_rows use).
+export async function saveOpsSalesRows(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < upsert.length; i += CHUNK) {
+    const { error } = await supabase.from('ops_sales_daily').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
+    if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, upsert.length - i);
+  }
+  console.log(`[ops_sales_daily] saved ${saved} rows`);
+  return { saved, errors };
+}
+// Quiet by design (no data-error banner): the table is additive, and until its DDL has run the read just
+// returns []. Rows come back in the camel shape ds.opsSalesRows carries (opsSalesRowFromDb).
+export async function loadOpsSalesDaily(daysBack = 120) {
+  if (!supabase) return [];
+  const cut = new Date(); cut.setDate(cut.getDate() - daysBack);
+  const data = await _bestEffortPages('ops_sales_daily', '*', 'date', cut.toISOString().slice(0, 10));
+  return (data || []).map(opsSalesRowFromDb);
+}
+
 export async function saveCtrlRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
@@ -4471,11 +4498,23 @@ function _median(a) { const s = a.slice().sort((x, y) => x - y); const m = s.len
 
 // Pure: `rows` = un-finalized {loc,date:Date,sales,allNetSales,gc,txns,...} (mutated copies returned),
 // `ledger` = [{loc,date:'YYYY-MM-DD',all_net_sales,gc}]. Exported for tests.
-export function reconcileActDaysWithLedger(rows, ledger, { closedBefore } = {}) {
+export function reconcileActDaysWithLedger(rows, ledger, { closedBefore, opsSales } = {}) {
+  // Reference per store-day: the Operations Report's own Sales sheet (ops_sales_daily: EXACT Product Sales,
+  // All Net Sales and STW GC) wins where present; the Sales Ledger (net + GC only) fills the rest.
+  // Both matched the report on every store-day measured (ledger 1,201/1,201); only ops_sales_daily has
+  // Product Sales, which is why it leads: no estimate needed on a store-day it covers.
   const L = new Map();
   for (const r of ledger || []) {
     if (!r || r.loc == null || !r.date || !(r.gc > 0) || !(r.all_net_sales > 0)) continue;
-    L.set(_unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10), r);
+    L.set(_unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10), { gc: r.gc, net: r.all_net_sales, prod: null, src: 'sales_ledger_daily' });
+  }
+  for (const r of opsSales || []) {
+    if (!r || r.loc == null || !r.date || !(r.stw_gc > 0) || !(r.product_sales > 0)) continue;
+    const key = _unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10);
+    // An ops row with no All Net Sales never borrows Product Sales for it (different measure): net stays the
+    // ledger's for that day if there is one, else null.
+    const net = r.all_net_sales > 0 ? r.all_net_sales : (L.get(key)?.net ?? null);
+    L.set(key, { gc: r.stw_gc, net, prod: r.product_sales, src: 'ops_sales_daily' });
   }
   if (!L.size) return rows;
   const dk = r => (r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10));
@@ -4483,8 +4522,8 @@ export function reconcileActDaysWithLedger(rows, ledger, { closedBefore } = {}) 
   const healthy = new Map(), all = [];
   for (const r of rows) {
     const l = L.get(r.loc + '|' + dk(r));
-    if (!l || !(r.sales > 0) || dev(r, l) > ACT_LEDGER_GC_TOLERANCE) continue;
-    const ratio = r.sales / l.all_net_sales;
+    if (!l || !l.net || !(r.sales > 0) || dev(r, l) > ACT_LEDGER_GC_TOLERANCE) continue;
+    const ratio = r.sales / l.net;
     if (!(ratio > 0.9 && ratio <= 1.0)) continue;
     (healthy.get(r.loc) || healthy.set(r.loc, []).get(r.loc)).push(ratio);
     all.push(ratio);
@@ -4495,15 +4534,33 @@ export function reconcileActDaysWithLedger(rows, ledger, { closedBefore } = {}) 
     if (closedBefore && day >= closedBefore) return r;
     const l = L.get(r.loc + '|' + day);
     if (!l || dev(r, l) <= ACT_LEDGER_GC_TOLERANCE) return r;
+    if (l.prod != null) {            // exact Product Sales from the report itself -- no estimate
+      return { ...r, sales: l.prod, allNetSales: l.net, gc: l.gc, txns: l.gc,
+        reconciled: { src: l.src, darSales: r.sales, darGc: r.gc, ledgerNet: l.net, ratio: l.net ? l.prod / l.net : null, ratioBasis: 'exact' } };
+    }
     const h = healthy.get(r.loc);
     const ratio = h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? _median(h) : districtRatio;
     if (!ratio) return r;
-    const sales = l.all_net_sales * ratio;
+    if (!l.net) return r;                      // no net to scale from -> leave the DAR row alone
+    const sales = l.net * ratio;
     return {
-      ...r, sales, allNetSales: l.all_net_sales, gc: l.gc, txns: l.gc,
-      reconciled: { src: 'sales_ledger_daily', darSales: r.sales, darGc: r.gc, ledgerNet: l.all_net_sales, ratio, ratioBasis: h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? 'store' : 'district' },
+      ...r, sales, allNetSales: l.net, gc: l.gc, txns: l.gc,
+      reconciled: { src: l.src, darSales: r.sales, darGc: r.gc, ledgerNet: l.net, ratio, ratioBasis: h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? 'store' : 'district' },
     };
   });
+}
+
+// Best-effort paged read for the reconcile (see _reconcileQsrActRows): null on any page error, never a banner.
+async function _bestEffortPages(table, select, gteCol, minD) {
+  const out = [];
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data, error } = await _fetchPageWithRetry(() => supabase.from(table)
+      .select(select).gte(gteCol, minD).order(gteCol).order('loc').range(from, from + 999));
+    if (error) { console.warn(`[Meridian] day-total reconcile: ${table} read failed:`, error.message || error); return null; }
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
 }
 
 async function _reconcileQsrActRows(rows) {
@@ -4512,18 +4569,17 @@ async function _reconcileQsrActRows(rows) {
     let minD = null;
     for (const r of rows) { const d = r.date.toISOString().slice(0, 10); if (!minD || d < minD) minD = d; }
     // Best-effort enhancement: deliberately NOT fetchAll/_pagedParallel -- those record a user-visible
-    // DATA INCOMPLETE banner on a failed page, and a missing ledger only means the DAR rows stay as they
-    // were. Own paging through the shared retry helper; any final page error -> console.warn, rows untouched.
-    const ledger = [];
-    for (let from = 0; from < 50000; from += 1000) {
-      const { data, error } = await _fetchPageWithRetry(() => supabase.from('sales_ledger_daily')
-        .select('loc,date,all_net_sales,gc').gte('date', minD).order('date').order('loc').range(from, from + 999));
-      if (error) { console.warn('[Meridian] day-total reconcile skipped (sales ledger read failed):', error.message || error); return rows; }
-      ledger.push(...(data || []));
-      if (!data || data.length < 1000) break;
-    }
+    // DATA INCOMPLETE banner on a failed page, and a missing reference only means the DAR rows stay as
+    // they were. Own paging through the shared retry helper; any final page error -> console.warn and that
+    // reference is dropped (all-or-nothing PER table, never a half-read one). ops_sales_daily may not exist
+    // yet (DDL pending) -> its read fails quietly and the ledger path behaves exactly as before.
+    const [ledger, opsSales] = [
+      await _bestEffortPages('sales_ledger_daily', 'loc,date,all_net_sales,gc', 'date', minD),
+      await _bestEffortPages('ops_sales_daily', 'loc,date,product_sales,all_net_sales,stw_gc', 'date', minD),
+    ];
+    if (!ledger && !opsSales) return rows;
     const closedBefore = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    return reconcileActDaysWithLedger(rows, ledger, { closedBefore });
+    return reconcileActDaysWithLedger(rows, ledger || [], { closedBefore, opsSales: opsSales || [] });
   } catch { return rows; }
 }
 
