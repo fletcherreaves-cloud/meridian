@@ -449,13 +449,24 @@ export function coachingReviewFeedItems(items = []) {
   return (items || []).filter(Boolean);
 }
 
-export function findingsToFeedItems(findings = [], nav = 'analytics') {
+// `storeName` defaults to String (back-compat for any other caller) but every REAL caller as
+// of this fix passes the app's real lookup — item 1, UI/UX review 2026-12-15: these items were
+// the one source feeding "Needs You Today" with NO store identity at all ("CRITICAL — CASH
+// INTEGRITY" on every affected card, indistinguishable from each other and from a different
+// store's card with the same finding). Every other detector in this file already does
+// `${storeName(loc)} — ...`; this just brings findings in line with that existing convention.
+export function findingsToFeedItems(findings = [], nav = 'analytics', storeName = String) {
   return (findings || [])
     .filter(f => f && (f.severity === 'crit' || f.severity === 'warn'))
     .map(f => ({
       id: `finding-${f.loc}-${f.rule || f.title}`,
       loc: f.loc, severity: f.severity, category: f.category || 'Other', icon: f.icon || '•',
-      title: f.title, detail: f.detail, dollars: f.dollars || 0, nav,
+      title: f.loc != null ? `${storeName(f.loc)} — ${f.title}` : f.title,
+      detail: f.detail, dollars: f.dollars || 0, nav,
+      // Carried through so the card can say what the $ figure covers (a single day, never a
+      // period total) and flag an input that looked implausible before any cap — see
+      // finding-rules.js's attachFindingMeta.
+      dollarBasis: f.dollarBasis || null, suspect: !!f.suspect,
     }));
 }
 
@@ -518,7 +529,7 @@ export function buildAttentionFeed({ fobByStore, targetsByLoc, salesLY, dtRows, 
     signalDecay: signalDecay(savedCorrelations || []),
     countExceptions: countExceptions(countExceptionRows || [], storeName),
     integrityFlags: integrityFlags(integrityItems || [], storeName),
-    findingsToFeedItems: findingsToFeedItems(briefFindings || []),
+    findingsToFeedItems: findingsToFeedItems(briefFindings || [], 'analytics', storeName),
     coachingReviews: coachingReviewFeedItems(coachingItems || []),
   };
   // Object.values on string keys preserves insertion order, so this is the exact same flat

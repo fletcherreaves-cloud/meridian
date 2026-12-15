@@ -2046,7 +2046,15 @@ function StoreCard({store, onSelect, priceChange}) {
         div({style:{flex:1,minWidth:0}},
           div({style:{fontWeight:800,fontSize:'11.5px',lineHeight:'15px',
             whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',color:'var(--text)'}},
-            name+(store.hasRecords?' 🏆':'')),
+            // Item 6, UI/UX review 2026-12-15: `hasRecords` means "this store appears in the
+            // uploaded all-time-records workbook" (pipeline.js), not "this store is currently a
+            // top performer" — every store with any sales history has an all-time-best DAY by
+            // definition, so this flag is true for essentially every card, including ones
+            // flagged crit/warn right below it in the same card. A 🏆 next to the name read as
+            // an achievement/leaderboard signal it never actually was; dropped here. The real
+            // Records feature (store-dash.js's own "🏆 Records" tab/drill-down) is untouched —
+            // this only removes the inline badge from the district grid's store-name line.
+            name),
           div({style:{fontSize:'7.5px',color:'var(--text3)',marginTop:1}},'#'+loc+
             (store.gm?' · GM: '+store.gm.split(' ')[0]:'')
           )

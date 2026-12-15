@@ -8,6 +8,22 @@ export const escapeHtml = s => (s == null ? '' : String(s))
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 export const f$   = n => '$' + Math.round(n || 0).toLocaleString();
+
+// Item 5, UI/UX review 2026-12-15: one shared compact-$ abbreviation rule, so a K/M figure
+// reads consistently wherever it's used instead of each call site rolling its own
+// `(n/1000).toFixed(0)+'K'` (no decimal, no comma inside the number — the literal "$2197K"
+// sitting next to a full "$1,677,178" on the same screen that prompted this). One decimal
+// place on K/M always, full commas under $1,000, a real minus sign (never parentheses) for a
+// negative. Scoped to fmtCompact$'s own callers — this does not retrofit every ad-hoc $
+// formatter in the app in one pass (see memory of this dispatch for the ones still untouched).
+export const fmtCompact$ = n => {
+  const v = n || 0;
+  const abs = Math.abs(v);
+  const sign = v < 0 ? '-' : '';
+  if (abs >= 1e6) return sign + '$' + (abs / 1e6).toFixed(1) + 'M';
+  if (abs >= 1e3) return sign + '$' + (abs / 1e3).toFixed(1) + 'K';
+  return sign + '$' + Math.round(abs).toLocaleString();
+};
 export const fPct = (n, d=1) => ((n||0) >= 0 ? '+' : '') + (((n||0)*100).toFixed(d)) + '%';
 export const fP   = (n, d=2) => (n||0) ? ((n*100).toFixed(d) + '%') : '—';
 export const fN   = (n, d=1) => n != null ? n.toFixed(d) : '—';
