@@ -364,6 +364,8 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
     // `g.locs.every(l=>ids.includes(l))`). Only for mode!=='store' (a store-only picker's tree
     // has nothing in these tiers worth a circle row for, same gate the quick-add select already
     // used).
+    // 2026-12-15: the round-indicator ROWS described above were replaced by chips (tiers) + a
+    // checkbox grid (stores) -- behavior/attrs unchanged, see the COMPACT LAYOUT note below.
     if (variant === 'checklist') {
       const quickAdd = (e) => {
         const raw = e.target.value;
@@ -377,51 +379,74 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
           : (tree.groups || []).find((g) => g.id === id);
         if (group) toggleLocs(group.locs);
       };
-      const circleIndicator = (on) => span({ style: {
-        width: 16, height: 16, borderRadius: '50%', flexShrink: 0, boxSizing: 'border-box',
+      // COMPACT LAYOUT (owner, live, 2026-12-15, screenshot of the Daily Performance Scorecard:
+      // "still multiple panels like this for selector. not good at all"). The 2026-12-08/12-14
+      // render put every Patch/Operator/Group/Store on its own line with a big circle, inside a
+      // fixed `maxHeight:280; overflowY:auto` box. The 8-row PATCH tier + its header alone filled
+      // that box, so Operator, Group and every Store sat below the fold with no visible scroll
+      // cue -- it read as truncated/broken, and it was a tall sparse column next to an empty page.
+      // Now: (1) Patch/Operator/Group are wrapping CHIP toggles (same solid-gold-when-on idiom as
+      // the All/Clear pills above), (2) Stores are an auto-fill multi-column grid of small
+      // checkbox items, (3) NO inner scroll box at all -- every section is always laid out in
+      // normal flow, so one section can never push another out of view. A modal/panel that hosts
+      // this already scrolls itself. Every row keeps role:'checkbox' + aria-checked + data-kind
+      // ('store'|'patch'|'operator'|'group') exactly as before so existing consumers/tests work.
+      const onKey = (fn) => (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } };
+      // Square checkbox box with a CSS-drawn tick (no glyph, so textContent stays just the label).
+      const checkBox = (on) => span({ 'aria-hidden': 'true', style: {
+        width: 14, height: 14, borderRadius: 3, flexShrink: 0, boxSizing: 'border-box',
         border: '1.5px solid ' + (on ? 'var(--accent,#f5bc00)' : 'var(--bdr2)'),
         background: on ? 'var(--accent,#f5bc00)' : 'transparent',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-      } }, on ? span({ style: { width: 6, height: 6, borderRadius: '50%', background: '#000' } }) : null);
+      } }, on ? span({ style: {
+        width: 4, height: 8, marginTop: -2, borderRight: '2px solid #000', borderBottom: '2px solid #000', transform: 'rotate(45deg)',
+      } }) : null);
       const row = (l) => {
         const on = ids.includes(l);
+        const label = tree.storeLabel(l);
         return div({
-          key: l, onClick: () => toggleLocs([l]), role: 'checkbox', 'aria-checked': on, 'data-kind': 'store',
-          style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12.5, color: 'var(--text)' },
-          onMouseEnter: e => { e.currentTarget.style.background = 'var(--surf2)'; },
-          onMouseLeave: e => { e.currentTarget.style.background = 'transparent'; },
+          key: l, onClick: () => toggleLocs([l]), onKeyDown: onKey(() => toggleLocs([l])),
+          role: 'checkbox', 'aria-checked': on, tabIndex: 0, title: label, 'data-kind': 'store',
+          style: {
+            display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderRadius: 'var(--r)', cursor: 'pointer',
+            fontSize: 11.5, lineHeight: 1.2, color: 'var(--text)', minWidth: 0, boxSizing: 'border-box',
+            border: '.5px solid ' + (on ? 'var(--accent,#f5bc00)' : 'var(--bdr)'),
+            background: on ? 'var(--surf2)' : 'transparent',
+          },
         },
-          circleIndicator(on),
-          span(null, tree.storeLabel(l)),
+          checkBox(on),
+          // Up to two lines (a long "3708 — Ardmore-Broadway" label used to clip to "Ardmore-Bro…"
+          // at the grid's ~150px column); `title` carries the full text beyond that.
+          span({ style: { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', minWidth: 0, wordBreak: 'break-word' } }, label),
         );
       };
-      // A circle row for a whole Patch/Operator/Group member -- same shape as row() above, but
-      // toggles every loc in the tier member at once and reflects "fully selected", not "this
-      // one loc selected". `data-kind` (distinct from the store row's) lets a test (or a future
-      // reader) tell "a row for one store" from "a row for a whole tier" without relying on
-      // label text — real seeded Patch/Operator data exists for every real store loc, so a test
-      // fixture using real loc ids will ALWAYS also render tier rows now; a bare
-      // `[role="checkbox"]` count is no longer "just the stores" the way it was before this tier
-      // rendering existed (caught by this task's own update to
-      // dispatch-location-selector-checklist-2026-12-08.test.js).
+      // A chip for a whole Patch/Operator/Group member -- toggles every loc in it at once and
+      // reflects "fully selected", not "one loc selected" (same predicate as the pills branch's
+      // tier rows: `g.locs.every(l=>ids.includes(l))`). `data-kind` lets a test (or reader) tell
+      // "one store" from "a whole tier" without relying on label text; real seeded Patch/Operator
+      // data exists for every real store loc, so a bare `[role="checkbox"]` count is never just
+      // the stores.
       const tierRow = (g, keyPrefix, kind) => {
         const on = g.locs.length > 0 && g.locs.every((l) => ids.includes(l));
+        const label = (kind === 'group' ? '🔧 ' : '') + g.label + ' (' + g.locs.length + ')';
         return div({
-          key: keyPrefix + g.id, onClick: () => toggleLocs(g.locs), role: 'checkbox', 'aria-checked': on, 'data-kind': kind,
-          style: { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12.5, color: 'var(--text)' },
-          onMouseEnter: e => { e.currentTarget.style.background = 'var(--surf2)'; },
-          onMouseLeave: e => { e.currentTarget.style.background = 'transparent'; },
-        },
-          circleIndicator(on),
-          span(null, g.label + ' (' + g.locs.length + ')'),
-        );
+          key: keyPrefix + g.id, onClick: () => toggleLocs(g.locs), onKeyDown: onKey(() => toggleLocs(g.locs)),
+          role: 'checkbox', 'aria-checked': on, tabIndex: 0, 'data-kind': kind,
+          style: { ..._pillStyleSolid(on), display: 'inline-flex', alignItems: 'center', userSelect: 'none', maxWidth: '100%', boxSizing: 'border-box' },
+        }, label);
       };
-      const tierLabel = (text) => div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', padding: '4px 8px' } }, text);
+      const tierLabel = (text, extra) => div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', ...(extra || {}) } }, text);
       const tierSection = (label, items, keyPrefix, kind) => (items && items.length)
-        ? div({ key: 'tier-' + keyPrefix }, tierLabel(label), items.map((g) => tierRow(g, keyPrefix, kind)))
+        ? div({ key: 'tier-' + keyPrefix, 'data-section': kind, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            tierLabel(label),
+            div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6 } }, items.map((g) => tierRow(g, keyPrefix, kind))))
         : null;
+      const storeGrid = (locs) => div({
+        'data-grid': 'stores',
+        style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(150px,100%),1fr))', gap: 4 },
+      }, locs.map(row));
       const hasTiers = mode !== 'store' && ((tree.patches.length || 0) + (tree.operators?.length || 0) + (tree.groups?.length || 0) > 0);
-      return div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+      return div({ style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, maxWidth: '100%' } },
         div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
           mode !== 'store' && (tree.states.length || tree.patches.length || tree.operators?.length || tree.groups?.length)
             ? h('select', { value: '', onChange: quickAdd, title: 'Add/remove a whole group at once', style: _selectStyle },
@@ -440,19 +465,19 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
           btn({ style: _pillStyleSolid(!isAll && !ids.length), onClick: () => onChange?.({ level: 'multi', ids: [] }) }, 'Clear'),
           span({ style: { fontSize: 10, color: 'var(--text3)' } }, isAll ? 'All stores' : `${ids.length} selected`),
         ),
-        div({ style: { maxHeight: 280, overflowY: 'auto', border: '.5px solid var(--bdr)', borderRadius: 8, padding: 4 } },
-          hasTiers ? div({ key: 'tiers' },
-            tierSection('Patch', tree.patches, 'pt-', 'patch'),
-            tierSection('Operator', tree.operators, 'op-', 'operator'),
-            tierSection('Group', tree.groups, 'gr-', 'group'),
-            tierLabel('Store'),
-          ) : null,
+        // No maxHeight / overflow here on purpose -- see the layout comment above.
+        div({ 'data-checklist-body': 'true', style: { display: 'flex', flexDirection: 'column', gap: 10, border: '.5px solid var(--bdr)', borderRadius: 8, padding: 8, minWidth: 0 } },
+          hasTiers ? tierSection('Patch', tree.patches, 'pt-', 'patch') : null,
+          hasTiers ? tierSection('Operator', tree.operators, 'op-', 'operator') : null,
+          hasTiers ? tierSection('Group', tree.groups, 'gr-', 'group') : null,
           mode === 'store'
-            ? tree.locs.map(row)
-            : tree.states.map((s) => div({ key: 'g-' + s.id },
-                div({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', padding: '4px 8px' } }, s.label),
-                s.locs.map(row),
-              )),
+            ? storeGrid(tree.locs)
+            : div({ 'data-section': 'store', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+                hasTiers ? tierLabel('Store') : null,
+                tree.states.map((s) => div({ key: 'g-' + s.id, 'data-state': s.id, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                  tierLabel(s.label + ' (' + s.locs.length + ')', { color: 'var(--text2)' }),
+                  storeGrid(s.locs),
+                ))),
         ),
       );
     }
