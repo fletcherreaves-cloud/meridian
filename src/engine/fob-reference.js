@@ -32,7 +32,7 @@
 // Target) ARE genuinely per-day independent values in their source streams, so this module reuses
 // the existing, proven auto-first resolvers for them (vs-ly.js's autoFirstTotal/matchedVsLY,
 // metric-source.js's metricAvg/metricSumRatio) rather than reinventing per-day resolution.
-import { metricAvg, metricSumRatio } from './metric-source.js';
+import { metricAvg, metricRate } from './metric-source.js';
 import { matchedVsLY, autoFirstTotal } from './vs-ly.js';
 import { pLFoodCostFromRow, pLPaperCostFromRow } from './eom-inventory.js';
 
@@ -147,6 +147,43 @@ function _ebosSum(ds, loc, range) {
   return any ? sum : null;
 }
 
+// ── Manual-upload fallback (FOB Excel, ds.fobRows) ───────────────────────────────────────────
+// Added 2026-12-15 (owner report: store 5985, Dec 1-14 2026 showed a bare "—" for every FOB-leg
+// metric on the Targets vs Actual Monthly tab despite real manual FOB data sitting in Supabase
+// for the exact window). Confirmed root cause by reading the code AND the live data (never
+// guessed): _fobWindowRatio above has a hard `salesSum > 0` guard, and qsr_fob can carry a real
+// row whose own prodSalesAmt is simply null/0 (confirmed live for this exact store/date —
+// comp_waste_amt/raw_waste_amt were real non-null dollar figures on the SAME row, only
+// prod_sales_amt was null) -- the guard then discards that entire day's real $ legs rather than
+// treating "no usable auto sales denominator" as "check the next source." Until this fix,
+// resolveMetricForRange/computeFobReferenceTable had NO fallback at all once the auto delta
+// reconstruction came back null for a window -- not "manual last," genuinely absent.
+//
+// ds.fobRows (the manual FOB Excel upload) carries every one of these same 11 metrics under the
+// EXACT SAME camelCase field name as FOB_LEGS' own keys (baseFoodPct/compWaste/rawWaste/
+// condiment/empMeal/statVar/unexplained/discCoupon/fobPct/pLFoodPct/pLPaperPct) -- confirmed by
+// reading src/parsers/index.js's parseFobData, not assumed -- so `metric.fobLeg` IS already the
+// ds.fobRows field name and no separate name map is needed. A simple mean of whatever manual
+// rows fall in [start,end] -- these are a periodic, human-reviewed upload (parseFobData always
+// stamps `date` to the covered month's LAST day, so there is ordinarily at most one row per
+// store per month in range), not a $ leg to re-derive a dollar-weighted ratio from, so averaging
+// is the same treatment metric-source.js's own metricAvg already gives a rate/pct metric sourced
+// from this table. Mirrors the auto-first/manual-fills-the-gap discipline every other stream in
+// this app follows (CLAUDE.md's "Auto/emailed-first, freshest-wins") -- auto still wins whenever
+// it resolves; this only fires when it genuinely can't.
+function _fobManualWindowAvg(ds, loc, field, start, end) {
+  const L = _normLoc(loc);
+  let sum = 0, n = 0;
+  for (const r of (ds?.fobRows || [])) {
+    if (_normLoc(r.loc) !== L) continue;
+    const d = _asDate(r.date);
+    if (isNaN(d) || d < start || d > end) continue;
+    const v = r[field];
+    if (v != null && !isNaN(v)) { sum += v; n++; }
+  }
+  return n ? sum / n : null;
+}
+
 // ── Date window helpers ───────────────────────────────────────────────────────────────────────
 const _mStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const _mEnd   = d => new Date(d.getFullYear(), d.getMonth() + 1, 0);
@@ -194,13 +231,30 @@ export const FOB_REFERENCE_METRICS = [
 ];
 
 function _resolveWindow(ds, loc, metric, range, deltasForLoc) {
-  if (metric.fobLeg) return _fobWindowRatio(deltasForLoc, metric.fobLeg, range.s, range.e);
+  // FOB-leg metrics: the real Σdelta÷Σsales dollar-weighted ratio off qsr_fob always wins when
+  // it resolves; the manual FOB Excel upload (ds.fobRows) fills the gap for a window qsr_fob
+  // can't answer (thin/absent, or present but with an unusable $0 sales leg) -- see
+  // _fobManualWindowAvg's own comment for the 2026-12-15 finding that motivated this.
+  if (metric.fobLeg) {
+    const auto = _fobWindowRatio(deltasForLoc, metric.fobLeg, range.s, range.e);
+    return auto != null ? auto : _fobManualWindowAvg(ds, loc, metric.fobLeg, range.s, range.e);
+  }
   switch (metric.key) {
     case 'salesProjection': { const v = autoFirstTotal(ds, loc, range, 'sales'); return v > 0 ? v : null; }
     case 'compSalesPct':    { const m = matchedVsLY(ds, loc, range, 'sales'); return m.days ? m.pct : null; }
-    case 'crewLaborPct':    { const r = metricSumRatio(ds, [loc], range, 'laborPct'); return r ? r.value : null; }
+    // metricRate (Σ$/Σ$ via metricSumRatio, falling back to the FULL auto-first/manual-fallback
+    // metricAvg chain -- glimpseRows/lifelenzDarDailyRows/ctrlRows/laborRows -- only when
+    // metricSumRatio has nothing) -- not a bare metricSumRatio call. Fixed 2026-12-15: the prior
+    // code called metricSumRatio directly and returned null whenever it had nothing, which
+    // bypasses laborPct's own manual-fallback chain entirely (metricSumRatio only sums the
+    // `laborDollar`/`sales` ratio legs -- laborDollar has NO manual source of its own, only a
+    // derive off opsLaborRows -- so an empty qsr_labor_summary pull for a store/window read as
+    // "no Crew Labor % anywhere" even though ctrlRows/laborRows had the real number the whole
+    // time). Confirmed live: store 5985, Dec 1-14 2026, qsr_labor_summary had zero rows for the
+    // window while ctrl_rows/ops_rows carried 13 real days of manual data.
+    case 'crewLaborPct':    return metricRate(ds, [loc], range, 'laborPct');
     case 'tpphTarget':      return metricAvg(ds, [loc], range, 'tpph');
-    case 'opSupplyTarget':  return _ebosSum(ds, loc, range);
+    case 'opSupplyTarget':  { const auto = _ebosSum(ds, loc, range); return auto != null ? auto : _fobManualWindowAvg(ds, loc, 'opsSupplies', range.s, range.e); }
     default: return null;
   }
 }

@@ -84,7 +84,16 @@ function mwStart(wsd){
 function nwStart(wsd){return addD(mwStart(wsd),7);}
 function fmtDI(d){return dKey(d);}
 function fmtRng(s,e){if(dKey(s)===dKey(e))return s.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});return s.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' – '+e.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});}
-function nDays(s,e){return Math.round((e-s)/86400000)+1;}
+// nDays: inclusive calendar-day count between two instants. Normalizes BOTH ends to
+// start-of-day before diffing — found live 2026-12-15 (owner report, "This Week" topbar chip
+// reading "(8d)" for a real 7-day week). Root cause: callers routinely pass sodOf(start)/
+// eodOf(end) (e.g. every DATE_PRESETS entry in shell.js), so `e-s` for a genuine 7-calendar-day
+// span is 6 days + 86399999ms = 6.999999988... days, not clean 7 — and that FP residue is on
+// the side Math.round rounds UP, silently adding a day to every "(Nd)" label app-wide (the
+// topbar DatePicker's own header chip AND its "Dec 9 – Dec 15 · Nd" footer line, both driven by
+// this one function). sodOf() on both ends removes the sub-day residue before the integer
+// day-count math ever sees it, so a real 7-day window reads 7, not 8.
+function nDays(s,e){return Math.round((sodOf(e)-sodOf(s))/86400000)+1;}
 function rngMode(s,e){const now=sodOf(new Date());if(sodOf(s)>now)return'future';if(eodOf(e)<now)return'past';return'mixed';}
 
 function dFmt(d,opts){if(!d)return '—';return d.toLocaleDateString('en-US',opts||{month:'short',day:'numeric',year:'numeric'});}

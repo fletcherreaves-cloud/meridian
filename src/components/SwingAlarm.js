@@ -258,6 +258,17 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
 
   if (!rest.length) return staleBanner;
 
+  // NOTE (item 2, UI/UX review 2026-12-15): the review also asked to hide this banner
+  // entirely once its underlying data is >7 days old. That's deliberately NOT done here —
+  // `dispatch-header-condense-2026-12-13.test.js` already pins the opposite, owner-directed
+  // behaviour for the exact case that would trigger (staleDays well past 7, explainedByPause
+  // true): keep Momentum Watch showing, merged with a quiet "DAR paused" pill, rather than
+  // disappearing (the header-condense pass, same day). Hiding it outright would silently
+  // undo that. This is explicitly Wren's parallel dispatch's territory (staleness-hiding
+  // logic for stale paused-source data shown as live) — coordinate there instead of
+  // duplicating/conflicting with it here. What IS fixed in this file: the sentence/icon
+  // sign bug below, which is wrong regardless of how fresh or stale the data is.
+
   // Header-condensing pass (2026-12-13) — a pause-explained staleness verdict no longer gets its
   // own stacked row here: it rides inside THIS banner's own row as an extra right-aligned pill
   // (see SwingFreshnessBadge's `inline` doc comment above). An staleness verdict that is NOT
@@ -272,6 +283,32 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
     : null;
 
   const worst = rest[0];
+  // Icon must match the WORST item's actual direction — this used to be a hardcoded 📉
+  // regardless of sign, so a banner headlining a sales/guest GAIN (e.g. Pauls Valley
+  // +22.1%/+16%, item 2, UI/UX review 2026-12-15) still showed a falling-icon. `swingItem`
+  // already sets `icon` correctly per-item (📈 up / 📉 down) — reuse it instead of a literal.
+  const dirIcon = worst.icon || (worst.swing && worst.swing.direction === 'up' ? '📈' : '📉');
+  // Date range for the worst item's run, so the banner states WHEN the swing it's reporting
+  // happened instead of reading as live/today's data (same review finding).
+  const fmtShort = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso + 'T00:00:00');
+    return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+  const rangeTxt = worst.swing && worst.swing.from && worst.swing.to
+    ? ` (${fmtShort(worst.swing.from)}–${fmtShort(worst.swing.to)})` : '';
+  // 2026-12-15 (dispatch, production data check, owner report: the banner "still headlines a
+  // 4-week-old alert ... with contradictory wording"). These items are built from
+  // ds.qsrActSummaryRows, which froze on 2026-11-17 (QSR compliance pause) — buildSwingFeed has
+  // no staleness awareness of its own, so once the feed stops moving it keeps re-detecting and
+  // re-displaying the SAME swing, forever, with no visual difference from a fresh one. The
+  // SwingFreshnessBanner/Badge above already measures and explains this — but only as a
+  // SEPARATE row; the loud warn-tone "📉 MOMENTUM WATCH" bar itself was untouched by it. Once the
+  // feed is frozen badly enough to be 'crit' (same threshold the freshness banner itself already
+  // uses), grey this bar out (tone 'muted', same treatment the freshness badge uses) and say so
+  // in both the label and the title, rather than headlining a month-old swing with the same
+  // visual weight as a brand-new one.
+  const feedFrozen = freshness && freshness.severity === 'crit';
   // Daybreak alert-banner pass (2026-12-13) — same solid-fill AlertBanner as the staleness
   // banner above, replacing the old `rgba(245,158,11,.13)` pastel bar (the exact look the owner
   // flagged live, in this same screenshot, as needing the crisp/Daybreak treatment).
@@ -283,12 +320,16 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
   return h(React.Fragment, null,
     loudFreshBanner,
     h(AlertBanner, {
-      tone: 'warn', label: '📉 MOMENTUM WATCH', onClick: () => onOpenPanel && onOpenPanel(),
-      title: rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
+      tone: feedFrozen ? 'muted' : 'warn',
+      label: feedFrozen ? `${dirIcon} MOMENTUM WATCH (frozen data)` : `${dirIcon} MOMENTUM WATCH`,
+      onClick: () => onOpenPanel && onOpenPanel(),
+      title: (feedFrozen
+        ? `This data hasn't advanced since the underlying feed froze — not a new finding. `
+        : '') + rest.map(i => `${i.title} — ${i.detail}`).join('\n'),
     },
-      span({ style: { flex: '1 1 240px', minWidth: 0 } }, rest.length === 1
+      span({ style: { flex: '1 1 240px', minWidth: 0 } }, (rest.length === 1
         ? worst.title
-        : `${rest.length} stores moving sharply vs LY — worst: ${worst.title}`),
+        : `${rest.length} stores moving sharply vs LY — worst: ${worst.title}`) + rangeTxt),
       inlineFreshBadge,
       onOpenPanel && span({ style: { opacity: .85, flexShrink: 0 } }, 'view →')));
 }

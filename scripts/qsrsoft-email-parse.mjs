@@ -20,8 +20,13 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
-import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
+import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
+// 2026-12-15 (dispatch, production data check): reused, not reimplemented — same precedent as
+// weekly-cycle-digest-send.mjs/eom-notification-resend.mjs/spot-check-ruler-digest.mjs/
+// eom-digest-send.mjs, which already cross-import from this module. See the 'onhand' handler's
+// post-upsert block below for why.
+import { deriveSessionRows, deriveItemHistoryRows } from './qsrsoft-onhand-pull.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const ROOT  = join(__dir, '..');
@@ -251,6 +256,23 @@ export const HANDLERS = {
   // flow that supplies both from context) -- locFrom/lastDateFrom pull them from the filename
   // instead, same convention _parseLocAndPeriod already uses for on-hand/variance.
   'pmix-manual': { table: 'qsr_pmix_manual', parse: (wb, fn) => (parsePMixData(wb).rows || []).map(r => ({ ...r, loc: locFrom(fn), date: lastDateFrom(fn) })), map: mapPmixManual, onConflict: 'loc,date,item', requireKeys: ['date', 'item'] },
+  // Added 2026-12-15 -- QSRSoft "Purchase Ledger" manual export, feeding fob_rows.ops_supplies
+  // (the ONLY qsr_ebos_daily category any panel/engine actually reads -- see _ebosSum() in
+  // src/engine/fob-reference.js) during the same compliance pause that froze qsr_ebos_daily at
+  // 2026-11-17. Deliberately writes into fob_rows (the MANUAL FOB Excel upload table), NOT
+  // qsr_ebos_daily or qsr_fob -- fob_rows is the table _fobManualWindowAvg() already reads as
+  // the Op Supply Target's manual fallback, and the real November fob_rows.ops_supplies rows
+  // were measured at $0/null district-wide (the monthly FOB Excel template apparently never
+  // actually captures this figure -- see this dispatch's memory file). mapPurchaseLedgerManual's
+  // payload carries ONLY {loc, date, ops_supplies, updated_at} -- a deliberate field-level
+  // upsert, never the other ~24 fob_rows columns, so an existing row's real FOB-Excel data
+  // (sales, base_food_pct, raw_waste, ...) is never clobbered (same "never let a manual write
+  // overwrite other real fields" discipline dispatch-223-autofirst-merge.test.js guards
+  // elsewhere -- PostgREST's upsert only sets the columns present in the JSON payload).
+  // ⚠️ fob_rows.loc is UNPADDED (measured live: '3708', not '0003708' -- the opposite of every
+  // OTHER manual-upload table's convention in this file) -- mapPurchaseLedgerManual uses
+  // normLoc(), not padStart(7,'0'), on purpose. Don't "fix" this to match the other mappers.
+  'purchase-ledger': { table: 'fob_rows', parse: (wb, fn) => parsePurchaseLedger(wb, fn), map: mapPurchaseLedgerManual, onConflict: 'loc,date', requireKeys: ['date'] },
 };
 
 function mapSalesLedger(r) {
@@ -416,6 +438,17 @@ export function mapPmixManual(r) {
     loc: String(r.loc).padStart(7, '0'), date: r.date, item: String(r.item),
     units: num(r.units), disc: num(r.disc), disc_amt: num(r.discAmt),
     desc_: r.desc || null, family_group: r.family || null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// fob_rows field-level write -- see the 'purchase-ledger' HANDLERS comment above for why loc is
+// NOT re-padded here (fob_rows' own live convention is unpadded, unlike every other manual
+// mapper's target table in this file) and why this payload carries ONLY these 3 real columns.
+export function mapPurchaseLedgerManual(r) {
+  return {
+    loc: normLoc(r.loc), date: r.date,
+    ops_supplies: num(r.opsSupplies),
     updated_at: new Date().toISOString(),
   };
 }
@@ -586,6 +619,37 @@ async function main() {
         const dn = await upsertRows('dar_rows', toDarRowsPayload(rows), 'loc,date,hour');
         summary.dar_rows = (summary.dar_rows || 0) + dn;
         if (DEBUG) console.log(`  ✓ ${p.filename} → dar_rows: ${dn} row(s)`);
+      }
+      // 2026-12-15 (dispatch, production data check): confirmed live, inv_count_sessions and
+      // qsr_onhand_item_history both froze at 2026-11-17 while qsr_onhand itself kept updating
+      // daily through today — because deriveSessionRows()/deriveItemHistoryRows() only ever ran
+      // inside qsrsoft-onhand-pull.mjs (one of the ~33 paused credential-login scripts), and this
+      // handler's own manual-upload fallback (added 2026-11-28, see its own comment above) only
+      // ever wrote the rolling-latest qsr_onhand table, never the two append-only history tables
+      // those functions build. Weekly Count Status / CountFobPulseTile's cycleCompliance / the
+      // Variance Trace drill-down all read those two history tables, so they went blind to real
+      // counting activity the whole time the manual fallback carried qsr_onhand alone.
+      //
+      // Fix: reuse the SAME derivation the automated pull uses (imported above, not
+      // reimplemented), fed from this (loc,period)'s FULL current qsr_onhand snapshot — not just
+      // the rows in THIS upload — since deriveSessionRows' own class-coverage math needs the
+      // complete universe for each class to compute `class_total`/`covered` correctly, exactly
+      // the same input shape the automated pull feeds it.
+      if (p.report_type === 'onhand' && rows.length) {
+        const locPeriods = [...new Set(rows.map(r => `${r.loc}|${r.period}`))];
+        let sessN = 0, histN = 0;
+        for (const key of locPeriods) {
+          const [loc, period] = key.split('|');
+          const { data: full, error: fullErr } = await sb.from('qsr_onhand')
+            .select('loc,period,wrin,descr,cls,cases,packs,loose,total_units,unit_price,on_hand_amt,last_counted')
+            .eq('loc', loc).eq('period', period);
+          if (fullErr) { console.warn(`  ⚠ qsr_onhand re-read failed for ${loc} ${period}: ${fullErr.message}`); continue; }
+          if (!full || !full.length) continue;
+          sessN += await upsertRows('inv_count_sessions', deriveSessionRows(loc, period, full), 'loc,count_date,cls', ['count_date', 'cls']);
+          histN += await upsertRows('qsr_onhand_item_history', deriveItemHistoryRows(loc, period, full), 'loc,count_date,wrin', ['count_date', 'wrin']);
+        }
+        if (sessN) { summary.inv_count_sessions = (summary.inv_count_sessions || 0) + sessN; if (DEBUG) console.log(`  ✓ ${p.filename} → inv_count_sessions: ${sessN} row(s)`); }
+        if (histN) { summary.qsr_onhand_item_history = (summary.qsr_onhand_item_history || 0) + histN; if (DEBUG) console.log(`  ✓ ${p.filename} → qsr_onhand_item_history: ${histN} row(s)`); }
       }
     } catch (e) {
       failed++;

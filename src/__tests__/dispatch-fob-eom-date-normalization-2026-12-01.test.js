@@ -8,7 +8,7 @@
 // ("today minus the 1st of the month" stays large even on upload day). Fixed by normalizing
 // any date found in this sheet to that month's LAST day -- the real as-of date for a row that
 // covers the whole month.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as XLSX from 'xlsx';
 import { parseFOBData, ensureParsersXLSXReady } from '../parsers/index.js';
 
@@ -22,6 +22,14 @@ function wbFromAOA(aoa, sheetName) {
 }
 
 describe('parseFOBData — normalizes the FOB sheet\'s period-start date to month-end', () => {
+  // All three "completed month" cases below mock `now` to well after the covered month closes
+  // (2027-02-01) — a completed month's end-of-month date is always <= today by construction, so
+  // this just keeps the test deterministic across whenever it actually runs; it does NOT exercise
+  // the new future-date ceiling (that has its own dedicated test below, with `now` INSIDE the
+  // covered month).
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(2027, 1, 1, 12, 0, 0)); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('a "Date" column holding the 1st of the month resolves to that month\'s last day', () => {
     const wb = wbFromAOA([
       ['Loc', 'Date', 'Prod Net Sales', 'Base Food %', 'FOB %'],
@@ -54,5 +62,34 @@ describe('parseFOBData — normalizes the FOB sheet\'s period-start date to mont
     expect(rows[0].date.getFullYear()).toBe(2026);
     expect(rows[0].date.getMonth()).toBe(11); // December
     expect(rows[0].date.getDate()).toBe(31);
+  });
+
+  // 2026-12-15 (dispatch, production data check): confirmed live, 27 fob_rows rows landed dated
+  // 2026-12-31 — 27 days in the FUTURE relative to their 2026-12-04 upload — because the Month
+  // column named December itself (the still-in-progress month at upload time), not a completed
+  // prior month. The unconditional end-of-month projection above has no ceiling, so it happily
+  // produced a date nobody could have real data for yet. Fixed with a ceiling at `now`.
+  it('an in-progress (not-yet-closed) month clamps to today, never projecting into the future', () => {
+    vi.setSystemTime(new Date(2026, 11, 4, 17, 33, 0)); // 2026-12-04, matching the live incident
+    const wb = wbFromAOA([
+      ['Loc', 'Month', 'Prod Net Sales', 'Base Food %', 'FOB %'],
+      ['3708', new Date(2026, 11, 1), 200000, 0.2, 0.03], // December — not over yet as of "now"
+    ], 'FOB');
+    const rows = parseFOBData(wb);
+    expect(rows[0].date.getFullYear()).toBe(2026);
+    expect(rows[0].date.getMonth()).toBe(11); // December
+    expect(rows[0].date.getDate()).toBe(4); // clamped to today, NOT 31 (month-end hasn't happened)
+    expect(rows[0].date.getTime()).toBeLessThanOrEqual(new Date(2026, 11, 4, 23, 59, 59).getTime());
+  });
+
+  it('a month that closes exactly today is NOT clamped (true month-end, not a future date)', () => {
+    vi.setSystemTime(new Date(2026, 10, 30, 9, 0, 0)); // 2026-11-30, the real last day of November
+    const wb = wbFromAOA([
+      ['Loc', 'Month', 'Prod Net Sales', 'Base Food %', 'FOB %'],
+      ['3708', new Date(2026, 10, 1), 200000, 0.2, 0.03],
+    ], 'FOB');
+    const rows = parseFOBData(wb);
+    expect(rows[0].date.getMonth()).toBe(10); // November
+    expect(rows[0].date.getDate()).toBe(30); // real month-end, same as "today" — unaffected by the clamp
   });
 });

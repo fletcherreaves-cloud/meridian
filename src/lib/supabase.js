@@ -13,6 +13,10 @@ import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 // that file's header comment for the full root cause.
 import { resolveCurrentLocForDuplicates, resolveManualRosterRows } from '../engine/lifelenz-roster-dedup.js';
 import { resolveAnnouncementAudience } from '../engine/time-off-announcements.js';
+// Supabase-reachability banner signal (2026-12-15) -- see src/lib/connectivity.js's header for
+// the full design. Hooked ONLY into _fetchPageWithRetry below (one centralized spot shared by
+// fetchAll + _pagedParallel), never at individual loader call sites.
+import { isConnectivityFailure, recordConnectivityFailure, recordConnectivitySuccess } from './connectivity.js';
 
 const URL  = import.meta.env.VITE_SUPABASE_URL;
 const KEY  = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -404,6 +408,17 @@ async function _fetchPageWithRetry(pageFn) {
       result = retried;
       if (!retried.error || !_isRetryablePageError(retried.error)) break;
     }
+  }
+  // Supabase-reachability banner signal (2026-12-15, see src/lib/connectivity.js) -- fed from
+  // this ONE centralized spot, after retries are exhausted, so it sees the same final verdict
+  // fetchAll/_pagedParallel are about to act on rather than flagging a transient blip a retry
+  // already recovered from. A success here (even an empty, error-free result) clears it; only a
+  // FINAL error that is genuinely connectivity-shaped (not auth, not RLS, not a schema mismatch —
+  // see isConnectivityFailure) counts toward it.
+  if (result.error) {
+    if (isConnectivityFailure(result.error)) recordConnectivityFailure({ message: result.error.message || String(result.error) });
+  } else {
+    recordConnectivitySuccess();
   }
   return result;
 }
@@ -2209,7 +2224,11 @@ export async function loadLifeLenzShiftPay({ start, end, locs } = {}) {
     inCol: (locs && locs.length) ? 'loc' : undefined,
     inVals: (locs && locs.length) ? locs.map(l => String(l).padStart(7, '0')) : undefined,
     orderCol: 'updated_at', ascending: false,
-    label: 'lifelenz_shift_pay',
+    // Item 3, UI/UX review 2026-12-15: this label feeds the "⚠ DATA INCOMPLETE" banner's
+    // end-user-visible source list (shell.js's DataErrorBanner) directly — was the raw
+    // Supabase table name. Plain English here; same fix applied to every other raw-table-name
+    // label in this file (see the other `label:` sites touched in this same pass).
+    label: 'LifeLenz shift pay',
   });
   return (data || []).map(r => ({
     // Strip zero-padding — see loadLifeLenzScheduleVariance's identical comment above.
@@ -2609,7 +2628,9 @@ export async function loadPeaksRows(daysBack = 400) {
   // strictly one after another and owned the entire tail of the load — t=119s to t=156s,
   // the last 37 seconds, on its own. It runs in T3 so it never blocked usability, but it
   // was 37s of wall clock for no reason.
-  const data = await _pagedParallel({ table: 'peaks_rows', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'peaks_rows' });
+  // Item 3, UI/UX review 2026-12-15: plain-English label for the DATA INCOMPLETE banner —
+  // was the raw table name.
+  const data = await _pagedParallel({ table: 'peaks_rows', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'Peak hours' });
   if (!data.length) return [];
   return data.map(r => ({
     loc:         r.loc,
@@ -2714,7 +2735,8 @@ export async function loadAuditRows(daysBack = 400) {
   // strictly one after another and owned the entire tail of the load — t=119s to t=156s,
   // the last 37 seconds, on its own. It runs in T3 so it never blocked usability, but it
   // was 37s of wall clock for no reason.
-  const data = await _pagedParallel({ table: 'audit_rows', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'audit_rows' });
+  // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw table name).
+  const data = await _pagedParallel({ table: 'audit_rows', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'Register audit' });
   if (!data.length) return [];
   return data.map(r => ({
     // GH register-audit-pull endpoint migration (v5.779, 2026-11-14) writes `loc` NSN-zero-padded
@@ -2876,7 +2898,8 @@ export async function loadQsrFob({ dates, daysBack = 500 } = {}) {
   // shape that note warns could backfire; if a live before/after measurement shows a regression,
   // revert this, don't tune it further.
   const data = await _pagedParallel({
-    table: 'qsr_fob', select: '*', orderCol: 'date', ascending: false, pageSize: 400, label: 'qsr_fob',
+    // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw table name).
+    table: 'qsr_fob', select: '*', orderCol: 'date', ascending: false, pageSize: 400, label: 'Food cost (FOB)',
     ...(dates?.length ? { inCol: 'date', inVals: dates } : daysBack ? { gteCol: 'date', gteVal: cutoffStr } : {}),
   });
   if (!data.length) return [];
@@ -3855,7 +3878,8 @@ export async function loadVlhGuideHours() {
     table: 'vlh_guide_hours',
     select: 'guide,aot,dt_type,in_store,kitchen,position,daypart,ipo,tier,guest_start,guest_end',
     orderCol: 'id', ascending: true,
-    pageSize: 1000, label: 'vlhGuideHours',
+    // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw camelCase field name).
+    pageSize: 1000, label: 'VLH staffing guide',
   });
 }
 
@@ -6492,7 +6516,8 @@ export async function loadQsrOnHand({ period } = {}) {
   const hit = _onHandCache.get(key);
   if (hit && (Date.now() - hit.at) < _ONHAND_TTL) return hit.rows;
   const data = await _pagedParallel({
-    table: 'qsr_onhand', select: '*', orderCol: 'loc', ascending: true, label: 'qsr_onhand',
+    // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw table name).
+    table: 'qsr_onhand', select: '*', orderCol: 'loc', ascending: true, label: 'On-hand inventory',
     extraFilter: q => period ? q.eq('period', period) : q,
   });
   const rows = _mapQsrOnHandRows(data);
@@ -9051,7 +9076,8 @@ export async function loadPmixRows(daysBack = 40) {
   if (!supabase) return [];
   const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);
   const _cutStr = _cut.toISOString().slice(0, 10);
-  const data = await _pagedParallel({ table: 'qsr_product_mix', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'qsr_product_mix' });
+  // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw table name).
+  const data = await _pagedParallel({ table: 'qsr_product_mix', select: '*', gteCol: 'date', gteVal: _cutStr, orderCol: 'date', ascending: false, label: 'Product mix' });
   if (!data.length) return [];
   return data.map(r => ({
     loc:            r.loc,
@@ -9108,7 +9134,8 @@ export async function loadQsrSalesQuarterHour(daysBack = 90) {
   }
   const _cut = new Date(); _cut.setDate(_cut.getDate() - daysBack);
   const _cutStr = _cut.toISOString().slice(0, 10);
-  const data = await _pagedParallel({ table: 'qsr_sales_quarter_hour', select: '*', gteCol: 'dt', gteVal: _cutStr, orderCol: 'dt', ascending: false, label: 'qsr_sales_quarter_hour' });
+  // Item 3, UI/UX review 2026-12-15: plain-English label (was the raw table name).
+  const data = await _pagedParallel({ table: 'qsr_sales_quarter_hour', select: '*', gteCol: 'dt', gteVal: _cutStr, orderCol: 'dt', ascending: false, label: 'Sales by quarter-hour' });
   if (!data.length) return [];
   return data.map(r => {
     const [h, m] = String(r.qtr_slot).split(':').map(Number);

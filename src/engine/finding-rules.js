@@ -31,33 +31,49 @@ export const T_TO_SEVERITY = { crit: 'crit', watch: 'warn', ok: 'info', fc: 'inf
 const daily = (p) => (p.weeklySales || 0) / 7;
 const pos = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
 
+// Sanity cap (item 1, UI/UX review 2026-12-15): a cash_sheet_daily parser bug (Briggs's
+// parallel fix — not this file's job to correct the source data) can hand cashOSPct an
+// implausible magnitude, and that multiplies straight through `dollars()` into a number that
+// then reads as plain fact on a "Needs You Today" card — one live case showed $160,224
+// "CRITICAL — CASH INTEGRITY" for a single store with no sanity check anywhere in the chain.
+// 50% of a store's own daily sales as cash over/short is already far past anything real (the
+// finding fires at all starting at 0.5% — three orders of magnitude below this cap), so
+// anything past it gets clamped for the dollar figure AND flagged via `suspect` so the UI can
+// say so rather than silently showing a smaller-but-still-fabricated number. This does not
+// touch `p.cashOSPct` itself (still reported/graded as-is elsewhere) — only this derived
+// dollars-at-stake figure and the flag are capped/computed here.
+const CASH_OS_SANITY_CAP_PCT = 0.5;
+
 export const FINDING_RULES = {
   // ── Controls / integrity ──
-  cashOS:      { category: 'Controls',   icon: '💵', dollars: (p, t) => Math.abs(p.cashOSPct || 0) * daily(p) },
-  tRedAfter:   { category: 'Controls',   icon: '🧾', dollars: (p, t) => pos((p.tRedAPct || 0) - (t.tRedAPct || 0)) * daily(p) },
+  cashOS:      { category: 'Controls',   icon: '💵',
+                 dollars: (p) => Math.min(Math.abs(p.cashOSPct || 0), CASH_OS_SANITY_CAP_PCT) * daily(p),
+                 suspect: (p) => Math.abs(p.cashOSPct || 0) > CASH_OS_SANITY_CAP_PCT,
+                 dollarBasis: 'day' },
+  tRedAfter:   { category: 'Controls',   icon: '🧾', dollars: (p, t) => pos((p.tRedAPct || 0) - (t.tRedAPct || 0)) * daily(p), dollarBasis: 'day' },
   pettyCash:   { category: 'Controls',   icon: '💵', dollars: () => 0 },   // amount isn't averaged onto p — see notes
-  deposit:     { category: 'Controls',   icon: '🏦', dollars: (p) => {
+  deposit:     { category: 'Controls',   icon: '🏦', dollarBasis: 'day', dollars: (p) => {
                    // p.depositBaseline is a preformatted string like '20.00%'.
                    const base = parseFloat(String(p.depositBaseline || '')) / 100;
                    return base > 0 ? pos(base - (p.depositVsSalesRatio || 0)) * daily(p) : 0;
                  } },
-  compound:    { category: 'Integrity',  icon: '🔍', dollars: (p, t) => pos((p.tRedAPct || 0) - (t.tRedAPct || 0.003)) * daily(p) },
+  compound:    { category: 'Integrity',  icon: '🔍', dollars: (p, t) => pos((p.tRedAPct || 0) - (t.tRedAPct || 0.003)) * daily(p), dollarBasis: 'day' },
   r2p:         { category: 'Integrity',  icon: '🔍', dollars: () => 0 },   // no dollar basis tied to R2P
   posOver:     { category: 'Controls',   icon: '🧾', dollars: () => 0 },   // count only, no per-overring amount
-  discounts:   { category: 'Controls',   icon: '🏷', dollars: (p) => pos((p.discPct || 0) - 0.065) * daily(p) },
+  discounts:   { category: 'Controls',   icon: '🏷', dollars: (p) => pos((p.discPct || 0) - 0.065) * daily(p), dollarBasis: 'day' },
 
-  // ── Labor ──
-  overtime:    { category: 'Labor',      icon: '⏱',  dollars: (p) => (p.otHrs || 0) * 1.5 * (p.avgRate || 12) },
+  // ── Labor ── (all day-basis: an hours/rate figure for the single graded day, not a period total)
+  overtime:    { category: 'Labor',      icon: '⏱',  dollars: (p) => (p.otHrs || 0) * 1.5 * (p.avgRate || 12), dollarBasis: 'day' },
   // #164: the dollar figure on the labor finding now cites the same target that graded it
   // (resolveLaborTarget), not t.tLabor directly — previously the money attached to a labor
   // finding could be computed off a different number than the score/message that raised it.
-  labor:       { category: 'Labor',      icon: '👥', dollars: (p, t) => pos((p.laborPct || 0) - (resolveLaborTarget(t) || 0)) * daily(p) },
-  tpph:        { category: 'Labor',      icon: '👥', dollars: (p, t) =>
+  labor:       { category: 'Labor',      icon: '👥', dollars: (p, t) => pos((p.laborPct || 0) - (resolveLaborTarget(t) || 0)) * daily(p), dollarBasis: 'day' },
+  tpph:        { category: 'Labor',      icon: '👥', dollarBasis: 'day', dollars: (p, t) =>
                    (t.tTpph > 0 && p.tpph > 0) ? pos((p.actHrs || 0) * (1 - p.tpph / t.tTpph)) * (p.avgRate || 12) : 0 },
   laborTrend:  { category: 'Labor',      icon: '📈', dollars: () => 0 },   // projection, not a current loss
 
   // ── Speed ──
-  oepe:        { category: 'Speed',      icon: '🚗', dollars: (p, t) =>
+  oepe:        { category: 'Speed',      icon: '🚗', dollarBasis: 'day', dollars: (p, t) =>
                    // same abandoned-cars proxy the message quotes, priced at avg check
                    (t.tOepe > 0 && p.oepe > t.tOepe) ? ((p.oepe - t.tOepe) / 30 * 4) * (p.avgCheck || 0) : 0 },
   oepeOk:      { category: 'Speed',      icon: '🚗', dollars: () => 0 },
@@ -67,8 +83,8 @@ export const FINDING_RULES = {
   oepeTrend:   { category: 'Speed',      icon: '📈', dollars: () => 0 },   // projection, not a current loss
 
   // ── Scheduling ──
-  floorCrit:   { category: 'Scheduling', icon: '🗓', dollars: (p) => pos((p.floorMgmtNeeded || 0) - (p.floorHrsSched || 0)) * (p.avgRate || 12) },
-  floorWatch:  { category: 'Scheduling', icon: '🗓', dollars: (p) => pos((p.floorMgmtNeeded || 0) - (p.floorHrsSched || 0)) * (p.avgRate || 12) },
+  floorCrit:   { category: 'Scheduling', icon: '🗓', dollars: (p) => pos((p.floorMgmtNeeded || 0) - (p.floorHrsSched || 0)) * (p.avgRate || 12), dollarBasis: 'day' },
+  floorWatch:  { category: 'Scheduling', icon: '🗓', dollars: (p) => pos((p.floorMgmtNeeded || 0) - (p.floorHrsSched || 0)) * (p.avgRate || 12), dollarBasis: 'day' },
   floorOk:     { category: 'Scheduling', icon: '🗓', dollars: () => 0 },
 
   // ── Positive / informational ──
@@ -147,6 +163,14 @@ export function attachFindingMeta(findings, p = {}, t = {}, loc = null) {
     let d = 0;
     if (meta) { try { d = meta.dollars(p, t) || 0; } catch { d = 0; } }
     f.dollars = Number.isFinite(d) ? d : 0;
+    // Item 1, UI/UX review 2026-12-15: carry through what the dollar figure covers (a single
+    // graded day's $ at stake, for every rule above that sets it — never a period total) and
+    // whether its INPUT looked implausible before any cap was applied, so a presentation layer
+    // (NeedsYouTodayTile) can say so instead of repeating a possibly-fabricated number as fact.
+    f.dollarBasis = meta ? (meta.dollarBasis || null) : null;
+    let suspect = false;
+    if (meta && meta.suspect) { try { suspect = !!meta.suspect(p, t); } catch { suspect = false; } }
+    f.suspect = suspect;
   }
   return findings;
 }

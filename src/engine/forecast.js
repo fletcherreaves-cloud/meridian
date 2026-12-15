@@ -2562,9 +2562,34 @@ function forecastDay(loc,date,ds,settings,casc,tgt,horizon,forceModel){
   // store with no real LY to speak of (`noLYData` — true for virtually all of a new store's first
   // year regardless of ageDays, since `fetchLY`'s literal year-ago lookup has nothing to find) —
   // every other store (no launchPlanByLoc entry at all) is completely unaffected either way.
+  //
+  // BUG FOUND + FIXED 2026-12-15 (Calloway, owner-flagged live on 44689/Lindsay's January 2027
+  // numbers — see memory/finding-launch-plan-graduation-date-aware-2026-12-15.md): `_rampAgeDays`
+  // used to be `storeAgeDays(ds.laborRows||[], loc)` alone — the store's real age AS OF TODAY,
+  // computed ONCE per forecastDay call and applied to whichever `date` is being forecast. That's
+  // fine for a NEAR-TERM target (forecasting tomorrow, or next week) — "today's real age" and
+  // "this target date's real age" are the same thing. It silently breaks for a FAR-FUTURE target:
+  // once today's real age crosses LAUNCH_GRADUATION_DAYS (e.g. Lindsay/44689 at ~29 real days as
+  // of 2026-12-15), EVERY future date — including ones 2+ months out that `new_store_launch_plan`
+  // explicitly models (the table covers a full year past open, not just the near term) — fell
+  // through to the live model dispatch, which for a store this young has only a few weeks of real
+  // trailing data to extrapolate months forward from. Measured live: January 2027's month total
+  // collapsed to $16,584 (~$535/day) this way, against a real early-ramp run rate the owner
+  // measured at $8-9k/day and the launch plan's own (ignored) January curve summing to ~$233k.
+  // Fix: graduation answers "is TODAY's real trailing data a better basis for THIS target date
+  // than the launch plan's modeled curve" — true only when the target date is close enough to
+  // today that real recent data is directly relevant. A date more than LAUNCH_GRADUATION_DAYS
+  // away from today can't be informed by today's handful of real trailing weeks either way, so it
+  // stays on the launch plan's own curve (pure ramp, no blend) regardless of how old the store has
+  // become in real calendar time. Dates within the window keep the exact prior behavior (and the
+  // existing dispatch-launch-plan-graduation-2026-12-10 tests, which all use near-term targets,
+  // pass unchanged) — this only changes the FAR-future case that was never covered before.
   const LAUNCH_GRADUATION_DAYS = 21; // T3W — Simple's heaviest-weighted, shortest trailing window
   const _launchPlanDay = ds.launchPlanByLoc && ds.launchPlanByLoc[loc] && ds.launchPlanByLoc[loc][dKey(date)];
-  const _rampAgeDays = _launchPlanDay ? storeAgeDays(ds.laborRows || [], loc) : 0;
+  const _daysFromToday = Math.round((sodOf(date) - sodOf(new Date())) / 864e5);
+  const _rampAgeDays = _launchPlanDay
+    ? (_daysFromToday > LAUNCH_GRADUATION_DAYS ? 0 : storeAgeDays(ds.laborRows || [], loc))
+    : 0;
   if (_launchPlanDay && noLYData && _rampAgeDays < LAUNCH_GRADUATION_DAYS) {
     const _lpRampVal = Math.round(_launchPlanDay.effective);
     // Blend toward the real Simple trailing forecast as real history accumulates. forecastSimple

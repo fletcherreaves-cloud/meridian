@@ -1018,7 +1018,22 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   // upload day. The row genuinely covers the WHOLE month, so its as-of date should be the
   // month's LAST day (the real freshness-relevant date) -- same convention the period-summary
   // branch above already uses via defaultDateOverride/sheet-name dates.
-  const _endOfMonth=d=>{if(!(d instanceof Date)||isNaN(d))return d;return new Date(d.getFullYear(),d.getMonth()+1,0,12,0,0);};
+  // 2026-12-15 (dispatch, production data check): the fix above has no ceiling, so a row whose
+  // Month/Date column names the CURRENT, still-in-progress month (an MTD Ops Report run before
+  // the month closes — confirmed live: 27 fob_rows rows, Month=2026-12-01, uploaded 2026-12-04,
+  // landed dated 2026-12-31, 27 days in the future) projects to a month-end that hasn't happened
+  // yet. A completed month's end-of-month date is always <= today by construction and this
+  // ceiling never touches it (see the "handles December correctly" test, which mocks `now` past
+  // month-end) — only an in-progress month's row is affected, and for that row "the whole month"
+  // hasn't happened yet, so the real as-of date is today (the upload itself), not a fabricated
+  // future date. Same "never claim data exists past right now" convention stream-freshness.js's
+  // groupFreshness() already applies to a different future-date class.
+  const _endOfMonth=d=>{
+    if(!(d instanceof Date)||isNaN(d))return d;
+    const eom=new Date(d.getFullYear(),d.getMonth()+1,0,12,0,0);
+    const now=new Date();
+    return eom>now?new Date(now.getFullYear(),now.getMonth(),now.getDate(),12,0,0):eom;
+  };
   const C = {
     loc:        fc('Loc','Store','Location','NS#'),
     date:       _dateColIdx,
@@ -1314,12 +1329,25 @@ function parseDARData(wb, dateHint) {
   const r1=s1?parseRaw(wb,s1):[],h1=r1[0]||[];
   const C1={loc:fc(h1,'Loc','Store'),hour:fc(h1,'End Time','Hour'),
     sales:fc(h1,'Prod Net Sales','All Net Sales'),gc:findCol(h1,'STW GC'),check:fc(h1,'Prod Avg Check','All Net Avg Check')};
+  // Reject district-total/subtotal rows (loc='0', loc='Total', etc.) — the same real-store
+  // check used throughout this file (STORE_NAMES[loc], e.g. parseOrgStructure/parseRegisterAudit
+  // above) via unpadLoc's own normalization (String(parseInt(x,10)||'')), not a fresh regex.
+  // Found live 2026-12-15 (memory/finding-dar-rows-district-total-rows-2026-12-15.md):
+  // dar_rows carries 29 days of loc='0' rows (value = the full district sum) and 14 days of
+  // loc='Total' rows (partial-day snapshots) sitting alongside real per-store rows — any code
+  // summing dar_rows by date without filtering these double-counts. This stops NEW bad rows
+  // from being written on the next upload; the existing historical loc='0'/'Total' rows are
+  // deliberately left alone pending an owner-approved cleanup migration (Tier C — this would be
+  // a data-deleting change).
+  const _realLoc = raw => { const l = String(parseInt(raw, 10) || ''); return STORE_NAMES[l] ? l : null; };
   const salMap={};
   for(let i=1;i<r1.length;i++){const r=r1[i];if(!r||r[C1.loc]==null)continue;
-    const k=String(r[C1.loc]).trim()+'_'+(r[C1.hour]||'');
+    const loc=_realLoc(r[C1.loc]); if(!loc)continue;
+    const k=loc+'_'+(r[C1.hour]||'');
     salMap[k]={sales:r[C1.sales]||0,gc:r[C1.gc]||0,check:r[C1.check]||0};}
   for(let i=1;i<r0.length;i++){const r=r0[i];if(!r||r[C0.loc]==null)continue;
-    const loc=String(r[C0.loc]).trim(),hour=r[C0.hour]||'',sal=salMap[loc+'_'+hour]||{};
+    const loc=_realLoc(r[C0.loc]); if(!loc)continue;
+    const hour=r[C0.hour]||'',sal=salMap[loc+'_'+hour]||{};
     rows.push({loc,date:dt,hour,oepe:parseFloat(r[C0.oepe])||0,
       oepePk:parseFloat(r[C0.oepePk])||0,r2p:parseFloat(r[C0.r2p])||0,
       ctp:parseFloat(r[C0.ctp])||0,sales:sal.sales||0,gc:sal.gc||0,check:sal.check||0});}
@@ -2020,7 +2048,15 @@ function parseCashSheet(wb, filename){
     mopTakeout:  fc(h,'MOP Takeout Amt','MOP Takeout','MOP Take Out'),
     kioskEatIn:  fc(h,'Kiosk Eat-In Amt','Kiosk Eat-in','Kiosk Eatin','Kiosk Eat in'),
     kioskTakeout:fc(h,'Kiosk Takeout Amt','Kiosk Takeout','Kiosk Take Out'),
-    // Cash O/S
+    // Cash O/S. The real "Cash Sheet Extract" CSV (confirmed live 2026-12-15, store
+    // 5985/2026-12-13, memory/finding-cash-sheet-os-pct-never-derived-2026-12-15.md) carries
+    // ONLY the dollar column ("Cash Over/Short") — there is no %-column anywhere in this
+    // report's real header, so cashOSPct below is a best-effort fallback name that has never
+    // once matched (fc() returns -1 on every row). parsePct(r[-1]) === parsePct(undefined),
+    // which returns a literal 0, not null — so cash_os_pct landed as 0 on all 4,563 rows in
+    // cash_sheet_daily ever written, even on days with a real four-figure cash short (store
+    // 5985 on this exact date was -$4,030.37 on $21,085.35 net sales, a genuine ~19% short).
+    // Derived below instead of left to the broken column match.
     cashOS:    fc(h,'Cash Over/Short','Cash Over Short $','Cash O/S $'),
     cashOSPct: fc(h,'Cash Over Short %','Cash Over/Short %','Cash O/S %'),
     // Refunds. Real Cash Sheet Extract headers (confirmed live 2026-08-27,
@@ -2053,8 +2089,16 @@ function parseCashSheet(wb, filename){
     // Filter subtotal rows: "Total 3708", "Grand Total", blank
     if(!loc||!/^\d+$/.test(loc))continue;
     const dt=C.date>=0?parseXLDate(r[C.date]):_dateHint;if(!dt)continue;
+    const _allNetSales=parseNum(r[C.allNetSales]);
+    const _cashOS=parseNum(r[C.cashOS]);
+    // See the C.cashOSPct comment above — the Cash Sheet Extract report carries no real
+    // %-column, so a found column (C.cashOSPct>=0, kept for forward compatibility in case
+    // QSRSoft ever adds one) is read normally; otherwise derive it from the two real
+    // columns this report DOES carry (cash dollars ÷ net sales) instead of defaulting to
+    // parsePct(undefined)'s literal 0.
+    const _cashOSPct=C.cashOSPct>=0 ? parsePct(r[C.cashOSPct]) : (_allNetSales ? _cashOS/_allNetSales : null);
     rows.push({loc,date:dt,
-      allNetSales:parseNum(r[C.allNetSales]),
+      allNetSales:_allNetSales,
       gc:parseNum(r[C.gc]),
       avgCheck:parseNum(r[C.avgCheck]),
       doorDashSales:parseNum(r[C.doorDashSales]),
@@ -2069,8 +2113,8 @@ function parseCashSheet(wb, filename){
       mopTakeout:parseNum(r[C.mopTakeout]),
       kioskEatIn:parseNum(r[C.kioskEatIn]),
       kioskTakeout:parseNum(r[C.kioskTakeout]),
-      cashOS:parseNum(r[C.cashOS]),
-      cashOSPct:parsePct(r[C.cashOSPct]),
+      cashOS:_cashOS,
+      cashOSPct:_cashOSPct,
       cashRefCnt:parseNum(r[C.cashRefCnt]),
       cashRefAmt:parseNum(r[C.cashRefAmt]),
       cashlessRefCnt:parseNum(r[C.cashlessRefCnt]),
