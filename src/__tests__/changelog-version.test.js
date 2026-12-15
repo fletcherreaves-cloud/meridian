@@ -24,7 +24,8 @@ const files = readdirSync(DIR).filter(f => f !== 'index.js' && f.endsWith('.js')
 
 const entries = files.map(f => {
   const src = readFileSync(`${DIR}/${f}`, 'utf8');
-  const m = src.match(/export default \{version:'([^']+)', date:'([^']*)',\s*changes:\s*\[/);
+  // `headline:'...'` is an optional field (2026-12-15, restricted changelog) between date and changes.
+  const m = src.match(/export default \{version:'([^']+)', date:'([^']*)',\s*(?:headline:\s*'(?:[^'\\]|\\.)*',\s*)?changes:\s*\[/);
   return { file: f, src, version: m?.[1], date: m?.[2] };
 });
 
@@ -119,9 +120,12 @@ describe('changelog / per-version files (R6)', () => {
       .not.toMatch(/from\s*'\.\/changelog\//);
   });
 
-  it('changelog-panel.js (the About modal, lazy) is the only static importer of the changelog directory', () => {
+  it('changelog-panel.js (the About modal, lazy) no longer imports the changelog directory at all (restricted 2026-12-15)', () => {
+    // The technical changelog is admin/owner/developer only and is fetched from app_changelog; the
+    // full import-graph scan lives in changelog-restricted-2026-12-15.test.js.
     const PANEL_SRC = readFileSync('src/app/changelog-panel.js', 'utf8');
-    expect(PANEL_SRC).toMatch(/import\s*\{\s*MERIDIAN_CHANGELOG\s*\}\s*from\s*'\.\/changelog\/index\.js'/);
+    expect(PANEL_SRC).not.toMatch(/from\s*['"][^'"]*\/changelog\//);
+    expect(PANEL_SRC).toMatch(/loadAppChangelog/);
   });
 
   it('changelog-latest.js does not import from the per-version changelog directory (would defeat the split)', () => {
@@ -129,12 +133,11 @@ describe('changelog / per-version files (R6)', () => {
     expect(LATEST_SRC).not.toMatch(/from\s*'\.\/changelog\//);
   });
 
-  it('changelog-panel.js sorts MERIDIAN_CHANGELOG newest-first before rendering', () => {
-    // import.meta.glob's return order is not version order (it's whatever the glob mechanism
-    // returns, typically path-sort order — '5.10.js' would sort before '5.9.js' as plain
-    // strings) — this is the guard that display order still comes out newest-first regardless.
+  it('changelog-panel.js sorts the loaded rows newest-first before rendering', () => {
+    // The table returns rows in released-date order, not version order -- this is the guard that
+    // display order still comes out newest-first regardless.
     const PANEL_SRC = readFileSync('src/app/changelog-panel.js', 'utf8');
-    expect(PANEL_SRC, 'changelog-panel.js must sort MERIDIAN_CHANGELOG before rendering it')
-      .toMatch(/MERIDIAN_CHANGELOG\.slice\(\)\.sort\(/);
+    expect(PANEL_SRC, 'changelog-panel.js must sort the loaded rows before rendering them')
+      .toMatch(/state\.rows\.slice\(\)\.sort\(versionSort\)/);
   });
 });

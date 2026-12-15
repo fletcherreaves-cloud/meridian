@@ -4,11 +4,24 @@
 // summary per changelog entry in the collapsed list view, full text available on click/
 // expand." Previously every one of the 1400+ changelog entries always rendered its full
 // multi-paragraph `changes` list with no collapse at all.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { ChangelogPanel, changelogThemeLine } from '../app/changelog-panel.js';
+
+// 2026-12-15: the panel no longer bundles the real changelog -- it loads rows from app_changelog
+// for admin/owner/developer. This file's collapse/expand behaviour tests now run against a mocked
+// loader returning a few hundred synthetic entries (the access-control tests live in
+// changelog-restricted-panel-2026-12-15.test.js).
+vi.mock('../lib/app-changelog.js', async (importOriginal) => {
+  const real = await importOriginal();
+  const rows = Array.from({ length: 400 }, (_, i) => ({
+    version: '5.' + String(i + 1).padStart(3, '0'), date: '2026-01-01',
+    changes: ['Synthetic entry ' + (i + 1) + '. First sentence ends here.', 'Second synthetic change line for entry ' + (i + 1) + '.'],
+  }));
+  return { ...real, loadAppChangelog: vi.fn(async () => ({ status: 'ok', rows })) };
+});
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -47,22 +60,22 @@ describe('ChangelogPanel -- collapsed by default, full text on click', () => {
   let container, root;
   afterEach(() => { act(() => root.unmount()); container.remove(); });
 
-  function mount() {
+  async function mount() {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
-    act(() => { root.render(React.createElement(ChangelogPanel)); });
+    await act(async () => { root.render(React.createElement(ChangelogPanel, { userRole: 'admin', isDeveloper: false })); });
   }
 
-  it('renders every version number but none of the real changelog\'s full change text until expanded', () => {
-    mount();
+  it('renders every version number but none of the full change text until expanded', async () => {
+    await mount();
     // Sanity: the real changelog is large.
     expect(container.querySelectorAll('[role="button"]').length).toBeGreaterThan(300);
     expect(container.querySelectorAll('li').length).toBe(0);
   });
 
-  it('clicking one entry\'s header reveals its full <li> list, and toggling it again collapses just that one entry', () => {
-    mount();
+  it('clicking one entry\'s header reveals its full <li> list, and toggling it again collapses just that one entry', async () => {
+    await mount();
     const headers = [...container.querySelectorAll('[role="button"]')];
     const first = headers[0];
     const second = headers[1];
