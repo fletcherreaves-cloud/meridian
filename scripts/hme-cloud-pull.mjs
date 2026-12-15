@@ -60,9 +60,10 @@ async function hmeLogin(username, password) {
 // (finding-hme-squadle-integration-2026-11-06.md), so this asks it and says, per store missing from
 // the dashboard: not in HME at all / in HME with N timer devices (hidden by the dashboard's own
 // hidePreconfiguredDevices=1 or not yet active) / in HME with no timer devices.
+const HME_DIAG_TIMEOUT_MS = 15000;
 async function getAllStores(accessToken, uuid) {
   const url = `${API_BASE}/api/store/getAllStores?uuid=${encodeURIComponent(uuid || '')}&timerDevicesAndNonNitroEssentialsOnly=true&includeDaypartIDs=false`;
-  const resp = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const resp = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(HME_DIAG_TIMEOUT_MS) });
   if (!resp.ok) throw new Error(`getAllStores HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
   return await resp.json();
 }
@@ -181,25 +182,6 @@ async function main() {
     });
   }
 
-  // Coverage diagnosis — read-only, never blocks the pull (any failure here is a warning only).
-  try {
-    const { STORE_NAMES } = await import('../src/constants.js');
-    const directory = await getAllStores(accessToken, session.userId);
-    const cov = summarizeHmeCoverage({ dashboardRows: rawRows, directory, expected: Object.keys(STORE_NAMES) });
-    console.log(`[hme-cloud-pull] coverage: ${cov.inDashboard.length} of ${Object.keys(STORE_NAMES).length} Meridian stores in the dashboard response`);
-    for (const m of cov.inDirectoryNotDashboard) console.log(`[hme-cloud-pull]   not in dashboard but IN HME's store directory: ${m.store} (${m.name ?? 'no name'}) — ${m.timerDevices ?? '?'} timer device(s)`);
-    for (const n of cov.notInHmeAtAll) console.log(`[hme-cloud-pull]   not in HME at all (no dashboard row, no directory entry): ${n}`);
-    // The one setting the dashboard URL itself controls: does showing preconfigured devices surface them?
-    const probeUrl = `${API_BASE}/api/dashboard/getDashboardData?isAdmin=0&reportType=&eventType=2000&hidePreconfiguredDevices=0&sortBy=undefined&sortType=undefined&period=undefined`;
-    const probe = await fetch(probeUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (probe.ok) {
-      const pj = await probe.json();
-      const prows = ((pj?.dashboard || []).find(t => t.title === 'Stores') || (pj?.dashboard || [])[0])?.rows || [];
-      const pcov = summarizeHmeCoverage({ dashboardRows: prows, directory: [], expected: Object.keys(STORE_NAMES) });
-      console.log(`[hme-cloud-pull] probe hidePreconfiguredDevices=0 → ${prows.length} row(s); newly visible: ${rawRows.length < prows.length ? 'yes' : 'no'} (still absent: ${pcov.notInHmeAtAll.join(', ') || 'none'})`);
-    }
-  } catch (e) { console.warn('[hme-cloud-pull] coverage diagnosis skipped:', e.message); }
-
   const { saved, savedLocs } = await upsertRows(rows);
   // Coverage is tracked by the raw store-number/name string, matching requestedUnits above --
   // and only for rows that actually WROTE, not merely parsed (a parsed-but-unsaved row is a
@@ -209,6 +191,27 @@ async function main() {
 
   console.log(`[hme-cloud-pull] ✓ ${saved} row(s) saved for business day ${dt}`);
   logPartitionCoverage(coveredRaw, requestedUnits, { label: 'hme-cloud-pull', kind: 'store' });
+
+  // Coverage diagnosis — read-only, runs AFTER the upsert (review S1, 2026-12-15) so it can never delay or
+  // block the pull, and every call carries its own 15 s timeout. Any failure here is a warning only.
+  try {
+    const { STORE_NAMES } = await import('../src/constants.js');
+    const directory = await getAllStores(accessToken, session.userId);
+    const cov = summarizeHmeCoverage({ dashboardRows: rawRows, directory, expected: Object.keys(STORE_NAMES) });
+    console.log(`[hme-cloud-pull] coverage: ${cov.inDashboard.length} of ${Object.keys(STORE_NAMES).length} Meridian stores in the dashboard response`);
+    for (const m of cov.inDirectoryNotDashboard) console.log(`[hme-cloud-pull]   not in dashboard but IN HME's store directory: ${m.store} (${m.name ?? 'no name'}) — ${m.timerDevices ?? '?'} timer device(s)`);
+    for (const n of cov.notInHmeAtAll) console.log(`[hme-cloud-pull]   not in HME at all (no dashboard row, no directory entry): ${n}`);
+    // The one setting the dashboard URL itself controls: does showing preconfigured devices surface them?
+    const probeUrl = `${API_BASE}/api/dashboard/getDashboardData?isAdmin=0&reportType=&eventType=2000&hidePreconfiguredDevices=0&sortBy=undefined&sortType=undefined&period=undefined`;
+    const probe = await fetch(probeUrl, { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(HME_DIAG_TIMEOUT_MS) });
+    if (probe.ok) {
+      const pj = await probe.json();
+      const prows = ((pj?.dashboard || []).find(t => t.title === 'Stores') || (pj?.dashboard || [])[0])?.rows || [];
+      const pcov = summarizeHmeCoverage({ dashboardRows: prows, directory: [], expected: Object.keys(STORE_NAMES) });
+      console.log(`[hme-cloud-pull] probe hidePreconfiguredDevices=0 → ${prows.length} row(s); newly visible: ${rawRows.length < prows.length ? 'yes' : 'no'} (still absent: ${pcov.notInHmeAtAll.join(', ') || 'none'})`);
+    }
+  } catch (e) { console.warn('[hme-cloud-pull] coverage diagnosis skipped:', e.message); }
+
 
   const code = tracker.finalize({
     requestedUnits,

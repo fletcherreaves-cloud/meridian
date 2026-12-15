@@ -13,6 +13,18 @@
 //
 // This file proves both fixed per-day, auto-first, with the email fallback intact — matching
 // dispatch #165's/#172's own reconciliation-test style.
+//
+// 2026-12-15 UPDATE (Duet third check, card 2; owner-approved 2026-12-15: "Operations Report leads cash
+// over/short"): the chain order for cashOSAmt/cashOSPct is now ctrlRows → opsCashRows → glimpseRows →
+// cashRows. #175's own ordering (opsCashRows over the emails) still holds and is still tested below;
+// what changed is that ctrl_rows — the Operations Report's Controls sheet, auto-fed daily by the
+// ops_report email-parse HANDLER since 2026-11-30 (and the same file when uploaded) — now leads BOTH.
+// Why: measured against the owner's own Operations Report exports (1,183 store-days), ctrl_rows matched
+// on all 1,183 while the emailed Cash Sheet/Glimpse were >$100 off on 72/84 — each miss equal to that
+// day's bank deposit, because the email is a snapshot taken before the deposit is keyed in and is never
+// corrected — and qsr_cash_sheet's Nov 16/17 pause-transition partial days (28 rows) were wrong too.
+// So "falls back to ctrlRows only when neither auto nor email cover the day" (the old last-place test
+// title) describes the OLD order; see the new 'ctrlRows leads' tests at the end of the cashOSAmt block.
 
 import { describe, it, expect } from 'vitest';
 import { metricDaily } from '../engine/metric-source.js';
@@ -39,7 +51,7 @@ describe('dispatch #175 — cashOSAmt auto-first over email', () => {
     expect(metricDaily(ds, '1', d('2026-08-21'), 'cashOSAmt')).toBe(56.78);
   });
 
-  it('falls back to manual ctrlRows only when neither auto nor email cover the day', () => {
+  it('ctrlRows still answers a day nothing else covers (it is no longer last-place, but it is still a fallback of last resort for an uncovered day)', () => {
     const ds = { ctrlRows: [{ loc: '1', date: d('2026-08-22'), cashOSAmt: 1.11 }] };
     expect(metricDaily(ds, '1', d('2026-08-22'), 'cashOSAmt')).toBe(1.11);
   });
@@ -54,6 +66,16 @@ describe('dispatch #175 — cashOSAmt auto-first over email', () => {
     };
     expect(metricDaily(ds, '1', d('2026-08-20'), 'cashOSAmt')).toBe(-3.5);
     expect(metricDaily(ds, '1', d('2026-08-21'), 'cashOSAmt')).toBe(12.34);
+  });
+
+  it('2026-12-15: ctrlRows (the settled Operations Report) LEADS opsCashRows and both emails for the same (loc, date)', () => {
+    const ds = {
+      ctrlRows:    [{ loc: '1', date: d('2026-08-20'), cashOSAmt: 1.12 }],      // settled — wins
+      opsCashRows: [{ loc: '1', date: d('2026-08-20'), cashOSAmt: -1272.22 }],  // API partial day — must lose
+      glimpseRows: [{ loc: '1', date: d('2026-08-20'), cashOS: -3571.88 }],     // pre-deposit snapshot — must lose
+      cashRows:    [{ loc: '1', date: d('2026-08-20'), cashOS: -3571.88 }],
+    };
+    expect(metricDaily(ds, '1', d('2026-08-20'), 'cashOSAmt')).toBe(1.12);
   });
 
   it("'any' mode still keeps a genuine 0 or negative opsCashRows value", () => {

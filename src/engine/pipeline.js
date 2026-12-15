@@ -329,6 +329,17 @@ function normalizeScores(stores,mode){
   return stores;
 }
 
+// Review S4 (Duet card 2): the STRENGTH lines below used to quote p.cashOSPct (42-day mean of daily %s)
+// while the cash ALERT on the same card quotes the 30-day dollar-weighted figure — two numbers, no
+// labels. Quote the shared evaluator's figure (and its window) whenever it has one; fall back to the
+// 6-week mean only for a hand-built `p`, labelled as such. Still independent of the evaluator and left
+// alone on purpose: computeCtrlScore's cash tiers (6-week mean, a score input), the velocity `_vd`
+// cashOS delta (2wk vs 4wk means, a trend not a level), tolerance-status.js and the metricAvg one-pagers.
+function _cashFigTxt(p){
+  const ci=p&&p._cashIntegrity;
+  if(ci&&ci.pct!=null) return (ci.pct*100).toFixed(2)+'% (last '+ci.windowDays+' days)';
+  return ((p.cashOSPct||0)*100).toFixed(2)+'% (6-wk avg)';
+}
 function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   const f=[];const tR2p=t.tR2p||90;
   // #164: resolved once for this store's findings — same basis buildStore's computeOpsScore
@@ -469,8 +480,8 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   // ── SPECIFIC STRENGTHS ────────────────────────
   const critOrWatch = f.some(x=>x.t==='crit'||x.t==='watch');
   if(!critOrWatch) {
-    if(cs>=90) f.push({rule:'ctrlElite',t:'ok',m:'STRENGTH — CONTROLS ELITE ('+cs+'/100): Cash O/S '+((p.cashOSPct||0)*100).toFixed(2)+'% · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'% · Drawer Opens '+(p.drawerOpens||0).toFixed(1)+'/day. All controls metrics within excellent ranges. This store is a cash integrity model.'});
-    else if(cs>=80) f.push({rule:'ctrlStrong',t:'ok',m:'STRENGTH — CONTROLS ('+(cs)+'/100): Cash handling, POS activity, and refund patterns are within acceptable ranges. Cash O/S '+((p.cashOSPct||0)*100).toFixed(2)+'% · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'%.'});
+    if(cs>=90) f.push({rule:'ctrlElite',t:'ok',m:'STRENGTH — CONTROLS ELITE ('+cs+'/100): Cash O/S '+_cashFigTxt(p)+' · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'% · Drawer Opens '+(p.drawerOpens||0).toFixed(1)+'/day. All controls metrics within excellent ranges. This store is a cash integrity model.'});
+    else if(cs>=80) f.push({rule:'ctrlStrong',t:'ok',m:'STRENGTH — CONTROLS ('+(cs)+'/100): Cash handling, POS activity, and refund patterns are within acceptable ranges. Cash O/S '+_cashFigTxt(p)+' · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'%.'});
     if(os>=90) f.push({rule:'opsElite',t:'ok',m:'STRENGTH — OPS ELITE ('+os+'/100): OEPE '+(p.oepe>0?Math.round(p.oepe)+'s':' on target')+' · TPPH '+(p.tpph||0).toFixed(2)+' · DT Parked '+((p.park||0)*100).toFixed(2)+'%. Exceptional operational execution across speed, throughput, and positioning metrics.'});
     else if(os>=80) f.push({rule:'opsStrong',t:'ok',m:'STRENGTH — OPS ('+os+'/100): Speed and throughput are performing well vs store-specific targets. OEPE '+(p.oepe>0?Math.round(p.oepe)+'s / target '+t.tOepe+'s':'')+' · TPPH '+(p.tpph||0).toFixed(2)+'.'});
   }

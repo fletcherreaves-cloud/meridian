@@ -57,23 +57,27 @@ export function formatCashWindow(from, to) {
 const _pct = (v, dp = 2) => (v >= 0 ? '+' : '-') + Math.abs(v * 100).toFixed(dp) + '%';
 const _usd = v => (v < 0 ? '-$' : '+$') + Math.abs(Math.round(v)).toLocaleString();
 
-// ── Closed days only; a report captured before its day closed is PRELIMINARY ─────────────────────
-// Owner, 2026-12-15: "the cash short issue is a likely artifact of the report being sent prior to end
-// of day being completed. Let's protect for that." Measured (memory/finding-cash-os-settled-vs-
-// snapshot-2026-12-15.md): the phantom shorts sit on CLOSED business days — the emailed Cash Sheet /
-// Glimpse for a day carries that day's bank deposit as a shortage because it was generated before the
-// deposit was keyed in — so the window cutoff alone (never include the still-open business day) is
-// necessary but not sufficient. Two protections, both built on utils/date.js's businessDate() (the 4am
-// cutover is never re-derived here):
-//   1. the window ends on lastClosedBusinessDay(), so today's still-being-counted day never counts;
-//   2. a row of an EARLY-SNAPSHOT source (glimpseRows/cashRows) that carries a received/as-of
-//      timestamp (`updatedAt`) proving capture inside its own business day or earlier
-//      (businessDate(updatedAt) <= the row's date) is PRELIMINARY: excluded from every figure and from
-//      CRITICAL, counted in `prelimDays` so the card can say so. If the OTHER snapshot source has a
-//      post-close capture for that day, that one is used instead.
-// A timestamp proves capture-before-close, never completeness (a later re-upsert bumps it), so a
-// closed day with a post-close snapshot is still only 'unsettled' — it can raise a WATCH
-// (unconfirmed), never CRITICAL, until the Operations Report confirms it.
+// ── What actually protects against "the report was sent before end of day" ──────────────────────
+// Owner, 2026-12-15: "the cash short issue is a likely artifact of the report being sent prior to end of
+// day being completed. Let's protect for that somehow." The measured artifact (memory/finding-cash-os-
+// settled-vs-snapshot-2026-12-15.md) is exactly that, one level down: the emailed Cash Sheet/Glimpse is
+// generated before the day's bank deposit is keyed in, and it sits on CLOSED business days. In order of
+// how much each layer really does in production (review S2 — be honest about this):
+//   1. SETTLED-FIRST CHAIN + CRITICAL NEEDS CONFIRMED DAYS (the real protection). cashOSAmt/cashOSPct
+//      lead with the Operations Report (ctrl_rows — fed daily by the ops_report email handler, owner-
+//      approved 2026-12-15 as the leading source), and a CRITICAL requires >=5 Operations-Report-
+//      confirmed days that breach the line on their own. An emailed-only breach is a WATCH.
+//   2. The window ends on lastClosedBusinessDay(), so the still-open day is never in a figure. (Cheap and
+//      always on, but the open day's row is rarely the problem.)
+//   3. A row whose `updatedAt` proves capture inside its own business day is PRELIMINARY (businessDate()
+//      from utils/date.js; the 4am cutover is never re-derived here) and is dropped. This is mostly INERT
+//      in production: the email-parse job runs 1pm/4pm CT, so rows for closed days are stamped after
+//      close, and ctrlRows/opsCashRows are never checked for pre-close capture at all. It exists for a
+//      row stamped mid-day, and a timestamp can only ever prove capture-BEFORE-close, never completeness
+//      (a later re-upsert bumps it).
+// DEPENDENCY: all of this assumes ctrl_rows keeps being fed. If the ops_report handler stops, days stop
+// being "settled", every CRITICAL downgrades to 'unconfirmed' (a WATCH), and the card says when the
+// Operations Report last confirmed a day (`settledThrough`) so the silence is visible on the card.
 const SNAPSHOT_SRCS = ['glimpseRows', 'cashRows'];
 function _capturedBeforeClose(ts, dk) {
   if (!ts) return false;                                    // no proof either way → treated as post-close
@@ -139,7 +143,7 @@ export function evaluateCashIntegrity(ds, loc, opts = {}) {
     days: 0, settledDays: 0, unsettledDays: 0,
     sumAmt: 0, sumSales: 0, pct: null, settledPct: null,
     worst: null, threshold: CASH_OS_CRIT_THRESHOLD, level: 'nodata', maskedZero: false,
-    prelimDays: 0, prelimDates: [],
+    prelimDays: 0, prelimDates: [], settledThrough: null,
     // The business day still being counted right now (never in the figure); the window ends the day before.
     inProgressDay: opts.range ? null : businessDate(opts.now || new Date()),
   };
@@ -151,7 +155,7 @@ export function evaluateCashIntegrity(ds, loc, opts = {}) {
   for (const { dk, amt, sales: sl, settled } of dayRows) {
     out.days++;
     sAmt += amt; sSales += sl;
-    if (settled) { out.settledDays++; setAmt += amt; setSales += sl; }
+    if (settled) { out.settledDays++; setAmt += amt; setSales += sl; if (!out.settledThrough || dk > out.settledThrough) out.settledThrough = dk; }
     else out.unsettledDays++;
     if (amt < 0 && (!out.worst || amt < out.worst.amt)) out.worst = { date: dk, amt };
   }
@@ -234,7 +238,12 @@ export function cashIntegrityFinding(ci, storeName) {
   // report was captured before that day closed (the owner's "report sent before end of day" artifact).
   const open = hasWin ? ` Today's cash is still being counted; showing through ${_mon(ci.to)}.` : '';
   const pre = ci.prelimDays ? ` ${ci.prelimDays} recent day${ci.prelimDays === 1 ? '' : 's'} whose report was sent before close ${ci.prelimDays === 1 ? 'is' : 'are'} left out as preliminary.` : '';
-  const tail = open + pre;
+  // If the Operations Report feed has gone quiet, say so on the card (a CRITICAL silently turning into
+  // 'unconfirmed' would otherwise look like the problem went away).
+  const lagDays = ci.settledThrough && ci.to ? Math.round((new Date(ci.to + 'T12:00:00') - new Date(ci.settledThrough + 'T12:00:00')) / 864e5) : null;
+  const feed = !hasWin ? '' : !ci.settledThrough ? ' The Operations Report has confirmed none of these days.'
+    : lagDays >= 2 ? ` Operations Report last confirmed through ${_mon(ci.settledThrough)}.` : '';
+  const tail = open + pre + feed;
   if (ci.level === 'crit') {
     return {
       rule: 'cashOS', t: 'crit',

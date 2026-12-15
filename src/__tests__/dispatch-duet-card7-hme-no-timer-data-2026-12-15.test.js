@@ -10,6 +10,7 @@
 // 24 stores and said nothing about the other three, so a reader could not tell "no timer data" from
 // "the strip forgot this store" (or from a store quietly left out of an average).
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -74,5 +75,20 @@ describe('summarizeHmeCoverage — the pull script\'s own diagnosis of WHY a sto
     expect(padLoc('35242')).toBe('0035242');
     const cov = summarizeHmeCoverage({ dashboardRows: [{ storeNumber: '0003708' }], directory: [], expected: ['3708'] });
     expect(cov.inDashboard).toEqual(['3708']);
+  });
+});
+
+describe('review S1: the coverage diagnosis can never delay or block the pull', () => {
+  const SRC = readFileSync(process.cwd() + '/scripts/hme-cloud-pull.mjs', 'utf8');
+  it('runs AFTER the upsert, not before it', () => {
+    expect(SRC.indexOf('await upsertRows(rows)')).toBeGreaterThan(0);
+    expect(SRC.indexOf('Coverage diagnosis')).toBeGreaterThan(SRC.indexOf('await upsertRows(rows)'));
+  });
+  it('both diagnostic fetches (getAllStores and the hidePreconfiguredDevices=0 probe) carry their own timeout', () => {
+    expect((SRC.match(/AbortSignal\.timeout\(HME_DIAG_TIMEOUT_MS\)/g) || []).length).toBe(2);
+    const getAll = SRC.slice(SRC.indexOf('async function getAllStores'), SRC.indexOf('const _bareStore'));
+    expect(getAll).toContain('AbortSignal.timeout(HME_DIAG_TIMEOUT_MS)');
+    const probe = SRC.slice(SRC.indexOf('const probeUrl'), SRC.indexOf('coverage diagnosis skipped'));
+    expect(probe).toContain('AbortSignal.timeout(HME_DIAG_TIMEOUT_MS)');
   });
 });

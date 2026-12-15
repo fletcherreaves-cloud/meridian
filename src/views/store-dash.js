@@ -1376,7 +1376,7 @@ function CtrlScorecard({store}) {
   // Ctrl rows: [label, 6wk_val, 2wk_val, 4wk_val, target, pass_fn, note]
   const groups = [
     {l:'CASH INTEGRITY', col:'rgba(239,68,68,.08)', bc:'rgba(239,68,68,.25)', tc:'var(--crit)', rows:[
-      ['Cash Over/Short %',  p.cashOSPct,  q2.cashOSPct,  q4.cashOSPct,  t.tCashOSPct||-.001, v=>Math.abs(v||0)<=.005, 'pct3', (p._cashIntegrity&&p._cashIntegrity.pct!=null)?('Alert line 0.50% — last '+p._cashIntegrity.windowDays+' days read '+((p._cashIntegrity.pct>=0?'+':'')+(p._cashIntegrity.pct*100).toFixed(3))+'%'+(p._cashIntegrity.level==='crit'?' (CRITICAL)':p._cashIntegrity.level==='ok'?' (within line)':' (unconfirmed)')):'>0.5% = immediate review'],
+      ['Cash Over/Short % (daily avg)',  p.cashOSPct,  q2.cashOSPct,  q4.cashOSPct,  t.tCashOSPct||-.001, v=>Math.abs(v||0)<=.005, 'pct3', (p._cashIntegrity&&p._cashIntegrity.pct!=null)?('Alert line 0.50% — last '+p._cashIntegrity.windowDays+' days read '+((p._cashIntegrity.pct>=0?'+':'')+(p._cashIntegrity.pct*100).toFixed(3))+'%'+(p._cashIntegrity.level==='crit'?' (CRITICAL)':p._cashIntegrity.level==='ok'?' (within line)':' (unconfirmed)')):'>0.5% = immediate review'],
       ['Drawer Opens/Day',   p.drawerOpens,q2.drawerOpens,q4.drawerOpens, t.tDrawer||50,      v=>v<=(t.tDrawer||50),   'num1', 'Excess opens = cash gap risk'],
     ]},
     {l:'POS INTEGRITY', col:'rgba(249,115,22,.08)', bc:'rgba(249,115,22,.25)', tc:'#fb923c', rows:[
@@ -1413,7 +1413,7 @@ function CtrlScorecard({store}) {
   // The row tuples carry values rather than field names, so this maps label → field once
   // instead of restructuring twenty tuples.
   const COV_FIELD = {
-    'Cash Over/Short %':'cashOSPct', 'Drawer Opens/Day':'drawerOpens',
+    'Cash Over/Short % (daily avg)':'cashOSPct', 'Drawer Opens/Day':'drawerOpens',
     'T-Red After %':'tRedAPct', 'T-Red Before %':'tRedBPct',
     'POS Overrings/Day':'posOverCnt', 'Manual Refund/Day':'manualRefAmt',
     'Cash Refund/Day':'cashRefCnt', 'Discount % Sales':'discPct',

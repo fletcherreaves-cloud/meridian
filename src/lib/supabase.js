@@ -446,7 +446,7 @@ async function _fetchPageWithRetry(pageFn) {
 // never attempted. MAX_CONSECUTIVE_FAILURES bounds the "keep going" behavior so a table that is
 // genuinely unreachable (not just one unlucky page) still gives up instead of hammering forever.
 const MAX_CONSECUTIVE_PAGE_FAILURES = 3;
-// Duet third-check card 9 (2026-12-15): a page that fails every retry for a SIZE reason (statement
+// Duet third-check card 9 (2026-12-15): OPT-IN (fetchAll's opts.splitOnTimeout). A page that fails every retry for a SIZE reason (statement
 // timeout, 57014 — the heavy-row tables like squadle_checklist_records, whose 30-day window is ~255 MB
 // of JSON, 18 s to serialise 1,000 rows against the authenticated role's 8 s statement_timeout) will
 // fail identically on every identical retry, which is exactly what produced a red banner on every
@@ -471,7 +471,11 @@ async function _fetchRangeResilient(builderFn, from, to) {
   if (b.error) return b;
   return { data: [...(a.data || []), ...(b.data || [])], error: null };
 }
-async function fetchAll(builderFn, pageSize = 1000, label = '') {
+// `opts.splitOnTimeout` (default false) opts a caller INTO the halving fallback above. It is off for
+// every table by default — the halving multiplies requests (~6x for one bad page) exactly when the DB
+// is already timing out, so only a loader whose rows are individually heavy and whose full-size page
+// is known to time out (the Squadle full-body fetch) asks for it. Default fetchAll is unchanged.
+async function fetchAll(builderFn, pageSize = 1000, label = '', opts = {}) {
   let all = [], from = 0, pageAttempts = 0, failedPages = 0, consecutiveFailures = 0;
   while (true) {
     pageAttempts++;
@@ -481,7 +485,9 @@ async function fetchAll(builderFn, pageSize = 1000, label = '') {
     // moments later succeeds. _fetchPageWithRetry (shared with _pagedParallel above) retries
     // before falling through to the skip-and-continue behavior below, which only applies once
     // a page's own retries are exhausted.
-    let { data, error } = await _fetchRangeResilient(builderFn, from, from + pageSize - 1);
+    let { data, error } = opts.splitOnTimeout
+      ? await _fetchRangeResilient(builderFn, from, from + pageSize - 1)
+      : await _fetchPageWithRetry(() => builderFn(from, from + pageSize - 1));
     // A mid-pagination error (e.g. a free-tier egress/throttle cutoff, or one page's worth of
     // rows that genuinely times out on a big table) SKIPS this one page's row range and keeps
     // going, instead of abandoning everything from here on — a bounded, known-size hole (at most
@@ -3328,22 +3334,28 @@ export async function loadHmeDtRows({ daysBack = 90, since } = {}) {
 // `updated_at: new Date().toISOString()` unconditionally on every row, and the table has no
 // client-side `.delete(` anywhere — upsert only, onConflict 'squadle_location_id,dt' matching
 // the table's real PK.
-export async function loadSquadleChecklistRecords({ daysBack = 30, since } = {}) {
+// Two shapes, on purpose (Duet third-check card 9, review B1):
+//   default            LIGHT — no `data` jsonb. This is the startup (T2) load that feeds stream-freshness's
+//                      "is Squadle current" check and the OPFS cache. The `data` body is ~88 KB compressed /
+//                      ~400 KB as JSON PER ROW (MEASURED 2026-12-15, Management API, role authenticated:
+//                      639 rows in 30 days = 54 MB compressed, ~255 MB JSON), so pulling it for every user
+//                      at every startup was both what timed out (1,000-row page > the 8 s statement_timeout)
+//                      and, once made to succeed, a 255 MB cold load. The light columns are ~200 bytes a row.
+//   { withData:true }  FULL — includes `data`. Only the lazy Food Safety Checklists panel asks for this, for
+//                      the window it is showing. 50-row pages (25 rows 0.28 s, 100 rows 0.94 s, 1,000 rows
+//                      over 8 s) and the opt-in halving fallback, since each row is individually heavy.
+const SQUADLE_LIGHT_COLS = 'loc,squadle_location_id,dt,shard,created_on,updated_at';
+export async function loadSquadleChecklistRecords({ daysBack = 30, since, withData = false } = {}) {
   if (!supabase) return [];
   const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
   const cutoffStr = cutoff.toISOString().slice(0, 10);
   const data = await fetchAll((from, to) => {
     let q = supabase
-      .from('squadle_checklist_records').select('*')
+      .from('squadle_checklist_records').select(withData ? '*' : SQUADLE_LIGHT_COLS)
       .gte('dt', cutoffStr);
     if (since) q = q.gt('updated_at', since);
     return q.order('dt', { ascending: false }).range(from, to);
-    // Page size 50, not 1000 — MEASURED 2026-12-15 (Management API, role authenticated, an unrestricted
-    // admin profile, statement_timeout=8s as configured on that role): 639 rows / 30 days = 54 MB of
-    // compressed jsonb, ~255 MB as JSON text (`data` averages ~88 KB compressed per row); a 1,000-row
-    // page hit 57014 "canceling statement due to statement timeout" every time, while 25 rows took
-    // 0.28 s, 100 rows 0.94 s and 300 rows 2.8 s. 50 rows is ~0.5 s with a wide margin.
-  }, 50, 'squadle_checklist_records');
+  }, withData ? 50 : 1000, 'squadle_checklist_records', { splitOnTimeout: withData });
   if (!data.length) return [];
   return data.map(r => ({
     // Strip zero-padding — same reasoning as loadHmeDtRows above and
@@ -3354,7 +3366,7 @@ export async function loadSquadleChecklistRecords({ daysBack = 30, since } = {})
     date:              new Date(r.dt + 'T00:00:00'),
     shard:             r.shard,
     createdOn:         r.created_on,
-    data:              r.data,
+    data:              r.data,          // undefined on the light shape
     updatedAt:         r.updated_at,
   }));
 }

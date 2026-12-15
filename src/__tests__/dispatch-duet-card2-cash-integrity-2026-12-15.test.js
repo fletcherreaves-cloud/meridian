@@ -192,7 +192,7 @@ describe('each card states store, window, figure and threshold in its own words'
 
 // ── Owner requirement 2026-12-15: "the cash short issue is a likely artifact of the report being sent
 // prior to end of day being completed. Let's protect for that somehow." ────────────────────────────
-describe('protection: only CLOSED business days count, and a report captured before its day closed is preliminary', () => {
+describe('closed days only; a row stamped before its day closed (rare in prod — the email job runs 1pm/4pm CT) is preliminary; the real protection is settled-first + CRITICAL needing confirmed days', () => {
   const noon = (d, plusDays = 0) => new Date(dk(addD(d, plusDays)) + 'T12:00:00').toISOString();
   // Healthy store (-$2/day on $10k) whose snapshots all landed AFTER close, plus the in-progress day
   // (business "today") carrying a mid-day -$3,500 snapshot, plus a closed day (i=1) whose snapshot was
@@ -265,5 +265,26 @@ describe('protection: only CLOSED business days count, and a report captured bef
     const d = ds2();
     const p = compute6wk('7001', d, 6);
     expect(buildBrief(p, {}, 80, 80, 0, 0, d, '7001').filter(x => /CASH/.test(x.m))).toEqual([]);
+  });
+});
+
+describe('review S2: if the Operations Report feed goes quiet, the card says so (CRITICAL silently becoming a WATCH must be visible)', () => {
+  it('a CRITICAL whose newest confirmed day is old carries "Operations Report last confirmed through <day>"', () => {
+    // Confirmed days exist only for the OLDEST 12 of 30 days; the newest 18 are emails that agree.
+    const stale = merge(storeRows('5985', { settled: i => (i >= 18 ? (i % 4 === 0 ? -400 : -2) : undefined), snapshot: i => (i % 4 === 0 ? -400 : -2) }));
+    const ci = evaluateCashIntegrity(stale, '5985');
+    expect(ci.settledDays).toBe(12);
+    expect(ci.settledThrough).toBe(dk(day(18)));
+    const f = cashIntegrityFinding({ ...ci, level: 'crit', pct: -0.01, sumAmt: -3000, sumSales: 300000 }, 'Durant');
+    expect(f.m).toContain('Operations Report last confirmed through');
+  });
+  it('a feed that is current adds no such note', () => {
+    const ci = evaluateCashIntegrity(merge(durant), '5985');
+    expect(cashIntegrityFinding(ci, 'Durant').m).not.toContain('last confirmed through');
+  });
+  it('and with NO confirmed day at all the card says the Operations Report has confirmed none', () => {
+    const ci = evaluateCashIntegrity(merge(unconf), '43380');
+    const noneCi = { ...ci, settledDays: 0, settledThrough: null };
+    expect(cashIntegrityFinding(noneCi, 'X').m).toContain('has confirmed none of these days');
   });
 });

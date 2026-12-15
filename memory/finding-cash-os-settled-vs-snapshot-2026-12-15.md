@@ -91,24 +91,37 @@ Once the API pull paused (2026-11-17) those emailed snapshots became the FIRST s
 
 ### Owner requirement, same day: protect against "the report sent before end of day"
 
-Hypothesis (owner): the phantom shorts are an artifact of the report going out before the day's
-counting finished. Measured: the artifact is real but it sits on CLOSED business days, not on the
-in-progress day — the deposit-sized misses above are on Nov 1-Dec 12 days whose figure is still wrong
-today. (Not measured, DB under strain per the coordinator and no live reads allowed after this point:
-whether those rows' `updated_at` falls before each day's 4am close. `updated_at` proves capture-before-
-close when it does, but a later re-upsert bumps it, so it can never prove completeness.) Protection
-built in `cash-integrity.js`, on utils/date.js's `businessDate()`/`lastClosedBusinessDay()`:
-* the window ends on the last CLOSED business day — the open day is never in any figure;
-* an early-snapshot row (`glimpseRows`/`cashRows`) whose `updatedAt` proves capture inside its own business
-  day (`businessDate(updatedAt) <= date`) is PRELIMINARY: excluded from the figure and from CRITICAL,
-  counted in `prelimDays`; a post-close capture of the same day by the other snapshot is used instead;
-* a closed day that is still implausible can only raise the existing "cash O/S unverified" WATCH
-  (CRITICAL needs >=5 Operations-Report-confirmed days that breach on their own);
-* the card says "Today's cash is still being counted; showing through <last closed day>" and how many
-  preliminary days were left out. A genuine overage confirmed by the Operations Report stays CRITICAL.
-Tests (`dispatch-duet-card2-cash-integrity-2026-12-15.test.js`, last describe) drive compute6wk →
-buildBrief with an in-progress-day row, a pre-close closed-day row, a post-close implausible row and a
-confirmed real overage; mutating `_capturedBeforeClose` to `false` fails 4 of them.
+Owner: the cash short is likely an artifact of the report going out before end of day was completed;
+protect for that. Measured: the artifact is real but it is one level down — the emailed report is
+generated before the day's DEPOSIT is keyed in, and it sits on CLOSED business days (not the in-progress
+day). I could not measure whether those rows' `updated_at` precedes each day's 4am close (DB under strain,
+live reads frozen); `updated_at` could only prove capture-before-close anyway, never completeness.
+
+What actually protects in production, in order (review S2 — this is the honest ranking):
+1. **Settled-first chain + CRITICAL needs confirmed days.** `cashOSAmt`/`cashOSPct` lead with `ctrlRows`
+   (the Operations Report; owner-approved 2026-12-15). `evaluateCashIntegrity` only returns CRITICAL when
+   >=5 Operations-Report-confirmed days breach the line on their own; an emailed-only breach is the
+   `cashOSUnverified` WATCH ("unconfirmed"). This is what removed the false alarms.
+2. **Closed days only.** The window ends on `lastClosedBusinessDay()`; the open day is never in a figure.
+   Cards say "Today's cash is still being counted; showing through <day>".
+3. **Pre-close capture = preliminary** (`_capturedBeforeClose`, via `businessDate()`): MOSTLY INERT in prod.
+   The email-parse job runs 1pm/4pm CT, so closed days are stamped after close; and `ctrlRows`/
+   `opsCashRows` are never checked for pre-close capture at all. It only helps if a row is stamped mid-day.
+
+**If ctrl_rows stops being fed** (the `ops_report` email-parse handler, `scripts/qsrsoft-email-parse.mjs`,
+or the owner's uploads): days stop being "settled", every CRITICAL cash card downgrades to
+"unconfirmed" (a WATCH), `settledThrough` goes stale and the card says "Operations Report last confirmed
+through <day>" (or "has confirmed none of these days"); the figure itself falls back to the early
+emails, which carry the deposit-sized phantom shorts again. `ctrl_rows` is not a watched stream in
+`stream-freshness.js`'s STREAMS (it is also a manual-upload table), so nothing else alarms — worth adding
+a handler-specific freshness check as follow-up. Tests: closed-day/preliminary/real-overage cases in
+`dispatch-duet-card2-cash-integrity-2026-12-15.test.js`.
+
+**Still independent of the shared evaluator (listed, deliberately left)**: `computeCtrlScore`'s cash
+tiers (a 6-week mean of daily %s — a score input), the velocity `_vd` cashOS delta (2wk vs 4wk means — a
+trend, not a level), `tolerance-status.js`, and the `metricAvg`-based one-pagers/Dossier readers. The
+store-dash scorecard row is now labelled "(daily avg)" and its note quotes the 30-day alert figure beside
+it; the ctrlElite/ctrlStrong STRENGTH lines quote the evaluator figure with its window.
 
 ### Not reproduced
 
@@ -145,17 +158,20 @@ preconfigured, or no timer devices).
   (set by App.js, cleared once T3 settles) holds empty arrays back; `staleSentence()` says
   "is 3 days old (last good data Dec 12)" or "has no date received yet".
 * **squadle_checklist_records** (Mgmt API, role `authenticated`, unrestricted admin profile,
-  `statement_timeout=8s`): 701 rows / 73 MB table; the 30-day window the loader asks for is **639 rows =
-  54 MB compressed jsonb, ~255 MB as JSON text** (`data` ≈ 88 KB compressed, ~400 KB as JSON, per row;
-  max 255 KB compressed). The loader paged 1,000 at a time → one request for the whole window → **57014
-  statement timeout on every attempt** (identical retries cannot help). Timings, same role: 25 rows
-  0.28 s, 100 rows 0.94 s, 300 rows 2.8 s, 1,000 rows > 8 s. The watermark never advanced (nothing
-  landed), so every load repeated it. Fix: page size 50, plus `fetchAll` now re-asks a timed-out page as
-  two halves (down to 25 rows) before giving up, clears its registry entry when a later load comes back
-  whole, and App.js re-runs the squadle/HME stage 3 times (20/40/60 s) while still incomplete.
-  **Still open (needs DDL, deliberately not done unattended):** ~255 MB of JSON per cold 30-day load is
-  not a good steady state; the panel only needs a flat ~12-column projection per action
-  (`flattenSquadleRecord`). A server-side flattened view/RPC would cut it ~100×.
+  `statement_timeout=8s`): 701 rows / 73 MB table; the 30-day window is **639 rows = 54 MB compressed
+  jsonb, ~255 MB as JSON text** (`data` ≈ 88 KB compressed, ~400 KB JSON, per row; max 255 KB compressed).
+  The loader paged 1,000 at a time → one request for the whole window → **57014 on every attempt**
+  (identical retries cannot help); the watermark never advanced, so every load repeated it. Timings, same
+  role: 25 rows 0.28 s, 100 rows 0.94 s, 300 rows 2.8 s, 1,000 rows > 8 s.
+  **Fix (review B1):** the startup (T2) load no longer selects `data` — a 6-column list
+  (`loc,squadle_location_id,dt,shard,created_on,updated_at`, ~200 B/row) is all stream-freshness and the
+  OPFS cache need — so the cold startup payload is small. Full bodies (`{withData:true}`, 50-row pages,
+  opt-in halving fallback) are fetched ONLY by the lazy Food Safety Checklists panel, for the window it
+  shows (7 d ≈ 150 rows ≈ 60 MB compressed, on open). `fetchAll`'s halving is opt-in
+  (`opts.splitOnTimeout`, review B2); default behavior is unchanged for every other table. The
+  `_retryIncomplete` loop (3 passes) now only re-runs the light stage. **Still open (DDL, not done
+  unattended):** a server-side flattened view/RPC (~12 columns per action, `flattenSquadleRecord`) would
+  cut the panel's own fetch ~100×.
 * The red banner now reads "Some checklist data didn't load, so checklist numbers may be low.
   Retrying automatically." — `src/lib/data-source-names.js`; never a table name (hover text keeps the
   developer detail).
