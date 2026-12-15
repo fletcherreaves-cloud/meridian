@@ -31,7 +31,8 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 
 const { AtAGlance, AAG_CORE_TILE_IDS, AAG_CONTROLS_TILE_IDS } = await import('../views/at-a-glance.js');
 const { PatchHeatmap, tileTooltip, tallyStatuses } = await import('../views/patch-heatmap.js');
-const { sName } = await import('../constants.js');
+const { sName, activeStoreLocs } = await import('../constants.js');
+const { computeAagGates } = await import('../app/startup-tiers.js');
 const App = await import('../app/App.js');
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -134,6 +135,31 @@ describe('CARD 8 -- At a Glance shows a plain loading state, never a verdict, be
     unmount();
   });
 
+  describe('roster still pending (device with no persisted storeLifecycle) -- gates come from the REAL computeAagGates', () => {
+    const SETTLED = { homeCoreSettled: true, laborMergeSettled: true, standaloneSettled: true, t3Settled: true, homeT2Settled: true, cloudStreamsReady: true };
+    // App.js holds `stores` EMPTY while the roster is pending (aagStores returns [] unless rosterReady)
+    it('pending: Home shows Loading -- never "No data loaded", $0, 0.00% or "N stores at red" -- even though every stream has landed', () => {
+      const g = computeAagGates({ rosterReady: false, ...SETTLED });
+      const { container, unmount } = mount({ ds: withSales({}), stores: [], coreReady: g.coreReady, controlsReady: g.controlsReady, homeReady: g.homeReady, allStreamsReady: g.allStreamsReady });
+      const t = container.textContent;
+      expect(t).toContain('Loading your data');
+      expect(t).not.toContain('No data loaded');
+      expect(t).not.toContain('Upload Operations Report');
+      expect(t).not.toContain('0.00%');
+      expect(t).not.toMatch(/\$0(?![\d.,])/);
+      expect(t).not.toMatch(/stores? at red model health/);
+      expect(container.querySelectorAll('[data-aag-loading]').length).toBeGreaterThan(5);
+      unmount();
+    });
+    it('same render, roster resolved: the placeholders and the loading text are gone', () => {
+      const g = computeAagGates({ rosterReady: true, ...SETTLED });
+      const { container, unmount } = mount({ ds: withSales({}), coreReady: g.coreReady, controlsReady: g.controlsReady, homeReady: g.homeReady, allStreamsReady: g.allStreamsReady });
+      expect(container.querySelectorAll('[data-aag-loading]').length).toBe(0);
+      expect(container.textContent).not.toContain('Loading your data');
+      unmount();
+    });
+  });
+
   it('150 s watchdog (loadStalled): tiles stop hiding behind placeholders, a visible banner says so, and the alert/verdict surfaces STAY OFF', () => {
     const ds = withSales({ salesLedgerRows: [{ loc: '3708', date: recent(1), allNetSales: 5000, dtSales: 5000 }] });
     const { container, unmount } = mount({ ds, coreReady: false, controlsReady: false, homeReady: false, allStreamsReady: false, loadStalled: true });
@@ -211,29 +237,33 @@ describe('CARD 6 -- Patch Heatmap', () => {
   ];
   const LIFECYCLE = { '18213': '2026-11-10' };
 
-  function render(stores, settings) {
+  function render(stores) {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
-    act(() => { root.render(React.createElement(PatchHeatmap, { ds: {}, stores, settings, onOpenStore: NOOP })); });
+    act(() => { root.render(React.createElement(PatchHeatmap, { ds: {}, stores, onOpenStore: NOOP })); });
     return { container, unmount: () => { act(() => { root.unmount(); }); container.remove(); } };
   }
 
-  it('header counter sums to the stores SHOWN (closed store excluded), and clean = healthy on every dimension', () => {
-    const { container, unmount } = render(STORES, { storeLifecycle: LIFECYCLE });
+  // Closed stores are removed by #2451's single roster (App.js's aagStores), BEFORE the heatmap sees them; this
+  // goes through the real constants.js filter so the pair is tested together.
+  const ACTIVE = activeStoreLocs(STORES, undefined, LIFECYCLE).map(x => x);
+
+  it('the active roster drops the closed store, and the header counter sums to the stores SHOWN (3), clean = healthy on every dimension', () => {
+    expect(ACTIVE.map(x => x.loc)).toEqual(['3708', '24471', '43380']);
+    const { container, unmount } = render(ACTIVE);
     const t = container.textContent;
     expect(t).toContain('1 critical');
     expect(t).toContain('1 watch');
     expect(t).toContain('1 clean');
     const total = ['critical', 'watch', 'clean'].reduce((n, w) => n + Number((t.match(new RegExp('(\\d+) ' + w)) || [0, 0])[1]), 0);
-    // store tiles = grid cells that carry a title but are not the patch row
     expect(total).toBe(3);
     expect(t).not.toContain('Lindsay-Wal-Mart');
     unmount();
   });
 
-  it('REVERT CHECK: with no lifecycle the closed store IS counted (28-vs-27 symptom) -- proves the filter is what fixes it', () => {
-    const { container, unmount } = render(STORES, { storeLifecycle: {} });
+  it('the heatmap itself does no closure filtering (one roster, one place): handed the closed store it counts it', () => {
+    const { container, unmount } = render(STORES);
     const t = container.textContent;
     const total = ['critical', 'watch', 'clean'].reduce((n, w) => n + Number((t.match(new RegExp('(\\d+) ' + w)) || [0, 0])[1]), 0);
     expect(total).toBe(4);
@@ -241,7 +271,7 @@ describe('CARD 6 -- Patch Heatmap', () => {
   });
 
   it('hover shows the tile\'s own figures -- the exact title of the critical store, not just any title', () => {
-    const { container, unmount } = render(STORES, { storeLifecycle: LIFECYCLE });
+    const { container, unmount } = render(ACTIVE);
     const titleOf = loc => {
       const els = Array.from(container.querySelectorAll('[title]')).filter(e => (e.getAttribute('title') || '').startsWith(sName(loc) + ' —'));
       expect(els.length, `exactly one tile titled for ${sName(loc)}`).toBe(1);
@@ -267,7 +297,7 @@ describe('CARD 6 -- Patch Heatmap', () => {
   });
 
   it('a patch tile carries its member-store split and says its totals exclude Controls', () => {
-    const { container, unmount } = render(STORES, { storeLifecycle: LIFECYCLE });
+    const { container, unmount } = render(ACTIVE);
     const patchTitle = Array.from(container.querySelectorAll('[title]')).map(e => e.getAttribute('title')).find(x => /patch \(totals/.test(x));
     expect(patchTitle).toBeTruthy();
     expect(patchTitle).toContain('Stores: 1 critical · 1 watch · 1 clean');
@@ -328,6 +358,13 @@ describe('CARD 1 -- App.js wiring (the loader is a closure in a mount effect; be
   it('AtAGlance gets the gates from computeAagGates + the watchdog flag, and no bare setTimeout flips a ready flag', () => {
     expect(SRC).toMatch(/h\(AtAGlance,\{[^\n]*coreReady:aagGates\.coreReady,controlsReady:aagGates\.controlsReady,homeReady:aagGates\.homeReady,allStreamsReady:aagGates\.allStreamsReady,loadStalled:aagLoadStalled,/);
     expect(SRC).not.toMatch(/setAagLoadTimedOut/);
+  });
+
+  it('App feeds the roster flag into the gates, and the !supabase branch sets the roster AND every settled flag', () => {
+    expect(SRC).toMatch(/computeAagGates\(\{ rosterReady, homeCoreSettled,/);
+    expect(SRC).toMatch(/if \(!supabase\) \{ setCloudStreamsReady\(true\); setLaborMergeSettled\(true\); setHomeCoreSettled\(true\); setHomeT2Settled\(true\); setT3Settled\(true\); setStandaloneSettled\(true\); dispatchRoster\(\{type:'noSupabase'\}\); return; \}/);
+    expect(SRC).toMatch(/\}\)\.catch\(\(\)=>\{\}\)\.finally\(_standaloneDone\);\s*\n\s*\/\/ Roster gate[\s\S]{0,260}_orgConfigBatch\.then\(cfg=>dispatchRoster\(\{type:'cloud',cfg\}\)/);
+    expect(SRC).toMatch(/h\(AtAGlance,\{stores:aagStores,closedLocs:aagClosedLocs,/);
   });
 
   it('startup-tiers exports are re-exported from App (existing importers keep one entry point)', () => {

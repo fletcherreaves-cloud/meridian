@@ -14,8 +14,8 @@
 // _panelFallback, plus a startup prefetch so the chunk has almost always already arrived
 // by the time ds/stores are ready (T1 alone can take several seconds) — see App.js.
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc } from '../constants.js';
-import { dKey, addD, mwStart, spanTagInfo, businessDate } from '../utils/date.js';
+import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc, locsForWindow } from '../constants.js';
+import { dKey, addD, mwStart, spanTagInfo, businessDate, lastClosedBusinessDay } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
 import { f$, fP, fmtCompact$ } from '../utils/fmt.js';
@@ -32,7 +32,8 @@ import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
 import { BullseyeTile } from './bullseye-tile.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
-import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText } from '../engine/stream-freshness.js';
+import { worstStream, groupFreshness, streamByKey, severityColor, STREAMS, staleAgeText, staleSentence } from '../engine/stream-freshness.js';
+import { evaluateCashIntegrityDistrict, formatCashWindow } from '../engine/cash-integrity.js';
 import { reportRender as _traceRender, mark as _mark, count as _count } from '../utils/click-trace.js';
 import { tolStatusesDistrict, TOL_STATUS_COLOR } from '../engine/tolerance-status.js';
 import { computeManualPullTriggers } from '../engine/manual-pull-triggers.js';
@@ -109,6 +110,18 @@ function leaderboardExportSpec(lbData, scopeStr, rangeStr) {
   };
 }
 
+// "X of N stores behind LY" -- N is only the COMPARABLE stores (a real >=$1k LY baseline and a sane
+// swing), so on its own it reads as a short roster ("13 of 25" of 27 active). Duet card 5, 2026-12-15:
+// state the active count and NAME every store left out of the comparison and why, so the gap is never
+// an unexplained 25-vs-27.
+export function moversBehindLabel(m) {
+  if (!m) return '';
+  const ex = m.excluded || [];
+  const base = m.behind + ' of ' + m.total + ' comparable stores behind LY';
+  if (!ex.length) return base;
+  return base + ' (' + (m.activeCount != null ? m.activeCount : m.total + ex.length) + ' active; left out: '
+    + ex.map(x => (STORE_NAMES[x.loc] || x.loc) + ' — ' + x.reason).join(', ') + ')';
+}
 function buildAtAGlancePrintHtml({ scopeStr, rangeStr, ruleComment, dataAge, latestLab, digitalSec, hlth, salesRecon, moversStrip, lbData }) {
   const now = new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
 
@@ -128,10 +141,10 @@ function buildAtAGlancePrintHtml({ scopeStr, rangeStr, ruleComment, dataAge, lat
   if (moversStrip && (moversStrip.up.length || moversStrip.down.length || moversStrip.slowDT.length)) {
     const moverRows = (label, list, fmtV) => list.length ? `<div style="margin-bottom:8px"><div style="font-size:10px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">${escH(label)}</div>` +
       list.map(r=>`<div style="font-size:12px;padding:3px 0">${escH(STORE_NAMES[r.loc]||r.loc)} <b>${fmtV(r)}</b></div>`).join('') + `</div>` : '';
-    moversHtml = (moversStrip.up.length||moversStrip.down.length ? `<div style="font-size:10px;color:#6b7280;margin-bottom:8px">Sales vs LY · as of ${moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})}${moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):''} · ${moversStrip.behind} of ${moversStrip.total} stores behind LY</div>`:'') +
+    moversHtml = (moversStrip.up.length||moversStrip.down.length ? `<div style="font-size:10px;color:#6b7280;margin-bottom:8px">Sales vs LY · as of ${moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})}${moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):''} · ${escH(moversBehindLabel(moversStrip))}</div>`:'') +
       moverRows('▲ Up vs LY', moversStrip.up, r=>(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%') +
       moverRows('▼ Down vs LY', moversStrip.down, r=>r.salesVsLYPct.toFixed(2)+'%') +
-      moverRows('🚗 Slowest DT', moversStrip.slowDT, r=>Math.round(r.dt)+'s');
+      moverRows('🚗 Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only', moversStrip.slowDT, r=>Math.round(r.dt)+'s');
   }
 
   const {data, fmt, label, avg} = lbData;
@@ -1260,30 +1273,52 @@ function ItemsRecountedTile({ onOpenModal }) {
 // no-data placeholder instead of a real-looking total built on a sparse window, and a week
 // whose LY-side window is similarly sparse still shows its (real, complete) current sales but
 // suppresses the vsLY comparison rather than dividing by a near-empty LY sum.
-function computeWeeklyTrend(ds, allLocs, weekStartDay, today) {
+function computeWeeklyTrend(ds, allLocs, weekStartDay, today, opts) {
   if (!ds?.loaded || !allLocs?.length) return [];
   const wsd = weekStartDay ?? 3;
   const getWS = d => { const w = new Date(d); while (w.getDay() !== wsd) w.setDate(w.getDate() - 1); w.setHours(0, 0, 0, 0); return w; };
-  const sumSales = range => {
+  // `days` = how many calendar days the window really spans (7 for a complete week, fewer for the
+  // in-progress current week), so the >=50% coverage gate below measures cells actually POSSIBLE
+  // in the window rather than always dividing by 7.
+  // Per-WEEK roster (Duet card 5 review, risk 1): `allLocs` is the active roster; a closed store that traded
+  // during a given week still counts toward THAT week (and its LY week) -- locsForWindow, not a fixed list.
+  const sumSales = (range, days) => {
     let sales = 0, daysPresent = 0;
-    allLocs.forEach(loc => {
+    const locs = locsForWindow(allLocs, opts && opts.closedLocs, range.s, range.e, opts && opts.lifecycle, opts && opts.openDates);
+    locs.forEach(loc => {
       const series = metricSeries(ds, loc, range, 'sales');
       daysPresent += Object.keys(series).length;
       sales += Object.values(series).reduce((a, b) => a + b, 0);
     });
-    return { sales, coverage: allLocs.length > 0 ? daysPresent / (allLocs.length * 7) : 0 };
+    return { sales, coverage: locs.length > 0 ? daysPresent / (locs.length * days) : 0 };
   };
+  // Duet third-check card 13(a), 2026-12-15 (v6.146 Home: "6-week sales trend ends Dec 2, current
+  // week missing"): the loop used to run w=6..1, i.e. only COMPLETE past weeks, so on Tue Dec 15
+  // (week starts Wed) the newest bar was the Dec 2 week and Dec 9-14 never appeared. The newest
+  // bar is now the CURRENT week to date -- Wed through the last CLOSED business day (never the
+  // partial today, signature #4) -- matched against the SAME elapsed days a year ago (364d back),
+  // never against a full LY week. 6 bars total: 5 complete weeks + this week so far. When no day of
+  // the current week has closed yet (the first hours of a new week) it falls back to the old 6
+  // complete weeks rather than showing an empty bar.
+  const curWs = getWS(today);
+  const lastClosed = lastClosedBusinessDay(today);
+  const curDays = Math.round((lastClosed.getTime() - curWs.getTime()) / 86400000) + 1;
+  const hasPartial = curDays >= 1 && curDays <= 7;
   const result = [];
-  for (let w = 6; w >= 1; w--) {
-    const ws = getWS(addD(today, -(w * 7))), we = addD(new Date(ws), 6); we.setHours(23, 59, 59, 999);
-    const cur = sumSales({ s: ws, e: we });
+  for (let w = hasPartial ? 5 : 6; w >= (hasPartial ? 0 : 1); w--) {
+    const partial = hasPartial && w === 0;
+    const ws = partial ? new Date(curWs) : getWS(addD(today, -(w * 7)));
+    const days = partial ? curDays : 7;
+    const we = addD(new Date(ws), days - 1); we.setHours(23, 59, 59, 999);
+    const cur = sumSales({ s: ws, e: we }, days);
     if (!cur.sales || cur.coverage < 0.5) { result.push({ label: '—', sales: 0, vsLY: null }); continue; }
     const lyWs = addD(new Date(ws), -364), lyWe = addD(new Date(we), -364);
-    const ly = sumSales({ s: lyWs, e: lyWe });
+    const ly = sumSales({ s: lyWs, e: lyWe }, days);
     result.push({
-      label: ws.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      label: ws.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + (partial ? ' WTD' : ''),
       sales: cur.sales, lySales: ly.sales,
       vsLY: (ly.sales > 0 && ly.coverage >= 0.5) ? (cur.sales - ly.sales) / ly.sales : null,
+      ...(partial ? { partial: true, days } : {}),
     });
   }
   return result;
@@ -1358,7 +1393,7 @@ function MetricDrillModal({ drill, onClose }) {
   );
 }
 
-function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper, coreReady=true, controlsReady=true, homeReady=true, allStreamsReady=true, loadStalled=false}) {
+function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper, coreReady=true, controlsReady=true, homeReady=true, allStreamsReady=true, loadStalled=false}) {
   // #189: extends App.js/shell.js's App-tree/AppSidebar span pattern one level deeper — this is
   // the default landing view, prime suspect for the block neither of those alone could name.
   // Reasoning + how the numbers combine: memory/project-instrument-fix-189.md.
@@ -1776,7 +1811,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // sync, delta or full-replace, length-changing or not -- the one signal that can't go stale this
   // way. See memory/finding-ataglance-worstauto-length-dep-2026-12-13.md.
   const worstAuto=React.useMemo(()=>worstStream(ds,today),
-    STREAMS.map(s=>ds?.[s.dsField]));
+    [...STREAMS.map(s=>ds?.[s.dsField]), ds?.streamsLoading]);
 
   // Auto-generate checklist items from app state
   const autoItems = React.useMemo(()=>_mark('compute:autoItems',()=>{
@@ -1790,10 +1825,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     if(!homeReady) return items;
     const worst = allStreamsReady ? worstAuto : null;
     if(worst?.severity==='crit') items.push({id:'auto_data_stale',priority:'high',
-      text:worst.label+' is '+staleAgeText(worst)+' old — auto-sync may be down',
+      text:worst.label+' '+staleSentence(worst,'old')+' — auto-sync may be down',
       detail:'Check the daily pull (Signals → Sync), or upload an Operations Report as fallback.'});
     else if(worst?.severity==='warn') items.push({id:'auto_data_warn',priority:'medium',
-      text:worst.label+' is '+staleAgeText(worst)+' old — verify auto-sync',detail:''});
+      text:worst.label+' '+staleSentence(worst,'old')+' — verify auto-sync',detail:''});
     // Owner decision 2026-11-09 (Rolling Forecast — Commit & Drift): re-pointed from the old
     // single-overwritten-blob lockedProjections (user_settings/org_config 'locked_projections')
     // to forecast_commits -- same slot, same checklist shape, Lock→Commit label only. weekly
@@ -1867,6 +1902,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     return{s:minD,e:toD,isFallback:true,
       fallbackLabel:maxD.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})};
   }),[dateRange,ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.glimpseRows?.length]);
+  // WINDOW-SUM roster (Duet card 5 review, risk 1): allLocs/okLocs/flLocs above are the ACTIVE roster -- right for
+  // lists, counts and "X of N". A SUM over effectiveDateRange must also include any closed store that was open on
+  // some day of it (18213's Nov 1-9 sales are real November revenue). sumLocs/sumOk/sumFl = active + those, used by
+  // every date-window rollup below (sales/labor/service/controls/FOB/digital + the 6-week trend).
+  const sumLocs = React.useMemo(
+    () => locsForWindow(allLocs, closedLocs, effectiveDateRange?.s, effectiveDateRange?.e, settings?.storeLifecycle, settings?.storeOpenDates),
+    [allLocs, closedLocs, effectiveDateRange, settings?.storeLifecycle, settings?.storeOpenDates]);
+  const sumOkLocs = React.useMemo(()=>sumLocs.filter(l=>stateOf(l)==='OK'),[sumLocs]);
+  const sumFlLocs = React.useMemo(()=>sumLocs.filter(l=>stateOf(l)==='FL'),[sumLocs]);
   // Click-to-expand daily series behind a KPI tile (fresh-eyes role audit, 2026-11-11, §1/§2
   // Q10 — "every current-state KPI tile... shows actual vs. target with no click-through to
   // which specific days drove this... metricSeries already returns the day-by-day series every
@@ -2139,7 +2183,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       const ex=byKey.get(key);
       byKey.set(key,{...ex,
         tRedAPct:ex.tRedAPct??c2.tRedAPct,tRedACnt:ex.tRedACnt??c2.tRedACnt,
-        tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt});
+        tRedBPct:ex.tRedBPct??c2.tRedBPct,tRedBCnt:ex.tRedBCnt??c2.tRedBCnt,
+        // Cash O/S (Duet third-check card 2): the Operations Report's Controls sheet is the SETTLED
+        // figure; the emailed Glimpse/Cash Sheet layers above are an early snapshot taken before the
+        // day's deposit is keyed in (72/84 store-days >$100 off the owner's exports, each miss ==
+        // that day's deposit — see metric-source.js cashOSPct). Same precedence as the metric chain.
+        cashOSPct:c2.cashOSAmt!=null?c2.cashOSPct:ex.cashOSPct,cashOSAmt:c2.cashOSAmt!=null?c2.cashOSAmt:ex.cashOSAmt});
     }
     return [...byKey.values()];
   }),[ds?.glimpseRows?.length,ds?.cashRows?.length,ds?.opsCashRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsLaborRows?.length,ds?.ctrlRows?.length]);
@@ -2311,7 +2360,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // sources differ" indicator itself has never once rendered. See
   // memory/finding-sales-ledger-prodsales-phantom-field-2026-12-02.md.
   const salesRecon = React.useMemo(()=>_mark('compute:salesRecon',()=>{
-    const inScope = r => r && r.loc && r.date && allLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange);
+    const inScope = r => r && r.loc && r.date && sumLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange); // window sum -> sumLocs (closed store's traded days)
     const darTot = sumOf((ds?.qsrActSummaryRows||[]).filter(inScope), 'sales');
     const ledTot = sumOf((ds?.salesLedgerRows||[]).filter(inScope), 'allNetSales');
     const labTot = sumOf((ds?.laborRows||[]).filter(inScope), 'sales');
@@ -2319,7 +2368,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     if(darTot>0) src.DAR = darTot;
     if(ledTot>0) src.Ledger = ledTot;
     return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot };
-  }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores]);
+  }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores, sumLocs]);
 
   // ── Today's movers (auto-first: DAR, else Sales Ledger + LifeLenz DAR) ─────────
   // Surfaces what changed since you last looked, straight from the freshest
@@ -2371,14 +2420,17 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       ...darDay.filter(r=>r.refreshedAt).map(r=>r.refreshedAt.getTime()),
       ...ledDay.filter(r=>r.updatedAt).map(r=>new Date(r.updatedAt).getTime()));
     return {date:dayDate,refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
-      behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,source:darDay.length>0?'dar':'ledger'};
-  }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,allLocs]);
+      behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,activeCount:allLocs.length,excluded:perStore.filter(r=>!ly.includes(r)).map(r=>({loc:r.loc,reason:r.salesVsLYPct==null?'no last-year match':!(r.lySales>=1000)?'last-year sales under $1,000':'swing over 200% (comp guard)'})),source:darDay.length>0?'dar':'ledger'};
+  }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,ds?.qsrActLyRows?.length,allLocs]);
 
   // ── Model health ───────────────────────────────────────────────
   const hlth=React.useMemo(()=>_mark('compute:hlth',()=>{
-    let g=0,y=0,r=0;
-    allLocs.forEach(loc=>{const h=modelHealthScore(loc,ds,settings);if(h.score==null)return;if(h.score>=75)g++;else if(h.score>=50)y++;else r++;});
-    return{green:g,yellow:y,red:r};
+    let g=0,y=0,r=0;const unscored=[];
+    allLocs.forEach(loc=>{const h=modelHealthScore(loc,ds,settings);if(h.score==null){unscored.push(loc);return;}if(h.score>=75)g++;else if(h.score>=50)y++;else r++;});
+    // unscored/unscoredNames (Duet card 5): green+yellow+red used to be shown under an "N locations"
+    // label while silently summing to fewer (a New Store / recentOnly exemption scores null) -- the
+    // card now names who is not scored so the three dots always reconcile to the roster count.
+    return{green:g,yellow:y,red:r,unscored:unscored.length,unscoredNames:unscored.map(l=>sNameC(l)).join(', ')};
   }),[allLocs,ds?.laborRows?.length,settings?.dialedIn]);
 
   // ── Rule-based state comment ───────────────────────────────────
@@ -2391,8 +2443,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // #171 — was the same pooled dataAge>14/>7 check as autoItems (same bug, same fix):
     // named per-stream via worstAuto instead of a pooled max that only alarms once every
     // feed is stale simultaneously.
-    if(allStreamsReady&&worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' old'});
-    else if(allStreamsReady&&worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' stale'});
+    if(allStreamsReady&&worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' '+staleSentence(worstAuto,'old')});
+    else if(allStreamsReady&&worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' '+staleSentence(worstAuto,'stale')});
     else good.push(dataAge===0?'data loaded today':'data is '+dataAge+'d old');
     // Re-pointed to forecast_commits -- see the matching comment on the auto_locks checklist
     // item above.
@@ -2502,8 +2554,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // through the full chain (FOB, Controls) showed real numbers for the same window (owner
     // screenshot, 2026-12-15, supervisor-scoped patch view, 12/9-12/14). metricSumCoverage walks
     // METRIC_SOURCES' full declared chain for 'sales'/'gc' and sums across every loc passed in.
-    const salesCov=metricSumCoverage(ds,allLocs,effectiveDateRange,'sales');
-    const gcCov=metricSumCoverage(ds,allLocs,effectiveDateRange,'gc');
+    const salesCov=metricSumCoverage(ds,sumLocs,effectiveDateRange,'sales');
+    const gcCov=metricSumCoverage(ds,sumLocs,effectiveDateRange,'gc');
     const totSales=salesCov.sum, totGC=gcCov.sum;
     const avgChk=totGC>0?totSales/totGC:0;
     if(!(totSales>0)&&!(totGC>0))return null; // genuinely nothing resolved anywhere in range
@@ -2519,7 +2571,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // auto-first per its own comment on channelRows' construction -- verified, left as-is).
     // % must divide by the SAME source's total sales (not totSales, which comes
     // from a different array) or the ratios blow up.
-    const chScoped=channelRows.rows.filter(r=>allLocs.includes(String(r.loc)));
+    const chScoped=channelRows.rows.filter(r=>sumLocs.includes(String(r.loc)));
     const chTot=sumOf(chScoped,'allNetSales')||sumOf(chScoped,'sales')||totSales;
     const chData=channels.map(ch=>{
       const s=sumOf(chScoped,ch.key);
@@ -2546,24 +2598,24 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       const flaggedSet=new Set(first.flagged.map(f=>String(f.loc)));
       return matchedVsLY(ds,locs.filter(l=>!flaggedSet.has(String(l))),effectiveDateRange,kind);
     };
-    const salesLY=_matchedVsLYClean(allLocs,'sales');
-    const okSalesLY=_matchedVsLYClean(okLocs,'sales');
-    const flSalesLY=_matchedVsLYClean(flLocs,'sales');
-    const gcLY=_matchedVsLYClean(allLocs,'gc');
+    const salesLY=_matchedVsLYClean(sumLocs,'sales');
+    const okSalesLY=_matchedVsLYClean(sumOkLocs,'sales');
+    const flSalesLY=_matchedVsLYClean(sumFlLocs,'sales');
+    const gcLY=_matchedVsLYClean(sumLocs,'gc');
     const salesVsLY=salesLY.days?salesLY.pct:null;
     const okSalesVsLY=okSalesLY.days?okSalesLY.pct:null;
     const flSalesVsLY=flSalesLY.days?flSalesLY.pct:null;
     const gcVsLY=gcLY.days?gcLY.pct:null;
     // Display totals stay FULL current-window sums (these are actuals, not comps).
-    const okSales=metricSumCoverage(ds,okLocs,effectiveDateRange,'sales').sum;
-    const flSales=metricSumCoverage(ds,flLocs,effectiveDateRange,'sales').sum;
+    const okSales=metricSumCoverage(ds,sumOkLocs,effectiveDateRange,'sales').sum;
+    const flSales=metricSumCoverage(ds,sumFlLocs,effectiveDateRange,'sales').sum;
     // Avg check vs LY — per-guest ratio, both sides over their own metric's matched days
     // (same independently-matched-per-metric shape the prior hand-rolled version used).
     const avgChkMatched=gcLY.cur>0?salesLY.cur/gcLY.cur:avgChk;
     const avgCheckLY=gcLY.ly>0?salesLY.ly/gcLY.ly:0;
     const avgCheckVsLY=avgCheckLY>0?(avgChkMatched-avgCheckLY)/avgCheckLY:null;
     return{totSales,totGC,avgChk,channels:chData,salesVsLY,gcVsLY,avgCheckVsLY,okSales,flSales,okSalesVsLY,flSalesVsLY};
-  }),[ds,channelRows,allLocs,okLocs,flLocs,effectiveDateRange]);
+  }),[ds,channelRows,sumLocs,sumOkLocs,sumFlLocs,effectiveDateRange]);
 
   // ── Labor section ─────────────────────────────────────────────
   const laborSec=React.useMemo(()=>_mark('compute:laborSec',()=>{
@@ -2573,8 +2625,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // the auto feed on days without a manual upload. Fall back to labInRange.
     const cRows=ctrlEffective.rows.length?ctrlEffective.rows:[];
     const lRows=labInRange;
-    const cScoped=cRows.filter(r=>allLocs.includes(String(r.loc)));
-    const lScoped=lRows.filter(r=>allLocs.includes(String(r.loc)));
+    const cScoped=cRows.filter(r=>sumLocs.includes(String(r.loc)));
+    const lScoped=lRows.filter(r=>sumLocs.includes(String(r.loc)));
     // Labor %/TPPH now auto-first per-day via metric-source.js (2026-08-06) instead of pooling
     // ALL rows into one flat avgOf — that pooled-average approach silently returned "--" for
     // TPPH whenever the current window's MANUAL ctrlRows upload existed but its sheet format
@@ -2586,14 +2638,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // manual value as "keep looking" (mode:'pos') rather than letting one blank column block
     // every other source for that day. Root-caused investigating the AAG Controls & Integrity
     // TPPH "--" gap first reported 2026-08-04 (v4.808's fix didn't fully close it).
-    const laborPct=metricAvg(ds,allLocs,effectiveDateRange,'laborPct');
+    const laborPct=metricAvg(ds,sumLocs,effectiveDateRange,'laborPct');
     // tpph via metricRate, not metricAvg (dispatch #155) — effectiveDateRange is the
     // toolbar's own selected period (falls back to a 30-day window anchored on the freshest
     // data, but otherwise honors whatever the user picked, e.g. "This Week"/MTD), which can
     // genuinely include today's still-open business day. metricSumRatio's Σ/Σ rollup keeps
     // an in-progress day from blending in at full weight; laborPct is ALSO a `kind:'ratio'`
     // metric but is out of this dispatch's scope (oepe/r2p/tpph only) — left on metricAvg.
-    const tpph=metricRate(ds,allLocs,effectiveDateRange,'tpph');
+    const tpph=metricRate(ds,sumLocs,effectiveDateRange,'tpph');
     // #303/2026-08-15 review: this gate used to run BEFORE laborPct/tpph existed, on raw
     // cRows/lRows presence alone -- a device with real auto-pulled data (glimpse/cash/DAR
     // rollup, all reachable via metricAvg's own auto-first chain) but zero manual ctrlRows
@@ -2609,7 +2661,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // own "mode:'any' is load-bearing" comment. The result was silently biased positive, which
     // is also why the tile's color (line ~2134, `clr:(laborSec.avn||0)>=0?...`) almost always
     // painted its "good" branch -- not a color-token bug, a data bug wearing one.
-    const avn=metricAvg(ds,allLocs,effectiveDateRange,'actVsNeed');
+    const avn=metricAvg(ds,sumLocs,effectiveDateRange,'actVsNeed');
     const otHrs=sumOf(cScoped,'otHrs')||sumOf(lScoped,'otHrs');
     const actHrs=sumOf(cScoped,'actHrs')||sumOf(lScoped,'actHrs');
     const crewHrs=sumOf(cScoped,'crewHrs');
@@ -2644,10 +2696,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       }
       return d2>0?n2/d2:null;
     };
-    const okLaborAvg=wMkt(okLocs,'laborPct');
-    const flLaborAvg=wMkt(flLocs,'laborPct');
-    const okTpphAvg=wMkt(okLocs,'tpph');
-    const flTpphAvg=wMkt(flLocs,'tpph');
+    const okLaborAvg=wMkt(sumOkLocs,'laborPct');
+    const flLaborAvg=wMkt(sumFlLocs,'laborPct');
+    const okTpphAvg=wMkt(sumOkLocs,'tpph');
+    const flTpphAvg=wMkt(sumFlLocs,'tpph');
     // Panel-disagreement audit (2026-12-15): this used to be avgOf(cr,'laborPct')||avgOf(lr,'laborPct')
     // — a raw per-store average straight off cRows/lRows, bypassing metric-source.js entirely
     // (the exact "never filter raw rows for a metric" standing-rule violation; it also skipped
@@ -2657,18 +2709,18 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // number (e.g. a store's own Labor % card/alert) that could disagree with the same store's
     // Store Dashboard figure (pipeline.js's compute6wk, which has always used metricAvg). Now
     // both read the identical resolver for the identical window.
-    const ranked=[...allLocs].map(loc=>({loc,
+    const ranked=[...sumLocs].map(loc=>({loc,
       laborPct:metricAvg(ds,[loc],effectiveDateRange,'laborPct'),
       tpph:metricRate(ds,[loc],effectiveDateRange,'tpph'),
     })).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
     return{laborPct,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
-  }),[labInRange,ctrlEffective,allLocs,okLocs,flLocs,ds,effectiveDateRange]);
+  }),[labInRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,ds,effectiveDateRange]);
 
   // ── Service section ───────────────────────────────────────────
   const serviceSec=React.useMemo(()=>_mark('compute:serviceSec',()=>{
     const {rows:opsEff,isStale:opsSt,label:opsStaleLbl,auto:svcAuto}=svcEffective;
     if(!opsEff.length)return null;
-    const opsScoped=opsEff.filter(r=>allLocs.includes(String(r.loc)));
+    const opsScoped=opsEff.filter(r=>sumLocs.includes(String(r.loc)));
     const oepe=avgOf(opsScoped,'oepe');
     const park=avgOf(opsScoped,'park');
     const kvst=avgOf(opsScoped,'kvst');
@@ -2693,21 +2745,21 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       return d>0?n/d:null;
     };
     return{
-      oepe,okOepe:wMkt(okLocs,'oepe'),flOepe:wMkt(flLocs,'oepe'),
-      park,okPark:wMkt(okLocs,'park'),flPark:wMkt(flLocs,'park'),
-      kvst,okKvst:wMkt(okLocs,'kvst'),flKvst:wMkt(flLocs,'kvst'),
-      kvsu,okKvsu:wMkt(okLocs,'kvsu'),flKvsu:wMkt(flLocs,'kvsu'),
-      r2p,okR2p:wMkt(okLocs,'r2p'),flR2p:wMkt(flLocs,'r2p'),
+      oepe,okOepe:wMkt(sumOkLocs,'oepe'),flOepe:wMkt(sumFlLocs,'oepe'),
+      park,okPark:wMkt(sumOkLocs,'park'),flPark:wMkt(sumFlLocs,'park'),
+      kvst,okKvst:wMkt(sumOkLocs,'kvst'),flKvst:wMkt(sumFlLocs,'kvst'),
+      kvsu,okKvsu:wMkt(sumOkLocs,'kvsu'),flKvsu:wMkt(sumFlLocs,'kvsu'),
+      r2p,okR2p:wMkt(sumOkLocs,'r2p'),flR2p:wMkt(sumFlLocs,'r2p'),
       isStale:opsSt,staleLabel:opsStaleLbl,auto:svcAuto,
       rows:opsScoped, // click-to-expand (§1/§2 Q10) reads the SAME rows avgOf() above used
     };
-  }),[svcEffective,allLocs,okLocs,flLocs,labInRange]);
+  }),[svcEffective,sumLocs,sumOkLocs,sumFlLocs,labInRange]);
 
   // ── Controls section ─────────────────────────────────────────
   const ctrlSec=React.useMemo(()=>_mark('compute:ctrlSec',()=>{
     const {rows:ctrlEff,isStale:ctrlSt,label:ctrlStaleLbl}=ctrlEffective;
     if(!ctrlEff.length)return null;
-    const ctrlScoped=ctrlEff.filter(r=>allLocs.includes(String(r.loc)));
+    const ctrlScoped=ctrlEff.filter(r=>sumLocs.includes(String(r.loc)));
     const a=(f,anyMode)=>avgOf(ctrlScoped,f,anyMode);
     const s=f=>sumOf(ctrlScoped,f);
     // Field names match exactly what parseCtrlData stores. T-Reds/Promo/Cash O/S are SIGNED,
@@ -2729,8 +2781,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       tRedAPct:a('tRedAPct',true),tRedACnt:s('tRedACnt'),
       // Promo — now correctly mapped to Promo Pct group (separate from Discount)
       promoPct:a('promoPct',true),promoCnt:s('promoCnt'),promoAmt:s('promoAmt'),
-      // Cash
-      cashOSPct:a('cashOSPct',true),cashOSAmt:s('cashOSAmt'),
+      // Cash — Duet third-check card 2: the tile's own range, graded by the SAME dollar-weighted,
+      // Operations-Report-confirmed-first resolver every alert card uses (cash-integrity.js), over the
+      // toolbar window clipped to the last CLOSED business day, and LABELLED with that window so a
+      // December toolbar can never read as November. The old figure was a mean of per-store-day %s
+      // (a('cashOSPct')) over ctrlEffective, whose rows lead with the early emailed snapshot.
+      ...(()=>{
+        const _lc=lastClosedBusinessDay();
+        const _e=effectiveDateRange&&effectiveDateRange.e&&effectiveDateRange.e>_lc?_lc:(effectiveDateRange&&effectiveDateRange.e);
+        if(!effectiveDateRange||!effectiveDateRange.s||!_e||effectiveDateRange.s>_e) return {cashOSPct:a('cashOSPct',true),cashOSAmt:s('cashOSAmt'),cashWindow:null};
+        const cd=evaluateCashIntegrityDistrict(ds,sumLocs,{range:{s:effectiveDateRange.s,e:_e}});
+        if(cd.pct==null) return {cashOSPct:a('cashOSPct',true),cashOSAmt:s('cashOSAmt'),cashWindow:null};
+        return {cashOSPct:cd.pct,cashOSAmt:cd.amt,cashWindow:formatCashWindow(cd.from,cd.to)};
+      })(),
       // Refunds — separate cash and cashless in parseCtrlData
       cashRefCnt:s('cashRefCnt'),cashRefAmt:s('cashRefAmt'),
       cashlessRefCnt:s('cashlessRefCnt'),cashlessRefAmt:s('cashlessRefAmt'),
@@ -2763,15 +2826,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           return d>0?n/d:null;
         };
         return {
-          okTRedAPct:wMkt(okLocs,'tRedAPct'),flTRedAPct:wMkt(flLocs,'tRedAPct'),
-          okTRedBPct:wMkt(okLocs,'tRedBPct'),flTRedBPct:wMkt(flLocs,'tRedBPct'),
-          okPromoPct:wMkt(okLocs,'promoPct'),flPromoPct:wMkt(flLocs,'promoPct'),
-          okCashOSPct:wMkt(okLocs,'cashOSPct'),flCashOSPct:wMkt(flLocs,'cashOSPct'),
+          okTRedAPct:wMkt(sumOkLocs,'tRedAPct'),flTRedAPct:wMkt(sumFlLocs,'tRedAPct'),
+          okTRedBPct:wMkt(sumOkLocs,'tRedBPct'),flTRedBPct:wMkt(sumFlLocs,'tRedBPct'),
+          okPromoPct:wMkt(sumOkLocs,'promoPct'),flPromoPct:wMkt(sumFlLocs,'promoPct'),
+          okCashOSPct:wMkt(sumOkLocs,'cashOSPct'),flCashOSPct:wMkt(sumFlLocs,'cashOSPct'),
         };
       })(),
       isStale:ctrlSt,staleLabel:ctrlStaleLbl,
     };
-  }),[ctrlEffective,allLocs,okLocs,flLocs,labInRange]);
+  }),[ds,effectiveDateRange,ctrlEffective,sumLocs,sumOkLocs,sumFlLocs,labInRange]);
 
   // ── FOB section ───────────────────────────────────────────────
   const fobSec=React.useMemo(()=>_mark('compute:fobSec',()=>{
@@ -2780,10 +2843,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // (straight-average %s) only when qsr_fob is unavailable.
     if(fobPeriods){
       const scope=(rows,locs)=>rows.filter(r=>locs.includes(String(r.loc)));
-      const mtd=fobAgg(scope(fobPeriods.cur,allLocs));
+      const mtd=fobAgg(scope(fobPeriods.cur,sumLocs));
       if(!mtd) return null;
-      const prior=fobAgg(scope(fobPeriods.prior,allLocs));
-      const mtdOk=fobAgg(scope(fobPeriods.cur,okLocs)),mtdFl=fobAgg(scope(fobPeriods.cur,flLocs));
+      const prior=fobAgg(scope(fobPeriods.prior,sumLocs));
+      const mtdOk=fobAgg(scope(fobPeriods.cur,sumOkLocs)),mtdFl=fobAgg(scope(fobPeriods.cur,sumFlLocs));
       const pr=f=>prior?prior[f]:null;
       // Disc/Coupon district total — verified 2026-08-04 the direct mtd.discCoupon computation
       // (same fobAgg() call that already produces real fobPct/pLFoodPct/baseFoodPct for the SAME
@@ -2801,7 +2864,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
          (((mtdOk?.sales||0) + (mtdFl?.sales||0)) || 1)) : null);
       // Sales-weighted targets across the scope (owner: pass targets to the AAG tile like the
       // diagnosis strip). Σ(target × store sales) / Σsales, per component.
-      const _curS=scope(fobPeriods.cur,allLocs);
+      const _curS=scope(fobPeriods.cur,sumLocs);
       // 2026-08-31 fix -- DEFAULT_TARGETS alone is a hardcoded constants.js seed that never
       // reflects a fresh Monthly Targets upload; layer this period's monthly_targets override
       // on top, same ds.allMonthlyTargets source eom-supervisor.js's computeStoreEOM() already
@@ -2839,7 +2902,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // can still be a real Σ(pct×sales)/Σsales weighted average instead of mktAvg's
     // average-of-per-store-averages (2026-08-06, cleanup-backlog Class 1).
     if(!fobRecent.length)return null;
-    const scoped=fobRecent.filter(r=>allLocs.includes(String(r.loc)));
+    const scoped=fobRecent.filter(r=>sumLocs.includes(String(r.loc)));
     const a=f=>avgOf(scoped,f);
     const wAvg=(rows,f)=>{let n=0,d=0;for(const r of rows){const v=r[f],s=r.sales||0;if(v!=null&&!isNaN(v)&&s>0){n+=v*s;d+=s;}}return d?n/d:null;};
     const wScope=(locs,f)=>wAvg(fobRecent.filter(r=>locs.includes(String(r.loc))),f);
@@ -2848,18 +2911,18 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       compWaste:a('compWaste'),rawWaste:a('rawWaste'),condiment:a('condiment'),
       empMeal:a('empMeal'),statVar:a('statVar'),discCoupon:a('discCoupon'),
       pLFoodPct:a('pLFoodPct'),pLPaperPct:a('pLPaperPct'),primaryIsMTD:false,
-      okFobPct:wScope(okLocs,'fobPct'),flFobPct:wScope(flLocs,'fobPct'),
-      okPLFoodPct:wScope(okLocs,'pLFoodPct'),flPLFoodPct:wScope(flLocs,'pLFoodPct'),
-      okBaseFoodPct:wScope(okLocs,'baseFoodPct'),flBaseFoodPct:wScope(flLocs,'baseFoodPct'),
-      okUnexp:wScope(okLocs,'unexplained'),flUnexp:wScope(flLocs,'unexplained'),
-      okCompWaste:wScope(okLocs,'compWaste'),flCompWaste:wScope(flLocs,'compWaste'),
-      okRawWaste:wScope(okLocs,'rawWaste'),flRawWaste:wScope(flLocs,'rawWaste'),
-      okCondiment:wScope(okLocs,'condiment'),flCondiment:wScope(flLocs,'condiment'),
-      okEmpMeal:wScope(okLocs,'empMeal'),flEmpMeal:wScope(flLocs,'empMeal'),
-      okStatVar:wScope(okLocs,'statVar'),flStatVar:wScope(flLocs,'statVar'),
-      okDiscCoupon:wScope(okLocs,'discCoupon'),flDiscCoupon:wScope(flLocs,'discCoupon'),
+      okFobPct:wScope(sumOkLocs,'fobPct'),flFobPct:wScope(sumFlLocs,'fobPct'),
+      okPLFoodPct:wScope(sumOkLocs,'pLFoodPct'),flPLFoodPct:wScope(sumFlLocs,'pLFoodPct'),
+      okBaseFoodPct:wScope(sumOkLocs,'baseFoodPct'),flBaseFoodPct:wScope(sumFlLocs,'baseFoodPct'),
+      okUnexp:wScope(sumOkLocs,'unexplained'),flUnexp:wScope(sumFlLocs,'unexplained'),
+      okCompWaste:wScope(sumOkLocs,'compWaste'),flCompWaste:wScope(sumFlLocs,'compWaste'),
+      okRawWaste:wScope(sumOkLocs,'rawWaste'),flRawWaste:wScope(sumFlLocs,'rawWaste'),
+      okCondiment:wScope(sumOkLocs,'condiment'),flCondiment:wScope(sumFlLocs,'condiment'),
+      okEmpMeal:wScope(sumOkLocs,'empMeal'),flEmpMeal:wScope(sumFlLocs,'empMeal'),
+      okStatVar:wScope(sumOkLocs,'statVar'),flStatVar:wScope(sumFlLocs,'statVar'),
+      okDiscCoupon:wScope(sumOkLocs,'discCoupon'),flDiscCoupon:wScope(sumFlLocs,'discCoupon'),
     };
-  }),[fobPeriods,fobRecent,allLocs,okLocs,flLocs,ds]);
+  }),[fobPeriods,fobRecent,sumLocs,sumOkLocs,sumFlLocs,ds]);
 
   // ── Intelligence Summary (Morning Brief) ─────────────────────────
   const intelSec=React.useMemo(()=>_mark('compute:intelSec',()=>{
@@ -2900,7 +2963,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const declineSt=storeAlerts.filter(x=>x.issues.includes('sales↓')).length;
     const laborSt=storeAlerts.filter(x=>x.issues.includes('labor↑')).length;
     const mapeSt=storeAlerts.filter(x=>x.issues.includes('mape↑')).length;
-    return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,storeAlerts,declineSt,laborSt,mapeSt};
+    // Which of the three Intelligence-Summary targets are REAL (>=1 store has one set) vs the hardcoded
+    // 22% / 27.9% / 140s fallback getTgt/laborTgt fall to when NO store does. The status badges name the
+    // target they graded against, so a fallback must say "default", never pose as a store's own target.
+    const _real=(fn)=>allLocs.some(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};const v=fn(t);return v!=null&&v>0;});
+    // NOTE: `real` = at least ONE in-scope store has an owner-set target for the field (the shown number is then the
+    // district average of the real ones, with the hardcoded default only filling stores that lack one). `false` =
+    // NO store has one, so the number shown is purely the hardcoded fallback.
+    const tgtReal={labor:_real(t=>resolveLaborTarget(t)),fob:_real(t=>t.tFOBTotal),oepe:_real(t=>t.tOepe),tred:_real(t=>t.tRedAPct),fobBase:_real(t=>t.tFOBBase)};
+    return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,tgtReal,storeAlerts,declineSt,laborSt,mapeSt};
   }),[allLocs,stores,settings,laborSec]);
 
   // ── Existing district projection (reuse existing data) ────────
@@ -3025,8 +3096,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // manual-only; sits next to code elsewhere in this view that already migrated OEPE/Labor/
   // T-Reds for the same reason.
   const weeklyTrend=React.useMemo(()=>_mark('compute:weeklyTrend',()=>
-    computeWeeklyTrend(ds,allLocs,settings?.weekStartDay,today)
-  ),[ds,allLocs,settings?.weekStartDay]);
+    computeWeeklyTrend(ds,allLocs,settings?.weekStartDay,today,{closedLocs,lifecycle:settings?.storeLifecycle,openDates:settings?.storeOpenDates})
+  ),[ds,allLocs,closedLocs,settings?.storeLifecycle,settings?.storeOpenDates,settings?.weekStartDay]);
 
   // ── Leaderboard store rankings ────────────────────────────────────────
   const lbData=React.useMemo(()=>_mark('compute:lbData',()=>{
@@ -3069,7 +3140,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // now the auto backstop for exactly the days Ledger doesn't cover.
     const chRows=channelRows.rows||[];
     if(!chRows.length)return null;
-    const sm=allLocs.map(loc=>{
+    const sm=sumLocs.map(loc=>{
       const rows=chRows.filter(r=>r.loc===String(loc));
       const tot=rows.reduce((a,r)=>a+(r.allNetSales||r.sales||0),0);
       if(!tot)return null;
@@ -3078,7 +3149,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       const kiosk=rows.reduce((a,r)=>a+(r.kioskSales||0),0);
       const dt=rows.reduce((a,r)=>a+(r.dtSales||0),0);
       const eatIn=rows.reduce((a,r)=>a+(r.eatInSales||0),0);
-      return{loc,tot,deliv,mop,kiosk,dig:deliv+mop+kiosk,dt,eatIn,org:flLocs.includes(String(loc))?'FL':'OK'};
+      return{loc,tot,deliv,mop,kiosk,dig:deliv+mop+kiosk,dt,eatIn,org:sumFlLocs.includes(String(loc))?'FL':'OK'};
     }).filter(Boolean);
     if(!sm.length)return null;
     const distTot=sm.reduce((a,s)=>a+s.tot,0);
@@ -3091,12 +3162,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const mktPct=(locs,field)=>{const ms=sm.filter(s=>locs.includes(String(s.loc)));const t=ms.reduce((a,s)=>a+s.tot,0);const v=ms.reduce((a,s)=>a+s[field],0);return t>0?v/t:null;};
     return{digitalPct:pct(distDig),delivPct:pct(distDeliv),mopPct:pct(distMop),kioskPct:pct(distKiosk),
       digitalSales:distDig,delivSales:distDeliv,mopSales:distMop,kioskSales:distKiosk,totSales:distTot,
-      okDigPct:mktPct(okLocs,'dig'),flDigPct:mktPct(flLocs,'dig'),
-      okDelivPct:mktPct(okLocs,'deliv'),flDelivPct:mktPct(flLocs,'deliv'),
-      okMopPct:mktPct(okLocs,'mop'),flMopPct:mktPct(flLocs,'mop'),
-      okKioskPct:mktPct(okLocs,'kiosk'),flKioskPct:mktPct(flLocs,'kiosk'),
+      okDigPct:mktPct(sumOkLocs,'dig'),flDigPct:mktPct(sumFlLocs,'dig'),
+      okDelivPct:mktPct(sumOkLocs,'deliv'),flDelivPct:mktPct(sumFlLocs,'deliv'),
+      okMopPct:mktPct(sumOkLocs,'mop'),flMopPct:mktPct(sumFlLocs,'mop'),
+      okKioskPct:mktPct(sumOkLocs,'kiosk'),flKioskPct:mktPct(sumFlLocs,'kiosk'),
       digStoreCount:sm.filter(s=>s.dig>0).length,storeCount:sm.length};
-  }),[channelRows,okLocs,flLocs,allLocs]);
+  }),[channelRows,sumOkLocs,sumFlLocs,sumLocs]);
 
   // ── No data state ─────────────────────────────────────────────
   // noData is false when either manual laborRows OR auto-synced qsrActSummaryRows are present
@@ -3492,11 +3563,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           '▲ '+(STORE_NAMES[r.loc]||r.loc)+' '+(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%')),
         ...moversStrip.down.map((r,i)=>span({key:'d'+i,style:{color:'var(--crit)',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▼ '+(STORE_NAMES[r.loc]||r.loc)+' '+r.salesVsLYPct.toFixed(2)+'%')),
-        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Slowest DT'),
-        ...moversStrip.slowDT.map((r,i)=>span({key:'dt'+i,style:{color:'var(--text2)',whiteSpace:'nowrap'},title:'Average drive-thru until-serve time today'},
+        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only'),
+        // Card 4 (Duet third-check): Lindsay read 211s here vs 245s on the Bullseye. Diffed: this is ONE business day
+        // (the strip's own as-of date, metricDaily oepe); the Bullseye is each store's trailing ~6-wk average
+        // (store.p.oepe). Both are right -- the caption now names this one's window so they can't be read as the same thing.
+        ...moversStrip.slowDT.map((r,i)=>span({key:'dt'+i,style:{color:'var(--text2)',whiteSpace:'nowrap'},title:'Drive-thru OEPE for that single business day only. The Bullseye and store pages show a trailing ~6-week average, which can differ a lot.'},
           '🚗 '+(STORE_NAMES[r.loc]||r.loc)+' '+Math.round(r.dt)+'s')),
-        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'nowrap',marginLeft:'auto'},title:'Stores with net sales below last year today'},
-          moversStrip.behind+' of '+moversStrip.total+' stores behind LY')
+        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'nowrap',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
+          moversBehindLabel(moversStrip))
       ),
 
       // ── ACTION CHECKLIST ───────────────────────────────────────
@@ -3748,8 +3822,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         secs.find(s=>s.id==='intelligence'&&s.on)&&_mark('build:intelligence',()=>((()=>{
           const sl=salesSec,lb=laborSec,fb=fobSec,sv=serviceSec,it=intelSec;
           const noData=!sl&&!lb&&!fb&&!sv;
+          // Badge target text: a REAL target reads "target X"; the hardcoded fallback reads "default target X" (card 13f).
+          const _tgtLabel=(real,val)=>(real?'target ':'default target ')+val;
           // Signal row helper
-          const sigRow=(icon,label,valStr,subStr,col,statusDot,navFn)=>
+          const sigRow=(icon,label,valStr,subStr,col,statusDot,navFn,tgtStr)=>
             div({key:label,style:{display:'flex',alignItems:'center',gap:8,padding:'6px 12px',
               borderBottom:'.5px solid var(--bdr)',cursor:navFn?'pointer':'default'},
               onClick:navFn||undefined},
@@ -3769,7 +3845,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 // whenever ANY data existed, so a plain period total with zero comparison basis
                 // showed "▲ On Track" regardless.
                 statusDot!=null&&div({style:{fontSize:'8px',color:statusDot==='🟢'?'#10b981':statusDot==='🟡'?'#f59e0b':statusDot==='🔴'?'#ef4444':'var(--text3)',fontWeight:700,marginTop:1}},
-                  statusDot==='🟢'?'▲ On Track':statusDot==='🟡'?'△ Watch':statusDot==='🔴'?'⚠ Attention':'— No Data')
+                  // Duet third-check card 13(f), 2026-12-15: a verdict badge names what it was graded
+                  // against (tgtStr) -- "▲ On Track" alone didn't say on track vs what.
+                  (statusDot==='🟢'?'▲ On Track':statusDot==='🟡'?'△ Watch':statusDot==='🔴'?'⚠ Attention':'— No Data')
+                    +(tgtStr&&(statusDot==='🟢'||statusDot==='🟡'||statusDot==='🔴')?' · '+tgtStr:''))
               )
             );
 
@@ -3811,6 +3890,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              dot:SHOW_VSLY_COMP_340
                ?(svLY==null?'—':svLY>=0?'🟢':svLY>=-0.03?'🟡':'🔴')
                :(sl?null:'—'),
+             tgt:SHOW_VSLY_COMP_340?'vs last year':null,
              nav:()=>onOpenModal&&onOpenModal('ranking:t2w')},
             {icon:'👥',label:SHOW_VSLY_COMP_340?'Guest Count vs LY (comp)':'Guest Count (Period)',
              val:SHOW_VSLY_COMP_340
@@ -3824,24 +3904,29 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              dot:SHOW_VSLY_COMP_340
                ?(gcVLY==null?'—':gcVLY>=0?'🟢':gcVLY>=-0.03?'🟡':'🔴')
                :(sl?null:'—'),
+             tgt:SHOW_VSLY_COMP_340?'vs last year':null,
              nav:()=>onOpenModal&&onOpenModal('ranking:gc')},
             {icon:'👷',label:'Labor %',
              val:labor!=null?(labor*100).toFixed(2)+'%':'—',
-             sub:it&&labor!=null?'Target '+((it.laborTgt||0)*100).toFixed(2)+'% · '+(labor-(it.laborTgt||0)>=0?'+':'')+((labor-(it.laborTgt||0))*100).toFixed(2)+'pts vs target'+(it.laborSt>0?' · ⚠ '+it.laborSt+' loc over':''):'No labor data',
+             sub:it&&labor!=null?(it.tgtReal?.labor?'Target ':'Default target ')+((it.laborTgt||0)*100).toFixed(2)+'% · '+(labor-(it.laborTgt||0)>=0?'+':'')+((labor-(it.laborTgt||0))*100).toFixed(2)+'pts vs target'+(it.laborSt>0?' · ⚠ '+it.laborSt+' loc over':''):'No labor data',
              col:labor==null?'var(--text3)':labor>(it?.laborTgt||0.22)+0.02?'#ef4444':labor>(it?.laborTgt||0.22)?'#f59e0b':'#10b981',
              dot:labor==null?'—':labor>(it?.laborTgt||0.22)+0.02?'🔴':labor>(it?.laborTgt||0.22)?'🟡':'🟢',
+             tgt:_tgtLabel(it?.tgtReal?.labor,(((it?.laborTgt)||0.22)*100).toFixed(2)+'%'),
              nav:()=>onOpenModal&&onOpenModal('labor-analytics')},
             {icon:'🥗',label:'Total Food Cost %',
              val:fobFC!=null?(fobFC*100).toFixed(2)+'%':'—',
-             sub:it&&fobFC!=null?'Target '+((it.fobTgt||0)*100).toFixed(2)+'% · '+(fobFC-(it.fobTgt||0)>=0?'+':'')+((fobFC-(it.fobTgt||0))*100).toFixed(2)+'pts vs target'+(fb?.unexplained>0.001?' · ❓ Unexplained: '+(fb.unexplained*100).toFixed(2)+'%':''):'Load FOB data',
+             sub:it&&fobFC!=null?(it.tgtReal?.fob?'Target ':'Default target ')+((it.fobTgt||0)*100).toFixed(2)+'% · '+(fobFC-(it.fobTgt||0)>=0?'+':'')+((fobFC-(it.fobTgt||0))*100).toFixed(2)+'pts vs target'+(fb?.unexplained>0.001?' · ❓ Unexplained: '+(fb.unexplained*100).toFixed(2)+'%':''):'Load FOB data',
              col:fobFC==null?'var(--text3)':fobFC>(it?.fobTgt||0.279)+0.005?'#ef4444':fobFC>(it?.fobTgt||0.279)?'#f59e0b':'#10b981',
              dot:fobFC==null?'—':fobFC>(it?.fobTgt||0.279)+0.005?'🔴':fobFC>(it?.fobTgt||0.279)?'🟡':'🟢',
+             tgt:_tgtLabel(it?.tgtReal?.fob,(((it?.fobTgt)||0.279)*100).toFixed(2)+'%'),
              nav:()=>onOpenModal&&onOpenModal('fob-analysis')},
             {icon:'🎯',label:'Forecast Accuracy (MAPE)',
              val:mape!=null?mape.toFixed(2)+'%':'—',
-             sub:mape!=null?(projSec.locked||0)+'/'+allLocs.length+' committed · '+(projSec.locked===allLocs.length?'All projections committed':'Commits pending')+'  · Model health: 🟢'+projSec.health.green+' 🟡'+projSec.health.yellow+' 🔴'+projSec.health.red:'Run Dialed-In calibration to compute MAPE',
+             sub:mape!=null?(projSec.locked||0)+'/'+allLocs.length+' committed · '+(projSec.locked===allLocs.length?'All projections committed':'Commits pending')+'  · Model health: 🟢'+projSec.health.green+' 🟡'+projSec.health.yellow+' 🔴'+projSec.health.red+(projSec.health.unscored?' ('+projSec.health.unscored+' of '+allLocs.length+' not scored: '+projSec.health.unscoredNames+')':''):'Run Dialed-In calibration to compute MAPE',
              col:mape==null?'var(--text3)':mape<5?'#10b981':mape<8?'#f59e0b':'#ef4444',
              dot:mape==null?'—':mape<5?'🟢':mape<8?'🟡':'🔴',
+             // MAPE thresholds are the fixed ones in col/dot above: green < 5%, watch < 8%, else attention.
+             tgt:'target < 5.00% MAPE (watch < 8%)',
              nav:()=>onOpenModal&&onOpenModal('forecast-reports')}, // dispatch #106 Phase B: fcst-accuracy merged into forecast-reports
             // Panel-disagreement audit (2026-12-15): `oepe` here is serviceSec.oepe, sourced
             // from the "OEPE W/O Parked" column everywhere in the app (parsers/index.js) — the
@@ -3851,9 +3936,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             // put true OEPE at 174.2s against this tile's own ~162s for the same days.
             oepe!=null&&{icon:'⚡',label:'OEPE (w/o Parked)',
              val:Math.round(oepe)+'s',
-             sub:it?'Target '+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
+             sub:it?(it.tgtReal?.oepe?'Target ':'Default target ')+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
              col:oepe<(it?.oepeTgt||140)?'#10b981':oepe<(it?.oepeTgt||140)+15?'#f59e0b':'#ef4444',
              dot:oepe<(it?.oepeTgt||140)?'🟢':oepe<(it?.oepeTgt||140)+15?'🟡':'🔴',
+             tgt:_tgtLabel(it?.tgtReal?.oepe,Math.round(it?.oepeTgt||140)+'s'),
              nav:()=>onOpenModal&&onOpenModal('ranking:oepe')},
           ].filter(Boolean);
 
@@ -3893,7 +3979,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             ),
             !collapsedSecs['intelligence']&&h(React.Fragment,null,
             // Signal rows
-            div(null,...signals.map(s=>sigRow(s.icon,s.label,s.val,s.sub,s.col,s.dot,s.nav))),
+            div(null,...signals.map(s=>sigRow(s.icon,s.label,s.val,s.sub,s.col,s.dot,s.nav,s.tgt))),
             // Footer — clickable alert chips
             !noData&&it&&it.storeAlerts.length>0&&div({style:{padding:'6px 12px',borderTop:'.5px solid var(--bdr)',
               background:'var(--surf2)',display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}},
@@ -3945,7 +4031,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         // "distribution." Hidden rather than shown empty of the comparison that's the whole
         // point of either component.
         viewAsAltitude!=='store'&&secs.find(s=>s.id==='patch-heatmap'&&s.on)&&div({ key: 'patch-heatmap', style: { gridColumn: '1 / -1' } },
-          h(PatchHeatmap, { ds, stores, settings, onOpenStore, onCoachingSaved, onPayEventSaved })),
+          h(PatchHeatmap, { ds, stores, onOpenStore, onCoachingSaved, onPayEventSaved })),
 
         // #274 — Bullseye: distribution-gestalt companion to the heatmap above (gestalt, not
         // lookup — see the component's own header).
@@ -3975,7 +4061,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               div({style:{display:'flex',justifyContent:'center',gap:4}},
                 [['🟢',projSec.health.green,'≥75'],['🟡',projSec.health.yellow,'50-74'],['🔴',projSec.health.red,'<50']].map(([e,n,range])=>
                   span({key:e,style:{fontSize:'10px'},title:e+' = '+n+' stores scoring '+range},e+n)
-                )
+                ),
+                projSec.health.unscored>0&&span({key:'unscored',style:{fontSize:'10px'},title:'Not scored (new store / too little history): '+projSec.health.unscoredNames},'⚪'+projSec.health.unscored)
               ),
               div({style:{fontSize:'8px',color:'var(--text3)',letterSpacing:'.5px',textTransform:'uppercase',marginTop:2}},'Model Health ⓘ')
             )
@@ -4014,7 +4101,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           // ── 6-week sparkline trend ──────────────────────────────
           weeklyTrend.some(w=>w.sales>0)&&div({style:{padding:'8px 12px 10px',borderTop:'.5px solid var(--bdr)'}},
             div({style:{fontSize:'8px',color:'var(--text3)',letterSpacing:'.5px',textTransform:'uppercase',marginBottom:4}},
-              '6-Week District Sales Trend'),
+              '6-Week District Sales Trend'+(weeklyTrend[weeklyTrend.length-1]&&weeklyTrend[weeklyTrend.length-1].partial?' · latest bar = this week to date':'')),
             (()=>{
               const maxS=Math.max(...weeklyTrend.map(w=>w.sales).filter(x=>x>0))||1;
               const bw=34,gap=6,tot=weeklyTrend.length;
@@ -4042,7 +4129,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                     // Item 5, same pass: shared fmtCompact$ instead of a local no-decimal K.
                     wk.sales>0&&h('text',{x:x+bw/2,y:y-2,textAnchor:'middle',fontSize:'9',fontWeight:'700',style:{fill:'var(--text)'}},
                       fmtCompact$(wk.sales)),
-                    h('text',{x:x+bw/2,y:dateY,textAnchor:'middle',fontSize:'6',style:{fill:'var(--text2)'}},
+                    // textLength pins a long label ("Dec 9 WTD") inside its 34-unit bar instead of clipping/overlapping its neighbour.
+                    h('text',{x:x+bw/2,y:dateY,textAnchor:'middle',fontSize:'6',style:{fill:'var(--text2)'},
+                      ...((wk.label||'').length>7?{textLength:bw-2,lengthAdjust:'spacingAndGlyphs'}:{})},
                       wk.label||'—'),
                     wk.vsLY!=null&&h('text',{x:x+bw/2,y:vsLYY,textAnchor:'middle',fontSize:'8',fontWeight:'600',
                       fill:wk.vsLY>=0?'#10b981':'var(--crit)'},
@@ -4263,14 +4352,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               {label:'T-Red After Count',val:ctrlSec.tRedACnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low',unavailable:!ctrlSec.hasTRed},
               {label:'T-Red Before %',val:ctrlSec.tRedBPct,ok:ctrlSec.okTRedBPct,fl:ctrlSec.flTRedBPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low',unavailable:!ctrlSec.hasTRed},
               {label:'Promo/Disc %',val:ctrlSec.promoPct,ok:ctrlSec.okPromoPct,fl:ctrlSec.flPromoPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
-              {label:'Cash O/S %',val:ctrlSec.cashOSPct,ok:ctrlSec.okCashOSPct,fl:ctrlSec.flCashOSPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
-              {label:'Cash O/S $',val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>(v<0?'(':'')+'$'+Math.abs(v).toFixed(2)+(v<0?')':''),goodDir:'low'},
+              {label:'Cash O/S %'+(ctrlSec.cashWindow?' · '+ctrlSec.cashWindow:''),val:ctrlSec.cashOSPct,ok:ctrlSec.okCashOSPct,fl:ctrlSec.flCashOSPct,fmt:v=>((v||0)*100).toFixed(2)+'%',goodDir:'low'},
+              {label:'Cash O/S $'+(ctrlSec.cashWindow?' · '+ctrlSec.cashWindow:''),val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>(v<0?'(':'')+'$'+Math.abs(v).toFixed(2)+(v<0?')':''),goodDir:'low'},
               {label:'Cash Refunds',val:ctrlSec.cashRefCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
               {label:'POS Overrings',val:ctrlSec.overringCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
-              {label:'OT Hours',val:ctrlSec.otHrs,ok:null,fl:null,fmt:v=>(v||0).toFixed(1)+'h',goodDir:'low'},
+              // 'OT Hours' used to repeat here as a 2nd row (Duet third-check card 13(b), 2026-12-15:
+              // 161.4h under Labor Metrics vs 0.0h down here on the SAME tile). Two different sums --
+              // Labor Metrics falls back ctrlRows -> labInRange when the Controls sheet carries no OT
+              // (laborSec.otHrs), this row read ctrlRows only (ctrlSec.otHrs = 0). OT is a labor
+              // metric, so the one shown (and the one that has the labInRange fallback) is the Labor
+              // Metrics cell above; ctrlSec.otHrs stays on the memo for any other reader.
             ].map((row,i)=>
               div({key:i,style:{display:'flex',alignItems:'center',gap:8,padding:'3px 0',
-                borderBottom:i<8?'.5px solid var(--bdr)':'none'}},
+                borderBottom:i<7?'.5px solid var(--bdr)':'none'}},
                 div({style:{fontSize:'9px',color:'var(--text3)',width:130,flexShrink:0}},row.label),
                 div({style:{fontSize:'10px',fontFamily:'var(--mono)',fontWeight:600,
                   color:row.unavailable?'var(--text3)':'var(--text)',width:64}},
@@ -4397,8 +4491,13 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   digitalSec.digitalSales>0?f$(Math.round(digitalSec.digitalSales)):'--'),
                 div({style:{fontSize:'8px',color:'var(--text3)',letterSpacing:'.5px',
                   textTransform:'uppercase',marginTop:2}},'Digital Revenue'),
-                div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2}},
-                  'of '+f$(Math.round(digitalSec.totSales))+' total'),
+                // Card 4 (Duet third-check): "Net Sales $1,966,602" (Home) vs this "of $1,957,434 total" over the SAME
+                // date range. Diffed: Net Sales walks metric-source.js's full 'sales' chain (DAR -> LifeLenz -> manual);
+                // this denominator is the Sales Ledger / Sales Mix "All Net Sales" column (channelRows) -- a
+                // different source, so a small gap is expected. Said in plain words instead of an unlabeled "total".
+                div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2},
+                  title:'Channel-mix basis: the Sales Ledger / Sales Mix All-Net-Sales column for the selected range. The Net Sales tile uses the DAR sales chain over the same range, so the two can differ slightly.'},
+                  'of '+f$(Math.round(digitalSec.totSales))+' channel-mix sales (Ledger/Sales Mix basis)'),
                 div({style:{fontSize:'8px',color:'rgba(96,165,250,.6)',marginTop:2}},
                   digitalSec.digStoreCount+'/'+digitalSec.storeCount+' stores reporting digital')
               )
@@ -4481,19 +4580,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             {label:'Service',short:'OEPE (w/o Park)',icon:'⚡',angle:342,
               score:serviceSec?.oepe?clamp((intelSec?.oepeTgt||140)/serviceSec.oepe,0,1):0.5,
               display:serviceSec?.oepe?Math.round(serviceSec.oepe)+'s':'—',
-              hint:'Target: ≤'+Math.round(intelSec?.oepeTgt||140)+'s OEPE (w/o Parked)'},
+              hint:(intelSec?.tgtReal?.oepe?'Target: ≤':'Default target: ≤')+Math.round(intelSec?.oepeTgt||140)+'s OEPE (w/o Parked)'},
             {label:'Labor',short:'Labor%',icon:'👥',angle:54,
               score:laborSec?.laborPct?clamp((intelSec?.laborTgt||0.22)/Math.max(0.01,laborSec.laborPct),0,1):0.5,
               display:laborSec?.laborPct?((laborSec.laborPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤'+((intelSec?.laborTgt||0.22)*100).toFixed(2)+'% labor'},
+              hint:(intelSec?.tgtReal?.labor?'Target: ≤':'Default target: ≤')+((intelSec?.laborTgt||0.22)*100).toFixed(2)+'% labor'},
             {label:'T-Reds',short:'T-Red',icon:'🔒',angle:126,
               score:ctrlSec?.tRedAPct?clamp((intelSec?.tRedTgt||0.003)/Math.max(0.001,ctrlSec.tRedAPct),0,1):0.5,
               display:ctrlSec?.tRedAPct?((ctrlSec.tRedAPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤'+((intelSec?.tRedTgt||0.003)*100).toFixed(2)+'% T-Red After'},
+              hint:(intelSec?.tgtReal?.tred?'Target: ≤':'Default target: ≤')+((intelSec?.tRedTgt||0.003)*100).toFixed(2)+'% T-Red After'},
             {label:'FOB',short:'FOB%',icon:'🍟',angle:198,
               score:fobSec?.fobPct?clamp((intelSec?.fobBaseTgt||0.04)/Math.max(0.005,fobSec.fobPct),0,1):0.5,
               display:fobSec?.fobPct?((fobSec.fobPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤'+((intelSec?.fobBaseTgt||0.04)*100).toFixed(2)+'% FOB'},
+              hint:(intelSec?.tgtReal?.fobBase?'Target: ≤':'Default target: ≤')+((intelSec?.fobBaseTgt||0.04)*100).toFixed(2)+'% FOB'},
           ];
           const overallScore=Math.round(METRICS.reduce((a,m)=>a+m.score,0)/METRICS.length*100);
           const scoreClr=overallScore>=75?'#10b981':overallScore>=50?'var(--warn)':'var(--crit)';
@@ -4567,7 +4666,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 ...METRICS.map((m,i)=>barRow(m,i,false)),
                 div({style:{marginTop:8,paddingTop:8,borderTop:'.5px solid var(--bdr)',
                   display:'flex',justifyContent:'space-between',alignItems:'center'}},
-                  div({style:{fontSize:'9px',color:'var(--text3)'}},'Overall District Health'),
+                  div({style:{fontSize:'9px',color:'var(--text3)'},title:'Average of the five District Pulse metrics above, each scored vs target over the date range selected up top. District View\'s "District Score" is a different measure: the average store Ops+Controls score over a trailing ~4-6 week window.'},'Overall District Health · 5 metrics vs target · '+(dateRange&&dateRange.label?dateRange.label:'selected range')),
                   div({style:{fontSize:'14px',fontWeight:800,fontFamily:'monospace',color:scoreClr}},overallScore+'/100')
                 )
               ),
@@ -4580,7 +4679,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                     textTransform:'uppercase'}},'🎯 Overall'),
                   div({style:{fontSize:'22px',fontWeight:800,marginTop:4,fontFamily:'monospace',color:scoreClr}},
                     overallScore,span({style:{fontSize:'10px',color:'var(--text3)',fontWeight:600}},'/100')),
-                  div({style:{fontSize:'7px',color:'var(--text3)',marginTop:3}},'composite — see breakdown')
+                  div({style:{fontSize:'7px',color:'var(--text3)',marginTop:3}},'composite of 5 metrics vs target · '+(dateRange&&dateRange.label?dateRange.label:'selected range'))
                 )
               ),
               pulseView==='gauge'&&div({style:{display:'flex',gap:16,alignItems:'center',flexWrap:'wrap'}},
@@ -4599,7 +4698,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                       div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2}},'/ 100')
                     )
                   ),
-                  div({style:{fontSize:'9px',fontWeight:700,color:'var(--text2)',marginTop:4}},'Overall District Health')
+                  div({style:{fontSize:'9px',fontWeight:700,color:'var(--text2)',marginTop:4}},'Overall District Health'),
+                  div({style:{fontSize:'8px',color:'var(--text3)'}},'5 metrics vs target · '+(dateRange&&dateRange.label?dateRange.label:'selected range'))
                 ),
                 div({style:{flex:1,minWidth:220}},
                   ...METRICS.map((m,i)=>barRow(m,i,true))

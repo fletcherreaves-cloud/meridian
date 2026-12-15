@@ -10,7 +10,7 @@ import { matchedVsLY } from '../engine/vs-ly.js';
 import { groupEventRanges } from '../engine/events-import.js';
 import { shiftDays } from '../engine/trading-days.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, EVENT_TYPES, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, EVENT_TYPES, supervisorGroups, activeStoreLocs, activeStoreCount } from '../constants.js';
 import { supabase, loadEomCountStatus, loadLaborRows, loadQsrActSummary } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
@@ -197,14 +197,14 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
   const groups = useMemo(() => { try { return supervisorGroups() || {}; } catch { return {}; } }, []);
   // {loc} shape only — LocationSelector derives state/patch from INV_ORG_COORDS itself (same
   // report-subscriptions.js pattern).
-  const locSelectorStores = useMemo(() => Object.keys(STORE_NAMES).map(loc => ({ loc })), []);
+  const locSelectorStores = useMemo(() => activeStoreLocs().map(loc => ({ loc })), []);
   const locs = useMemo(() => {
     if (scope.startsWith('grp:')) return (groups[scope.slice(4)] || []).map(l => String(l).replace(/^0+/, ''));
-    return Object.keys(STORE_NAMES).filter(l =>
+    return activeStoreLocs().filter(l =>
       scope === 'all' ? true : scope === 'ok' ? (INV_ORG_COORDS[l] || {}).state === 'OK'
         : scope === 'fl' ? (INV_ORG_COORDS[l] || {}).state === 'FL' : l === scope);
   }, [scope, groups]);
-  const scopeLabel = scope === 'all' ? ('All ' + Object.keys(STORE_NAMES).length + ' stores') : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
+  const scopeLabel = scope === 'all' ? ('All ' + activeStoreCount() + ' stores') : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
     : scope.startsWith('grp:') ? ('Patch: ' + scope.slice(4) + ' (' + locs.length + ')') : (sName(scope) || scope);
 
   const range = useMemo(() => {

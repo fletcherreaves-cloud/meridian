@@ -6,7 +6,7 @@
 // communication, not a one-off export. Print/CSV follow the same printHtml pattern smart-
 // targets.js and the One-Pager panels already use (see utils/print-html.js).
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { escapeHtml } from '../utils/fmt.js';
@@ -15,7 +15,7 @@ import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet } 
 import {
   TREND_REPORT_METRICS, findTrendMetric, fmtTrendValue, trendReportPeriods,
   computeTrendReport, rankFilterRows, RANK_MODES, scopeSummaryPeriods, computeScopeSummary,
-  scopeSummaryFetchDaysBack,
+  scopeSummaryFetchDaysBack, fmtCompPct,
 } from '../engine/trend-report.js';
 
 const h = React.createElement;
@@ -24,7 +24,7 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',
@@ -180,12 +180,22 @@ function printReport(metric, sections, scopeLabel) {
 // also send this out in the same email"). Fixed Combined/OK/FL scopes x [Sales/GC/Labor/FOB]
 // columns x [3 trailing complete months, current MTD] rows -- reproduces the reference exactly,
 // a compact scorecard rather than the per-store drill-down above.
+// `comp: true` columns are year-over-year comps: HEADLINE is the comparable-store comp (signed),
+// with `allLine` (engine's allStoresCompLine) as a labeled second line so the all-stores figure
+// still ties to the Operations Report. Labor/FOB are levels (true sum/sum), unsigned, unchanged.
 const SUMMARY_COLS = [
-  { key: 'salesPct', label: 'Sales' },
-  { key: 'gcPct', label: 'GC' },
+  { key: 'salesPct', label: 'Sales comp', comp: true, allLine: 'salesAllLine', allPct: 'salesAllPct' },
+  { key: 'gcPct', label: 'GC comp', comp: true, allLine: 'gcAllLine', allPct: 'gcAllPct' },
   { key: 'laborPct', label: 'Labor' },
   { key: 'fobPct', label: 'FOB' },
 ];
+const fmtSummaryCell = (c, r) => (c.comp ? fmtCompPct(r[c.key]) : fmtTrendValue(r[c.key], 'pct'));
+
+// Plain-words explanation shown under the table, in print, and in tooltips -- the number AND what it
+// means (project voice rule). Keep the wording in ONE place so screen/print/CSV agree.
+const COMP_NOTE = 'Sales comp and GC comp are same-store: only store-days with real sales both this year and on the same date last year count, ' +
+  'so a store with no last-year base, or no sales this year, is kept out of the headline (a closed store still counts for the days it traded). The small line under each is every store, including those ' +
+  'without a last-year base, and matches the Operations Report sales/guest-count totals when the same stores and days are included.';
 
 function ScopeSummaryTable({ title, rows }) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 'var(--rl)', overflow: 'hidden' } },
@@ -194,11 +204,13 @@ function ScopeSummaryTable({ title, rows }) {
       h('table', { style: { width: '100%', minWidth: 420, borderCollapse: 'collapse', fontSize: 12 } },
         h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
           h('th', { style: { textAlign: 'left', padding: '6px 10px', color: 'var(--text2)' } }, 'Month'),
-          ...SUMMARY_COLS.map(c => h('th', { key: c.key, style: { textAlign: 'right', padding: '6px 10px', color: 'var(--text2)' } }, c.label)),
+          ...SUMMARY_COLS.map(c => h('th', { key: c.key, title: c.comp ? COMP_NOTE : undefined, style: { textAlign: 'right', padding: '6px 10px', color: 'var(--text2)' } }, c.label)),
         )),
         h('tbody', null, ...rows.map(r => h('tr', { key: r.key, style: { borderTop: '.5px solid var(--bdr)' } },
           h('td', { style: { padding: '5px 10px', fontWeight: 700, color: 'var(--text)' } }, r.label),
-          ...SUMMARY_COLS.map(c => h('td', { key: c.key, style: { padding: '5px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text)' } }, fmtTrendValue(r[c.key], 'pct'))),
+          ...SUMMARY_COLS.map(c => h('td', { key: c.key, style: { padding: '5px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text)' } },
+            fmtSummaryCell(c, r),
+            c.comp && r[c.allLine] && div({ 'data-testid': 'all-stores-line', style: { fontSize: 9.5, fontWeight: 400, color: 'var(--text3)', whiteSpace: 'nowrap' } }, r[c.allLine]))),
         ))),
       ),
     ),
@@ -209,8 +221,10 @@ function exportSummaryCSV(scopeTables) {
   const lines = [`Performance Trends — Email Summary`, ''];
   for (const { title, rows } of scopeTables) {
     lines.push(title);
-    lines.push('Month,' + SUMMARY_COLS.map(c => c.label).join(','));
-    for (const r of rows) lines.push([r.label, ...SUMMARY_COLS.map(c => fmtTrendValue(r[c.key], 'pct'))].join(','));
+    // Headline comps + the all-stores comps as their own columns, so the export carries both.
+    const allCols = SUMMARY_COLS.filter(c => c.comp);
+    lines.push('Month,' + SUMMARY_COLS.map(c => c.label).join(',') + ',' + allCols.map(c => c.label.replace(' comp', ' all stores')).join(','));
+    for (const r of rows) lines.push([r.label, ...SUMMARY_COLS.map(c => fmtSummaryCell(c, r)), ...allCols.map(c => fmtCompPct(r[c.allPct]))].join(','));
     lines.push('');
   }
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
@@ -226,18 +240,18 @@ function printSummary(scopeTables) {
     <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px">
       <thead><tr><th colspan="${SUMMARY_COLS.length + 1}" style="text-align:left;background:#4472c4;color:#fff;padding:6px 10px">${escapeHtml(title)}</th></tr>
       <tr style="background:#dbe5f1"><th style="text-align:left;padding:5px 8px;border:1px solid #ccc">Month</th>${SUMMARY_COLS.map(c => `<th style="text-align:right;padding:5px 8px;border:1px solid #ccc">${escapeHtml(c.label)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map(r => `<tr><td style="padding:4px 8px;border:1px solid #ccc;font-weight:700">${escapeHtml(r.label)}</td>${SUMMARY_COLS.map(c => `<td style="text-align:right;padding:4px 8px;border:1px solid #ccc">${fmtTrendValue(r[c.key], 'pct')}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tbody>${rows.map(r => `<tr><td style="padding:4px 8px;border:1px solid #ccc;font-weight:700">${escapeHtml(r.label)}</td>${SUMMARY_COLS.map(c => `<td style="text-align:right;padding:4px 8px;border:1px solid #ccc">${fmtSummaryCell(c, r)}${c.comp && r[c.allLine] ? `<div style="font-size:10px;font-weight:400;color:#666">${escapeHtml(r[c.allLine])}</div>` : ''}</td>`).join('')}</tr>`).join('')}</tbody>
     </table>`).join('');
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Performance Trends — Email Summary</title>
     <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;padding:24px}</style>
-    </head><body><h1 style="font-size:18px;margin:0 0 12px">Performance Trends — Email Summary</h1>${tablesHtml}</body></html>`;
+    </head><body><h1 style="font-size:18px;margin:0 0 12px">Performance Trends — Email Summary</h1>${tablesHtml}<p style="font-size:11px;color:#666">${escapeHtml(COMP_NOTE)}</p></body></html>`;
   import('../utils/print-html.js').then(m => m.printHtml(html));
 }
 
-export function TrendReportPanel({ ds, stores, onClose }) {
+export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   const { useState, useMemo, useEffect } = React;
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_STORES used to be a
-  // module-level Object.keys(STORE_NAMES) constant regardless of the `stores` prop, so the
+  // module-level activeStoreLocs() constant regardless of the `stores` prop, so the
   // location picker (and the 'all'/summary rollups it defaults to) could reach any store in the
   // company even while an admin was simulating a lower role's narrower scope. Derive from the
   // `stores` prop instead -- identical to the full company list for a real, unscoped login.
@@ -328,10 +342,10 @@ export function TrendReportPanel({ ds, stores, onClose }) {
   const flLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), [allLocs]);
   const summaryPeriods = useMemo(() => scopeSummaryPeriods(), []);
   const scopeTables = useMemo(() => ([
-    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods) },
-    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods) },
-    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods) },
-  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods]);
+    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods, { closedLocs }) },
+    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK') }) },
+    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL') }) },
+  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
 
   return h(RoutePanelShell, {
     icon: '📈',
@@ -375,8 +389,9 @@ export function TrendReportPanel({ ds, stores, onClose }) {
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
           ...scopeTables.map(t => h(ScopeSummaryTable, { key: t.title, ...t })),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
-            'Sales and GC are a genuine calendar-year-over-year comp — this period\'s real total vs. the exact same date range ' +
-            'one year earlier, both summed independently (never a matched-weekday/364-day-shifted shadow field). ' +
+            COMP_NOTE + ' ' +
+            'Both are a genuine calendar-year-over-year comp — this period vs. the exact same date range one year earlier, ' +
+            'summed from real per-day rows (never a matched-weekday/364-day-shifted shadow field). ' +
             'Labor % and FOB % are a true Σnumerator ÷ Σdenominator across each period, not an average of daily percentages.')
         )
       : (detailLoading || detailRows == null)

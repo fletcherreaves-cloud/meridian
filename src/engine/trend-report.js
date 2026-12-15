@@ -12,6 +12,7 @@
 // primitives Trend Explorer, Signals and the At-A-Glance tiles already read for these fields.
 import { metricRate, metricSeries, metricDirection } from './metric-source.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
+import { locsForWindow } from '../constants.js';
 
 const _iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
@@ -160,8 +161,9 @@ export function computeTrendReport(ds, metric, locs, periods) {
 // spec), because it reproduces the owner's actual reference table exactly rather than reusing
 // the drill-down's periods for convenience.
 //
-// Sales/GC are vs-LY comps, computed as two INDEPENDENT calendar-range sums (this period's raw
-// total vs. the exact same month/day range one year earlier), never engine/vs-ly.js's
+// Sales/GC are vs-LY comps. HEADLINE = comparable stores only (periodComparableComp, 2026-12-15);
+// the all-stores comp is kept as a labeled second line. Both are computed from calendar-range sums
+// (this period's raw total vs. the exact same month/day range one year earlier), never engine/vs-ly.js's
 // matchedVsLY. That's a deliberate reversal of the first version of this feature (owner-caught
 // bug, 2026-09-14): matchedVsLY sums each DAY against ITS OWN 364-day-back/matched-weekday
 // value (qsr_daily_activity_rollup's `ly_product_sales`/`ly_transactions` shadow fields) --
@@ -205,6 +207,106 @@ export function periodRealComp(rows, locs, range, field) {
   const ly = sumFieldInRange(rows, locs, lyRange, field);
   if (!cur.n || !ly.n || ly.sum <= 0) return null;
   return { cur: cur.sum, ly: ly.sum, pct: (cur.sum - ly.sum) / ly.sum };
+}
+
+// ── Comparable-store comp (owner-approved 2026-12-15, Pass decision dec-trends-comp-store-basis) ──
+// periodRealComp above is the ALL-STORES comp: this period's real total vs the same date range a
+// year earlier, summed independently. It therefore counts store-days that have NO last-year base --
+// a new store (Ponce de Leon, open 2026-03-13) and a relocation (new Lindsay 44689, open
+// 2026-11-16) add current dollars against nothing, and a closed store (old Lindsay 18213, closed
+// 2026-11-10) leaves last-year dollars against nothing. Measured on the owner's Operations Reports:
+// Nov Sales all-stores +2.42% vs comparable +0.20%, GC -1.30% vs -3.26%; Dec 1-14 Sales +4.22% vs
+// +1.41%, GC -0.23% vs -2.86% (about $216K of December current sales has no LY base, ~2.8 pts).
+//
+// DEFINITION OF "COMPARABLE" (documented in memory/finding-trends-comp-store-basis-2026-12-15.md):
+//   A store-day counts toward the comp ONLY when BOTH the current day AND the same calendar date one
+//   year earlier carry real data (> 0) for that field, in the one row stream the caller passes in.
+//   Both legs of the ratio are summed over exactly those store-days, so numerator and denominator
+//   always cover the identical stores and dates.
+// Why this and not "store open >= 13 months": (1) it is the SAME rule engine/vs-ly.js's matchedVsLY
+// already applies ("a day counts on BOTH sides only when it has real data this year AND a
+// comparable last-year value") and the rule the owner's matched-day figures were measured with --
+// the workbook-derived +0.20% / -3.26% / +1.41% / -2.86% are this rule exactly; (2) it needs no
+// configuration (settings.storeOpenDates is empty by default in constants.js, so an open-date rule
+// would silently do nothing until someone filled it in); (3) it also handles a closed store
+// correctly -- after a store closes its current day is 0, so those days drop out instead of
+// dragging the comp with last-year dollars that have no current twin.
+// Why NOT a call to matchedVsLY itself: that function pairs each day with the 364-day-back
+// (matched-WEEKDAY) value from `ds`'s ly_* shadow fields, which is precisely what the 2026-09-14
+// owner-caught bug removed from this table (a calendar month must compare to the real prior-year
+// calendar month, not a weekday-shifted set of days), and it reads `ds`, which only holds ~60 days.
+// So this reuses matchedVsLY's RULE (both sides real, > 0) on THIS table's own calendar-date PAIRING
+// and its own full-year row stream -- one rule, not a third competing definition.
+//
+// A closed store's in-window days still count (it is just another loc in `locs` whose rows exist);
+// nothing here consults storeLifecycle or any active-roster filter -- totals include a store for the
+// days it traded, and only the CALLER's `locs` list decides who is in scope.
+//
+// Returns {cur, ly, pct, days, stores, noLyLocs, noCurLocs, excludedDays, excludedCur, all}:
+//   cur/ly/pct -- the comparable-store comp (pct null when no store-day is comparable)
+//   days/stores -- how many store-days / stores that comp rests on
+//   noLyLocs -- stores with current data in the window but NO comparable day (new/relocated)
+//   noCurLocs -- stores with last-year data but NO current data in the window (closed)
+//   excludedDays/excludedCur -- current-side store-days (and their $/GC) left out as non-comparable
+//   all -- periodRealComp's all-stores comp for the same range, unchanged, or null
+export function periodComparableComp(rows, locs, range, field) {
+  const lyRange = { s: shiftYearBack(range.s), e: shiftYearBack(range.e) };
+  const locSet = new Set((locs || []).map(String));
+  const curBy = {}, lyBy = {};
+  for (const r of (rows || [])) {
+    if (!r || r[field] == null || !r.date) continue;
+    const L = String(r.loc);
+    if (!locSet.has(L)) continue;
+    const d = r.date instanceof Date ? _iso(r.date) : String(r.date).slice(0, 10);
+    const bucket = d >= range.s && d <= range.e ? curBy : (d >= lyRange.s && d <= lyRange.e ? lyBy : null);
+    if (!bucket) continue;
+    if (!bucket[L]) bucket[L] = {};
+    bucket[L][d] = (bucket[L][d] || 0) + r[field];
+  }
+  let cur = 0, ly = 0, days = 0, excludedDays = 0, excludedCur = 0;
+  const matchedStores = new Set(), noLyLocs = [], noCurLocs = [];
+  for (const L of Object.keys(curBy)) {
+    let hasCur = false, hasMatch = false;
+    for (const d of Object.keys(curBy[L])) {
+      const v = curBy[L][d];
+      if (!(v > 0)) continue;
+      hasCur = true;
+      const l = lyBy[L] ? lyBy[L][shiftYearBack(d)] : null;
+      if (l > 0) { cur += v; ly += l; days++; hasMatch = true; }
+      else { excludedDays++; excludedCur += v; }
+    }
+    if (hasMatch) matchedStores.add(L);
+    else if (hasCur) noLyLocs.push(L);
+  }
+  for (const L of Object.keys(lyBy)) {
+    const hasLy = Object.keys(lyBy[L]).some(d => lyBy[L][d] > 0);
+    const hasCur = curBy[L] && Object.keys(curBy[L]).some(d => curBy[L][d] > 0);
+    if (hasLy && !hasCur) noCurLocs.push(L);
+  }
+  const all = periodRealComp(rows, locs, range, field);
+  return {
+    cur, ly, pct: days > 0 && ly > 0 ? (cur - ly) / ly : null, days, stores: matchedStores.size,
+    noLyLocs: noLyLocs.sort(), noCurLocs: noCurLocs.sort(), excludedDays, excludedCur, all,
+  };
+}
+
+// Signed percent for a comp ("+0.20%" / "-3.26%"), 2 decimals like fmtTrendValue's pct. A comp is
+// a change, so the sign is part of the answer; Labor %/FOB % are levels and stay unsigned.
+export function fmtCompPct(v) {
+  if (v == null || isNaN(v)) return '—';
+  const p = v * 100;
+  return (p > 0 ? '+' : '') + p.toFixed(2) + '%';
+}
+
+// The one-line, plain-words second line under a comp headline: the all-stores figure (so it still
+// ties to the Operations Report) plus WHY it differs. e.g.
+//   "All stores (incl. 2 without last-year, 1 with no sales this year): +4.22%"
+export function allStoresCompLine(comp) {
+  if (!comp || !comp.all) return null;
+  const bits = [];
+  if (comp.noLyLocs.length) bits.push(`${comp.noLyLocs.length} without last-year`);
+  if (comp.noCurLocs.length) bits.push(`${comp.noCurLocs.length} with no sales this year`);
+  return `All stores${bits.length ? ' (incl. ' + bits.join(', ') + ')' : ''}: ${fmtCompPct(comp.all.pct)}`;
 }
 
 // How many days of qsr_daily_activity_rollup history (via loadQsrActSummary(daysBack)) the
@@ -251,17 +353,38 @@ export function scopeSummaryPeriods(asOf = lastClosedBusinessDay()) {
 // year of history a real calendar-YoY comp needs for the OLDEST of the 3 trailing months. The
 // view fetches its own broader window (scopeSummaryFetchDaysBack) once, on entering this mode,
 // and passes the result in here.
-export function computeScopeSummary(ds, actRows, locs, periods) {
+//
+// `extra.closedLocs` (Duet card 5 review): `locs` is the ACTIVE roster. A store that closed mid-window still
+// traded part of it, and the all-stores line must tie to the Operations Report, which includes those days -- so
+// per PERIOD the locs are widened with any closed store that was open on some day of that period
+// (constants.js locsForWindow). The comparable headline is unaffected (a closed store has no this-year days in a
+// later window, and in an earlier one its same-store days count exactly as they always did).
+export function computeScopeSummary(ds, actRows, activeLocs, periods, extra) {
   const laborMetric = findTrendMetric('laborPct');
   const fobMetric = findTrendMetric('fobPct');
   return periods.map(period => {
     const range = { s: period.s, e: period.e };
-    const salesComp = periodRealComp(actRows, locs, range, 'sales');
-    const gcComp = periodRealComp(actRows, locs, range, 'gc');
+    // A comp has TWO legs: a closed store that traded in the window (this-year leg) OR in the same dates last year
+    // (LY leg -- old Lindsay's December LY dollars are in the Operations Report's LY column even though it has no
+    // December sales). Either way it is part of the all-stores line, so widen with both windows.
+    const lyS = shiftYearBack(period.s), lyE = shiftYearBack(period.e);
+    const locs = locsForWindow(
+      locsForWindow(activeLocs, extra && extra.closedLocs, period.s, period.e, extra && extra.lifecycle, extra && extra.openDates),
+      extra && extra.closedLocs, lyS, lyE, extra && extra.lifecycle, extra && extra.openDates);
+    // Headline = COMPARABLE-store comp (periodComparableComp); the all-stores comp rides along as
+    // salesAllPct/gcAllPct + a ready-made plain-words line (salesAllLine/gcAllLine) so the view,
+    // CSV and print all say the same thing. salesComp/gcComp keep the full detail for drill-down.
+    const salesComp = periodComparableComp(actRows, locs, range, 'sales');
+    const gcComp = periodComparableComp(actRows, locs, range, 'gc');
     return {
       ...period,
-      salesPct: salesComp ? salesComp.pct : null,
-      gcPct: gcComp ? gcComp.pct : null,
+      salesPct: salesComp.pct,
+      gcPct: gcComp.pct,
+      salesAllPct: salesComp.all ? salesComp.all.pct : null,
+      gcAllPct: gcComp.all ? gcComp.all.pct : null,
+      salesAllLine: allStoresCompLine(salesComp),
+      gcAllLine: allStoresCompLine(gcComp),
+      salesComp, gcComp,
       laborPct: periodValue(ds, locs, range, laborMetric),
       fobPct: periodValue(ds, locs, range, fobMetric),
     };

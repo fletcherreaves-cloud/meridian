@@ -8,7 +8,7 @@
 // real computation lives in engine/dt-oepe-report.js.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { computeDtOepeReport, DT_OEPE_WINDOW_COLS, dtOepeDailyRows, DT_OEPE_DRILL_WINDOW_KEY } from '../engine/dt-oepe-report.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
 
@@ -22,7 +22,7 @@ const _drillWindowLabel = DT_OEPE_WINDOW_COLS.find(c => c.key === DT_OEPE_DRILL_
 
 const _fmtSec = v => (v == null || isNaN(v)) ? '—' : Math.round(v) + 's';
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 export function DtOepeReportPanel({ ds, stores, onClose }) {
   const { useState } = React;

@@ -54,6 +54,7 @@ export default {version:'6.149', date:'2026-12-15', changes:[
   'Tests: dispatch-duet-third-check-1-6-8-2026-12-15.test.js (real AtAGlance/PatchHeatmap renders) + '
   + 'startup-tiers.test.js (the loader\'s tier sequencing, seed-gate deadline, watchdog timer and the import-closure '
   + 'guard, driven against src/app/startup-tiers.js). A 150s watchdog (`useLoadWatchdog`, clears its timer) shows the '
-  + 'tiles behind a visible "still loading" banner while keeping every alert/verdict suppressed. The heatmap '
-  + 'closed-store filter is temporary (uses the existing activeStoreIds; falls away when #2451 lands). Notes + measurements: memory/finding-aag-third-check-load-race-2026-12-15.md.',
+  + 'tiles behind a visible "still loading" banner while keeping every alert/verdict suppressed. Home also holds its '
+  + 'placeholders while the active roster (#2451\'s `rosterReady`) is still pending -- folded into `computeAagGates`. The heatmap '
+  + 'does no closure filtering of its own: it receives #2451\'s active-only `stores`. Notes + measurements: memory/finding-aag-third-check-load-race-2026-12-15.md.',
 ]};

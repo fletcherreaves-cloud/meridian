@@ -24,7 +24,7 @@
 
 import * as React from 'react';
 import { loadNewsMentions } from '../lib/supabase.js';
-import { sName, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
+import { sName, STORE_NAMES, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -148,7 +148,7 @@ export function NewsPanel({ onClose, stores, initialLoc = null }) {
     title: 'Local News',
     subtitle: div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
       span(null, rows === null ? 'loading…'
-        : `${articles.length} stories · last 120 days · ${byLoc.length} of ${Object.keys(STORE_NAMES).filter(k=>/^\d+$/.test(k)).length} stores have coverage`),
+        : `${articles.length} stories · last 120 days · ${byLoc.length} of ${activeStoreLocs().filter(k=>/^\d+$/.test(k)).length} stores have coverage`),
       h(InfoIcon, { articleKey: 'news_guide' })),
     onBack: onClose,
   },

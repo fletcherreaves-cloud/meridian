@@ -26,6 +26,7 @@
 import * as React from 'react';
 import { ForecastAccuracyPanel } from '../views/analytics.js';
 import { LifeLenzBridgePanel } from './lifelenz.js';
+import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -62,11 +63,15 @@ export function ForecastReportsPanel({ stores, ds, settings, userEvents, onClose
       },
     }, t.label)));
 
+  // Closed-store note (card 5 review, round 4): accuracy/bridge backtests look back ~60 days over `stores` (the
+  // ACTIVE roster); a closed store's pre-close days are not in them. Shown in the header slot beside the tabs.
+  const tabsWithNote = div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } }, tabsNode,
+    h(ClosedStoreNote, { s: new Date(Date.now() - 60 * 86400000), style: { margin: 0 } }));
   return div(null,
     div({ style: { display: tab === 'fcst-accuracy' ? 'block' : 'none' } },
-      h(ForecastAccuracyPanel, { stores, ds, settings, userEvents, onClose, headerTabs: tabsNode })),
+      h(ForecastAccuracyPanel, { stores, ds, settings, userEvents, onClose, headerTabs: tabsWithNote })),
     div({ style: { display: tab === 'lifelenz-bridge' ? 'block' : 'none' } },
-      h(LifeLenzBridgePanel, { stores, ds, settings, userEvents, onClose, headerTabs: tabsNode })),
+      h(LifeLenzBridgePanel, { stores, ds, settings, userEvents, onClose, headerTabs: tabsWithNote })),
   );
 }
 

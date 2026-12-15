@@ -13,17 +13,18 @@
 // Reads directly from `ds.squadleChecklistRows` (already loaded client-side, up to 30 days back
 // per loadSquadleChecklistRecords' own default) -- no separate fetch, unlike Forms' own panel.
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, INV_ORG_COORDS, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, INV_ORG_COORDS, supervisorGroups, activeStoreLocs, lazyRoster } from '../constants.js';
 import { flattenSquadleRecords, computeSquadleStoreDayRollup, computeSquadleSummary, extractFlaggedItems } from '../engine/squadle-checklist.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
+import { loadSquadleChecklistRecords } from '../lib/supabase.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 const locNum = (s) => { const n = parseInt(s, 10); return Number.isNaN(n) ? String(s == null ? '' : s) : String(n); };
 const storeLabel = (s) => { const n = locNum(s), nm = STORE_NAMES[n]; return nm ? n + ' — ' + nm : n; };
@@ -43,7 +44,23 @@ export function SquadleChecklistPanel({ ds, onClose }) {
   const customGroups = useCustomLocationGroups();
   const [windowDays, setWindowDays] = useState(7);
 
-  const rawRows = ds?.squadleChecklistRows || [];
+  // Duet third-check card 9 (review B1): ds.squadleChecklistRows is the LIGHT startup load (no `data`
+  // body — ~255 MB of JSON a month if it carried them), so this panel fetches the full rows for the
+  // window it is actually showing, only when it is open. A ds that already carries bodies (legacy/tests)
+  // is used as-is.
+  const dsRows = ds?.squadleChecklistRows || [];
+  const dsHasBodies = dsRows.some(r => r && r.data);
+  const [full, setFull] = useState({ rows: null, loading: false, error: false });
+  React.useEffect(() => {
+    if (dsHasBodies) return undefined;
+    let live = true;
+    setFull(f => ({ ...f, loading: true, error: false }));
+    loadSquadleChecklistRecords({ daysBack: windowDays + 1, withData: true })
+      .then(rows => { if (live) setFull({ rows, loading: false, error: false }); })
+      .catch(() => { if (live) setFull({ rows: [], loading: false, error: true }); });
+    return () => { live = false; };
+  }, [windowDays, dsHasBodies]);
+  const rawRows = dsHasBodies ? dsRows : (full.rows || []);
 
   const scopedLocs = useMemo(() => {
     if (multiLocs) return new Set(multiLocs.map(l => locNum(l)));
@@ -117,7 +134,9 @@ export function SquadleChecklistPanel({ ds, onClose }) {
     // history is expected, not a sign the stream is broken. stream-freshness.js's own Data
     // Manager tile is the place to check if this stream has genuinely gone stale.
     !rawRows.length && div({ style: { padding: 24, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
-      'No Squadle checklist data loaded yet for this session — check Data Manager for stream freshness.'),
+      full.loading ? 'Loading checklist details…'
+        : full.error ? "Some checklist data didn't load. Try another window or reload."
+        : 'No Squadle checklist data loaded yet for this session — check Data Manager for stream freshness.'),
 
     rawRows.length > 0 && div({ style: { padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' } },
       // District/scope summary cards

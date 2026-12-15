@@ -5,7 +5,7 @@
 // panel loads straight from Supabase on mount since the stream isn't part of ds's load pipeline.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { f$ } from '../utils/fmt.js';
 import { loadOilEfficiency } from '../lib/supabase.js';
 import { buildOilEfficiencyReport, qualityConcernStores } from '../engine/oil-efficiency.js';
@@ -33,7 +33,7 @@ function fImpact(dollars, label) {
   return '—';
 }
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 function decisionLine(storeRows) {
   if (!storeRows.length) return null;

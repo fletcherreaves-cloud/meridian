@@ -16,7 +16,7 @@
 // matching, which is correct for a trading-WEEK comparison and wrong for a calendar month.
 import * as React from 'react';
 import { Chart } from 'chart.js/auto';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -32,7 +32,7 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 const YEARS_BACK_OPTIONS = [
   { yearsBack: 1, label: '2 years' },
@@ -186,7 +186,7 @@ function exportRows(series, metric) {
 export function YoyTrendsPanel({ ds, stores, onClose }) {
   const { useState, useMemo, useEffect } = React;
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_STORES used to be a
-  // module-level Object.keys(STORE_NAMES) constant regardless of the `stores` prop, so the
+  // module-level activeStoreLocs() constant regardless of the `stores` prop, so the
   // location picker (and the 'all' scope it defaults to) could reach any store in the company
   // even while an admin was simulating a lower role's narrower scope. Derive from the `stores`
   // prop instead -- identical to the full company list for a real, unscoped login. Same fix

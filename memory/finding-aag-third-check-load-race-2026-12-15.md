@@ -76,9 +76,8 @@ stores are individually clean).
   withDarAutoFallback's LifeLenz tier $1,788,788; raw dar_rows $2,509,438 (store 3708 12/12: dar_rows
   $21,770 vs ledger $12,752). withDarAutoFallback is the coordinator's lane (v6.148).
 - Closed store 18213 is still in `stores` (28) for the Tolerance tile, "projection commits", model
-  health — only the heatmap was fixed here, by a TEMPORARY heatmap-only filter (existing `activeStoreIds` +
-  `settings.storeLifecycle`; no new helper, constants.js untouched). PR #2451 centralises the active roster;
-  delete the two marked lines in `patch-heatmap.js`'s `cells` memo when it lands.
+  health -- RESOLVED by #2451's single active roster (merged into this branch 2026-12-15). My heatmap-only
+  filter and constants.js accessor were dropped; the heatmap now receives active-only `stores`.
 - `leaderboard`/`service` are gated on `homeReady` (they read the MCP stream, a T2 stage).
 
 ## Review round (2026-12-15, independent read-only reviewer) -- what is verified vs unmeasured
@@ -106,7 +105,12 @@ for the 35 home-critical T2 stages; the 10 background stages (compliance audit, 
 **Not claimed fixed:** Card 1 (numbers differ between loads) and Card 8 are mitigated at the load-order level
 only; Net Sales still differs by SOURCE (ledger $1,957,434 / labor_analysis-merged $1,918,060 / DAR-tail
 $1,788,788 / raw dar_rows $2,509,438) and which source wins can still change as streams land.
-**Overlap with PR #2451 (Briggs):** at-a-glance.js (both PRs edit it; textual conflicts likely in the props/gating
+**Merged with #2451 (2026-12-15, second pass):** `rosterReady` (roster-source.js reducer) is folded into
+`computeAagGates`' `coreReady`, because App holds `stores` EMPTY while the roster is pending (up to
+ROSTER_WATCHDOG_MS = 10 s with no persisted storeLifecycle) -- without it Home showed the empty-state/$0/red text
+against an empty roster. Tested through computeAagGates + the real AtAGlance render. `makeEmptyDsShell` now also
+carries `streamsLoading:true` (card 9). !supabase branch sets roster + every settled flag.
+**(historical) Overlap with PR #2451 (Briggs):** at-a-glance.js (both PRs edit it; textual conflicts likely in the props/gating
 regions), patch-heatmap.js (its header-text line sits next to my `countsByStatus` change and the `cells`
 memo filter), App.js, changelog (6.151 vs 6.149 -- regenerate changelog-latest after both). constants.js: none
 now (the `currentStoreLifecycle` accessor was dropped).

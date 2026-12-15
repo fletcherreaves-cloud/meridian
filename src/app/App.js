@@ -23,7 +23,7 @@ const ReactDOM = { createRoot }
 import { addD, addDR, dKey, nDK, dowOf, sodOf, eodOf, setWeekStartDay, mwStart, nwStart, fmtDI, fmtRng, nDays, rngMode, dFmt, dFmtShort, dFmtDow, thisWeek, businessDate } from '../utils/date.js';
 import { mark as _traceMark, reportRender as _traceRender } from '../utils/click-trace.js';
 import { isHoliday, getHolidayAdj, buildHolidays, HOLIDAY_MAP } from '../utils/holidays.js';
-import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
+import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, activeStoreLocs, activeStoreCount, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs, shouldDefaultToCuratedHome } from '../engine/curated-home.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
 import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
@@ -412,11 +412,11 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
-import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements } from '../lib/supabase.js';
+import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
-import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, canSeePanel } from '../engine/permissions.js';
+import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
 import { canOwnPanel } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
@@ -455,7 +455,8 @@ const MorningBriefPanel = lazyPanel(() => import('../features/morning-brief.js')
 const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then(m => ({ default: m.CuratedHomePanel })), 'curated-home');
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
-import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags } from '../engine/pipeline.js';
+import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs, buildDrillStore } from '../engine/pipeline.js';
+import { initialRosterSource, rosterSourceReduce, isRosterKnown, ROSTER_WATCHDOG_MS } from '../engine/roster-source.js';
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
@@ -512,7 +513,7 @@ async function syncUserEventsToCloud(prev, next) {
     // locally, per the dispatch's "don't touch consumers" framing; the fix is upstream of the DB).
     if (upserts.length) {
       const stateOfLoc = l => (INV_ORG_COORDS[l] || {}).state || null;
-      await saveOrgEvents(collapseScopedEvents(upserts, { allLocs: Object.keys(STORE_NAMES), stateOfLoc }), { method: 'manual' });
+      await saveOrgEvents(collapseScopedEvents(upserts, { allLocs: activeStoreLocs(), stateOfLoc }), { method: 'manual' });
     }
   } catch (e) { console.warn('[Meridian] event cloud sync failed:', e); }
 }
@@ -651,7 +652,7 @@ export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onC
 // panels hidden from the sidebar. Lists each with a blurb; the switch shows/hides its nav
 // entry (persisted to localStorage). Nothing is deleted — hidden panels keep their modal
 // routing. Also the future basis for per-tenant module flags.
-export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, onClose, isDeveloper, globalDisabled, onToggleGlobal }) {
+export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, sees, onClose, isDeveloper, globalDisabled, onToggleGlobal }) {
   const [coreOpen, setCoreOpen] = React.useState(false);
 
   // Owner request 2026-10-17 (app_access_log) -- only ever mounted behind the caller's own
@@ -687,7 +688,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
   // onOpenModal(id) call some OTHER panel might make -- a reachability control, not a hard
   // access boundary (real data access stays RLS-gated regardless).
   const coreRow = (p) => {
-    const allowed = !p.perm || !perm || perm(p.perm);
+    const allowed = sees ? sees(p) : (!p.perm || !perm || perm(p.perm));
     const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
     return div({ key:p.id, style:{ display:'flex', alignItems:'center', gap:10, padding:'7px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.4,
       border:'.5px solid '+(killed?'rgba(244,63,94,.35)':'var(--bdr)'), background:killed?'rgba(244,63,94,.06)':'var(--surf2)' } },
@@ -695,7 +696,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
       div({ style:{ flex:1, minWidth:0, fontSize:12, fontWeight:700, color:'var(--text)' } }, p.label,
         killed ? span({ style:{ fontSize:9, color:'var(--crit)', fontWeight:500, marginLeft:6 } }, 'off for everyone') : null),
       !allowed ? span({ style:{ fontSize:9, color:'var(--text3)' } }, 'no access') : null,
-      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — hides it from the sidebar and search for every role, including your own',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — hides it from the sidebar and search for every role except admin/owner (they still see it, so they can verify the fix)',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
         span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
         sw(killed, 'var(--crit)')));
@@ -715,7 +716,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
   // ever") and must not be collapsed into one switch.
   const row = (p) => {
     const on = !!(vis && vis[p.id]);
-    const allowed = !p.perm || !perm || perm(p.perm);
+    const allowed = sees ? sees(p) : (!p.perm || !perm || perm(p.perm));
     const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
     return div({ key:p.id,
       style:{ display:'flex', alignItems:'flex-start', gap:10, padding:'9px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.5,
@@ -727,7 +728,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, o
             span({ style:{ fontSize:9, color:'var(--text3)', fontWeight:500, marginLeft:6 } }, killed?'off for everyone':(on?'shown':'hidden'))),
           div({ style:{ fontSize:10, color:'var(--text3)', marginTop:2, lineHeight:1.4 } }, p.blurb))),
       allowed ? sw(on && !killed) : span({ style:{ fontSize:9, color:'var(--text3)', alignSelf:'center' } }, 'no access'),
-      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — overrides every role, including your own',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — overrides every role except admin/owner',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
         span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
         sw(killed, 'var(--crit)')));
@@ -1445,6 +1446,7 @@ function App() {
     configureLazyFill({
       setDs,
       loaders: {
+        qsrActLyRows: () => loadQsrActLyShadow(60),
         auditRows: loadAuditRows, wasteRows: loadQsrWaste, pmixRows: loadPmixRows, qsrSalesQtrHourRows: loadQsrSalesQuarterHour,
         // 2026-12-01 manual-pull-folder expansion — see metric-source.js's LAZY_FILL_SOURCES
         // comment and memory/finding-manual-pull-folder-expansion-2026-12-01.md.
@@ -1612,6 +1614,26 @@ function App() {
       return merged;
     }catch{return DEF_SETTINGS;}
   });
+  // ROSTER FIRST PAINT (Duet card 5 review, risk 2 + round 3). The active-store roster must never render a stale
+  // 28, and must never wedge empty. `rosterSource`: 'persisted' (saved settings already carry a NON-EMPTY
+  // storeLifecycle -- every returning device), 'pending' (not known yet: `stores` is held back), 'cloud'
+  // (org_config app_settings arrived), 'fallback' (no Supabase client / fetch failed / no app_settings row / 10 s
+  // watchdog: constants.js's last-known closures apply and a visible notice says so). Only a KNOWN source seeds the
+  // live singletons the no-argument activeStoreLocs()/activeStoreCount() read -- pending/fallback leave them null so
+  // constants falls back to FALLBACK_STORE_LIFECYCLE instead of a default `{}` posing as "nothing has closed".
+  const [rosterSource, _setRosterSource] = useState(()=>{
+    try{ return initialRosterSource(JSON.parse(localStorage.getItem('mf_settings')||'{}')); }catch{ return initialRosterSource(null); }
+  });
+  // every transition goes through the pure reducer (engine/roster-source.js, behaviorally tested)
+  const dispatchRoster = useCallback(ev=>_setRosterSource(s=>rosterSourceReduce(s,ev)),[]);
+  const rosterReady = rosterSource!=='pending';
+  const rosterKnown = isRosterKnown(rosterSource);
+  if(rosterKnown){ setLiveStoreLifecycle(settings?.storeLifecycle); setLiveStoreOpenDates(settings?.storeOpenDates); }
+  // settings as the roster should read them: while the lifecycle is NOT known, strip the default `{}` so the
+  // roster helpers use the constants fallback rather than an empty map.
+  const rosterSettings = useMemo(()=>rosterKnown?settings:{...settings,storeLifecycle:undefined,storeOpenDates:undefined},[settings,rosterKnown]);
+  // Watchdog: a hung org_config fetch must not hold `stores` empty forever.
+  useEffect(()=>{ const t=setTimeout(()=>dispatchRoster({type:'watchdog'}),ROSTER_WATCHDOG_MS); return ()=>clearTimeout(t); },[dispatchRoster]);
   // Keep the live org singletons (constants.js) in sync with settings so panels that don't
   // receive `settings` (DT Speed, Skills Matrix, Graded Visits) reflect an org edit immediately
   // + cross-device. supervisorGroups() derives from the effective-dated assignments timeline;
@@ -1634,7 +1656,6 @@ function App() {
     // supervisorGroups()/doGroups()/omGroups()/operatorGroups() can filter a closed store out of
     // "current org" answers without needing a settings prop. See constants.js's own comment on
     // setLiveStoreLifecycle/_filterClosedFromGroups for the full why.
-    setLiveStoreLifecycle(settings?.storeLifecycle);
     // GM assignments (2026-10-06 follow-up to the Supervisor timeline) — same live-sync, but
     // morning-brief.js can't be statically imported here (lazyPanel() target, see the
     // contact_registry sync below for the same constraint), so it's a dynamic import like that
@@ -2077,7 +2098,7 @@ function App() {
   const viewAsAltitude = viewAsRole ? altitudeForRole(viewAsRole) : null;
   const viewAsScopeLabel = viewAsAltitude === 'store' ? 'Store' : viewAsAltitude === 'patch' ? 'Patch' : null;
   const viewAsScopeOptions = viewAsAltitude === 'store'
-    ? Object.keys(STORE_NAMES).map(loc => ({ id: loc, label: sName(loc) }))
+    ? activeStoreLocs(null,null,settings?.storeLifecycle,settings?.storeOpenDates).map(loc => ({ id: loc, label: sName(loc) }))
     : viewAsAltitude === 'patch'
     // Dual-role fix (2026-11-13): this used to be ONLY supervisorGroups() keys, so a pure DO who
     // never also holds an AS patch (e.g. Hugh Bonner -- DO over the whole OK district, no
@@ -2200,7 +2221,7 @@ function App() {
   // the verdict/alert surfaces (stale-stream alerts, "N stores at red model health", the rule comment) stay
   // suppressed, because partial data re-enabling them was the Card 8 symptom, just 150 s later. This flag never
   // touches cloudStreamsReady / t3Settled / curatedHomeReady, and the hook clears its timer on completion/unmount.
-  const aagGates = computeAagGates({ homeCoreSettled, laborMergeSettled, standaloneSettled, t3Settled, homeT2Settled, cloudStreamsReady });
+  const aagGates = computeAagGates({ rosterReady, homeCoreSettled, laborMergeSettled, standaloneSettled, t3Settled, homeT2Settled, cloudStreamsReady });
   const aagLoadStalled = useLoadWatchdog(aagGates.done, AAG_LOAD_WATCHDOG_MS);
   // Gates handed to AtAGlance (AND-structure + rationale: startup-tiers.js's computeAagGates). Sales/Labor/Digital
   // wait only for coreReady -- NOT T3 -- so the first Sales number is not pushed back behind ops_rows/ctrl_rows.
@@ -2208,6 +2229,17 @@ function App() {
   // whoever the gate releases reads the ds that just committed.
   React.useEffect(() => { dsLatestRef.current = ds; }, [ds]);
   React.useEffect(() => { if (ds) dsSeedRef.current.resolve(); }, [ds]);
+  // Duet third-check card 9 (2026-12-15): clear ds.streamsLoading once every startup tier has settled
+  // (T3 settling implies T1 and T2 did) so stream-freshness.js starts treating a still-empty stream as
+  // a real "no date received yet" instead of as one that simply hasn't arrived. Depends on the flag
+  // itself too, so a late performFullIDBRestore setDs(restoredDs) that re-seeds it after T3 is flipped
+  // straight back off rather than hiding empty streams forever. Also flips off with no Supabase
+  // (nothing is ever going to arrive).
+  const _streamsLoadingNow = !!(ds && ds.streamsLoading);
+  React.useEffect(() => {
+    if (!_streamsLoadingNow) return;
+    if (t3Settled || !supabase) setDs(prev => (prev && prev.streamsLoading ? { ...prev, streamsLoading: false } : prev));
+  }, [t3Settled, _streamsLoadingNow]);
 
   // Auto-migrate flat targets → v2 on startup
 
@@ -2273,6 +2305,10 @@ function App() {
           lifelenzDarRows:_opfsLifelenzDar||[], lifelenzDarDailyRows:aggregateLifelenzDarDaily(_opfsLifelenzDar||[]),
           hmeDtRows:_opfsHmeDt||[], squadleChecklistRows:_opfsSquadle||[],
           targets:{}, monthlyTargets:_opfsTargets||{}, monthlyTargetsMeta:_opfsTargetsMeta||null, allMonthlyTargets:_opfsAllTargets||{}, allYearlyTargets:{}, smgVoicePerf:_opfsVoicePerf||[], loaded:labor.length>0,
+          // Duet third-check card 9: an EMPTY stream array in ds means "fetch not landed yet" until the
+          // startup tiers finish — stream-freshness.js skips empty arrays while this is true (flipped off
+          // by the t3Settled effect below), instead of reporting every one as "no usable date".
+          streamsLoading:true,
           ...(_traceMark('bIdx+bLocIdx (all streams)', () => ({
             laborIdx:bIdx(labor), opsIdx:bIdx(ops), ctrlIdx:bIdx(ctrl),
             laborByLoc:bLocIdx(labor), opsByLoc:bLocIdx(ops), ctrlByLoc:bLocIdx(ctrl), darByLoc:bLocIdx(dar),
@@ -2346,7 +2382,7 @@ function App() {
           lifelenzDarRows:_opfsLifelenzDar||[], lifelenzDarDailyRows:aggregateLifelenzDarDaily(_opfsLifelenzDar||[]),
           hmeDtRows:_opfsHmeDt||[], squadleChecklistRows:_opfsSquadle||[],
           targets:{}, monthlyTargets:{}, monthlyTargetsMeta:null, allMonthlyTargets:{}, allYearlyTargets:{},
-          smgVoicePerf:[], loaded:false,
+          smgVoicePerf:[], loaded:false, streamsLoading:true,
           laborIdx:{}, opsIdx:{}, ctrlIdx:{},
           laborByLoc:{}, opsByLoc:{}, ctrlByLoc:{}, darByLoc:{},
           weatherIdx:{}, wxByDate:{}, storeIds:[], lastActual:{}, launchPlanByLoc:{},
@@ -2488,7 +2524,7 @@ function App() {
     // Curated Home residual-race fix (2026-12-05): the loadLaborRows() merge below never runs
     // in this branch, so laborMergeSettled must flip here too or curatedHomeReady wedges false
     // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
-    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); setHomeCoreSettled(true); setHomeT2Settled(true); setT3Settled(true); setStandaloneSettled(true); return; }
+    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); setHomeCoreSettled(true); setHomeT2Settled(true); setT3Settled(true); setStandaloneSettled(true); dispatchRoster({type:'noSupabase'}); return; }
     setSupabaseClient(supabase);
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
     // Await the ds seed gate before merging (third-check fix, 2026-12-15): this effect's own
@@ -2607,6 +2643,9 @@ function App() {
           return merged;
         });
       }).catch(()=>{}).finally(_standaloneDone);
+    // Roster gate (see rosterReady above): the app_settings .then above has already queued its setSettings by
+    // the time this runs, so the merged storeLifecycle lands in the same batch as the flag.
+    _orgConfigBatch.then(cfg=>dispatchRoster({type:'cloud',cfg}),()=>dispatchRoster({type:'cloudFailed'}));
     // Sync store registry from Supabase (Track-B onboarding plumbing) — a future tenant's
     // STORE_NAMES/DEFAULT_TARGETS override, mutated in place onto the constants.js seed.
     // No row for this owner yet → no-op, identical behavior.
@@ -2684,7 +2723,9 @@ function App() {
             // (engine/curated-home.js) -- see its own comment for the full reasoning (why
             // routePanel===null && view==='command' is the correct "nothing claimed this slot
             // yet" check, and why district altitude is deliberately excluded).
-            if (shouldDefaultToCuratedHome({ routePanel, view, roleId: data.role, hasBriefPerm: perm('analytics.brief') })) {
+            // hasBriefPerm now asks the real panel gate (bundle-aware), not the analytics.brief key: a role
+            // without B1 (curated-home) must not be redirected there and bounced straight back by the route guard.
+            if (shouldDefaultToCuratedHome({ routePanel, view, roleId: data.role, hasBriefPerm: canSeePanel(PANEL_BY_ID['curated-home'], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) })) {
               goRoute('curated-home');
             }
             // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
@@ -4224,6 +4265,23 @@ function App() {
         },
       });
 
+      // Duet third-check card 9: the two heavy streams whose fetch can come back partial (the Squadle
+      // checklist records are ~255 MB of JSON a month; HME is a vendor API) get re-run on their own
+      // while they are still incomplete — 20 s, then 40 s, then 60 s after startup settles — so a
+      // transient timeout heals without the owner reloading. Mirrors data-source-names.js's
+      // AUTO_RETRIED_LABELS (the banner only promises a retry for these). Each re-run's fetchAll clears
+      // its own registry entry when it comes back whole, which also clears the banner.
+      const _retryIncomplete = async (attempt) => {
+        try {
+          const bad = dataLoadErrors().map(e => e.label);
+          if (!bad.length || attempt > 3) return;
+          if (bad.includes('squadle_checklist_records')) await _stSquadle();
+          if (bad.includes('hme_dt_daily')) await _stHmeDt();
+        } catch (e) { console.warn('[Meridian] incomplete-stream retry failed:', e); }
+        setTimeout(() => _retryIncomplete(attempt + 1), 20000 * (attempt + 1));
+      };
+      setTimeout(() => _retryIncomplete(1), 20000);
+
     })();
   },[]);
 
@@ -4469,11 +4527,25 @@ function App() {
   // eventual real update non-blocking for whatever the user is doing when it lands.
   // dsDebounced/dsDeferred are declared once, above mergedTargets — see #386 comment there.
   const rawStores = useMemo(()=>{
-    if(!dsDeferred) return [];
-    return _traceMark('rawStores(buildStore x27)', () => dsDeferred.storeIds.filter(loc=>/^\d+$/.test(loc)).sort((a,b)=>+a-+b).map(loc=>buildStore(loc,dsDeferred,{...settings,targets:mergedTargets})));
-  },[dsDeferred,settings,mergedTargets]);
+    if(!dsDeferred||!rosterReady) return [];
+    // ACTIVE roster only (Duet third-check card 5): ds.storeIds is a union of every loc in any
+    // stream's rows, so a closed store with history (18213: 263 labor_rows since 2025-11) leaked
+    // into every `stores`-derived count/list/rank ("28 locations", "X of 28"). Filtered through
+    // constants.js's isStoreActive with settings passed EXPLICITLY (the live singletons sync in a
+    // useEffect after this memo runs). History is untouched: closedStoreForDrill below still
+    // builds a closed loc on demand for its Store Dashboard.
+    return _traceMark('rawStores(buildStore x27)', () => activeBuildLocs(dsDeferred.storeIds,rosterSettings).map(loc=>buildStore(loc,dsDeferred,{...settings,targets:mergedTargets})));
+  },[dsDeferred,settings,mergedTargets,rosterReady,rosterSettings]);
 
   const stores = useMemo(()=>normalizeScores(rawStores,settings.scoringMode||'absolute'),[rawStores,settings.scoringMode]);
+
+  // A CLOSED store's own Store Dashboard (history stays reachable -- only active rosters/denominators
+  // exclude it). Built on demand, and only when the selected loc is one that rawStores filtered
+  // out, so the 27-store pass above never pays for it. Falls through to null for an unknown loc.
+  const closedStoreForDrill = useMemo(()=>{
+    if(!dsDeferred||view!=='store'||!selStore||stores.some(s=>s.loc===selStore)) return null;
+    return buildDrillStore(selStore,dsDeferred,settings,mergedTargets,stores.map(s=>s.loc));
+  },[dsDeferred,view,selStore,stores,settings,mergedTargets]);
 
   // View As Role scoping (owner bug reports 2026-11-11, AAG + Security) -- a shared, narrowed
   // `stores` any OTHER call site can use directly, instead of each one re-deriving its own
@@ -4500,6 +4572,41 @@ function App() {
         : scopedStores,
     [scopedStores, locScope]
   );
+
+  // CLOSED stores for date-window SUMS (Duet card 5 review, risk 1). `stores`/aagStores above are the ACTIVE
+  // roster (lists, counts, "X of N"); but a sum over a window that includes days a store traded -- last month,
+  // QTD, YTD, trend weeks -- must still include that store's days (18213's Nov 1-9 sales belong in November's
+  // district total). These are the loc ids of data-bearing stores that are no longer active, scoped by the same
+  // View-As / FL-OK pill as aagStores; AtAGlance decides per window which of them were open
+  // (constants.js locsForWindow). Never rendered as a list.
+  // Built CLOSED stores (same scope as scopedStores) for the few date-window reports that must still price the
+  // days a closed store traded (DateRangeReport). Never listed -- passed as a separate `closedStores` prop.
+  const aagAllowedKey = aagAllowedLocs?[...aagAllowedLocs].sort().join(','):'';
+  const closedStoresBuilt = useMemo(()=>{
+    if(!dsDeferred||!rosterReady||routePanel!=='report') return []; // built only while the date-range report is open
+    const act=activeBuildLocs(dsDeferred.storeIds,rosterSettings);
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.includes(l)&&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l))))
+      .map(l=>buildDrillStore(l,dsDeferred,settings,mergedTargets,act)).filter(Boolean);
+  },[dsDeferred,rosterReady,rosterSettings,settings,mergedTargets,routePanel,aagAllowedKey]);
+  const _aagClosedRaw = (()=>{
+    if(!dsDeferred||!rosterReady) return [];
+    const act=new Set(activeBuildLocs(dsDeferred.storeIds,rosterSettings));
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.has(l)
+      &&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l)))
+      &&(locScope==='ok'?(INV_ORG_COORDS[l]||{}).state==='OK':locScope==='fl'?(INV_ORG_COORDS[l]||{}).state==='FL':true));
+  })();
+  // keyed on content: aagAllowedLocs is a fresh Set every render, and an unstable array here would defeat
+  // every at-a-glance memo that lists it (the #369 identity trap).
+  // Same closed set WITHOUT the FL/OK pill (the Trends / report panels take scopedStores, which ignores the pill).
+  const _scopedClosedRaw = (()=>{
+    if(!dsDeferred||!rosterReady) return [];
+    const act=new Set(activeBuildLocs(dsDeferred.storeIds,rosterSettings));
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.has(l)&&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l))));
+  })();
+  const _scopedClosedKey = _scopedClosedRaw.join(',');
+  const scopedClosedLocs = useMemo(()=>_scopedClosedRaw,[_scopedClosedKey]);
+  const _aagClosedKey = _aagClosedRaw.join(',');
+  const aagClosedLocs = useMemo(()=>_aagClosedRaw,[_aagClosedKey]);
 
   // ── In-app back-navigation stack (owner ask 2026-12-10) ─────────────────────────────────────
   // See goRoute's own comment above (and nav-history.js's header) for why this is separate from
@@ -5240,7 +5347,7 @@ function App() {
     }
     const names=loaded.map(f=>f.name.replace(/\.[^.]+$/,'').split(' ').slice(0,3).join(' ')).join(', ');
     const _skipMsg=_skipped.length?'  ⚠ Skipped '+_skipped.length+' period-summary file'+(_skipped.length>1?'s':'')+' (no daily dates — upload the daily Operations Report instead)':'';
-    setLoadMsg((loaded.length?'✓ '+names+' loaded · '+currentDS.storeIds.length+' stores':'⚠ No files loaded')+_skipMsg);
+    setLoadMsg((loaded.length?'✓ '+names+' loaded · '+activeStoreLocs(currentDS.storeIds).length+' stores':'⚠ No files loaded')+_skipMsg);
     // ── Content-based upload summary ─────────────────────────────────────────
     // SMG bakes every export as "eu065119 (N).pdf" — the name carries no month
     // or type — so summarize by CONTENT: group by report type, list the distinct
@@ -5402,7 +5509,9 @@ function App() {
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
   // off even for admin/owner, unlike isPanelEnabledForRole's own per-role level-1 bypass.
-  const panelEnabled = (id) => isPanelGloballyEnabled(id, globalDisabledPanels) && isPanelEnabledForRole(id, effectiveRole, orgRoles);
+  // CHANGED 2026-12-15 (card 2(g)): the systemwide list is a kill switch for every role EXCEPT
+  // admin/owner (isPanelKilledForRole exempts level 1) -- it used to hide the panel from them too.
+  const panelEnabled = (id) => !isPanelKilledForRole(id, effectiveRole, orgRoles, globalDisabledPanels) && isPanelEnabledForRole(id, effectiveRole, orgRoles);
   // Panel access overrides (dispatch 2026-12-06) — the ONE function every panel-visibility call
   // site (shell.js's nav/search index, any future modal-open gate) should route through now,
   // instead of composing perm(p.perm) && panelEnabled(p.id) inline the way panelEnabled's own
@@ -5421,6 +5530,13 @@ function App() {
     roleId: effectiveRole, userId, roles: orgRoles,
     overrides: panelAccessOverrides, globalList: globalDisabledPanels,
   });
+  // Click-path gate for the onOpenModal chains below (card 2, 2026-12-15). Every `perm('<key>')&&goRoute(..)`
+  // line in those chains is the CLICK-path twin of the sidebar's seesPanel(): for a role on the bundle
+  // model the bundle -- not the panel's perm key -- decides, so a GM who is shown `proj` by bundle B8
+  // (GM lacks analytics.forecasting) must also be able to OPEN it. Returns a perm-shaped function bound
+  // to the modal being opened; shadowed as `perm` at the top of each chain so the ~100 call sites stay
+  // untouched. A role on the legacy model, or a modal that is not a registry panel, gets the real perm().
+  const panelGate = (modal) => panelGateFor(modal, { roleId: effectiveRole, roles: orgRoles, perm, sees: seesPanel });
   // Minimal top-level shell (dispatch 2026-12-06) — true only once this user's ENTIRE visible
   // panel surface (every panel in PANEL_BY_ID/PANELS, not just the nav-rendered subset) reduces
   // to exactly the Time Off panel. Pure, derived from seesPanel alone — no admin toggle, no
@@ -5446,7 +5562,11 @@ function App() {
   // whether a currently-open route is still allowed: the route itself, and the role actually in
   // effect (a "View as Role" switch while a disallowed panel is open should also back out of it).
   React.useEffect(() => {
-    if (routePanel && !seesPanel(PANEL_BY_ID[routePanel])) goRoute(null);
+    // 'legal' (Terms & Privacy) is exempt (2026-12-15): it is reached from the profile menu, not the
+    // sidebar, and is in no bundle by design (card 3: nothing outside the bundles shows in the
+    // sidebar/search), so without this exemption the bundle model would bounce every non-admin
+    // straight back out of a compliance page they are required to be able to read.
+    if (!routeStillAllowed(routePanel, seesPanel)) goRoute(null);
   }, [routePanel, effectiveRole]);
 
   // Render
@@ -5567,7 +5687,7 @@ function App() {
   const sageActiveContext = {
     view,
     storeLoc: view==='store'&&selStore ? selStore : null,
-    storeName: view==='store'&&selStore ? (stores.find(s=>s.loc===selStore)||{}).name||null : null,
+    storeName: view==='store'&&selStore ? (stores.find(s=>s.loc===selStore)||closedStoreForDrill||{}).name||null : null,
     routePanel,
     routePanelLabel: routePanel ? (PANEL_BY_ID[routePanel]?.label||null) : null,
   };
@@ -5705,6 +5825,7 @@ function App() {
       seesPanel,
       onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
       onOpenModal: (modal) => {
+        const perm = panelGate(modal);
         if(modal==='ranking'||modal.startsWith('ranking:')) perm('analytics.store')&&(setRankingDefault(modal.includes(':')?modal.split(':')[1]:'score'),setLeaderboardMode('ranking'),goRoute('ranking'));
         if(modal==='aiscan')         perm('analytics.ai')&&setShowAIScan(p=>!p);
         if(modal==='why-engine')     perm('analytics.ai')&&setShowWhyEngine(true);
@@ -6004,6 +6125,7 @@ function App() {
         devStripOn,
         onToggleDevStrip: canViewAsRole ? toggleDevStrip : null,
         onOpenModal: (modal) => {
+          const perm = panelGate(modal);
           if(modal==='settings')     setShowSettings(true);
           if(modal==='user-settings') setShowUserSettings(true);
           if(modal==='workflow')     setShowWorkflow(true);
@@ -6055,6 +6177,9 @@ function App() {
       // overflowY:'auto', padding) below.
       div({className:'mf-main-content',style:{flex:1,overflowY:'auto',padding:'0 16px 32px'}},
       // ── Session restore banner (shown on startup if IDB session found) ────
+      rosterSource==='fallback'&&div({role:'status',style:{margin:'8px 0',padding:'6px 12px',fontSize:11,borderRadius:6,background:'var(--surf2)',border:'.5px solid var(--warn)',color:'var(--text2)'}},
+        'Store list not confirmed from the cloud settings (offline, unavailable, or no closed-store list saved yet) — using the built-in last-known default: '
+        +Object.entries(FALLBACK_STORE_LIFECYCLE).map(([loc,d])=>sName(loc)+' closed '+d).join('; ')+'. Reload to retry.'),
       sessionBanner&&h(SessionBanner,{
         session:sessionBanner,
         onDismiss:()=>setSessionBanner(null),
@@ -6063,7 +6188,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagGates.coreReady,controlsReady:aagGates.controlsReady,homeReady:aagGates.homeReady,allStreamsReady:aagGates.allStreamsReady,loadStalled:aagLoadStalled,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -6086,6 +6211,7 @@ function App() {
         // other navigation in this file (owner ask 2026-12-10, back-navigation stack above).
         onNav:v=>{ if(v==='district'){ pushDestination(); setView(v); } else goRoute(v); },
         onOpenModal:(modal)=>{
+          const perm = panelGate(modal);
           if(modal==='ranking'||modal.startsWith('ranking:')){
             setRankingDefault(modal.includes(':')?modal.split(':')[1]:'score');
             setLeaderboardMode('ranking');
@@ -6121,7 +6247,7 @@ function App() {
       // (owner ask 2026-12-10, back-navigation stack above), which pops to wherever goStore's own
       // pushDestination() captured right before this StoreDash opened -- District is still exactly
       // what it falls back to when that really was the prior destination, or on an empty stack.
-      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
+      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||closedStoreForDrill||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
       view==='patch'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'patch'}),
       view==='org'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'operator'}),
       // Dispatch27 Workstream E — the four panels the plan flags as misclassified destinations
@@ -6165,7 +6291,7 @@ function App() {
         title:'📊 Daily Performance Scorecard',
         subtitle:h('span',null,'Sales vs. projection, guest counts, TPPH, labor %, and avg check -- with our custom scoring -- for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
         onBack:()=>goBack(),
-      }, h(DateRangeReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack(),
+      }, h(DateRangeReport,{stores:scopedStores,closedStores:closedStoresBuilt,ds,settings,userEvents,onClose:()=>goBack(),
         // Deep-link into the store's own Store Dashboard -- same goRoute(null)+goStore
         // convention LeaderboardPanel/AttentionPanel already use (close this route panel first,
         // then navigate, so the Store Dashboard doesn't render on top of it).
@@ -6223,7 +6349,7 @@ function App() {
         // Count Cycle's own "🗓 Weekly Count Status report" link (count-cycle-panel.js) —
         // a small, dedicated callback rather than reusing AppSidebar's own onOpenModal (which
         // is an inline literal, not a named binding this scope can reach without a wider edit).
-        onOpenModal:(modal)=>{ if(modal==='weekly-count-status') perm('analytics.store')&&goRoute('weekly-count-status'); },
+        onOpenModal:(modal)=>{ if(modal==='weekly-count-status') panelGate(modal)('analytics.store')&&goRoute('weekly-count-status'); },
         onClose:()=>{setEomInitialMode(null);setEomInitialStore(null);goBack();}}),
       // above-store — Dispatch #160 (panel-contract pass): RoutePanelShell now lives inside
       // AboveStoreOnePager itself, same "shell inside the component" pattern as sched-hub/
@@ -6450,7 +6576,7 @@ function App() {
       }, h(FormsCompletionPanel,{stores:scopedStores,userRole:effectiveRole,onClose:()=>goBack()})),
       routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
       routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,closedLocs:scopedClosedLocs,onClose:()=>goBack()}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goBack()}),
       // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"
@@ -6518,7 +6644,7 @@ function App() {
     // sched-hub — Dispatch #55 Part B: moved to the routePanel gate in the main content area
     // (RoutePanelShell now lives inside SchedulingHubPanel itself; see routePanel==='sched-hub').
     // Panel Manager (Notes 24): show/hide + reference for optional/experimental panels
-    showPanelManager&&h(PanelManagerPanel,{vis:panelVis,perm,onToggle:togglePanelVis,onShowAll:()=>setAllPanelVis(true),onHideAll:()=>setAllPanelVis(false),onClose:()=>setShowPanelManager(false),isDeveloper,globalDisabled:globalDisabledPanels,onToggleGlobal:toggleGlobalDisabled}),
+    showPanelManager&&h(PanelManagerPanel,{vis:panelVis,perm,sees:seesPanel,onToggle:togglePanelVis,onShowAll:()=>setAllPanelVis(true),onHideAll:()=>setAllPanelVis(false),onClose:()=>setShowPanelManager(false),isDeveloper,globalDisabled:globalDisabledPanels,onToggleGlobal:toggleGlobalDisabled}),
     // PerformanceCalculator render line — RETIRED (dispatch #199, 2026-08-28): see
     // perfReviewsEntry above and the perf-calc modal handler.
     // MetricCorrelationExplorer render line — RETIRED (dispatch #195, 2026-08-28): see
@@ -6717,7 +6843,7 @@ function App() {
         h('div',{style:{fontFamily:"'Syne',sans-serif",fontSize:'16px',fontWeight:800}},
           'Meridian. v'+MERIDIAN_VERSION),
         h('div',{style:{fontSize:'11px',color:'var(--text3)',marginTop:'2px',fontWeight:400}},
-          'QSR Forecasting & Intelligence · '+(settings.districtName||'District')+' · '+Object.keys(STORE_NAMES).length+' Locations · Build '+MERIDIAN_BUILD_DATE)),
+          'QSR Forecasting & Intelligence · '+(settings.districtName||'District')+' · '+activeStoreCount(null,settings.storeLifecycle,settings.storeOpenDates)+' Locations · Build '+MERIDIAN_BUILD_DATE)),
       onClose:()=>setShowAbout(false),maxWidth:720,zIndex:Z.nested,bodyStyle:{padding:'20px 24px'}
     },
           // Stats row

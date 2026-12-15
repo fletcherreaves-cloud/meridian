@@ -33,7 +33,7 @@
 // 280px-sidebar layout to a wrapping flex layout (panel-contract mobile-scroll check) since it no
 // longer has its own maxHeight/overflow container to lean on.
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC, getKB } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sNameC, getKB, activeStoreLocs } from '../constants.js';
 import { LocationSelector } from '../components/PanelControls.js';
 import { metricAvg, metricRate } from '../engine/metric-source.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
@@ -46,7 +46,7 @@ const span= (p,...c) => h('span',p,...c);
 
 export function PerformanceCalculatorSection({ ds }) {
   const {useState:uSt, useMemo:uM} = React;
-  const LOCS = Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
+  const LOCS = activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
   const [selLoc, setSelLoc] = uSt(LOCS[0]);
   const [oepe,   setOepe]   = uSt(140);
   const [laborP, setLaborP] = uSt(22);

@@ -14,7 +14,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { STORE_NAMES } from '../constants.js';
+import { STORE_NAMES, activeStoreLocs } from '../constants.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -147,7 +147,7 @@ describe('Yearly Targets in-app editor (task #61, 2026-11-03)', () => {
     const [seedRows, year, source] = saveYearlyTargets.mock.calls[0];
     expect(year).toBe(2026);
     expect(source).toBe('override');
-    expect(Object.keys(seedRows).length).toBe(Object.keys(STORE_NAMES).length);
+    expect(Object.keys(seedRows).length).toBe(activeStoreLocs().length); // active stores only (closed 18213 gets no blank target row)
     // The dead end is gone -- a known store now renders in the editable grid.
     expect(container.textContent).not.toMatch(/No yearly targets started/);
     expect(container.textContent).toMatch(new RegExp(STORE_NAMES['3708'].slice(0, 10)));

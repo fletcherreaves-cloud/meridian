@@ -14,6 +14,7 @@ import { isHoliday, getHolidayAdj } from '../utils/holidays.js';
 import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, AE_DI_PARAMS, STORE_COORDS } from '../constants.js';
 import { TH, grade } from '../utils/fmt.js';
 import { metricDaily, metricAvg, metricSeries, ensureLazyFill, cashOSPctMaskedZero } from './metric-source.js';
+import { evaluateCashIntegrity } from './cash-integrity.js';
 import { weightedRecencyProjection, robustBaseline, median, mad, _isNum as _stIsNum } from './smart-targets.js';
 import { impactWeight } from './events-import.js';
 
@@ -1087,6 +1088,11 @@ function compute6wk(loc,ds,wb){
   // pipeline.js's buildBrief can require the number be actually verified, not merely that the
   // parser fix has shipped.
   r._cashOSMaskedZero=cashOSPctMaskedZero(ds,loc,_range);
+  // Duet third-check card 2: the ONE cash-integrity verdict (30 days, dollar-weighted, settled-first,
+  // 0.5% line) every alert/card reads — see cash-integrity.js's header for the five disagreeing
+  // evaluators this replaces. The 6-week r.cashOSPct above stays for the score/scorecard columns it
+  // has always fed; it is no longer what raises an alert.
+  r._cashIntegrity=evaluateCashIntegrity(ds,loc);
   // ✅ FIXED (mass-review notes 70, 2026-10-13) — kvsu used to be the one metric in this
   // function still read straight off raw opsL (manual Ops upload only), bypassing
   // metric-source.js's auto-first 'kvsHealthy' chain (glimpseRows→opsServiceRows→

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { attachFindingMeta } from './finding-rules.js';
-import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, DEF_SETTINGS, whoRan } from '../constants.js';
+import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, DEF_SETTINGS, whoRan, activeStoreLocs } from '../constants.js';
 import { dKey, addD } from '../utils/date.js';
 import { bLocIdx, compute6wk } from '../engine/forecast.js';
 import { matchedVsLY } from './vs-ly.js';
@@ -8,12 +8,14 @@ import { lastClosedBusinessDay } from './swing-feed.js';
 import { analyzeRegisterAudit } from '../utils/register-audit.js';
 import { parseInventoryData, parseOnHandData, parseVarianceData } from '../parsers/inventory-parse.js';
 import { STORE_STAFF, CONTACTS } from '../features/morning-brief.js';
+import { localityOf } from './locality.js';
 import { fPct, f$ } from '../utils/fmt.js';
 import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor, lastDateFromFilename } from '../parsers/index.js';
 import { saveMonthlyTargets, saveYearlyTargets } from '../lib/supabase.js';
 import { resolveLaborTarget } from './labor-basis.js';
 import { tolStatusesForStore } from './tolerance-status.js';
 import { STREAMS } from './stream-freshness.js';
+import { cashIntegrityFromP, cashIntegrityFinding } from './cash-integrity.js';
 
 // qsrFobRows is the one STREAMS source whose own r.loc is stored zero-padded (loadQsrFob's
 // own comment in supabase.js) -- every other source already strips padding at load time
@@ -47,6 +49,23 @@ export function dsAutoStoreIds(ds) {
     }
   }
   return [...locs].sort();
+}
+// The ACTIVE build roster -- ds.storeIds (above) is "every loc with any row", history included, so it
+// still carries a closed store (18213: 263 labor_rows since 2025-11) -- App.js builds `stores` (and so
+// every count/list/rank/denominator downstream) from THIS instead. Settings passed explicitly because the
+// live singletons sync after render. Numeric locs only, ascending (what rawStores always did).
+export function activeBuildLocs(storeIds, settings, asOf) {
+  return activeStoreLocs((storeIds || []).filter(l => /^\d+$/.test(l)), asOf, settings?.storeLifecycle, settings?.storeOpenDates)
+    .sort((a, b) => +a - +b);
+}
+// A closed store's own Store Dashboard (history stays reachable even though `stores` is the ACTIVE roster).
+// Returns a built + normalized store ONLY for a loc that has data (in ds.storeIds) but is not in the active
+// roster; null for an active store (it is already in `stores`) or an unknown loc. App.js's closedStoreForDrill
+// memo is this call.
+export function buildDrillStore(loc, ds, settings, mergedTargets, activeLocs) {
+  if (!ds || !loc || !/^\d+$/.test(loc)) return null;
+  if ((activeLocs || []).includes(loc) || !(ds.storeIds || []).includes(loc)) return null;
+  return normalizeScores([buildStore(loc, ds, { ...settings, targets: mergedTargets })], settings?.scoringMode || 'absolute')[0] || null;
 }
 // Single call both buildDS/mergeDS (upload time) and App.js's setDs wrapper (every merge,
 // including the ~32 cloud/auto-stream setDs() calls that never touch buildDS/mergeDS at all
@@ -328,6 +347,17 @@ function normalizeScores(stores,mode){
   return stores;
 }
 
+// Review S4 (Duet card 2): the STRENGTH lines below used to quote p.cashOSPct (42-day mean of daily %s)
+// while the cash ALERT on the same card quotes the 30-day dollar-weighted figure — two numbers, no
+// labels. Quote the shared evaluator's figure (and its window) whenever it has one; fall back to the
+// 6-week mean only for a hand-built `p`, labelled as such. Still independent of the evaluator and left
+// alone on purpose: computeCtrlScore's cash tiers (6-week mean, a score input), the velocity `_vd`
+// cashOS delta (2wk vs 4wk means, a trend not a level), tolerance-status.js and the metricAvg one-pagers.
+function _cashFigTxt(p){
+  const ci=p&&p._cashIntegrity;
+  if(ci&&ci.pct!=null) return (ci.pct*100).toFixed(2)+'% (last '+ci.windowDays+' days)';
+  return ((p.cashOSPct||0)*100).toFixed(2)+'% (6-wk avg)';
+}
 function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   const f=[];const tR2p=t.tR2p||90;
   // #164: resolved once for this store's findings — same basis buildStore's computeOpsScore
@@ -355,10 +385,16 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   // un-backfilled row, a partial backfill, or a future parser regression demotes this to a
   // WATCH instead of silently re-firing the same false-positive CRITICAL wave the backfill
   // was written to end.
-  if((p._cov?.cashOSPct||0)>=5 && Math.abs(p.cashOSPct||0)>.005){
-    if(!p._cashOSMaskedZero) f.push({rule:'cashOS',t:'crit',m:'CRITICAL — CASH INTEGRITY: Cash Over/Short averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales. Exceeds 0.5% threshold. Immediate video audit and deposit cross-reference required. This is the highest-priority integrity signal in the system.'});
-    else f.push({rule:'cashOSUnverified',t:'watch',m:'WATCH — CASH O/S DATA UNVERIFIED: Cash Over/Short is averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales, but at least one day in this window still shows a stored 0% alongside a real nonzero dollar figure — the exact stale-data signature from the 2026-12-15 cash_os_pct bug. Not promoted to CRITICAL until that day'+'’'+'s figure is confirmed correct.'});
-  }
+  // Duet third-check card 2 (2026-12-15): this block used to grade p.cashOSPct (a 42-day mean of daily
+  // percentages, fed first by the early emailed snapshot) with its own copy of the 0.5% line and its
+  // own sentence. It now asks the ONE evaluator (cash-integrity.js) — 30 days, Σ$÷Σsales, settled
+  // Operations Report days first — and takes the finding text from the same module, so the count of
+  // CRITICAL cards, the District View cards and the store's own page can never disagree. The gates
+  // above (>=5 real days, masked-zero check) live inside the evaluator now; a hand-built `p` with no
+  // `ds` goes through cashIntegrityFromP, which applies the same two gates to what it was handed.
+  const _ci=p._cashIntegrity||cashIntegrityFromP(p);
+  const _ciF=cashIntegrityFinding(_ci,STORE_NAMES[loc]||('Store '+loc));
+  if(_ciF) f.push(_ciF);
   if((t.tRedAPct||0)>0&&(p.tRedAPct||0)>t.tRedAPct*1.5) f.push({rule:'tRedAfter',t:'crit',m:'CRITICAL — POS INTEGRITY: Post-close T-Reds at '+((p.tRedAPct||0)*100).toFixed(2)+'% vs '+(t.tRedAPct*100).toFixed(2)+'% target ('+((p.tRedAPct/t.tRedAPct-1)*100).toFixed(2)+'% over). After-close voids are the easiest and most common mechanism for skimming. Cross-reference register video for all after-hours activity.'});
   if((p.otHrs||0)>5) f.push({rule:'overtime',t:'crit',m:'CRITICAL — OVERTIME: Averaging '+(p.otHrs||0).toFixed(1)+' hrs/day of OT. At '+'$'+(p.avgRate||12).toFixed(2)+'/hr avg rate, this is adding ~$'+Math.round((p.otHrs||0)*1.5*(p.avgRate||12))+'/day in premium cost. Primary cause is typically scheduling structure, not traffic volume. Immediate schedule restructure required.'});
   if(p.hasPettyCash) f.push({rule:'pettyCash',t:'crit',m:'CRITICAL — PETTY CASH: Activity detected. This organization does not use petty cash — any amount present is an automatic integrity flag requiring immediate investigation.'});
@@ -378,8 +414,10 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
 
   // ── OPS WATCH FLAGS ─────────────────────────
   if((t.tOepe||0)>0&&(p.oepe||0)>t.tOepe+15){
-    const lost=Math.round(((p.oepe||0)-t.tOepe)/30*4);
-    f.push({rule:'oepe',t:'watch',m:'WATCH — OEPE: '+Math.round(p.oepe||0)+'s vs '+t.tOepe+'s target (+'+Math.round((p.oepe||0)-t.tOepe)+'s). Estimated '+lost+' additional abandoned cars per peak hour. Primary drivers are typically window staffing, beverage positioning, and pull-time execution. Review order-to-pull sequence and window crew alignment.'});
+    // Duet card 13(d): the old gap/30s x 4 "abandoned cars" estimate had no
+    // source anywhere -- abandonment is not a measured field (HME line-abandonment feed isn't connected,
+    // memory/data-acquisition-shopping-list.md section M). Removed rather than cited; the gap itself is real.
+    f.push({rule:'oepe',t:'watch',m:'WATCH — OEPE: '+Math.round(p.oepe||0)+'s vs '+t.tOepe+'s target (+'+Math.round((p.oepe||0)-t.tOepe)+'s). Primary drivers are typically window staffing, beverage positioning, and pull-time execution. Review order-to-pull sequence and window crew alignment.'});
   } else if((t.tOepe||0)>0&&(p.oepe||0)>0&&(p.oepe||0)<=t.tOepe) {
     f.push({rule:'oepeOk',t:'ok',m:'STRENGTH — OEPE: '+Math.round(p.oepe||0)+'s vs '+t.tOepe+'s target. Drive-thru speed is meeting store-specific standard. Window execution and pull-time management are working.'});
   }
@@ -462,8 +500,8 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   // ── SPECIFIC STRENGTHS ────────────────────────
   const critOrWatch = f.some(x=>x.t==='crit'||x.t==='watch');
   if(!critOrWatch) {
-    if(cs>=90) f.push({rule:'ctrlElite',t:'ok',m:'STRENGTH — CONTROLS ELITE ('+cs+'/100): Cash O/S '+((p.cashOSPct||0)*100).toFixed(2)+'% · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'% · Drawer Opens '+(p.drawerOpens||0).toFixed(1)+'/day. All controls metrics within excellent ranges. This store is a cash integrity model.'});
-    else if(cs>=80) f.push({rule:'ctrlStrong',t:'ok',m:'STRENGTH — CONTROLS ('+(cs)+'/100): Cash handling, POS activity, and refund patterns are within acceptable ranges. Cash O/S '+((p.cashOSPct||0)*100).toFixed(2)+'% · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'%.'});
+    if(cs>=90) f.push({rule:'ctrlElite',t:'ok',m:'STRENGTH — CONTROLS ELITE ('+cs+'/100): Cash O/S '+_cashFigTxt(p)+' · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'% · Drawer Opens '+(p.drawerOpens||0).toFixed(1)+'/day. All controls metrics within excellent ranges. This store is a cash integrity model.'});
+    else if(cs>=80) f.push({rule:'ctrlStrong',t:'ok',m:'STRENGTH — CONTROLS ('+(cs)+'/100): Cash handling, POS activity, and refund patterns are within acceptable ranges. Cash O/S '+_cashFigTxt(p)+' · T-Red After '+((p.tRedAPct||0)*100).toFixed(2)+'%.'});
     if(os>=90) f.push({rule:'opsElite',t:'ok',m:'STRENGTH — OPS ELITE ('+os+'/100): OEPE '+(p.oepe>0?Math.round(p.oepe)+'s':' on target')+' · TPPH '+(p.tpph||0).toFixed(2)+' · DT Parked '+((p.park||0)*100).toFixed(2)+'%. Exceptional operational execution across speed, throughput, and positioning metrics.'});
     else if(os>=80) f.push({rule:'opsStrong',t:'ok',m:'STRENGTH — OPS ('+os+'/100): Speed and throughput are performing well vs store-specific targets. OEPE '+(p.oepe>0?Math.round(p.oepe)+'s / target '+t.tOepe+'s':'')+' · TPPH '+(p.tpph||0).toFixed(2)+'.'});
   }
@@ -652,7 +690,7 @@ function buildStore(loc,ds,settings){
   attachFindingMeta(findings,p,t,loc);
 
   const hasCrit=findings.some(f=>f.t==='crit');
-  const concern=hasCrit?(Math.abs(p.cashOSPct||0)>.005?'Cash O/S >0.5%':(p.tRedAPct||(t.tRedAPct||0)*1.5)>0&&(p.tRedAPct||0)>(t.tRedAPct||0)*1.5?'T-Red After elevated':(p.otHrs||0)>5?'OT >5 hrs/day':'Multiple flags'):((p.oepe||0)>t.tOepe+15&&t.tOepe>0)?'OEPE over target':((p.laborPct||0)>laborTarget+.02&&laborTarget>0)?'Labor% over target':null;
+  const concern=hasCrit?(findings.some(x=>x.rule==='cashOS'&&x.t==='crit')?'Cash O/S >0.5%':(p.tRedAPct||(t.tRedAPct||0)*1.5)>0&&(p.tRedAPct||0)>(t.tRedAPct||0)*1.5?'T-Red After elevated':(p.otHrs||0)>5?'OT >5 hrs/day':'Multiple flags'):((p.oepe||0)>t.tOepe+15&&t.tOepe>0)?'OEPE over target':((p.laborPct||0)>laborTarget+.02&&laborTarget>0)?'Labor% over target':null;
   const strength=!hasCrit?(cs>=90?'Controls: Elite':os>=90?'Ops: Elite':cs>=80?'Controls: Strong':os>=80?'Ops: Strong':null):null;
   const sc2=STORE_COORDS[loc]||{};
   // Item 9, UI/UX review 2026-12-15: STORE_COORDS (sc2) only ever carries lat/lon/tz — it has
@@ -681,7 +719,9 @@ function buildStore(loc,ds,settings){
     if(locs.includes(loc)){operator=op.replace(' (EA)','');break;}
   }
   return{loc,name,t,p,p2,p4,vel,opsScore:os,ctrlScore:cs,opsScoreBlended:osBlended,ctrlScoreBlended:csBlended,pSales,pLY,findings,hasCrit,concern,strength,
-    city:sc2.city||'',state:orgCoords2.state||sc2.state||'',addr:sc2.addr||'',org:sc2.org||'MCDOK',
+    // city: STORE_COORDS never carried one (lat/lon/tz only), so every header read "#31357 · OK" (Duet card 13(h)).
+    // locality.js's LOCALITIES is the one per-store town table (no imports, safe here); '' only for a loc not in it.
+    city:sc2.city||(localityOf(loc)&&localityOf(loc).town)||'',state:orgCoords2.state||sc2.state||'',addr:sc2.addr||'',org:sc2.org||'MCDOK',
     gm:staff.gm||'',gmEmail:staff.gmEmail||'',
     sup:supName,supEmail,
     operator,

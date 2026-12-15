@@ -53,7 +53,7 @@ export function makeEmptyDsShell() {
     pmixData: {}, weatherRows: [], trendsRows: [], inventoryRows: [], onHandRows: [], varianceRows: [], records: {},
     glimpseRows: [], cashRows: [], salesLedgerRows: [], exceptionRows: [], schedRows: [], qsrActSummaryRows: [],
     targets: {}, monthlyTargets: {}, monthlyTargetsMeta: null, allMonthlyTargets: {}, allYearlyTargets: {},
-    smgVoicePerf: [], loaded: false,
+    smgVoicePerf: [], loaded: false, streamsLoading: true, // streamsLoading cleared by App.js once T3 settles (card 9)
     laborIdx: {}, opsIdx: {}, ctrlIdx: {},
     laborByLoc: {}, opsByLoc: {}, ctrlByLoc: {}, darByLoc: {},
     weatherIdx: {}, wxByDate: {}, storeIds: [], lastActual: {}, launchPlanByLoc: {},
@@ -115,13 +115,17 @@ export function qsrActCacheBehind(cachedRows, deltaRows, now = Date.now(), maxLa
 
 // The four gates App.js hands to AtAGlance, from the loader's own settle flags. Pure so tests can assert the
 // exact AND-structure (which tile waits on what) rather than regex App.js's JSX.
-//   coreReady      T1 committed + labor/settings merges   -> Sales, Labor, Digital (NOT T3: they never read it)
+//   coreReady      roster known + T1 committed + labor/settings merges -> Sales, Labor, Digital (NOT T3: they never read it)
+//                  `rosterReady` (App.js: rosterSource !== 'pending', engine/roster-source.js) is folded in because the
+//                  `stores` list handed to Home is HELD EMPTY while the active roster is pending (up to
+//                  ROSTER_WATCHDOG_MS = 10 s on a device with no persisted storeLifecycle) -- without it Home would
+//                  show "No data loaded" / $0 / "N stores at red" against an empty roster.
 //   controlsReady  coreReady + T3 (ops/ctrl/fob rows)     -> Controls
 //   homeReady      controlsReady + home-critical T2       -> everything else + every verdict/alert surface
 //   allStreamsReady every T2 stage (== cloudStreamsReady) -> stale-stream alerts, loaded-data strip
 //   done           everything above                       -> stops the watchdog timer
-export function computeAagGates({ homeCoreSettled, laborMergeSettled, standaloneSettled, t3Settled, homeT2Settled, cloudStreamsReady }) {
-  const coreReady = !!(homeCoreSettled && laborMergeSettled && standaloneSettled);
+export function computeAagGates({ rosterReady, homeCoreSettled, laborMergeSettled, standaloneSettled, t3Settled, homeT2Settled, cloudStreamsReady }) {
+  const coreReady = !!(rosterReady && homeCoreSettled && laborMergeSettled && standaloneSettled);
   const controlsReady = coreReady && !!t3Settled;
   const homeReady = controlsReady && !!homeT2Settled;
   const allStreamsReady = !!cloudStreamsReady;

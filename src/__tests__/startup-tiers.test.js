@@ -21,6 +21,7 @@ import {
   runStartupTiers, computeAagGates, useLoadWatchdog, AAG_LOAD_WATCHDOG_MS,
   T2_BACKGROUND_STAGES, T2_BACKGROUND_STAGE_KEYS,
 } from '../app/startup-tiers.js';
+import { initialRosterSource, rosterSourceReduce, ROSTER_WATCHDOG_MS } from '../engine/roster-source.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const flushMicrotasks = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -260,7 +261,7 @@ describe('useLoadWatchdog -- fail-open timer is cleared (reviewer finding 3)', (
 });
 
 describe('computeAagGates -- which tile waits on what (reviewer finding 4)', () => {
-  const ALL = { homeCoreSettled: true, laborMergeSettled: true, standaloneSettled: true, t3Settled: true, homeT2Settled: true, cloudStreamsReady: true };
+  const ALL = { rosterReady: true, homeCoreSettled: true, laborMergeSettled: true, standaloneSettled: true, t3Settled: true, homeT2Settled: true, cloudStreamsReady: true };
   it('everything settled -> every gate open, done', () => {
     expect(computeAagGates(ALL)).toEqual({ coreReady: true, controlsReady: true, homeReady: true, allStreamsReady: true, done: true });
   });
@@ -279,6 +280,22 @@ describe('computeAagGates -- which tile waits on what (reviewer finding 4)', () 
     expect(g.homeReady).toBe(true);
     expect(g.allStreamsReady).toBe(false);
     expect(g.done).toBe(false);
+  });
+  it('roster pending (no persisted storeLifecycle yet): nothing is ready even with every stream landed', () => {
+    const g = computeAagGates({ ...ALL, rosterReady: false });
+    expect(g).toEqual({ coreReady: false, controlsReady: false, homeReady: false, allStreamsReady: true, done: false });
+  });
+  it('rosterReady follows the real reducer: pending -> not ready; persisted/cloud/fallback (watchdog, noSupabase, cloudFailed) -> ready', () => {
+    const ready = src => src !== 'pending';
+    const open = src => computeAagGates({ ...ALL, rosterReady: ready(src) }).coreReady;
+    expect(open(initialRosterSource({}))).toBe(false);
+    expect(open(initialRosterSource({ storeLifecycle: { '18213': '2026-11-10' } }))).toBe(true);
+    for (const ev of [{ type: 'watchdog' }, { type: 'noSupabase' }, { type: 'cloudFailed' }, { type: 'cloud', cfg: { app_settings: { storeLifecycle: {} } } }]) {
+      expect(open(rosterSourceReduce('pending', ev)), JSON.stringify(ev)).toBe(true);
+    }
+    // a cloud row with no storeLifecycle key is NOT "known" but is still not pending -> falls back, page opens
+    expect(open(rosterSourceReduce('pending', { type: 'cloud', cfg: { app_settings: {} } }))).toBe(true);
+    expect(ROSTER_WATCHDOG_MS).toBeLessThanOrEqual(15000);
   });
   it('standalone labor/settings merges still gate core', () => {
     expect(computeAagGates({ ...ALL, laborMergeSettled: false }).coreReady).toBe(false);

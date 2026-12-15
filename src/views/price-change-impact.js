@@ -6,7 +6,7 @@
 // this report is the retrospective view that detector has never had.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { buildPriceChangeImpactReport, priceChangeDailyRows, DEFAULT_WINDOW_DAYS } from '../engine/price-change-impact.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -38,7 +38,7 @@ const COLS = [
   { key: 'afterDaysObserved', label: 'Days Observed, After', fmt: fDays },
 ];
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 export function PriceChangeImpactPanel({ ds, stores, onClose }) {
   const { useState, useEffect, useMemo } = React;

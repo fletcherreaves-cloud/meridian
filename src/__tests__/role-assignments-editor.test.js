@@ -56,14 +56,14 @@ describe('Role Assignments editor (effective-dated, generalizes GM/Supervisor to
   it('with no roleAssignments saved yet, shows an empty state rather than erroring', async () => {
     const initial = { ...DEF_SETTINGS };
     await act(async () => { root.render(h(Harness, { initial })); });
-    await clickText(container, 'div', '🧑‍💼 Roles');
+    await clickText(container, 'div', '🧑‍💼 Staff assignments');
     expect(container.textContent).toMatch(/Role Assignments/);
   });
 
   it('adding a new role assignment persists through onUpdate and shows in "Current", grouped by role', async () => {
     const initial = { ...DEF_SETTINGS, roleAssignments: [{ loc: '3708', role: 'Accounting Manager', person: 'Old AM', email: '', start: '' }] };
     await act(async () => { root.render(h(Harness, { initial })); });
-    await clickText(container, 'div', '🧑‍💼 Roles');
+    await clickText(container, 'div', '🧑‍💼 Staff assignments');
 
     expect(container.textContent).toMatch(/Old AM/);
 
@@ -92,7 +92,7 @@ describe('Role Assignments editor (effective-dated, generalizes GM/Supervisor to
       ],
     };
     await act(async () => { root.render(h(Harness, { initial })); });
-    await clickText(container, 'div', '🧑‍💼 Roles');
+    await clickText(container, 'div', '🧑‍💼 Staff assignments');
     expect(container.textContent).toMatch(/AM Person/);
     expect(container.textContent).toMatch(/SM Person/);
   });
@@ -115,7 +115,7 @@ describe('Role Assignments editor (effective-dated, generalizes GM/Supervisor to
       ],
     };
     await act(async () => { root.render(h(Harness, { initial })); });
-    await clickText(container, 'div', '🧑‍💼 Roles');
+    await clickText(container, 'div', '🧑‍💼 Staff assignments');
     expect(container.textContent).toMatch(/AM One/);
 
     const amOneSpans = [...container.querySelectorAll('span')].filter(s => s.textContent === 'AM One');

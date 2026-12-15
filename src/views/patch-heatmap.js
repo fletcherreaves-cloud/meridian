@@ -61,7 +61,7 @@
 // draws the eye to what is live rather than what is important), colorblind-safe (color
 // is always paired with a glyph and the dimension's name, never color alone).
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, supervisorGroups, activeStoreIds, DEF_SETTINGS } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, supervisorGroups } from '../constants.js';
 import { unpad, fobByStoreLatest } from './attention-now.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { CoachingModal } from './coaching-modal.js';
@@ -274,7 +274,7 @@ export function tallyStatuses(cells) {
   return acc;
 }
 
-export function PatchHeatmap({ ds, stores, settings, onOpenStore, onCoachingSaved, onPayEventSaved }) {
+export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEventSaved }) {
   const { useMemo, useState } = React;
   const [selected, setSelected] = useState(null); // loc of the expanded detail cell
   const [selectedPatch, setSelectedPatch] = useState(null); // #220 — expanded patch tile
@@ -284,21 +284,16 @@ export function PatchHeatmap({ ds, stores, settings, onOpenStore, onCoachingSave
   const fobByLoc = useMemo(() => fobByStoreLatest(ds?.qsrFobRows || []), [ds]);
 
   const cells = useMemo(() => {
-    // TEMPORARY, heatmap-only closed-store filter (Duet card 6, 2026-12-15) -- REMOVE when PR #2451 lands.
-    // #2451 makes the roster handed to every panel (this one's `stores` prop included) already exclude closed
-    // stores via one central isStoreActive/activeStoreLocs, at which point this filter is a no-op. It uses ONLY the
-    // pre-existing `activeStoreIds` + `settings.storeLifecycle` (falling back to DEF_SETTINGS') -- no new helper,
-    // no constants.js change -- so deleting these two lines is the whole cleanup. Lindsay-Wal-Mart (18213, closed
-    // 2026-11-10) was the 28th cell against 27 patch members; supervisorGroups() already filters closures.
-    const lifecycle = { ...(DEF_SETTINGS.storeLifecycle || {}), ...((settings && settings.storeLifecycle) || {}) };
-    const all = activeStoreIds((stores || []).filter(s => /^\d+$/.test(String(s.loc))), lifecycle);
+    // `stores` is already the ACTIVE roster (App.js's aagStores -- PR #2451's single isStoreActive filter), so a
+    // closed store (e.g. 18213) never reaches this list; no local closure filtering here.
+    const all = (stores || []).filter(s => /^\d+$/.test(String(s.loc)));
     return all.map(store => {
       const loc = unpad(store.loc);
       const status = cellStatus(store, fobByLoc[loc]);
       const state = (INV_ORG_COORDS[loc] || {}).state || 'OK';
       return { loc, store, state, status };
     }).sort((a, b) => a.state !== b.state ? a.state.localeCompare(b.state) : sNameC(a.loc).localeCompare(sNameC(b.loc)));
-  }, [stores, fobByLoc, settings && settings.storeLifecycle]);
+  }, [stores, fobByLoc]);
 
   // #220 — loc -> patch (supervisor), from the LIVE org (supervisorGroups(), kept in sync by
   // App.js on every settings load) rather than the frozen INV_ORG_COORDS.sup snapshot, so a
@@ -346,7 +341,7 @@ export function PatchHeatmap({ ds, stores, settings, onOpenStore, onCoachingSave
   return div({ style: { background: 'var(--surf)', borderBottom: '.5px solid var(--bdr)', padding: '10px 24px 12px', flexShrink: 0 } },
     div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' } },
       span({ style: { fontSize: '11px', fontWeight: 800, color: 'var(--text)' } }, '🗺 Patch Heatmap'),
-      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'worst dimension vs each store\'s own targets, rolling ~4-6wk window (not the date range above) · click a store or patch for why'),
+      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'counts STORES (each by its single worst dimension) vs its own targets, rolling ~4-6wk window (not the date range above) · District View counts findings, so its totals run higher · click a store or patch for why'),
       div({ style: { display: 'flex', gap: 8, marginLeft: 'auto', fontSize: '8.5px', color: 'var(--text3)' } },
         countsByStatus.crit ? span({ style: { color: CRIT_COLOR } }, '! ' + countsByStatus.crit + ' critical') : null,
         countsByStatus.warn ? span({ style: { color: WATCH_COLOR } }, '• ' + countsByStatus.warn + ' watch') : null,
