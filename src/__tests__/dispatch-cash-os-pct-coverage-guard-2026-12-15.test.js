@@ -61,3 +61,42 @@ describe('buildBrief — CRITICAL CASH INTEGRITY requires >=5 covered real store
     expect(findings.find(f => f.rule === 'cashOS')).toBeUndefined();
   });
 });
+
+// Owner-approved course correction (2026-12-15, relayed the same day): the coverage-count
+// gate above only proves N days resolved to SOME value, not that the value is actually
+// verified correct. p._cashOSMaskedZero (forecast.js's compute6wk, via metric-source.js's
+// cashOSPctMaskedZero) re-checks the exact masking signature live, every call, so a
+// still-un-backfilled row (or a future regression) demotes this to a WATCH instead of firing
+// the same CRITICAL false-positive wave the backfill in this dispatch was written to end.
+describe('buildBrief — CRITICAL CASH INTEGRITY demotes to WATCH when the masked-zero signature is still present (2026-12-15)', () => {
+  it('fires CRITICAL (not WATCH) once coverage + threshold are met and no masked-zero day is flagged', () => {
+    const p = { ...baseP, cashOSPct: -0.1911, _cov: { cashOSPct: 5 }, _cashOSMaskedZero: false };
+    const findings = buildBrief(p, t, 80, 80, 0, 0, null, '5985');
+    expect(findings.find(f => f.rule === 'cashOS')).toBeDefined();
+    expect(findings.find(f => f.rule === 'cashOSUnverified')).toBeUndefined();
+  });
+
+  it('demotes to WATCH — CASH O/S DATA UNVERIFIED when a masked-zero day is flagged, even with full coverage', () => {
+    const p = { ...baseP, cashOSPct: -0.1911, _cov: { cashOSPct: 40 }, _cashOSMaskedZero: true };
+    const findings = buildBrief(p, t, 80, 80, 0, 0, null, '5985');
+    const crit = findings.find(f => f.rule === 'cashOS');
+    const watch = findings.find(f => f.rule === 'cashOSUnverified');
+    expect(crit).toBeUndefined();
+    expect(watch).toBeDefined();
+    expect(watch.t).toBe('watch');
+    expect(watch.m).toContain('-19.11%');
+  });
+
+  it('a store under threshold never fires either rule, regardless of _cashOSMaskedZero', () => {
+    const p = { ...baseP, cashOSPct: 0.001, _cov: { cashOSPct: 40 }, _cashOSMaskedZero: true };
+    const findings = buildBrief(p, t, 80, 80, 0, 0, null, '5985');
+    expect(findings.find(f => f.rule === 'cashOS')).toBeUndefined();
+    expect(findings.find(f => f.rule === 'cashOSUnverified')).toBeUndefined();
+  });
+
+  it('omitting _cashOSMaskedZero entirely behaves like false (back-compat with pre-existing callers)', () => {
+    const p = { ...baseP, cashOSPct: -0.1911, _cov: { cashOSPct: 5 } };
+    const findings = buildBrief(p, t, 80, 80, 0, 0, null, '5985');
+    expect(findings.find(f => f.rule === 'cashOS')).toBeDefined();
+  });
+});

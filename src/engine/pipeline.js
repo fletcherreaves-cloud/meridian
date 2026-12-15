@@ -2,7 +2,7 @@
 import { attachFindingMeta } from './finding-rules.js';
 import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, DEF_SETTINGS, whoRan } from '../constants.js';
 import { dKey, addD } from '../utils/date.js';
-import { bLocIdx, compute6wk, locRows } from '../engine/forecast.js';
+import { bLocIdx, compute6wk } from '../engine/forecast.js';
 import { matchedVsLY } from './vs-ly.js';
 import { lastClosedBusinessDay } from './swing-feed.js';
 import { analyzeRegisterAudit } from '../utils/register-audit.js';
@@ -347,7 +347,18 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   // computeCtrlScore already uses, just above) means it only fires once at least 5 real
   // store-days of the corrected pipeline have actually backed the average — not off a single
   // leftover stale-zero row, and not off an average diluted by a pile of them.
-  if((p._cov?.cashOSPct||0)>=5 && Math.abs(p.cashOSPct||0)>.005) f.push({rule:'cashOS',t:'crit',m:'CRITICAL — CASH INTEGRITY: Cash Over/Short averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales. Exceeds 0.5% threshold. Immediate video audit and deposit cross-reference required. This is the highest-priority integrity signal in the system.'});
+  // 🛑 Owner-approved course correction (2026-12-15, same dispatch as the backfill below):
+  // gate this on an ACTUAL verification check, not just on the parser fix having shipped.
+  // p._cashOSMaskedZero (forecast.js's compute6wk, cashOSPctMaskedZero in metric-source.js)
+  // re-derives whether any day in this store's window still shows the exact masking signature
+  // (a stored 0% next to a real nonzero dollar figure) EVERY time this runs — so a still-
+  // un-backfilled row, a partial backfill, or a future parser regression demotes this to a
+  // WATCH instead of silently re-firing the same false-positive CRITICAL wave the backfill
+  // was written to end.
+  if((p._cov?.cashOSPct||0)>=5 && Math.abs(p.cashOSPct||0)>.005){
+    if(!p._cashOSMaskedZero) f.push({rule:'cashOS',t:'crit',m:'CRITICAL — CASH INTEGRITY: Cash Over/Short averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales. Exceeds 0.5% threshold. Immediate video audit and deposit cross-reference required. This is the highest-priority integrity signal in the system.'});
+    else f.push({rule:'cashOSUnverified',t:'watch',m:'WATCH — CASH O/S DATA UNVERIFIED: Cash Over/Short is averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales, but at least one day in this window still shows a stored 0% alongside a real nonzero dollar figure — the exact stale-data signature from the 2026-12-15 cash_os_pct bug. Not promoted to CRITICAL until that day'+'’'+'s figure is confirmed correct.'});
+  }
   if((t.tRedAPct||0)>0&&(p.tRedAPct||0)>t.tRedAPct*1.5) f.push({rule:'tRedAfter',t:'crit',m:'CRITICAL — POS INTEGRITY: Post-close T-Reds at '+((p.tRedAPct||0)*100).toFixed(2)+'% vs '+(t.tRedAPct*100).toFixed(2)+'% target ('+((p.tRedAPct/t.tRedAPct-1)*100).toFixed(2)+'% over). After-close voids are the easiest and most common mechanism for skimming. Cross-reference register video for all after-hours activity.'});
   if((p.otHrs||0)>5) f.push({rule:'overtime',t:'crit',m:'CRITICAL — OVERTIME: Averaging '+(p.otHrs||0).toFixed(1)+' hrs/day of OT. At '+'$'+(p.avgRate||12).toFixed(2)+'/hr avg rate, this is adding ~$'+Math.round((p.otHrs||0)*1.5*(p.avgRate||12))+'/day in premium cost. Primary cause is typically scheduling structure, not traffic volume. Immediate schedule restructure required.'});
   if(p.hasPettyCash) f.push({rule:'pettyCash',t:'crit',m:'CRITICAL — PETTY CASH: Activity detected. This organization does not use petty cash — any amount present is an automatic integrity flag requiring immediate investigation.'});
@@ -582,24 +593,28 @@ function buildStore(loc,ds,settings){
   const now4=lastClosed28;
   let pSales=0,pLY=0;
   if(ds&&ds.loaded){
-    // MATCHED-DAY vs-LY (fix: "everyone ~26-33% down"). The old code summed the FULL
-    // current 28-day window for pSales but pLY only over whatever last-year days happened
-    // to exist in the data — so partial LY coverage read as a uniform ~30% "decline" on
-    // every store (a coverage artifact, not a real trend). Now a day counts on BOTH sides
-    // only when it has real sales this year AND a comparable last-year value, so pSales and
-    // pLY always span the identical calendar days (apples-to-apples). LY for a current day =
-    // the actual row 364d back, else that row's own lySales (auto/DAR streams). This is the
-    // shared pipeline, so it corrects Org Summary + every per-store vs-LY at once.
-    const rows=locRows(ds.laborByLoc, ds.laborRows, loc);
-    const _iso=d=>(d instanceof Date?d:new Date(d)).toISOString().slice(0,10);
-    const lyByCur={};   // last-year sales, keyed by the CURRENT date they compare to
-    for(const r of rows){ if(!r.date||!(r.sales>0))continue; const lyDt=addD(r.date,364); if(lyDt>=cut4&&lyDt<=now4) lyByCur[_iso(lyDt)]=(lyByCur[_iso(lyDt)]||0)+r.sales; }
-    for(const r of rows){
-      if(!(r.date>=cut4))continue;
-      const cur=r.sales||r.projSales||0; if(!(cur>0))continue;
-      let ly=lyByCur[_iso(r.date)]; if((ly==null||ly<=0)&&r.lySales>0)ly=r.lySales;
-      if(ly>0){ pSales+=cur; pLY+=ly; }   // matched day only
-    }
+    // MATCHED-DAY vs-LY, via the SHARED auto-first resolver (engine/vs-ly.js's matchedVsLY —
+    // the exact same call buildBrief's own SALES DECLINE finding above already makes with an
+    // identical cut4/now4 window). Until 2026-12-15 this read ONLY ds.laborRows/laborByLoc
+    // (the manual Labor Report) directly, never qsrActSummaryRows/salesLedgerRows — a standing-
+    // rule violation (CLAUDE.md "Source data through the shared helpers — never filter raw rows
+    // for a metric or a vs-LY in a panel") that buildBrief's own comment above already flagged
+    // ("pSales/pLY above" being "a display-only total the caller computes separately" from the
+    // correctly-sourced `sl` it builds for itself) without ever fixing the source.
+    // MEASURED live 2026-12-15 against production `labor_rows`: the table has had no organic
+    // upload since 2026-11-30, and the only rows inside a typical current 28-day window are a
+    // 2026-12-06/2026-12-10 BULK BACKFILL covering just 2 of the 28 days per store (Nov 19 +
+    // Nov 21) — pSales/pLY (and so the Patch Heatmap's "Sales" dimension, storeDimensions() /
+    // patchDimensions() in views/patch-heatmap.js) was computing a district-wide matched-day
+    // comparison off ~2 stale days, not the real trailing 28. matchedVsLY's own auto-first chain
+    // (qsrActSummaryRows, which already carries dar_rows' live manual-DAR fallback since the
+    // 2026-12-14 withDarAutoFallback fix — then laborRows, then salesLedgerRows) gets every
+    // real store essentially full 28-day coverage instead. Matched-day-only semantics are
+    // UNCHANGED (matchedVsLY implements the identical "a day counts on both sides only when
+    // both have real data" rule this block used to hand-roll) — this is a data-SOURCE fix, not
+    // a comparison-logic change. See memory/finding-patch-heatmap-sales-stale-laborrows-2026-12-15.md.
+    const sl4=matchedVsLY(ds,loc,{s:cut4,e:now4},'sales');
+    pSales=sl4.cur; pLY=sl4.ly;
   }else{
     function sr(n){const s=loc.split('').reduce((a,c)=>a*31+c.charCodeAt(0),0);const x=Math.sin(s*(n+1))*10000;return x-Math.floor(x);}
     const ap=(t.tOepe<=75?2800000:t.tOepe<=110?2100000:t.tOepe<=125?1750000:1400000)/52;

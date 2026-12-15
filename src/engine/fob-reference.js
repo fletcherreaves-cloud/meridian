@@ -32,7 +32,7 @@
 // Target) ARE genuinely per-day independent values in their source streams, so this module reuses
 // the existing, proven auto-first resolvers for them (vs-ly.js's autoFirstTotal/matchedVsLY,
 // metric-source.js's metricAvg/metricSumRatio) rather than reinventing per-day resolution.
-import { metricAvg, metricRate } from './metric-source.js';
+import { metricRate } from './metric-source.js';
 import { matchedVsLY, autoFirstTotal } from './vs-ly.js';
 import { pLFoodCostFromRow, pLPaperCostFromRow } from './eom-inventory.js';
 
@@ -171,6 +171,71 @@ function _ebosSum(ds, loc, range) {
 // from this table. Mirrors the auto-first/manual-fills-the-gap discipline every other stream in
 // this app follows (CLAUDE.md's "Auto/emailed-first, freshest-wins") -- auto still wins whenever
 // it resolves; this only fires when it genuinely can't.
+//
+// ⚠️ Zero-rows-contributed vs. rows-contributed-and-summed-to-zero (owner report 2026-12-15,
+// Targets vs Actual Monthly tab, store 5985: Comp Waste %/Raw Waste % showed a real-looking
+// -0.20%/-0.15% Variance and a green "✓ On Target" Status while Actual rendered "—"; Op Supply $
+// showed Actual "$0"/Variance "-$5,795" still graded "✓ On Target"). `targetStatus()` in
+// targets-vs-actual.js only treats a `null` actual as ungraded ('none') -- an `actual` of exactly
+// `0` is, correctly, graded as a real result there. The bug is one layer upstream: `parseFobData`
+// (src/parsers/index.js) writes `parseFloat(cell)||0` for every one of these fields, so a blank
+// Excel cell or a column the template dropped is stored as a literal `0`, INDISTINGUISHABLE from
+// a genuinely-achieved zero once it's in `fob_rows` -- the exact "can't tell missing from zero"
+// shape CLAUDE.md's T-Red `hasTRed` precedent (task #234 / 2026-12-14) already names, just
+// produced by a parser coercion instead of an absent field.
+// Measured (service-role query against production `fob_rows`, this session, 2026-12-15) rather
+// than assumed which fields this hits:
+//   comp_waste:   1372/1454 rows nonzero historically, but 0/27 stores nonzero on EACH of the 3
+//                 most recent monthly uploads (2026-11-01, 2026-11-30, 2026-12-04) -- a real,
+//                 recent upload/parse regression, not an organic 27-store simultaneous zero.
+//   raw_waste:    1373/1454 nonzero historically, same 0/27 pattern on the same 3 recent dates.
+//   ops_supplies: 1/1454 nonzero EVER (the one store/date the owner hand-corrected, v6.139) --
+//                 a chronic template gap, not a recent regression; same shape, different history.
+//   base_food_pct/condiment/disc_coupon/pl_paper_pct/pl_food_pct: 1454/1454 nonzero EVERY row,
+//                 every date, including the 3 recent dates above -- confirmed NOT affected, and
+//                 confirms the 3 "suspect" fields above are a genuine column-specific gap, not a
+//                 whole-row upload failure (a garbage/empty row would drop ALL of its fields, not
+//                 just these three).
+//   emp_meal/stat_var/unexplained: 9/1454, 6/1454, 105/1454 zero respectively -- a real, if rare,
+//                 legitimate zero happens for these (a month with zero logged stat-variance loss,
+//                 or zero unexplained diff, is operationally plausible) -- so these are NOT added
+//                 to `_GAP_PRONE_FIELDS` below; doing so would misreport a real result as missing.
+// So the fix can't be "treat every exact 0 as missing" (false for most fields, and would even be
+// wrong for comp_waste/raw_waste on a date the template is eventually fixed) -- it has to be a
+// MEASURED signal, taken from the same `ds.fobRows` the app already has in memory, not a
+// hardcoded date cutoff or a blanket "0 is suspect" rule. `_districtWideZeroGap` below asks the
+// same question the SQL above did, live: on this exact date, across every store that reported
+// anything, is this field at 0 or blank for (almost) all of them? A real, isolated, single-store
+// zero for comp_waste/raw_waste/ops_supplies essentially never happens in this data (see the
+// nonzero rates above -- 0.0006-0.0026 is the real range whenever one of these resolves at all);
+// 27 real independent stores all landing on exactly 0 for the SAME field on the SAME date, while
+// every other field on their own rows is populated, is the signature of a template/column
+// problem, not 27 coincident real zeros. A 90% threshold (not literal 100%) over a minimum
+// sample so a lone store's genuine $0 doesn't itself get miscounted if most of the district
+// already reported something nonzero that date (e.g. ops_supplies on 2026-11-30, where store
+// 3708's real $1,882.62 correction sits alongside 26 other stores still carrying the gap's `0` --
+// 26/27 = 96% still correctly flags that date without needing literal unanimity).
+const _GAP_PRONE_FIELDS = new Set(['compWaste', 'rawWaste', 'opsSupplies']);
+const _gapCache = new WeakMap(); // ds -> Map<"field|yyyy-mm-dd", {total, zero}>
+function _districtWideZeroGap(ds, field, date) {
+  if (!_GAP_PRONE_FIELDS.has(field)) return false;
+  let byKey = _gapCache.get(ds);
+  if (!byKey) { byKey = new Map(); _gapCache.set(ds, byKey); }
+  const dKey = (date instanceof Date ? date : _asDate(date)).toISOString().slice(0, 10);
+  const cacheKey = field + '|' + dKey;
+  let stat = byKey.get(cacheKey);
+  if (!stat) {
+    stat = { total: 0, zero: 0 };
+    for (const r of (ds?.fobRows || [])) {
+      const d = _asDate(r.date);
+      if (isNaN(d) || d.toISOString().slice(0, 10) !== dKey) continue;
+      stat.total++;
+      if (!r[field]) stat.zero++; // 0/null/undefined all read as "no real value" for this purpose
+    }
+    byKey.set(cacheKey, stat);
+  }
+  return stat.total >= 5 && (stat.zero / stat.total) >= 0.9;
+}
 function _fobManualWindowAvg(ds, loc, field, start, end) {
   const L = _normLoc(loc);
   let sum = 0, n = 0;
@@ -179,7 +244,13 @@ function _fobManualWindowAvg(ds, loc, field, start, end) {
     const d = _asDate(r.date);
     if (isNaN(d) || d < start || d > end) continue;
     const v = r[field];
-    if (v != null && !isNaN(v)) { sum += v; n++; }
+    if (v == null || isNaN(v)) continue;
+    // Only a ZERO value is ever excluded here, and only when the district-wide check above
+    // confirms this exact date looks like a parse/column gap -- a genuinely nonzero row (e.g.
+    // store 3708's real ops_supplies correction) is never skipped by this check, whatever the
+    // rest of the district looks like that day.
+    if (!v && _districtWideZeroGap(ds, field, d)) continue;
+    sum += v; n++;
   }
   return n ? sum / n : null;
 }
@@ -253,7 +324,11 @@ function _resolveWindow(ds, loc, metric, range, deltasForLoc) {
     // time). Confirmed live: store 5985, Dec 1-14 2026, qsr_labor_summary had zero rows for the
     // window while ctrl_rows/ops_rows carried 13 real days of manual data.
     case 'crewLaborPct':    return metricRate(ds, [loc], range, 'laborPct');
-    case 'tpphTarget':      return metricAvg(ds, [loc], range, 'tpph');
+    // [sweep:data-sourcing] 2026-12-15 — tpph is a kind:'ratio' METRIC_SOURCES entry
+    // (Σtransactions/Σhours), so this stayed on the flat mean-of-daily metricAvg while its
+    // sibling crewLaborPct right above it already used metricRate — the one remaining
+    // metricAvg call in this report for a ratio-capable metric. Switched to match.
+    case 'tpphTarget':      return metricRate(ds, [loc], range, 'tpph');
     case 'opSupplyTarget':  { const auto = _ebosSum(ds, loc, range); return auto != null ? auto : _fobManualWindowAvg(ds, loc, 'opsSupplies', range.s, range.e); }
     default: return null;
   }
