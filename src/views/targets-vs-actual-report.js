@@ -56,7 +56,9 @@ function _fmtDiff(diff, unit) {
 // StoreWorkbookCard instead renders them as two visually distinct lines — see below).
 function _actualText(m) {
   const base = _fmtVal(m.actual, m.unit);
-  return m.pace != null ? `${base} (Pace: ${_fmtVal(m.pace, m.unit)})` : base;
+  if (m.pace != null) return `${base} (Pace: ${_fmtVal(m.pace, m.unit)})`;
+  if (m.actual == null && m.target != null) return `${base} (No data for this period)`;
+  return base;
 }
 // Cross-month target blend label (owner request 2026-11-15: a 7/14/21/28D window can cross a
 // month boundary, and the Target must never silently read as a single, ordinary month's number
@@ -158,6 +160,15 @@ function StoreWorkbookCard({ loc, metrics }) {
               td({ style: _tdStyle(true) },
                 div(null, _fmtVal(m.actual, m.unit)),
                 m.pace != null && div({ style: { fontSize: '8.5px', color: 'var(--text3)', fontFamily: 'var(--sans)' } }, `Pace: ${_fmtVal(m.pace, m.unit)}`),
+                // Owner report 2026-12-15: a bare "—" on this column reads identically whether a
+                // real resolver ran and genuinely found nothing anywhere (auto AND manual), or
+                // something upstream is silently broken -- the two look the same and the owner
+                // can't tell them apart from the screen alone. Every resolver this report calls
+                // now has a real manual-upload fallback wherever one exists (see
+                // targets-vs-actual.js/fob-reference.js), so a null here after that is an honest
+                // "nothing on file," not a wiring gap -- say so explicitly instead of leaving it
+                // to be read as a bug either way.
+                m.actual == null && m.target != null && div({ style: { fontSize: '8.5px', color: 'var(--text3)', fontFamily: 'var(--sans)' } }, 'No data for this period'),
               ),
               td({ style: { ..._tdStyle(true), color: _STATUS_COLOR[m.status] } }, _fmtDiff(m.diff, m.unit)),
               td({ style: { padding: '4px 10px', textAlign: 'center', fontWeight: 700, fontSize: '9.5px', color: _STATUS_COLOR[m.status] } }, _STATUS_LABEL[m.status]),
@@ -210,7 +221,7 @@ function buildPrintHTML({ title, subtitle, rows }) {
             <tr${rowStyle ? ` style="${rowStyle}"` : ''}>
               <td${fob?.bold ? ' style="font-weight:700"' : ''}>${_escHtml(m.label)}</td>
               <td class="r">${_escHtml(_fmtVal(m.target, m.unit))}${_targetLabel(m) ? `<div class="pace">${_escHtml(_targetLabel(m))}</div>` : ''}</td>
-              <td class="r">${_escHtml(_fmtVal(m.actual, m.unit))}${m.pace != null ? `<div class="pace">Pace: ${_escHtml(_fmtVal(m.pace, m.unit))}</div>` : ''}</td>
+              <td class="r">${_escHtml(_fmtVal(m.actual, m.unit))}${m.pace != null ? `<div class="pace">Pace: ${_escHtml(_fmtVal(m.pace, m.unit))}</div>` : ''}${(m.actual == null && m.target != null) ? '<div class="pace">No data for this period</div>' : ''}</td>
               <td class="r" style="color:${_PRINT_STATUS_COLOR[m.status]}">${_escHtml(_fmtDiff(m.diff, m.unit))}</td>
               <td class="c" style="color:${_PRINT_STATUS_COLOR[m.status]}">${_escHtml(_STATUS_LABEL[m.status])}</td>
             </tr>`;
