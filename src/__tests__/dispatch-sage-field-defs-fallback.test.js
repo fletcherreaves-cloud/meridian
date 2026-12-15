@@ -8,7 +8,14 @@
 // dictionary" backlog item). This test locks in the fix: the static dictionaries are always
 // merged in as a fallback, and live-scraped definitions (when present) win on overlapping labels.
 import { describe, it, expect } from 'vitest';
-import { buildSystemPrompt } from '../views/sage.js';
+import { buildSystemPrompt as buildServerPrompt } from '../../supabase/functions/sage-chat/system-prompt.js';
+// 2026-12-15: the server builds the prompt. `ds.qsrFieldDefs` (client-held) became `liveFieldDefs`, which
+// index.ts reads server-side from the qsr_field_definitions table; the static dictionaries are the committed
+// snapshot in prompt-snapshots.js (drift-tested against src/constants.js).
+const buildSystemPrompt = (ds) => buildServerPrompt({
+  mode: 'chat', today: '2026-12-15', scope: { role: 'owner', restricted: false, allowed: null, name: '' },
+  liveFieldDefs: ds && ds.qsrFieldDefs,
+});
 
 const baseDs = { storeIds: [] };
 

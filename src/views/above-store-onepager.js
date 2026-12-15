@@ -15,6 +15,7 @@ import { supabase, loadEomCountStatus, loadLaborRows, loadQsrActSummary } from '
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
+import { buildSageRequestBody } from '../lib/sage-client.js';
 // Dispatch #190 — merges the retired "Leadership One-Pager" (registry id leader-one-pager,
 // src/views/one-pager.js) into this panel via a `view` scope selector (see AboveStoreOnePager's
 // headerExtra below). LeadershipCascadeBody is the harvested content, header-less so it embeds
@@ -32,7 +33,7 @@ async function askSageStream(prompt, systemPrompt, onChunk) {
   if (!token) throw new Error('Sign in to use AI analysis.');
   const res = await fetch(`${sbUrl}/functions/v1/sage-chat`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], systemPrompt }) });
+    body: JSON.stringify(buildSageRequestBody([{ role: 'user', content: prompt }], systemPrompt)) });
   if (!res.ok) throw new Error((await res.text().catch(() => '')) || ('SAGE error ' + res.status));
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
   for (;;) { const { done, value } = await reader.read(); if (done) break;

@@ -34,10 +34,11 @@ jobs:
       - name: Run SAGE scheduled prompts
         run: node scripts/sage-run.mjs
         env:
+          # No human-account sign-in any more (no anon key, no SAGE_RUNNER_EMAIL / SAGE_RUNNER_PASSWORD).
+          # SAGE_RUNNER_TOKEN is a single-purpose credential that sage-chat accepts ONLY for scheduled runs;
+          # the service-role key is used by the script itself to read sage_prompts and write sage_prompt_runs.
           VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY:    ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          SAGE_RUNNER_EMAIL:         ${{ secrets.SAGE_RUNNER_EMAIL }}
-          SAGE_RUNNER_PASSWORD:      ${{ secrets.SAGE_RUNNER_PASSWORD }}
+          SAGE_RUNNER_TOKEN:         ${{ secrets.SAGE_RUNNER_TOKEN }}
           SAGE_RUN_FORCE:            ${{ github.event.inputs.force || '0' }}
           SAGE_RUN_DEBUG:            ${{ github.event.inputs.debug || '0' }}
