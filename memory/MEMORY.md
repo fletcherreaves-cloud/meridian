@@ -4796,6 +4796,7 @@ anything in it is either done or still open.
 - [plan-delivery-platform-reconciliation-2026-12-03.md](plan-delivery-platform-reconciliation-2026-12-03.md) — Uber Eats/DoorDash reconciliation against QSRSoft; Phase 1 (manual Uber Eats CSV) scoped; DoorDash not started (no login yet); 6 locations missing from the owner's own Uber Eats portal access
 - [finding-november-tax-reconciliation-2026-12-03.md](finding-november-tax-reconciliation-2026-12-03.md) — full-district Uber Eats tax reconciliation; **a same-day correction flags its own Finding 1 as possibly not a defect at all** (destination-based sourcing for delivery orders) — read the correction before acting on the finding
 - [finding-pmix-save-and-dar-rows-reconcile-2026-12-03.md](finding-pmix-save-and-dar-rows-reconcile-2026-12-03.md) — Product Mix save-on-upload (closing out the On-Hand/Variance pattern) + `dar_rows`/`qsr_dar_manual` reconciliation (tasks #52/#53)
+- [finding-purchase-ledger-manual-upload-2026-12-15.md](finding-purchase-ledger-manual-upload-2026-12-15.md) — QSRSoft Purchase Ledger manual-upload fallback feeding `fob_rows.ops_supplies` (the only live eBOS category any panel reads); live Nov-2026/store-3708 correction from $0 to the real $1,882.618; flags the FOB-Excel template's own apparent Ops Supplies gap as a separate, unfixed finding
 
 ---
 *Index maintenance: when adding a memory file, add it here. Newest handoff always pinned at top.*

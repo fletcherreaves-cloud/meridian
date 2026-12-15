@@ -133,6 +133,15 @@ export function classify(pct, guestPct) {
   return 'traffic';                                  // both moved together
 }
 
+// Down-direction framing — unchanged from before this fix, and still the right wording
+// for a crit swing (CriticalSwing's modal only ever shows a 'down' swing: only `down` runs
+// reach severity 'crit' in detectSwing above, so this export staying direction-agnostic
+// never produced a wrong sentence there). It DID produce a wrong one for an `up` swing's
+// attention-feed `detail` text (item 2, Momentum Watch review 2026-12-15) — "guest count
+// fell faster than sales" read on top of a +22.1%/+16% gain. `kindLabel` below is the
+// direction-aware version; this export is kept for the crit-only modal and for
+// movers-alert.js, which is deliberately down-only (no up-swing rule there at all — see
+// that file's own header) and so never needs the `up` framing.
 export const KIND_LABEL = {
   traffic: 'Traffic moved with sales — points to volume, not pricing.',
   'traffic-loss-check-holding': 'Guest count fell faster than sales — losing visits while average check holds.',
@@ -141,10 +150,44 @@ export const KIND_LABEL = {
   unknown: 'No guest-count data for this window.',
 };
 
+// Direction-aware version of the above. `kind` only names which leg (sales vs guests) moved
+// more — it carries no sign — so reusing KIND_LABEL's down-framed sentence on an `up` swing
+// produced the self-contradicting banner this was fixed for (direction 'up', text "fell
+// faster"). Same classification, sign-correct wording either way.
+export function kindLabel(kind, direction = 'down') {
+  if (direction !== 'up') return KIND_LABEL[kind] || '';
+  switch (kind) {
+    case 'traffic-loss-check-holding':
+      return 'Sales grew faster than guest count — average check is rising as volume grows.';
+    case 'check-erosion':
+      return 'Guest count grew faster than sales — average check is softening as volume grows.';
+    case 'traffic':
+    case 'check-mix':
+    case 'unknown':
+    default:
+      return KIND_LABEL[kind] || '';
+  }
+}
+
 /**
  * Turn a swing into an attention-feed item (same shape as src/engine/attention-feed.js
  * so it ranks alongside every other signal).
  */
+// 2026-12-15 (dispatch, production data check, owner report: "the Momentum Watch banner
+// still headlines a 4-week-old alert... with contradictory wording"). `runTxt` used to read
+// unconditionally "this week" for a one-week swing (`swing.run<=1`) — a claim about RIGHT NOW
+// that the banner has no way to back up once its underlying feed (qsrActSummaryRows, paused for
+// QSRSoft compliance since 2026-11-17 — see swing-feed.js's swingFeedFreshness) has been frozen
+// for weeks: the item's own `detail` field already shows the real week-ending date
+// (`swing.to`), so "this week" directly contradicted the date sitting right next to it. Using
+// the swing's own real date instead of a relative claim removes the contradiction regardless of
+// whether the feed is live or frozen — it is equally accurate either way, just more honest when
+// stale. `swing.to` is a 'YYYY-MM-DD' string (weeklyBuckets' own `label`).
+const _shortDate = (ymd) => {
+  const d = new Date(ymd + 'T12:00:00');
+  return isNaN(d) ? ymd : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+
 export function swingItem(loc, swing, storeName = String, metricLabel = 'Sales') {
   if (!swing) return null;
   const dir = swing.direction === 'down' ? 'down' : 'up';
@@ -152,14 +195,14 @@ export function swingItem(loc, swing, storeName = String, metricLabel = 'Sales')
   const pct = `${swing.pct >= 0 ? '+' : ''}${swing.pct.toFixed(1)}%`;
   const guests = swing.guestPct != null
     ? ` · guests ${swing.guestPct >= 0 ? '+' : ''}${swing.guestPct.toFixed(1)}%` : '';
-  const runTxt = swing.run > 1 ? `${swing.run} weeks running` : 'this week';
+  const runTxt = swing.run > 1 ? `${swing.run} weeks running` : `week of ${_shortDate(swing.to)}`;
   return {
     id: `swing-${loc}-${metricLabel.toLowerCase()}`,
     severity: swing.severity,
     category: 'Swing',
     icon: arrow,
     title: `${storeName(loc)} — ${metricLabel.toLowerCase()} ${dir} ${pct} vs LY (${runTxt})`,
-    detail: `${swing.from} → ${swing.to} · ${Math.round(Math.abs(swing.dollars)).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })} vs LY${guests}. ${KIND_LABEL[swing.kind]}`,
+    detail: `${swing.from} → ${swing.to} · ${Math.round(Math.abs(swing.dollars)).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })} vs LY${guests}. ${kindLabel(swing.kind, swing.direction)}`,
     dollars: swing.dollars,
     loc,
     nav: 'analytics',

@@ -9,7 +9,7 @@
 // CLAUDE.md's standing rules warn about, so this is tested against the real captured shape, not
 // a convenient fixture.
 import { describe, it, expect } from 'vitest';
-import { parseReportCsv, shouldSkipRun } from '../../scripts/qsrsoft-mcp-pull.mjs';
+import { parseReportCsv, shouldSkipRun, isEmptyReportRow, checkStalenessPure } from '../../scripts/qsrsoft-mcp-pull.mjs';
 
 const TIME_SLICE_FIELDS = [
   ['stw_gc', 'transactions', 'STW GC'],
@@ -112,6 +112,77 @@ Loc,STW GC,All Net Sales,DT Where Ordered GCs,DT Sales,DT GCs,All In Store Sales
     const out = parseReportCsv(REAL_TIME_SLICE_TEXT, fieldsWithExtra);
     expect(out['0003708'].avg_check).toBeNull();
     expect(out['0003708'].stw_gc).toBe(1033);
+  });
+});
+
+// Empty-day trap fix (2026-12-15, memory/finding-qsrsoft-mcp-empty-day-2026-12-14.md): a real
+// HTTP 200 + well-formed CSV row for a store/day whose report isn't ready yet comes back with
+// every numeric field zero/null -- isEmptyReportRow() is what keeps that from being upserted as
+// a permanent placeholder.
+describe('isEmptyReportRow (empty-day trap guard)', () => {
+  it('flags a row with zero drive-thru transactions as not-ready, even with other fields present', () => {
+    // The real Dec 14 placeholder shape measured live: total_dt_transactions=0, everything else
+    // null/0 too, but the row object itself is well-formed (not missing).
+    expect(isEmptyReportRow({ total_dt_transactions: 0, oepe: null, all_net_sales: null })).toBe(true);
+  });
+
+  it('flags a row with a null drive-thru transaction count', () => {
+    expect(isEmptyReportRow({ total_dt_transactions: null })).toBe(true);
+  });
+
+  it('flags a missing row outright (loc absent from the CSV)', () => {
+    expect(isEmptyReportRow(undefined)).toBe(true);
+  });
+
+  it('does NOT flag a real row with real drive-thru volume', () => {
+    expect(isEmptyReportRow({ total_dt_transactions: 888, oepe: 162.1971, all_net_sales: 10654.57 })).toBe(false);
+  });
+
+  it('does NOT flag a real row whose drive-thru count happens to be low but nonzero', () => {
+    expect(isEmptyReportRow({ total_dt_transactions: 1 })).toBe(false);
+  });
+});
+
+// Staleness alert (2026-12-15): both reports are completed-days-only and this pull runs daily,
+// so the newest real dt in either table should normally sit at yesterday. A stream that stops
+// advancing (newest dt more than 2 days behind "today") gets flagged here instead of only
+// surfacing later as a blank panel.
+describe('checkStalenessPure (staleness alert)', () => {
+  const TABLES = ['qsr_mcp_time_slice_summary', 'qsr_mcp_service_time_stats'];
+
+  it('is not stale when both tables are current as of yesterday', () => {
+    const r = checkStalenessPure(
+      { [TABLES[0]]: '2026-12-14', [TABLES[1]]: '2026-12-14' },
+      '2026-12-15',
+    );
+    expect(r.stale).toBe(false);
+    expect(r.staleTables).toEqual([]);
+  });
+
+  it('is not stale exactly at the 2-day floor', () => {
+    const r = checkStalenessPure(
+      { [TABLES[0]]: '2026-12-13', [TABLES[1]]: '2026-12-13' },
+      '2026-12-15',
+    );
+    expect(r.stale).toBe(false);
+  });
+
+  it('flags a table whose newest dt is more than 2 days behind today', () => {
+    const r = checkStalenessPure(
+      { [TABLES[0]]: '2026-12-14', [TABLES[1]]: '2026-12-11' },
+      '2026-12-15',
+    );
+    expect(r.stale).toBe(true);
+    expect(r.staleTables).toEqual([{ table: TABLES[1], newestDt: '2026-12-11' }]);
+  });
+
+  it('flags a table with no rows at all (null newest dt) as stale', () => {
+    const r = checkStalenessPure(
+      { [TABLES[0]]: '2026-12-14', [TABLES[1]]: null },
+      '2026-12-15',
+    );
+    expect(r.stale).toBe(true);
+    expect(r.staleTables).toEqual([{ table: TABLES[1], newestDt: null }]);
   });
 });
 
