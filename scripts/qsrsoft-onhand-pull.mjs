@@ -1001,7 +1001,11 @@ async function main() {
 // scripts/qsrsoft-register-audit-pull.mjs uses. Exported for both dispatch #209's and #210's
 // own test suites, which import this module directly for its pure/network-mockable functions
 // without also firing off a live run.
-export { runMode, triggerFobPullIfPossible, recentPeriodKeys, storesCountingToday, deriveItemHistoryRows };
+// deriveSessionRows exported 2026-12-15 (dispatch, production data check) alongside the
+// already-exported deriveItemHistoryRows — see qsrsoft-email-parse.mjs's manual 'onhand'
+// handler, which now reuses both so a manual on-hand upload during the QSRSoft compliance pause
+// keeps inv_count_sessions/qsr_onhand_item_history current too, not just qsr_onhand itself.
+export { runMode, triggerFobPullIfPossible, recentPeriodKeys, storesCountingToday, deriveItemHistoryRows, deriveSessionRows };
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch(err => { console.error('[onhand-pull] fatal:', err); process.exit(1); });
 }

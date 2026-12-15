@@ -185,6 +185,12 @@ function Row({ s, fresh, onRefresh, busy, note }) {
     div({ style: { flex: '1 1 260px', minWidth: 200 } },
       div({ style: { fontWeight: 700, fontSize: '11px', color: 'var(--text)' } }, s.label),
       s.what && div({ style: { fontSize: '9px', color: 'var(--text3)', marginTop: 1, lineHeight: 1.35 } }, s.what),
+      // `caveat` (2026-12-15, dispatch — production data check) -- a known accuracy gap against
+      // the stream's own real-world comparison basis, not a staleness issue (staleness already
+      // has its own dot/label). Deliberately a SEPARATE, visibly-amber line, never silently
+      // folded into `what`'s neutral description -- see stream-freshness.js's lifelenzDar entry
+      // for why this exists and what was actually measured.
+      s.caveat && div({ style: { fontSize: '9px', color: 'var(--warn,#f59e0b)', marginTop: 2, lineHeight: 1.35, fontWeight: 600 } }, '⚠ ' + s.caveat),
       div({ style: { fontSize: '8px', color: 'var(--text3)', marginTop: 2 } },
         `${s.vendor || 'Meridian'} · ${cadenceLabel(s)} · last data: ${ageLabel(fresh)}`),
     ),

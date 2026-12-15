@@ -134,3 +134,50 @@ describe('Count & FOB Pulse tile — On-Hand freshness badge (task #137)', () =>
     expect([...container.querySelectorAll('[title*="On-Hand"]')].length).toBe(0);
   });
 });
+
+// 2026-12-15 (dispatch, production data check): a "fob-contributors" manual snapshot
+// (qsrsoft-email-parse.mjs, 2026-12-01 fix) deliberately leaves prod_sales_amt NULL while the
+// credential-login eBOS pull stays compliance-paused. Before this fix, a trailing day/week
+// window landing entirely on contributors-only rows divided real $ cost by a fabricated $0
+// sales figure and read as "—" (no FOB data) even though qsr_fob had real cost rows in the
+// window. Fixed by (1) treating a missing sales figure as "unusable," never a real 0, and
+// (2) widening the lookback until a window with a real sales figure is found.
+describe('Count & FOB Pulse tile — FOB% widens past a contributors-only (no-sales) window (dispatch 2026-12-15)', () => {
+  let container, root;
+  beforeEach(() => {
+    vi.setSystemTime(today);
+    localStorage.clear();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(() => { act(() => { root.unmount(); }); container.remove(); vi.useRealTimers(); });
+
+  const render = async (dsWithFob) => {
+    await act(async () => { root.render(h(AtAGlance, { ...baseProps, ds: dsWithFob })); await new Promise(r => setTimeout(r, 0)); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    await act(async () => { await new Promise(r => setTimeout(r, 0)); });
+  };
+
+  // today is 2026-10-12 — the last 1 (daily) and 7 (weekly) days are entirely contributors-only
+  // (no prod_sales_amt); real sales only exists on 2026-09-29, inside the 14-day widened lookback.
+  const dsNoRecentSales = {
+    ...ds,
+    qsrFobRows: [
+      { loc: '3708', date: '2026-09-01', prodSalesAmt: 5000, compWasteAmt: 100, rawWasteAmt: 0, condimentsAmt: 0, empMgrMealsAmt: 0, statVarianceAmt: 0, unexplainedAmt: 0 },
+      { loc: '3708', date: '2026-09-29', prodSalesAmt: 15000, compWasteAmt: 400, rawWasteAmt: 0, condimentsAmt: 0, empMgrMealsAmt: 0, statVarianceAmt: 0, unexplainedAmt: 0 },
+      { loc: '3708', date: '2026-10-11', prodSalesAmt: null, compWasteAmt: 700, rawWasteAmt: 0, condimentsAmt: 0, empMgrMealsAmt: 0, statVarianceAmt: 0, unexplainedAmt: 0 },
+      { loc: '3708', date: '2026-10-12', prodSalesAmt: null, compWasteAmt: 900, rawWasteAmt: 0, condimentsAmt: 0, empMgrMealsAmt: 0, statVarianceAmt: 0, unexplainedAmt: 0 },
+    ],
+  };
+
+  it('does not read "—" just because the last 7 days have no usable sales figure', async () => {
+    await render(dsNoRecentSales);
+    // FOB% = $300 cost delta (Sep 29 vs Sep 1, the nearest usable window) / $10,000 sales delta = 3.0%
+    const fobBlock = [...container.querySelectorAll('div')].find(el => el.textContent === 'FOB%');
+    expect(fobBlock).toBeTruthy();
+    const valueEl = fobBlock.nextElementSibling;
+    expect(valueEl.textContent).toBe('3.0%');
+    expect(valueEl.textContent).not.toBe('—');
+  });
+});
