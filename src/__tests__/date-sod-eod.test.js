@@ -3,7 +3,7 @@
 // inside date.js itself (rngMode, thisWeek) and imported elsewhere to anchor a trailing window
 // to the correct calendar-day boundary.
 import { describe, it, expect } from 'vitest';
-import { sodOf, eodOf } from '../utils/date.js';
+import { sodOf, eodOf, nDays } from '../utils/date.js';
 
 describe('sodOf', () => {
   it('zeroes the time to local midnight without changing the calendar date', () => {
@@ -42,5 +42,34 @@ describe('eodOf', () => {
     const before = d.getTime();
     eodOf(d);
     expect(d.getTime()).toBe(before);
+  });
+});
+
+describe('nDays', () => {
+  it('counts a single day as 1', () => {
+    const d = new Date(2026, 7, 15);
+    expect(nDays(d, d)).toBe(1);
+  });
+
+  it('counts a plain 7-calendar-day span (midnight to midnight) as 7, not 8', () => {
+    const s = new Date(2026, 7, 9), e = new Date(2026, 7, 15);
+    expect(nDays(s, e)).toBe(7);
+  });
+
+  // REGRESSION (owner report, 2026-12-15): the topbar DatePicker's "This Week (Nd)" chip read
+  // "(8d)" for a real 7-day week. Root cause: every DATE_PRESETS entry (shell.js) builds its
+  // range as sodOf(start)/eodOf(end) -- eodOf's +999ms residue made a genuine 7-day span's
+  // ms-diff land at 6.999999988... days, which Math.round rounds UP to 7, then +1 = 8. This
+  // reproduces that exact shape directly (not just the clean-midnight case above) to pin the fix.
+  it('counts a 7-calendar-day span built from sodOf(start)/eodOf(end) as 7, not 8 (the DATE_PRESETS shape)', () => {
+    const s = sodOf(new Date(2026, 11, 9));          // Dec 9, 00:00:00.000
+    const e = eodOf(new Date(2026, 11, 9 + 6));       // Dec 15, 23:59:59.999 -- a real 7-day week
+    expect(nDays(s, e)).toBe(7);
+  });
+
+  it('counts a 14-day span (two weeks) correctly from the sodOf/eodOf shape too', () => {
+    const s = sodOf(new Date(2026, 7, 1));
+    const e = eodOf(new Date(2026, 7, 14));
+    expect(nDays(s, e)).toBe(14);
   });
 });

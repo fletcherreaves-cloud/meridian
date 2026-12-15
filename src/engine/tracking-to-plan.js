@@ -10,6 +10,13 @@
 // flat run-rate (target ÷ days in month) -- "data depth is never the limiter, derive it" rather
 // than declining to build a number because nothing precomputed it. The derivation is stated
 // explicitly in `method` below so it is never mistaken for a real uploaded weekly/YTD budget.
+//
+// 2026-12-15 fix: the run-rate plan-to-date is now prorated by real DATA COVERAGE, not just
+// calendar days elapsed -- see periodPace's monthPlanToDate/weekPlanToDate comments below for
+// the full story (an owner-reported "Tracking to Plan" read 76% off 5 real days of sales
+// compared against a flat 7-day plan). `districtActual`'s `coverage` field already existed for
+// exactly this (metricSumCoverage's completeness signal, added 2026-12-14) but was explicitly
+// "not acted on" until now.
 import { mergedTargetsForLocMonth } from './review-engine.js';
 import { metricSeries, metricSumCoverage } from './metric-source.js';
 
@@ -84,26 +91,55 @@ export function periodPace(ds, locs, { today = new Date() } = {}) {
 
   const monthStart = new Date(y, m - 1, 1);
   const month = districtActual(ds, locs, { s: monthStart, e: today });
-  const monthPlanToDate = dailyRunRate * d;
+  // Found live 2026-12-15 (owner report): "Tracking to Plan" read 76% off 5 real days of
+  // Dec 9-13 sales compared against a flat 7-day week's plan -- the Sales tile's own actual $
+  // matched MyQSRSoft's real "All Net Sales" total exactly for those 5 days, so the ACTUAL leg
+  // was never wrong; the PLAN leg was comparing it against more days than had really posted
+  // (QSRSoft DAR pause / a LifeLenz-or-manual-fallback pull that hadn't landed yet for the
+  // most recent day(s) -- a data-latency fact, not a performance one). `d` calendar days have
+  // elapsed this month, but a flat `dailyRunRate*d` plan silently assumed every one of those
+  // days had already posted real sales. month.coverage is exactly daysPresent/d for this MTD
+  // window (districtActual -> metricSumCoverage's own completeness signal, built for exactly
+  // this and previously left "not acted on" -- see that function's header comment), so
+  // `dailyRunRate*d*coverage` collapses to `dailyRunRate*daysPresent` -- the plan is now paced
+  // against the days that have REALLY posted, never against days that merely sit inside the
+  // calendar window but haven't loaded yet.
+  const monthPlanToDate = dailyRunRate * d * month.coverage;
 
   const weekStart = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
   const week = districtActual(ds, locs, { s: weekStart, e: today });
-  const weekPlanToDate = dailyRunRate * 7;
+  // Same fix, same reasoning as monthPlanToDate above -- a trailing 7-day window is ALWAYS "7
+  // calendar days elapsed" by construction (it always ends on `today`), so the old flat
+  // `dailyRunRate*7` quietly assumed every one of those 7 days had already posted real sales.
+  // That assumption is exactly what produced the 76% false-behind reading: the window ran
+  // Dec 9-15, but only Dec 9-13 (5 days) had real sales data loaded when the tile rendered.
+  const weekPlanToDate = dailyRunRate * 7 * week.coverage;
 
   let ytdTarget = 0;
   for (let mm = 1; mm < m; mm++) ytdTarget += districtMonthTarget(ds, locs, y, mm);
-  ytdTarget += monthPlanToDate; // current month's elapsed-day share
+  // Current month's elapsed-day share -- already coverage-prorated above (monthPlanToDate).
+  // Prior, already-closed months are NOT scaled by any coverage ratio of their own: they are
+  // real, fully-elapsed historical periods, not an in-flight data-latency gap, so their full
+  // target stands.
+  ytdTarget += monthPlanToDate;
   const yearStart = new Date(y, 0, 1);
   const ytd = districtActual(ds, locs, { s: yearStart, e: today });
 
   const pct = (actual, plan) => plan > 0 ? (actual / plan * 100) : null;
   return {
-    // `coverage` added 2026-12-14 (completeness-guard audit) — additive, every pre-existing field
-    // (actual/plan/pacePct/fullMonthTarget) is unchanged. See districtActual's own comment.
+    // `coverage` added 2026-12-14 (completeness-guard audit), originally additive-only. As of
+    // 2026-12-15 it is also READ, not just exposed: `plan` on all three periods below is now
+    // prorated by this same ratio (see monthPlanToDate/weekPlanToDate above), so a caller that
+    // only wants the OLD flat-run-rate plan would need to back it out via
+    // `plan / coverage` -- there is no live caller that wants that, so this isn't exposed
+    // separately.
     weekly:  { actual: week.total,  plan: weekPlanToDate,  pacePct: pct(week.total, weekPlanToDate),   coverage: week.coverage },
     monthly: { actual: month.total, plan: monthPlanToDate, pacePct: pct(month.total, monthPlanToDate), coverage: month.coverage, fullMonthTarget: monthTarget },
     ytd:     { actual: ytd.total,   plan: ytdTarget,        pacePct: pct(ytd.total, ytdTarget),         coverage: ytd.coverage },
     method: "Weekly/monthly/YTD plan is derived from each store's own official monthly $ target "
-      + '(run-rate = target ÷ days in month) -- Meridian has no separately-uploaded weekly or YTD budget.',
+      + '(run-rate = target ÷ days in month), prorated to the days that have actually posted '
+      + 'real sales data for the period so far -- Meridian has no separately-uploaded weekly or '
+      + 'YTD budget, and the plan is never a flat share of the calendar window regardless of '
+      + 'what has loaded.',
   };
 }
