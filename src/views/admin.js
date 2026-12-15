@@ -1,6 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
+import { updateProfileAsAdmin, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
 import {
@@ -519,17 +520,19 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
   useEffect(() => { loadUsers(); }, [loadUsers]);
 
   const updateRole = async (userId, newRole) => {
-    const { error: err } = await supabase.from('profiles').update({ role: newRole }).eq('id', userId);
+    const { error: err, tenantError } = await updateProfileAsAdmin(supabase, userId, { role: newRole });
     if (err) { alert('Role update failed: ' + err.message); return; }
+    if (tenantError) alert(TENANT_ADOPT_FAIL_NOTE + tenantError);
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, role: newRole } : u));
   };
 
   const saveLocs = async (userId, locs) => {
     setSavingLocsFor(userId);
-    const { error: err } = await supabase.from('profiles')
-      .update({ accessible_locs: locs.length ? locs : null }).eq('id', userId);
+    const { error: err, tenantError } = await updateProfileAsAdmin(supabase, userId,
+      { accessible_locs: locs.length ? locs : null });
     setSavingLocsFor(null);
     if (err) { alert('Location update failed: ' + err.message); return; }
+    if (tenantError) alert(TENANT_ADOPT_FAIL_NOTE + tenantError);
     setUsers(prev => prev.map(u => u.id === userId
       ? { ...u, accessible_locs: locs.length ? locs : null } : u));
     setLocsModalUser(null);

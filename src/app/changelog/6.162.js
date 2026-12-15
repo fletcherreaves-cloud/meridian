@@ -10,4 +10,7 @@ export default {version:'6.162', date:'2026-12-16', changes:[
   + 'still resolves to Time Off only.',
   'The role explainer and the manager role description now say the same thing. The zero-gain rule needs no exception: the page is visible to '
   + 'every role in the legacy model, so it is a gain for nobody (counts are +1 across the board).',
+  'Security: an admin assigning a person a role or stores now also gives a tenant-less sign-up the admin\'s own tenant (never overwriting an existing '
+  + 'one), in Admin > Users (role, stores), Bulk Import and Time Off > Role & Stores. This lets the database stop giving uninvited sign-ups a tenant at '
+  + 'all. A profile whose stores are the zero-store marker now reads "No stores assigned yet" in Settings and What You Can Do.',
 ]};

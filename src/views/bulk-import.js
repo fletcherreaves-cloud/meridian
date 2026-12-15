@@ -38,6 +38,7 @@ import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
   markPendingInviteSent,
 } from '../lib/supabase.js';
+import { updateProfileAsAdmin, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
   parseInviteCsv, classifySeedRow, buildProfileEmailMap, buildPendingEmailMap,
@@ -331,9 +332,10 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       if (status === 'noop') { next[i] = { ...row, stageStatus: 'skipped', stageError: null }; skipped++; continue; }
       const accessibleLocs = desiredLocsFor(row.storeScope, row.locs);
       if (row.matchType === 'profile') {
-        const { error } = await supabase.from('profiles').update({
+        const { error: upErr, tenantError } = await updateProfileAsAdmin(supabase, row.existing.id, {
           role: row.role, accessible_locs: accessibleLocs, position_tag: row.positionTag || null,
-        }).eq('id', row.existing.id);
+        });
+        const error = upErr || (tenantError ? { message: TENANT_ADOPT_FAIL_NOTE + tenantError } : null);
         next[i] = error ? { ...row, stageStatus: 'error', stageError: error.message } : { ...row, stageStatus: 'updated', stageError: null };
         error ? failed++ : updated++;
       } else {

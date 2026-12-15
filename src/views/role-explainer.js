@@ -15,6 +15,7 @@
 // perm()/panelEnabled() helpers call. If the admin table or the sidebar ever drift from this
 // screen, it is because one of them stopped calling the shared functions -- not because this
 // screen has its own copy to go stale.
+import { describeStoreScope } from '../engine/accessible-locs.js';
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { PANELS, SECTIONS } from '../app/panel-registry.js';
@@ -80,9 +81,8 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
     [heldIds, userRole, orgRoles]);
   const isTopTier = (role?.level ?? 99) <= 1;
 
-  const storesLine = Array.isArray(accessibleLocs) && accessibleLocs.length
-    ? accessibleLocs.length + ' of ' + activeStoreCount() + ' stores: ' + accessibleLocs.map(l => sName(l) || l).join(', ')
-    : 'All ' + activeStoreCount() + ' stores';
+  // describeStoreScope treats the ['__none__'] zero-store sentinel as "no stores", never as a store.
+  const storesLine = describeStoreScope(accessibleLocs, { total: activeStoreCount(), nameOf: sName }).line;
 
   return h(RoutePanelShell, {
     title: 'What You Can Do', icon: '🧭', onBack: onClose,

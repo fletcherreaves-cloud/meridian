@@ -71,6 +71,7 @@ import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/t
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
+import { updateProfileAsAdmin, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -3320,10 +3321,11 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
     const accessLocs = locValue.level === 'all' ? null
       : locValue.level === 'multi' ? (locValue.ids.length ? locValue.ids : null)
       : locationSelectorLocs(locValue, _locTree);
-    const { error } = await supabase.from('profiles')
-      .update({ role, accessible_locs: accessLocs, position_tag: positionTag.trim() || null }).eq('id', row.personId);
+    const { error, tenantError } = await updateProfileAsAdmin(supabase, row.personId,
+      { role, accessible_locs: accessLocs, position_tag: positionTag.trim() || null });
     setSaving(false);
     if (error) { setMsg('Could not save -- ' + error.message); return; }
+    if (tenantError) { setMsg(TENANT_ADOPT_FAIL_NOTE + tenantError); onChanged?.(); return; }
     setMsg('Saved.');
     onChanged?.();
   }

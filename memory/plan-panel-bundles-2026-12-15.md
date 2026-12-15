@@ -266,7 +266,37 @@ bundles: owner OK.
 - Migration script: no change needed — it takes the manager list from `ROLE_DEFAULT_BUNDLES`; a role already carrying `enabledBundles` keeps it
   unless `--force`, so an already-migrated manager (none live) would need `--force` to move to B24.
 
-**Finding to flag.** The splash only controls what is RENDERED. App.js's startup data loads (the same ones the Time-Off-only shell has always
-tolerated) still run for the session before the branch; they are scoped by RLS to the profile's `accessible_locs`, and a brand-new sign-up has
-`accessible_locs` NULL (= unrestricted by that mechanism) — so the real protection for a new sign-up's data is the RLS role policies, not this
-page. Out of scope here; worth a deliberate look before opening sign-up to outside operators.
+**OWNER-FACING SECURITY FINDING (measured by the coordinator, 2026-12-15/16).** The splash controls only what is RENDERED; the real protection
+for a new sign-up is the database. Measured under real RLS (anon key + a signed-in JWT, never service-role):
+1. `handle_new_user()` gave every uninvited sign-up role `manager` + `accessible_locs` NULL, and `public.my_locs()` treats NULL as unrestricted.
+   Such a profile read **18,276 `lifelenz_schedule` rows across 28 stores**. Supabase sign-ups are open (`disable_signup=false`), so anyone with an
+   email address could do this. **Live fix already applied by the coordinator:** uninvited sign-ups now get `accessible_locs = ['__none__']`
+   (invited ones keep their invite's value). Measured afterwards (rolled-back transaction): that profile sees NO rows in the loc-scoped tables
+   (`lifelenz_schedule`, `qsr_fob`, `labor_rows`, ...).
+2. **Still open until the DB trigger change lands:** `profiles.tenant_id` defaults to the single tenant, and about 60 tenant-wide tables check only
+   `tenant_id = current_tenant_id()`, so a `['__none__']` manager STILL reads them. Named by the coordinator: `qsr_daily_activity`, `qsr_sales_mix`,
+   `qsr_service_stats`, `qsr_labor_summary`, `qsr_product_mix`, `qsr_peaks_sales`, `time_off_balances`, `tasks`, `org_config`, `user_settings`,
+   `one_pagers`, `customer_complaints`, `panel_access_overrides`, `pending_reports`, `reviews`, `staff_assignments`, `security_findings`,
+   `sage_prompts` (the list is the coordinator's measurement, not an exhaustive audit; re-measure before relying on it). Any tenant member can read
+   these regardless of role or `accessible_locs`; role/RBAC and the splash do nothing about it, and the invite path (below) deliberately keeps that.
+3. **Principled fix (DB, applied by the coordinator AFTER this code is on main -- no DDL in this PR):** an UNINVITED sign-up gets `tenant_id` NULL
+   (the column is nullable), so `current_tenant_id()` is NULL and every tenant policy fails closed. The tenant is set only when an admin
+   approves/assigns the person.
+4. **What this PR does for that (code only):** every place an admin assigns/changes a person's role or stores now goes through
+   `src/lib/profile-tenant.js`'s `updateProfileAsAdmin()`, which writes the role/stores FIRST and then, only if the person's `tenant_id` is still
+   NULL, sets it to the ACTING ADMIN'S OWN tenant (read from the admin's own profile row, never a hardcoded UUID; the adopting UPDATE carries
+   `.is('tenant_id', null)` so a person who already has a tenant is never touched, even from a stale screen). Sites: Admin > Users role change,
+   Admin > Users stores save, Bulk Import's existing-profile update, Time Off's "Role & Stores" modal. A ratchet test fails if any other src file
+   updates `profiles.role`/`accessible_locs`/`position_tag` directly. An acting admin whose own tenant is NULL adopts nobody. If the adopting write
+   fails the admin is told ("Saved, but this person still has no tenant...") -- the person stays locked out, never the reverse.
+   **Unverified, no live access:** whether profiles RLS lets an admin write `tenant_id` on another person's row. If it does not, the UI now says so
+   loudly on the first assignment; the coordinator should check that when applying the trigger change.
+5. **Invite path unchanged:** `pending_invites` -> `handle_new_user()` keeps tenant 1 by default for an invited person (the invite is the admin's
+   approval). Time Off Only / Time Off Admin invites and Bulk Import's staged invites are unaffected. `stagePendingInvite` writes no tenant (pinned).
+6. **`['__none__']` on the client** (`src/engine/accessible-locs.js`): App state keeps the list as-is, so every membership filter (announcements'
+   loc scope, store lists) yields zero stores; wherever a list is counted or listed, Settings and the Role Explainer say "No stores assigned yet"
+   (never "1 of 27 stores: __none__"), and the single-store EOM landing never treats the sentinel as the viewer's store. The splash itself loads
+   nothing and renders for a profile with no name/email at all, so a null-tenant, zero-store profile cannot crash it. Startup loads that run before
+   the splash branch return empty under RLS for such a profile (same tolerance the Time-Off-only shell has always relied on).
+   Tests: `src/__tests__/dispatch-null-tenant-adoption-2026-12-16.test.js` (drives the REAL Admin > Users handler against an in-memory table that
+   honours `.eq/.is/.select`; four mutations -- guard removed, adoption removed, sentinel ignored, raw update restored -- each fail it).
