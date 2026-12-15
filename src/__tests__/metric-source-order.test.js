@@ -26,12 +26,16 @@ const isManual = s => MANUAL_FED_SOURCES.includes(s);
 // email-parse handler since 2026-11-30, and the same file when uploaded) leads the chain, because the
 // emailed Cash Sheet/Glimpse are early pre-deposit snapshots: measured against the owner's Operations
 // Report exports, ctrl_rows matched on 1,183/1,183 store-days while the emails were >$100 off on 72/84,
-// every miss equal to that day's bank deposit. The allowlist is exactly these two keys; adding a third
+// every miss equal to that day's bank deposit. The allowlist is exactly these keys; adding another
 // must be a deliberate, reasoned edit HERE, and every other chain still fails this rule.
-const SETTLED_FIRST_EXCEPTIONS = new Set(['cashOSPct', 'cashOSAmt']);
+// Third key, owner-approved 2026-12-15 (same ruling, Performance Trends vs Operations Report): laborPct.
+// Measured: ctrl_rows matches the report's Punched Labor % at 0.002 pt mean abs diff over 1,171 store-days
+// (Nov 793 + Dec 378, none >0.5 pt off); the emailed Glimpse is 0.08 pt in Dec, 22/378 store-days >0.5 pt
+// (Nov 62/810) -- an early snapshot, never corrected.
+const SETTLED_FIRST_EXCEPTIONS = new Set(['cashOSPct', 'cashOSAmt', 'laborPct']);
 
 describe('METRIC_SOURCES — auto-first ordering', () => {
-  it('no chain places a manual-fed stream ahead of an auto stream (except the two owner-approved settled-first cash chains)', () => {
+  it('no chain places a manual-fed stream ahead of an auto stream (except the owner-approved settled-first chains: cash over/short, laborPct)', () => {
     const violations = [];
 
     for (const [metric, def] of Object.entries(METRIC_SOURCES)) {
@@ -49,13 +53,13 @@ describe('METRIC_SOURCES — auto-first ordering', () => {
       .toEqual([]);
   });
 
-  it('the settled-first exception is exactly cashOSPct + cashOSAmt, both still led by ctrlRows, and no other chain is exempt', () => {
-    expect([...SETTLED_FIRST_EXCEPTIONS].sort()).toEqual(['cashOSAmt', 'cashOSPct']);
+  it('the settled-first exception is exactly cashOSPct + cashOSAmt + laborPct, all still led by ctrlRows, and no other chain is exempt', () => {
+    expect([...SETTLED_FIRST_EXCEPTIONS].sort()).toEqual(['cashOSAmt', 'cashOSPct', 'laborPct']);
     for (const k of SETTLED_FIRST_EXCEPTIONS) expect(METRIC_SOURCES[k].srcs[0][0]).toBe('ctrlRows');
     // …and the exemption is not vacuous: every OTHER chain that starts with a manual stream followed by
     // an auto one would still be a violation, so the allowlist is the only thing keeping these two out.
     const manualFirst = Object.entries(METRIC_SOURCES).filter(([, d]) => (d.srcs || []).length && isManual(d.srcs[0][0]) && (d.srcs || []).some(([s]) => !isManual(s))).map(([m]) => m);
-    expect(manualFirst.sort()).toEqual(['cashOSAmt', 'cashOSPct']);
+    expect(manualFirst.sort()).toEqual(['cashOSAmt', 'cashOSPct', 'laborPct']);
   });
 
   it('every source named in a chain is classified — no unknown streams', () => {
@@ -85,14 +89,14 @@ describe('METRIC_SOURCES — auto-first ordering', () => {
     expect(MANUAL_FED_SOURCES).toContain('ctrlRows');
   });
 
-  it('auto sources keep their deliberate relative order (labour % stays Glimpse-first)', () => {
-    // The reorder was a stable partition, so ordering AMONG auto sources is untouched. That
-    // matters: laborPct prefers Glimpse because Glimpse is confirmed PUNCHED, while a manual
-    // Controls upload from before the 2026-08-03 parser fix can hold a non-punched value.
+  it('laborPct: settled-first ctrlRows leads (owner-approved 2026-12-15); among the rest, Glimpse stays ahead of LifeLenz and manual laborRows stays last', () => {
+    // ctrlRows' Punched Labor % is the Operations Report's own number (0.002 pt mean abs diff over 1,171
+    // store-days vs Glimpse 0.08 pt). Behind it the pre-existing order is untouched: Glimpse is confirmed
+    // PUNCHED, and the one purely-manual upload (laborRows) is still last-resort.
     const chain = METRIC_SOURCES.laborPct.srcs.map(([s]) => s);
-    const autoOnly = chain.filter(s => !isManual(s));
-
-    expect(autoOnly[0]).toBe('glimpseRows');
-    expect(chain.filter(isManual).every((_, i) => chain.indexOf(chain.filter(isManual)[i]) >= autoOnly.length)).toBe(true);
+    expect(chain[0]).toBe('ctrlRows');
+    expect(chain.filter(s => !isManual(s))[0]).toBe('glimpseRows');
+    expect(chain.indexOf('glimpseRows')).toBeLessThan(chain.indexOf('lifelenzDarDailyRows'));
+    expect(chain[chain.length - 1]).toBe('laborRows');
   });
 });
