@@ -2570,11 +2570,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const flLaborAvg=wMkt(flLocs,'laborPct');
     const okTpphAvg=wMkt(okLocs,'tpph');
     const flTpphAvg=wMkt(flLocs,'tpph');
-    const ranked=[...allLocs].map(loc=>{
-      const cr=cRows.filter(r=>r.loc===String(loc));
-      const lr=lRows.filter(r=>r.loc===String(loc));
-      return{loc,laborPct:avgOf(cr,'laborPct')||avgOf(lr,'laborPct'),tpph:avgOf(cr,'tpph')||avgOf(lr,'tpph')};
-    }).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
+    // Panel-disagreement audit (2026-12-15): this used to be avgOf(cr,'laborPct')||avgOf(lr,'laborPct')
+    // — a raw per-store average straight off cRows/lRows, bypassing metric-source.js entirely
+    // (the exact "never filter raw rows for a metric" standing-rule violation; it also skipped
+    // lifelenzDarDailyRows, one of laborPct's real auto sources). The district-level `laborPct`
+    // computed two lines above already routes through metricAvg correctly — this per-store
+    // ranking was the one thing in this section that didn't, and it's what fed a per-store
+    // number (e.g. a store's own Labor % card/alert) that could disagree with the same store's
+    // Store Dashboard figure (pipeline.js's compute6wk, which has always used metricAvg). Now
+    // both read the identical resolver for the identical window.
+    const ranked=[...allLocs].map(loc=>({loc,
+      laborPct:metricAvg(ds,[loc],effectiveDateRange,'laborPct'),
+      tpph:metricRate(ds,[loc],effectiveDateRange,'tpph'),
+    })).filter(x=>x.laborPct!=null).sort((a,b)=>a.laborPct-b.laborPct);
     return{laborPct,tpph,avn,otHrs,actHrs,crewHrs,avgRate,okLaborAvg,flLaborAvg,okTpphAvg,flTpphAvg,ranked};
   }),[labInRange,ctrlEffective,allLocs,okLocs,flLocs,ds,effectiveDateRange]);
 
@@ -2790,6 +2798,13 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const oepeTgt=getTgt('tOepe',140);
     const tpphTgt=getTgt('tTpph',5.5);
     const parkTgt=getTgt('tPark',0.12);
+    // District Pulse radar (dispatch: panel-disagreement audit, 2026-12-15) reused to replace
+    // that tile's own hardcoded ≤0.30%/≤4.0% literals — these two match the EXACT fields its
+    // T-Red/FOB wedges score against (tRedAPct, tFOBBase), NOT fobTgt above (tFOBTotal, the
+    // ~28% total-food-cost field — a different metric at a different scale, so fobTgt itself
+    // must stay un-reused for that wedge).
+    const tRedTgt=getTgt('tRedAPct',0.003);
+    const fobBaseTgt=getTgt('tFOBBase',0.04);
     // Per-store alert analysis
     const diMap=settings.dialedIn||{};
     const storeAlerts=allLocs.map(loc=>{
@@ -2807,7 +2822,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     const declineSt=storeAlerts.filter(x=>x.issues.includes('sales↓')).length;
     const laborSt=storeAlerts.filter(x=>x.issues.includes('labor↑')).length;
     const mapeSt=storeAlerts.filter(x=>x.issues.includes('mape↑')).length;
-    return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,storeAlerts,declineSt,laborSt,mapeSt};
+    return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,storeAlerts,declineSt,laborSt,mapeSt};
   }),[allLocs,stores,settings,laborSec]);
 
   // ── Existing district projection (reuse existing data) ────────
@@ -3712,7 +3727,13 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              col:mape==null?'var(--text3)':mape<5?'#10b981':mape<8?'#f59e0b':'#ef4444',
              dot:mape==null?'—':mape<5?'🟢':mape<8?'🟡':'🔴',
              nav:()=>onOpenModal&&onOpenModal('forecast-reports')}, // dispatch #106 Phase B: fcst-accuracy merged into forecast-reports
-            oepe!=null&&{icon:'⚡',label:'OEPE / Drive-Thru Speed',
+            // Panel-disagreement audit (2026-12-15): `oepe` here is serviceSec.oepe, sourced
+            // from the "OEPE W/O Parked" column everywhere in the app (parsers/index.js) — the
+            // same figure the Service tile explicitly labels "OEPE W/O Parked". Labeling it
+            // bare "OEPE / Drive-Thru Speed" implied the fuller (parked-cars-included) figure,
+            // which runs meaningfully higher — an independent district measurement for Dec 9-13
+            // put true OEPE at 174.2s against this tile's own ~162s for the same days.
+            oepe!=null&&{icon:'⚡',label:'OEPE (w/o Parked)',
              val:Math.round(oepe)+'s',
              sub:it?'Target '+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
              col:oepe<(it?.oepeTgt||140)?'#10b981':oepe<(it?.oepeTgt||140)+15?'#f59e0b':'#ef4444',
@@ -4328,22 +4349,33 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               score:(SHOW_VSLY_COMP_340&&salesSec?.salesVsLY!=null)?clamp(0.5+(salesSec.salesVsLY*10),0,1):0.5,
               display:(SHOW_VSLY_COMP_340&&salesSec?.salesVsLY!=null)?((salesSec.salesVsLY*100)>=0?'+':'')+((salesSec.salesVsLY||0)*100).toFixed(2)+'%':'—',
               hint:'Target: flat or better vs last year'},
-            {label:'Service',short:'OEPE',icon:'⚡',angle:342,
-              score:serviceSec?.oepe?clamp(150/serviceSec.oepe,0,1):0.5,
+            // Panel-disagreement audit (2026-12-15): this wedge used to hardcode a flat "≤150s"
+            // literal that matched no real per-store or district target anywhere else in the
+            // app (the real district-wide avg tOepe is ~141s — see Intelligence Summary right
+            // above on this same page, which already computed it correctly via intelSec).
+            // Reusing intelSec.oepeTgt here instead means this wedge's score and hint now agree
+            // with the one other place on this exact screen that shows an OEPE target, and with
+            // settings.targets/Monthly-Targets overrides when set, instead of a number nobody
+            // configured. Label also corrected: `serviceSec.oepe` is sourced from the "OEPE W/O
+            // Parked" column (parsers/index.js) everywhere in the app — the same figure the
+            // Service tile explicitly labels "OEPE W/O Parked" — so showing it here as bare
+            // "OEPE" overstates what's measured (true OEPE, parked cars included, runs higher).
+            {label:'Service',short:'OEPE (w/o Park)',icon:'⚡',angle:342,
+              score:serviceSec?.oepe?clamp((intelSec?.oepeTgt||140)/serviceSec.oepe,0,1):0.5,
               display:serviceSec?.oepe?Math.round(serviceSec.oepe)+'s':'—',
-              hint:'Target: ≤150s OEPE'},
+              hint:'Target: ≤'+Math.round(intelSec?.oepeTgt||140)+'s OEPE (w/o Parked)'},
             {label:'Labor',short:'Labor%',icon:'👥',angle:54,
-              score:laborSec?.laborPct?clamp(0.22/Math.max(0.01,laborSec.laborPct),0,1):0.5,
+              score:laborSec?.laborPct?clamp((intelSec?.laborTgt||0.22)/Math.max(0.01,laborSec.laborPct),0,1):0.5,
               display:laborSec?.laborPct?((laborSec.laborPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤22% labor'},
+              hint:'Target: ≤'+((intelSec?.laborTgt||0.22)*100).toFixed(2)+'% labor'},
             {label:'T-Reds',short:'T-Red',icon:'🔒',angle:126,
-              score:ctrlSec?.tRedAPct?clamp(0.003/Math.max(0.001,ctrlSec.tRedAPct),0,1):0.5,
+              score:ctrlSec?.tRedAPct?clamp((intelSec?.tRedTgt||0.003)/Math.max(0.001,ctrlSec.tRedAPct),0,1):0.5,
               display:ctrlSec?.tRedAPct?((ctrlSec.tRedAPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤0.30% T-Red After'},
+              hint:'Target: ≤'+((intelSec?.tRedTgt||0.003)*100).toFixed(2)+'% T-Red After'},
             {label:'FOB',short:'FOB%',icon:'🍟',angle:198,
-              score:fobSec?.fobPct?clamp(0.04/Math.max(0.005,fobSec.fobPct),0,1):0.5,
+              score:fobSec?.fobPct?clamp((intelSec?.fobBaseTgt||0.04)/Math.max(0.005,fobSec.fobPct),0,1):0.5,
               display:fobSec?.fobPct?((fobSec.fobPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤4.0% FOB'},
+              hint:'Target: ≤'+((intelSec?.fobBaseTgt||0.04)*100).toFixed(2)+'% FOB'},
           ];
           const overallScore=Math.round(METRICS.reduce((a,m)=>a+m.score,0)/METRICS.length*100);
           const scoreClr=overallScore>=75?'#10b981':overallScore>=50?'var(--warn)':'var(--crit)';
