@@ -336,7 +336,18 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
   const laborTarget=resolveLaborTarget(t);
 
   // ── CRITICAL FLAGS ────────────────────────────
-  if(Math.abs(p.cashOSPct||0)>.005) f.push({rule:'cashOS',t:'crit',m:'CRITICAL — CASH INTEGRITY: Cash Over/Short averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales. Exceeds 0.5% threshold. Immediate video audit and deposit cross-reference required. This is the highest-priority integrity signal in the system.'});
+  // Coverage guard (2026-12-15, memory/finding-cash-sheet-os-pct-never-derived-2026-12-15.md):
+  // cash_sheet_daily's cash_os_pct sat at a literal 0 on every one of 4,563 rows (the Cash
+  // Sheet Extract report has no %-column at all; parseCashSheet never derived one from
+  // cash_os/all_net_sales, so parsePct(undefined) silently returned 0) while the underlying
+  // cash_os DOLLAR figure was real and often large — the parser is now fixed to derive the
+  // % going forward, but a lot of that stale history is still sitting in the table un-migrated
+  // (owner sign-off needed for a bulk historical rewrite). Gating this CRITICAL flag on
+  // p._cov.cashOSPct (the same "how many real days actually resolved" coverage map
+  // computeCtrlScore already uses, just above) means it only fires once at least 5 real
+  // store-days of the corrected pipeline have actually backed the average — not off a single
+  // leftover stale-zero row, and not off an average diluted by a pile of them.
+  if((p._cov?.cashOSPct||0)>=5 && Math.abs(p.cashOSPct||0)>.005) f.push({rule:'cashOS',t:'crit',m:'CRITICAL — CASH INTEGRITY: Cash Over/Short averaging '+(((p.cashOSPct||0)*100).toFixed(2))+'% of sales. Exceeds 0.5% threshold. Immediate video audit and deposit cross-reference required. This is the highest-priority integrity signal in the system.'});
   if((t.tRedAPct||0)>0&&(p.tRedAPct||0)>t.tRedAPct*1.5) f.push({rule:'tRedAfter',t:'crit',m:'CRITICAL — POS INTEGRITY: Post-close T-Reds at '+((p.tRedAPct||0)*100).toFixed(2)+'% vs '+(t.tRedAPct*100).toFixed(2)+'% target ('+((p.tRedAPct/t.tRedAPct-1)*100).toFixed(2)+'% over). After-close voids are the easiest and most common mechanism for skimming. Cross-reference register video for all after-hours activity.'});
   if((p.otHrs||0)>5) f.push({rule:'overtime',t:'crit',m:'CRITICAL — OVERTIME: Averaging '+(p.otHrs||0).toFixed(1)+' hrs/day of OT. At '+'$'+(p.avgRate||12).toFixed(2)+'/hr avg rate, this is adding ~$'+Math.round((p.otHrs||0)*1.5*(p.avgRate||12))+'/day in premium cost. Primary cause is typically scheduling structure, not traffic volume. Immediate schedule restructure required.'});
   if(p.hasPettyCash) f.push({rule:'pettyCash',t:'crit',m:'CRITICAL — PETTY CASH: Activity detected. This organization does not use petty cash — any amount present is an automatic integrity flag requiring immediate investigation.'});

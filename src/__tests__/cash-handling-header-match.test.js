@@ -153,3 +153,41 @@ describe('parseCashSheet — plural Refunds/Qty headers (dispatch #172)', () => 
     expect(rows[0].posOverAmt).toBeCloseTo(44.10, 2);
   });
 });
+
+// 2026-12-15 — cash_os_pct derivation (memory/finding-cash-sheet-os-pct-never-derived-
+// 2026-12-15.md). The real Cash Sheet Extract report has NO percentage column at all for Cash
+// Over/Short — confirmed from a real ingested cash_sheet_extract_daily_2026-12-13.csv (134
+// columns, only "Cash Over/Short", nothing "%"-suffixed for it). parsePct(undefined) used to
+// silently return 0 for every one of 4,563 rows ever written to cash_sheet_daily, including
+// days with a real four-figure cash short (store 5985, 2026-12-13: -$4,030.37 on $21,085.35 net
+// sales). Fixed by deriving cashOSPct from cashOS/allNetSales when no %-column is present.
+describe('parseCashSheet — cashOSPct derived from cashOS/allNetSales when no real %-column exists (2026-12-15)', () => {
+  const HEADER = ['Loc', 'Net Sales', 'Average Check', 'STW GC', 'Cash Over/Short'];
+
+  it('derives a real, large negative % for a genuine cash short — the store-5985 shape', () => {
+    // Trimmed real figures, store 5985, 2026-12-13: Net Sales $21,085.35, Cash Over/Short -$4,030.37.
+    const ROW = ['5985', '$21,085.35', '$12.33', 1710, '-$4,030.37'];
+    const rows = parseCashSheet(wbFromAOA([HEADER, ROW], 'Cash Sheet'), 'cash_sheet_extract_daily_2026-12-13.csv');
+    expect(rows[0].cashOS).toBeCloseTo(-4030.37, 2);
+    expect(rows[0].cashOSPct).toBeCloseTo(-4030.37 / 21085.35, 4); // ≈ -0.1911, i.e. -19.11%
+  });
+
+  it('derives 0 (not a false 0 masking a real miss) when cash is genuinely balanced', () => {
+    const ROW = ['3708', '$10,654.57', '$9.62', 1107, '$0.00'];
+    const rows = parseCashSheet(wbFromAOA([HEADER, ROW], 'Cash Sheet'), 'cash_sheet_extract_daily_2026-12-14.csv');
+    expect(rows[0].cashOSPct).toBe(0);
+  });
+
+  it('derives null (not 0) when net sales is zero/absent, avoiding a divide-by-zero false reading', () => {
+    const ROW = ['3708', '$0.00', '$0.00', 0, '-$15.00'];
+    const rows = parseCashSheet(wbFromAOA([HEADER, ROW], 'Cash Sheet'), 'cash_sheet_extract_daily_2026-12-14.csv');
+    expect(rows[0].cashOSPct).toBeNull();
+  });
+
+  it('still prefers a real %-column when QSRSoft ever adds one, over deriving', () => {
+    const headerWithPct = [...HEADER, 'Cash Over/Short %'];
+    const ROW = ['5985', '$21,085.35', '$12.33', 1710, '-$4,030.37', '-5.00%'];
+    const rows = parseCashSheet(wbFromAOA([headerWithPct, ROW], 'Cash Sheet'), 'cash_sheet_extract_daily_2026-12-13.csv');
+    expect(rows[0].cashOSPct).toBeCloseTo(-0.05, 4); // the real column wins, not the derived ≈-0.191
+  });
+});

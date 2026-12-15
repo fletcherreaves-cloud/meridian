@@ -95,6 +95,58 @@ describe('parseDARData — manual Daily Activity Report export', () => {
     expect(rows[0].sales).toBe(0);
     expect(rows[0].gc).toBe(0);
   });
+
+  // 2026-12-15 (memory/finding-dar-rows-district-total-rows-2026-12-15.md): dar_rows was found
+  // carrying 29 days of loc='0' rows (value = the full district sum) and 14 days of loc='Total'
+  // rows (partial-day snapshots) alongside real per-store rows — any downstream sum-by-date
+  // double-counts. These two guard against a regression of the exact row shapes measured live.
+  it('rejects a district-total row with loc="Total"', () => {
+    const service = [['Loc', 'End Time', 'OEPE', 'OEPE W/O Parked', 'R2P', 'Avg CTP'],
+      ['3708', '06:00', 215.4, 198.1, 42.3, 28.5],
+      ['Total', '06:00', 5800.0, 5200.0, 1100.0, 750.0]];
+    const sales = [['Loc', 'End Time', 'All Net Sales', 'STW GC', 'All Net Avg Check'],
+      ['3708', '06:00', 1240.55, 185, 6.71],
+      ['Total', '06:00', 33000.00, 5000, 6.6]];
+    const wb = wbFromSheets([['Service', service], ['Sales', sales]]);
+    const rows = parseDARData(wb, dateHint);
+    expect(rows).toHaveLength(1);
+    expect(rows.every(r => r.loc !== 'Total')).toBe(true);
+    expect(rows[0].loc).toBe('3708');
+  });
+
+  it('rejects a district-total row with loc="0" (the full district sum under a falsy loc)', () => {
+    const service = [['Loc', 'End Time', 'OEPE', 'OEPE W/O Parked', 'R2P', 'Avg CTP'],
+      ['3708', '06:00', 215.4, 198.1, 42.3, 28.5],
+      ['0', '06:00', 5800.0, 5200.0, 1100.0, 750.0]];
+    const sales = [['Loc', 'End Time', 'All Net Sales', 'STW GC', 'All Net Avg Check'],
+      ['3708', '06:00', 1240.55, 185, 6.71],
+      ['0', '06:00', 33000.00, 5000, 6.6]];
+    const wb = wbFromSheets([['Service', service], ['Sales', sales]]);
+    const rows = parseDARData(wb, dateHint);
+    expect(rows).toHaveLength(1);
+    expect(rows.every(r => r.loc !== '0')).toBe(true);
+    expect(rows[0].loc).toBe('3708');
+  });
+
+  it('a zero-padded real store loc ("0003708") still resolves and normalizes to the unpadded convention', () => {
+    const service = [['Loc', 'End Time', 'OEPE', 'OEPE W/O Parked', 'R2P', 'Avg CTP'], ['0003708', '06:00', 215.4, 198.1, 42.3, 28.5]];
+    const sales = [['Loc', 'End Time', 'All Net Sales', 'STW GC', 'All Net Avg Check'], ['0003708', '06:00', 1240.55, 185, 6.71]];
+    const wb = wbFromSheets([['Service', service], ['Sales', sales]]);
+    const rows = parseDARData(wb, dateHint);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].loc).toBe('3708'); // dar_rows' own convention is unpadded
+    expect(rows[0].sales).toBe(1240.55); // still joins correctly across both sheets
+  });
+
+  it('an unrecognized non-numeric loc (e.g. a legend/header stray row) is rejected, not just "Total"/"0"', () => {
+    const service = [['Loc', 'End Time', 'OEPE', 'OEPE W/O Parked', 'R2P', 'Avg CTP'],
+      ['3708', '06:00', 215.4, 198.1, 42.3, 28.5],
+      ['Above Store', '06:00', 1, 1, 1, 1]];
+    const wb = wbFromSheets([['Service', service], ['Sales', SALES_AOA]]);
+    const rows = parseDARData(wb, dateHint);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].loc).toBe('3708');
+  });
 });
 
 describe('parsePMixData — manual Product Mix export', () => {
