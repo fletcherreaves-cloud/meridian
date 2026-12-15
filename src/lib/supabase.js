@@ -4432,6 +4432,89 @@ function _accumulateQsrActHourlyRows(data) {
   return Object.values(map);
 }
 
+// ── Store-day Sales/GC reconciliation against the Sales Ledger (2026-12-15, owner-requested) ──────
+// loadQsrActSummary's day totals come from the DAR (rollup table, or the post-pause dar_rows /
+// LifeLenz tail). On a handful of store-days the DAR ITSELF disagrees with the Operations Report --
+// not a pipeline defect, the QSRSoft DAR report is the outlier (the owner re-uploaded the DAR for
+// them and got the same numbers): store 5985 Nov 11/12/13 GC 1,786/1,945/1,929 against the report's
+// 2,066/1,655/2,202, new store 44689's opening day Nov 16 308 against 442 (hours of the day land on
+// the neighbouring day). Measured over the 454 Nov 1-17 rollup store-days that have an Operations
+// Report row: 450 are within 0.19% on sales and EXACT on GC; the 4 outliers are 11.2-24.1% on sales
+// and 12.4-30.3% on GC -- a clean bimodal split, so GC deviation > 2% against a settled source is
+// the trigger (no normal day is anywhere near it).
+// WHICH settled source. The Operations Report's Sales sheet is NOT ingested anywhere (ops_rows holds
+// only the Service sheet: OEPE/park/KVS/R2P; ctrl_rows only Controls). The emailed Sales Ledger
+// (sales_ledger_daily) is: measured against the owner's Operations Reports for Nov 1-Dec 14, ALL 1,201
+// store-days carry `all_net_sales` equal to the report's "All Net Sales" within $1 and `gc` equal to
+// the report's STW GC with ZERO mismatches (no store-day missing, Dec 14 included) -- so unlike cash
+// over/short the ledger is not an early snapshot for these two fields. So:
+//  - GC: replaced outright by the ledger's gc (exact).
+//  - Sales: the ledger carries All Net Sales, the app's `sales` is PRODUCT sales (1.0-4.8% lower, not
+//    a stable per-store ratio: leave-one-out error of a store-median ratio over 1,183 store-days is
+//    0.6% mean / 2.3% p95 / 3.9% max). So sales = ledger net x that store's median product/net ratio
+//    taken ONLY from its own healthy days in the same window (DAR GC within tolerance of the ledger),
+//    >= 3 healthy days else the district median. Measured on the four outlier days: -0.26%/+0.50%/
+//    -0.09% (5985) and -0.64% (44689) vs the DAR's 11-24% -- an ESTIMATE of a day total, never hourly
+//    data, flagged on the row (`reconciled`). An exact Product Sales needs the Operations Report Sales
+//    sheet ingested (proposal in memory/finding-act-day-reconcile-ledger-2026-12-15.md).
+// Only DAY totals change (sales, allNetSales, gc, txns); hourly-grain readers use other loaders and
+// stay on the DAR. Closed days only (dates before yesterday-UTC), best-effort (a failed ledger read
+// leaves the DAR rows untouched).
+export const ACT_LEDGER_GC_TOLERANCE = 0.02;
+export const ACT_LEDGER_MIN_HEALTHY_DAYS = 3;
+
+function _median(a) { const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+// Pure: `rows` = un-finalized {loc,date:Date,sales,allNetSales,gc,txns,...} (mutated copies returned),
+// `ledger` = [{loc,date:'YYYY-MM-DD',all_net_sales,gc}]. Exported for tests.
+export function reconcileActDaysWithLedger(rows, ledger, { closedBefore } = {}) {
+  const L = new Map();
+  for (const r of ledger || []) {
+    if (!r || r.loc == null || !r.date || !(r.gc > 0) || !(r.all_net_sales > 0)) continue;
+    L.set(_unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10), r);
+  }
+  if (!L.size) return rows;
+  const dk = r => (r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10));
+  const dev = (r, l) => Math.abs((r.gc || 0) - l.gc) / l.gc;
+  const healthy = new Map(), all = [];
+  for (const r of rows) {
+    const l = L.get(r.loc + '|' + dk(r));
+    if (!l || !(r.sales > 0) || dev(r, l) > ACT_LEDGER_GC_TOLERANCE) continue;
+    const ratio = r.sales / l.all_net_sales;
+    if (!(ratio > 0.9 && ratio <= 1.0)) continue;
+    (healthy.get(r.loc) || healthy.set(r.loc, []).get(r.loc)).push(ratio);
+    all.push(ratio);
+  }
+  const districtRatio = all.length ? _median(all) : null;
+  return rows.map(r => {
+    const day = dk(r);
+    if (closedBefore && day >= closedBefore) return r;
+    const l = L.get(r.loc + '|' + day);
+    if (!l || dev(r, l) <= ACT_LEDGER_GC_TOLERANCE) return r;
+    const h = healthy.get(r.loc);
+    const ratio = h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? _median(h) : districtRatio;
+    if (!ratio) return r;
+    const sales = l.all_net_sales * ratio;
+    return {
+      ...r, sales, allNetSales: sales, gc: l.gc, txns: l.gc,
+      reconciled: { src: 'sales_ledger_daily', darSales: r.sales, darGc: r.gc, ledgerNet: l.all_net_sales, ratio, ratioBasis: h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? 'store' : 'district' },
+    };
+  });
+}
+
+async function _reconcileQsrActRows(rows) {
+  try {
+    if (!supabase || !rows.length) return rows;
+    let minD = null;
+    for (const r of rows) { const d = r.date.toISOString().slice(0, 10); if (!minD || d < minD) minD = d; }
+    const ledger = await fetchAll((from, to) => supabase.from('sales_ledger_daily')
+      .select('loc,date,all_net_sales,gc').gte('date', minD).order('date').order('loc').range(from, to), 1000, 'Sales ledger (day-total reconcile)');
+    const closedBefore = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    if (!ledger || ledger._partial) return rows;     // a half-read ledger must not half-reconcile
+    return reconcileActDaysWithLedger(rows, ledger, { closedBefore });
+  } catch { return rows; }
+}
+
 const _QSR_ACT_HOURLY_SELECT = 'loc,dt,product_sales,transactions,healthy_count,unhealthy_count,dt_untilserve,dt_untilstore,dt_trans_cnt,dt_carsheld,dt_heldtime,fc_untilserve,fc_untilclosedrawer,fc_trans_cnt,mfy1_untilserve,mfy1_trans_cnt,mfy2_untilserve,mfy2_trans_cnt,proj_total_transactions,proj_sales_dollars,ly_product_sales,ly_transactions,actual_punched_hours,total_needed_hours,total_scheduled_hours';
 
 function _qsrActFromSummed(loc, dt, v) {
@@ -4565,7 +4648,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
         out.push(..._accumulateQsrActHourlyRows(tailRows));
       }
       console.log(`[Meridian] qsr act summary via rollup TABLE — ${out.length} rows, ${Math.ceil(rows.length / PAGE)} request(s)`);
-      return _finalizeQsrAct(out);
+      return _finalizeQsrAct(await _reconcileQsrActRows(out));
     }
     // Zero rows after a DELTA fetch (`since` set) is the normal, expected shape of "nothing
     // has refreshed since last sync" — the probe above already proved the table has real data
@@ -4641,7 +4724,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
   // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
   // in the same way every other reader already is.
   data = await withDarAutoFallback(data, { startDt: cutoffStr, qsrBasis: true });
-  return _finalizeQsrAct(_accumulateQsrActHourlyRows(data));
+  return _finalizeQsrAct(await _reconcileQsrActRows(_accumulateQsrActHourlyRows(data)));
 }
 
 // Last-year "shadow" slice of the DAR rollup, for vs-ly.js's guest-count (and sales) LY leg.
