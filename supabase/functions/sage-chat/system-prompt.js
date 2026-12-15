@@ -25,6 +25,7 @@
 
 import { NAV_BY_ROLE, NAV_UNKNOWN_ROLE, PANEL_LABELS, STATIC_FIELD_DEFS, ACTIVE_STORE_COUNT } from './prompt-snapshots.js';
 import { locInScope, normLoc } from './scope.js';
+import { neutralizeText } from './request-guard.js';
 
 // Same store/patch/district collapse as src/engine/curated-home.js's ALTITUDE_BY_ROLE (a parity test
 // compares the two). Unknown role fails toward 'store', the most tactical, least-presumptuous voice.
@@ -66,7 +67,35 @@ function navDirectoryText(role) {
 
 // QSRSoft field definitions: the committed static dictionary, with the live qsr_field_definitions
 // table ({page_key: {field_label: description}}, read server-side by index.ts) merged over it.
-export function buildFieldDefsSection(liveDefs) {
+// The LIVE rows (qsr_field_definitions, written by admin/owner only but interpolated into EVERY user's
+// system prompt) are treated as untrusted text: only the five known page keys, string label/description
+// only, control chars stripped, `===` runs and <system>-style tags neutralised (the same sanitizer the
+// message path uses), newlines collapsed (a newline could open a fake prompt section), each label/
+// description length-capped, and the total live row count capped. The committed static dictionary is
+// code, not data, and is not filtered.
+export const LIVE_FIELD_DEF_LIMITS = { label: 80, desc: 400, rows: 600 };
+export function sanitizeLiveFieldDefs(liveDefs) {
+  const out = {};
+  if (!liveDefs || typeof liveDefs !== 'object') return out;
+  const clean = (v, max) => neutralizeText(v).replace(/\s+/g, ' ').trim().slice(0, max);
+  let rows = 0;
+  for (const key of ['fob', 'dar', 'ops', 'cash', 'ebos']) {
+    const page = liveDefs[key];
+    if (!page || typeof page !== 'object') continue;
+    for (const [label, desc] of Object.entries(page)) {
+      if (rows >= LIVE_FIELD_DEF_LIMITS.rows) return out;
+      if (typeof desc !== 'string') continue;
+      const l = clean(label, LIVE_FIELD_DEF_LIMITS.label), d = clean(desc, LIVE_FIELD_DEF_LIMITS.desc);
+      if (!l || !d) continue;
+      (out[key] ||= {})[l] = d;
+      rows++;
+    }
+  }
+  return out;
+}
+
+export function buildFieldDefsSection(rawLiveDefs) {
+  const liveDefs = sanitizeLiveFieldDefs(rawLiveDefs);
   const PAGES = [
     { key: 'fob',  label: 'FOB / Food Cost' },
     { key: 'dar',  label: 'Daily Activity Report (DAR)' },

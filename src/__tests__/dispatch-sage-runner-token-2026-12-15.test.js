@@ -185,6 +185,12 @@ describe('scripts/sage-run.mjs + workflow: no human account, no anon key, same s
     }
   });
 
+  it('the workflow runs with least privilege: top-level `permissions: contents: read` and nothing broader (the job holds the service-role key + runner token)', () => {
+    expect(wf).toMatch(/^permissions:\n  contents: read\n/m);
+    expect(wf).not.toMatch(/:\s*write(-all)?\s*$/m);
+    expect(wf.indexOf('permissions:')).toBeLessThan(wf.indexOf('\njobs:'));
+  });
+
   it('keeps the hourly schedule, the workflow name (sync-failure-watch ties to it) and dispatch inputs', () => {
     expect(wf).toContain("name: SAGE Scheduled Prompts");
     expect(wf).toContain("cron: '0 * * * *'");

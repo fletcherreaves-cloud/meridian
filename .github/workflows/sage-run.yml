@@ -1,5 +1,9 @@
 name: SAGE Scheduled Prompts
 
+# This job holds the service-role key and the runner token: it needs nothing from GitHub beyond reading the repo.
+permissions:
+  contents: read
+
 on:
   schedule:
     # Hourly — the script runs only the prompts whose schedule_hour matches this UTC hour.
