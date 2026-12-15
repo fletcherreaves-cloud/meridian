@@ -20,7 +20,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
-import { parseOnHandData, parseVarianceData, parseFobContributors, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
+import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 // 2026-12-15 (dispatch, production data check): reused, not reimplemented — same precedent as
 // weekly-cycle-digest-send.mjs/eom-notification-resend.mjs/spot-check-ruler-digest.mjs/
@@ -256,6 +256,23 @@ export const HANDLERS = {
   // flow that supplies both from context) -- locFrom/lastDateFrom pull them from the filename
   // instead, same convention _parseLocAndPeriod already uses for on-hand/variance.
   'pmix-manual': { table: 'qsr_pmix_manual', parse: (wb, fn) => (parsePMixData(wb).rows || []).map(r => ({ ...r, loc: locFrom(fn), date: lastDateFrom(fn) })), map: mapPmixManual, onConflict: 'loc,date,item', requireKeys: ['date', 'item'] },
+  // Added 2026-12-15 -- QSRSoft "Purchase Ledger" manual export, feeding fob_rows.ops_supplies
+  // (the ONLY qsr_ebos_daily category any panel/engine actually reads -- see _ebosSum() in
+  // src/engine/fob-reference.js) during the same compliance pause that froze qsr_ebos_daily at
+  // 2026-11-17. Deliberately writes into fob_rows (the MANUAL FOB Excel upload table), NOT
+  // qsr_ebos_daily or qsr_fob -- fob_rows is the table _fobManualWindowAvg() already reads as
+  // the Op Supply Target's manual fallback, and the real November fob_rows.ops_supplies rows
+  // were measured at $0/null district-wide (the monthly FOB Excel template apparently never
+  // actually captures this figure -- see this dispatch's memory file). mapPurchaseLedgerManual's
+  // payload carries ONLY {loc, date, ops_supplies, updated_at} -- a deliberate field-level
+  // upsert, never the other ~24 fob_rows columns, so an existing row's real FOB-Excel data
+  // (sales, base_food_pct, raw_waste, ...) is never clobbered (same "never let a manual write
+  // overwrite other real fields" discipline dispatch-223-autofirst-merge.test.js guards
+  // elsewhere -- PostgREST's upsert only sets the columns present in the JSON payload).
+  // ⚠️ fob_rows.loc is UNPADDED (measured live: '3708', not '0003708' -- the opposite of every
+  // OTHER manual-upload table's convention in this file) -- mapPurchaseLedgerManual uses
+  // normLoc(), not padStart(7,'0'), on purpose. Don't "fix" this to match the other mappers.
+  'purchase-ledger': { table: 'fob_rows', parse: (wb, fn) => parsePurchaseLedger(wb, fn), map: mapPurchaseLedgerManual, onConflict: 'loc,date', requireKeys: ['date'] },
 };
 
 function mapSalesLedger(r) {
@@ -421,6 +438,17 @@ export function mapPmixManual(r) {
     loc: String(r.loc).padStart(7, '0'), date: r.date, item: String(r.item),
     units: num(r.units), disc: num(r.disc), disc_amt: num(r.discAmt),
     desc_: r.desc || null, family_group: r.family || null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+// fob_rows field-level write -- see the 'purchase-ledger' HANDLERS comment above for why loc is
+// NOT re-padded here (fob_rows' own live convention is unpadded, unlike every other manual
+// mapper's target table in this file) and why this payload carries ONLY these 3 real columns.
+export function mapPurchaseLedgerManual(r) {
+  return {
+    loc: normLoc(r.loc), date: r.date,
+    ops_supplies: num(r.opsSupplies),
     updated_at: new Date().toISOString(),
   };
 }
