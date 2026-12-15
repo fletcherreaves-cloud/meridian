@@ -27,6 +27,7 @@ function mkBuilder(table) {
     in(c, vs) { filters.push(r => vs.includes(r[c])); return b; },
     range(a, z) { rangeArgs = [a, z]; return b; },
     then(resolve, reject) {
+      if (cfg.failAtOffset != null && rangeArgs && rangeArgs[0] >= cfg.failAtOffset) return Promise.resolve({ data: null, error: { message: 'column sales_ledger_daily.nope does not exist', code: '42703' } }).then(resolve, reject);
       if (cfg.fail) return Promise.resolve({ data: null, error: { message: 'column sales_ledger_daily.nope does not exist', code: '42703' } }).then(resolve, reject);
       const m = (cfg.rows || []).filter(r => filters.every(f => f(r)));
       return Promise.resolve({ data: rangeArgs ? m.slice(rangeArgs[0], rangeArgs[1] + 1) : m, error: null }).then(resolve, reject);
@@ -36,7 +37,7 @@ function mkBuilder(table) {
 }
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ from: (t) => mkBuilder(t) }) }));
 
-let loadQsrActSummary, reconcileActDaysWithLedger, ACT_LEDGER_GC_TOLERANCE;
+let loadQsrActSummary, reconcileActDaysWithLedger, ACT_LEDGER_GC_TOLERANCE, dataLoadErrors, clearDataLoadErrors;
 beforeEach(async () => {
   vi.resetModules();
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -46,7 +47,8 @@ beforeEach(async () => {
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'fake-anon-key');
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  ({ loadQsrActSummary, reconcileActDaysWithLedger, ACT_LEDGER_GC_TOLERANCE } = await import('../lib/supabase.js'));
+  ({ loadQsrActSummary, reconcileActDaysWithLedger, ACT_LEDGER_GC_TOLERANCE, dataLoadErrors, clearDataLoadErrors } = await import('../lib/supabase.js'));
+  clearDataLoadErrors();
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
@@ -123,11 +125,55 @@ describe('the four measured outlier store-days', () => {
     const mine = rows.find(r => r.loc === '3708' && dayOf(r) === '2026-11-05');
     expect(mine.sales).toBe(base[2]); expect(mine.gc).toBe(base[3]);
   });
-  it('a failed ledger read leaves the DAR rows exactly as they were (best effort)', async () => {
+  it('a failed ledger read leaves the DAR rows untouched, raises NO data-error banner, and only console.warns', async () => {
     seedLive({ withLedger: true });
     __fakeConfig.sales_ledger_daily.fail = true;
     const { rows } = await compsFor();
     expect(rows.filter(r => r.reconciled).length).toBe(0);
+    expect(dataLoadErrors().filter(e => /ledger/i.test(e.label || ''))).toEqual([]);
+    expect(console.warn.mock.calls.some(c => /day-total reconcile skipped/.test(String(c[0])))).toBe(true);
+  });
+  it('PARTIAL guard: ledger page 1 reads fine but page 2 fails -> nothing is reconciled (page 1 alone would reconcile the Nov outliers), no banner', async () => {
+    seedLive({ withLedger: true });
+    expect(FIX.ledger.length).toBeGreaterThan(1000);
+    __fakeConfig.sales_ledger_daily.failAtOffset = 1000;
+    const { rows } = await compsFor();
+    expect(rows.filter(r => r.reconciled).length).toBe(0);
+    expect(dataLoadErrors().filter(e => /ledger/i.test(e.label || ''))).toEqual([]);
+    expect(console.warn.mock.calls.some(c => /day-total reconcile skipped/.test(String(c[0])))).toBe(true);
+  });
+  it('EMPTY-ledger guard (distinct): a ledger that reads fine but has no rows is a silent no-op -- no warn, no banner, nothing reconciled', async () => {
+    seedLive({ withLedger: false });
+    const { rows } = await compsFor();
+    expect(rows.filter(r => r.reconciled).length).toBe(0);
+    expect(console.warn.mock.calls.some(c => /day-total reconcile skipped/.test(String(c[0])))).toBe(false);
+    expect(dataLoadErrors().length).toBe(0);
+  });
+  it('open-day behaviour through the loader: a deviating store-day on/after yesterday-UTC (Dec 14 at the pinned 2026-12-15 clock) is left on the DAR; the same deviation on Dec 13 is reconciled', async () => {
+    seedLive({ withLedger: true });
+    const halve = new Set(['3708|2026-12-13', '3708|2026-12-14']);
+    __fakeConfig.dar_rows.rows = __fakeConfig.dar_rows.rows.map(r => (halve.has(String(parseInt(r.loc, 10)) + '|' + r.date) ? { ...r, sales: r.sales / 2, gc: Math.round(r.gc / 2) } : r));
+    const { rows } = await compsFor();
+    const d13 = rows.find(r => r.loc === '3708' && dayOf(r) === '2026-12-13');
+    const d14 = rows.find(r => r.loc === '3708' && dayOf(r) === '2026-12-14');
+    expect(d13.reconciled).toBeTruthy();
+    expect(d13.gc).toBe(FIX.tailOps.find(r => r[0] === '3708' && r[1] === '2026-12-13')[3]);
+    expect(d14.reconciled).toBeUndefined();
+    expect(d14.gc).toBe(Math.round(FIX.tailOps.find(r => r[0] === '3708' && r[1] === '2026-12-14')[3] / 2));
+  });
+  it('a reconciled day: allNetSales is the EXACT ledger net (not the estimated product sales) and tpph is null, while a normal day keeps txns / actHrs', async () => {
+    const days = ['2026-11-01', '2026-11-02', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-06'];
+    __fakeConfig.qsr_daily_activity_rollup = { rows: days.map((dt, i) => ({ loc: '0000007', dt, product_sales: i === 5 ? 500 : 980, transactions: i === 5 ? 50 : 100, actual_punched_hours: 20 })) };
+    __fakeConfig.qsr_daily_activity = { rows: [] }; __fakeConfig.lifelenz_dar = { rows: [] }; __fakeConfig.dar_rows = { rows: [] };
+    __fakeConfig.sales_ledger_daily = { rows: days.map(date => ({ loc: '0000007', date, all_net_sales: 1000, gc: 100 })) };
+    const rows = await loadQsrActSummary(400, {});
+    const bad = rows.find(r => dayOf(r) === '2026-11-06'), ok = rows.find(r => dayOf(r) === '2026-11-01');
+    expect(bad.reconciled).toBeTruthy();
+    expect(bad.allNetSales).toBe(1000);
+    expect(bad.sales).toBeCloseTo(980, 6);
+    expect(bad.gc).toBe(100);
+    expect(bad.tpph).toBeNull();
+    expect(ok.tpph).toBeCloseTo(100 / 20, 6);
   });
 });
 

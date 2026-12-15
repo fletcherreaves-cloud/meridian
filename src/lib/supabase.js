@@ -4322,7 +4322,11 @@ function _finalizeQsrAct(rows) {
     // massively understated TPPH, e.g. 0.1 vs a ~5 target). Matches the Shift Manager
     // Summary's transPerPunchedHour. Both come from the auto-pulled DAR (cloud-fresh);
     // manual Ops/Controls TPPH still wins first via metric-source ordering.
-    tpph: r.actHrs > 0 && r.txns > 0 ? r.txns / r.actHrs : null,
+    // A reconciled day (see reconcileActDaysWithLedger) carries the LEDGER's GC over the DAR's hours -- and
+    // the days that get reconciled are exactly the ones where the DAR is missing hours, so GC / actHrs
+    // would overstate. null = "no value from this source": metric-source's tpph chain then falls to
+    // ctrlRows' tpph (the Operations Report's own), the same way every other absent-source day resolves.
+    tpph: !r.reconciled && r.actHrs > 0 && r.txns > 0 ? r.txns / r.actHrs : null,
     // R2P (Receipt to Print, sec) = (fc_untilserve − fc_untilclosedrawer) ÷ fc_trans_cnt ÷ 1000.
     // Reconciled EXACTLY to the QSRSoft Daily Activity report's R2P column across every
     // active hour (store 3708, 2026-07-28). fc_untilserve alone = "Avg Win TTL" (window
@@ -4496,7 +4500,7 @@ export function reconcileActDaysWithLedger(rows, ledger, { closedBefore } = {}) 
     if (!ratio) return r;
     const sales = l.all_net_sales * ratio;
     return {
-      ...r, sales, allNetSales: sales, gc: l.gc, txns: l.gc,
+      ...r, sales, allNetSales: l.all_net_sales, gc: l.gc, txns: l.gc,
       reconciled: { src: 'sales_ledger_daily', darSales: r.sales, darGc: r.gc, ledgerNet: l.all_net_sales, ratio, ratioBasis: h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? 'store' : 'district' },
     };
   });
@@ -4507,10 +4511,18 @@ async function _reconcileQsrActRows(rows) {
     if (!supabase || !rows.length) return rows;
     let minD = null;
     for (const r of rows) { const d = r.date.toISOString().slice(0, 10); if (!minD || d < minD) minD = d; }
-    const ledger = await fetchAll((from, to) => supabase.from('sales_ledger_daily')
-      .select('loc,date,all_net_sales,gc').gte('date', minD).order('date').order('loc').range(from, to), 1000, 'Sales ledger (day-total reconcile)');
+    // Best-effort enhancement: deliberately NOT fetchAll/_pagedParallel -- those record a user-visible
+    // DATA INCOMPLETE banner on a failed page, and a missing ledger only means the DAR rows stay as they
+    // were. Own paging through the shared retry helper; any final page error -> console.warn, rows untouched.
+    const ledger = [];
+    for (let from = 0; from < 50000; from += 1000) {
+      const { data, error } = await _fetchPageWithRetry(() => supabase.from('sales_ledger_daily')
+        .select('loc,date,all_net_sales,gc').gte('date', minD).order('date').order('loc').range(from, from + 999));
+      if (error) { console.warn('[Meridian] day-total reconcile skipped (sales ledger read failed):', error.message || error); return rows; }
+      ledger.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
     const closedBefore = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    if (!ledger || ledger._partial) return rows;     // a half-read ledger must not half-reconcile
     return reconcileActDaysWithLedger(rows, ledger, { closedBefore });
   } catch { return rows; }
 }
