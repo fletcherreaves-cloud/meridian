@@ -13,6 +13,10 @@ import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 // that file's header comment for the full root cause.
 import { resolveCurrentLocForDuplicates, resolveManualRosterRows } from '../engine/lifelenz-roster-dedup.js';
 import { resolveAnnouncementAudience } from '../engine/time-off-announcements.js';
+// Supabase-reachability banner signal (2026-12-15) -- see src/lib/connectivity.js's header for
+// the full design. Hooked ONLY into _fetchPageWithRetry below (one centralized spot shared by
+// fetchAll + _pagedParallel), never at individual loader call sites.
+import { isConnectivityFailure, recordConnectivityFailure, recordConnectivitySuccess } from './connectivity.js';
 
 const URL  = import.meta.env.VITE_SUPABASE_URL;
 const KEY  = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -404,6 +408,17 @@ async function _fetchPageWithRetry(pageFn) {
       result = retried;
       if (!retried.error || !_isRetryablePageError(retried.error)) break;
     }
+  }
+  // Supabase-reachability banner signal (2026-12-15, see src/lib/connectivity.js) -- fed from
+  // this ONE centralized spot, after retries are exhausted, so it sees the same final verdict
+  // fetchAll/_pagedParallel are about to act on rather than flagging a transient blip a retry
+  // already recovered from. A success here (even an empty, error-free result) clears it; only a
+  // FINAL error that is genuinely connectivity-shaped (not auth, not RLS, not a schema mismatch —
+  // see isConnectivityFailure) counts toward it.
+  if (result.error) {
+    if (isConnectivityFailure(result.error)) recordConnectivityFailure({ message: result.error.message || String(result.error) });
+  } else {
+    recordConnectivitySuccess();
   }
   return result;
 }
