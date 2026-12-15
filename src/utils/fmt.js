@@ -8,6 +8,20 @@ export const escapeHtml = s => (s == null ? '' : String(s))
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 export const f$   = n => '$' + Math.round(n || 0).toLocaleString();
+
+// Item 9, UI/UX review 2026-12-15: District View's StoreCard truncated a finding's text with a
+// bare `.slice(0, 35)` — a hard character cut with no regard for word boundaries, so the
+// result routinely ended mid-word ("District View alert text gets cut off mid-word"). Cuts at
+// the last space before the limit instead, falling back to the hard cut only when there's no
+// space to cut at (a single token longer than the whole limit) so this never produces an
+// emptier result than the original.
+export const truncateAtWord = (s, max) => {
+  const str = String(s || '');
+  if (str.length <= max) return str;
+  const cut = str.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  return (lastSpace > max * 0.5 ? cut.slice(0, lastSpace) : cut) + '...';
+};
 export const fPct = (n, d=1) => ((n||0) >= 0 ? '+' : '') + (((n||0)*100).toFixed(d)) + '%';
 export const fP   = (n, d=2) => (n||0) ? ((n*100).toFixed(d) + '%') : '—';
 export const fN   = (n, d=1) => n != null ? n.toFixed(d) : '—';
