@@ -2652,7 +2652,7 @@ function parseOrgStructureEmails(wb) {
 // benefit") ──────────────────────────────────────────────────────────────────────────────────
 // A second, much broader sheet the owner added to the SAME Organization Structure workbook (the
 // pre-existing "Locations" sheet above only carries the 3 named Operator/Supervisor/GM roles per
-// store). This one is a deduplicated directory of every @mcdok.com/@emeraldarches.com contact
+// store). This one is a deduplicated directory of every mcdok.com/emeraldarches.com work-domain contact
 // across several source distribution-list exports ("Batches Seen"), most of them staff who are
 // NOT one of those 3 roles -- office/maintenance/IT/supervisory people with no per-store column
 // of their own. Feeds the SAME org_email_directory table as parseOrgStructureEmails, with a

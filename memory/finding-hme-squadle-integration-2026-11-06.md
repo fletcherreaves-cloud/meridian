@@ -81,7 +81,7 @@ capture proves the query-parameter shape. The Scheduled Reports' native email fe
    backfill) and that hour-level data is reachable via direct API call (not just the email
    schedule).
 2. ✅ **RESOLVED 2026-11-09 — the login/token-mint request is now fully captured end-to-end,
-   live, via an in-sandbox Playwright run against the real HME Cloud login (`fletcher@mcdok.com`).**
+   live, via an in-sandbox Playwright run against the real HME Cloud login (`<work-email>`).**
    It's a clean **two-step REST login**, no Playwright needed for production use:
    - **Step 1:** `POST https://auth.hmecloud.com/api/auth-service`, body `{username, ip,
      portalBaseUrl, isAdmin, isPartner}` (no password) → `202`, body `{"location":null}`. This
@@ -393,7 +393,7 @@ The two-step REST login (§1 above) works exactly as documented with real values
 
 ### Squadle: the full chain, including the trap that cost the most time
 
-Live-tested the complete path with the real account (`fletcher@mcdok.com`):
+Live-tested the complete path with the real account (`<work-email>`):
 
 1. **Login** (`verifyPassword`) → real `idToken`/`refreshToken`. **Refresh-token rotation
    confirmed OFF** (the 2026-11-06 doc's "one real open question") -- the SAME refresh token

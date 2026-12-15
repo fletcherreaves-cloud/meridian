@@ -73,7 +73,7 @@ describe('GM Assignments editor (effective-dated, mirrors Supervisor Assignments
   });
 
   it('adding a new effective-dated row persists through onUpdate and shows in "Current"', async () => {
-    const initial = { ...DEF_SETTINGS, gmAssignments: [{ loc: '3708', gm: 'Old GM', gmEmail: 'old@mcdok.com', start: '' }] };
+    const initial = { ...DEF_SETTINGS, gmAssignments: [{ loc: '3708', gm: 'Old GM', gmEmail: 'u02@meridian.test', start: '' }] };
     await act(async () => { root.render(h(Harness, { initial })); });
     await clickText(container, 'div', '👔 GMs');
 
@@ -86,7 +86,7 @@ describe('GM Assignments editor (effective-dated, mirrors Supervisor Assignments
     await act(async () => {
       setInputValue(storeInput, '3708');
       setInputValue(gmInput, 'New GM');
-      setInputValue(emailInput, 'new@mcdok.com');
+      setInputValue(emailInput, 'u01@meridian.test');
     });
     await clickText(container, 'button', 'Apply');
 
