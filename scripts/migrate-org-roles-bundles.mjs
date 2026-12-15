@@ -102,6 +102,24 @@ export function visibleGains(rolesNow, rolesNext) {
   return out;
 }
 
+// Pure: per role, [panels visible today (legacy, from the live list), panels visible after the migration]. Same
+// normalization and same "hold list left out of both sides" rule as visibleGains.
+export function visibleCounts(rolesNow, rolesNext) {
+  const legacy = normalizeOrgRoles(rolesNow || []).map(({ enabledBundles, ...r }) => r);
+  const next = normalizeOrgRoles(rolesNext || []);
+  const n = (roles, id) => PANELS.filter(p => canSeePanel(p, { roleId: id, roles, globalList: [] })).length;
+  return Object.fromEntries(next.map(r => [r.id, [n(legacy, r.id), n(next, r.id)]]));
+}
+
+// Prints the gains + before/after counts block (shared by the offline run and the live dry run).
+function printSafetyReport(rolesNow, rolesNext) {
+  const gains = visibleGains(rolesNow, rolesNext);
+  const counts = visibleCounts(rolesNow, rolesNext);
+  console.log('\nVisible registry panels per role, today (legacy) -> after the migration, and panels GAINED:');
+  for (const [id, [before, after]] of Object.entries(counts)) console.log(`   ${id.padEnd(16)} ${String(before).padStart(3)} -> ${String(after).padStart(3)}   gained: ${gains[id] ? gains[id].join(', ') : '0'}`);
+  return gains;
+}
+
 // Pure: roles that ALREADY carry enabledBundles (an earlier run / the first PR) that differ from today's defaults.
 // A normal --apply keeps them exactly as they are, so this is printed LOUDLY in the dry run.
 export function staleBundleRoles(rolesNow) {
@@ -155,6 +173,8 @@ async function main() {
     const { rolesNext, globalsNext } = computeTargets(rolesNow, globalsNow);
     console.log(describeDiff(rolesNow, rolesNext, globalsNow, globalsNext).join('\n'));
     console.log(`roles after: ${rolesNext.length} (${DEFAULT_ROLES.length} built-in expected)`);
+    const g = printSafetyReport(rolesNow, rolesNext);
+    console.log(Object.keys(g).length ? `\n!! ${Object.keys(g).length} role(s) would GAIN panels -- an --apply would refuse.` : '\nZERO gained panels for every role.');
     return;
   }
   if (val('--restore')) {
@@ -202,6 +222,7 @@ async function main() {
     console.log('\n!! PANELS GAINED under the bundle model (not visible to that role today):');
     for (const r of gainRoles) console.log(`   ${r}: ${gains[r].join(', ')}`);
   } else console.log('\nNo role gains a panel it cannot see today (bundle model is a subset of the current setup).');
+  printSafetyReport(rolesNow, rolesNext);
 
   // Refuse BEFORE touching anything (not even a backup file) when a safety check fails.
   const onlyFlag = (args.find(a => a.startsWith('--only=')) || '').slice(7);
