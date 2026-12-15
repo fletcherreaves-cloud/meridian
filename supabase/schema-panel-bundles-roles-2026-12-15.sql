@@ -9,7 +9,9 @@
 --
 -- Safe to re-run (create or replace). Nothing here deletes data.
 
--- ── 5(1) role_level(): the five department/support roles get level 7 ──────────────────────────────
+-- ── 5(1) role_level(): the five department/support roles get level 7; manager 3 -> 7 (2026-12-15 follow-up) ──
+-- (NOT yet run live -- the DB was down. Running this one statement applies both changes; it is idempotent.)
+-- 5(1) original heading: ──────────────────────────────
 create or replace function public.role_level(role_id text)
 returns integer language sql immutable as $$
   select case role_id
@@ -17,7 +19,7 @@ returns integer language sql immutable as $$
     when 'admin'           then 1
     when 'vp'              then 2
     when 'do'              then 3
-    when 'manager'         then 3
+    when 'manager'         then 7  -- was 3 (owner decision 2026-12-15): the default sign-up role is the bottom rung, not DO's peer
     when 'om'              then 4
     when 'area_supervisor' then 5
     when 'gm'              then 6

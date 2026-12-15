@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
 // Owner request 2026-11-12: "Let's leave it the same for the panel manager, but for developer/
-// admin role add a secondary toggle to disable systemwide." A SEPARATE, stronger gate than
-// isPanelEnabledForRole's disabledPanels (dispatch-role-panel-toggles-2026-11-02.test.js) --
-// that one is per-role and explicitly bypasses level-1 roles (admin/owner always see everything
-// there, by design). This one has no bypass at all: a panel named here is off for literally
-// everyone, including admin/owner, which is the actual "disable for everyone" the owner asked
-// for in the original Panel Manager backlog item.
+// admin role add a secondary toggle to disable systemwide." Reworded 2026-12-15 (owner: it is a PAUSE, not a
+// kill): the saved list is the HOLD list -- a panel named there is on hold for every role EXCEPT admin/owner, who
+// still see it (see dispatch-panel-bundles-2026-12-15.test.js for the role-aware behavior). The pure list helpers
+// tested here take no role, so they are unchanged; the file name keeps its old identifier.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   getGloballyDisabledPanels, saveGloballyDisabledPanels, isPanelGloballyEnabled,
@@ -38,11 +36,9 @@ describe('isPanelGloballyEnabled / getGloballyDisabledPanels / saveGloballyDisab
     expect(isPanelGloballyEnabled('district-lens', [])).toBe(true);
   });
 
-  // The whole point of this gate vs. isPanelEnabledForRole: NO level-1 bypass. Confirmed by
-  // directly comparing against isPanelEnabledForRole's own documented admin/owner bypass
-  // (dispatch-role-panel-toggles-2026-11-02.test.js's "level-1 roles always bypass" case) --
-  // this function takes no roleId at all, so there is no role to bypass for.
-  it('has no admin/owner bypass -- a globally-disabled panel reads disabled regardless of who is asking', () => {
+  // This function takes no roleId at all, so it cannot bypass anything itself. Since 2026-12-15 the admin/owner
+  // exemption lives in canSeePanel/isPanelKilledForRole (tested in dispatch-panel-bundles-2026-12-15.test.js).
+  it('the list check itself has no role argument -- the pure list check takes no role, so it reads the same for every caller (admin/owner are exempted one level up, in canSeePanel)', () => {
     saveGloballyDisabledPanels(['district-lens']);
     // isPanelGloballyEnabled's signature doesn't even accept a role -- structurally, there is no
     // bypass path to take. Calling it any number of times gives the same false.

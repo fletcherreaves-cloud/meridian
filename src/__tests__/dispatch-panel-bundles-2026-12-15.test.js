@@ -14,10 +14,11 @@ import fs from 'node:fs';
 import {
   DEFAULT_ROLES, canSeePanel, hasPermission, isPanelKilledForRole, usesBundles, buildBundleMigration,
   mergeMissingRoleDescriptions, mergeMissingDefaultRoles, panelGateFor, routeStillAllowed, buildTimeOffOnlyOverrideRows,
+  reconcileKnownStaleValues, canOverrideLockedActual,
 } from '../engine/permissions.js';
 import {
   PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, BUNDLE_UNMATCHED, KILL_SWITCH_IDS, KILL_SWITCH_PANELS,
-  panelsInNoBundle, bundleIdsMissingFromRegistry, bundlePanelIds,
+  EXPLICITLY_ADMIN_ONLY, OPEN_UNASSIGNED, RETIRED_KILL_IDS, holdGroupsFor, holdInfoFor, panelsInNoBundle, BUNDLE_GATE_SPECS, BUNDLE_GATES, ROLE_PENDING_BUNDLES, bundleIdsMissingFromRegistry, bundlePanelIds,
 } from '../engine/panel-bundles.js';
 import { PANELS, PANEL_BY_ID, SECTIONS } from '../app/panel-registry.js';
 
@@ -46,13 +47,15 @@ describe('bundle data vs the real registry', () => {
     expect(BUNDLE_UNMATCHED.map(u => u.id)).toEqual(['proj-brief']);
     expect(PANEL_BY_ID['proj-brief']).toBeUndefined();
   });
-  it('every card-4 kill-switch id is a real registry id', () => {
+  it('every card-4 hold id is a real registry id', () => {
     expect(KILL_SWITCH_IDS.filter(id => !PANEL_BY_ID[id])).toEqual([]);
     expect(KILL_SWITCH_IDS.length).toBe(KILL_SWITCH_PANELS.flatMap(g => g.ids).length);
   });
-  it('the 19 card-3 bundles exist; the only extra ids are the two documented subsets', () => {
-    expect(PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.id)).toEqual(Array.from({ length: 19 }, (_, i) => 'B' + (i + 1)));
-    expect(PANEL_BUNDLES.filter(b => b.subsetOf).map(b => b.id)).toEqual(['B11a', 'B17a']);
+  it('the 19 card-3 bundles exist; owner-assigned B20-B23 and the documented "keep as it is" splits are the only extras', () => {
+    expect(PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.id)).toEqual(Array.from({ length: 23 }, (_, i) => 'B' + (i + 1)));
+    expect(PANEL_BUNDLES.filter(b => b.subsetOf).map(b => b.id)).toEqual(['B11a', 'B17a', 'B5a', 'B6a', 'B7a', 'B8a', 'B12a']);
+    // every split is a strict subset of its parent -- it can only ever narrow, never add a panel
+    for (const b of PANEL_BUNDLES.filter(x => x.subsetOf)) for (const id of b.panels) expect(BUNDLE_BY_ID[b.subsetOf].panels, `${b.id}:${id}`).toContain(id);
   });
   it('registry panels in NO bundle exist and are admin/owner only (pinned list: fails if a panel is silently added to a bundle)', () => {
     const orphans = panelsInNoBundle(PANELS);
@@ -92,17 +95,18 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
   const expected = {
     office_staff: ['B3', 'B4', 'B16'],
     maintenance: ['B3', 'B10', 'B16'],
-    it_tech: ['B3', 'B16', 'B18', 'B17a'],
+    it_tech: ['B3', 'B16', 'B18'],
     people_training: ['B3', 'B4', 'B16'],
     store_support: ['B2', 'B3', 'B16'],
-    manager: ['B16'],
-    gm: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B8', 'B10', 'B11a', 'B16'],
-    sm_am_dm: ['B1', 'B2', 'B3', 'B4', 'B5', 'B16'],
-    area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16'],
-    om: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16'],
-    do: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16'],
-    vp: ['B1', 'B2', 'B3', 'B5', 'B6', 'B7', 'B8', 'B11', 'B12', 'B15', 'B16'],
+    manager: ['B3', 'B16'],
+    gm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
+    sm_am_dm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],
+    area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12a', 'B16', 'B21', 'B22', 'B23'],
+    om: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
+    do: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+    vp: ['B1', 'B2', 'B3', 'B5', 'B6', 'B7a', 'B8', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
   };
+
   for (const [role, b] of Object.entries(expected)) {
     it(`${role}: sees exactly its bundles' registry panels, nothing else`, () => {
       expect(ROLE_DEFAULT_BUNDLES[role]).toEqual(b);
@@ -128,24 +132,30 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     expect(sees('vp', 'pay-rate-history')).toBe(true);
     for (const r of [OM, AS, GM, 'manager']) expect(sees(r, 'pay-rate-history')).toBe(false);
   });
-  it('B1-B19 admin tools / security never reach a store or district role by default; IT/Tech gets security + stream-health only', () => {
+  it('admin tools / security never reach a store or district role by default; IT/Tech gets security only (no stream-health: owner "keep as is")', () => {
     for (const r of [GM, OM, AS, 'do', 'vp', 'manager']) for (const id of ['data-manager', 'stream-health', 'settings', 'panel-manager', 'security', 'access-log']) expect(sees(r, id)).toBe(false);
     expect(sees('it_tech', 'security')).toBe(true);
-    expect(sees('it_tech', 'stream-health')).toBe(true);
+    expect(sees('it_tech', 'stream-health')).toBe(false);
     expect(sees('it_tech', 'data-manager')).toBe(false);
   });
   it('admin and owner see EVERY registry panel', () => {
     expect(visibleIds('admin').length).toBe(PANELS.length);
     expect(visibleIds('owner').length).toBe(PANELS.length);
   });
-  it('card 3 close-out numbers (panels visible per role)', () => {
-    const counts = Object.fromEntries(['gm', 'om', 'area_supervisor', 'do', 'vp', 'manager', 'office_staff'].map(r => [r, visibleIds(r).length]));
-    expect(counts).toMatchSnapshot();
+  it('close-out numbers: registry panels visible per role, legacy (before) -> bundle model (after)', () => {
+    const after = (r) => visibleIds(r).length;
+    const before = (r) => PANELS.filter(p => canSeePanel(p, { roleId: r, roles: LEGACY })).length;
+    const table = Object.fromEntries(['gm', 'om', 'area_supervisor', 'do', 'vp', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']
+      .map(r => [r, [before(r), after(r)]]));
+    expect(table).toEqual({
+      gm: [81, 38], om: [125, 60], area_supervisor: [115, 56], do: [128, 61], vp: [125, 50], sm_am_dm: [82, 18],
+      manager: [82, 5], office_staff: [102, 12], maintenance: [102, 7], it_tech: [102, 6], people_training: [102, 12], store_support: [102, 6],
+    });
   });
 });
 
-describe('DONE WHEN 2.3 / card 4 — kill switch (globally_disabled_panels)', () => {
-  it('a panel id on the list is hidden from DO (and every role) and still shown to admin/owner; removing it brings it back', () => {
+describe('DONE WHEN 2.3 / card 4 — panels on hold (globally_disabled_panels)', () => {
+  it('a panel id on the hold list is hidden from DO (and every role) and still shown to admin/owner; removing it brings it back', () => {
     expect(sees('do', 'time-off')).toBe(true);
     const list = ['time-off'];
     expect(sees('do', 'time-off', { globalList: list })).toBe(false);
@@ -171,7 +181,7 @@ describe('DONE WHEN 2.3 / card 4 — kill switch (globally_disabled_panels)', ()
     expect(sees('do', 'proj', { globalList: saved.filter(x => x !== 'proj') })).toBe(true);
     expect(sees('do', 'dt-sos', { globalList: saved.filter(x => x !== 'proj') })).toBe(false); // others stay off
   });
-  it('a kill switch beats a per-person ALLOW override (whatever the bundles say)', () => {
+  it('a hold beats a per-person ALLOW override (whatever the bundles say)', () => {
     const allow = [{ scope_type: 'user', scope_id: 'u-priya', panel_id: 'time-off', mode: 'allow' }];
     expect(sees(OM, 'time-off', { overrides: allow, userId: 'u-priya', globalList: ['time-off'] })).toBe(false);
   });
@@ -295,7 +305,7 @@ describe('AppSidebar + nav search (real consumer) per test-login role', () => {
     for (const label of ['Knowledge Base', 'About', 'What You Can Do']) expect(t.has(label)).toBe(true);
     for (const label of ['Data Manager', 'Stream Health', 'Daily Brief', 'Projections', 'Security']) expect(t.has(label)).toBe(false);
   });
-  it('kill switch through the real sidebar: DO loses Daily Brief when listed, admin keeps it', () => {
+  it('hold through the real sidebar: DO loses Daily Brief when listed, admin keeps it', () => {
     expect(PANEL_BY_ID['morning-brief']).toBeTruthy();
     expect(sidebarTexts('admin', ['morning-brief']).has('Daily Brief')).toBe(true);
     expect(sidebarTexts('do', ['morning-brief']).has('Daily Brief')).toBe(false);
@@ -375,19 +385,23 @@ describe('inert until migrated (review item B)', () => {
 });
 
 describe('click path: a bundle-granted panel can actually be OPENED (panelGateFor, the gate App.js onOpenModal shadows perm with)', () => {
-  const perm = (roleId) => (key) => hasPermission(roleId, key, roles);
-  const sees = (roleId) => (p) => canSeePanel(p, { roleId, roles });
-  const gate = (modal, roleId, rs = roles) => panelGateFor(modal, { roleId, roles: rs, perm: (k) => hasPermission(roleId, k, rs), sees: (p) => canSeePanel(p, { roleId, roles: rs }) });
-  it('GM lacks analytics.forecasting but B8 shows proj: the OLD perm check refuses, the gate opens it', () => {
-    expect(perm('gm')('analytics.forecasting')).toBe(false);          // what onOpenModal used to test
-    expect(gate('proj', 'gm')('analytics.forecasting')).toBe(true);   // what it tests now
+  const perm = (roleId, rs = roles) => (key) => hasPermission(roleId, key, rs);
+  const gate = (modal, roleId, rs = roles) => panelGateFor(modal, { roleId, roles: rs, perm: perm(roleId, rs), sees: (p) => canSeePanel(p, { roleId, roles: rs }) });
+  // No DEFAULT bundle grants a panel past its perm key any more (owner: bundles never expose more than today), so
+  // the gate is exercised on a role the owner has widened by hand in the Roles screen: GM + B8 and B6.
+  const widened = roles.map(r => r.id === 'gm' ? { ...r, enabledBundles: [...r.enabledBundles, 'B8', 'B6'] } : r);
+  it('GM lacks analytics.forecasting; once an owner ticks B8 for GM the OLD perm check refuses, the gate opens proj', () => {
+    expect(perm('gm', widened)('analytics.forecasting')).toBe(false);          // what onOpenModal used to test
+    expect(gate('proj', 'gm', widened)('analytics.forecasting')).toBe(true);   // what it tests now
+    expect(gate('proj', 'gm')('analytics.forecasting')).toBe(false);           // default GM: not granted, so not openable
   });
   it('and refuses a panel the GM\'s bundles do not hold, even though the key would pass (data-manager, sage)', () => {
     expect(gate('data-manager', 'gm')('data.opsVisibility')).toBe(false);
     expect(gate('sage', 'gm')('analytics.sageBeta')).toBe(false);
   });
   it('colon-suffixed modals resolve to their panel; non-registry modals and legacy roles fall back to the real perm()', () => {
-    expect(gate('ranking:score', 'gm')('analytics.store')).toBe(true);
+    expect(gate('ranking:score', 'gm', widened)('analytics.store')).toBe(true);
+    expect(gate('ranking:score', 'gm')('analytics.store')).toBe(false);
     expect(gate('upload', 'gm')('data.upload')).toBe(perm('gm')('data.upload'));
     const legacyGate = gate('proj', 'gm', LEGACY);
     expect(legacyGate('analytics.forecasting')).toBe(hasPermission('gm', 'analytics.forecasting', LEGACY)); // false, as before
@@ -406,7 +420,8 @@ describe('route guard (routeStillAllowed, the function App.js\'s guard effect ca
   it('bounces a route the role cannot see; allows one it can; no route is fine', () => {
     const s = (roleId) => (p) => canSeePanel(p, { roleId, roles });
     expect(routeStillAllowed('stream-health', s('gm'))).toBe(false);
-    expect(routeStillAllowed('proj', s('gm'))).toBe(true);
+    expect(routeStillAllowed('monthly-proj', s('gm'))).toBe(true);
+    expect(routeStillAllowed('proj', s('gm'))).toBe(false);
     expect(routeStillAllowed(null, s('gm'))).toBe(true);
     expect(routeStillAllowed('stream-health', s('admin'))).toBe(true);
   });
@@ -463,5 +478,155 @@ describe('Theft Signal / GC_SALES_DIVERGE through computeMorningBrief with a gen
   it('a GM (and SM/AM/DM, manager) viewer gets no such flag; an OM / area supervisor / DO does', async () => {
     for (const v of ['gm', 'sm_am_dm', 'manager']) expect(flagIds((await brief(v)).out), v).not.toContain('GC_SALES_DIVERGE');
     for (const v of ['om', 'area_supervisor', 'do', 'vp', 'owner']) expect(flagIds((await brief(v)).out), v).toContain('GC_SALES_DIVERGE');
+  });
+});
+
+describe('owner decisions, 2026-12-15 follow-up', () => {
+  const legacyVisible = (r) => new Set(PANELS.filter(p => canSeePanel(p, { roleId: r, roles: LEGACY })).map(p => p.id));
+  const visibleSet = (r, extra = {}) => new Set(visibleIds(r, extra));
+
+  it('3. REVERT = keep as is: for EVERY role and EVERY registry panel, visible(bundle model) is a subset of visible(legacy)', () => {
+    for (const r of DEFAULT_ROLES.map(x => x.id)) {
+      const legacy = legacyVisible(r);
+      const gained = [...visibleSet(r)].filter(id => !legacy.has(id));
+      expect(gained, `${r} gains panels it does not have today`).toEqual([]);
+    }
+  });
+  it('3. the specific gains named by the owner are gone (and AS keeps priority-brief)', () => {
+    const gone = {
+      gm: ['proj', 'ranking', 'top-bottom', 'labor-opportunity-cost', 'lfz-gap', 'fcst-accuracy', 'forecast-exceptions', 'forecast-reports', 'trend-report', 'yoy-trends'],
+      area_supervisor: ['above-store', 'district-lens', 'operator-summary'],
+      sm_am_dm: ['lfz-gap', 'labor-opportunity-cost'],
+      vp: ['dt-oepe-report', 'daypart-oepe-report'],
+      it_tech: ['stream-health'],
+    };
+    for (const [r, ids] of Object.entries(gone)) for (const id of ids) expect(sees(r, id), `${r}/${id}`).toBe(false);
+    // what each of those roles DOES keep from the split bundles
+    expect(sees(GM, 'monthly-proj')).toBe(true); expect(sees(GM, 'yearly-proj')).toBe(true); expect(sees(GM, 'labor-analysis')).toBe(true);
+    expect(sees(AS, 'compare')).toBe(true); expect(sees(AS, 'opportunity-dollars')).toBe(true);
+    expect(sees('vp', 'dt-sos')).toBe(true); expect(sees('do', 'dt-oepe-report')).toBe(true);
+    expect(sees(AS, 'priority-brief')).toBe(true);               // kept: legacy AS had it (bundle B23)
+    expect(legacyVisible(AS).has('priority-brief')).toBe(true);
+    expect(sees(AS, 'priority-brief', { globalList: KILL_SWITCH_IDS })).toBe(false); // ...but it stays on the kill list (card 4)
+  });
+
+  it('1. live-ops + brief -> OM, DO, VP only; forms-library + forms-print -> gm/om/area_supervisor/do/vp; email-digests -> admin only', () => {
+    for (const id of ['live-ops', 'brief']) {
+      for (const r of ['om', 'do', 'vp']) expect(sees(r, id), `${r}/${id}`).toBe(true);
+      for (const r of ['gm', 'area_supervisor', 'sm_am_dm', 'manager', 'office_staff']) expect(sees(r, id), `${r}/${id}`).toBe(false);
+    }
+    for (const id of ['forms-library', 'forms-print']) {
+      for (const r of ['gm', 'om', 'area_supervisor', 'do', 'vp']) expect(sees(r, id), `${r}/${id}`).toBe(true);
+      for (const r of ['sm_am_dm', 'manager', 'office_staff']) expect(sees(r, id), `${r}/${id}`).toBe(false);
+    }
+    expect(EXPLICITLY_ADMIN_ONLY).toEqual(['email-digests']);
+    expect(panelsInNoBundle(PANELS)).toContain('email-digests');
+    for (const r of DEFAULT_ROLES.map(x => x.id).filter(x => !['admin', 'owner'].includes(x))) expect(sees(r, 'email-digests'), r).toBe(false);
+    expect(sees('admin', 'email-digests') && sees('owner', 'email-digests')).toBe(true);
+  });
+  it('1. the four still-undecided panels stay unassigned: admin/owner only, listed as open', () => {
+    expect(OPEN_UNASSIGNED).toEqual(['daily-review', 'dicompare', 'loc-intel', 'weather-impact']);
+    const unassigned = panelsInNoBundle(PANELS);
+    for (const id of OPEN_UNASSIGNED) {
+      expect(unassigned, id).toContain(id);
+      for (const r of DEFAULT_ROLES.map(x => x.id).filter(x => !['admin', 'owner'].includes(x))) expect(sees(r, id), `${r}/${id}`).toBe(false);
+    }
+  });
+
+  it('2. Daily Brief + Log Something STAY on the hold list (owner re-confirmed); bundle B21 returns them to the roles that had them when the hold lifts', () => {
+    expect(KILL_SWITCH_IDS).toContain('morning-brief');
+    expect(KILL_SWITCH_IDS).toContain('quick-capture');
+    expect(RETIRED_KILL_IDS).toEqual([]);
+    const lifted = KILL_SWITCH_IDS.filter(id => !['morning-brief', 'quick-capture'].includes(id));
+    for (const r of ['gm', 'sm_am_dm', 'area_supervisor', 'om', 'do', 'vp']) {
+      for (const id of ['morning-brief', 'quick-capture']) {
+        expect(sees(r, id, { globalList: KILL_SWITCH_IDS }), `${r}/${id} while on hold`).toBe(false);   // held for every role...
+        expect(sees(r, id, { globalList: lifted }), `${r}/${id} once the hold lifts`).toBe(true);       // ...back via B21 afterwards
+      }
+    }
+    for (const id of ['morning-brief', 'quick-capture']) expect(sees('admin', id, { globalList: KILL_SWITCH_IDS }) && sees('owner', id, { globalList: KILL_SWITCH_IDS }), id).toBe(true);
+    // the others stay held too
+    for (const id of ['attention', 'task-queue', 'perf-reviews', 'one-pager', 'checklist-fill', 'priority-brief']) expect(KILL_SWITCH_IDS, id).toContain(id);
+    // through the REAL sidebar
+    const sidebar = (roleId, globalList) => {
+      const h = React.createElement;
+      const html = ReactDOMServer.renderToStaticMarkup(h(AppSidebar, {
+        view: 'command', setView() {}, selStore: 'X', stores: [], ds: {}, settings: { districtName: 'T', navStyle: 'classic' }, onOpenModal() {},
+        onLoadFiles() {}, onSaveSession() {}, onRestoreSession() {}, loadMsg: '', betaMode: false, panelVis: {}, initialCollapsed: false,
+        perm: (k) => hasPermission(roleId, k, roles), seesPanel: (p) => canSeePanel(p, { roleId, roles, globalList }),
+      }));
+      return new Set(html.replace(/<[^>]+>/g, '|').split('|').map(x => x.trim().replace(/&amp;/g, '&')).filter(Boolean));
+    };
+    for (const r of [GM, 'sm_am_dm', OM]) {
+      const held = sidebar(r, KILL_SWITCH_IDS), back = sidebar(r, lifted);
+      expect(held.has('Daily Brief') || held.has('Log Something'), r + ' held').toBe(false);
+      expect(back.has('Daily Brief') && back.has('Log Something'), r + ' lifted').toBe(true);
+    }
+    expect(sidebar('admin', KILL_SWITCH_IDS).has('Daily Brief')).toBe(true); // admin/owner still see held panels
+  });
+
+  it('hold wording: per-group "turns back on when" conditions (owner 2026-12-15)', () => {
+    const on = (id) => holdInfoFor(id).on;
+    expect(on('smg-voice')).toMatch(/under 8 days old/);
+    expect(on('smg-voice')).toMatch(/reappears automatically/);
+    expect(on('forms-completion')).toMatch(/good source is found/);
+    expect(on('forms-completion')).not.toMatch(/import runs daily/);
+    expect(on('time-punches')).toBe(on('forms-reviews'));
+    expect(on('delivery-mix')).toBe(on('channel-intel'));       // Digital group: one condition
+    expect(holdInfoFor('email-digests')).toBeNull();            // not a hold panel
+    expect(holdGroupsFor(['perf-reviews', 'one-pager', 'not-a-panel']).map(g => g.ids)).toEqual([['perf-reviews'], ['one-pager']]);
+    expect(holdGroupsFor(null)).toEqual([]);
+    expect(KILL_SWITCH_PANELS.every(g => g.on && g.why && !/\bkill/i.test(g.on + g.why))).toBe(true);
+  });
+
+  it('4. manager (new sign-up default) = Time Off + Help only, bottom rung, and no store data is reachable', () => {
+    expect(ROLE_DEFAULT_BUNDLES.manager).toEqual(['B3', 'B16']);
+    expect(visibleIds('manager')).toEqual(['about', 'kb', 'role-explainer', 'store-kb', 'time-off']);
+    const gm = DEFAULT_ROLES.find(r => r.id === 'manager');
+    expect(gm.level).toBe(7);
+    // accessible_locs NULL = every store, so a new sign-up must see no data panel: none of its panels is a data panel
+    // (store-kb carries analytics.store but is card 3's B16 Help member and legacy manager already had it: no gain)
+    for (const p of PANELS.filter(p => visibleIds('manager').includes(p.id) && p.id !== 'store-kb')) expect(['analytics.store', 'analytics.district', 'analytics.forecasting']).not.toContain(p.perm);
+    // a persisted list still carrying level 3 (and the older 6) is reconciled to 7 on load
+    for (const stale of [3, 6]) expect(reconcileKnownStaleValues([{ id: 'manager', label: 'Manager', level: stale, system: true, description: 'x' }])[0].level).toBe(7);
+  });
+  it('4. nothing keys off manager being level 3 any more: it cannot override a locked actual, and Time Off treats it as the bottom rung', async () => {
+    expect(canOverrideLockedActual('manager', 'GM')).toBe(false);   // was true at level 3: GM(6) - manager(3) >= 2
+    expect(canOverrideLockedActual('do', 'GM')).toBe(true);         // the real overrider is unchanged
+    const { roleLevel } = await import('../engine/time-off.js');
+    expect(roleLevel('manager')).toBe(7);
+    expect(roleLevel('do')).toBe(3);
+  });
+});
+
+describe('starred bundles B7/B9/B13/B14: pending, with the exact gate condition documented (owner 2026-12-15)', () => {
+  it('every pending bundle names a gate that has an exact condition, the existing signal, and what is missing; none auto-enables yet', () => {
+    const gates = new Set();
+    for (const [role, list] of Object.entries(ROLE_PENDING_BUNDLES)) {
+      for (const { bundle, gate } of list) {
+        gates.add(gate);
+        expect(BUNDLE_GATE_SPECS[gate], `${role}/${bundle} gate ${gate}`).toBeTruthy();
+        expect(ROLE_DEFAULT_BUNDLES[role], `${role} must NOT carry pending ${bundle} yet`).not.toContain(bundle);
+      }
+    }
+    expect([...gates].sort()).toEqual(['FOB', 'Squadle', 'card 7', 'speed']);
+    for (const g of gates) {
+      const spec = BUNDLE_GATE_SPECS[g];
+      expect(spec.condition.length, g).toBeGreaterThan(10);
+      expect(spec.existing, g).toBeTruthy(); expect(spec.missing, g).toBeTruthy();
+      expect(spec.autoEnable, `${g}: no gate is fully machine-checkable today`).toBe(false);
+      expect(BUNDLE_GATES[g]).toBe(spec.condition);
+    }
+    expect(BUNDLE_GATES.FOB).toBe('the FOB tile shows this month\'s FOB % on 3 fresh loads, never "No FOB data".');
+  });
+  it('through the real visibility gate: a pending bundle\'s panels stay hidden (GM: dt-sos/fob-analysis/squadle; OM: signals/sage)', () => {
+    for (const id of ['dt-sos', 'fob-analysis', 'squadle-checklist']) expect(sees(GM, id), `gm/${id}`).toBe(false);
+    for (const id of ['signals', 'sage', 'gm-brief', 'fob-analysis', 'squadle-checklist']) expect(sees(OM, id), `om/${id}`).toBe(false);
+  });
+  it('daily-review, dicompare, loc-intel, weather-impact stay admin/owner only (owner 2026-12-15)', () => {
+    for (const id of ['daily-review', 'dicompare', 'loc-intel', 'weather-impact']) {
+      for (const r of DEFAULT_ROLES.map(x => x.id).filter(x => !['admin', 'owner'].includes(x))) expect(sees(r, id), `${r}/${id}`).toBe(false);
+      expect(sees('admin', id) && sees('owner', id)).toBe(true);
+    }
   });
 });

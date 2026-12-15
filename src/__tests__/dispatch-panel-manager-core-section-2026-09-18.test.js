@@ -107,39 +107,39 @@ describe('PanelManagerPanel -- core panel reference section', () => {
 // a per-device-toggleable panel here anymore. 'compare' was then ITSELF promoted kind:'optional'
 // -> 'nav' the same day (Store Compare cross-domain rebuild) and removed from OPTIONAL_PANELS too
 // -- swapped again to 'revintel'/'Revenue', still kind:'optional' per that same list.
-describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12, developer access only)', () => {
+describe('PanelManagerPanel -- systemwide hold (owner request 2026-11-12, developer access only; reworded 2026-12-15: a pause, not a kill)', () => {
   let container, root;
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); logAppAccessMock.mockClear(); });
 
-  it('a non-developer viewer sees no "Everyone" secondary control at all', async () => {
+  it('a non-developer viewer sees no "On hold" secondary control at all', async () => {
     ({ container, root } = mountRoot());
     await act(async () => {
       root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: false, globalDisabled: [], onToggleGlobal: () => {} }));
     });
-    expect(container.textContent).not.toContain('Everyone');
+    expect(container.textContent).not.toContain('On hold');
   });
 
-  it('a developer viewer sees the "Everyone" toggle per optional panel, and clicking it calls onToggleGlobal with that panel id', async () => {
+  it('a developer viewer sees the "On hold" toggle per optional panel, and clicking it calls onToggleGlobal with that panel id', async () => {
     const onToggleGlobal = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
       root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: [], onToggleGlobal }));
     });
-    expect(container.textContent).toContain('Everyone');
-    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Revenue') && d.textContent.includes('Everyone')).pop();
-    expect(row, 'Revenue row with Everyone toggle not found').toBeTruthy();
-    const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('Everyone'));
+    expect(container.textContent).toContain('On hold');
+    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Revenue') && d.textContent.includes('On hold')).pop();
+    expect(row, 'Revenue row with On hold toggle not found').toBeTruthy();
+    const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('On hold'));
     await act(async () => { lockToggle.parentElement.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(onToggleGlobal).toHaveBeenCalledWith('revintel');
   });
 
-  it('a globally-disabled panel reads "off for everyone" and the per-device switch no longer toggles it (the stronger gate wins)', async () => {
+  it('a panel on hold reads "on hold" and the per-device switch no longer toggles it (the stronger gate wins)', async () => {
     const onToggle = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
       root.render(React.createElement(PanelManagerPanel, { vis: { 'revintel': true }, onToggle, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['revintel'], onToggleGlobal: () => {} }));
     });
-    expect(container.textContent).toContain('off for everyone');
+    expect(container.textContent).toContain('on hold');
     // Clicking the panel's own icon (inside the per-device wrapper, not the lock control) must
     // NOT fire onToggle -- a systemwide-killed panel can't be turned back on per-device.
     // '🌐' was district-lens's icon, then '⇄' was Store Compare's; swapped again to '◈'
@@ -149,14 +149,14 @@ describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12,
     expect(onToggle).not.toHaveBeenCalled();
   });
 
-  it('clicking "Everyone" on an already-killed panel calls onToggleGlobal again (to re-enable it)', async () => {
+  it('clicking "On hold" on an already-held panel calls onToggleGlobal again (to re-enable it)', async () => {
     const onToggleGlobal = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
       root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['revintel'], onToggleGlobal }));
     });
-    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Revenue') && d.textContent.includes('Everyone')).pop();
-    const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('Everyone'));
+    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('Revenue') && d.textContent.includes('On hold')).pop();
+    const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('On hold'));
     await act(async () => { lockToggle.parentElement.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(onToggleGlobal).toHaveBeenCalledWith('revintel');
   });
@@ -168,7 +168,7 @@ describe('PanelManagerPanel -- systemwide kill switch (owner request 2026-11-12,
 // free -- shell.js's navP/navPBeta (sidebar) and navIndex (search) both call panelOk(id) with no
 // kind:'nav' vs kind:'optional' distinction -- so this is pure UI, reusing onToggleGlobal/
 // globalDisabled verbatim on the Core panels reference list.
-describe('PanelManagerPanel -- systemwide kill switch, Core panels section (owner follow-on, 2026-11-12)', () => {
+describe('PanelManagerPanel -- systemwide hold, Core panels section (owner follow-on, 2026-11-12; reworded 2026-12-15)', () => {
   let container, root;
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); logAppAccessMock.mockClear(); });
 
@@ -177,37 +177,67 @@ describe('PanelManagerPanel -- systemwide kill switch, Core panels section (owne
     await act(async () => { toggle.click(); });
   }
 
-  it('a non-developer viewer sees no "Everyone" control on any core panel row', async () => {
+  it('a non-developer viewer sees no "On hold" control on any core panel row', async () => {
     ({ container, root } = mountRoot());
     await act(async () => {
       root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: false, globalDisabled: [], onToggleGlobal: () => {} }));
     });
     await openCoreSection();
     expect(container.textContent).toContain('About'); // core section did expand
-    expect(container.textContent).not.toContain('Everyone');
+    expect(container.textContent).not.toContain('On hold');
   });
 
-  it('a developer viewer sees the "Everyone" toggle on a real core panel row, and clicking it calls onToggleGlobal with that panel id', async () => {
+  it('a developer viewer sees the "On hold" toggle on a real core panel row, and clicking it calls onToggleGlobal with that panel id', async () => {
     const onToggleGlobal = vi.fn();
     ({ container, root } = mountRoot());
     await act(async () => {
       root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: [], onToggleGlobal }));
     });
     await openCoreSection();
-    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('About') && d.textContent.includes('Everyone')).pop();
-    expect(row, 'About row with Everyone toggle not found').toBeTruthy();
-    const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('Everyone'));
+    const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('About') && d.textContent.includes('On hold')).pop();
+    expect(row, 'About row with On hold toggle not found').toBeTruthy();
+    const lockToggle = [...row.querySelectorAll('span')].find(s => s.textContent.includes('On hold'));
     await act(async () => { lockToggle.parentElement.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(onToggleGlobal).toHaveBeenCalledWith('about');
   });
 
-  it('a globally-disabled core panel reads "off for everyone" in the reference list', async () => {
+  it('a core panel on hold reads "on hold" in the reference list', async () => {
     ({ container, root } = mountRoot());
     await act(async () => {
       root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, isDeveloper: true, globalDisabled: ['about'], onToggleGlobal: () => {} }));
     });
     await openCoreSection();
     const row = [...container.querySelectorAll('div')].filter(d => d.textContent.includes('About')).pop();
-    expect(row.textContent).toContain('off for everyone');
+    expect(row.textContent).toContain('on hold');
+  });
+});
+
+// ── Hold copy (owner 2026-12-15: "it is a pause, not a kill") ─────────────────────────────────────────
+describe('PanelManagerPanel -- panels on hold are explained, with the condition that turns them back on', () => {
+  let container, root;
+  afterEach(() => { act(() => { root.unmount(); }); container.remove(); logAppAccessMock.mockClear(); });
+  const mountPM = async (extra) => {
+    ({ container, root } = mountRoot());
+    await act(async () => {
+      root.render(React.createElement(PanelManagerPanel, { vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true, onClose: () => {}, onToggleGlobal: () => {}, ...extra }));
+    });
+  };
+  it('with nothing on hold there is no hold section at all', async () => {
+    await mountPM({ isDeveloper: false, globalDisabled: [] });
+    expect(container.querySelector('[data-testid="hold-summary"]')).toBeNull();
+  });
+  it('EVERY viewer (not only developers) sees what is on hold, why, the "turns back on when" condition, and that admin/owner still see it', async () => {
+    await mountPM({ isDeveloper: false, globalDisabled: ['forms-completion', 'smg-voice', 'perf-reviews'] });
+    const t = container.querySelector('[data-testid="hold-summary"]').textContent;
+    expect(t).toContain('On hold (paused until fixed)');
+    expect(t).toContain('Admin and owner still see held panels');
+    expect(t).toContain('Turns back on when a good source is found (paused until then)');            // QSRSoft group
+    expect(t).toContain('Turns back on when the feed is under 8 days old (it reappears automatically)'); // stale-feed group
+    expect(t).toContain('Turns back on when a review cycle has been tested end to end');
+    expect(t).not.toMatch(/kill|disabled for everyone|off for everyone|including you/i);
+  });
+  it('a developer sees the condition next to a held optional panel row too', async () => {
+    await mountPM({ isDeveloper: true, globalDisabled: ['perf-reviews'] });
+    expect(container.textContent).not.toMatch(/off for everyone/);
   });
 });

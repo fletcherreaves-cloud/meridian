@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_ROLES } from '../engine/permissions.js';
 import { KILL_SWITCH_IDS } from '../engine/panel-bundles.js';
-import { runForTest, upsertSql, timeOffGaps } from '../../scripts/migrate-org-roles-bundles.mjs';
+import { runForTest, upsertSql, timeOffGaps, assertUuid, computeTargets } from '../../scripts/migrate-org-roles-bundles.mjs';
 
 const T1 = '00000000-0000-0000-0000-000000000001';
 const T2 = '11111111-1111-1111-1111-111111111111';
@@ -124,5 +124,32 @@ describe('migrate-org-roles-bundles.mjs', () => {
     expect(db.writes.length).toBe(1); expect(db.writes[0]).toContain("'globally_disabled_panels'");
     await runForTest(['--apply', '--only=roles']);
     expect(db.writes.length).toBe(2); expect(db.writes[1]).toContain("'org_roles'");
+  });
+
+  it('a full --apply does NOT reset enabledBundles on roles that already carry them; --force does', async () => {
+    const db = fakeDb(); vi.stubGlobal('fetch', db.fetch);
+    const roles = db.org_config.find(r => r.key === 'org_roles').data;
+    roles.find(r => r.id === 'gm').enabledBundles = ['B16', 'B3'];      // owner-edited / earlier-run value
+    await runForTest(['--apply']);
+    let after = db.org_config.find(r => r.key === 'org_roles').data;
+    expect(after.find(r => r.id === 'gm').enabledBundles).toEqual(['B16', 'B3']);        // untouched
+    expect(after.find(r => r.id === 'om').enabledBundles.length).toBeGreaterThan(5);     // the others still migrate
+    await runForTest(['--apply', '--force']);
+    after = db.org_config.find(r => r.key === 'org_roles').data;
+    expect(after.find(r => r.id === 'gm').enabledBundles).toEqual(['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22']);
+    // the pure function agrees
+    expect(computeTargets(roles, [], { force: false }).rolesNext.find(r => r.id === 'gm').enabledBundles).toEqual(['B16', 'B3']);
+  });
+
+  it('--tenant is validated as a UUID before it can reach SQL: an injection string is refused and nothing is written', async () => {
+    const db = fakeDb({ tenants: [T1, T2] }); vi.stubGlobal('fetch', db.fetch);
+    const evil = "x'; drop table org_config; --";
+    await expect(runForTest(['--apply', '--tenant', evil])).rejects.toThrow(/must be a UUID/);
+    expect(db.writes).toEqual([]);
+    expect(db.queries.some(q => q.includes('drop table'))).toBe(false);
+    expect(() => upsertSql('org_roles', evil, [])).toThrow(/must be a UUID/);
+    expect(() => assertUuid('')).toThrow();
+    expect(() => assertUuid(undefined)).toThrow();
+    expect(assertUuid(T2.toUpperCase())).toBe(T2);
   });
 });

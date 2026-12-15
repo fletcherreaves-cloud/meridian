@@ -111,3 +111,70 @@ live list (not read — DB was down) will now show to admin/owner again. The old
 - Role descriptions are Claude's reading (`descriptionDraft:true`, shown "Claude's reading — Fletcher to confirm");
   the seven in card 5(5) are verbatim, the rest (admin, owner, maintenance, it_tech, people_training, store_support)
   are Claude-written.
+
+
+---
+# Follow-up (v6.156, 2026-12-16) — owner decisions on #2458's open calls
+
+## Decisions applied
+1. **Unassigned panels.** live-ops + brief -> B20 (OM, DO, VP). forms-library + forms-print -> B22 (gm, om, area_supervisor,
+   do, vp). email-digests -> admin only, an EXPLICIT decision (`EXPLICITLY_ADMIN_ONLY`; in no bundle on purpose).
+   **Still open (undecided, admin/owner only): daily-review, dicompare, loc-intel, weather-impact** (`OPEN_UNASSIGNED`).
+2. **Daily Brief + Log Something.** The owner first said GMs must not lose them, then explicitly agreed to HOLD them
+   (morning-brief until card 7 passes, quick-capture until a task shows only for its own store). The later answer wins:
+   both stay on the hold list. Bundle B21 (gm, sm_am_dm, area_supervisor, om, do, vp) means the roles that have them
+   today get them back the moment the hold lifts. Their causes (CRITICAL cash cards, OEPE 0s) are being fixed by
+   #2457/#2454. attention, task-queue, perf-reviews, one-pager, checklist-fill remain held, each with its own condition.
+3. **"Revert = keep as it is currently."** The bundle model never exposes more than a role's legacy visible panels,
+   done with split bundles (each a strict subset of its parent — pinned by test): B5a (GM, SM/AM/DM: no lfz-gap /
+   labor-opportunity-cost), B6a (GM: no ranking/top-bottom/trend-report/yoy-trends), B7a (VP: no OEPE-without-parked),
+   B8a (GM: monthly/yearly projections only, no proj/forecast reports), B12a (AS: no district-lens/above-store/
+   operator-summary), B23 (AS keeps priority-brief — still held), it_tech without B17a. A test asserts for EVERY role
+   and EVERY registry panel that visible(bundle) is a subset of visible(legacy). "Legacy" = the code-default roles; the
+   live persisted lists may differ, re-run the diff against the live org_roles before migrating.
+   Before -> after registry panels: gm 81->38, om 125->60, area_supervisor 115->56, do 128->61, vp 125->50,
+   sm_am_dm 82->18, manager 82->5, office_staff 102->12, maintenance 102->7, it_tech 102->6, people_training 102->12,
+   store_support 102->6. (priority-brief for OM/DO/VP, who had it legacy, is still in no bundle: only AS was asked to keep it.)
+4. **manager (new sign-up default)** = Time Off + Help only (B3 + B16) and level 3 -> 7 (`DEFAULT_ROLES`,
+   `KNOWN_STALE_VALUES` reconcile, `role_level()` in schema.sql + schema-panel-bundles-roles-2026-12-15.sql — NOT run).
+   Nothing else keyed off level 3 except: review_overrides RLS (role_level(GM) - role_level(caller) >= 2 passed for a
+   brand-new account at 3) and Time Off's blackout-override picker (roleLevel) — both now correct. B16 includes
+   `store-kb` (analytics.store) which the legacy manager already had: no gain, but note a new sign-up with
+   accessible_locs NULL can open it. **The new sign-up must never get a store-data bundle.**
+   Descriptions unchanged (owner: fine as-is).
+
+## Hold wording (owner: "it is a pause, not a kill")
+User-facing text says "on hold" / "turns back on when ...". Identifiers keep the old names (`KILL_SWITCH_PANELS`,
+`KILL_SWITCH_IDS`, `isPanelKilledForRole`, org_config `globally_disabled_panels`). Panel Manager lists every held group
+with its reason and condition; "What You Can Do" lists a role's paused panels; admin/owner still see held panels, and
+now get a banner on the panel + an "On hold" nav pill (src/components/PanelHold.js, one shared wrapper). Not covered by
+the banner: a per-person DENY (skipped, not trivial) and the nav SEARCH result rows (sidebar rows only).
+Conditions: stale-feed group = "the feed is under 8 days old (it reappears automatically)"; QSRSoft group =
+"a good source is found (paused until then)"; Digital group is simply held.
+
+## Backlog (written up, NOT built)
+- **Roster-suggested role + store(s) for new sign-ups.** Users admin tab: for unassigned `manager` accounts show a
+  suggested role and store(s) from the LifeLenz roster / org-structure match by WORK EMAIL
+  (src/engine/org-structure-match.js already does a roster match for Roles & Assignments), with one-click approve.
+  Never auto-grant; the suggestion only pre-fills the same assignment the admin makes by hand. Prerequisite already true:
+  a new sign-up sees Time Off + Help only.
+- **Automatic freshness hiding for the stale-feed group** (smg-voice, customer-complaints, graded-visits,
+  visit-readiness): owner intent is "hide when the data is not current enough to act on" and "reappears automatically
+  once the feed is under 8 days old". TODAY it is a manual hold list (someone removes the ids). Build: derive the held
+  set from per-stream freshness (`stream-freshness.js` STREAMS already knows each stream's last date) instead of a saved
+  list, with the same banner/pill. The hold copy already promises the automatic behavior, so this closes a gap between
+  wording and behavior — do it before the first of those feeds is fixed.
+
+## Migration script additions
+`--apply` skips roles that already carry `enabledBundles` (`--force` resets them); `--tenant` must be a UUID.
+`RETIRED_KILL_IDS` is empty (the owner ended up holding morning-brief/quick-capture after all).
+
+## Starred bundles (B7 speed, B9 FOB, B13 Squadle, B14 card 7) — owner: "auto-enable once the gate passes"
+Audited against the code, not assumed: **no gate is fully machine-checkable today, so none auto-enables; all four stay
+pending** and `BUNDLE_GATE_SPECS` (src/engine/panel-bundles.js) records, per gate, the exact condition, the existing
+single-load signal and what is missing. Why: every condition ends in "on 3 fresh loads" and nothing persists a per-load
+pass history; `speed` and `card 7` also depend on a request card closing on The Pass; and the FOB stream is paused
+(QSR compliance pause), so its signal would not move anyway. Making access depend on one viewer's session data would also
+make visibility differ per user/load. To automate later: persist a per-gate pass history (or let the owner flip one
+`bundle gates passed` flag), then set `autoEnable` and add the check. daily-review, dicompare, loc-intel, weather-impact
+stay admin/owner only (owner confirmed).

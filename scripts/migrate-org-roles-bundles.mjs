@@ -9,7 +9,8 @@
 //                                                               code in the PR is deployed -- the OLD code applies that list to
 //                                                               admin/owner too (it hid panels from them), the new code does not.
 //                                                               `roles` is inert under old code except OM's payroll.view (intended).
-//   ... --tenant <uuid>                                         required only if org_config holds these keys for >1 tenant
+//   ... --tenant <uuid>                                         required only if org_config holds these keys for >1 tenant (validated as a UUID)
+//   ... --force                                                 also RESET enabledBundles on roles that already carry them (default: leave them)
 //   ... --ignore-timeoff-gaps                                   apply even though some Time-Off-only user lacks a time-off ALLOW row
 //   node scripts/migrate-org-roles-bundles.mjs --restore <backup.json>   write a backup's values back (rollback)
 //   node scripts/migrate-org-roles-bundles.mjs --offline <roles.json> [<globals.json>]   pure computation, NO network
@@ -34,7 +35,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildBundleMigration, DEFAULT_ROLES } from '../src/engine/permissions.js';
-import { KILL_SWITCH_IDS } from '../src/engine/panel-bundles.js';
+import { KILL_SWITCH_IDS, RETIRED_KILL_IDS } from '../src/engine/panel-bundles.js';
 
 let args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
@@ -47,10 +48,21 @@ const KEYS = ['org_roles', 'globally_disabled_panels'];
 // one per registered panel); this is a floor well below that count, well above any hand-made single denial.
 const TIMEOFF_ONLY_MIN_DENIES = 40;
 
-export function computeTargets(rolesNow, globalsNow) {
-  const rolesNext = buildBundleMigration(rolesNow);
-  const globalsNext = [...new Set([...(Array.isArray(globalsNow) ? globalsNow : []), ...KILL_SWITCH_IDS])];
+// `force` re-sets enabledBundles on roles that already carry them; without it a second full --apply leaves any role
+// the owner (or an earlier run) already migrated exactly as it is. Retired kill ids (morning-brief, quick-capture:
+// the owner took them off the list on 2026-12-15) are removed from whatever is already saved.
+export function computeTargets(rolesNow, globalsNow, { force = false } = {}) {
+  const rolesNext = buildBundleMigration(rolesNow, { force });
+  const globalsNext = [...new Set([...(Array.isArray(globalsNow) ? globalsNow : []), ...KILL_SWITCH_IDS])]
+    .filter(id => !RETIRED_KILL_IDS.includes(id));
   return { rolesNext, globalsNext };
+}
+
+// The tenant is interpolated into SQL text, so it must be a canonical UUID -- anything else is refused outright.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function assertUuid(v, what = 'tenant') {
+  if (typeof v !== 'string' || !UUID_RE.test(v)) throw new Error(`${what} must be a UUID, got ${JSON.stringify(String(v)).slice(0, 60)}`);
+  return v.toLowerCase();
 }
 
 export function describeDiff(rolesNow, rolesNext, globalsNow, globalsNext) {
@@ -81,7 +93,7 @@ export function timeOffGaps(rows) {
 export function upsertSql(key, tenantId, value) {
   const v = `'${JSON.stringify(value).replace(/'/g, "''")}'::jsonb`;
   const k = `'${key.replace(/'/g, "''")}'`;
-  const t = `'${String(tenantId).replace(/'/g, "''")}'::uuid`;
+  const t = `'${assertUuid(tenantId)}'::uuid`;
   return `with u as (update org_config set data = ${v}, updated_at = now() where key = ${k} and tenant_id = ${t} returning 1) ` +
     `insert into org_config (key, tenant_id, data, updated_at) select ${k}, ${t}, ${v}, now() where not exists (select 1 from u)`;
 }
@@ -118,7 +130,7 @@ async function main() {
       if (!(key in b.values)) continue;
       const tenant = b.tenants?.[key];
       if (!tenant) throw new Error(`backup has no tenant_id for ${key}; refusing to guess`);
-      await mgmt(upsertSql(key, tenant, b.values[key]));
+      await mgmt(upsertSql(key, assertUuid(tenant), b.values[key]));
       console.log('restored', key, 'for tenant', tenant);
     }
     return;
@@ -131,7 +143,7 @@ async function main() {
   // Tenant-specific read: never "first match across tenants".
   const rows = await mgmt(`select key, tenant_id::text as tenant_id, data from org_config where key in ('org_roles','globally_disabled_panels')`);
   const tenants = [...new Set(rows.map(r => r.tenant_id))];
-  const tenant = val('--tenant') || (tenants.length === 1 ? tenants[0] : null);
+  const tenant = val('--tenant') ? assertUuid(val('--tenant')) : (tenants.length === 1 ? assertUuid(tenants[0]) : null);
   if (!tenant) throw new Error(`org_config holds these keys for ${tenants.length} tenants (${tenants.join(', ')}); pass --tenant <uuid>`);
   const get = (k) => rows.find(r => r.key === k && r.tenant_id === tenant)?.data;
   const rolesNow = get('org_roles'), globalsNow = get('globally_disabled_panels');
@@ -156,7 +168,8 @@ async function main() {
   }, null, 2));
   console.log('backup written:', target, already ? '(live value already migrated -- not a clean state)' : '');
 
-  const { rolesNext, globalsNext } = computeTargets(rolesNow, globalsNow);
+  const force = flag('--force');
+  const { rolesNext, globalsNext } = computeTargets(rolesNow, globalsNow, { force });
   console.log(describeDiff(rolesNow, rolesNext, globalsNow, globalsNext).join('\n'));
   if (!flag('--apply')) { console.log('\nDRY RUN -- nothing written. Re-run with --apply.'); return; }
   if (gaps.length && !flag('--ignore-timeoff-gaps')) throw new Error('refusing to apply: Time-Off-only users above have no time-off ALLOW row (add it, or pass --ignore-timeoff-gaps)');

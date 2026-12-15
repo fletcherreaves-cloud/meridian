@@ -6,6 +6,7 @@ import { dataIncompleteMessage } from '../lib/data-source-names.js';
 import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels, nestedSearchPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
 import { SignOutBtn, ChangePasswordBtn, ChangeEmailBtn } from '../components/AuthGate.js';
+import { PanelHoldContext, HoldPill, isHeldForViewer } from '../components/PanelHold.js';
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
@@ -357,7 +358,11 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
   const navLabel = (l) =>
     div({style:{padding:'4px 14px 2px',fontSize:'8px',fontWeight:700,
       textTransform:'uppercase',letterSpacing:'.7px',color:'var(--text3)',marginTop:8}},(l));
-  const navItem = (label, icon, onClick, active, badge, disabled) =>
+  // On-hold pill (owner ask 2026-12-15): admin/owner still see panels on the hold list, so their nav row says so --
+  // otherwise they cannot tell a working panel from one nobody else can reach. null for everyone else (they never
+  // get the row at all). `pill` is the 7th argument so every existing navItem call keeps its meaning.
+  const holdCtx = React.useContext(PanelHoldContext);
+  const navItem = (label, icon, onClick, active, badge, disabled, pill) =>
     div({style:{display:'flex',alignItems:'center',gap:navCollapsed?0:8,
       padding:navCollapsed?'8px 0':'6px 10px',borderRadius:'var(--r)',cursor:disabled?'not-allowed':'pointer',
       background:active?'var(--adim)':'transparent',
@@ -382,6 +387,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       onMouseLeave:disabled?undefined:e=>{e.currentTarget.style.background=active?'var(--adim)':'transparent';}},
       span({style:{fontSize:15,flexShrink:0}},icon),
       !navCollapsed&&span({style:{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},label),
+      !navCollapsed&&pill&&h(HoldPill,null),
       !navCollapsed&&badge>0&&span({style:{marginLeft:'auto',background:'rgba(239,68,68,.15)',
         color:'#ef4444',border:'.5px solid rgba(239,68,68,.25)',borderRadius:10,
         fontSize:9,padding:'1px 5px',fontWeight:700}},badge)
@@ -443,13 +449,13 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p)) return null;
     const { onClick, active, badge, disabled } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id));
   };
   const navPBeta = (id, extra) => {
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p) || betaMode) return null;
     const { onClick, active, badge, disabled } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id));
   };
 
   // ── Section-driven rendering (dispatch #54 Job B) ────────────────────────
