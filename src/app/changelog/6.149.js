@@ -1,0 +1,53 @@
+// @ts-nocheck
+export default {version:'6.149', date:'2026-12-15', changes:[
+  'Duet "third check" cards 1 / 6 / 8 on v6.146 (numbers changing between loads; Patch Heatmap hover/counter; '
+  + 'the home screen showing "No data loaded" / $0 / red alerts / grey "?" before its real values). Reproduced in '
+  + 'the REAL app first (dev server + real Supabase reads, Playwright, fresh browser context per load), not '
+  + 'inferred from code.',
+  'CARD 8 ROOT CAUSE (measured): At a Glance rendered every tile against whatever subset of `ds` existed at that '
+  + 'instant. Timeline of one fresh load: "No data loaded -- Upload Operations Report" from ~17s to ~57s, '
+  + '"9 stores at red model health" then "1" then none as streams landed, Digital Mix "0.00% / 0 of 27 stores '
+  + 'reporting" for ~10s before the emailed Sales Ledger flushed (then 36.05% / 27 of 27), and the Patch Heatmap '
+  + 'counter walking 1/5/22 -> 14/9/5 -> 20/8/0 critical/watch/clean. FIX: the startup loader now exposes what has '
+  + 'actually COMMITTED (`homeCoreSettled` after the T1 flush, `t3Settled`, `laborMergeSettled`, a new '
+  + '`standaloneSettled` for the three mount-effect merges, a new `homeT2Settled`) and At a Glance takes '
+  + '`coreReady` / `homeReady` / `allStreamsReady`: grid tiles are plain "Loading..." placeholders (own title + '
+  + 'position kept) until their inputs landed; the Action Checklist / hero verdict / Loaded Data strip / Scanner '
+  + 'Pulse / sales-reconciliation pill / district projection derive nothing until then; "No data loaded" only '
+  + 'renders once the loader has delivered. Omitted props default to ready, so every other caller is unchanged.',
+  'CARD 1 ROOT CAUSES (each measured; the v6.143 watermark fix covered the PRODUCER side only): (1) '
+  + 'CONSUMER RACE -- the startup loader queues every stage\'s merge and flushes at T1/T2/T3, but nothing made a '
+  + 'flush wait for performFullIDBRestore to seed `ds`; a flush on a null ds drops every queued merge (all begin '
+  + '`if(!prev) return prev`) and the restore\'s later wholesale `setDs(restoredDs)` then overwrites with the stale '
+  + 'OPFS snapshot. New `dsSeedRef` gate: every flush, plus the loadLaborRows / labor_analysis_daily / launch-plan '
+  + 'merges, awaits it first. (2) T3 (fobRows/opsRows/ctrlRows) was chained behind the SLOWEST of ~46 T2 stages. '
+  + 'Since qsr_cash_sheet/qsr_labor_summary are schedule-paused, ctrl_rows/ops_rows are now the ONLY live source of '
+  + 'Controls OT hours -- so the Controls tile read "OT 0.0h"/"Most recent: wk of Nov 17" until T2 finished and '
+  + '"12/11-12/14, OT 161.4h" after. T3 now starts right after T1 and flushes/settles on its own completion. (3) '
+  + 'the "since delta returns [] while the rollup is frozen" item memory/finding-qsr-act-summary-rollup-tail-fill-'
+  + '2026-12-15.md flagged: a returning browser (cache ends in November + a watermark) got an empty delta every '
+  + 'load, hit the early return and never received the post-pause tail (Service/Sales stuck on "Nov 10-16"). '
+  + '_stQsrsoftActSummary now redoes that one call as a full load when `qsrActCacheBehind(cache, delta)` (newest '
+  + 'day > 2.5 days old) -- zero extra requests on a healthy stream. loadQsrActSummary / withDarAutoFallback '
+  + 'untouched. (4) the Service tile never read the MCP stream: qsr_mcp_service_time_stats has all 162 store-days '
+  + 'for Dec 9-14 but svcEffective only layered qsrActSummaryRows/opsServiceRows/glimpse/opsRows, so R2P and DT '
+  + 'Parked had NO post-pause source. Added as the lowest layer (every existing layer still wins its days); '
+  + 'verified exact against QSRSoft\'s own values on 2026-11-16 for 3 stores (r2p 95.0389 vs 95.0, 141.3711 vs '
+  + '141.4, 75.6622 vs 75.7; dtPctPullForward 0.1342/0.0750/0.1364 == park). (5) T2 split: `_t2Home` = every T2 '
+  + 'stage except 11 heavy ones nothing on At a Glance / the heatmap reads (complianceAudit 54s, jobHours 30s, '
+  + 'scheduleVariance 27s, ... measured) so `homeReady` lands when the stages the home reads land. `_t2` and '
+  + '`cloudStreamsReady` (Performance Reviews) are byte-for-byte the same stages and timing.',
+  'CARD 6: hover on a store/patch tile now shows THAT tile\'s figures (every real dimension worst-first, e.g. '
+  + '"Sales: -30.0% vs LY (critical)"), never "No data available" for a tile that has data; the header counter '
+  + 'excludes closed stores (Lindsay-Wal-Mart 18213, closed 2026-11-10, was the 28th "store" against 27 patch '
+  + 'members) and comes from the same `tallyStatuses` as each patch tile\'s new "N! N* N" member split; the patch '
+  + 'tile says its totals exclude Controls, which is why it could read "All dimensions healthy" while 0 stores were '
+  + 'individually clean.',
+  'NOT FIXED HERE (flagged): Net Sales for Dec 9-14 differs by SOURCE, independent of load timing -- '
+  + 'sales_ledger_daily $1,957,434, labor_analysis_daily-merged laborRows $1,918,060, qsrActSummaryRows DAR-tail '
+  + '(withDarAutoFallback LifeLenz tier) $1,788,788, raw dar_rows $2,509,438 (dar_rows is also ~71% above the ledger '
+  + 'for store 3708 on 12/12). That is withDarAutoFallback\'s lane (v6.148), not touched.',
+  '25 new tests (dispatch-duet-third-check-1-6-8-2026-12-15.test.js; 19 of the first 24 confirmed failing against '
+  + 'the pre-fix source). A 150s fail-open watchdog (`aagLoadTimedOut`, its own flag) keeps a hung stage from '
+  + 'leaving the placeholders up forever. Notes + measurements: memory/finding-aag-third-check-load-race-2026-12-15.md.',
+]};

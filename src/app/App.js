@@ -1116,6 +1116,14 @@ export function maxUpdatedAt(rows, since) {
 // re-asks for the same delta instead of silently skipping it forever. This does not change what
 // any watermark means or when it would normally advance on the success path — only when the
 // one-time startup race is lost does behavior change, and only to "retry," never to "wedge."
+// Heavy T2 stages no At-A-Glance tile / Patch Heatmap / alert derivation reads -- see the `_t2Home`
+// comment in the startup loader. Exported so the test can assert the set against App.js itself.
+export const AAG_LOAD_WATCHDOG_MS = 150000; // see aagLoadTimedOut in App()
+export const T2_BACKGROUND_STAGES = new Set([
+  'T2 complianceAudit', 'T2 lifelenzJobHours', 'T2 scheduleVariance', 'T2 employeePerformance',
+  'T2 payrollReadiness', 'T2 lifelenzAttendance', 'T2 squadle', 'T2 hmeDt', 'T2 daypartActivity',
+  'T2 voiceDaypart', 'T2 smgComments',
+]);
 export const _commitWatermark = (key, value) => { if (value) { try { localStorage.setItem(key, value); } catch {} } };
 
 // ── Watermark delta-sync merge, Wave 1 pilot #1 (egress, 2026-11-22) ──────────────────────────
@@ -1291,6 +1299,20 @@ export function mergeSquadleDelta(prevRows, deltaRows, { daysBack = 30 } = {}) {
 // reason Sales/vs-LY/GC/TPPH tiles are the last to appear), so cutting it to a delta fetch after
 // first login is the highest-value remaining Phase 2 candidate. Confirmed upsert-only (no
 // `.delete(` against qsr_daily_activity_rollup anywhere in src/ or scripts/).
+// True when the newest day across the cached rows + a delta fetch is more than ~2 days old -- i.e. a
+// watermark delta can't be trusted to have brought the cache current (frozen rollup; see the
+// stale-cache heal in App.js's _stQsrsoftActSummary). Pure so the heal's trigger is unit-testable.
+export function qsrActCacheBehind(cachedRows, deltaRows, now = Date.now(), maxLagMs = 2.5 * 86400000) {
+  let newest = 0;
+  for (const rows of [cachedRows, deltaRows]) {
+    for (const r of (rows || [])) {
+      const t = r && r.date instanceof Date ? r.date.getTime() : (r && r.date ? new Date(r.date).getTime() : NaN);
+      if (!isNaN(t) && t > newest) newest = t;
+    }
+  }
+  return now - newest > maxLagMs;
+}
+
 export function mergeQsrActSummaryDelta(prevRows, deltaRows, { daysBack = 60 } = {}) {
   const keyOf = r => r.loc + '|' + r.date.toISOString().slice(0, 10);
   const byKey = new Map();
@@ -1374,6 +1396,18 @@ function App() {
   React.useLayoutEffect(() => { _traceRender('App tree', 'render+commit', performance.now() - _rt0); });
 
   const [ds, _setDsRaw]           = useState(null);
+  // ds seed gate + latest-value mirror (At-A-Glance third-check fix, 2026-12-15, Duet cards 1/8).
+  // `ds` starts null and is seeded exactly once by performFullIDBRestore's own setDs() -- from a
+  // SEPARATE top-level effect with no ordering guarantee against the startup loader's network
+  // fetches. v6.143 stopped the WATERMARK from advancing when a merge landed on a null ds, but the
+  // merge itself was still silently dropped for the rest of the session (every startup updater
+  // begins `if(!prev) return prev`), and a restore that landed AFTER a flush then overwrote ds
+  // wholesale with the stale OPFS snapshot. The startup loader now AWAITS this gate before each
+  // _flushDs(), so a flush can only ever apply on top of a seeded ds. See
+  // memory/finding-aag-third-check-load-race-2026-12-15.md.
+  const dsSeedRef = useRef(null);
+  if (!dsSeedRef.current) { let _res; const _p = new Promise(r => { _res = r; }); dsSeedRef.current = { promise: _p, resolve: _res }; }
+  const dsLatestRef = useRef(null);
   // ds.loaded/ds.storeIds fix (backlog: "ds.storeIds and ds.loaded are both manual-labor-
   // derived") -- buildDS/mergeDS (pipeline.js) only run at manual-upload time, but ~32 of
   // this file's OWN setDs() calls merge an auto/cloud stream straight in (`setDs(prev=>({
@@ -1388,7 +1422,9 @@ function App() {
   const setDs = React.useCallback(updater => {
     _setDsRaw(prev => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
-      return next ? annotateAutoFirstFlags(next) : next;
+      const annotated = next ? annotateAutoFirstFlags(next) : next;
+      dsLatestRef.current = annotated;
+      return annotated;
     });
   }, []);
   // #191: wire metric-source.js's lazy-fill hook to the REAL setDs (not the tiered startup
@@ -2165,6 +2201,21 @@ function App() {
   const [t3Settled, setT3Settled] = useState(false);
   const [peaksSvcSettled, setPeaksSvcSettled] = useState(false);
   const curatedHomeReady = computeCuratedHomeReady({ cloudStreamsReady, laborMergeSettled, t3Settled, peaksSvcSettled });
+  // At-A-Glance third-check fix (2026-12-15, Duet card 8): true once the startup loader's T1 flush
+  // (targets + emailed/Ops-report streams + the QSRSoft act-summary rollup -- the sources every
+  // At-A-Glance sales/service/controls/digital tile reads) has COMMITTED to ds. Before it, those
+  // tiles are reading only the stale OPFS cache or nothing, and must show a plain loading state
+  // rather than "No data loaded", $0 or 0.00%. Additive: cloudStreamsReady/curatedHomeReady are
+  // untouched. `curatedHomeReady` stays the "everything settled" gate for panels that also need T2/T3.
+  const [homeCoreSettled, setHomeCoreSettled] = useState(false);
+  const [standaloneSettled, setStandaloneSettled] = useState(false); // the 3 standalone mount-effect merges below (labor_analysis_daily, launch plans, app_settings)
+  const standalonePendingRef = useRef(3);
+  const _standaloneDone = () => { standalonePendingRef.current -= 1; if (standalonePendingRef.current <= 0) setStandaloneSettled(true); };
+  // Fail-open for the At-A-Glance loading placeholders ONLY: if the loader still hasn't settled after this
+  // long (a hung stage, an unreachable Supabase), show whatever ds holds rather than "Loading..." forever.
+  // Deliberately a separate flag -- it never touches cloudStreamsReady/curatedHomeReady/t3Settled.
+  const [aagLoadTimedOut, setAagLoadTimedOut] = useState(false);
+  const [homeT2Settled, setHomeT2Settled] = useState(false); // the home-critical SUBSET of T2 (see T2_BACKGROUND_STAGES)
 
   // Auto-migrate flat targets → v2 on startup
 
@@ -2321,6 +2372,10 @@ function App() {
       setTimeout(()=>setLoadMsg(null),8000);
     }
     setSessionRestoring(false);
+    // Every branch above has now called setDs() (restored cache, empty shell, or error shell), so
+    // the startup loader's flushes can safely land on top of it. Idempotent for the SessionBanner's
+    // manual re-restore.
+    try { dsSeedRef.current.resolve(); } catch {}
   };
 
   React.useEffect(()=>{ performFullIDBRestore(); },[]);
@@ -2426,10 +2481,15 @@ function App() {
     // Curated Home residual-race fix (2026-12-05): the loadLaborRows() merge below never runs
     // in this branch, so laborMergeSettled must flip here too or curatedHomeReady wedges false
     // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
-    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); return; }
+    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); setHomeCoreSettled(true); setHomeT2Settled(true); setT3Settled(true); setStandaloneSettled(true); return; }
     setSupabaseClient(supabase);
+    setTimeout(() => setAagLoadTimedOut(true), AAG_LOAD_WATCHDOG_MS); // fail-open for the AAG placeholders only (see aagLoadTimedOut)
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
-    loadLaborRows().then(sbRows=>{
+    // Await the ds seed gate before merging (third-check fix, 2026-12-15): this effect's own
+    // network fetch can beat performFullIDBRestore's IDB read, and the updater below bails on a
+    // null prev -- silently dropping the Supabase labor rows for the whole session.
+    loadLaborRows().then(async sbRows=>{
+      await dsSeedRef.current.promise;
       const _mkIdx=(rows)=>{const idx={};for(const r of rows){if(!r.loc||!r.date)continue;const k=r.loc+'_'+dKey(r.date);if(!idx[k])idx[k]=[];idx[k].push(r);}return idx;};
       setDs(prev=>{
         if(!prev) return prev;
@@ -2462,8 +2522,9 @@ function App() {
     // labor_analysis_daily only fills genuinely uncovered days. _mapLaborAnalysisRow (lib/
     // supabase.js) already shapes each row identically to parseLaborData()'s manual-upload
     // output, so a merged-in row is indistinguishable to any consumer from a manually uploaded one.
-    loadLaborAnalysisDaily().then(sbRows=>{
+    loadLaborAnalysisDaily().then(async sbRows=>{
       if(!sbRows||!sbRows.length) return;
+      await dsSeedRef.current.promise; // third-check fix: never merge onto a null ds (see dsSeedRef)
       const _mkIdx=(rows)=>{const idx={};for(const r of rows){if(!r.loc||!r.date)continue;const k=r.loc+'_'+dKey(r.date);if(!idx[k])idx[k]=[];idx[k].push(r);}return idx;};
       setDs(prev=>{
         if(!prev) return prev;
@@ -2477,7 +2538,7 @@ function App() {
         console.log(`[labor_analysis_daily] merged ${fresh.length} rows from Supabase`);
         return {...prev, laborRows:sorted, laborIdx:_mkIdx(sorted), laborByLoc:bLocIdx(sorted), storeIds:[...new Set(sorted.map(r=>r.loc))].sort()};
       });
-    }).catch(()=>{});
+    }).catch(()=>{}).finally(_standaloneDone);
     loadLaborExceptionsDaily().then(sbRows=>{
       if(!sbRows||!sbRows.length) return;
       setDs(prev=>{
@@ -2496,8 +2557,9 @@ function App() {
     // during render, so the index has to already be in `ds` before any forecast call, not fetched
     // on demand. loc is stored UNPADDED in new_store_launch_plan (matching DEFAULT_TARGETS/
     // STORE_NAMES), unlike most QSRSoft-sourced tables -- used as-is here, no padding.
-    loadAllNewStoreLaunchPlans().then(rows=>{
+    loadAllNewStoreLaunchPlans().then(async rows=>{
       if(!rows.length) return;
+      await dsSeedRef.current.promise; // third-check fix: never merge onto a null ds (see dsSeedRef)
       const idx={};
       for(const r of rows){
         if(!r.loc||!r.planDate) continue;
@@ -2508,7 +2570,7 @@ function App() {
         };
       }
       setDs(prev=>prev?{...prev, launchPlanByLoc:idx}:prev);
-    }).catch(()=>{});
+    }).catch(()=>{}).finally(_standaloneDone);
     syncReviewsFromSupabase(supabase).catch(()=>{});
     syncConfigFromSupabase(supabase).catch(()=>{});
     syncTemplatesFromSupabase(supabase).catch(()=>{});
@@ -2537,7 +2599,7 @@ function App() {
           try{localStorage.setItem('mf_settings',JSON.stringify(merged));}catch{}
           return merged;
         });
-      }).catch(()=>{});
+      }).catch(()=>{}).finally(_standaloneDone);
     // Sync store registry from Supabase (Track-B onboarding plumbing) — a future tenant's
     // STORE_NAMES/DEFAULT_TARGETS override, mutated in place onto the constants.js seed.
     // No row for this owner yet → no-op, identical behavior.
@@ -3579,8 +3641,28 @@ function App() {
         // plain ISO string `maxUpdatedAt` expects, so the watermark is computed inline here rather
         // than reusing that shared helper. See mergeQsrActSummaryDelta's own comment /
         // memory/plan-egress-reduction-2026-11-20.md.
-        const qsrActSince = localStorage.getItem(QSR_ACT_SUMMARY_WATERMARK_KEY) || null;
-        const qsrActDeltaRows = await loadQsrActSummary(_days, { since: qsrActSince });
+        let qsrActSince = localStorage.getItem(QSR_ACT_SUMMARY_WATERMARK_KEY) || null;
+        let qsrActDeltaRows = await loadQsrActSummary(_days, { since: qsrActSince });
+        // Stale-cache heal for a FROZEN rollup (third-check fix, 2026-12-15, Duet card 1 -- the
+        // "since delta path returns [] while the rollup is frozen" item memory/finding-qsr-act-summary-
+        // rollup-tail-fill-2026-12-15.md flagged but left open). loadQsrActSummary deliberately skips
+        // its dar_rows tail gap-fill on a delta (`since`) call, and qsr_daily_activity_rollup has had
+        // no rows after 2026-11-17 since the compliance pause -- so a returning browser, whose cached
+        // rows (OPFS) end in November and whose watermark is set, got an empty delta every load, hit
+        // the early return below and NEVER received the post-pause tail: Service/Sales/R2P stuck on a
+        // "Nov 10-16" window while a first-ever login (no watermark -> full load) showed December.
+        // When the cache + delta together are still more than ~2 days behind today, redo this ONE
+        // call as a full (no-`since`) load, which does the tail fill. Costs nothing on a healthy
+        // stream (newest day is yesterday), 1-3 extra requests only while the stream is behind.
+        if (qsrActSince) {
+          await dsSeedRef.current.promise;
+          const _cached = dsLatestRef.current?.qsrActSummaryRows || [];
+          if (qsrActCacheBehind(_cached, qsrActDeltaRows)) {
+            console.log('[Meridian] QSRSoft act summary cache is behind a frozen rollup — redoing as a full load (tail gap-fill)');
+            qsrActDeltaRows = await loadQsrActSummary(_days, { since: null });
+            qsrActSince = null;
+          }
+        }
         if (qsrActSince && !qsrActDeltaRows.length) return;
         let qsrActNewWatermark = qsrActSince || null;
         for (const r of qsrActDeltaRows) {
@@ -4020,57 +4102,81 @@ function App() {
       // of that cost.
       const _t1Start = _t0;
       await Promise.all([_stMonthlyTargets(), _stYearlyTargets(), _stCloudEmailReport(), _stOpsReportStream(), _stQsrsoftActSummary(60)]);
+      // Never flush onto a null ds (third-check fix, 2026-12-15): wait for performFullIDBRestore to
+      // seed it first -- otherwise every queued `if(!prev) return prev` updater drops its data and
+      // the restore's own setDs() then overwrites ds with the stale OPFS snapshot.
+      await dsSeedRef.current.promise;
       _flushDs(); // T1: 5 stages → 1 commit
+      setHomeCoreSettled(true); // same tick as the commit above -- see homeCoreSettled's comment
       console.log(`%c[Meridian] T1 ready — app usable in ${_ms()}ms (tier: ${_tierMs(_t1Start)}ms)`, 'color:#f5bc00;font-weight:700');
       const _t2Start = performance.now();
-      const _t2 = Promise.all([
-        _timedStage('T2 smgFullscale', _stSmgFullscale, _t2Start),
-        _timedStage('T2 targetOverrides', _stTargetOverrides, _t2Start),
-        _timedStage('T2 voicePerformance', _stVoicePerformance, _t2Start),
-        _timedStage('T2 voiceDaypart', _stVoiceDaypart, _t2Start),
-        _timedStage('T2 smgComments', _stSmgComments, _t2Start),
-        _timedStage('T2 lifelenz', _stLifelenz, _t2Start),
-        _timedStage('T2 lifelenzJobHours', _stLifelenzJobHours, _t2Start),
-        _timedStage('T2 lifelenzAttendance', _stLifelenzAttendance, _t2Start),
-        _timedStage('T2 scheduleVariance', _stScheduleVariance, _t2Start),
-        _timedStage('T2 complianceAudit', _stComplianceAudit, _t2Start),
-        _timedStage('T2 employeePerformance', _stEmployeePerformance, _t2Start),
-        _timedStage('T2 payrollReadiness', _stPayrollReadiness, _t2Start),
-        _timedStage('T2 lifelenzDar', _stLifelenzDar, _t2Start),
-        _timedStage('T2 hmeDt', _stHmeDt, _t2Start),
-        _timedStage('T2 qsrMcp', _stQsrMcp, _t2Start),
-        _timedStage('T2 squadle', _stSquadle, _t2Start),
-        _timedStage('T2 gradedVisits', _stGradedVisits, _t2Start),
-        _timedStage('T2 complaintCases', _stComplaintCases, _t2Start),
-        _timedStage('T2 qsrsoftFob', _stQsrsoftFob, _t2Start),
-        _timedStage('T2 daypartActivity', _stDaypartActivity, _t2Start),
-        _timedStage('T2 darRows', _stDarRows, _t2Start),
-        _timedStage('T2 customSignals', _stCustomSignals, _t2Start),
-        _timedStage('T2 qsrFieldDefs', _stQsrFieldDefs, _t2Start),
-        _timedStage('T2 ebosOpSupplies', _stEbosOpSupplies, _t2Start),
-        _timedStage('T2 inventorySummaryFreshness', _stInventorySummaryFreshness, _t2Start),
-        _timedStage('T2 onHandFreshness', _stOnHandFreshness, _t2Start),
-        _timedStage('T2 varianceFreshness', _stVarianceFreshness, _t2Start),
-        _timedStage('T2 securityEventsFreshness', _stSecurityEventsFreshness, _t2Start),
-        _timedStage('T2 supabaseHealth', _stSupabaseHealth, _t2Start),
-        _timedStage('T2 forecastWeekCache', _stForecastWeekCache, _t2Start),
-        _timedStage('T2 peopleReports', _stPeopleReports, _t2Start),
-        _timedStage('T2 digitalDeliveryShiftmgr', _stDigitalDeliveryShiftmgr, _t2Start),
-        _timedStage('T2 lockedProjections', _stLockedProjections, _t2Start),
-        _timedStage('T2 weeklyCommits', _stWeeklyCommits, _t2Start),
-        _timedStage('T2 aeParams', _stAeParams, _t2Start),
-        _timedStage('T2 modelAssignments', _stModelAssignments, _t2Start),
-        _timedStage('T2 dialedIn', _stDialedIn, _t2Start),
-        _timedStage('T2 orgEventsHydration', _stOrgEventsHydration, _t2Start),
-        _timedStage('T2 recurringRules', _stRecurringRules, _t2Start),
-        _timedStage('T2 eventImpact', _stEventImpact, _t2Start),
-        _timedStage('T2 coachingCycles', _stCoachingCycles, _t2Start),
-        _timedStage('T2 coachingCycleNotes', _stCoachingCycleNotes, _t2Start),
-        _timedStage('T2 payEvents', _stPayEvents, _t2Start),
-        _timedStage('T2 employeePayRateChanges', _stEmployeePayRateChanges, _t2Start),
-        _timedStage('T2 staffAssignments', _stStaffAssignments, _t2Start),
-        _timedStage('T2 employeeTenure', _stEmployeeTenure, _t2Start),
-      ]);
+      // T2 stage table -- label + stage fn, run in the same order, all concurrently, exactly as the
+      // old inline `Promise.all([_timedStage(...), ...])` did (third-check fix, 2026-12-15: the table
+      // only exists so a SUBSET can be awaited on its own -- see _t2Home below).
+      const _t2Entries = [
+        ['T2 smgFullscale', _stSmgFullscale],
+        ['T2 targetOverrides', _stTargetOverrides],
+        ['T2 voicePerformance', _stVoicePerformance],
+        ['T2 voiceDaypart', _stVoiceDaypart],
+        ['T2 smgComments', _stSmgComments],
+        ['T2 lifelenz', _stLifelenz],
+        ['T2 lifelenzJobHours', _stLifelenzJobHours],
+        ['T2 lifelenzAttendance', _stLifelenzAttendance],
+        ['T2 scheduleVariance', _stScheduleVariance],
+        ['T2 complianceAudit', _stComplianceAudit],
+        ['T2 employeePerformance', _stEmployeePerformance],
+        ['T2 payrollReadiness', _stPayrollReadiness],
+        ['T2 lifelenzDar', _stLifelenzDar],
+        ['T2 hmeDt', _stHmeDt],
+        ['T2 qsrMcp', _stQsrMcp],
+        ['T2 squadle', _stSquadle],
+        ['T2 gradedVisits', _stGradedVisits],
+        ['T2 complaintCases', _stComplaintCases],
+        ['T2 qsrsoftFob', _stQsrsoftFob],
+        ['T2 daypartActivity', _stDaypartActivity],
+        ['T2 darRows', _stDarRows],
+        ['T2 customSignals', _stCustomSignals],
+        ['T2 qsrFieldDefs', _stQsrFieldDefs],
+        ['T2 ebosOpSupplies', _stEbosOpSupplies],
+        ['T2 inventorySummaryFreshness', _stInventorySummaryFreshness],
+        ['T2 onHandFreshness', _stOnHandFreshness],
+        ['T2 varianceFreshness', _stVarianceFreshness],
+        ['T2 securityEventsFreshness', _stSecurityEventsFreshness],
+        ['T2 supabaseHealth', _stSupabaseHealth],
+        ['T2 forecastWeekCache', _stForecastWeekCache],
+        ['T2 peopleReports', _stPeopleReports],
+        ['T2 digitalDeliveryShiftmgr', _stDigitalDeliveryShiftmgr],
+        ['T2 lockedProjections', _stLockedProjections],
+        ['T2 weeklyCommits', _stWeeklyCommits],
+        ['T2 aeParams', _stAeParams],
+        ['T2 modelAssignments', _stModelAssignments],
+        ['T2 dialedIn', _stDialedIn],
+        ['T2 orgEventsHydration', _stOrgEventsHydration],
+        ['T2 recurringRules', _stRecurringRules],
+        ['T2 eventImpact', _stEventImpact],
+        ['T2 coachingCycles', _stCoachingCycles],
+        ['T2 coachingCycleNotes', _stCoachingCycleNotes],
+        ['T2 payEvents', _stPayEvents],
+        ['T2 employeePayRateChanges', _stEmployeePayRateChanges],
+        ['T2 staffAssignments', _stStaffAssignments],
+        ['T2 employeeTenure', _stEmployeeTenure],
+      ];
+      const _t2Timed = _t2Entries.map(([label, fn]) => [label, _timedStage(label, fn, _t2Start)]);
+      const _t2 = Promise.all(_t2Timed.map(([, p]) => p));
+      // The HOME-CRITICAL subset of T2: every stage except the heavy ones nothing on At a Glance /
+      // Patch Heatmap / the alert derivations reads (verified by grep of each ds key's consumers,
+      // 2026-12-15 -- complianceAudit*/scheduleVariance*/jobHours/employeePerformance/payrollReadiness/
+      // lifelenzAttendance/squadle/hmeDt/daypartActivity/voiceDaypart/smgComments are read only by their
+      // own panels + stream-freshness.js's alert, which waits for ALL of T2 via `allStreamsReady`).
+      // Measured live: those stages ran 22-54s of a load whose home-critical stages finished in ~28s,
+      // and the whole dashboard sat in a half-loaded state until the slowest landed. `_t2` itself
+      // (and `cloudStreamsReady`, Performance Reviews' gate) is UNCHANGED -- same stages, same timing.
+      const _t2Home = Promise.all(_t2Timed.filter(([label]) => !T2_BACKGROUND_STAGES.has(label)).map(([, p]) => p));
+      _t2Home.then(() => {
+        _flushDs(); // also applies any background stage already queued -- order-independent merges
+        setHomeT2Settled(true);
+        console.log(`[Meridian] T2 home-critical streams complete — ${_ms()}ms (tier: ${_tierMs(_t2Start)}ms)`);
+      });
       let _t2Done = null;
       _t2.then(() => {
         _t2Done = performance.now();
@@ -4092,22 +4198,31 @@ function App() {
         setCloudStreamsReady(true);
         console.log(`[Meridian] T2 auto streams complete — ${_ms()}ms (tier: ${_tierMs(_t2Start)}ms)`);
       }); // T2: 22 ds-touching stages → 1 commit
-      const _t3 = _t2.then(() => Promise.all([
-        _timedStage('T3 fobRows', _stFobRows, _t2Done ?? performance.now()),
-        _timedStage('T3 opsRows', _stOpsRows, _t2Done ?? performance.now()),
-        _timedStage('T3 ctrlRows', _stCtrlRows, _t2Done ?? performance.now()),
-      ]));
+      // T3 used to be chained off `_t2` (start only after the SLOWEST of ~45 T2 stages resolved).
+      // Measured live 2026-12-15 (real app, real Supabase): that put the post-pause Controls/OT-hours
+      // and Service data -- which now live ONLY in the manual-fallback ctrl_rows/ops_rows the daily
+      // upload + ops_report email feed, since qsr_cash_sheet/qsr_labor_summary are schedule-paused --
+      // behind T2's slowest stage, so a load looked like "Most recent: wk of Nov 17 / OT 89.9h" until
+      // ~T1+T2 and like "12/11-12/14 / OT 161.4h" after. T3 now starts right after T1, concurrent with
+      // T2, and flushes + settles on its OWN completion. The three stages are independent of every T2
+      // stage (disjoint ds keys: fobRows/opsRows/ctrlRows + their indexes).
+      const _t3Start = performance.now();
+      const _t3 = Promise.allSettled([
+        _timedStage('T3 fobRows', _stFobRows, _t3Start),
+        _timedStage('T3 opsRows', _stOpsRows, _t3Start),
+        _timedStage('T3 ctrlRows', _stCtrlRows, _t3Start),
+      ]).then(() => {
+        _flushDs(); // T3: 3 stages → 1 commit (also applies any T2 stage already queued -- order-independent merges)
+        console.log(`[Meridian] T3 manual-fallback backfill complete — ${_ms()}ms (total) (tier: ${_tierMs(_t3Start)}ms)`);
+        setT3Settled(true);
+      });
       await Promise.allSettled([_t2, _t3]);
-      _flushDs(); // T3: 3 stages → 1 commit
-      // _t2Done is guaranteed set here — T3 is chained off _t2 resolving, and the T2-completion
-      // .then() above is registered before T3's, so it runs first once _t2 settles.
-      console.log(`[Meridian] T3 manual-fallback backfill complete — ${_ms()}ms (total) (tier: ${_tierMs(_t2Done)}ms)`);
-      // Curated Home residual-race fix (2026-12-05): fobRows/opsRows/ctrlRows (T3) land AFTER
-      // cloudStreamsReady already flipped true (that happens in _t2's own .then(), above, before
-      // T3 has even started) -- this is the second of the two gaps
+      _flushDs(); // final sweep: anything queued after the last flush
+      // Curated Home residual-race fix (2026-12-05): fobRows/opsRows/ctrlRows (T3) can land AFTER
+      // cloudStreamsReady flips true (T2's own .then(), above) -- the second of the two gaps
       // memory/finding-curated-home-race-fix-2026-12-05.md's "What's still open" named.
-      // Promise.allSettled above never rejects, so this always fires once T3 is done either way.
-      setT3Settled(true);
+      // `t3Settled` is now set inside _t3's own .then() (third-check fix, 2026-12-15) so it flips the
+      // moment T3 lands rather than after T2 as well; Promise.allSettled never rejects.
 
     })();
   },[]);
@@ -5948,7 +6063,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,coreReady:aagLoadTimedOut||(homeCoreSettled&&t3Settled&&laborMergeSettled&&standaloneSettled),homeReady:aagLoadTimedOut||(homeCoreSettled&&t3Settled&&laborMergeSettled&&standaloneSettled&&homeT2Settled),allStreamsReady:aagLoadTimedOut||cloudStreamsReady,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,

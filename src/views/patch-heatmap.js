@@ -61,7 +61,7 @@
 // draws the eye to what is live rather than what is important), colorblind-safe (color
 // is always paired with a glyph and the dimension's name, never color alone).
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, supervisorGroups, activeStoreIds, currentStoreLifecycle } from '../constants.js';
 import { unpad, fobByStoreLatest } from './attention-now.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { CoachingModal } from './coaching-modal.js';
@@ -246,7 +246,35 @@ export function patchDimensions(members) { // members: [{store, fobRow}]
   return dims;
 }
 
-export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEventSaved }) {
+const _bandWord = b => (b >= 80 ? 'healthy' : b >= 50 ? 'watch' : 'critical');
+
+// Hover text for a store / patch tile (Duet third check, card 6, 2026-12-15). The old title was the
+// one-word verdict ("Worst: Sales" / "All dimensions healthy" / "No data available") with none of the
+// tile's own figures -- and "No data available" is only ever correct for a tile with ZERO real
+// dimensions, never for one that has data. Now the tooltip IS the tile's figures: every real
+// dimension worst-first with its own number and verdict, plus (for a patch) how its member stores
+// split. Pure + exported so the test drives the real strings.
+export function tileTooltip(name, status, extraLines) {
+  if (!status || status.key === 'unknown') {
+    return `${name}: no Sales / FOB / Labor / Speed / Controls figure has landed for this window yet`
+      + (extraLines && extraLines.length ? '\n' + extraLines.join('\n') : '');
+  }
+  const head = status.key === 'clean' ? `${name} — healthy on every dimension`
+    : `${name} — ${status.key === 'crit' ? 'critical' : 'watch'}: worst is ${status.label}`;
+  const lines = (status.dims || []).slice().sort((a, b) => a.band - b.band)
+    .map(d => `${d.label}: ${d.detail} (${_bandWord(d.band)})`);
+  return [head, ...lines, ...(extraLines || [])].join('\n');
+}
+
+// critical/watch/clean/unknown tally over a list of {status} cells -- the header counter and each
+// patch tile's member split both come from this one function so they can never disagree.
+export function tallyStatuses(cells) {
+  const acc = { crit: 0, warn: 0, clean: 0, unknown: 0 };
+  for (const c of (cells || [])) acc[c.status.key] = (acc[c.status.key] || 0) + 1;
+  return acc;
+}
+
+export function PatchHeatmap({ ds, stores, settings, onOpenStore, onCoachingSaved, onPayEventSaved }) {
   const { useMemo, useState } = React;
   const [selected, setSelected] = useState(null); // loc of the expanded detail cell
   const [selectedPatch, setSelectedPatch] = useState(null); // #220 — expanded patch tile
@@ -256,14 +284,19 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
   const fobByLoc = useMemo(() => fobByStoreLatest(ds?.qsrFobRows || []), [ds]);
 
   const cells = useMemo(() => {
-    const all = (stores || []).filter(s => /^\d+$/.test(String(s.loc)));
+    // Closed stores (storeLifecycle, e.g. Lindsay-Wal-Mart 18213 since 2026-11-10) are not "stores
+    // shown": the patch rows below already exclude them (supervisorGroups() filters closures), so
+    // leaving them here made the header counter read 28 against 27 patch members. Live singleton
+    // first, then this render's own settings, so it holds whichever settings sync lands first.
+    const lifecycle = { ...(currentStoreLifecycle() || {}), ...((settings && settings.storeLifecycle) || {}) };
+    const all = activeStoreIds((stores || []).filter(s => /^\d+$/.test(String(s.loc))), lifecycle);
     return all.map(store => {
       const loc = unpad(store.loc);
       const status = cellStatus(store, fobByLoc[loc]);
       const state = (INV_ORG_COORDS[loc] || {}).state || 'OK';
       return { loc, store, state, status };
     }).sort((a, b) => a.state !== b.state ? a.state.localeCompare(b.state) : sNameC(a.loc).localeCompare(sNameC(b.loc)));
-  }, [stores, fobByLoc]);
+  }, [stores, fobByLoc, settings && settings.storeLifecycle]);
 
   // #220 — loc -> patch (supervisor), from the LIVE org (supervisorGroups(), kept in sync by
   // App.js on every settings load) rather than the frozen INV_ORG_COORDS.sup snapshot, so a
@@ -293,7 +326,12 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
     return Object.keys(byPatch).sort().map(patch => {
       const members = byPatch[patch];
       const status = statusFromDims(patchDimensions(members));
-      return { patch, storeCount: members.length, status };
+      // How this patch's own stores split -- the patch tile is a dollar-weighted AGGREGATE that
+      // (by design, see patchDimensions) leaves Controls out, so it can read healthy while stores
+      // inside it are individually flagged. Showing the split next to it is what keeps the two
+      // from contradicting each other.
+      const memberCells = cells.filter(c => patchByLoc[c.loc] === patch);
+      return { patch, storeCount: members.length, status, counts: tallyStatuses(memberCells) };
     });
   }, [cells, patchByLoc, fobByLoc]);
 
@@ -301,7 +339,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
 
   const selectedCell = selected ? cells.find(c => c.loc === selected) : null;
   const selectedPatchRow = selectedPatch ? patches.find(p => p.patch === selectedPatch) : null;
-  const countsByStatus = cells.reduce((acc, c) => { acc[c.status.key] = (acc[c.status.key] || 0) + 1; return acc; }, {});
+  const countsByStatus = tallyStatuses(cells);
 
   return div({ style: { background: 'var(--surf)', borderBottom: '.5px solid var(--bdr)', padding: '10px 24px 12px', flexShrink: 0 } },
     div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' } },
@@ -323,7 +361,9 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
         return div({
           key: p.patch,
           onClick: () => setSelectedPatch(sel => sel === p.patch ? null : p.patch),
-          title: p.status.key === 'unknown' ? 'No data available' : p.status.label ? `Worst: ${p.status.label}` : 'All dimensions healthy',
+          title: tileTooltip(p.patch + ' patch (totals, excludes Controls)', p.status, [
+            `Stores: ${p.counts.crit} critical · ${p.counts.warn} watch · ${p.counts.clean} clean` + (p.counts.unknown ? ` · ${p.counts.unknown} no data` : ''),
+          ]),
           style: {
             cursor: 'pointer', borderRadius: 6, padding: '7px 10px', fontSize: '9.5px', minWidth: 130,
             background: bg, outline: selectedPatch === p.patch ? '2px solid var(--text)' : 'none',
@@ -335,7 +375,8 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
             span({ style: { color: fg, fontWeight: 700, fontSize: '9.5px' } }, p.patch),
             p.status.label ? span({ style: { color: fg, fontWeight: 700, fontSize: '8px', marginLeft: 'auto', opacity: .85 } }, p.status.label) : null,
           ),
-          span({ style: { color: fg, opacity: .85, fontSize: '8px' } }, p.storeCount + ' store' + (p.storeCount !== 1 ? 's' : ''))
+          span({ style: { color: fg, opacity: .85, fontSize: '8px' } }, p.storeCount + ' store' + (p.storeCount !== 1 ? 's' : '')
+            + ' · ' + p.counts.crit + '! ' + p.counts.warn + '• ' + p.counts.clean + '✓')
         );
       }),
     ),
@@ -364,7 +405,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
         return div({
           key: c.loc,
           onClick: () => setSelected(sel => sel === c.loc ? null : c.loc),
-          title: c.status.key === 'unknown' ? 'No data available' : c.status.label ? `Worst: ${c.status.label}` : 'All dimensions healthy',
+          title: tileTooltip(sName(c.loc), c.status),
           style: {
             cursor: 'pointer', borderRadius: 5, padding: '6px 7px', fontSize: '9.5px',
             background: bg, outline: selected === c.loc ? '2px solid var(--text)' : 'none',

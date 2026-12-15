@@ -216,6 +216,11 @@ const GRID_ORDER_IDS=['attention','visit-readiness-today','tracking-to-plan','co
 // position among the small tiles -- the auto-fill grid gives each item its own row sizing
 // regardless of neighbors, so there's no layout reason to forbid mixing them.
 const FULL_WIDTH_SEC_IDS=new Set(['patch-heatmap','bullseye']);
+// Third-check fix (2026-12-15): which grid tiles may render as soon as App.js's T1 + T3 flushes have
+// committed (`coreReady`), vs. which also need the T2 "home" streams (`homeReady`). Everything not
+// listed waits for homeReady; the always-live ids fetch their own data and never read ds.
+export const AAG_CORE_TILE_IDS=new Set(['sales','labor','controls','digital']);
+export const AAG_ALWAYS_LIVE_TILE_IDS=new Set(['sage']);
 
 // Re-sequence the grid's already-computed children to match `secsArr`'s current order, by id.
 // `nodes` is passed in UNCHANGED, computed in the exact original fixed order -- zero change to
@@ -1347,7 +1352,7 @@ function MetricDrillModal({ drill, onClose }) {
   );
 }
 
-function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper}) {
+function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper, coreReady=true, homeReady=true, allStreamsReady=true}) {
   // #189: extends App.js/shell.js's App-tree/AppSidebar span pattern one level deeper — this is
   // the default landing view, prime suspect for the block neither of those alone could name.
   // Reasoning + how the numbers combine: memory/project-instrument-fix-189.md.
@@ -1657,6 +1662,26 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // only while showSecCfg (edit mode) is on. Reads the tile's own React key as its DEF_SECS id --
   // reorderGridChildren() above guarantees every node reaching here has one. A falsy node (tile
   // toggled off) or one with no key passes through untouched.
+  // Plain loading state for a grid tile whose inputs haven't all landed (third-check fix, 2026-12-15,
+  // Duet cards 1/8). The page used to render every tile against whatever subset of `ds` existed at
+  // that instant, so a returning load showed "$0 / 0.00% / No data loaded / ? / N stores at red model
+  // health" and then re-rendered with different numbers as T1/T2/T3 landed -- different on every load.
+  // Core tiles (sales/labor/controls/digital) read only T1 + T3 + the standalone labor/settings merges (`coreReady`);
+  // everything else also reads T2 streams (targets/FOB/forecast/schedule/graded visits) and waits for
+  // `homeReady`. The tile keeps its title + position, so the layout never jumps when it fills in.
+  const gateAagTile = node => {
+    if (!node || node.key==null) return node;
+    const id = node.key;
+    const needs = AAG_CORE_TILE_IDS.has(id) ? coreReady : (AAG_ALWAYS_LIVE_TILE_IDS.has(id) ? true : homeReady);
+    if (needs) return node;
+    const info = secs.find(s=>s.id===id);
+    return div({key:id,'data-aag-loading':id,style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,
+      padding:'14px 16px',display:'flex',alignItems:'center',gap:8,color:'var(--text3)',fontSize:'11px',
+      gridColumn:FULL_WIDTH_SEC_IDS.has(id)?'1 / -1':undefined}},
+      span(null,(info&&info.icon)||'⏳'),
+      span({style:{fontWeight:700,color:'var(--text2)'}},(info&&info.label)||id),
+      span(null,'· Loading…'));
+  };
   const dragWrapTile = node => {
     if (!node) return node;
     const id = node.key;
@@ -1749,7 +1774,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // Auto-generate checklist items from app state
   const autoItems = React.useMemo(()=>_mark('compute:autoItems',()=>{
     const items=[];
-    const worst = worstAuto;
+    // Third-check fix (2026-12-15, Duet card 8): derive NO alerts until the loader has settled --
+    // before that, "N stores at red model health", "N stores missing this week's projection commit"
+    // and "<stream> is an unknown amount of time old" are artifacts of streams that simply haven't
+    // landed yet (measured: "27 stores at red model health" / "unknown amount of time (no usable
+    // date on record) old" on a still-loading page), not findings. The stale-STREAM alert needs every
+    // T2 stream (stream-freshness.js reads ~24 of them), so it waits for `allStreamsReady`.
+    if(!homeReady) return items;
+    const worst = allStreamsReady ? worstAuto : null;
     if(worst?.severity==='crit') items.push({id:'auto_data_stale',priority:'high',
       text:worst.label+' is '+staleAgeText(worst)+' old — auto-sync may be down',
       detail:'Check the daily pull (Signals → Sync), or upload an Operations Report as fallback.'});
@@ -1782,7 +1814,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // dived" keeps anything that means something is still wrong, drops anything that only meant
     // "this hasn't run in a while."
     return items;
-  }),[worstAuto,ds?.laborRows?.length,allLocs,settings,weeklyCommittedLocs]);
+  }),[worstAuto,homeReady,allStreamsReady,ds?.laborRows?.length,allLocs,settings,weeklyCommittedLocs]);
 
   const activeCl=cl.filter(c=>!c.archivedAt);
   const archivedCl=cl.filter(c=>c.archivedAt);
@@ -1860,10 +1892,16 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // yet (App.js loads them from Supabase a beat after first paint). Lets a tile show
   // "Loading…" instead of "No data for this period" — the latter reads as "nothing
   // exists" when the data is simply still in flight (the blank-Sales-tile-on-reload report).
+  // Third-check fix (2026-12-15, Duet card 8): ALSO true until App.js's startup loader has committed
+  // its T1 + T3 flushes (`coreReady`). The old "all six arrays empty" test alone went false the
+  // moment ANY cached/partial array appeared -- so a half-loaded ds read as "loaded" and the tiles
+  // showed "No data loaded" / $0 / 0.00% against it. `coreReady` is the real "the loader has
+  // delivered" signal; the empty check stays as the belt-and-braces second half.
   const coreStreamsLoading=React.useMemo(()=>{
+    if(!coreReady) return true;
     const n=k=>(ds?.[k]?.length||0);
     return (n('laborRows')+n('qsrActSummaryRows')+n('opsRows')+n('glimpseRows')+n('ctrlRows')+n('salesLedgerRows'))===0;
-  },[ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.ctrlRows?.length,ds?.salesLedgerRows?.length]);
+  },[coreReady,ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.ctrlRows?.length,ds?.salesLedgerRows?.length]);
 
   // True when labInRange is sourced from QSRSoft auto-sync rather than manual upload
   const usingQsrFallback=React.useMemo(()=>{
@@ -2126,6 +2164,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     // (store 3708 8/3: DAR park 13.58% vs Ops Report 13.59%). DAR is also LIVE intraday, unlike
     // qsr_service_stats which has no row until the day finalizes — see memory/
     // finding-live-intraday-operations-report-data.md.
+    // LOWEST layer: the QSRSoft MCP service-time stats (qsr_mcp_service_time_stats -> ds.qsrMcpServiceTimeStatsRows,
+    // the sanctioned live pull that kept running through the 2026-11-17 DAR/Ops-Report schedule pause).
+    // Third-check fix (2026-12-15, Duet card 1): this tile read NONE of it, so for every post-pause day R2P and
+    // DT Parked had no source at all ("R2P blank", "DT Parked --") and OEPE rode on the emailed Glimpse alone.
+    // Measured exact against QSRSoft's own DAR-derived values on 2026-11-16 for three stores: r2p 95.0389 vs
+    // 95.04 / 141.3711 vs 141.4 / 75.6622 vs 75.7, and dtPctPullForward 0.1342 vs park 0.1342 / 0.0750 vs 0.0750 /
+    // 0.1364 vs 0.1364 -- same fields, same units, so it slots under every existing layer (which all still win a
+    // day they cover), in metric-source.js's own order (qsrMcpServiceTimeStatsRows ranks right after qsrActSummaryRows).
+    layer(ds?.qsrMcpServiceTimeStatsRows,{oepe:'oepeNoPark',r2p:'r2p',kvst:'kvsTimePerTran',park:'dtPctPullForward'});
     layer(ds?.qsrActSummaryRows,{oepe:'oepe',r2p:'r2p',kvst:'kvst',park:'park',kvsu:'kvsHealthy'});
     // Auto Operations Report service-stats summary — only has data for CLOSED/finalized days
     // (confirmed 2026-08-04: zero rows for the in-progress day across repeated checks), so it
@@ -2136,7 +2183,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     layer(ds?.opsRows,{oepe:'oepe',park:'park',kvst:'kvst',kvsu:'kvsu',r2p:'r2p'});
     const res=_recentWeek([...m.values()]);
     return {...res,auto:(ds?.opsRows||[]).length===0};
-  }),[ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsServiceRows?.length,effectiveDateRange]);
+  }),[ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsServiceRows?.length,ds?.qsrMcpServiceTimeStatsRows,effectiveDateRange]);
 
   // #dispatch11 — opsSalesMixRows (auto-pulled qsr_sales_mix, COLS_SALES_MIX in
   // qsrsoft-ops-pull.mjs) carries the same channel breakdown as Sales Ledger but was pulled
@@ -2329,12 +2376,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
   // ── Rule-based state comment ───────────────────────────────────
   const ruleComment=React.useMemo(()=>_mark('compute:ruleComment',()=>{
+    // Plain loading state, not a verdict (third-check fix, 2026-12-15, Duet card 8) -- see autoItems.
+    if(!homeReady) return{tone:'loading',color:'var(--text3)',text:'Loading your data… the district summary appears once everything has synced.'};
     const issues=[];const good=[];
     // #171 — was the same pooled dataAge>14/>7 check as autoItems (same bug, same fix):
     // named per-stream via worstAuto instead of a pooled max that only alarms once every
     // feed is stale simultaneously.
-    if(worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' old'});
-    else if(worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' stale'});
+    if(allStreamsReady&&worstAuto?.severity==='crit')issues.push({lvl:'critical',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' old'});
+    else if(allStreamsReady&&worstAuto?.severity==='warn')issues.push({lvl:'warning',msg:worstAuto.label+' is '+staleAgeText(worstAuto)+' stale'});
     else good.push(dataAge===0?'data loaded today':'data is '+dataAge+'d old');
     // Re-pointed to forecast_commits -- see the matching comment on the auto_locks checklist
     // item above.
@@ -2349,7 +2398,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     if(issues.length>0)
       return{tone:'warning',color:'#f59e0b',text:'⚠️  A few items need attention: '+issues.map(i=>i.msg).join(', ')+'.'};
     return{tone:'good',color:'#10b981',text:'✅ Things are looking up! '+(good.length?good.join(', ').replace(/^./,s=>s.toUpperCase())+'.':"District is on track.")};
-  }),[dataAge,worstAuto,hlth,allLocs,weeklyCommittedLocs,ds?.loaded,settings?.weekStartDay]);
+  }),[homeReady,allStreamsReady,dataAge,worstAuto,hlth,allLocs,weeklyCommittedLocs,ds?.loaded,settings?.weekStartDay]);
 
   const fetchAIComment=async()=>{
     setAiLoading(true);
@@ -3335,7 +3384,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           // `title` passthrough (backward-compatible -- every other call site passes none, so
           // nothing else changes) so the real multi-line DAR-vs-Ledger reconciliation detail isn't
           // lost in the conversion.
-          salesRecon.count>=2&&h(StatusPill,{
+          homeReady&&salesRecon.count>=2&&h(StatusPill,{
             tone:salesRecon.r.ok?'good':'warn',
             label:salesRecon.r.ok?'✓ Sales reconciled':'⚠ Sales sources differ '+((salesRecon.r.relative||0)*100).toFixed(2)+'%',
             title:(salesRecon.r.ok?'Sales sources agree within 2%':'Sales sources disagree by '+((salesRecon.r.relative||0)*100).toFixed(2)+'% (>2%)')
@@ -3386,7 +3435,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // small_biz_sat icon, signal-registry.js's product_mix category, labor-tools.js's EWMA
       // series, store-dash.js's LifeLenz-forecast line, etc.) -- a feature-identity color, not a
       // severity token, so it doesn't belong in the good/warn/crit theme ladder.
-      secs.find(s=>s.id==='scanner-pulse'&&s.on)&&pulse&&perm?.('analytics.store')&&div({
+      secs.find(s=>s.id==='scanner-pulse'&&s.on)&&homeReady&&pulse&&perm?.('analytics.store')&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid #c084fc',
           borderBottom:'.5px solid var(--bdr)',padding:'9px 24px',
           display:'flex',alignItems:'flex-start',gap:12,flexWrap:'wrap',fontSize:'11px',cursor:'pointer'},
@@ -3410,7 +3459,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // above) -- was a full-width low-opacity gold wash (rgba(245,188,0,.06)); now a neutral
       // surface + a solid left accent bar in var(--amber), the same real per-theme gold token
       // this strip's own "Today's Movers" label already renders in.
-      viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
+      viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&coreReady&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
@@ -3568,7 +3617,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // space while scrolled. Now that this is normal flow content that scrolls away
       // on its own, that JS-driven collapse no longer serves a purpose — always
       // render at full height.
-      secs.find(s=>s.id==='loaded-data-strip'&&s.on)&&div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
+      secs.find(s=>s.id==='loaded-data-strip'&&s.on)&&allStreamsReady&&div({style:{background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
         padding:'8px 24px',display:'flex',alignItems:'center',gap:16,flexWrap:'wrap'}},
         div({style:{fontSize:'10px',fontWeight:700,color:'var(--text3)',
           letterSpacing:'.5px',textTransform:'uppercase',flexShrink:0,
@@ -3616,7 +3665,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         })()
       ),
 
-      noData&&div({style:{padding:'24px',textAlign:'center',color:'var(--text3)',fontSize:'12px'}},
+      // Third-check fix (2026-12-15, Duet card 8): "No data loaded -- Upload Operations Report" is a
+      // statement about what the user HAS, so it may only render once the loader has delivered
+      // (`coreReady`). Before that it read as "nothing exists" for ~40s of a perfectly healthy load.
+      noData&&!coreReady&&div({style:{padding:'24px',textAlign:'center',color:'var(--text3)',fontSize:'12px'}},
+        div({style:{fontSize:'24px',marginBottom:8}},'⏳'),
+        div({style:{fontWeight:600,color:'var(--text)',marginBottom:4}},'Loading your data…'),
+        div(null,'Sales, service, controls and labor load first; the rest of the dashboard follows.')
+      ),
+      noData&&coreReady&&div({style:{padding:'24px',textAlign:'center',color:'var(--text3)',fontSize:'12px'}},
         div({style:{fontSize:'24px',marginBottom:8}},'📂'),
         div({style:{fontWeight:600,color:'var(--text)',marginBottom:4}},'No data loaded'),
         div(null,'Upload Operations Report to see your At a Glance dashboard.')
@@ -3872,7 +3929,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
         // "distribution." Hidden rather than shown empty of the comparison that's the whole
         // point of either component.
         viewAsAltitude!=='store'&&secs.find(s=>s.id==='patch-heatmap'&&s.on)&&div({ key: 'patch-heatmap', style: { gridColumn: '1 / -1' } },
-          h(PatchHeatmap, { ds, stores, onOpenStore, onCoachingSaved, onPayEventSaved })),
+          h(PatchHeatmap, { ds, stores, settings, onOpenStore, onCoachingSaved, onPayEventSaved })),
 
         // #274 — Bullseye: distribution-gestalt companion to the heatmap above (gestalt, not
         // lookup — see the component's own header).
@@ -4628,7 +4685,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             })()
           )
         ))),
-        ]).map(n=>n&&showSecCfg?dragWrapTile(n):n), // re-sequence by secs' order, then (edit mode only) add drag handles
+        ]).map(n=>n&&showSecCfg?dragWrapTile(gateAagTile(n)):gateAagTile(n)), // re-sequence by secs' order, then (edit mode only) add drag handles
       ), // end grid
 
       // ── DISTRICT PROJECTIONS MINI TABLE ────────────────────────
@@ -4636,7 +4693,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // (its own top-level sibling after "// end grid" above), so it had never had a Configure
       // KPI Sections entry at all -- not a gating oversight inside an existing section, a
       // genuinely separate render root with no toggle mechanism until now.
-      !noData&&weekProjections&&secs.find(s=>s.id==='week-district-projection'&&s.on)&&(()=>{
+      !noData&&homeReady&&weekProjections&&secs.find(s=>s.id==='week-district-projection'&&s.on)&&(()=>{
         // weekProjections useMemo computed the projections above — no forecastDay calls here
         const {storeProjs,weekDays,wsKey}=weekProjections;
         const lp=lockedProjections||{};
