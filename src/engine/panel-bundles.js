@@ -87,6 +87,35 @@ export const PANEL_BUNDLES = [
     panels: ['events', 'event-impact', 'calendar-manager'] },
   { id: 'B17a', label: 'Stream Health only (subset of B17)', subsetOf: 'B17',
     panels: ['stream-health'] },
+
+  // ── "Keep it as it is currently" splits (owner decision 2026-12-15, follow-up to #2458) ───────────
+  // The owner said to REVERT the panels the first bundle cut newly handed to some roles: the bundle model
+  // must never expose MORE than a role's current (legacy) visible panels. Each split below is the card-3
+  // bundle minus exactly the members the role did not see before, so a role that gets the split instead of
+  // the parent keeps every panel it had and gains none. Pinned by a subset test over every role.
+  { id: 'B5a', label: 'Labor, without opportunity-cost and LifeLenz gap (subset of B5)', subsetOf: 'B5',
+    panels: ['labor-analysis', 'labor-analytics'] },                                   // GM, SM/AM/DM
+  { id: 'B6a', label: 'Sales and targets, without rankings/trends (subset of B6)', subsetOf: 'B6',
+    panels: ['targets-vs-actual', 'unified-targets', 'targets', 'smart-targets-v2', 'pace-target', 'revintel', 'trends',
+      'record-day', 'dar-daypart', 'report', 'my-reports'] },                          // GM
+  { id: 'B7a', label: 'Speed of service, DT only (subset of B7)', subsetOf: 'B7',
+    panels: ['dt-sos'] },                                                              // VP
+  { id: 'B8a', label: 'Forecasts: monthly/yearly projections only (subset of B8)', subsetOf: 'B8',
+    panels: ['monthly-proj', 'yearly-proj'] },                                         // GM
+  { id: 'B12a', label: 'District compare, without district-lens/above-store/org summary (subset of B12)', subsetOf: 'B12',
+    panels: ['compare', 'opportunity-dollars'] },                                      // Area Supervisor
+
+  // ── Owner assignments of previously-unassigned panels (2026-12-15) — new bundles, not edits to B1-B19 ─
+  { id: 'B20', label: 'Daily ops (owner-assigned)',
+    panels: ['live-ops', 'brief'] },                                                   // OM, DO, VP
+  { id: 'B21', label: 'Daily Brief and Log Something (owner-assigned)',
+    // Both are ON HOLD (card 4) for now -- this bundle makes sure the roles that have them today get them back the
+    // moment the hold lifts, instead of finding them in no bundle.
+    panels: ['morning-brief', 'quick-capture'] },                                      // GM, SM/AM/DM, AS, OM, DO, VP
+  { id: 'B22', label: 'Forms library and printable forms (owner-assigned)',
+    panels: ['forms-library', 'forms-print'] },                                        // GM and up
+  { id: 'B23', label: 'Priority actions (kept for Area Supervisor)',
+    panels: ['priority-brief'] },                                                      // Area Supervisor (still on the hold list)
 ];
 
 export const BUNDLE_BY_ID = Object.fromEntries(PANEL_BUNDLES.map(b => [b.id, b]));
@@ -115,27 +144,68 @@ export const ALL_BUNDLE_IDS = PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.
 export const ROLE_DEFAULT_BUNDLES = {
   admin:           ALL_BUNDLE_IDS,
   owner:           ALL_BUNDLE_IDS,
-  vp:              ['B1', 'B2', 'B3', 'B5', 'B6', 'B7', 'B8', 'B11', 'B12', 'B15', 'B16'],
-  do:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16'],
-  om:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16'],
-  area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16'],
-  gm:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B8', 'B10', 'B11a', 'B16'],
-  sm_am_dm:        ['B1', 'B2', 'B3', 'B4', 'B5', 'B16'],
+  // VP: B7a (not B7) -- the legacy VP never saw the two OEPE-without-parked reports.
+  vp:              ['B1', 'B2', 'B3', 'B5', 'B6', 'B7a', 'B8', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+  do:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+  om:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
+  // AS: B12a (no district-lens / above-store / operator-summary), B23 keeps priority-brief, no B20 (owner: OM/DO/VP).
+  area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12a', 'B16', 'B21', 'B22', 'B23'],
+  // GM: B5a/B6a/B8a -- keeps what the GM has today; gains no forecast/ranking/trend/LifeLenz-gap panels.
+  gm:              ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
+  sm_am_dm:        ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],
   office_staff:    ['B3', 'B4', 'B16'],
   maintenance:     ['B3', 'B10', 'B16'],
-  it_tech:         ['B3', 'B16', 'B18', 'B17a'],
+  // IT/Tech: no stream-health (owner: it_tech must not gain it; the B17a subset stays defined, unassigned).
+  it_tech:         ['B3', 'B16', 'B18'],
   people_training: ['B3', 'B4', 'B16'],
   store_support:   ['B2', 'B3', 'B16'],
-  manager:         ['B16'],
+  // manager (the role every new sign-up gets): basic access before a real role is assigned -- Time Off + Help only.
+  // NEVER a store-data bundle: accessible_locs NULL means unrestricted, so an sm_am_dm-like grant would expose every store.
+  manager:         ['B3', 'B16'],
 };
 
 // Starred bundles: add to the role only once the gate passes.
-export const BUNDLE_GATES = {
-  speed:   'req-1797362800001 passes, and the Service tile and dt-sos show this week\'s data on 3 fresh loads.',
-  FOB:     'the FOB tile shows this month\'s FOB % on 3 fresh loads, never "No FOB data".',
-  Squadle: 'the squadle_checklist_records load finishes with no "DATA INCOMPLETE" banner on 3 fresh loads.',
-  'card 7': 'card 7 closed.',
+//
+// Owner 2026-12-15: B7, B9, B13, B14 should switch on AUTOMATICALLY once their gates pass -- evaluated at runtime from
+// signals that already exist, with no new data loads; where no machine-checkable signal exists the bundle stays
+// pending and the exact condition is documented. Audited against the code (not assumed): NO gate's full condition
+// is machine-checkable today, so none auto-enables and all four stay pending. The audit, per gate:
+//   - Every condition ends in "on 3 fresh loads". Nothing persists a per-load pass/fail history (no counter, no
+//     log of "this load showed the tile"), and a runtime check can only see the CURRENT session's data.
+//   - `speed` and `card 7` also name a request card closing on The Pass -- a human state, not a data signal.
+//   - Making access depend on one viewer's session data would also make visibility differ per user and per load.
+// `existing` names what a single-load check COULD read today; `missing` is what has to exist before the bundle can
+// switch on by itself. When both are in place, flip `autoEnable` and add the check -- not before.
+export const BUNDLE_GATE_SPECS = {
+  speed: {
+    condition: 'req-1797362800001 passes, and the Service tile and dt-sos show this week\'s data on 3 fresh loads.',
+    autoEnable: false,
+    existing: 'Single-load data freshness: stream-freshness.js STREAMS (glimpse / DAR / lifelenzDar) per dsField.',
+    missing: 'A persisted per-load pass history ("3 fresh loads") and a machine-readable close state for card req-1797362800001.',
+  },
+  FOB: {
+    condition: 'the FOB tile shows this month\'s FOB % on 3 fresh loads, never "No FOB data".',
+    autoEnable: false,
+    existing: 'Single-load: ds.qsrFobRows has a current-month row (STREAMS key "fob" -- NOTE that stream is paused for the QSRSoft compliance triage, so it is not updating today).',
+    missing: 'A persisted per-load pass history ("3 fresh loads"); a live FOB source while the QSRSoft pull is paused.',
+  },
+  Squadle: {
+    condition: 'the squadle_checklist_records load finishes with no "DATA INCOMPLETE" banner on 3 fresh loads.',
+    autoEnable: false,
+    existing: 'Single-load: the load\'s own failed-pages flag that drives the DATA INCOMPLETE banner (lib/data-source-names.js dataIncompleteMessage) and STREAMS key "squadle" freshness.',
+    missing: 'A persisted per-load pass history ("3 fresh loads").',
+  },
+  'card 7': {
+    condition: 'card 7 closed.',
+    autoEnable: false,
+    existing: 'None -- card 7 is a request card on The Pass.',
+    missing: 'A machine-readable close state for card 7 (or the owner flips the bundle by hand).',
+  },
 };
+// Back-compat: the plain-English condition per gate (the Roles screen prints these).
+export const BUNDLE_GATES = Object.fromEntries(Object.entries(BUNDLE_GATE_SPECS).map(([k, v]) => [k, v.condition]));
+// PENDING = not on yet. Each entry names its gate; the gate's exact condition, what existing signal could read it and
+// what is missing are in BUNDLE_GATE_SPECS above. Nothing here auto-enables today (see that audit).
 export const ROLE_PENDING_BUNDLES = {
   vp:        [{ bundle: 'B9', gate: 'FOB' }, { bundle: 'B14', gate: 'card 7' }],
   do:        [{ bundle: 'B9', gate: 'FOB' }, { bundle: 'B13', gate: 'Squadle' }, { bundle: 'B14', gate: 'card 7' }],
@@ -147,10 +217,9 @@ export const ROLE_PENDING_BUNDLES = {
 };
 
 export const ROLE_BUNDLE_QUALIFIERS = {
-  gm:           ['B1 store view (card 6)', 'B6 own store first', 'B8 own store (GMs make the projection commits)', 'B11 events only (B11a)'],
-  sm_am_dm:     ['B1 store view (card 6)', 'B4 read-only', 'B5 today only'],
+  gm:           ['B1 store view (card 6)', 'B6a own store first', 'B8a monthly/yearly only (owner 2026-12-15: no projection-commit panels beyond today)', 'B11 events only (B11a)'],
+  sm_am_dm:     ['B1 store view (card 6)', 'B4 read-only', 'B5a today only'],
   office_staff: ['B4 read-only'],
-  it_tech:      ['stream-health only from B17 (B17a)'],
 };
 
 // ── Helpers (pure) ──────────────────────────────────────────────────────────────────────────────
@@ -182,53 +251,89 @@ export function bundleIdsMissingFromRegistry(panels) {
   return missing;
 }
 
-// ── Card 4 — kill-switch list (org_config 'globally_disabled_panels') ────────────────────────────
-// Each entry: why it is off, and what must be true before the owner turns it back on. Removing an
-// id from the saved list brings the panel back for every role its bundles/perms already allow.
+// ── Card 4 — the HOLD list (org_config 'globally_disabled_panels'; identifiers keep their old names) ──────
+// These panels are ON HOLD, not killed: paused for every role except admin/owner (who still see them, so they can
+// check the fix) until the condition in `on` is met. Each entry: why it is on hold, and what must be true before
+// the owner takes it off hold. Removing an id from the saved list brings the panel back for every role its
+// bundles/perms already allow.
 // Registry ids only; the non-panel items in card 4 are in KILL_SWITCH_NON_PANEL below.
+// (KILL_SWITCH_* are historical identifiers -- kept so nothing that imports them breaks; the product wording is "on hold".)
 export const KILL_SWITCH_PANELS = [
+  // `on` is a clause that reads after "Turns back on when": (Panel Manager and "What You Can Do" show it verbatim).
+  // Owner 2026-12-15 on morning-brief + quick-capture: his earlier "no" to GMs losing them is REPLACED by his later
+  // explicit agreement to hold them; they stay on this list (bundle B21 already holds them for the roles that had
+  // them, so they return the moment the hold lifts). The causes (CRITICAL cash cards, OEPE 0s) are being fixed by
+  // #2457/#2454.
   { ids: ['morning-brief', 'attention', 'priority-brief'],
     why: 'Flag nearly every store with the same CRITICAL cash card telling the GM to run a video audit; the Dec 14 brief shows OEPE 0s for every store.',
-    on: 'Card 7 passes.' },
+    on: 'card 7 passes' },
   { ids: ['cash-variance-pattern', 'loss-prevention'],
     why: 'Cash amounts are off.',
-    on: 'Cash over/short for one test week matches cash_sheet_daily for every store.' },
+    on: 'cash over/short for one test week matches cash_sheet_daily for every store' },
   { ids: ['delivery-mix', 'delivery-reconciliation', 'channel-mix', 'channel-intel'],
     why: '0 of 27 stores report digital on some loads; DoorDash and Uber data stop at Dec 4.',
-    on: 'Digital mix is above 0 for 27 of 27 on 3 loads and delivery data is less than 2 days old.' },
+    on: 'digital mix is above 0 for 27 of 27 on 3 loads and delivery data is less than 2 days old' },
+  // Owner intent: hide a feed when its data is not current enough to act on. TODAY this is a manual hold -- someone
+  // removes the ids once the feeds are fresh; automatic freshness hiding is a backlog item (see the memory note).
   { ids: ['smg-voice', 'customer-complaints', 'graded-visits', 'visit-readiness'],
-    why: 'Comments stop at Nov 22, complaints at Oct 19, visits at Oct 15, full-scale scores at Jul 25.',
-    on: 'Each feed is under 8 days old.' },
+    why: 'Comments stop at Nov 22, complaints at Oct 19, visits at Oct 15, full-scale scores at Jul 25 -- not current enough to act on.',
+    on: 'the feed is under 8 days old (it reappears automatically)' },
   { ids: ['forms-completion', 'forms-reviews', 'time-punches'],
     why: 'All stop at Nov 16 (QSRSoft pause).',
-    on: 'The import runs daily again.' },
+    on: 'a good source is found (paused until then)' },
   { ids: ['checklist-fill', 'store-assessments', 'spot-check-ruler-report'],
     why: 'The tables are empty.',
-    on: 'One real submission from a store shows correctly.' },
+    on: 'one real submission from a store shows correctly' },
   { ids: ['perf-reviews'],
     why: 'One review on record, from Sep 2.',
-    on: 'A review cycle has been tested end to end with the test logins.' },
+    on: 'a review cycle has been tested end to end with the test logins' },
   { ids: ['skills-matrix'],
     why: 'Stops at Oct 19.',
-    on: 'A current skills import has landed.' },
+    on: 'a current skills import has landed' },
   { ids: ['task-queue', 'quick-capture'],
     why: 'Tasks stop at Jul 24.',
-    on: 'A task created today shows only for its own store.' },
+    on: 'a task created today shows only for its own store' },
   { ids: ['oil-efficiency', 'conversion-efficiency'],
     why: 'Stop at Oct 20.',
-    on: 'Current weekly data has landed.' },
+    on: 'current weekly data has landed' },
   { ids: ['one-pager'],
     why: 'Stops at Jul 28.',
-    on: 'It is built from current data.' },
+    on: 'it is built from current data' },
   { ids: ['launch-planner'],
     why: 'Plan data stops at Nov 9.',
-    on: 'A live store opening is being planned.' },
+    on: 'a live store opening is being planned' },
 ];
 export const KILL_SWITCH_NON_PANEL = [
   'Needs You Today tile (same why/on as morning-brief: card 7)',
   'Controls and Integrity tile for store roles (same as cash-variance-pattern)',
   'Digital Sales tile (same as delivery-mix)',
-  'Product Outage panel (no registry id; same as forms-completion: QSRSoft pause, import runs daily again)',
+  'Product Outage panel (no registry id; same as forms-completion: QSRSoft pause, a good source is found)',
   'SAGE findings (no registry id; same as checklist-fill: empty tables)',
 ];
 export const KILL_SWITCH_IDS = KILL_SWITCH_PANELS.flatMap(g => g.ids);
+// Ids the owner has taken OFF the hold list (the migration script removes them from whatever is already saved).
+// Empty: on 2026-12-15 he first said GMs must not lose Daily Brief / Log Something, then explicitly agreed to hold them.
+export const RETIRED_KILL_IDS = [];
+
+// ── Owner decisions on previously-unassigned panels (2026-12-15) ─────────────────────────────────────
+// email-digests is deliberately in NO bundle: an explicit owner decision (admin/owner only), not an oversight.
+export const EXPLICITLY_ADMIN_ONLY = ['email-digests'];
+// Still unassigned and NOT decided -- admin/owner only until the owner answers. Pinned by test so a panel
+// cannot slip into a bundle (or out of this list) without a deliberate edit.
+export const OPEN_UNASSIGNED = ['daily-review', 'dicompare', 'loc-intel', 'weather-impact'];
+
+// ── Hold copy helpers (user-facing: Panel Manager, "What You Can Do") ─────────────────────────────────
+// The hold groups that currently apply, given the saved list: each group's panels that are on the list, plus the
+// group's own "turns back on when" condition. Pure.
+export function holdGroupsFor(savedList) {
+  const on = new Set(Array.isArray(savedList) ? savedList : []);
+  return KILL_SWITCH_PANELS
+    .map(g => ({ ids: g.ids.filter(id => on.has(id)), why: g.why, on: g.on }))
+    .filter(g => g.ids.length);
+}
+// One panel's hold reason + condition, or null when it is not one of the documented hold panels.
+export function holdInfoFor(panelId) {
+  const g = KILL_SWITCH_PANELS.find(x => x.ids.includes(panelId));
+  return g ? { why: g.why, on: g.on } : null;
+}
+export const HOLD_ADMIN_NOTE = 'Admin and owner still see held panels, so the fix can be checked before they go back on.';

@@ -420,7 +420,7 @@ export const DEFAULT_ROLES = applyTierPreset([
   // every RLS policy and every hasPermission() check keys off the `id` ('owner'), never the
   // label. Genuine engineering/developer-only capability is now its own additive, non-RLS
   // `profiles.is_developer` boolean flag -- see its three real gates (App.js's PanelManagerPanel
-  // kill switch, management.js's "Dev" Settings section, task-queue.js's Feature-Request
+  // hold, management.js's "Dev" Settings section, task-queue.js's Feature-Request
   // dev_notes field) -- deliberately NOT folded into this role id, for the same "don't touch the
   // 24+ hardcoded role-literal RLS policies" reason recorded the night this was scoped.
   { id: 'owner',           label: 'Owner / Operator', level: 1, color: '#f5bc00', system: true,  permissions: OWNER_PERMS, description: 'Business owner/operator -- sees everything, same top tier as Admin.', descriptionDraft: true },
@@ -466,7 +466,7 @@ export const DEFAULT_ROLES = applyTierPreset([
   // signup gets (`profiles.role default 'manager'`), so deleting it is a real lockout risk for
   // anyone still on that default, not a cosmetic choice; it now can't be deleted from the UI,
   // same protection every other system role already has.
-  { id: 'manager',         label: 'Manager',          level: 3, color: '#22c55e', system: true, permissions: MANAGER_PERMS, 
+  { id: 'manager',         label: 'Manager',          level: 7, color: '#22c55e', system: true, permissions: MANAGER_PERMS, 
     description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
   // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
   // judgment-call flag on its permission template). level:7 -- outside the store/district
@@ -656,6 +656,11 @@ export function reconcileLadderLevels(roles) {
 const KNOWN_STALE_VALUES = [
   { id: 'owner',   field: 'label',       from: 'Owner / Developer', to: 'Owner / Operator' },
   { id: 'manager', field: 'level',       from: 6,                   to: 3 },
+  // 3 -> 7 (owner decision 2026-12-15): `manager` is the DEFAULT role of every new sign-up, i.e. a person with no
+  // role assigned yet -- it belongs at the bottom rung, not level 3 beside DO. At level 3 it out-ranked GM (6) in
+  // review_overrides' RLS rule (role_level(GM) - role_level(caller) >= 2 passed for a brand-new account) and in
+  // Time Off's blackout-override picker. Chained after the 6 -> 3 line above so a list still carrying 6 lands on 7.
+  { id: 'manager', field: 'level',       from: 3,                   to: 7 },
   { id: 'manager', field: 'system',      from: false,               to: true },
   { id: 'manager', field: 'description', from: undefined,
     to: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
@@ -695,15 +700,24 @@ export function mergeMissingRoleDescriptions(roles) {
 //     DEFAULT_ROLES so org_roles holds all 14 (card 5(2));
 //   - OM loses payroll.view (card 5(3)); descriptions fill where absent (card 5(5));
 //   - custom (non-built-in) roles are left untouched and stay on legacy behavior.
-export function buildBundleMigration(persisted) {
+// A role that ALREADY carries `enabledBundles` is left exactly as it is (the owner may have edited it in the Roles
+// screen) unless `{ force: true }` -- a second full --apply must not reset those.
+export function buildBundleMigration(persisted, { force = false } = {}) {
   const withAll = mergeMissingDefaultRoles(Array.isArray(persisted) ? persisted : []);
   return mergeMissingRoleDescriptions(withAll).map(r => {
     const start = ROLE_DEFAULT_BUNDLES[r.id];
     if (!start) return r;
+    if (!force && usesBundles(r)) return r;
     const next = { ...r, enabledBundles: [...start] };
     if (r.id === 'om') next.permissions = { ...(r.permissions || {}), 'payroll.view': false };
     return next;
   });
+}
+
+// The load-time normalization every persisted role list goes through (getOrgRoles / syncOrgRolesFromSupabase), as
+// one function so the migration script can see a live list exactly the way the app will.
+export function normalizeOrgRoles(list) {
+  return mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(list)))));
 }
 
 export function getOrgRoles() {
@@ -829,8 +843,15 @@ export function canManageRole(myRoleId, targetRoleId, roles) {
   const mine   = getRoleById(myRoleId, r);
   const target = getRoleById(targetRoleId, r);
   if (!mine || !target) return false;
+  // `manager` is the UNASSIGNED sign-up role (every new account lands there). At level 3 only VP and above out-ranked
+  // it; moving it to level 7 (2026-12-15) would have let GM/AS/OM/DO -- who carry users.manage.lower -- see and manage
+  // every unassigned sign-up org-wide. Keep the earlier reach: VP (level 2) and above only. UI-layer only; the RLS
+  // policies hardcode role names and never read levels for this.
+  if (target.id === UNASSIGNED_SIGNUP_ROLE) return mine.level <= UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL;
   return mine.level < target.level;
 }
+export const UNASSIGNED_SIGNUP_ROLE = 'manager';
+export const UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL = 2;
 
 // ── Per-role panel visibility (owner request 2026-11-02 — "role-based panel active/inactive
 // toggles") ──────────────────────────────────────────────────────────────────────────────────
@@ -863,17 +884,14 @@ export function usesBundles(role) {
   return !!role && typeof role === 'object' && 'enabledBundles' in role && role.enabledBundles !== undefined;
 }
 
-// ── Systemwide panel kill switch (owner request 2026-11-12: "for developer/admin role add a
-// secondary toggle to disable systemwide") ───────────────────────────────────────────────────
-// A SEPARATE, stronger gate than disabledPanels above. That one is per-role and explicitly
-// bypassed for level-1 roles (isPanelEnabledForRole's own `role.level <= 1` early return --
-// admin/owner always see everything there, by design). Neither disabledPanels nor Panel
-// Manager's own panelVis (per-device, opt-in) is a true "disable for everyone" switch -- this
-// is: a panel id named here is off for literally every role, including admin/owner themselves,
-// with no bypass. Same localStorage-cache + sync-from-Supabase shape as getOrgRoles/
-// syncOrgRolesFromSupabase just above (org_config, key:'globally_disabled_panels' -- zero new
-// schema), for the same reason: the caller (App.js's panelEnabled, read on every render) must
-// stay synchronous.
+// ── Systemwide panel HOLD (org_config 'globally_disabled_panels' -- the identifier keeps its old name) ─────────
+// Owner request 2026-11-12: "for developer/admin role add a secondary toggle to disable systemwide". Reworded
+// 2026-12-15 (owner: it is a pause, not a kill): a panel id named here is ON HOLD -- paused for every role EXCEPT
+// admin/owner, who still see it so the fix can be checked, until the condition for turning it back on is met
+// (src/engine/panel-bundles.js's KILL_SWITCH_PANELS carries each group's reason and condition). Separate from, and
+// stronger than, disabledPanels (per-role) and Panel Manager's own panelVis (per-device, opt-in). Same
+// localStorage-cache + sync-from-Supabase shape as getOrgRoles/syncOrgRolesFromSupabase just above (zero new
+// schema), for the same reason: the caller (App.js's panelEnabled, read on every render) must stay synchronous.
 const GLOBAL_DISABLED_PANELS_KEY = 'mf_global_disabled_panels_v1';
 
 export function getGloballyDisabledPanels() {
@@ -907,12 +925,11 @@ export async function pushGloballyDisabledPanelsToSupabase(sb, ids) {
   } catch {}
 }
 
-// ⚠️ SEMANTICS CHANGED 2026-12-15 (card 2(g)): this pure list check still has no role knowledge,
-// but canSeePanel/isPanelKilledForRole now exempt admin/owner BEFORE consulting it -- the list is a
-// kill switch for every role except admin/owner. Original 2026-11-12 intent (hide even from the
-// developer's own login) is retired; Panel Manager's copy says so.
-// (Original note:) Checked with NO role bypass, unlike isPanelEnabledForRole. `globalList` defaults to the cached list so callers that already have it in state can
-// pass it directly (avoids a redundant localStorage read on every render).
+// ⚠️ SEMANTICS CHANGED 2026-12-15 (card 2(g)): this pure list check has no role knowledge -- canSeePanel and
+// isPanelKilledForRole exempt admin/owner BEFORE consulting it, so the list is a HOLD for every role except
+// admin/owner. (The 2026-11-12 intent, hide it even from the developer's own login, is retired; Panel Manager's
+// copy says so.) `globalList` defaults to the cached list so callers that already have it in state can pass it
+// directly (avoids a redundant localStorage read on every render).
 export function isPanelGloballyEnabled(panelId, globalList) {
   return !(globalList || getGloballyDisabledPanels()).includes(panelId);
 }
@@ -976,11 +993,11 @@ export function resolvePanelOverride(overrides, { panelId, roleId, userId } = {}
 //
 // Precedence, deliberately in this order (recorded here so the design doc and the code can never
 // drift on it):
-//   1. Systemwide kill switch (isPanelGloballyEnabled) — always wins, no bypass, unchanged. This
-//      is the one gate that still applies to admin/owner themselves (see its own header comment).
-//   2. Admin/owner's level-1 bypass — short-circuits to true BEFORE any override lookup happens.
-//      An unrecognized roleId does NOT get this (getRoleById returns null, level check fails
-//      closed, same direction hasPermission/isPanelEnabledForRole already fail in).
+//   1. Admin/owner's level-1 bypass -- short-circuits to true BEFORE the hold and before any override lookup. An
+//      unrecognized roleId does NOT get this (getRoleById returns null, level check fails closed, same direction
+//      hasPermission/isPanelEnabledForRole already fail in).
+//   2. The systemwide hold (isPanelGloballyEnabled) -- for every other role it wins over everything below,
+//      including a per-person ALLOW. (Before 2026-12-15 this ran first and hid the panel from admin/owner too.)
 //   3. An explicit DENY override, for every role below level 1 — restricts a specific person (or
 //      every holder of a specific role) regardless of what their role's own template says.
 //   4. An explicit ALLOW override, for every role below level 1 — grants the panel even if the
@@ -991,12 +1008,11 @@ export function resolvePanelOverride(overrides, { panelId, roleId, userId } = {}
 export function canSeePanel(panel, { roleId, userId, roles, overrides, globalList } = {}) {
   if (!panel) return false;
   const role = getRoleById(roleId, roles);
-  // ⚠️ CHANGED 2026-12-15 (card 2(g)/4, owner-approved plan): the systemwide list is now a KILL
-  // SWITCH FOR EVERY ROLE EXCEPT admin/owner -- the level-1 bypass runs BEFORE it, so admin/owner
-  // still see (and can verify) a panel that is switched off for everyone else. It used to run
-  // AFTER, which hid the panel from admin/owner too (the 2026-11-12 "disable for everyone,
-  // including your own" semantics). Everything below the level-1 tier is unchanged in order:
-  // kill switch -> DENY -> ALLOW -> role (bundles, or legacy perm + disabledPanels).
+  // ⚠️ CHANGED 2026-12-15 (card 2(g)/4, owner-approved plan): the systemwide list is a HOLD for every role EXCEPT
+  // admin/owner -- the level-1 bypass runs BEFORE it, so admin/owner still see (and can verify) a panel that is
+  // on hold for everyone else. It used to run AFTER, which hid the panel from admin/owner too (the 2026-11-12
+  // "including your own" semantics). Everything below the level-1 tier keeps its order:
+  // hold -> DENY -> ALLOW -> role (bundles, or legacy perm + disabledPanels).
   if (role && role.level <= 1) return true; // admin/owner — unconditionally un-restrictable
   if (!isPanelGloballyEnabled(panel.id, globalList)) return false;
   const override = resolvePanelOverride(overrides, { panelId: panel.id, roleId, userId });
@@ -1015,9 +1031,13 @@ export function canSeePanel(panel, { roleId, userId, roles, overrides, globalLis
 // role on bundles the bundle decides, so a panel the sidebar shows (GM + `proj`, GM lacks that perm key) must
 // also OPEN. Returns a perm-shaped function bound to the modal: `sees(panel)` for a bundle role opening a
 // registry panel, otherwise the real `perm`. A colon-suffixed modal ('ranking:score') resolves to its panel.
-export function panelGateFor(modal, { roleId, roles, perm, sees }) {
+export function panelGateFor(modal, { roleId, roles, perm, sees, heldIds }) {
   const pn = PANEL_BY_ID[String(modal).split(':')[0]];
-  return (pn && usesBundles(getRoleById(roleId, roles))) ? (() => sees(pn)) : perm;
+  const role = getRoleById(roleId, roles);
+  // A panel ON HOLD is closed to everyone but admin/owner in EVERY mode -- a role still on the legacy model falls
+  // back to the bare perm() below, which knows nothing about the hold list (the forms-reviews modal chain did).
+  if (pn && Array.isArray(heldIds) && heldIds.includes(pn.id) && !(role && role.level <= 1)) return () => false;
+  return (pn && usesBundles(role)) ? (() => sees(pn)) : perm;
 }
 
 // The App.js route guard as a pure function: may the user stay on `routePanel`? 'legal' (Terms & Privacy) is the

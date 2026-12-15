@@ -5,6 +5,7 @@
 import React from 'react';
 import { capturePanelScreenshot } from '../utils/panel-screenshot.js';
 import { shareFileOrSave } from '../utils/share.js';
+import { PanelHoldBanner, HoldBannerBoundary } from './PanelHold.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -149,7 +150,9 @@ export function ModalShell({
         !hideClose && btn({ className: 'btn btn-sm', style: CLOSE_STYLE, onClick: onClose, 'aria-label': 'Close' }, '✕'),
       ),
       subHeader || null,
-      div({ style: { flex: 1, overflowY: 'auto', ...bodyStyle } }, children),
+      // On-hold banner (owner ask 2026-12-15) -- shared, driven by PanelHoldContext (see PanelHold.js); renders null
+      // unless the open modal's panel is on hold AND the viewer is admin/owner.
+      div({ style: { flex: 1, overflowY: 'auto', ...bodyStyle } }, h(PanelHoldBanner, { kind: 'modal' }), h(HoldBannerBoundary, null, children)),
       footer ? div({ style: { padding: '10px 18px', borderTop: '.5px solid var(--bdr)', flexShrink: 0 } }, footer) : null,
     ),
   );
@@ -188,7 +191,9 @@ export function RoutePanelShell({ title, subtitle, icon, onBack, headerExtra, bo
       headerExtra || null,
       h(ScreenshotShareButton, { bodyRef, title }),
     ),
-    div({ ref: bodyRef, style: { flex: 1, ...bodyStyle } }, children),
+    // On-hold banner (owner ask 2026-12-15) -- shared, see PanelHold.js; null unless this route's panel is on hold AND
+    // the viewer is admin/owner. The boundary stops a nested hub-tab shell from repeating it.
+    div({ ref: bodyRef, style: { flex: 1, ...bodyStyle } }, h(PanelHoldBanner, { kind: 'route' }), h(HoldBannerBoundary, null, children)),
   );
 }
 

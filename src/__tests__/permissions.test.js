@@ -71,7 +71,8 @@ describe('permissions.js — DEFAULT_ROLES shape', () => {
     expect(admin).toMatchObject({ id: 'admin', level: 1, color: '#f59e0b', system: true });
 
     const manager = getRoleById('manager', DEFAULT_ROLES);
-    expect(manager).toMatchObject({ id: 'manager', level: 3, color: '#22c55e', system: true });
+    // level 3 -> 7 (owner decision 2026-12-15): the default sign-up role is the bottom rung, not DO's peer
+    expect(manager).toMatchObject({ id: 'manager', level: 7, color: '#22c55e', system: true });
     expect(typeof manager.description).toBe('string');
   });
 
@@ -442,7 +443,7 @@ describe('reconcileKnownStaleValues()', () => {
     const owner = fixed.find(r => r.id === 'owner');
     const manager = fixed.find(r => r.id === 'manager');
     expect(owner.label).toBe('Owner / Operator');
-    expect(manager.level).toBe(3);
+    expect(manager.level).toBe(7); // 6 -> 3 -> 7 in one pass (2026-12-15 follow-up chains onto the 2026-12-09 fix)
     // manager also picks up system:true + a description in the same pass -- both additive
     // fields a persisted org's saved role object predates entirely (2026-12-09, own-ask: block
     // delete in-app, explain why it exists).
@@ -457,7 +458,7 @@ describe('reconcileKnownStaleValues()', () => {
   it('is a no-op for a role that already carries the canonical value -- never re-clobbers a later edit', () => {
     const current = [
       { id: 'owner', label: 'Owner / Operator', level: 1, color: '#f5bc00', system: true, permissions: {} },
-      { id: 'manager', label: 'Manager', level: 3, color: '#22c55e', system: true, description: 'custom text', permissions: {} },
+      { id: 'manager', label: 'Manager', level: 7, color: '#22c55e', system: true, description: 'custom text', permissions: {} },
     ];
     expect(reconcileKnownStaleValues(current)).toEqual(current);
   });
