@@ -43,12 +43,16 @@ const pos = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
 // touch `p.cashOSPct` itself (still reported/graded as-is elsewhere) — only this derived
 // dollars-at-stake figure and the flag are capped/computed here.
 const CASH_OS_SANITY_CAP_PCT = 0.5;
+// The cash finding is raised from p._cashIntegrity (30-day, dollar-weighted — cash-integrity.js), so
+// its dollars-at-stake must come from that SAME rate, not from p.cashOSPct (a 42-day mean of daily
+// %s). A hand-built `p` with no evaluator result keeps the old field.
+const _cashPct = (p) => (p && p._cashIntegrity && p._cashIntegrity.pct != null) ? p._cashIntegrity.pct : (p.cashOSPct || 0);
 
 export const FINDING_RULES = {
   // ── Controls / integrity ──
   cashOS:      { category: 'Controls',   icon: '💵',
-                 dollars: (p) => Math.min(Math.abs(p.cashOSPct || 0), CASH_OS_SANITY_CAP_PCT) * daily(p),
-                 suspect: (p) => Math.abs(p.cashOSPct || 0) > CASH_OS_SANITY_CAP_PCT,
+                 dollars: (p) => Math.min(Math.abs(_cashPct(p)), CASH_OS_SANITY_CAP_PCT) * daily(p),
+                 suspect: (p) => Math.abs(_cashPct(p)) > CASH_OS_SANITY_CAP_PCT,
                  dollarBasis: 'day' },
   // 2026-12-15 (cash_os_pct backfill + verification gate, memory/finding-cash-os-pct-backfill-
   // and-verification-gate-2026-12-15.md) — buildBrief demotes the CRITICAL cashOS rule above to
@@ -58,7 +62,7 @@ export const FINDING_RULES = {
   // differently from an ordinary Controls finding — it is a confidence/verification distinction
   // in the alert text, not a new kind of thing.
   cashOSUnverified: { category: 'Controls', icon: '💵',
-                 dollars: (p) => Math.min(Math.abs(p.cashOSPct || 0), CASH_OS_SANITY_CAP_PCT) * daily(p),
+                 dollars: (p) => Math.min(Math.abs(_cashPct(p)), CASH_OS_SANITY_CAP_PCT) * daily(p),
                  dollarBasis: 'day' },
   tRedAfter:   { category: 'Controls',   icon: '🧾', dollars: (p, t) => pos((p.tRedAPct || 0) - (t.tRedAPct || 0)) * daily(p), dollarBasis: 'day' },
   pettyCash:   { category: 'Controls',   icon: '💵', dollars: () => 0 },   // amount isn't averaged onto p — see notes

@@ -89,13 +89,27 @@ describe('Daily Brief — auto/emailed data now wins over manual for the same st
     expect(storeFrom(brief).posOverAmt).toBe(0);
   });
 
-  it('cashOSAmt: the auto opsCashRows figure wins over a stale manual Controls row', () => {
+  // 2026-12-15 (Duet third check, card 2; owner-approved the same day: "Elgin is fine, go with Operations
+  // Report first" — CLAUDE.md documents it as the per-metric exception): cashOSAmt/cashOSPct lead with
+  // ctrlRows, the settled Operations Report Controls sheet (auto-fed by the ops_report email handler),
+  // THEN opsCashRows, then the early emails. This test used to encode the old order (opsCashRows over
+  // ctrlRows). The metric-source.js comment on cashOSPct has the measurement: ctrl_rows matched the
+  // owner's Operations Report exports on 1,183/1,183 store-days; the emailed snapshots were >$100 off on
+  // 72/84, every miss equal to that day's deposit.
+  it('cashOSAmt: the settled Operations Report (ctrlRows) figure leads the opsCashRows API figure for the same day', () => {
     const ds = {
       ctrlRows: [{ loc: LOC, date: TARGET, cashOSAmt: -40 }],
       opsCashRows: [{ loc: LOC, date: TARGET, cashOSAmt: -3 }],
     };
     const brief = computeMorningBrief(ds, TARGET, {});
-    expect(storeFrom(brief).cashOSAmt).toBe(-3);
+    expect(storeFrom(brief).cashOSAmt).toBe(-40);
+  });
+
+  it('cashOSAmt: a day covered ONLY by the auto opsCashRows (or the emails) still resolves — no ctrlRows needed', () => {
+    const apiOnly = computeMorningBrief({ opsCashRows: [{ loc: LOC, date: TARGET, cashOSAmt: -3 }] }, TARGET, {});
+    expect(storeFrom(apiOnly).cashOSAmt).toBe(-3);
+    const emailOnly = computeMorningBrief({ glimpseRows: [{ loc: LOC, date: TARGET, cashOS: -7 }] }, TARGET, {});
+    expect(storeFrom(emailOnly).cashOSAmt).toBe(-7);
   });
 
   it('refundAmt: the auto opsCashRows cash+cashless refund total wins over a stale manual Controls row', () => {

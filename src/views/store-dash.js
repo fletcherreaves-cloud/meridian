@@ -19,7 +19,7 @@ import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engi
 import { lastPriceChangeByStore } from '../engine/price-events.js';
 import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
 import { aggregateAutoPeaks } from '../engine/daypart-peaks.js';
-import { worstStream, staleAgeText, STREAMS } from '../engine/stream-freshness.js';
+import { worstStream, staleSentence, STREAMS } from '../engine/stream-freshness.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, isValidCustomRange, LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
@@ -1376,7 +1376,7 @@ function CtrlScorecard({store}) {
   // Ctrl rows: [label, 6wk_val, 2wk_val, 4wk_val, target, pass_fn, note]
   const groups = [
     {l:'CASH INTEGRITY', col:'rgba(239,68,68,.08)', bc:'rgba(239,68,68,.25)', tc:'var(--crit)', rows:[
-      ['Cash Over/Short %',  p.cashOSPct,  q2.cashOSPct,  q4.cashOSPct,  t.tCashOSPct||-.001, v=>Math.abs(v||0)<=.005, 'pct3', '>0.5% = immediate review'],
+      ['Cash Over/Short % (daily avg)',  p.cashOSPct,  q2.cashOSPct,  q4.cashOSPct,  t.tCashOSPct||-.001, v=>Math.abs(v||0)<=.005, 'pct3', (p._cashIntegrity&&p._cashIntegrity.pct!=null)?('Alert line 0.50% — last '+p._cashIntegrity.windowDays+' days read '+((p._cashIntegrity.pct>=0?'+':'')+(p._cashIntegrity.pct*100).toFixed(3))+'%'+(p._cashIntegrity.level==='crit'?' (CRITICAL)':p._cashIntegrity.level==='ok'?' (within line)':' (unconfirmed)')):'>0.5% = immediate review'],
       ['Drawer Opens/Day',   p.drawerOpens,q2.drawerOpens,q4.drawerOpens, t.tDrawer||50,      v=>v<=(t.tDrawer||50),   'num1', 'Excess opens = cash gap risk'],
     ]},
     {l:'POS INTEGRITY', col:'rgba(249,115,22,.08)', bc:'rgba(249,115,22,.25)', tc:'#fb923c', rows:[
@@ -1413,7 +1413,7 @@ function CtrlScorecard({store}) {
   // The row tuples carry values rather than field names, so this maps label → field once
   // instead of restructuring twenty tuples.
   const COV_FIELD = {
-    'Cash Over/Short %':'cashOSPct', 'Drawer Opens/Day':'drawerOpens',
+    'Cash Over/Short % (daily avg)':'cashOSPct', 'Drawer Opens/Day':'drawerOpens',
     'T-Red After %':'tRedAPct', 'T-Red Before %':'tRedBPct',
     'POS Overrings/Day':'posOverCnt', 'Manual Refund/Day':'manualRefAmt',
     'Cash Refund/Day':'cashRefCnt', 'Discount % Sales':'discPct',
@@ -1683,13 +1683,20 @@ function generatePlan(store, settings) {
   }
 
   // Cash O/S if elevated
-  if(Math.abs(p.cashOSPct||0)>.003) {
+  // Duet third-check card 2: graded off the SAME 30-day, dollar-weighted, Operations-Report-confirmed
+  // verdict (cash-integrity.js) every alert card uses — not a second copy of the 0.5% line on a 42-day
+  // mean. 'crit' → CRITICAL, 'unconfirmed'/'unverified' → HIGH (needs confirming), 'ok' → nothing; a
+  // hand-built `p` with no evaluator result keeps the old field.
+  const _cashCi=p._cashIntegrity;
+  const _cashPct=_cashCi&&_cashCi.pct!=null?_cashCi.pct:(p.cashOSPct||0);
+  const _cashRaise=_cashCi?(_cashCi.level==='crit'||_cashCi.level==='unconfirmed'||_cashCi.level==='unverified'):Math.abs(p.cashOSPct||0)>.003;
+  if(_cashRaise) {
     actions.push({
-      priority:Math.abs(p.cashOSPct||0)>.005?'CRITICAL':'HIGH', category:'Cash Integrity', icon:'🔒',
-      issue:`Cash Over/Short at ${((p.cashOSPct||0)*100).toFixed(2)}% of sales`,
-      target:'< 0.10% average',
-      gap:`${(Math.abs(p.cashOSPct||0)*100-.1).toFixed(2)}% above threshold`,
-      cost:`~$${Math.round(Math.abs(p.cashOSPct||0)*(p.laborPct>0?120000:80000))}/yr estimated exposure`,
+      priority:(_cashCi?_cashCi.level==='crit':Math.abs(p.cashOSPct||0)>.005)?'CRITICAL':'HIGH', category:'Cash Integrity', icon:'🔒',
+      issue:`Cash Over/Short at ${(_cashPct*100).toFixed(2)}% of sales${_cashCi&&_cashCi.windowDays?` over the last ${_cashCi.windowDays} days`:''}`,
+      target:'Within the 0.50% alert line',
+      gap:`${Math.max(0,Math.abs(_cashPct)*100-.5).toFixed(2)}% over the alert line`,
+      cost:`~$${Math.round(Math.abs(_cashPct)*(p.laborPct>0?120000:80000))}/yr estimated exposure`,
       steps:[
         'Pull register-level report for last 30 days — identify which drawers/shifts are driving variance',
         'Compare deposit slips to POS daily summary for each day in the period',
@@ -1700,7 +1707,7 @@ function generatePlan(store, settings) {
       week1:'Complete register audit review. Flag top 3 high-risk employees to supervisor.',
       week2:'Double-count protocol live on all shifts. Review first week results.',
       week3:'Compare O/S trend week-over-week. Hold individual coaching if still elevated.',
-      week4:'Target: < 0.10%. If not achieved, escalate to full video audit.'
+      week4:'Target: back inside the 0.50% alert line. If not achieved, escalate to full video audit.'
     });
   }
 
@@ -2444,7 +2451,7 @@ function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
   // own key set can grow across a session as lazy-loaded fields land, which would change this
   // array's LENGTH and break React's hook-dependency contract.
   const worstAutoStream = React.useMemo(()=>ds&&ds.loaded?worstStream(ds):null,
-    [ds&&ds.loaded, ...STREAMS.map(s=>ds?.[s.dsField])]);
+    [ds&&ds.loaded, ds&&ds.streamsLoading, ...STREAMS.map(s=>ds?.[s.dsField])]);
   const dataStatusLabel = !ds||!ds.loaded ? 'Mock'
     : worstAutoStream?.severity==='crit' ? `Stale (${worstAutoStream.label})`
     : worstAutoStream?.severity==='warn' ? `Delayed (${worstAutoStream.label})`
@@ -2454,7 +2461,7 @@ function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
     : worstAutoStream?.severity==='warn' ? '#f59e0b'
     : '#10b981';
   const dataStatusTitle = worstAutoStream
-    ? `${worstAutoStream.label} is ${staleAgeText(worstAutoStream)} old — the worst of every auto-pulled/emailed stream this session has loaded. A deliberately paused stream (QSRSoft compliance pause) never counts as the worst here.`
+    ? `${worstAutoStream.label} ${staleSentence(worstAutoStream,'old')} — the worst of every auto-pulled/emailed stream this session has loaded. A deliberately paused stream (QSRSoft compliance pause) never counts as the worst here.`
     : (ds&&ds.loaded ? 'Every auto-pulled/emailed stream loaded this session is current (or deliberately paused, never a false "Live").' : '');
 
   const _activeRegistry = activeStoreLocs(null,null,settings&&settings.storeLifecycle,settings&&settings.storeOpenDates);

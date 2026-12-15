@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 import { sName, OPTIONAL_PANELS, activeStoreLocs } from '../constants.js';
+import { dataIncompleteMessage } from '../lib/data-source-names.js';
 import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels, nestedSearchPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
 import { SignOutBtn, ChangePasswordBtn, ChangeEmailBtn } from '../components/AuthGate.js';
@@ -1385,17 +1386,20 @@ function SupabaseDownBanner() {
 //
 // Deliberately does NOT block or retry — a short dataset still renders, because recent
 // days beat nothing. It just refuses to be quiet about it.
-function DataErrorBanner() {
+export function DataErrorBanner() {
   const [errs, setErrs] = React.useState([]);
   const [dismissed, setDismissed] = React.useState(false);
   React.useEffect(() => {
     const onErr = e => { setErrs(prev => [...prev, e.detail]); setDismissed(false); };
+    // Duet third-check card 9: a source that later loads cleanly clears its own entries, so a
+    // transient failure stops showing a red bar once the data is actually whole.
+    const onClear = e => setErrs(prev => prev.filter(x => x.label !== (e.detail && e.detail.label)));
     window.addEventListener('mf:data-error', onErr);
-    return () => window.removeEventListener('mf:data-error', onErr);
+    window.addEventListener('mf:data-error-clear', onClear);
+    return () => { window.removeEventListener('mf:data-error', onErr); window.removeEventListener('mf:data-error-clear', onClear); };
   }, []);
   if (!errs.length || dismissed) return null;
   const totalFailed = errs.reduce((a, x) => a + (x.failed || 0), 0);
-  const sources = [...new Set(errs.map(x => x.label))];
   const { fg } = alertTone('crit');
   // Daybreak alert-banner pass (2026-12-13) — solid-fill AlertBanner (PersonBadge.js) replacing
   // the old `rgba(239,68,68,.14)` pastel bar, same move across every banner in this file's
@@ -1403,12 +1407,14 @@ function DataErrorBanner() {
   // look... button up with the crisp and sharp").
   return h(AlertBanner, {
     tone: 'crit', label: '⚠ DATA INCOMPLETE',
+    // The hover text keeps the developer detail (table name + page counts) for whoever is debugging;
+    // the visible sentence below never shows a table name.
     title: errs.map(x => `${x.label}: ${x.failed}/${x.total} page(s) failed${x.detail ? ' — ' + x.detail : ''}`).join('\n'),
   },
     // flex:'1 1 240px'+minWidth:0 — a long source list wraps onto its own line instead of
     // forcing the row (and, before the html/body overflow-x:hidden fix above, the whole page)
     // wider than the viewport (owner-reported 2026-11-15).
-    span({ style: { flex: '1 1 240px', minWidth: 0 } }, `${totalFailed} page(s) failed to load across ${sources.length} source(s): ${sources.join(', ')}. Figures from ${sources.length > 1 ? 'these sources' : 'this source'} are UNDERSTATED — reload before acting on them.`),
+    span({ style: { flex: '1 1 240px', minWidth: 0 } }, dataIncompleteMessage(errs)),
     h('button', {
       onClick: () => setDismissed(true),
       style: { marginLeft: 'auto', background: 'none', border: 'none', color: fg, cursor: 'pointer', fontSize: 13, lineHeight: 1 },

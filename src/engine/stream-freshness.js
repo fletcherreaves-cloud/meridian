@@ -436,6 +436,14 @@ export function streamFreshness(ds, asOf = new Date()) {
   for (const s of STREAMS) {
     const rows = ds ? ds[s.dsField] : undefined;
     if (!Array.isArray(rows)) continue; // not loaded into ds this session — no verdict
+    // Duet third-check card 9 (2026-12-15): while App.js is still filling ds (`ds.streamsLoading`),
+    // an EMPTY array means "this stream's fetch hasn't landed yet", not "this stream has never
+    // delivered a date". Treating the two the same made the Data Status tile name whichever stream's
+    // array happened to still be empty at that render ("Stale (LifeLenz) / is an unknown amount of
+    // time old" on one load, "Stale (Daily Glimpse (email))" on the next, with nothing actually
+    // wrong). A non-empty array whose dates are all unusable is still reported — only the
+    // genuinely-not-yet-arrived case is held back, and only until App.js flips the flag off.
+    if (rows.length === 0 && ds && ds.streamsLoading === true) continue;
     const latestDate = _latestDateOf(rows, asOfMs, s.dateField);
     const staleDays = latestDate ? Math.floor((asOfMs - latestDate.getTime()) / 864e5) : Infinity;
     // staleHours is additive (2026-12-02) -- always computed, from the same latestDate, so an
@@ -517,10 +525,27 @@ export function streamByKey(ds, key, asOf = new Date()) {
 // can never legitimately be the day count of anything.
 export function staleAgeText(f) {
   if (!f) return '';
-  if (f.staleDays === Infinity) return 'an unknown amount of time (no usable date on record)';
+  if (f.staleDays === Infinity) return 'no date received yet';
   if (f.staleDays > 0 || f.staleHours == null) return f.staleDays + (f.staleDays === 1 ? ' day' : ' days');
   const hrs = Math.max(1, Math.round(f.staleHours));
   return hrs + (hrs === 1 ? ' hour' : ' hours');
+}
+
+const _fmtDay = d => (d instanceof Date ? d : new Date(d)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/**
+ * The predicate half of every "<source> ... old" alert sentence, built from one streamFreshness()
+ * entry: names how old it is AND the last good date, or says plainly that no date has been
+ * received. Never "an unknown amount of time" (Duet third-check card 9) — that phrase came from
+ * dropping an Infinity staleDays into a "<label> is X old" template. Call sites append their own
+ * tail:   worst.label + ' ' + staleSentence(worst, 'old') + ' — auto-sync may be down'
+ *   finite   → "is 3 days old (last good data Dec 12)"
+ *   Infinity → "has no date received yet"
+ */
+export function staleSentence(f, adj = 'old') {
+  if (!f) return '';
+  if (f.staleDays === Infinity || !f.latestDate) return 'has no date received yet';
+  return 'is ' + staleAgeText(f) + ' ' + adj + ' (last good data ' + _fmtDay(f.latestDate) + ')';
 }
 
 export function worstStream(ds, asOf = new Date()) {

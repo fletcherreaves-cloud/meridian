@@ -128,7 +128,10 @@ const ROOT = 'src/views';
 // read several ds fields now, not just laborRows, so the memo needs the whole object as a dep).
 // Both are genuine removals, not a false-positive drop -- see
 // dispatch-at-a-glance-sales-auto-first-2026-12-15.test.js for the regression coverage.
-const CEILING = 139;
+// 139 -> 138 (Duet third check card 2, 2026-12-15): store-analytics.js's Cash O/S KPI card no longer gates
+// on a raw `ds.ctrlRows` manual-upload check — it reads the shared cash-integrity evaluator instead. One
+// read REMOVED, none added (every new read in that change goes through metric-source.js / cash-integrity.js).
+const CEILING = 138;
 
 const PATTERN = /\bds\??\.(laborRows|ctrlRows|opsRows)\b/g;
 

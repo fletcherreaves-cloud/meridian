@@ -45,7 +45,7 @@ const span = (p, ...c) => h('span', p, ...c);
 function DataHealthBanner({ stream, onNav }) {
   if (!stream) return null;
   const color = severityColor(stream.severity);
-  const ageLabel = stream.staleDays === Infinity ? 'no data yet'
+  const ageLabel = stream.staleDays === Infinity ? null
     : stream.staleDays <= 0 ? 'less than a day stale'
     : stream.staleDays + ' day' + (stream.staleDays === 1 ? '' : 's') + ' stale';
   return div({ style: {
@@ -54,7 +54,7 @@ function DataHealthBanner({ stream, onNav }) {
   } },
     span({ style: { width: 7, height: 7, borderRadius: '50%', background: color, flexShrink: 0 } }),
     span({ style: { fontSize: 12.5, color: 'var(--text,#2b241a)', flex: 1, minWidth: 0 } },
-      stream.label + ' is ' + ageLabel + ' — some numbers below may not reflect today.'),
+      stream.label + (ageLabel == null ? ' has no date received yet' : ' is ' + ageLabel) + ' — some numbers below may not reflect today.'),
     onNav && h('button', {
       type: 'button', onClick: () => onNav('stream-health'),
       style: { flexShrink: 0, fontSize: 11, fontWeight: 700, padding: '4px 10px', borderRadius: 999,

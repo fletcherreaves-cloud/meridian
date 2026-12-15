@@ -285,7 +285,7 @@ describe('card 13 -- rendered behavior', () => {
     expect(t).toContain('21.09%');
     expect(t).toContain('6-wk avg (no complete pay week yet)');
     expect(t).not.toMatch(/LABOR & SCHEDULING.{0,6}—/);
-    expect(t).toMatch(/CASH CONTROLS.*6 wk to [A-Z][a-z]{2} \d+/);    // cash tile labeled with its window (card 4)
+    expect(t).toMatch(/CASH CONTROLS.*last \d+ days/);    // cash tile states its window (Wren's shared evaluator label, card 4)
   });
 
   it('(h) the store header city is populated (Pauls Valley), not blank', () => {

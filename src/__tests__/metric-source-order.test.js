@@ -20,11 +20,22 @@ import { METRIC_SOURCES, MANUAL_FED_SOURCES } from '../engine/metric-source.js';
 
 const isManual = s => MANUAL_FED_SOURCES.includes(s);
 
+// EXACT, explicit exceptions to "manual never ahead of auto" — owner-approved 2026-12-15 ("Elgin is
+// fine, go with Operations Report first"; CLAUDE.md documents it as a per-metric exception). For cash
+// over/short ONLY, ctrlRows (the Operations Report Controls sheet — auto-fed daily by the ops_report
+// email-parse handler since 2026-11-30, and the same file when uploaded) leads the chain, because the
+// emailed Cash Sheet/Glimpse are early pre-deposit snapshots: measured against the owner's Operations
+// Report exports, ctrl_rows matched on 1,183/1,183 store-days while the emails were >$100 off on 72/84,
+// every miss equal to that day's bank deposit. The allowlist is exactly these two keys; adding a third
+// must be a deliberate, reasoned edit HERE, and every other chain still fails this rule.
+const SETTLED_FIRST_EXCEPTIONS = new Set(['cashOSPct', 'cashOSAmt']);
+
 describe('METRIC_SOURCES — auto-first ordering', () => {
-  it('no chain places a manual-fed stream ahead of an auto stream', () => {
+  it('no chain places a manual-fed stream ahead of an auto stream (except the two owner-approved settled-first cash chains)', () => {
     const violations = [];
 
     for (const [metric, def] of Object.entries(METRIC_SOURCES)) {
+      if (SETTLED_FIRST_EXCEPTIONS.has(metric)) continue;
       const chain = (def.srcs || []).map(([s]) => s);
       const firstAuto  = chain.findIndex(s => !isManual(s));
       const lastManual = chain.map(isManual).lastIndexOf(true);
@@ -36,6 +47,15 @@ describe('METRIC_SOURCES — auto-first ordering', () => {
 
     expect(violations, `manual stream ordered ahead of auto ([brackets] = manual):\n  ${violations.join('\n  ')}`)
       .toEqual([]);
+  });
+
+  it('the settled-first exception is exactly cashOSPct + cashOSAmt, both still led by ctrlRows, and no other chain is exempt', () => {
+    expect([...SETTLED_FIRST_EXCEPTIONS].sort()).toEqual(['cashOSAmt', 'cashOSPct']);
+    for (const k of SETTLED_FIRST_EXCEPTIONS) expect(METRIC_SOURCES[k].srcs[0][0]).toBe('ctrlRows');
+    // …and the exemption is not vacuous: every OTHER chain that starts with a manual stream followed by
+    // an auto one would still be a violation, so the allowlist is the only thing keeping these two out.
+    const manualFirst = Object.entries(METRIC_SOURCES).filter(([, d]) => (d.srcs || []).length && isManual(d.srcs[0][0]) && (d.srcs || []).some(([s]) => !isManual(s))).map(([m]) => m);
+    expect(manualFirst.sort()).toEqual(['cashOSAmt', 'cashOSPct']);
   });
 
   it('every source named in a chain is classified — no unknown streams', () => {
