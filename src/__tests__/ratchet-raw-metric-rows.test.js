@@ -118,7 +118,17 @@ const ROOT = 'src/views';
 // (correctness requirement: the memo must re-run when ctrlRows changes) which also matches this
 // ratchet's plain-text regex. Caught by independently recomputing the real count rather than
 // trusting a one-line mental diff -- this file's own standing rule.
-const CEILING = 141;
+// 2026-12-15: -2 -- at-a-glance.js's salesSec (Sales & Guest Counts tile) and the Store
+// Leaderboard's Sales tab both migrated off a direct `labInRange`/raw-row read onto the shared
+// metric-source.js's metricSumCoverage + vs-ly.js's matchedVsLY (the same "never filter raw rows
+// for a metric in a panel" standing rule, same bug class #54/#55 already fixed elsewhere in this
+// file). The removed hand-rolled vs-LY block's own `const labLY=(ds?.laborRows||[]).filter(...)`
+// was one real site; salesSec's useMemo dependency array also dropped its explicit
+// `ds?.laborRows` entry in favor of depending on `ds` directly (matchedVsLY/metricSumCoverage
+// read several ds fields now, not just laborRows, so the memo needs the whole object as a dep).
+// Both are genuine removals, not a false-positive drop -- see
+// dispatch-at-a-glance-sales-auto-first-2026-12-15.test.js for the regression coverage.
+const CEILING = 139;
 
 const PATTERN = /\bds\??\.(laborRows|ctrlRows|opsRows)\b/g;
 
