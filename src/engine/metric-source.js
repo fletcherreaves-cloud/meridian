@@ -78,7 +78,9 @@
 //
 // This is the single source of truth for the ordering rule, and metric-source-order.test.js
 // asserts against it: no chain may place a manual stream ahead of an auto one.
-export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualDailyRows']);
+// opsSalesRows (ops_sales_daily, 2026-12-15) is the Operations Report's Sales sheet -- the same owner-uploaded
+// workbook as opsRows/ctrlRows (email handler or manual upload), so it is classified with them.
+export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'opsSalesRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualDailyRows']);
 
 import { lifelenzDayComplete } from './lifelenz-dar-daily.js';
 
@@ -96,12 +98,20 @@ export const METRIC_SOURCES = {
   // memory/finding-lifelenz-dar-schema-2026-11-17.md's Phase 3 section for the full table).
   // Ordered after qsrActSummaryRows (the longer-standing, richer auto source) and before
   // laborRows (manual, last-resort) per the standing auto-before-manual rule.
-  sales:     { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'sales'], ['qsrActSummaryRows', 'allNetSales'], ['lifelenzDarDailyRows', 'netSales'], ['laborRows', 'sales'], ['darManualDailyRows', 'sales']] },
+  // opsSalesRows (2026-12-15, owner-requested: "lots of great data there to be saved and used") sits right
+  // behind the DAR as a per-metric SETTLED-FIRST-style exception (same shape as cashOSPct/laborPct): it is the
+  // Operations Report's own Product Sales / STW GC, exact by definition, and it must outrank the LifeLenz DAR
+  // stand-in, which measured two defects (zero-filled missing hours on a row-count-"complete" day; transactions
+  // +1.9% over STW GC). It does NOT lead the DAR: the DAR matched the report within 0.19% on 99% of store-days
+  // and exactly on GC, and its few outlier store-days are already snapped to the report by loadQsrActSummary's
+  // reconcile (which prefers this very table). So it fills days the DAR lacks and ranks above LifeLenz/manual.
+  sales:     { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'sales'], ['qsrActSummaryRows', 'allNetSales'], ['opsSalesRows', 'sales'], ['lifelenzDarDailyRows', 'netSales'], ['laborRows', 'sales'], ['darManualDailyRows', 'sales']] },
   // lifelenzDarDailyRows.transactions added 2026-11-18 — owner decision: use LifeLenz DAR for
   // the metrics it covers as-is (practicality over a full per-field reconciliation project,
   // unlike `sales` above which got the real measurement first). A UI disclaimer covers the
   // resulting small variance against QSRSoft. See memory/finding-lifelenz-dar-schema-2026-11-17.md.
-  gc:        { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'gc'], ['glimpseRows', 'gc'], ['lifelenzDarDailyRows', 'transactions'], ['laborRows', 'gc'], ['darManualDailyRows', 'gc']] },
+  // (opsSalesRows: STW GC from the Operations Report -- same placement/reasoning as `sales` above.)
+  gc:        { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'gc'], ['opsSalesRows', 'gc'], ['glimpseRows', 'gc'], ['lifelenzDarDailyRows', 'transactions'], ['laborRows', 'gc'], ['darManualDailyRows', 'gc']] },
   // Projected (plan) guests / sales per day — QSRSoft's own forecast (DAR proj_total_transactions
   // / proj_sales_dollars). The "what the store should deliver" baseline. projSales drives the
   // One-Pager GC/sales-to-plan opportunity ($ shortfall vs plan — bounded + sane).

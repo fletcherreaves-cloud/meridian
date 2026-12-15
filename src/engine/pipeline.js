@@ -10,7 +10,7 @@ import { parseInventoryData, parseOnHandData, parseVarianceData } from '../parse
 import { STORE_STAFF, CONTACTS } from '../features/morning-brief.js';
 import { localityOf } from './locality.js';
 import { fPct, f$ } from '../utils/fmt.js';
-import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor, lastDateFromFilename } from '../parsers/index.js';
+import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseOpsSalesData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor, lastDateFromFilename } from '../parsers/index.js';
 import { saveMonthlyTargets, saveYearlyTargets } from '../lib/supabase.js';
 import { resolveLaborTarget } from './labor-basis.js';
 import { tolStatusesForStore } from './tolerance-status.js';
@@ -100,7 +100,7 @@ function _saveYearlyTargetsAsync(yearly,filename){
 }
 
 function buildDS(workbooks){
-  const ds={laborRows:[],opsRows:[],ctrlRows:[],weatherRows:[],inventoryRows:[],
+  const ds={laborRows:[],opsRows:[],opsSalesRows:[],ctrlRows:[],weatherRows:[],inventoryRows:[],
     peaksSvcRows:[],peaksSalesRows:[],auditRows:[],fobRows:[],trendsRows:[],
     wasteRows:[],    // qsr_waste — #209 lazy-fill only, never eager (see metric-source.js)
     coachingCycles:[], // coaching_cycles — #208, eager (small table, see App.js _stCoachingCycles)
@@ -741,6 +741,7 @@ function mergeDS(existing, wb, type, filename) {
     laborRows:     [...existing.laborRows],
     opsRows:       [...existing.opsRows],
     ctrlRows:      [...existing.ctrlRows],
+    opsSalesRows:  [...(existing.opsSalesRows||[])],
     weatherRows:   [...existing.weatherRows],
     peaksSvcRows:  [...(existing.peaksSvcRows||[])],
     peaksSalesRows:[...(existing.peaksSalesRows||[])],
@@ -952,6 +953,9 @@ function mergeDS(existing, wb, type, filename) {
       catch(e){console.warn('[McForecast] Sales sheet parse error:',e.message);}
       try{ds.opsRows.push(...parseOpsData(wb,null,_toDate));}
       catch(e){console.warn('[McForecast] Service sheet parse error:',e.message);}
+      // Sales sheet -> ops_sales_daily (daily rows only; the parser returns [] for a period summary).
+      try{if(!ds.opsSalesRows)ds.opsSalesRows=[];ds.opsSalesRows.push(...parseOpsSalesData(wb));}
+      catch(e){console.warn('[McForecast] Sales sheet (ops_sales_daily) parse error:',e.message);}
       try{const ctr=parseCtrlData(wb,null,_toDate);if(ctr&&ctr.length)ds.ctrlRows.push(...ctr);}
       catch(e){console.warn('[McForecast] Controls sheet parse error:',e.message);}
       try{ds.fobRows.push(...parseFOBData(wb,null,_toDate,_fromDate));}

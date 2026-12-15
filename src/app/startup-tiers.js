@@ -48,7 +48,7 @@ export const T2_BACKGROUND_STAGES = new Set(Object.keys(T2_BACKGROUND_STAGE_KEYS
 // apply on top of.
 export function makeEmptyDsShell() {
   return {
-    laborRows: [], opsRows: [], ctrlRows: [], fobRows: [], auditRows: [],
+    laborRows: [], opsRows: [], opsSalesRows: [], ctrlRows: [], fobRows: [], auditRows: [],
     peaksSvcRows: [], peaksSalesRows: [], daypartActivityRows: [], darRows: [],
     pmixData: {}, weatherRows: [], trendsRows: [], inventoryRows: [], onHandRows: [], varianceRows: [], records: {},
     glimpseRows: [], cashRows: [], salesLedgerRows: [], exceptionRows: [], schedRows: [], qsrActSummaryRows: [],

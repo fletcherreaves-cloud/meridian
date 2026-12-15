@@ -19,7 +19,8 @@ import * as XLSX from 'xlsx';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
+import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
+import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
 // 2026-12-15 (dispatch, production data check): reused, not reimplemented — same precedent as
@@ -159,6 +160,8 @@ export function mapOpsRows(r) {
     updated_at: new Date().toISOString(),
   };
 }
+// ops_sales_daily (the Operations Report SALES sheet) -- one shared mapping (src/lib/ops-sales-map.js).
+export function mapOpsSalesRows(r) { return opsSalesRowToDb(r, 'ops_report_email'); }
 export function mapCtrlRows(r) {
   return {
     loc: normLoc(r.loc), date: ymd(r.date),
@@ -590,6 +593,13 @@ async function main() {
         const cn = await upsertRows('ctrl_rows', ctrlRows, 'loc,date');
         summary.ctrl_rows = (summary.ctrl_rows || 0) + cn;
         if (DEBUG) console.log(`  ✓ ${p.filename} → ctrl_rows: ${cn} row(s)`);
+        // Sales sheet (Product Sales / All Net Sales / STW GC + LY + channels) -> ops_sales_daily, same
+        // workbook, same daily-only guard (parseOpsSalesData returns [] for a period summary). Written
+        // BEFORE this change nowhere: the sheet was only parsed client-side by parseLaborData.
+        const salesRows = (parseOpsSalesData(wb) || []).map(mapOpsSalesRows);
+        const sn = await upsertRows('ops_sales_daily', salesRows, 'tenant_id,loc,date');
+        summary.ops_sales_daily = (summary.ops_sales_daily || 0) + sn;
+        if (DEBUG) console.log(`  ✓ ${p.filename} → ops_sales_daily: ${sn} row(s)`);
       }
       // dar-manual additionally dual-writes the SAME rows into the pre-existing dar_rows table
       // (task #53, 2026-12-03): qsr_dar_manual and dar_rows turned out to be the identical
