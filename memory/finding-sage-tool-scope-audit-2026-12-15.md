@@ -1,7 +1,7 @@
 # SAGE tool scope audit — does every data tool enforce store scope on the SERVER? (2026-12-15)
 
 Owner ask: *"before SAGE opens to Supervisor level and up, confirm that every SAGE data tool enforces store scope on the server, not just in the prompt."*
-Method: read every entry of `TOOLS` and its branch in `runTool` in `supabase/functions/sage-chat/index.ts`, plus the scope derivation in `Deno.serve`. **Read-only audit of the code; no live DB / REST access was used** (none was available), so every statement below is about what the code does, not about what a live row contains. PR: v6.162.
+Method: read every entry of `TOOLS` and its branch in `runTool` in `supabase/functions/sage-chat/index.ts`, plus the scope derivation in `Deno.serve`. **Read-only audit of the code; no live DB / REST access was used** (none was available), so every statement below is about what the code does, not about what a live row contains. PR: v6.165.
 
 No frontmatter on purpose: `scripts/sage-memory-ingest.mjs` skips files without a `sensitivity:` field, so this security write-up is never ingested into SAGE's own `search_project_memory`.
 

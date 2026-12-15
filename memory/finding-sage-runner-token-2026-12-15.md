@@ -1,6 +1,6 @@
 # SAGE scheduled runs: from a human account to a single-purpose machine token (2026-12-15)
 
-Owner ask: *"Scheduled SAGE runs sign in with an email and password stored as GitHub secrets (SAGE_RUNNER_EMAIL / SAGE_RUNNER_PASSWORD). Replace this with a server-side service credential or a scoped token that can only do what the scheduled runs need. Then rotate that account's password and remove it from GitHub."* PR: v6.162 (agent-authored; **the deploy, secrets and rotation below are the coordinator's steps — nothing here was run**).
+Owner ask: *"Scheduled SAGE runs sign in with an email and password stored as GitHub secrets (SAGE_RUNNER_EMAIL / SAGE_RUNNER_PASSWORD). Replace this with a server-side service credential or a scoped token that can only do what the scheduled runs need. Then rotate that account's password and remove it from GitHub."* PR: v6.165 (agent-authored; **the deploy, secrets and rotation below are the coordinator's steps — nothing here was run**).
 
 No frontmatter on purpose (never ingested into `sage_memory_kb`).
 
