@@ -183,7 +183,9 @@ describe('managerResponseTimeReportCsvRows', () => {
     const report = { slowHoursThreshold: 72, count: 2, overallAvgHours: 52, overallMedianHours: 52, byApprover: [{ approverId: 'admin1', count: 2, avgHours: 52, medianHours: 52, maxHours: 100, slowCount: 1 }] };
     const { headers, rows } = managerResponseTimeReportCsvRows(report, { nameOf: id => ({ admin1: 'Admin One' }[id] || id) });
     expect(headers[0]).toBe('Approver');
-    expect(rows[0]).toEqual(['Admin One', 2, 52, 52, 100, 1]);
+    // Updated 2026-12-14/15 (JTC + Job Title columns dispatch) -- two trailing '' columns (no
+    // jobTitleCodeByPersonId/roleByPersonId supplied here).
+    expect(rows[0]).toEqual(['Admin One', 2, 52, 52, 100, 1, '', '']);
     expect(rows[1][0]).toBe('TOTAL / overall');
   });
 });
@@ -199,15 +201,17 @@ describe('inviteAcceptanceReportCsvRows / payrollManualEntryListCsvRows / timeOf
   it('payrollManualEntryListCsvRows includes the chosen pay period and a flat row per request', () => {
     const list = { periodStart: '2026-12-01', periodEnd: '2026-12-14', count: 1, rows: [{ personId: 'p1', loc: '3708', bucket: 'vacation', daysRequested: 2, startDate: '2026-12-05', endDate: '2026-12-06', requestedAt: '2026-11-20T10:00:00Z' }] };
     const { rows } = payrollManualEntryListCsvRows(list, { nameOf: () => 'Alice', storeLabelOf: l => `Store ${l}`, bucketLabelOf: b => b, policies: null });
-    expect(rows[0]).toEqual(['Alice', 'Store 3708', 'vacation', '2 days', '2026-12-05', '2026-12-06', '2026-11-20']);
+    // Updated 2026-12-14/15 (JTC + Job Title columns dispatch) -- two trailing '' columns.
+    expect(rows[0]).toEqual(['Alice', 'Store 3708', 'vacation', '2 days', '2026-12-05', '2026-12-06', '2026-11-20', '', '']);
     expect(rows.some(r => String(r[0]).includes('Pay period'))).toBe(true);
   });
 
   it('timeOffAtRiskReportCsvRows lists each at-risk person plus a TOTAL row', () => {
     const report = { atRisk: [{ personId: 'p1', loc: '3708', available: 5, atRiskDays: 5 }, { personId: 'p2', loc: null, available: 2, atRiskDays: 2 }], carryoverRule: 'use_it_or_lose_it' };
     const { rows } = timeOffAtRiskReportCsvRows(report, { nameOf: id => ({ p1: 'Alice', p2: 'Bob' }[id] || id), storeLabelOf: l => `Store ${l}` });
-    expect(rows[0]).toEqual(['Alice', 'Store 3708', 5, 5]);
-    expect(rows[1]).toEqual(['Bob', 'District/patch', 2, 2]);
+    // Updated 2026-12-14/15 (JTC + Job Title columns dispatch) -- two trailing '' columns.
+    expect(rows[0]).toEqual(['Alice', 'Store 3708', 5, 5, '', '']);
+    expect(rows[1]).toEqual(['Bob', 'District/patch', 2, 2, '', '']);
     expect(rows.find(r => r[0] === 'TOTAL')[3]).toBe(7);
   });
 });

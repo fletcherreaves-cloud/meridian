@@ -9,14 +9,21 @@
 // jobCodeTable/avgHoursPerDayByPersonId) must behave byte-identical to before -- covered by the
 // first describe block below, which re-asserts dispatch-timeoff-admin-reports-r2-2026-12-13's own
 // fixture and expectation verbatim.
+//
+// ⚠️ Updated 2026-12-14/15 (follow-on dispatch, JTC + Job Title columns) -- the header/row SHAPE
+// itself changed (7 columns -> 9, 'JTC'/'Job Title' appended) by that dispatch's own explicit
+// instruction ("Add JTC + Job Title ... as two new columns"), so the old byte-for-byte 7-column
+// assertions below were updated to the new 9-column shape. The original intent of this file (the
+// trailing-average substitution logic in columns 0-6 is unaffected by anything in that dispatch)
+// is preserved -- only the column-COUNT assertions changed, and only because the real shape did.
 import { describe, it, expect } from 'vitest';
 import { payrollManualEntryListCsvRows } from '../engine/time-off.js';
 
 describe('payrollManualEntryListCsvRows -- backward compatibility (no new options passed)', () => {
-  it('matches pre-dispatch behavior exactly when none of the new options are supplied', () => {
+  it('matches pre-dispatch behavior exactly when none of the new options are supplied (plus two new blank JTC/Job Title columns)', () => {
     const list = { periodStart: '2026-12-01', periodEnd: '2026-12-14', count: 1, rows: [{ personId: 'p1', loc: '3708', bucket: 'vacation', daysRequested: 2, startDate: '2026-12-05', endDate: '2026-12-06', requestedAt: '2026-11-20T10:00:00Z' }] };
     const { rows } = payrollManualEntryListCsvRows(list, { nameOf: () => 'Alice', storeLabelOf: l => `Store ${l}`, bucketLabelOf: b => b, policies: null });
-    expect(rows[0]).toEqual(['Alice', 'Store 3708', 'vacation', '2 days', '2026-12-05', '2026-12-06', '2026-11-20']);
+    expect(rows[0]).toEqual(['Alice', 'Store 3708', 'vacation', '2 days', '2026-12-05', '2026-12-06', '2026-11-20', '', '']);
   });
 });
 
@@ -88,11 +95,24 @@ describe('payrollManualEntryListCsvRows -- real trailing average wiring (owner a
     expect(hourlyRow[3]).not.toContain('trailing avg');
   });
 
-  it('column count/shape is unchanged -- same 7 headers regardless of whether the new options are passed', () => {
+  it('column count/shape is unchanged across every combination of these options (always 9 headers, JTC + Job Title trailing)', () => {
     const { headers } = payrollManualEntryListCsvRows(list, {
       nameOf: id => id, storeLabelOf: l => `Store ${l}`, bucketLabelOf: b => b, policies,
       jobTitleCodeByPersonId, avgHoursPerDayByPersonId,
     });
-    expect(headers).toEqual(['Name', 'Location', 'Type', 'Amount', 'Start', 'End', 'Requested']);
+    expect(headers).toEqual(['Name', 'Location', 'Type', 'Amount', 'Start', 'End', 'Requested', 'JTC', 'Job Title']);
+  });
+
+  it('JTC + Job Title (owner ask, 2026-12-14/15) resolve from the real benefit-guide mapping for both rows', () => {
+    const { rows } = payrollManualEntryListCsvRows(list, {
+      nameOf: id => id, storeLabelOf: l => `Store ${l}`, bucketLabelOf: b => b, policies,
+      jobTitleCodeByPersonId, avgHoursPerDayByPersonId,
+    });
+    const hourlyRow = rows.find(r => r[0] === 'hourly-1');
+    const salariedRow = rows.find(r => r[0] === 'salaried-1');
+    expect(hourlyRow[7]).toBe('00647');
+    expect(hourlyRow[8]).toBe('Certified Shift Manager');
+    expect(salariedRow[7]).toBe('00845');
+    expect(salariedRow[8]).toBe('Salaried Assistant Manager (FT/Open Availability)');
   });
 });

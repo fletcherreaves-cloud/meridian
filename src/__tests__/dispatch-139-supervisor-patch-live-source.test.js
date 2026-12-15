@@ -132,12 +132,16 @@ describe('#139 LocationSelector progressive mode — activePatchId agrees with t
       // in this FL state) — the assertion is about which one is ACTIVE for the selected store.
       expect(maryBtn).toBeTruthy();
       expect(bradBtn).toBeTruthy();
-      // Mary's pill is the ACTIVE one (amber-highlighted) for the selected store, and Brad's is
-      // not — matching value:{level:'store',id:REASSIGNED_LOC} resolving to her patch via
-      // tree.patches (the fix under test), not the pre-fix static invOrgCoords[loc].sup read
-      // that would have kept Brad's pill highlighted here instead.
-      expect(maryBtn.style.color).toBe('var(--amber)');
-      expect(bradBtn.style.color).not.toBe('var(--amber)');
+      // Mary's pill is the ACTIVE one (solid-fill highlighted) for the selected store, and
+      // Brad's is not — matching value:{level:'store',id:REASSIGNED_LOC} resolving to her patch
+      // via tree.patches (the fix under test), not the pre-fix static invOrgCoords[loc].sup read
+      // that would have kept Brad's pill highlighted here instead. Checks the raw `style`
+      // attribute for the shared active-pill fill token (`var(--accent`, Daybreak solid-fill
+      // conversion, 2026-12-15 — see dispatch-location-selector-pill-solid-fill-2026-12-15.test.js)
+      // rather than the specific color literal, which changed with that conversion; the real
+      // contract this test guards — which ONE pill reads as active — is unaffected by it.
+      expect(maryBtn.getAttribute('style')).toMatch(/var\(--accent/);
+      expect(bradBtn.getAttribute('style')).not.toMatch(/var\(--accent/);
     } finally {
       act(() => { root.unmount(); });
       container.remove();

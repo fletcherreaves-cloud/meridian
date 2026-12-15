@@ -50,7 +50,7 @@ import {
   daysRequested, isValidPartialDays, roleLevel, teamCalendarMonth, timeOffUtilizationReport, timeOffReportCsvRows,
   timeOffBalanceDetailRows, timeOffDetailReport, timeOffDetailReportCsvRows,
   timeOffComprehensiveReport, timeOffComprehensiveReportRows,
-  inviteAcceptanceReport, payrollManualEntryList, currentOpenPayPeriod,
+  inviteAcceptanceReport, payrollManualEntryList, currentOpenPayPeriod, recentPayPeriodsFromAnchor,
   inviteAcceptanceReportCsvRows, payrollManualEntryListCsvRows,
   timeOffAtRiskReportCsvRows, timeOffAdminActionReport, timeOffAdminActionReportCsvRows,
   managerResponseTimeReport, managerResponseTimeReportCsvRows,
@@ -63,7 +63,7 @@ import {
 } from '../engine/time-off.js';
 import {
   autoGrantForRosterRow, grantTableSummary, benefitTierSummaryRows, jobCodeTableFromTiers, roleTableFromTiers, scheduleTextOf,
-  GRANT_TABLE_BY_JOB_CODE,
+  GRANT_TABLE_BY_JOB_CODE, resolveJobTitleDisplay,
 } from '../engine/time-off-grants.js';
 import { avgHoursPerDayByGeid, classifyAndAverage } from '../engine/payroll-hours.js';
 import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
@@ -4326,6 +4326,11 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
         div({ style: { fontWeight: 700, fontSize: 13 } }, 'Carryover & proration'),
         div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, carryoverText),
         div({ style: { fontSize: 12.5, color: 'var(--text2)' } }, prorationText),
+        // Payroll start date anchor (owner ask, 2026-12-14/15) -- read-only mirror of the
+        // editable field below, same "every other field in this tab already shows both views"
+        // convention.
+        div({ style: { fontSize: 11.5, color: 'var(--text3)' } },
+          `Payroll start date (anchor): ${p.payrollStartDate ? fmtDate(p.payrollStartDate) : '—'}`),
         // Per-bucket, 2026-12-09 (was one flat "Display units: ..." line) -- same UNIT_BUCKETS
         // list and displayUnitLabel()/the bucket's own hoursPerDay the editable Settings block
         // below now uses, so a read-only viewer sees the SAME per-bucket truth an admin can edit.
@@ -4569,6 +4574,25 @@ export function AdminGrantCarryoverTab({ policies, onChanged, benefitTiers = [],
             { id: 'prorated_by_day', label: 'Prorated by day' },
           ],
         })),
+
+      // Payroll start date anchor (owner ask, 2026-12-14/15: "Need to add to Time Off Settings a
+      // payroll start date. Use one payroll start date range (ask input for one complete 2 week
+      // cycle) and populate the dropdown for recent pay periods based on that. continue to allow
+      // the custom start and end entry as well.") -- a single reference date, admin-entered once,
+      // that recentPayPeriodsFromAnchor() (engine/time-off.js) walks forward/backward from in
+      // exact 14-day steps to generate a "Jump to a recent pay period" dropdown wherever the real
+      // QSRSoft-sourced one (loadQsrPayPeriods/currentOpenPayPeriod) isn't visible to this
+      // account -- see AdminPayrollEntryTab, below, for the actual wiring. This is deliberately
+      // additive: the real period list still wins whenever it has rows, and the plain manual
+      // Start/End date inputs are never removed either way.
+      div({ style: { borderTop: '.5px solid var(--bdr)', paddingTop: 12 } },
+        div({ style: { fontWeight: 700, fontSize: 13, marginBottom: 4 } }, 'Payroll'),
+        div({ style: { fontSize: 11.5, color: 'var(--text3)', marginBottom: 8, maxWidth: 480 } },
+          'Enter the start date of any one complete, known pay period -- the app uses it to work out recent period boundaries automatically, wherever the real QSRSoft-confirmed periods aren\'t available.'),
+        div({ style: { maxWidth: 220 } },
+          lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Payroll start date (anchor)'),
+          h('input', { type: 'date', value: form.payrollStartDate || '', onChange: e => setForm({ ...form, payrollStartDate: e.target.value || null }),
+            style: { width: '100%', padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' } }))),
 
       // Display units (owner ask, 2026-12-07: "allow for it to be set by admin in settings" --
       // deliberately admin-settable rather than derived from a benefits/policy document, since
@@ -5008,6 +5032,24 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   const [showAllEmployees, setShowAllEmployees] = useState(false);
   useEffect(() => { setShowAllEmployees(false); }, [scopeValue, individualPersonId]);
   const year = YEAR();
+  // JTC + Job Title (owner ask, 2026-12-14/15: "add the Job Title Code of the employee (JTC) and
+  // Job Title if we know it, else, list job title for supervisors and above... to Payroll Entry
+  // report and other reports as well") -- computed once here and threaded into every report tab
+  // below that lists individuals by name, so they all resolve a person's job title the exact same
+  // way (resolveJobTitleDisplay(), time-off-grants.js) rather than drifting into N copies of the
+  // same fallback rule. `jobCodeTable` reuses the same admin-managed-tiers-over-hardcoded-fallback
+  // convention every other benefit-tier consumer in this file already uses.
+  const jtJobCodeTable = useMemo(() => benefitTiers.length ? jobCodeTableFromTiers(benefitTiers) : GRANT_TABLE_BY_JOB_CODE, [benefitTiers]);
+  const jtJobTitleCodeByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r.jobTitleCode);
+    return m;
+  }, [profileRosterDates]);
+  const jtRoleByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const r of roster) if (r.personId) m.set(r.personId, r.role);
+    return m;
+  }, [roster]);
   // Falls back to profilesById (owner report, live, 2026-12-07: the at-risk CSV/screen list
   // showed a raw uuid for the owner's own account) -- admin/owner roles are deliberately excluded
   // from `roster` (buildEligibleRoster's own ELIGIBLE_ROLES), so a balance row that belongs to
@@ -5208,7 +5250,10 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
   // utilities, same busy-state convention, its own pdfStatus so the two PDF buttons never fight
   // over one spinner.
   function doExportBalanceDetailCsv() {
-    const { headers, rows } = timeOffBalanceDetailRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    const { headers, rows } = timeOffBalanceDetailRows(report, {
+      nameOf, storeLabelOf, generatedAt: new Date().toLocaleString(),
+      jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
+    });
     exportReportCSV({ filename: `time-off-balances-detail_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`, headers, rows });
   }
   const [detailPdfStatus, setDetailPdfStatus] = useState('idle');
@@ -5216,7 +5261,10 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     setDetailPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = timeOffBalanceDetailRows(report, { nameOf, storeLabelOf, generatedAt });
+      const { headers, rows } = timeOffBalanceDetailRows(report, {
+        nameOf, storeLabelOf, generatedAt,
+        jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
+      });
       await exportReportPDF({
         filename: `time-off-balances-detail_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`,
         title: 'Time Off Balances Report', subtitle: `${scopeLabel} · FY${year} · Generated ${generatedAt}`, headers, rows,
@@ -5335,12 +5383,15 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     }),
     section === 'comprehensive' && h(AdminComprehensiveReportTab, {
       report: comprehensiveReport, nameOf, storeLabelOf, scopeLabel, year, carryoverNote, onOpenPerson,
+      jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
     }),
     section === 'atrisk' && h(AdminAtRiskTab, {
       report, nameOf, storeLabelOf, scopeLabel, scopeNoun, carryoverNote, year, onOpenPerson,
+      jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
     }),
     section === 'responsetime' && h(AdminResponseTimeTab, {
       requests, auditLog: detailAuditLog, loadingLog: loadingDetailLog, nameOf,
+      jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null, scopeLabel,
     }),
     section === 'coverage' && h(AdminCoverageRiskTab, {
@@ -5536,13 +5587,14 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     ),
     section === 'detail' && h(AdminDetailReportTab, {
       requests, auditLog: detailAuditLog, loadingLog: loadingDetailLog, nameOf, storeLabelOf,
+      jobTitleCodeByPersonId: jtJobTitleCodeByPersonId, jobCodeTable: jtJobCodeTable, roleByPersonId: jtRoleByPersonId,
       scopeLocs: individualPersonId ? null : scopeLocs, scopePersonId: individualPersonId || null,
       scopeLabel, onOpenPerson,
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
     section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson }),
-    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers }),
+    section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
     section === 'adminactions' && h(AdminActionAuditTab, {
       requests, roster, nameOf, storeLabelOf, onOpenPerson,
@@ -5559,11 +5611,14 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
 // dispatch's own framing: this component is presentation + export only, reusing the exact same
 // `report` AdminReportsTab already computes for Balances Report, scoped the same way (shared
 // scope card) -- the two tabs can never disagree on who is at risk.
-function AdminAtRiskTab({ report, nameOf, storeLabelOf, scopeLabel, scopeNoun, carryoverNote, year, onOpenPerson }) {
+function AdminAtRiskTab({ report, nameOf, storeLabelOf, scopeLabel, scopeNoun, carryoverNote, year, onOpenPerson, jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null }) {
   const generatedOn = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const fileBase = `time-off-at-risk_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+  function jobTitleFor(personId) {
+    return resolveJobTitleDisplay({ jobTitleCode: jobTitleCodeByPersonId?.get(personId), jobCodeTable, role: roleByPersonId?.get(personId) });
+  }
   function doExportCsv() {
-    const { headers, rows } = timeOffAtRiskReportCsvRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    const { headers, rows } = timeOffAtRiskReportCsvRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString(), jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
   const [pdfStatus, setPdfStatus] = useState('idle');
@@ -5571,7 +5626,7 @@ function AdminAtRiskTab({ report, nameOf, storeLabelOf, scopeLabel, scopeNoun, c
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = timeOffAtRiskReportCsvRows(report, { nameOf, storeLabelOf, generatedAt });
+      const { headers, rows } = timeOffAtRiskReportCsvRows(report, { nameOf, storeLabelOf, generatedAt, jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
       await exportReportPDF({
         filename: fileBase, title: 'At Risk of Forfeiture', subtitle: `${scopeLabel} · FY${year} · Generated ${generatedAt}`, headers, rows,
       });
@@ -5607,20 +5662,25 @@ function AdminAtRiskTab({ report, nameOf, storeLabelOf, scopeLabel, scopeNoun, c
       : card(div(null,
           div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 12.5, borderBottom: '.5px solid var(--bdr)' } },
             `Who -- ${report.atRiskCount} ${report.atRiskCount === 1 ? 'person' : 'people'}`),
-          div({ style: { display: 'flex', flexDirection: 'column' } }, report.atRisk.map((p, idx) =>
-            btn({
-              key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
-              style: {
-                display: 'grid', gridTemplateColumns: '1.6fr 1.4fr auto', gap: 12, alignItems: 'center', width: '100%',
-                padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
-                borderBottom: idx < report.atRisk.length - 1 ? '.5px solid var(--bdr)' : 'none',
-                cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+          div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
+            div({ style: { display: 'flex', flexDirection: 'column', minWidth: 720 } }, report.atRisk.map((p, idx) => {
+              const { jtc, jobTitle } = jobTitleFor(p.personId);
+              return btn({
+                key: p.personId, onClick: () => onOpenPerson && onOpenPerson(p.personId), type: 'button',
+                style: {
+                  display: 'grid', gridTemplateColumns: '1.4fr 1.1fr auto .6fr 1fr', gap: 12, alignItems: 'center', width: '100%',
+                  padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+                  borderBottom: idx < report.atRisk.length - 1 ? '.5px solid var(--bdr)' : 'none',
+                  cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
+                },
               },
-            },
-              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
-              span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
-              span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', whiteSpace: 'nowrap' } }, `${p.atRiskDays.toFixed(1)} day${p.atRiskDays === 1 ? '' : 's'}`),
-            ))))),
+                span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
+                span({ style: { fontSize: 12, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
+                span({ style: { fontSize: 12.5, fontWeight: 700, color: 'var(--warn)', whiteSpace: 'nowrap' } }, `${p.atRiskDays.toFixed(1)} day${p.atRiskDays === 1 ? '' : 's'}`),
+                span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, jtc || '—'),
+                span({ style: { fontSize: 12, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, jobTitle || '—'),
+              );
+            }))))),
   );
 }
 
@@ -5676,7 +5736,10 @@ function _calendarGridHTML(month, monthLabel, nameOf, storeLabelOf) {
     `<tbody>${bodyRows}</tbody></table>`;
 }
 
-function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLabelOf, scopeLocs, scopePersonId, scopeLabel, onOpenPerson }) {
+function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLabelOf, scopeLocs, scopePersonId, scopeLabel, onOpenPerson, jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null }) {
+  function jobTitleFor(personId) {
+    return resolveJobTitleDisplay({ jobTitleCode: jobTitleCodeByPersonId?.get(personId), jobCodeTable, role: roleByPersonId?.get(personId) });
+  }
   const [statusFilter, setStatusFilter] = useState(_DETAIL_STATUS_OPTIONS.map(o => o.id));
   const toggleStatus = id => setStatusFilter(cur => cur.includes(id) ? cur.filter(s => s !== id) : [...cur, id]);
   // View mode (owner ask, 2026-12-07: "a calendar report with options to print tabular or
@@ -5710,14 +5773,14 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
   const fileBase = `time-off-detail_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
 
   function doExportCsv() {
-    const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt: new Date().toLocaleString() });
+    const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt: new Date().toLocaleString(), jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
   async function doExportPdf() {
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt });
+      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt, jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
       await exportReportPDF({ filename: fileBase, title: 'Time Off Detail', subtitle: `${scopeLabel} · Generated ${generatedAt}`, headers, rows });
     } finally {
       setPdfStatus('idle');
@@ -5730,14 +5793,14 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
     const generatedAt = new Date().toLocaleString();
     const subtitle = `${scopeLabel} · Generated ${generatedAt}`;
     if (viewMode === 'table') {
-      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt });
+      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt, jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
       printReportHTML({ title: 'Time Off Detail', subtitle, headers, rows });
       return;
     }
     const calHtml = _calendarGridHTML(calMonth, calMonthLabel, nameOf, storeLabelOf);
     let bodyHtml = `<h1 style="font-size:18px;margin:0 0 4px">Time Off Detail</h1><p style="color:#666;font-size:10px;margin:0 0 10px">${_escHtml(subtitle)}</p>${calHtml}`;
     if (viewMode === 'combo') {
-      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt });
+      const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf, storeLabelOf, bucketLabelOf, generatedAt, jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
       bodyHtml += `<table style="border-collapse:collapse;width:100%;font-size:10px;margin-top:18px">` +
         `<thead><tr>${headers.map(hd => `<th style="background:#f5bc00;color:#111;padding:5px 8px;text-align:left">${_escHtml(hd)}</th>`).join('')}</tr></thead>` +
         `<tbody>${rows.map(r => `<tr>${r.map(c => `<td style="border:1px solid #ddd;padding:4px 8px">${_escHtml(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
@@ -5747,15 +5810,16 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
 
   const tableSection = loadingLog ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Loading decision history…')
     : !report.rows.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'No requests match this scope and status filter.')
-    : card(div({ style: { display: 'flex', flexDirection: 'column' } }, report.rows.map((r, idx) => {
+    : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } }, div({ style: { display: 'flex', flexDirection: 'column', minWidth: 880 } }, report.rows.map((r, idx) => {
         const statusOpt = _DETAIL_STATUS_OPTIONS.find(o => o.id === r.status);
         const decidedByText = r.status === 'cancelled'
           ? (r.cancelledBySelf == null ? '—' : r.cancelledBySelf ? 'Self (employee)' : (r.decidedByActorId ? nameOf(r.decidedByActorId) : 'Someone else'))
           : (r.decidedByActorId ? nameOf(r.decidedByActorId) : '—');
+        const { jtc, jobTitle } = jobTitleFor(r.personId);
         return btn({
           key: r.id, onClick: () => onOpenPerson && onOpenPerson(r.personId), type: 'button',
           style: {
-            display: 'grid', gridTemplateColumns: '1.3fr .8fr .8fr .8fr 1.3fr .9fr 1.1fr', gap: 10, alignItems: 'center', width: '100%',
+            display: 'grid', gridTemplateColumns: '1.1fr .7fr .7fr .7fr 1.1fr .8fr .9fr .6fr .8fr', gap: 10, alignItems: 'center', width: '100%',
             padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
             borderBottom: idx < report.rows.length - 1 ? '.5px solid var(--bdr)' : 'none',
             cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
@@ -5769,8 +5833,10 @@ function AdminDetailReportTab({ requests, auditLog, loadingLog, nameOf, storeLab
           span({ style: { fontSize: 11, color: 'var(--text3)', whiteSpace: 'nowrap' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
           div({ style: { fontSize: 11, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
             decidedByText + (r.denyReason ? ` · "${r.denyReason}"` : '')),
+          span({ style: { fontSize: 11, color: 'var(--text3)' } }, jtc || '—'),
+          span({ style: { fontSize: 11.5, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, jobTitle || '—'),
         );
-      })));
+      }))));
 
   const navBtnStyle = { width: 28, height: 28, borderRadius: 7, border: '.5px solid var(--bdr)', background: 'var(--surf2)', color: 'var(--text)', cursor: 'pointer', fontSize: 13, fontWeight: 700 };
   const DOW_1 = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -5853,13 +5919,16 @@ function fmtTurnaround(hours) {
 // never a second fetch of the identical rows. Scoped the same way as every other tab here (shared
 // scope card above); "slow" is a fixed 72h (3-day) threshold, same style threshold the engineered
 // forecast models elsewhere in this app use (named, not a magic number buried in a comparison).
-function AdminResponseTimeTab({ requests, auditLog, loadingLog, nameOf, scopeLocs, scopePersonId, scopeLabel }) {
+function AdminResponseTimeTab({ requests, auditLog, loadingLog, nameOf, scopeLocs, scopePersonId, scopeLabel, jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null }) {
   const report = useMemo(() => managerResponseTimeReport({ requests, auditLog, scopeLocs, scopePersonId }),
     [requests, auditLog, scopeLocs, scopePersonId]);
+  function jobTitleFor(personId) {
+    return resolveJobTitleDisplay({ jobTitleCode: jobTitleCodeByPersonId?.get(personId), jobCodeTable, role: roleByPersonId?.get(personId) });
+  }
 
   const fileBase = `time-off-manager-response-time_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
   function doExportCsv() {
-    const { headers, rows } = managerResponseTimeReportCsvRows(report, { nameOf, generatedAt: new Date().toLocaleString() });
+    const { headers, rows } = managerResponseTimeReportCsvRows(report, { nameOf, generatedAt: new Date().toLocaleString(), jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
   const [pdfStatus, setPdfStatus] = useState('idle');
@@ -5867,14 +5936,14 @@ function AdminResponseTimeTab({ requests, auditLog, loadingLog, nameOf, scopeLoc
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = managerResponseTimeReportCsvRows(report, { nameOf, generatedAt });
+      const { headers, rows } = managerResponseTimeReportCsvRows(report, { nameOf, generatedAt, jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
       await exportReportPDF({ filename: fileBase, title: 'Manager Response Time', subtitle: `${scopeLabel} · Generated ${generatedAt}`, headers, rows });
     } finally {
       setPdfStatus('idle');
     }
   }
 
-  const COLS = '1.6fr .9fr 1fr 1fr 1fr .9fr';
+  const COLS = '1.3fr .7fr .8fr .8fr .8fr .7fr .5fr .8fr';
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'Approver accountability · any scope'), h(PageTitle, null, 'Manager Response Time'),
@@ -5902,21 +5971,26 @@ function AdminResponseTimeTab({ requests, auditLog, loadingLog, nameOf, scopeLoc
       : !report.byApprover.length ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
           'No decided requests (approved or denied) in this scope yet.')
       : card(div(null,
-          div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 680,
+          div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 820,
             fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
-            span(null, 'Approver'), span(null, 'Decided'), span(null, 'Avg'), span(null, 'Median'), span(null, 'Slowest'), span(null, `>${report.slowHoursThreshold}h`)),
+            span(null, 'Approver'), span(null, 'Decided'), span(null, 'Avg'), span(null, 'Median'), span(null, 'Slowest'), span(null, `>${report.slowHoursThreshold}h`), span(null, 'JTC'), span(null, 'Job Title')),
           div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
-            report.byApprover.map((g, idx) => div({ key: g.approverId, style: {
-              display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 680,
-              borderBottom: idx < report.byApprover.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
-            } },
-              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(g.approverId)),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, g.count),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.avgHours)),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.medianHours)),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.maxHours)),
-              span({ style: { fontSize: 12.5, fontWeight: 700, color: g.slowCount ? 'var(--warn)' : 'var(--text3)' } }, g.slowCount || '—'),
-            )),
+            report.byApprover.map((g, idx) => {
+              const { jtc, jobTitle } = jobTitleFor(g.approverId);
+              return div({ key: g.approverId, style: {
+                display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 820,
+                borderBottom: idx < report.byApprover.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              } },
+                span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(g.approverId)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, g.count),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.avgHours)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.medianHours)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, fmtTurnaround(g.maxHours)),
+                span({ style: { fontSize: 12.5, fontWeight: 700, color: g.slowCount ? 'var(--warn)' : 'var(--text3)' } }, g.slowCount || '—'),
+                span({ style: { fontSize: 11, color: 'var(--text3)' } }, jtc || '—'),
+                span({ style: { fontSize: 11.5, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, jobTitle || '—'),
+              );
+            }),
           ))),
   );
 }
@@ -6107,20 +6181,23 @@ function AdminSnapshotTab({ requests, balances, policies, roster, scopeLocs, sco
 // `report` is timeOffComprehensiveReport()'s own result, computed once in AdminReportsTab
 // (same convention `report`/`detailReport` already use) -- this component is presentation only,
 // no new math.
-function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel, year, carryoverNote, onOpenPerson }) {
+function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel, year, carryoverNote, onOpenPerson, jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null }) {
   const [pdfStatus, setPdfStatus] = useState('idle');
   const generatedOn = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const fileBase = `time-off-pto-summary_FY${year}_${scopeLabel.replace(/[^A-Za-z0-9]+/g, '-')}`;
+  function jobTitleFor(personId) {
+    return resolveJobTitleDisplay({ jobTitleCode: jobTitleCodeByPersonId?.get(personId), jobCodeTable, role: roleByPersonId?.get(personId) });
+  }
 
   function doExportCsv() {
-    const { headers, rows } = timeOffComprehensiveReportRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString() });
+    const { headers, rows } = timeOffComprehensiveReportRows(report, { nameOf, storeLabelOf, generatedAt: new Date().toLocaleString(), jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
   async function doExportPdf() {
     setPdfStatus('busy');
     try {
       const generatedAt = new Date().toLocaleString();
-      const { headers, rows } = timeOffComprehensiveReportRows(report, { nameOf, storeLabelOf, generatedAt });
+      const { headers, rows } = timeOffComprehensiveReportRows(report, { nameOf, storeLabelOf, generatedAt, jobTitleCodeByPersonId, jobCodeTable, roleByPersonId });
       await exportReportPDF({
         filename: fileBase, title: 'PTO Summary',
         subtitle: `${scopeLabel} · FY${year} · Generated ${generatedAt}`, headers, rows,
@@ -6140,15 +6217,16 @@ function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel,
         report.deniedCount ? `${report.deniedCount} denial${report.deniedCount === 1 ? '' : 's'} on file this year` : null,
       ].filter(Boolean).join(' · ') + ' -- review before days are forfeited or a pattern needs addressing.';
 
-  const COLS = '1.5fr 1.1fr .7fr .7fr .8fr .9fr 1.2fr .7fr';
+  const COLS = '1.3fr .9fr .6fr .6fr .7fr .8fr 1fr .6fr .5fr .8fr';
   const sortedPeople = report.byPerson || [];
   const rowStyle = idx => ({
-    display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 820,
+    display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', width: '100%', minWidth: 960,
     padding: '9px 14px', border: 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
     borderBottom: idx < sortedPeople.length - 1 ? '.5px solid var(--bdr)' : 'none',
     cursor: onOpenPerson ? 'pointer' : 'default', textAlign: 'left', font: 'inherit', color: 'inherit',
   });
   const peopleRows = sortedPeople.map((p, idx) => {
+    const { jtc, jobTitle } = jobTitleFor(p.personId);
     const cells = [
       span({ key: 'name', style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(p.personId)),
       span({ key: 'store', style: { fontSize: 11.5, color: 'var(--text3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.loc ? storeLabelOf(p.loc) : 'District/patch'),
@@ -6161,6 +6239,8 @@ function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel,
         p.nextUpcoming ? `${fmtDate(p.nextUpcoming.startDate)} – ${fmtDate(p.nextUpcoming.endDate)}` : '—'),
       span({ key: 'den', style: { fontSize: 12, fontWeight: p.deniedCount > 0 ? 700 : 400, color: p.deniedCount > 0 ? 'var(--crit)' : 'var(--text3)' } },
         p.deniedCount || '—'),
+      span({ key: 'jtc', style: { fontSize: 11, color: 'var(--text3)' } }, jtc || '—'),
+      span({ key: 'jt', style: { fontSize: 11.5, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, jobTitle || '—'),
     ];
     return h(
       'button',
@@ -6171,12 +6251,13 @@ function AdminComprehensiveReportTab({ report, nameOf, storeLabelOf, scopeLabel,
   const peopleHeaderRow = div({
     style: {
       display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px',
-      borderBottom: '.5px solid var(--bdr)', minWidth: 820, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
+      borderBottom: '.5px solid var(--bdr)', minWidth: 960, fontSize: 10, fontWeight: 700, color: 'var(--text3)',
       textTransform: 'uppercase', letterSpacing: '.04em',
     },
   },
     span(null, 'Name'), span(null, 'Store'), span(null, 'Vacation'), span(null, 'PTO'),
-    span(null, 'At risk'), span(null, 'Upcoming'), span(null, 'Next scheduled'), span(null, 'Denied'));
+    span(null, 'At risk'), span(null, 'Upcoming'), span(null, 'Next scheduled'), span(null, 'Denied'),
+    span(null, 'JTC'), span(null, 'Job Title'));
   const peopleTableBody = !sortedPeople.length
     ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } }, 'Nobody matches this scope.')
     : div({ style: { overflowX: 'auto', overflowY: 'hidden' } }, peopleHeaderRow, ...peopleRows);
@@ -6702,7 +6783,7 @@ function _payrollAmountCell(r, eff) {
 // other benefit-tier consumer in this file already uses (AdminGrantCarryoverTab/
 // AdminEligibilityTab's own identical `benefitTiers.length ? jobCodeTableFromTiers(benefitTiers)
 // : GRANT_TABLE_BY_JOB_CODE` line) -- never a third, drifted copy of that fallback rule.
-function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profileRosterDates = [], benefitTiers = [] }) {
+function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profileRosterDates = [], benefitTiers = [], roster = [] }) {
   const [periods, setPeriods] = useState([]);
   const [loadingPeriods, setLoadingPeriods] = useState(true);
   const [periodStart, setPeriodStart] = useState('');
@@ -6723,10 +6804,34 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Payroll start-date anchor fallback (owner ask, 2026-12-14/15) -- only kicks in once the real
+  // QSRSoft-sourced load has actually resolved (loadingPeriods false) AND come back with nothing
+  // (periods.length === 0), so a real load that's still in flight is never pre-empted by the
+  // anchor's own computed guess. The real periods always win when they exist -- this never
+  // overrides or gets confused with them.
+  const anchorPeriods = useMemo(() => {
+    if (loadingPeriods || periods.length) return [];
+    if (!policies?.payrollStartDate) return [];
+    return recentPayPeriodsFromAnchor(policies.payrollStartDate);
+  }, [loadingPeriods, periods.length, policies?.payrollStartDate]);
+  // Defaults the picker to the anchor-computed "current" period the same way the real-period
+  // load above defaults to currentOpenPayPeriod() -- but only once (guarded by `touched`/
+  // `periodStart`), and only once anchorPeriods has something to offer (which itself only
+  // happens after the real load has come back empty, per the guard above).
+  useEffect(() => {
+    if (touched || periodStart) return;
+    if (!anchorPeriods.length) return;
+    setPeriodStart(anchorPeriods[0].start);
+    setPeriodEnd(anchorPeriods[0].end || '');
+  }, [anchorPeriods, touched, periodStart]);
+
+  const dropdownPeriods = periods.length ? periods : anchorPeriods;
+  const periodSource = periods.length ? 'real' : (anchorPeriods.length ? 'anchor' : 'none');
+
   function pickPeriod(key) {
     setTouched(true);
     if (!key) return;
-    const p = periods.find(x => `${x.start}|${x.end || ''}` === key);
+    const p = dropdownPeriods.find(x => `${x.start}|${x.end || ''}` === key);
     if (p) { setPeriodStart(p.start); setPeriodEnd(p.end || ''); }
   }
 
@@ -6739,6 +6844,17 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
     for (const r of profileRosterDates) if (r.personId) m.set(r.personId, r.jobTitleCode);
     return m;
   }, [profileRosterDates]);
+  // JTC + Job Title columns (owner ask, 2026-12-14/15) -- roleByPersonId feeds
+  // resolveJobTitleDisplay()'s supervisor-and-above fallback (time-off-grants.js); `roster` is
+  // the same eligible-roster array every other admin tab in this file already reads role off of.
+  const roleByPersonId = useMemo(() => {
+    const m = new Map();
+    for (const r of roster) if (r.personId) m.set(r.personId, r.role);
+    return m;
+  }, [roster]);
+  function jobTitleFor(personId) {
+    return resolveJobTitleDisplay({ jobTitleCode: jobTitleCodeByPersonId.get(personId), jobCodeTable, role: roleByPersonId.get(personId) });
+  }
 
   // geid link + pay-period history (owner ask, 2026-12-14) -- qsr_geid_link is read once per
   // mount (small, admin/owner/do-only, see loadQsrGeidLinks' own header); a caller outside that
@@ -6823,7 +6939,7 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
   function doExportCsv() {
     const { headers, rows } = payrollManualEntryListCsvRows(list, {
       nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt: new Date().toLocaleString(),
-      jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId,
+      jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId, roleByPersonId,
     });
     exportReportCSV({ filename: fileBase, headers, rows });
   }
@@ -6834,7 +6950,7 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
       const generatedAt = new Date().toLocaleString();
       const { headers, rows } = payrollManualEntryListCsvRows(list, {
         nameOf, storeLabelOf, bucketLabelOf: b => BUCKET_LABEL[b] || b, policies, generatedAt,
-        jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId,
+        jobTitleCodeByPersonId, payBasisOverrides: policies?.payBasisOverrides, jobCodeTable, avgHoursPerDayByPersonId, roleByPersonId,
       });
       await exportReportPDF({
         filename: fileBase, title: 'Payroll Entry List',
@@ -6846,7 +6962,8 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
     }
   }
 
-  const COLS = '1.5fr 1.1fr .9fr 1.3fr .8fr';
+  // JTC + Job Title (owner ask, 2026-12-14/15) added as two trailing columns.
+  const COLS = '1.3fr .9fr .8fr 1.1fr .8fr .6fr .9fr';
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
       div(null, h(Eyebrow, null, 'Payroll'), h(PageTitle, null, 'Payroll Entry List'),
@@ -6860,16 +6977,21 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
           pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
     card(div({ style: { padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
-      !loadingPeriods && !periods.length && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } },
-        'No real pay-period data visible to this account (pay-period history is wage-gated to Owner/Admin/DO) -- enter the period\'s start and end dates directly below.'),
+      // Three-way state (owner ask, 2026-12-14/15): real QSRSoft-sourced periods / anchor-
+      // computed periods (payrollStartDate set, no real data) / neither (plain manual only).
+      // Never conflated -- `periodSource` names exactly which one is live right now.
+      !loadingPeriods && periodSource === 'none' && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } },
+        'No real pay-period data visible to this account (pay-period history is wage-gated to Owner/Admin/DO), and no payroll start date anchor is set yet -- enter the period\'s start and end dates directly below, or add a payroll start date in Settings > Grant & Carryover to get an automatic dropdown.'),
+      !loadingPeriods && periodSource === 'anchor' && div({ style: { fontSize: 11.5, color: 'var(--text3)', fontStyle: 'italic' } },
+        'Showing recent pay periods computed from your payroll start date anchor (Settings > Grant & Carryover) -- not the real QSRSoft-confirmed periods, which aren\'t visible to this account. These are estimated from the 14-day cadence, not pulled data.'),
       div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
-        !!periods.length && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Jump to a recent pay period'),
+        !!dropdownPeriods.length && div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Jump to a recent pay period'),
           h('select', {
             value: `${periodStart}|${periodEnd || ''}`, onChange: e => pickPeriod(e.target.value),
             style: { padding: 8, borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)' },
           },
             h('option', { value: '' }, '— choose a period —'),
-            periods.map(p => h('option', { key: `${p.start}|${p.end || ''}`, value: `${p.start}|${p.end || ''}` },
+            dropdownPeriods.map(p => h('option', { key: `${p.start}|${p.end || ''}`, value: `${p.start}|${p.end || ''}` },
               `${fmtDate(p.start)} – ${p.end ? fmtDate(p.end) : '(open)'}`)))),
         div(null, lbl({ style: { fontSize: 11, color: 'var(--text2)', display: 'block', marginBottom: 4 } }, 'Start'),
           h('input', { type: 'date', value: periodStart, onChange: e => { setTouched(true); setPeriodStart(e.target.value); },
@@ -6888,19 +7010,24 @@ function AdminPayrollEntryTab({ requests, nameOf, storeLabelOf, policies, profil
           div({ style: { padding: '10px 14px', fontWeight: 700, fontSize: 13, borderBottom: '.5px solid var(--bdr)' } },
             g.loc ? storeLabelOf(g.loc) : 'District/patch'),
           div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
-            div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 640,
+            div({ style: { display: 'grid', gridTemplateColumns: COLS, gap: 10, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 760,
               fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } },
-              span(null, 'Name'), span(null, 'Type'), span(null, 'Amount'), span(null, 'Dates'), span(null, 'Requested')),
-            g.rows.map((r, idx) => div({ key: r.id, style: {
-              display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 640,
-              borderBottom: idx < g.rows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
-            } },
-              span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, BUCKET_LABEL[r.bucket] || r.bucket),
-              _payrollAmountCell(r, effectiveFor(r)),
-              span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.startDate === r.endDate ? fmtDate(r.startDate) : `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
-              span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
-            )),
+              span(null, 'Name'), span(null, 'Type'), span(null, 'Amount'), span(null, 'Dates'), span(null, 'Requested'), span(null, 'JTC'), span(null, 'Job Title')),
+            g.rows.map((r, idx) => {
+              const { jtc, jobTitle } = jobTitleFor(r.personId);
+              return div({ key: r.id, style: {
+                display: 'grid', gridTemplateColumns: COLS, gap: 10, alignItems: 'center', padding: '9px 14px', minWidth: 760,
+                borderBottom: idx < g.rows.length - 1 ? '.5px solid var(--bdr)' : 'none', background: idx % 2 ? 'var(--surf2)' : 'transparent',
+              } },
+                span({ style: { fontSize: 12.5, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, nameOf(r.personId)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, BUCKET_LABEL[r.bucket] || r.bucket),
+                _payrollAmountCell(r, effectiveFor(r)),
+                span({ style: { fontSize: 12, color: 'var(--text2)' } }, r.startDate === r.endDate ? fmtDate(r.startDate) : `${fmtDate(r.startDate)} – ${fmtDate(r.endDate)}`),
+                span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, r.requestedAt ? fmtDate(String(r.requestedAt).slice(0, 10)) : '—'),
+                span({ style: { fontSize: 11.5, color: 'var(--text3)' } }, jtc || '—'),
+                span({ style: { fontSize: 12, color: 'var(--text2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, jobTitle || '—'),
+              );
+            }),
           ),
         ))),
       ),

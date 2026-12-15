@@ -91,7 +91,8 @@ describe('timeOffDetailReportCsvRows', () => {
   it('"Decided by" reads Self (employee) for a self-cancel and the actor\'s name for someone else', () => {
     const report = timeOffDetailReport({ requests, auditLog });
     const { headers, rows } = timeOffDetailReportCsvRows(report, { nameOf });
-    expect(headers).toEqual(['Name', 'Location', 'Type', 'Status', 'Start', 'End', 'Days', 'Requested', 'Decided', 'Decided by', 'Note']);
+    // Updated 2026-12-14/15 (JTC + Job Title columns dispatch) -- 'JTC'/'Job Title' appended.
+    expect(headers).toEqual(['Name', 'Location', 'Type', 'Status', 'Start', 'End', 'Days', 'Requested', 'Decided', 'Decided by', 'Note', 'JTC', 'Job Title']);
     const decidedByCol = headers.indexOf('Decided by');
     const r2Row = rows.find(r => r[0] === 'Alice' && r[headers.indexOf('Start')] === '2026-12-20');
     const r3Row = rows.find(r => r[0] === 'Bob' && r[headers.indexOf('Start')] === '2026-12-15');

@@ -67,6 +67,25 @@ export function aggregateLaborSummary(otRows, rollupRows, storeNames = {}) {
   })).sort((a, b) => b.ot_dollar_total - a.ot_dollar_total);
 }
 
+// Dispatch 2026-12-14 sweep -- the Act-vs-Need leg reads ONLY qsr_daily_activity_rollup
+// (actual_punched_hours - total_needed_hours), which has had nothing since 2026-11-17, QSRSoft's
+// DAR compliance pause (CLAUDE.md). Unlike every other qsr_daily_activity/rollup consumer in the
+// app, this one has NO honest fallback to wire in: total_needed_hours is QSRSoft's own
+// staffing-guide computation and has no equivalent anywhere in LifeLenz DAR or the dar_rows
+// manual upload (both carry actual_punched_hours but neither computes a "needed" hours figure at
+// all) -- aggregateLaborSummary's own `if (row.actual_punched_hours == null || row.total_needed_hours == null) continue;`
+// guard already means a fallback row missing total_needed_hours would be silently skipped even
+// if one were wired in, so there is nothing real to backfill. Per CLAUDE.md's "an honest gap,
+// never fabricated" rule (same precedent as At-A-Glance's T-Red fix), this is named explicitly
+// rather than left to read as a quietly-zero or quietly-stale figure.
+export const ACT_VS_NEED_PAUSE_NOTE =
+  'act_vs_need_avg_hrs_per_day could not be computed for any store in this window -- its only '
+  + 'source, qsr_daily_activity_rollup, has had no new rows since 2026-11-17 (QSRSoft DAR '
+  + 'compliance pause, permanent until further notice) and there is no fallback source for the '
+  + '"needed hours" staffing-guide figure specifically (LifeLenz DAR and the manual DAR upload '
+  + 'both carry actual punched hours but neither computes a needed-hours baseline). ot_dollar_total '
+  + '/ot_hrs_total above are unaffected (different source table, not part of the pause).';
+
 export const LABOR_SUMMARY_NOTE =
   'ot_dollar_total/ot_hrs_total = SUMMED over the exact requested date_range, from qsr_labor_summary '
   + '(crew/punched OT -- same crew-only basis as the rest of the app\'s labor %, see #327). '
