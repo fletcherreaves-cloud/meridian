@@ -6,11 +6,14 @@
 // panel doing a current-vs-LY comparison should call these helpers instead of rolling its own.
 //
 // Two ideas, both essential to a correct comparison:
-//   1. AUTO-FIRST — the current period's daily value comes from the manual Operations Report
-//      (`laborRows`) when present, else the auto-synced DAR (`qsrActSummaryRows`), else (since
-//      2026-12-02) the emailed Sales Ledger (`salesLedgerRows`). Without this, recent days that
-//      only exist in a later leg are missing from "current", so the period looks short and
-//      last year looks bigger.
+//   1. AUTO-FIRST, PER DAY — the current period's daily value comes from the auto-synced DAR
+//      (`qsrActSummaryRows`), else the emailed Sales Ledger (`salesLedgerRows`), else LifeLenz
+//      DAR, and only THEN from the manual Operations Report (`laborRows`) / manual daily DAR
+//      upload (`darManualDailyRows`) -- manual is last-resort fill for a day auto has no usable
+//      value for, never an override (see autoFirstDaily's own header; reordered 2026-12-15, this
+//      file used to say AUTO-FIRST while walking laborRows first). Without the fill legs, recent
+//      days that only exist in a later leg are missing from "current", so the period looks short
+//      and last year looks bigger.
 //   2. MATCHED-DAY — a day counts on BOTH sides only when it has real data this year AND a
 //      comparable last-year value, so the two sides always span the identical calendar days
 //      (apples-to-apples). Prevents the uniform "-30% / -100%" artifact from partial coverage.
@@ -33,7 +36,31 @@
 const _iso = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 const _addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
-// Per-(dateISO) current + last-year values for ONE loc + metric, freshest source first.
+// Per-(dateISO) current + last-year values for ONE loc + metric, AUTO FIRST, PER DAY.
+//
+// 🔴 Reordered 2026-12-15 (owner decision `dec-vsly-auto-first-2026-12-15`: "need to make it work
+// with our current flow"). This file's header always said AUTO-FIRST but the code walked manual
+// `laborRows` FIRST and let DAR/Sales Ledger fill only what manual left empty -- the exact
+// inverse of CLAUDE.md's standing "Auto/emailed-first, freshest-wins" rule. Harmless while no
+// manual upload had landed since 2026-11-30; a stale manual Operations Report would have silently
+// overridden fresher auto data for every day it covered.
+//
+// Now one rule, applied independently for EACH (loc, date) -- never "if manual exists, use manual
+// for the whole row/range" (the whole-row-override trap dispatch-223-autofirst-merge.test.js
+// guards):
+//   CURRENT value, first usable (> 0) of, in this order -- same order as metric-source.js's
+//   `sales`/`gc` chains where they overlap:
+//     1. qsrActSummaryRows   (auto DAR rollup + its compliance-pause fallback tiers, which the
+//                             loader already folds in via withDarAutoFallback)
+//     2. salesLedgerRows     (auto, emailed Sales Ledger -- measured 2026-12-15 to match the
+//                             owner's Operations Report All Net Sales / GC exactly)
+//     3. lifelenzDarDailyRows (auto, LifeLenz DAR; rows are keyed `dt`, not `date`)
+//     4. laborRows           (MANUAL Operations Report upload -- last-resort fill only)
+//     5. darManualDailyRows  (MANUAL daily DAR upload -- last-resort fill only)
+//   LAST-YEAR value, first usable of: the DAR row's OWN same-date LY (authoritative) -> the Sales
+//   Ledger's own LY column -> the 364-day-back row of the AUTO qsrActSummaryRows history ->
+//   the 364-day-back row of MANUAL laborRows (last-resort fill only).
+// A manual row therefore only ever fills a (loc, date) the auto streams have no usable value for.
 export function autoFirstDaily(ds, loc, range, kind = 'sales') {
   const L = String(loc);
   const curField = kind === 'gc' ? 'gc' : 'sales';
@@ -48,36 +75,73 @@ export function autoFirstDaily(ds, loc, range, kind = 'sales') {
   const rs = _iso(rsD), re = _iso(reD);
   const lyS = _iso(_addD(rsD, -364)), lyE = _iso(_addD(reD, -364));
   const curByDate = {}, lyByDate = {};
+  const fillCur = (k, v) => { if (v > 0 && curByDate[k] == null) curByDate[k] = v; };
+  // Last-year candidates are collected per source, then resolved once at the end (see below).
+  const ownLy = {}, ledgerLy = {}, autoShadow = {}, manualShadow = {};   // dateISO(current-year day) -> value
+  const shadowKey = (d) => { const x = new Date(_iso(d) + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 364); return x.toISOString().slice(0, 10); };
 
-  // Manual laborRows: current values + the 364-day-back row as last-year for that date.
-  for (const r of (ds?.laborRows || [])) {
-    if (String(r.loc) !== L || !r.date) continue;
-    const d = _iso(r.date);
-    if (d >= rs && d <= re) { const v = r[curField]; if (v > 0) curByDate[d] = v; }
-    if (d >= lyS && d <= lyE) { const v = r[curField]; if (v > 0) { const k = _iso(_addD(r.date, 364)); if (lyByDate[k] == null) lyByDate[k] = v; } }
-  }
-  // Auto DAR (qsrActSummaryRows): fill current-day gaps + the row's OWN same-date last-year value.
+  // 1. AUTO DAR (qsrActSummaryRows): current value + the row's OWN same-date last-year value, and
+  //    -- for any row that falls in the LY window -- itself as the 364-day-back "shadow" LY of
+  //    the day it precedes (only reachable when that much history is loaded).
   for (const r of (ds?.qsrActSummaryRows || [])) {
     if (String(r.loc) !== L || !r.date) continue;
     const k = _iso(r.date);
+    const v = kind === 'gc' ? r.gc : (r.sales || r.allNetSales);
     if (k >= rs && k <= re) {
-      const v = kind === 'gc' ? r.gc : (r.sales || r.allNetSales);
-      if (v > 0 && curByDate[k] == null) curByDate[k] = v;
-      const ly = r[lyField]; if (ly > 0) lyByDate[k] = ly;   // DAR's own LY is same-date → authoritative
+      fillCur(k, v);
+      if (r[lyField] > 0) ownLy[k] = r[lyField];
     }
+    if (k >= lyS && k <= lyE && v > 0) autoShadow[shadowKey(r.date)] = v;
   }
-  // Sales Ledger (salesLedgerRows): fills whatever current-day/LY-day gaps neither laborRows
-  // nor qsrActSummaryRows cover -- `curByDate[k]==null`/`lyByDate[k]==null` guards mean DAR
-  // (when it has data) always wins both legs; this only fires when DAR genuinely has nothing
-  // for that day, which today means every day since the 2026-11-16 pause.
+  // 2. AUTO Sales Ledger: fills current-day gaps the DAR has nothing for (every day since the
+  //    2026-11-16 compliance pause, if the DAR tail is missing) + its own LY column when
+  //    populated. No guest-count LY exists on this report ('gc' kind never gains an LY leg here).
   for (const r of (ds?.salesLedgerRows || [])) {
     if (String(r.loc) !== L || !r.date) continue;
     const k = _iso(r.date);
     if (k >= rs && k <= re) {
-      const v = kind === 'gc' ? r.gc : r.allNetSales;
-      if (v > 0 && curByDate[k] == null) curByDate[k] = v;
-      if (kind === 'sales') { const ly = r.allNetSalesLY; if (ly > 0 && lyByDate[k] == null) lyByDate[k] = ly; }
+      fillCur(k, kind === 'gc' ? r.gc : r.allNetSales);
+      if (kind === 'sales' && r.allNetSalesLY > 0) ledgerLy[k] = r.allNetSalesLY;
     }
+  }
+  // 3. AUTO LifeLenz DAR daily rollup (rows carry `dt`, not `date`; `loc` may be zero-padded).
+  const Lun = L.replace(/^0+/, '') || '0';
+  for (const r of (ds?.lifelenzDarDailyRows || [])) {
+    const dRaw = r.date || r.dt;
+    if (!dRaw || (String(r.loc).replace(/^0+/, '') || '0') !== Lun) continue;
+    const k = _iso(dRaw);
+    if (k >= rs && k <= re) fillCur(k, kind === 'gc' ? r.transactions : r.netSales);
+  }
+  // 4. MANUAL laborRows (last-resort fill ONLY): never overrides a day the auto legs covered.
+  for (const r of (ds?.laborRows || [])) {
+    if (String(r.loc) !== L || !r.date) continue;
+    const d = _iso(r.date);
+    const v = r[curField];
+    if (d >= rs && d <= re) fillCur(d, v);
+    if (d >= lyS && d <= lyE && v > 0) { const k = shadowKey(r.date); if (manualShadow[k] == null) manualShadow[k] = v; }
+  }
+  // 5. MANUAL daily DAR upload (last-resort current-value fill ONLY; no LY leg of its own).
+  for (const r of (ds?.darManualDailyRows || [])) {
+    if (String(r.loc) !== L || !r.date) continue;
+    const k = _iso(r.date);
+    if (k >= rs && k <= re) fillCur(k, kind === 'gc' ? r.gc : r.sales);
+  }
+  // LAST-YEAR resolution, per day: DAR's own same-date LY -> Sales Ledger LY -> auto 364-day
+  // shadow -> manual 364-day shadow. One guard on the first leg: a DAR own-LY that is under
+  // PARTIAL_LY_FRACTION of an independently available shadow for the same day is a partial-day
+  // artifact, not a real comp -- measured 2026-12-15 against live data: across 1,004 store-days
+  // where both exist, DAR's ly_product_sales / the labor_rows 364-day shadow has median 0.998,
+  // p5 0.989, max 1.039, with exactly 26 outliers (25 of them the 2026-11-17 pull-paused day,
+  // 1 on 2026-10-20) all <= 0.314 and nothing between 0.314 and 0.859. Left unguarded, the
+  // 11-17 LY (e.g. $61K vs a true ~$256K district-wide) understates every window containing that
+  // day and inflates its vs-LY by several points.
+  const PARTIAL_LY_FRACTION = 0.5;
+  const dayKeys = new Set([...Object.keys(ownLy), ...Object.keys(ledgerLy), ...Object.keys(autoShadow), ...Object.keys(manualShadow)]);
+  for (const k of dayKeys) {
+    const shadow = autoShadow[k] != null ? autoShadow[k] : manualShadow[k];
+    const own = ownLy[k] != null && !(shadow > 0 && ownLy[k] < PARTIAL_LY_FRACTION * shadow) ? ownLy[k] : null;
+    const v = own ?? ledgerLy[k] ?? autoShadow[k] ?? manualShadow[k];
+    if (v > 0 && k >= rs && k <= re) lyByDate[k] = v;
   }
   return { curByDate, lyByDate };
 }
