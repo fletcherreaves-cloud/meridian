@@ -25,12 +25,16 @@ Two independent leaks, same cause (nothing asked "is this store still open?"):
 own Store Dashboard still opens (`closedStoreForDrill`). `STORE_NAMES` is never trimmed. `ds.storeIds` itself still
 lists 18213 on purpose.
 
-**NOT converted (deliberate, ~80 sites):** module-level `const _allStores = Object.keys(STORE_NAMES)` fallbacks
-used only when a panel gets no `stores` prop, per-store pickers on pages that take explicit `selLocs`, and
-history-window builders (`buildLaborSummary` etc. in sage.js). Module-level constants also can't see the live
-lifecycle (it syncs in a `useEffect` after import). Follow-up if wanted: convert the fallbacks to call
-`activeStoreLocs()` lazily inside the component. Do NOT seed `DEF_SETTINGS.storeLifecycle` with the real date —
-it is deliberately `{}` and reference-equality org-group tests depend on it.
+**Review round 2 (2026-12-15) — the window rule.** Dropping a closed store from `stores` also dropped its real
+days from every SUM over a window that includes them. Rule now in `constants.js`: LISTS / COUNTS / "X of N" use the
+active roster as of today (`activeStoreLocs`, business date, never the UTC day); a SUM over `[s,e]` includes every loc
+open on ANY day of it (`isStoreActiveInWindow` / `locsForWindow`). Wired on Home (`closedLocs` prop -> `sumLocs` for
+sales/labor/service/controls/FOB/digital + per-week in `computeWeeklyTrend`). **Known gap:** panels with their own date
+picker that take `stores` (date-range report, PVSA, EOM...) still sum the active roster — wire them with `locsForWindow`.
+First paint: constants.js seeds the singletons from `mf_settings` at module load; App.js re-seeds in render and gates
+`stores` on `rosterReady`; `{}` now clears. ~60 more user-visible pickers/rosters converted (see changelog 6.151 for the
+complete list); deliberately left on the full registry: SAGE 60-day builders, Analytics audit grid + user-window "All"
+reports, Records, backtest/forecast engines, Signals quadrant, Settings Store Status editor.
 
 ## Card 13 notes
 

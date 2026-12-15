@@ -57,6 +57,15 @@ export function activeBuildLocs(storeIds, settings, asOf) {
   return activeStoreLocs((storeIds || []).filter(l => /^\d+$/.test(l)), asOf, settings?.storeLifecycle, settings?.storeOpenDates)
     .sort((a, b) => +a - +b);
 }
+// A closed store's own Store Dashboard (history stays reachable even though `stores` is the ACTIVE roster).
+// Returns a built + normalized store ONLY for a loc that has data (in ds.storeIds) but is not in the active
+// roster; null for an active store (it is already in `stores`) or an unknown loc. App.js's closedStoreForDrill
+// memo is this call.
+export function buildDrillStore(loc, ds, settings, mergedTargets, activeLocs) {
+  if (!ds || !loc || !/^\d+$/.test(loc)) return null;
+  if ((activeLocs || []).includes(loc) || !(ds.storeIds || []).includes(loc)) return null;
+  return normalizeScores([buildStore(loc, ds, { ...settings, targets: mergedTargets })], settings?.scoringMode || 'absolute')[0] || null;
+}
 // Single call both buildDS/mergeDS (upload time) and App.js's setDs wrapper (every merge,
 // including the ~32 cloud/auto-stream setDs() calls that never touch buildDS/mergeDS at all
 // -- see App.js's own setDs wrapper comment) use, so there is exactly one place this logic

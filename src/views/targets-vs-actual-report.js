@@ -9,7 +9,7 @@
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { DATE_RANGE_PRESETS, MTD_PRESET } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs } from '../constants.js';
 import { ymKey } from '../engine/monthly-targets-v2.js';
 import { computeTargetsVsActual, YEARLY_TARGET_METRICS, FOB_COMPONENT_KEYS, FOB_SUMMARY_KEYS } from '../engine/targets-vs-actual.js';
 import { fP, f$, fN } from '../utils/fmt.js';
@@ -104,7 +104,7 @@ function _targetText(m) {
   const label = _targetLabel(m);
   return label ? `${base} (${label})` : base;
 }
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = activeStoreLocs().map(l => ({ loc: l }));
 
 // FOB component/summary visual grouping (owner follow-up 2026-11-15: "put an outline or shade
 // differently to denote FOB components culminating with an even more visual drawing to the FOB

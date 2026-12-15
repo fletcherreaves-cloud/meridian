@@ -6,7 +6,7 @@
 // communication, not a one-off export. Print/CSV follow the same printHtml pattern smart-
 // targets.js and the One-Pager panels already use (see utils/print-html.js).
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { escapeHtml } from '../utils/fmt.js';
@@ -24,7 +24,7 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = activeStoreLocs().map(loc => ({ loc }));
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',
@@ -237,7 +237,7 @@ function printSummary(scopeTables) {
 export function TrendReportPanel({ ds, stores, onClose }) {
   const { useState, useMemo, useEffect } = React;
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_STORES used to be a
-  // module-level Object.keys(STORE_NAMES) constant regardless of the `stores` prop, so the
+  // module-level activeStoreLocs() constant regardless of the `stores` prop, so the
   // location picker (and the 'all'/summary rollups it defaults to) could reach any store in the
   // company even while an admin was simulating a lower role's narrower scope. Derive from the
   // `stores` prop instead -- identical to the full company list for a real, unscoped login.

@@ -5,7 +5,7 @@
 // 1-5 rating in the cell (heat-mapped). The packed "SCHEDULE JOBS" string is
 // exploded by the parser; this renders it as "Skill Levels".
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
 import { loadEmployeeSkills } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
@@ -15,7 +15,7 @@ const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 const locNum = s => { const n = parseInt(s, 10); return Number.isNaN(n) ? String(s == null ? '' : s) : String(n); };
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = activeStoreLocs();
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald')); // FL panhandle
 
 // Shared print CSS for the update worksheets. Print-friendly margins via @page;

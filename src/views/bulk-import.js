@@ -46,7 +46,7 @@ import {
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS, activeStoreLocs } from '../constants.js';
 import { exportReportCSV } from '../utils/report-export.js';
 
 const h = React.createElement;
@@ -81,7 +81,7 @@ function clearDraft() {
   try { localStorage.removeItem(DRAFT_KEY); } catch {}
 }
 
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = activeStoreLocs();
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 
 // row.key is usually a raw email address ("new@example.com") -- fine as a React `key` or an HTML

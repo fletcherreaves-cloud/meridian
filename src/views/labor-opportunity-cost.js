@@ -5,7 +5,7 @@
 // each column follows.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { buildLaborOpportunityCostReport, LABOR_OPP_COLUMNS, LABOR_OPP_DAILY_KEYS, laborOpportunityCostDailyRows } from '../engine/labor-opportunity-cost.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -57,7 +57,7 @@ function SignedCell({ v, unit, signedBasis }) {
   );
 }
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = activeStoreLocs().map(l => ({ loc: l }));
 
 export function LaborOpportunityCostPanel({ ds, stores, onClose }) {
   const { useState } = React;

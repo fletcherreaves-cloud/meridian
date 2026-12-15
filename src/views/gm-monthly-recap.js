@@ -19,9 +19,7 @@ const lbl = (p, ...c) => h('label', p, ...c);
 function card(children, style) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 10, background: 'var(--surf)', ...style } }, ...[].concat(children));
 }
-import {
-  STORE_NAMES, sName, supervisorGroups, omGroups, doGroups, operatorGroups,
-} from '../constants.js';
+import { STORE_NAMES, sName, supervisorGroups, omGroups, doGroups, operatorGroups, activeStoreLocs } from '../constants.js';
 import {
   loadGmMonthlyRecap, saveGmMonthlyRecapInputs, loadGmMonthlyRecapsForLocs,
   settleGmMonthlyRecap, unsettleGmMonthlyRecap,
@@ -33,7 +31,7 @@ import {
 } from '../engine/gm-monthly-recap.js';
 import { shareOrCopy } from '../utils/share.js';
 
-const ALL_LOCS = Object.keys(STORE_NAMES).sort((a, b) => sName(a).localeCompare(sName(b)));
+const ALL_LOCS = activeStoreLocs().sort((a, b) => sName(a).localeCompare(sName(b)));
 
 const SOURCE_BADGE = {
   auto:   { label: 'Auto',   color: 'var(--good)' },

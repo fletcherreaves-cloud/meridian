@@ -6,6 +6,7 @@
 // permissions.js -> panel-registry.js chain, which constants.js -- imported by nearly everything
 // -- should not acquire).
 import { normalizePersonName } from './utils/person-name.js';
+import { businessDate } from './utils/date.js';
 
 const DEFAULT_TARGETS={
   '3708':{tOepe:140,tTpph:5.6,tKvst:45,tKvsu:0.7,tPark:0.15,tAvgCheck:10.52,tProdSales:111513.16,tR2p:95,tLabor:0.22,tCrewLabor:0.21,tBonusLabor:0.2175,tCombLabor:0.2492,tGrowth:0.038,tRedBPct:0.0572,tRedBAvg:2.85,tRedBDollar:6485.62,tRedAPct:0.0033,tRedAAvg:2.58,tRedADollar:379.71,tPromoCnt:899.0,tPromoPct:0.0302,tPromoAmt:3420.74,tDiscCoupPct:0.0135,tDrawer:56.0,tPosOverPct:0.004088,tPosOverAmt:455.91,tRefundCnt:22.0,tRefundPct:0.001635,tRefundAmt:182.32,tRefundCash:49.6,tManRefPct:0.0,tManRefAmt:0.0,tCashOSPct:-0.0006,tCashOSAmt:-66.65,tFOBBase:0.04,tCompWaste:0.002,tRawWaste:0.0035,tCondiment:0.0205,tEmpFood:0.002,tStatLoss:0.0105,tUnex:0.0,tFOBTarget:0.0385,tFOBTotal:0.2795,tFOBBonusBase:0.0375,tPaperCost:0.039,tOpSupply:2938.761005,tOsat:0.82,tOsatB2B:0.04,tVoiceEAD:0.75,t1800Contacts:6,tDigAppPct:0.272508163909489,tDigAppGCRD:265.1,tMcdGCRD:61.34917582417583,tMcdWait:180,tMcdStars:4.5,tCrewStaffing:58,tShiftLeaders:8.7,tManagers:11,tHeadcount:68,tToShiftLeader:0.34440000000000004,tToCrew090:0.28890000000000005,tToCrewYTD:0.026036999999999998},
@@ -1038,7 +1039,7 @@ function isStoreClosedOn(loc, storeLifecycle, asOf) {
 // (Store Dashboard, Analytics, drilldowns) since that data remains real and worth keeping, just
 // excluded from "current operations" rosters like these.
 function activeStoreIds(ids, storeLifecycle, asOf) {
-  const cutoff = _dstr(asOf || new Date());
+  const cutoff = _asOfStr(asOf);
   return (ids || []).filter(x => !isStoreClosedOn(typeof x === 'string' ? x : x.loc, storeLifecycle, cutoff));
 }
 // Opening-side counterpart to isStoreClosedOn, for storeOpenDates (see its DEF_SETTINGS comment
@@ -1064,7 +1065,11 @@ function isStoreNotYetOpenOn(loc, storeOpenDates, asOf) {
 // edit would silently need repeating for every future closure and every group map a person
 // happens to be listed under.
 let _liveStoreLifecycle = null;
-function setLiveStoreLifecycle(m) { if (m && typeof m === 'object' && Object.keys(m).length) _liveStoreLifecycle = m; }
+// An EMPTY map is a real value ("no store has closed") and must apply: ignoring it meant clearing the last
+// closure in Settings never took effect until a reload (Duet card 5 review). Only null/undefined are ignored.
+// (The other live setters keep their empty-guard -- this one feeds the active roster, where "none closed"
+// is a legitimate state.)
+function setLiveStoreLifecycle(m) { if (m && typeof m === 'object') _liveStoreLifecycle = m; }
 function _currentStoreLifecycle() { return _liveStoreLifecycle || DEF_SETTINGS.storeLifecycle; }
 
 // ── The ONE active-store roster (Duet third-check card 5, 2026-12-15) ──────────────────────────
@@ -1086,10 +1091,32 @@ function _currentStoreLifecycle() { return _liveStoreLifecycle || DEF_SETTINGS.s
 // render, so a memo reading them would lag one render), or omit them to read the live singletons
 // (panels that never receive `settings`). A store with no entry in either map is active.
 let _liveStoreOpenDates = null;
-function setLiveStoreOpenDates(m) { if (m && typeof m === 'object' && Object.keys(m).length) _liveStoreOpenDates = m; }
+function setLiveStoreOpenDates(m) { if (m && typeof m === 'object') _liveStoreOpenDates = m; }
 function _currentStoreOpenDates() { return _liveStoreOpenDates || DEF_SETTINGS.storeOpenDates; }
+// Seed BOTH singletons synchronously at module load from the persisted settings blob (the same `mf_settings`
+// App.js's own useState reads), so module-level rosters in lazily-evaluated panel chunks -- and anything that
+// renders before App's first effect -- already see the real closures on a returning device. A device with no
+// saved settings falls back to App.js's render-body seeding + its rosterReady gate.
+try {
+  if (typeof localStorage !== 'undefined') {
+    const _sv = JSON.parse(localStorage.getItem('mf_settings') || 'null');
+    if (_sv && typeof _sv.storeLifecycle === 'object') _liveStoreLifecycle = _sv.storeLifecycle;
+    if (_sv && typeof _sv.storeOpenDates === 'object') _liveStoreOpenDates = _sv.storeOpenDates;
+  }
+} catch { /* storage blocked/corrupt: render-body seeding covers it */ }
+// "As of" -> 'YYYY-MM-DD'. A string passes through; an explicit Date is its LOCAL calendar day (never the
+// UTC slice -- that flipped stores ~6-7pm Central the evening before); no argument is the 4am-4am BUSINESS
+// day from utils/date.js's businessDate (never re-derived inline).
+function _asOfStr(asOf) {
+  if (typeof asOf === 'string') return asOf.slice(0, 10);
+  if (asOf instanceof Date && !isNaN(asOf)) {
+    const p = n => String(n).padStart(2, '0');
+    return asOf.getFullYear() + '-' + p(asOf.getMonth() + 1) + '-' + p(asOf.getDate());
+  }
+  return businessDate();
+}
 function isStoreActive(loc, asOf, storeLifecycle, storeOpenDates) {
-  const d = _dstr(asOf || new Date());
+  const d = _asOfStr(asOf);
   return !isStoreClosedOn(loc, storeLifecycle || _currentStoreLifecycle(), d)
       && !isStoreNotYetOpenOn(loc, storeOpenDates || _currentStoreOpenDates(), d);
 }
@@ -1098,10 +1125,32 @@ function activeStoreLocs(locs, asOf, storeLifecycle, storeOpenDates) {
   const ids = locs || Object.keys(STORE_NAMES);
   return ids.filter(x => isStoreActive(typeof x === 'string' ? x : x.loc, asOf, storeLifecycle, storeOpenDates));
 }
-// The canonical "N" for every "X of N" -- the active registry size (27 as of 2026-12-15),
+// The canonical "N" for every "X of N" -- the active registry size as of today (27 on 2026-12-15),
 // independent of how many of those stores happen to have data loaded.
 function activeStoreCount(asOf, storeLifecycle, storeOpenDates) {
   return activeStoreLocs(null, asOf, storeLifecycle, storeOpenDates).length;
+}
+// WINDOW rule: LISTS, COUNTS and "X of N" denominators use the active roster (as of today); a SUM over a date
+// window [s,e] must include every loc that was open on ANY day of it -- a closed store contributes the days it
+// traded (18213's Nov 1-9 sales belong in November's district total). isStoreClosedOn treats the stored date as
+// the first closed day, but we include through it (s <= closedDate) so a one-day window on the close date can
+// never drop a store that may have traded that day; rows only exist for days it traded, so over-including is safe.
+function isStoreActiveInWindow(loc, s, e, storeLifecycle, storeOpenDates) {
+  const sStr = _asOfStr(s), eStr = _asOfStr(e);
+  const closed = (storeLifecycle || _currentStoreLifecycle() || {})[_unpadLoc(loc)];
+  if (closed && sStr > closed) return false;
+  const opened = (storeOpenDates || _currentStoreOpenDates() || {})[_unpadLoc(loc)];
+  if (opened && eStr < opened) return false;
+  return true;
+}
+// activeLocs (as of today) + any extra (closed) locs that were open at some point in [s,e]. De-duplicated.
+function locsForWindow(activeLocs, extraLocs, s, e, storeLifecycle, storeOpenDates) {
+  const out = [...(activeLocs || [])];
+  const have = new Set(out.map(String));
+  for (const l of (extraLocs || [])) {
+    if (!have.has(String(l)) && isStoreActiveInWindow(l, s, e, storeLifecycle, storeOpenDates)) { out.push(l); have.add(String(l)); }
+  }
+  return out;
 }
 // Merges any group-map keys that are really the same person (the alias table above, PLUS any two
 // keys that fold to the identical normalized form even with no table entry -- see whoRan()'s own
@@ -1217,4 +1266,4 @@ function setLiveDefaultTargets(targets) {
 // reviews.reviewee_loc/orgAssignments() are unpadded, e.g. "3708") -- reusing this one
 // definition rather than a second copy, per the standing "check whether a helper exists
 // before writing one" rule (dispatch16, 2026-08-17).
-export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, setLiveStoreOpenDates, isStoreActive, activeStoreLocs, activeStoreCount, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };
+export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, setLiveStoreOpenDates, isStoreActive, isStoreActiveInWindow, locsForWindow, activeStoreLocs, activeStoreCount, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };

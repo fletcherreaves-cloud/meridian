@@ -20,7 +20,7 @@
 // tolStatus() is the ONLY place the tol*2 yellow-band multiplier is expressed. Do not
 // reimplement the comparison elsewhere — import this.
 
-import { DEFAULT_TARGETS } from '../constants.js';
+import { DEFAULT_TARGETS, activeStoreLocs } from '../constants.js';
 import { businessDate } from '../utils/date.js';
 import { robustBaseline } from '../utils/stats.js';
 
@@ -256,7 +256,7 @@ export function tolStatusesForStore(ds, loc, { l4wMs, settings, officialTarget }
 // District-wide: { loc: [ ...tolStatusesForStore entries... ] } across every loc in
 // DEFAULT_TARGETS (or a caller-supplied subset, e.g. an RBAC-scoped accessible_locs list).
 export function tolStatusesDistrict(ds, locs, opts) {
-  const allLocs = locs && locs.length ? locs : Object.keys(DEFAULT_TARGETS);
+  const allLocs = locs && locs.length ? locs : activeStoreLocs(Object.keys(DEFAULT_TARGETS));
   const out = {};
   for (const loc of allLocs) out[loc] = tolStatusesForStore(ds, loc, opts);
   return out;

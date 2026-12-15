@@ -455,7 +455,7 @@ const MorningBriefPanel = lazyPanel(() => import('../features/morning-brief.js')
 const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then(m => ({ default: m.CuratedHomePanel })), 'curated-home');
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
-import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs } from '../engine/pipeline.js';
+import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs, buildDrillStore } from '../engine/pipeline.js';
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
@@ -1593,6 +1593,17 @@ function App() {
       return merged;
     }catch{return DEF_SETTINGS;}
   });
+  // ROSTER FIRST PAINT (Duet card 5 review, risk 2): the active-store roster must never render a stale 28.
+  // (1) The live singletons the no-argument activeStoreLocs()/activeStoreCount() read are seeded HERE, in the
+  // render body, from the settings already in hand -- the useEffect below syncs them only AFTER the first paint.
+  // Idempotent, so safe during render. (2) `rosterReady` gates the `stores` build until the lifecycle is
+  // actually known: true at once when the persisted settings already carry storeLifecycle (every returning
+  // device), otherwise it flips when the org_config batch settles (success OR failure -- never stuck loading).
+  setLiveStoreLifecycle(settings?.storeLifecycle);
+  setLiveStoreOpenDates(settings?.storeOpenDates);
+  const [rosterReady, setRosterReady] = useState(()=>{
+    try{ const sv=JSON.parse(localStorage.getItem('mf_settings')||'{}'); return !!(sv&&sv.storeLifecycle&&typeof sv.storeLifecycle==='object'); }catch{ return false; }
+  });
   // Keep the live org singletons (constants.js) in sync with settings so panels that don't
   // receive `settings` (DT Speed, Skills Matrix, Graded Visits) reflect an org edit immediately
   // + cross-device. supervisorGroups() derives from the effective-dated assignments timeline;
@@ -2539,6 +2550,9 @@ function App() {
           return merged;
         });
       }).catch(()=>{});
+    // Roster gate (see rosterReady above): the app_settings .then above has already queued its setSettings by
+    // the time this runs, so the merged storeLifecycle lands in the same batch as the flag.
+    _orgConfigBatch.then(()=>setRosterReady(true),()=>setRosterReady(true));
     // Sync store registry from Supabase (Track-B onboarding plumbing) — a future tenant's
     // STORE_NAMES/DEFAULT_TARGETS override, mutated in place onto the constants.js seed.
     // No row for this owner yet → no-op, identical behavior.
@@ -4355,7 +4369,7 @@ function App() {
   // eventual real update non-blocking for whatever the user is doing when it lands.
   // dsDebounced/dsDeferred are declared once, above mergedTargets — see #386 comment there.
   const rawStores = useMemo(()=>{
-    if(!dsDeferred) return [];
+    if(!dsDeferred||!rosterReady) return [];
     // ACTIVE roster only (Duet third-check card 5): ds.storeIds is a union of every loc in any
     // stream's rows, so a closed store with history (18213: 263 labor_rows since 2025-11) leaked
     // into every `stores`-derived count/list/rank ("28 locations", "X of 28"). Filtered through
@@ -4363,7 +4377,7 @@ function App() {
     // useEffect after this memo runs). History is untouched: closedStoreForDrill below still
     // builds a closed loc on demand for its Store Dashboard.
     return _traceMark('rawStores(buildStore x27)', () => activeBuildLocs(dsDeferred.storeIds,settings).map(loc=>buildStore(loc,dsDeferred,{...settings,targets:mergedTargets})));
-  },[dsDeferred,settings,mergedTargets]);
+  },[dsDeferred,settings,mergedTargets,rosterReady]);
 
   const stores = useMemo(()=>normalizeScores(rawStores,settings.scoringMode||'absolute'),[rawStores,settings.scoringMode]);
 
@@ -4372,8 +4386,7 @@ function App() {
   // out, so the 27-store pass above never pays for it. Falls through to null for an unknown loc.
   const closedStoreForDrill = useMemo(()=>{
     if(!dsDeferred||view!=='store'||!selStore||stores.some(s=>s.loc===selStore)) return null;
-    if(!(dsDeferred.storeIds||[]).includes(selStore)||!/^\d+$/.test(selStore)) return null;
-    return normalizeScores([buildStore(selStore,dsDeferred,{...settings,targets:mergedTargets})],settings.scoringMode||'absolute')[0]||null;
+    return buildDrillStore(selStore,dsDeferred,settings,mergedTargets,stores.map(s=>s.loc));
   },[dsDeferred,view,selStore,stores,settings,mergedTargets]);
 
   // View As Role scoping (owner bug reports 2026-11-11, AAG + Security) -- a shared, narrowed
@@ -4401,6 +4414,24 @@ function App() {
         : scopedStores,
     [scopedStores, locScope]
   );
+
+  // CLOSED stores for date-window SUMS (Duet card 5 review, risk 1). `stores`/aagStores above are the ACTIVE
+  // roster (lists, counts, "X of N"); but a sum over a window that includes days a store traded -- last month,
+  // QTD, YTD, trend weeks -- must still include that store's days (18213's Nov 1-9 sales belong in November's
+  // district total). These are the loc ids of data-bearing stores that are no longer active, scoped by the same
+  // View-As / FL-OK pill as aagStores; AtAGlance decides per window which of them were open
+  // (constants.js locsForWindow). Never rendered as a list.
+  const _aagClosedRaw = (()=>{
+    if(!dsDeferred||!rosterReady) return [];
+    const act=new Set(activeBuildLocs(dsDeferred.storeIds,settings));
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.has(l)
+      &&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l)))
+      &&(locScope==='ok'?(INV_ORG_COORDS[l]||{}).state==='OK':locScope==='fl'?(INV_ORG_COORDS[l]||{}).state==='FL':true));
+  })();
+  // keyed on content: aagAllowedLocs is a fresh Set every render, and an unstable array here would defeat
+  // every at-a-glance memo that lists it (the #369 identity trap).
+  const _aagClosedKey = _aagClosedRaw.join(',');
+  const aagClosedLocs = useMemo(()=>_aagClosedRaw,[_aagClosedKey]);
 
   // ── In-app back-navigation stack (owner ask 2026-12-10) ─────────────────────────────────────
   // See goRoute's own comment above (and nav-history.js's header) for why this is separate from
@@ -5141,7 +5172,7 @@ function App() {
     }
     const names=loaded.map(f=>f.name.replace(/\.[^.]+$/,'').split(' ').slice(0,3).join(' ')).join(', ');
     const _skipMsg=_skipped.length?'  ⚠ Skipped '+_skipped.length+' period-summary file'+(_skipped.length>1?'s':'')+' (no daily dates — upload the daily Operations Report instead)':'';
-    setLoadMsg((loaded.length?'✓ '+names+' loaded · '+currentDS.storeIds.length+' stores':'⚠ No files loaded')+_skipMsg);
+    setLoadMsg((loaded.length?'✓ '+names+' loaded · '+activeStoreLocs(currentDS.storeIds).length+' stores':'⚠ No files loaded')+_skipMsg);
     // ── Content-based upload summary ─────────────────────────────────────────
     // SMG bakes every export as "eu065119 (N).pdf" — the name carries no month
     // or type — so summarize by CONTENT: group by report type, list the distinct
@@ -5964,7 +5995,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,

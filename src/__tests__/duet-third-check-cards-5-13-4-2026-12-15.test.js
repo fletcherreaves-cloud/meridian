@@ -3,16 +3,25 @@
 // Duet third-check cards 5, 13, 4 (v6.146, 2026-12-15). Every assertion here drives the REAL consumer
 // (DistrictGrid / StoreCard render, computeWeeklyTrend, the pipeline roster helper App.js calls) and
 // fails if the fix is reverted -- see each describe's own note.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DistrictGrid, StoreCard } from '../views/store-dash.js';
-import { moversBehindLabel } from '../views/at-a-glance.js';
-import { activeBuildLocs, dsAutoStoreIds, annotateAutoFirstFlags, buildStore } from '../engine/pipeline.js';
-import { STORE_NAMES, isStoreActive, activeStoreLocs, activeStoreCount } from '../constants.js';
+import { activeBuildLocs, dsAutoStoreIds, annotateAutoFirstFlags, buildStore, buildDrillStore } from '../engine/pipeline.js';
+import { STORE_NAMES, isStoreActive, isStoreActiveInWindow, locsForWindow, activeStoreLocs, activeStoreCount, setLiveStoreLifecycle, setLiveStoreOpenDates } from '../constants.js';
+import { TabDigestRow } from '../views/store-analytics.js';
+import { BullseyeTile } from '../views/bullseye-tile.js';
+
+vi.mock('../lib/supabase.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, loadQsrRawItemDetail: () => Promise.resolve([]), loadQsrVarianceStat: () => Promise.resolve([]) };
+});
+const { AtAGlance, moversBehindLabel, computeWeeklyTrend } = await import('../views/at-a-glance.js');
+const h = React.createElement;
+const NOOP = () => {};
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -66,10 +75,16 @@ describe('card 5 -- the leak: ds.storeIds is a union of data rows, so a closed s
     expect(src).toMatch(/closedStoreForDrill/);
     expect(src).toMatch(/h\(StoreDash,\{store:stores\.find\(s=>s\.loc===selStore\)\|\|closedStoreForDrill\|\|stores\[0\]/);
   });
-  it('a closed store can still be BUILT on demand for its own history view', () => {
-    const s = buildStore('18213', annotateAutoFirstFlags({ laborRows, loaded: true }), { ...SETTINGS, targets: {} });
-    expect(s.loc).toBe('18213');
-    expect(s.name).toBe('Lindsay-Wal-Mart');
+  it('buildDrillStore (what App.js\'s closedStoreForDrill calls): builds a closed store that HAS data, null for active/unknown', () => {
+    const ds = annotateAutoFirstFlags({ laborRows, loaded: true });
+    const active = activeBuildLocs(ds.storeIds, SETTINGS, TODAY);
+    const closed = buildDrillStore('18213', ds, SETTINGS, {}, active);
+    expect(closed).toBeTruthy();
+    expect(closed.loc).toBe('18213');
+    expect(closed.name).toBe('Lindsay-Wal-Mart');
+    expect(buildDrillStore('3708', ds, SETTINGS, {}, active)).toBeNull();      // active -> already in `stores`
+    expect(buildDrillStore('99999', ds, SETTINGS, {}, active)).toBeNull();     // unknown loc
+    expect(active).not.toContain('18213');                                      // and it is NOT in the roster
   });
 });
 
@@ -93,11 +108,12 @@ describe('card 5 -- District View "Stores Loaded" (real DistrictGrid render)', (
   });
 });
 
-describe('card 5 -- Today\'s Movers names who is left out of "X of N"', () => {
-  it('states the active count and names every store with no usable LY baseline', () => {
-    const label = moversBehindLabel({ behind: 13, total: 25, excludedLocs: ['44689', '43701'] });
-    expect(label).toBe('13 of 25 comparable stores behind LY (27 active; no usable LY baseline: Lindsay, Ponce de Leon-Hwy 81/I-10)');
-    expect(moversBehindLabel({ behind: 3, total: 27, excludedLocs: [] })).toBe('3 of 27 comparable stores behind LY');
+describe('card 5 -- Today\'s Movers names who is left out of "X of N", with the RIGHT reason', () => {
+  it('states the active count and each exclusion\'s own reason (no LY match vs the >200% swing guard)', () => {
+    const label = moversBehindLabel({ behind: 13, total: 25, activeCount: 27,
+      excluded: [{ loc: '44689', reason: 'no last-year match' }, { loc: '43701', reason: 'swing over 200% (comp guard)' }] });
+    expect(label).toBe('13 of 25 comparable stores behind LY (27 active; left out: Lindsay — no last-year match, Ponce de Leon-Hwy 81/I-10 — swing over 200% (comp guard))');
+    expect(moversBehindLabel({ behind: 3, total: 27, activeCount: 27, excluded: [] })).toBe('3 of 27 comparable stores behind LY');
   });
 });
 
@@ -114,11 +130,15 @@ describe('card 13(e) -- District View store-card alert is readable, not cut to ~
 });
 
 describe('card 13(d) -- no invented "abandoned cars per peak hour" number', () => {
-  it('the OEPE watch finding no longer carries the unsourced estimate', () => {
-    const src = fs.readFileSync(path.resolve(__dirname, '../engine/pipeline.js'), 'utf8');
-    expect(src).not.toMatch(/additional abandoned cars per peak hour/);
-    const dash = fs.readFileSync(path.resolve(__dirname, '../views/store-dash.js'), 'utf8');
-    expect(dash).not.toMatch(/additional abandoned cars\/peak hour/);
+  it('a store 120s over its OEPE target gets the WATCH finding WITHOUT the unsourced estimate', () => {
+    const rows = [];
+    for (let i = 1; i <= 40; i++) { const d = new Date(); d.setDate(d.getDate() - i); d.setHours(0, 0, 0, 0); rows.push({ loc: '3708', date: d, oepe: 260, sales: 20000, laborPct: 0.2, tpph: 5, park: 0.1, r2p: 90, kvst: 50 }); }
+    const ds = annotateAutoFirstFlags({ loaded: true, laborRows: rows, opsRows: rows.map(r => ({ ...r })), ctrlRows: [], weatherRows: [], darRows: [] });
+    const st = buildStore('3708', ds, { targets: {} });
+    const oepe = st.findings.find(f => f.rule === 'oepe');
+    expect(oepe).toBeTruthy();
+    expect(oepe.m).toMatch(/OEPE: 260s vs 140s target/);
+    expect(oepe.m).not.toMatch(/abandon/i);
   });
 });
 
@@ -132,12 +152,173 @@ describe('card 4 -- both sides of a disagreeing pair show their window / unit', 
     expect(txt).toContain('findings in 2 stores');
     expect(txt).toContain('flags in 2 stores');
   });
-  it('Home side states its own basis (source-level: Overall District Health, Movers DT day, digital denominator, Bullseye 6-wk)', () => {
-    const aag = fs.readFileSync(path.resolve(__dirname, '../views/at-a-glance.js'), 'utf8');
-    expect(aag).toMatch(/Overall District Health · 5 metrics vs target · /);
-    expect(aag).toMatch(/Slowest DT · '\+moversStrip\.date/);
-    expect(aag).toMatch(/channel-mix sales \(Ledger\/Sales Mix basis\)/);
-    const bull = fs.readFileSync(path.resolve(__dirname, '../views/bullseye-tile.js'), 'utf8');
-    expect(bull).toMatch(/\(6-wk avg\)/);
+});
+
+// ── Review round 2 ──────────────────────────────────────────────────────────────────────────────────────
+
+describe('card 5 review risk 1 -- LISTS/COUNTS use the active roster, but SUMS over a window keep every store open in it', () => {
+  it('isStoreActiveInWindow / locsForWindow: a Nov window includes 18213, a Dec window does not, 44689 only once open', () => {
+    expect(isStoreActiveInWindow('18213', '2026-11-01', '2026-11-30', LIFECYCLE, OPEN_DATES)).toBe(true);
+    expect(isStoreActiveInWindow('18213', '2026-11-10', '2026-11-10', LIFECYCLE, OPEN_DATES)).toBe(true);   // the close date itself
+    expect(isStoreActiveInWindow('18213', '2026-12-01', '2026-12-14', LIFECYCLE, OPEN_DATES)).toBe(false);
+    expect(isStoreActiveInWindow('44689', '2026-11-01', '2026-11-15', LIFECYCLE, OPEN_DATES)).toBe(false); // before it opened
+    expect(isStoreActiveInWindow('44689', '2026-11-01', '2026-11-30', LIFECYCLE, OPEN_DATES)).toBe(true);  // opened inside the window
+    expect(locsForWindow(['3708'], ['18213'], '2026-11-01', '2026-11-30', LIFECYCLE, OPEN_DATES)).toEqual(['3708', '18213']);
+    expect(locsForWindow(['3708'], ['18213'], '2026-12-01', '2026-12-14', LIFECYCLE, OPEN_DATES)).toEqual(['3708']);
+  });
+
+  // Real consumer: the Home page (AtAGlance). 2 active stores x $1,000 x 30 days + closed 18213 x $2,000 x Nov 1-9.
+  const RANGE_NOV = { s: new Date(2026, 10, 1), e: new Date(2026, 10, 30, 23, 59, 59), label: 'Nov' };
+  const RANGE_DEC = { s: new Date(2026, 11, 1), e: new Date(2026, 11, 14, 23, 59, 59), label: 'Dec' };
+  function rowsFor(year, month, days, locs, sales) {
+    const out = [];
+    for (let d = 1; d <= days; d++) for (const loc of locs) out.push({ loc, date: new Date(year, month, d), sales, lySales: sales * 0.9, gc: 100 });
+    return out;
+  }
+  function renderAAG({ ds, stores, closedLocs, range, settings }) {
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    act(() => root.render(h(AtAGlance, {
+      stores, closedLocs, settings: { weekStartDay: 3, ...SETTINGS, ...(settings || {}) }, userEvents: [], lockedProjections: {}, dateRange: range,
+      onOpenStore: NOOP, onCoachingSaved: NOOP, onOpenProjections: NOOP, onOpenPVSA: NOOP, onOpenBrief: NOOP, onNav: NOOP, onOpenModal: NOOP,
+      ds: { loaded: true, ...ds },
+    })));
+    return container.textContent.replace(/\s+/g, ' ');
+  }
+  const NOV_ROWS = [...rowsFor(2026, 10, 30, ['3708', '6178'], 1000), ...rowsFor(2026, 10, 9, ['18213'], 2000)]; // 60,000 + 18,000
+
+  it('November district Sales INCLUDES 18213\'s Nov 1-9 days ($78.0K), while the roster shown stays the 2 active stores', () => {
+    const txt = renderAAG({ ds: { qsrActSummaryRows: NOV_ROWS }, stores: [{ loc: '3708' }, { loc: '6178' }], closedLocs: ['18213'], range: RANGE_NOV });
+    expect(txt).toContain('Sales (Period)$78.0K total');
+    expect(txt).toContain('Nov · 2 locations');            // the COUNT is the active roster, not 3
+  });
+  it('control: without the closed-store sum roster the same page LOSES that revenue ($60.0K) -- the bug this guards', () => {
+    const txt = renderAAG({ ds: { qsrActSummaryRows: NOV_ROWS }, stores: [{ loc: '3708' }, { loc: '6178' }], closedLocs: [], range: RANGE_NOV });
+    expect(txt).toContain('Sales (Period)$60.0K total');
+  });
+  it('a December window (after the close) does not drag the closed store in', () => {
+    const rows = [...rowsFor(2026, 11, 14, ['3708', '6178'], 1000), ...rowsFor(2026, 10, 9, ['18213'], 2000)];
+    const txt = renderAAG({ ds: { qsrActSummaryRows: rows }, stores: [{ loc: '3708' }, { loc: '6178' }], closedLocs: ['18213'], range: RANGE_DEC });
+    expect(txt).toContain('Sales (Period)$28.0K total');
+  });
+  it('"X locations" reads 27 for the real active roster', () => {
+    const stores = activeStoreLocs(null, TODAY, LIFECYCLE, OPEN_DATES).map(loc => ({ loc }));
+    const txt = renderAAG({ ds: { qsrActSummaryRows: rowsFor(2026, 10, 30, ['3708'], 1000) }, stores, closedLocs: ['18213'], range: RANGE_NOV });
+    expect(txt).toContain('Nov · 27 locations');
+  });
+  it('the 6-week trend credits 18213 for the week it traded, and not for a week after it closed', () => {
+    const rows = [...rowsFor(2026, 10, 30, ['3708'], 1000), ...rowsFor(2026, 11, 14, ['3708'], 1000), ...rowsFor(2026, 10, 9, ['18213'], 2000)];
+    const ds = { loaded: true, qsrActSummaryRows: rows };
+    const NOW = new Date(2026, 11, 15, 13, 20);
+    const withClosed = computeWeeklyTrend(ds, ['3708'], 3, NOW, { closedLocs: ['18213'], lifecycle: LIFECYCLE, openDates: OPEN_DATES });
+    const without = computeWeeklyTrend(ds, ['3708'], 3, NOW, { closedLocs: [], lifecycle: LIFECYCLE, openDates: OPEN_DATES });
+    const wk = t => t.find(w => w.label === 'Nov 4');   // Wed Nov 4 - Tue Nov 10: 18213 traded Nov 4-9 (6 days x $2,000)
+    expect(wk(withClosed).sales).toBe(7000 + 12000);
+    expect(wk(without).sales).toBe(7000);
+    const dec = t => t.find(w => w.label === 'Dec 2');  // entirely after the close
+    expect(dec(withClosed).sales).toBe(dec(without).sales);
+  });
+});
+
+describe('card 5 review risk 2/4 -- roster correct on FIRST paint, clearable, Central-day based', () => {
+  afterEach(() => { setLiveStoreLifecycle({}); setLiveStoreOpenDates({}); vi.resetModules(); try { localStorage.clear(); } catch {} });
+  it('an EMPTY map now clears the live lifecycle (clearing the last closure takes effect)', () => {
+    setLiveStoreLifecycle(LIFECYCLE);
+    expect(isStoreActive('18213', '2026-12-15')).toBe(false);
+    setLiveStoreLifecycle({});
+    expect(isStoreActive('18213', '2026-12-15')).toBe(true);
+  });
+  it('the no-argument roster reads the live singleton App.js now seeds in its render body (not a stale 28)', () => {
+    setLiveStoreLifecycle(LIFECYCLE); setLiveStoreOpenDates(OPEN_DATES);
+    expect(activeStoreCount('2026-12-15')).toBe(27);
+    expect(activeStoreLocs(null, '2026-12-15')).not.toContain('18213');
+  });
+  it('a returning device is correct before ANY effect runs: constants.js seeds from persisted mf_settings at module load', async () => {
+    localStorage.setItem('mf_settings', JSON.stringify({ storeLifecycle: LIFECYCLE, storeOpenDates: OPEN_DATES }));
+    vi.resetModules();
+    const fresh = await import('../constants.js');
+    expect(fresh.activeStoreCount('2026-12-15')).toBe(27);
+    expect(fresh.activeStoreLocs(null, '2026-12-15')).not.toContain('18213');
+  });
+  it('an explicit Date is its LOCAL calendar day (evening of Nov 9 Central is still Nov 9, not UTC Nov 10)', () => {
+    expect(isStoreActive('18213', new Date(2026, 10, 9, 23, 30), LIFECYCLE, OPEN_DATES)).toBe(true);
+    expect(isStoreActive('18213', new Date(2026, 10, 10, 0, 30), LIFECYCLE, OPEN_DATES)).toBe(false);
+  });
+  it('App.js seeds the singletons in its render body and gates `stores` on rosterReady (wiring; App has no mount harness in this repo)', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');
+    expect(src).toMatch(/setLiveStoreLifecycle\(settings\?\.storeLifecycle\);\n\s*setLiveStoreOpenDates\(settings\?\.storeOpenDates\);\n\s*const \[rosterReady/);
+    expect(src).toMatch(/if\(!dsDeferred\|\|!rosterReady\) return \[\];/);
+    expect(src).toMatch(/closedLocs:aagClosedLocs/);
+  });
+});
+
+describe('card 13 -- rendered behavior', () => {
+  it('(b) Controls & Integrity shows OT Hours exactly once', () => {
+    const rows = []; const ctrl = [];
+    for (let d = 1; d <= 30; d++) { rows.push({ loc: '3708', date: new Date(2026, 10, d), sales: 1000, lySales: 900, gc: 100 }); ctrl.push({ loc: '3708', date: new Date(2026, 10, d), otHrs: 0, laborPct: 0.2, tRedAPct: 0.001, tRedACnt: 1, cashOSPct: 0 }); }
+    const txt = (() => { container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+      act(() => root.render(h(AtAGlance, { stores: [{ loc: '3708' }], closedLocs: [], settings: { weekStartDay: 3 }, userEvents: [], lockedProjections: {}, dateRange: { s: new Date(2026, 10, 1), e: new Date(2026, 10, 30, 23, 59, 59), label: 'Nov' },
+        onOpenStore: NOOP, onCoachingSaved: NOOP, onOpenProjections: NOOP, onOpenPVSA: NOOP, onOpenBrief: NOOP, onNav: NOOP, onOpenModal: NOOP, ds: { loaded: true, qsrActSummaryRows: rows, ctrlRows: ctrl } })));
+      return container.textContent; })();
+    expect(txt).toContain('Labor Metrics');
+    expect(txt.split('OT Hours').length - 1).toBe(1);
+  });
+
+  it('(f) the Labor badge names a REAL target as "target", and a hardcoded fallback as "default target"', () => {
+    const mount1 = loc => { container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+      const rows = []; const ctrl = [];
+      for (let d = 1; d <= 30; d++) { rows.push({ loc, date: new Date(2026, 10, d), sales: 1000, lySales: 900, gc: 100 }); ctrl.push({ loc, date: new Date(2026, 10, d), laborPct: 0.2, otHrs: 0 }); }
+      act(() => root.render(h(AtAGlance, { stores: [{ loc }], closedLocs: [], settings: { weekStartDay: 3 }, userEvents: [], lockedProjections: {}, dateRange: { s: new Date(2026, 10, 1), e: new Date(2026, 10, 30, 23, 59, 59), label: 'Nov' },
+        onOpenStore: NOOP, onCoachingSaved: NOOP, onOpenProjections: NOOP, onOpenPVSA: NOOP, onOpenBrief: NOOP, onNav: NOOP, onOpenModal: NOOP, ds: { loaded: true, qsrActSummaryRows: rows, ctrlRows: ctrl } })));
+      return container.textContent; };
+    const real = mount1('3708');                                  // has an owner-set target
+    expect(real).toMatch(/On Track · target \d+\.\d{2}%/);
+    expect(real).not.toMatch(/default target/);
+    act(() => root.unmount()); container.remove();
+    const fallback = mount1('99999');                              // no target anywhere -> 22% fallback
+    expect(fallback).toMatch(/On Track · default target 22\.00%/);
+  });
+
+  it('(g) store-page Labor & Scheduling tile states its window instead of "—" when no complete pay week exists', () => {
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    act(() => root.render(h(TabDigestRow, { store: { loc: '31357', p: { laborPct: 0.2109 }, t: { tCrewLabor: 0.22 }, findings: [], opsScore: 80, ctrlScore: 80, name: 'Pauls Valley' },
+      ds: { loaded: true, qsrActSummaryRows: [] }, settings: {}, setTab: NOOP })));
+    const t = container.textContent;
+    expect(t).toContain('21.09%');
+    expect(t).toContain('6-wk avg (no complete pay week yet)');
+    expect(t).not.toMatch(/LABOR & SCHEDULING.{0,6}—/);
+    expect(t).toMatch(/CASH CONTROLS.*6 wk to [A-Z][a-z]{2} \d+/);    // cash tile labeled with its window (card 4)
+  });
+
+  it('(h) the store header city is populated (Pauls Valley), not blank', () => {
+    const ds = annotateAutoFirstFlags({ loaded: true, laborRows: [{ loc: '31357', date: new Date(), sales: 1 }] });
+    expect(buildStore('31357', ds, { targets: {} }).city).toBe('Pauls Valley');
+    expect(buildStore('31357', ds, { targets: {} }).state).toBe('OK');
+  });
+
+  it('(a) trend: Home\'s 6-week sparkline caption and last bar say "this week to date" only when that is true', () => {
+    const ds = { loaded: true, qsrActSummaryRows: [...rowsFor2(2026, 11, 2, 14, ['3708'], 1000)] };
+    const t = computeWeeklyTrend(ds, ['3708'], 3, new Date(2026, 11, 15, 13, 20));
+    expect(t[t.length - 1].label).toBe('Dec 9 WTD');
+    expect(t[t.length - 1].partial).toBe(true);
+  });
+});
+function rowsFor2(year, month, fromDay, toDay, locs, sales) {
+  const out = [];
+  for (let d = fromDay; d <= toDay; d++) for (const loc of locs) out.push({ loc, date: new Date(year, month, d), sales, lySales: sales, gc: 100 });
+  return out;
+}
+
+describe('card 4 -- both sides render their window (rendered, not source-grepped)', () => {
+  it('Home District Pulse says what "Overall District Health" is and for which range', () => {
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    const rows = rowsFor2(2026, 10, 1, 30, ['3708'], 1000);
+    act(() => root.render(h(AtAGlance, { stores: [{ loc: '3708' }], closedLocs: [], settings: { weekStartDay: 3 }, userEvents: [], lockedProjections: {}, dateRange: { s: new Date(2026, 10, 1), e: new Date(2026, 10, 30, 23, 59, 59), label: 'Nov' },
+      onOpenStore: NOOP, onCoachingSaved: NOOP, onOpenProjections: NOOP, onOpenPVSA: NOOP, onOpenBrief: NOOP, onNav: NOOP, onOpenModal: NOOP, ds: { loaded: true, qsrActSummaryRows: rows, ctrlRows: [{ loc: '3708', date: new Date(2026, 10, 3), laborPct: 0.2 }] } })));
+    expect(container.textContent).toMatch(/Overall District Health · 5 metrics vs target · Nov/);
+  });
+  it('Bullseye states its values are trailing 6-week averages', () => {
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    act(() => root.render(h(BullseyeTile, { stores: [{ loc: '3708', name: 'Ardmore', p: { oepe: 150 }, t: { tOepe: 140 } }], onOpenStore: NOOP })));
+    expect(container.textContent).toMatch(/trailing ~6-wk average \(a single day can differ a lot\)/);
   });
 });

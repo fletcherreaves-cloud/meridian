@@ -4,7 +4,7 @@
 // engine/item-velocity.js — one pass over ds.pmixRows, not the per-item Signal Lab resolver.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sNameC, activeStoreLocs } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { buildItemVelocityReport, DEFAULT_TOP_N } from '../engine/item-velocity.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -18,7 +18,7 @@ const tr = (p, ...c) => h('tr', p, ...c);
 // Already-percentage number (e.g. +200, -35.5) — same convention weather-impact.js's fDelta.
 function fTrend(n) { return n == null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(1) + '%'; }
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = activeStoreLocs().map(l => ({ loc: l }));
 
 export function ItemVelocityPanel({ ds, stores, onClose }) {
   const { useState, useEffect, useMemo } = React;

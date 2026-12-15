@@ -9,11 +9,11 @@
 // writes. A group toggle (Store / Patch / Operator) drives the rollup.
 import * as React from 'react';
 import { CurrentMonthPaceSection } from './analytics.js';
-import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 
 const h = React.createElement;
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = activeStoreLocs();
 
 // Narrow-to-one-store/state/patch (dispatch 2026-12-06): this was a flat district-wide table
 // with only a flat/group-toggle, no way to find one store short of scanning every row — the

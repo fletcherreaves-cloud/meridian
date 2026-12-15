@@ -593,7 +593,7 @@ function ForecastRow({r, di, wi, tgt, ds, loc, settings, userEvents}) {
           // Multi-store picker
           div({style:{fontSize:'9px',color:'var(--text3)',marginBottom:3,fontWeight:600}},'Apply to stores:'),
           div({style:{display:'flex',flexWrap:'wrap',gap:2,maxHeight:60,overflowY:'auto',marginBottom:7}},
-            Object.keys(DEFAULT_TARGETS).map(l=>{
+            activeStoreLocs(Object.keys(DEFAULT_TARGETS)).map(l=>{
               const selected = tagLocs.includes(l);
               return btn({key:l,
                 style:{fontSize:'8px',padding:'1px 5px',borderRadius:3,cursor:'pointer',
@@ -3142,7 +3142,7 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
   const mergedT = loc => tolMergedTarget(ds, loc, settings);
   const officialT = uM(()=>{
     if(selLoc==='all'){
-      const locs=Object.keys(DEFAULT_TARGETS);
+      const locs=activeStoreLocs(Object.keys(DEFAULT_TARGETS));
       const agg={};
       for(const key of ['tOepe','tPark','tKvst','tR2p','tTpph','tLabor','tCrewLabor','tFOBBase','tFOBTarget','tFOBTotal','tCompWaste','tRawWaste','tCondiment','tEmpFood','tStatLoss']){
         const vals=locs.map(l=>mergedT(l)[key]).filter(v=>v!=null&&v>0);
@@ -3156,7 +3156,7 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
   // ── Per-metric Smart + Current, computed through the tested v2 model ─────────
   const computed = uM(() => {
     if (!ds) return {};
-    const allLocs = Object.keys(DEFAULT_TARGETS);
+    const allLocs = activeStoreLocs(Object.keys(DEFAULT_TARGETS));
     const scopeLocs = selLoc === 'all' ? allLocs : [selLoc];
     const histMs = addDR(new Date(), -365).getTime();
     const l4wMs = addDR(new Date(), -28).getTime();
@@ -3245,7 +3245,7 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
           style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'9.5px',padding:'3px 7px'}},
           h('option',{value:'all'},'All Stores (Avg)'),
-          Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l=>
+          activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l=>
             h('option',{key:l,value:l},sName(l))
           )
         ),
@@ -3365,7 +3365,7 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
     return months.reverse(); // newest first
   },[v2]);
 
-  const locs = ds ? ds.storeIds.filter(l=>/^\d+$/.test(l)) : Object.keys(DEFAULT_TARGETS);
+  const locs = ds ? activeStoreLocs(ds.storeIds.filter(l=>/^\d+$/.test(l))) : activeStoreLocs(Object.keys(DEFAULT_TARGETS));
   // Narrow-to-one-store/state/patch (dispatch 2026-12-06): this was a flat district-wide grid
   // with no search/filter at all -- same shared LocationSelector every other panel uses. Only
   // the rendered rows below are scoped; bulk actions (Export, Apply to Forecasts, coverage

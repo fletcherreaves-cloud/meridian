@@ -7,7 +7,7 @@
 // "verify, don't accuse" convention).
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { buildCashVariancePatternReport, CASH_VARIANCE_METRICS, cashVarianceDailyRows } from '../engine/cash-variance-pattern.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -25,7 +25,7 @@ function _fmt(v, unit) {
   return fN(v, 1);
 }
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = activeStoreLocs().map(l => ({ loc: l }));
 
 export function CashVariancePatternPanel({ ds, stores, onClose }) {
   const { useState } = React;
