@@ -18,7 +18,7 @@ import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COOR
 import { dKey, addD, mwStart, spanTagInfo, businessDate } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
-import { f$, fP } from '../utils/fmt.js';
+import { f$, fP, fmtCompact$ } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
 import { reconcile as _recon } from '../lib/accuracy.js';
 import { supabase, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
@@ -623,7 +623,20 @@ function NeedsYouTodayTile({ ds, stores, dateRange, onNav, onOpenStore }) {
       div({ style: { flex: 1, minWidth: 0 } },
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text,#e8eaed)' } }, item.title),
         div({ style: { fontSize: 10, color: 'var(--text3,#9aa0aa)', marginTop: 2, lineHeight: 1.4 } }, item.detail)),
-      item.dollars > 0 && h('span', { style: { fontSize: 10.5, fontWeight: 800, fontFamily: 'var(--mono)', color: sevColor(item.severity), flexShrink: 0, whiteSpace: 'nowrap' } }, '$' + Math.round(Math.abs(item.dollars)).toLocaleString()),
+      // Item 1, UI/UX review 2026-12-15: state what the $ figure covers (a single graded
+      // day's $ at stake for a `dollarBasis:'day'` item — the findings-driven Controls/
+      // Labor/Speed/Scheduling categories — never shown as a bare, period-ambiguous number)
+      // and flag (don't silently inflate-or-hide) an input that looked implausible before
+      // finding-rules.js's own cap was applied.
+      item.dollars > 0 && div({ style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0, gap: 2 } },
+        h('span', {
+          style: { fontSize: 10.5, fontWeight: 800, fontFamily: 'var(--mono)', color: sevColor(item.severity), whiteSpace: 'nowrap' },
+          title: item.dollarBasis === 'day' ? 'Dollars at stake for the single most recent graded day — not a period total.' : undefined,
+        }, '$' + Math.round(Math.abs(item.dollars)).toLocaleString() + (item.dollarBasis === 'day' ? '/day' : '')),
+        item.suspect && h('span', {
+          style: { fontSize: 9, fontWeight: 700, color: '#f59e0b', whiteSpace: 'nowrap' },
+          title: 'This figure looked implausibly large from its source data and has been capped — treat the underlying number as unverified, not fact, until the source data is checked.',
+        }, '⚠ unverified')),
       h('button', { title: 'Dismiss for now', onClick: e => { e.stopPropagation(); dismiss(item); },
           style: { fontSize: 10, background: 'none', border: 'none', color: 'var(--text3)', cursor: 'pointer', flexShrink: 0, padding: '0 2px' } }, '✕')
     ))),
@@ -3645,7 +3658,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               ),
               div({style:{textAlign:'right',flexShrink:0}},
                 div({style:{fontSize:'13px',fontWeight:800,fontFamily:'var(--mono)',color:col,lineHeight:1}},valStr),
-                div({style:{fontSize:'8px',color:statusDot==='🟢'?'#10b981':statusDot==='🟡'?'#f59e0b':statusDot==='🔴'?'#ef4444':'var(--text3)',fontWeight:700,marginTop:1}},
+                // Item 6, UI/UX review 2026-12-15: "On Track" is a verdict against a real target
+                // — it must not render when there IS data but nothing to grade it against.
+                // `statusDot===null` is that exact case (Sales/Guest Count below, with the vs-LY
+                // comp flag off: a real period total, but no target or comp to call it "on
+                // track" against) — distinct from `'—'` (no data loaded at all, which still
+                // reads "No Data"). Previously both Sales and Guest Count forced `dot:'🟢'`
+                // whenever ANY data existed, so a plain period total with zero comparison basis
+                // showed "▲ On Track" regardless.
+                statusDot!=null&&div({style:{fontSize:'8px',color:statusDot==='🟢'?'#10b981':statusDot==='🟡'?'#f59e0b':statusDot==='🔴'?'#ef4444':'var(--text3)',fontWeight:700,marginTop:1}},
                   statusDot==='🟢'?'▲ On Track':statusDot==='🟡'?'△ Watch':statusDot==='🔴'?'⚠ Attention':'— No Data')
               )
             );
@@ -3671,16 +3692,23 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              // which read as the tile contradicting itself (owner report, 2026-12-14). The
              // period total itself is real, trusted data (it's not the vs-LY comp #340 flagged
              // as a false alarm), so it's the right thing to show here once the flag is off.
+             // Item 5, UI/UX review 2026-12-15: was `'$'+(sl.totSales/1000).toFixed(0)+'K'` — no
+             // decimal, no comma inside the number, and inconsistent with the full "$1,677,178"
+             // the Store Leaderboard tile right below shows for the same kind of figure. Shared
+             // fmtCompact$ (src/utils/fmt.js) now used both here and in the sub-line.
              val:SHOW_VSLY_COMP_340
                ?(svLY!=null?(svLY>=0?'+':'')+(svLY*100).toFixed(2)+'%':'—')
-               :(sl?'$'+(sl.totSales/1000).toFixed(0)+'K':'—'),
-             sub:sl?'$'+(sl.totSales/1000).toFixed(0)+'K total · '+(sl.totGC||0).toLocaleString()+' guests':'Load Operations Report',
+               :(sl?fmtCompact$(sl.totSales):'—'),
+             sub:sl?fmtCompact$(sl.totSales)+' total · '+(sl.totGC||0).toLocaleString()+' guests':'Load Operations Report',
              col:SHOW_VSLY_COMP_340
                ?(svLY==null?'var(--text3)':svLY>=0.01?'#10b981':svLY>=-0.03?'#f59e0b':'#ef4444')
                :(sl?'var(--text)':'var(--text3)'),
+             // Item 6, UI/UX review 2026-12-15: a period TOTAL has no target/comp to be "on
+             // track" against — `null` (not '🟢') so sigRow renders no status line at all,
+             // rather than claiming a verdict with nothing behind it (see sigRow's own comment).
              dot:SHOW_VSLY_COMP_340
                ?(svLY==null?'—':svLY>=0?'🟢':svLY>=-0.03?'🟡':'🔴')
-               :(sl?'🟢':'—'),
+               :(sl?null:'—'),
              nav:()=>onOpenModal&&onOpenModal('ranking:t2w')},
             {icon:'👥',label:SHOW_VSLY_COMP_340?'Guest Count vs LY (comp)':'Guest Count (Period)',
              val:SHOW_VSLY_COMP_340
@@ -3690,9 +3718,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              col:SHOW_VSLY_COMP_340
                ?(gcVLY==null?'var(--text3)':gcVLY>=0?'#10b981':gcVLY>=-0.03?'#f59e0b':'#ef4444')
                :(sl?'var(--text)':'var(--text3)'),
+             // Same fix as Sales above — a period total alone is not a target comparison.
              dot:SHOW_VSLY_COMP_340
                ?(gcVLY==null?'—':gcVLY>=0?'🟢':gcVLY>=-0.03?'🟡':'🔴')
-               :(sl?'🟢':'—'),
+               :(sl?null:'—'),
              nav:()=>onOpenModal&&onOpenModal('ranking:gc')},
             {icon:'👷',label:'Labor %',
              val:labor!=null?(labor*100).toFixed(2)+'%':'—',
@@ -3851,9 +3880,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}},
               div({style:{flex:1}},
                 div({style:{fontSize:'8px',color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.5px',marginBottom:2}},'Next Week · 90% Confidence'),
+                // Item 5, same pass: shared fmtCompact$ in place of a local no-decimal/no-comma K.
                 div({style:{fontSize:'11px',fontFamily:'var(--mono)',fontWeight:700,color:'var(--text)'}},
-                  '$'+(ciLow/1000).toFixed(0)+'K',span({style:{color:'var(--text3)',fontWeight:400}},' – '),
-                  '$'+(ciHigh/1000).toFixed(0)+'K')
+                  fmtCompact$(ciLow),span({style:{color:'var(--text3)',fontWeight:400}},' – '),
+                  fmtCompact$(ciHigh))
               ),
               driftStores.length>0&&div({style:{display:'flex',gap:4,flexWrap:'wrap'}},
                 driftStores.slice(0,4).map(({s,d})=>{
@@ -3901,8 +3931,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   const clr=wk.vsLY==null?'var(--text3)':wk.vsLY>=0?'#10b981':wk.vsLY>-.05?'var(--warn)':'var(--crit)';
                   return h('g',{key:i},
                     h('rect',{x,y,width:bw,height:barH,rx:2,style:{fill:clr},fillOpacity:.8}),
+                    // Item 5, same pass: shared fmtCompact$ instead of a local no-decimal K.
                     wk.sales>0&&h('text',{x:x+bw/2,y:y-2,textAnchor:'middle',fontSize:'9',fontWeight:'700',style:{fill:'var(--text)'}},
-                      '$'+(wk.sales/1000).toFixed(0)+'K'),
+                      fmtCompact$(wk.sales)),
                     h('text',{x:x+bw/2,y:dateY,textAnchor:'middle',fontSize:'6',style:{fill:'var(--text2)'}},
                       wk.label||'—'),
                     wk.vsLY!=null&&h('text',{x:x+bw/2,y:vsLYY,textAnchor:'middle',fontSize:'8',fontWeight:'600',
@@ -4507,7 +4538,12 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   background:isTop?'rgba(16,185,129,.06)':'rgba(244,63,94,.06)',
                   border:'.5px solid '+(isTop?'rgba(16,185,129,.15)':'rgba(244,63,94,.15)')}},
                   div({style:{display:'flex',alignItems:'center',gap:5,marginBottom:3}},
-                    span({style:{fontSize:rank<3?'13px':'9px',flexShrink:0}},rank<3?medal[rank]:(isTop?'↑':'↓')),
+                    // Item 6, UI/UX review 2026-12-15: this used to be `rank<3?medal[rank]:...` —
+                    // true for EVERY row in both 3-row lists (top3 and bot3 both pass rank 0-2),
+                    // so the worst-performing stores got gold/silver/bronze medals too. Medals are
+                    // reserved for the actual top performers; the bottom list gets a plain down
+                    // arrow regardless of its own internal rank.
+                    span({style:{fontSize:isTop?'13px':'11px',flexShrink:0}},isTop?medal[rank]:'↓'),
                     span({style:{fontSize:'9px',color:'var(--text)',fontWeight:600,flex:1,
                       overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',maxWidth:120}},
                       s.name),

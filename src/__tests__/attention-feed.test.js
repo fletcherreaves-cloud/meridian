@@ -508,13 +508,18 @@ describe('findingsToFeedItems (buildBrief -> feed adapter)', () => {
     ...over,
   });
 
-  it('maps a crit/warn finding into the feed item shape', () => {
-    const [item] = findingsToFeedItems([finding()]);
+  it('maps a crit/warn finding into the feed item shape, with the store name prefixed onto the title (item 1, 2026-12-15 — every other detector in this file already does this; findingsToFeedItems used to be the one exception, so two different stores\' identical cash finding were indistinguishable)', () => {
+    const [item] = findingsToFeedItems([finding()], 'analytics', (loc) => `Store ${loc}`);
     expect(item).toMatchObject({
       loc: '10422', severity: 'crit', category: 'Controls', icon: '💵',
-      title: 'CRITICAL — Cash Over/Short', detail: 'over.', dollars: 42, nav: 'analytics',
+      title: 'Store 10422 — CRITICAL — Cash Over/Short', detail: 'over.', dollars: 42, nav: 'analytics',
     });
     expect(item.id).toBeTruthy();
+  });
+
+  it('with no storeName supplied, falls back to String(loc) rather than crashing (back-compat default)', () => {
+    const [item] = findingsToFeedItems([finding()]);
+    expect(item.title).toBe('10422 — CRITICAL — Cash Over/Short');
   });
 
   it('drops info-severity findings (buildBrief\'s t:\'ok\'/t:\'fc\')', () => {
