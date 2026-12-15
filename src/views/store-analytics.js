@@ -2390,7 +2390,11 @@ function StoreDash({store, ds, settings, allStores, onBack, onNav, dateRange, us
             border:'.5px solid rgba(167,139,250,.3)'}},store.org)
         ),
         div({style:{fontSize:'10px',color:'var(--text3)',marginTop:2,display:'flex',gap:12,flexWrap:'wrap'}},
-          span(null,'#'+store.loc+' · '+(store.city||'')+', '+(store.state||'OK')),
+          // Item 9, UI/UX review 2026-12-15: was always `city + ', ' + state` — a store with no
+          // city on file (every store, until pipeline.js's state-sourcing fix landed alongside
+          // this) rendered a bare dangling comma ("#31357 · , OK"). Only prefix the comma when
+          // there's a real city to put before it.
+          span(null,'#'+store.loc+' · '+(store.city?store.city+', ':'')+(store.state||'OK')),
           store.gm&&span({title:store.gmEmail||''},'GM: ',span({style:{color:'var(--text2)',fontWeight:600}},store.gm)),
           store.sup&&span({title:store.supEmail||''},' · Sup: ',span({style:{color:'var(--text2)'}},store.sup)),
           store.operator&&span({},' · Op: ',span({style:{color:'var(--text2)'}},store.operator))
