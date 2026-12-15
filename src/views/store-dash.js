@@ -14,7 +14,7 @@ import { metricAvg, metricRate, metricSeries as _msSeries, ensureLazyFill, ensur
 import { diagnoseMiss, lookupMissEvent, CauseLinks } from '../engine/why.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
-import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc } from '../utils/fmt.js';
+import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc, truncateAtWord } from '../utils/fmt.js';
 import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { lastPriceChangeByStore } from '../engine/price-events.js';
 import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
@@ -2137,8 +2137,11 @@ function StoreCard({store, onSelect, priceChange}) {
         display:'flex',alignItems:'center',gap:3,overflow:'hidden'}},
         span(null,crits.length?'⚠':'●'),
         span({style:{fontWeight:600,flexShrink:0}},crits.length?'Critical':'Watch'),
+        // Item 9, UI/UX review 2026-12-15: was a bare `.slice(0,35)+'...'` — a hard character
+        // cut with no regard for word boundaries, so the alert text routinely ended mid-word.
+        // truncateAtWord (src/utils/fmt.js) cuts at the last space before the limit instead.
         span({style:{color:'var(--text3)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},
-          ': '+(topIssue.m||'').replace(/^(CRITICAL|WATCH|INTEGRITY ALERT)\s*—\s*/,'').slice(0,35)+'...')
+          ': '+truncateAtWord((topIssue.m||'').replace(/^(CRITICAL|WATCH|INTEGRITY ALERT)\s*—\s*/,''), 35))
       )
     )
   );
