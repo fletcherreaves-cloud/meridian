@@ -10,7 +10,7 @@
 // signal-registry.js's METRIC_FLAT, and smart-targets.js's METRICS; the "measure it" standing
 // rule against introducing yet another one applies here). metricRate/metricSeries are the same
 // primitives Trend Explorer, Signals and the At-A-Glance tiles already read for these fields.
-import { metricRate, metricSeries, metricDirection } from './metric-source.js';
+import { metricRate, metricSeries, metricDirection, metricSumRatio } from './metric-source.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
 import { locsForWindow } from '../constants.js';
 
@@ -75,8 +75,94 @@ export function trendReportPeriods(asOf = lastClosedBusinessDay()) {
   return [mtd, lastMonth, twoBack];
 }
 
+// ── FOB % for a calendar period (2026-12-15, Performance Trends vs Operations Report) ─────────────
+// qsr_fob / fob_rows are CUMULATIVE month-to-date snapshots, not daily amounts: the pull wrote one
+// snapshot into every date row until it refreshed (Nov 1-16 all hold the same ~Nov-16 MTD figures).
+// metricRate('fobPct') Σs the legs across the days in range, which is only right while every day
+// holds the same snapshot -- and since the QSRSoft pause the freshest data is NOT in those rows:
+//   - qsr_fob stops at the 2026-11-17 snapshot (Σ prod sales $4.78M = about half of November), so
+//     the panel showed 3.87% for "Nov" against the full-month 3.98%;
+//   - the Contributors report the owner still uploads (qsr_fob rows dated 11-29 / 11-30 / 12-14) has
+//     all six FOB dollar legs but no `prod_sales_amt`, so the chain's denominator was null and Dec read
+//     blank;
+//   - fob_rows holds the Operations Report FOB sheet (Nov full month, 27 stores, $9,072,461 / 3.980%).
+// So: per store, take the FRESHEST snapshot dated inside the range (a later as-of date always beats an
+// earlier one -- a stale auto row must not beat newer settled data), then sum dollars across stores
+// (Σ FOB $ ÷ Σ product sales, never an average of store percentages). Ties on as-of date prefer a
+// snapshot carrying its OWN sales base: qsr_fob with prod_sales_amt, then fob_rows, then a
+// Contributors snapshot whose base is rebuilt as Σ resolved product sales from the 1st through its
+// as-of date (the FOB sheet's "Prod Net Sales" ties to Σ Product Sales: Nov $9,134,326 vs $9,134,326).
+// A snapshot is only valid for a range that starts on the 1st (it is month-to-date by construction)
+// and whose own base is within 10% of the resolved sales over the same days -- that rejects the mis-
+// dated mid-month fob_rows row (dated 2026-11-01, $5.08M = half a month). No snapshot for a store ->
+// that store falls back to the old chain's own legs. Returns null if nothing resolves at all.
+const _FOB_LEGS = ['compWasteAmt', 'rawWasteAmt', 'condimentsAmt', 'empMgrMealsAmt', 'statVarianceAmt', 'unexplainedAmt'];
+const _FOB_RANK = { qsr_fob: 0, fob_rows: 1, contributors: 2 };
+const _dISO = d => (d instanceof Date ? _iso(d) : String(d).slice(0, 10));
+const _locKey = l => String(parseInt(l, 10));
+
+function _salesBetween(ds, loc, s, e) {
+  const series = metricSeries(ds, loc, { s, e }, 'sales');
+  let sum = 0, n = 0;
+  for (const k in series) { sum += series[k]; n++; }
+  return { sum, n };
+}
+
+export function fobSnapshotPeriod(ds, locs, range) {
+  if (!ds || !range || String(range.s).slice(8, 10) !== '01') return null;
+  const list = (Array.isArray(locs) ? locs : [locs]).map(_locKey);
+  const wanted = new Set(list);
+  const cands = {};   // loc -> best candidate
+  const consider = (loc, c) => {
+    const cur = cands[loc];
+    if (!cur || c.asOf > cur.asOf || (c.asOf === cur.asOf && _FOB_RANK[c.kind] < _FOB_RANK[cur.kind])) cands[loc] = c;
+  };
+  for (const r of (ds.qsrFobRows || [])) {
+    if (!r || r.loc == null || !r.date) continue;
+    const loc = _locKey(r.loc);
+    if (!wanted.has(loc)) continue;
+    const d = _dISO(r.date);
+    if (d < range.s || d > range.e) continue;
+    if (_FOB_LEGS.some(k => r[k] == null || isNaN(r[k]))) continue;
+    const num = _FOB_LEGS.reduce((a, k) => a + Number(r[k]), 0);
+    if (r.prodSalesAmt > 0) consider(loc, { asOf: d, kind: 'qsr_fob', num, den: r.prodSalesAmt });
+    else consider(loc, { asOf: d, kind: 'contributors', num, den: null });
+  }
+  for (const r of (ds.fobRows || [])) {
+    if (!r || r.loc == null || !r.date) continue;
+    const loc = _locKey(r.loc);
+    if (!wanted.has(loc)) continue;
+    const d = _dISO(r.date);
+    if (d < range.s || d > range.e) continue;
+    if (!(r.sales > 0) || r.fobPct == null || isNaN(r.fobPct)) continue;
+    consider(loc, { asOf: d, kind: 'fob_rows', num: r.sales * r.fobPct, den: r.sales });
+  }
+  let num = 0, den = 0, n = 0;
+  const kinds = {};
+  for (const loc of list) {
+    const c = cands[loc];
+    let used = null;
+    if (c) {
+      const base = _salesBetween(ds, loc, range.s, c.asOf);
+      if (c.den == null) { if (base.n && base.sum > 0) used = { num: c.num, den: base.sum }; }
+      else if (base.n ? (c.den >= base.sum * 0.9 && c.den <= base.sum * 1.1)
+        // no resolved sales up to its as-of date: unverifiable if the store has none at all in the range,
+        // but a snapshot dated BEFORE the store's first sale in the range carries a base it cannot own.
+        : !_salesBetween(ds, loc, range.s, range.e).n) used = { num: c.num, den: c.den };
+    }
+    if (used) { num += used.num; den += used.den; n++; kinds[c.kind] = (kinds[c.kind] || 0) + 1; continue; }
+    const sr = metricSumRatio(ds, [loc], range, 'fobPct');
+    if (sr) { num += sr.numSum; den += sr.denSum; n++; kinds.chain = (kinds.chain || 0) + 1; }
+  }
+  return n && den > 0 ? { value: num / den, num, den, n, kinds } : null;
+}
+
 function periodValue(ds, locs, range, metric) {
   const list = Array.isArray(locs) ? locs : [locs];
+  if (metric.key === 'fobPct') {
+    const snap = fobSnapshotPeriod(ds, list, range);
+    if (snap) return snap.value;
+  }
   if (metric.agg === 'sum') {
     let sum = 0, has = false;
     for (const loc of list) {
