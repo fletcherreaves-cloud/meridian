@@ -391,7 +391,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
     subtitle: 'Uber Eats + DoorDash — payout periods (derived date range) + per-order/per-transaction tax verification',
     onBack: onClose,
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
+      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true, collapsed: true }),
       // Loads once on mount and caches in state (see the effect above) -- after uploading a new
       // export through the normal Data Manager flow, this is how to see it without closing and
       // reopening the whole panel. Resetting `data` to null re-triggers that same effect.
