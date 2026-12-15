@@ -109,10 +109,12 @@ describe('Quick-Capture — perm stays null, but the topbar button now honors th
     expect([...container.querySelectorAll('button')].some(b => b.title?.includes('Log something'))).toBe(true);
   });
 
-  it('a systemwide kill-switch DENY (canSeePanel\'s globalList) turns off quick-capture even for admin', () => {
-    const sees = (globalList) => canSeePanel(PANEL_BY_ID['quick-capture'], { roleId: 'admin', roles: DEFAULT_ROLES, globalList });
+  it('a systemwide kill-switch entry (canSeePanel\'s globalList) turns off quick-capture for every role EXCEPT admin/owner (changed 2026-12-15, card 2(g))', () => {
+    const sees = (globalList, roleId = 'admin') => canSeePanel(PANEL_BY_ID['quick-capture'], { roleId, roles: DEFAULT_ROLES, globalList });
     expect(sees([])).toBe(true);
-    expect(sees(['quick-capture'])).toBe(false);
+    expect(sees(['quick-capture'])).toBe(true);        // admin still sees it
+    expect(sees(['quick-capture'], 'owner')).toBe(true);
+    expect(sees(['quick-capture'], 'do')).toBe(false); // DO loses it
   });
 });
 

@@ -403,6 +403,15 @@ returns integer language sql immutable as $$
     when 'area_supervisor'  then 5
     when 'gm'               then 6
     when 'sm_am_dm'         then 7
+    -- Department / support roles (card 5(1), 2026-12-15): level 7, same as sm_am_dm and the same
+    -- level DEFAULT_ROLES gives them in src/engine/permissions.js, so every check that compares
+    -- levels treats them identically. Was null for these five (a level comparison against null is
+    -- never true). Keep in sync with permissions.js DEFAULT_ROLES.
+    when 'office_staff'     then 7
+    when 'maintenance'      then 7
+    when 'it_tech'          then 7
+    when 'people_training'  then 7
+    when 'store_support'    then 7
     else null
   end;
 $$;
