@@ -61,7 +61,7 @@
 // draws the eye to what is live rather than what is important), colorblind-safe (color
 // is always paired with a glyph and the dimension's name, never color alone).
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, supervisorGroups, activeStoreIds, currentStoreLifecycle } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, INV_ORG_COORDS, supervisorGroups, activeStoreIds, DEF_SETTINGS } from '../constants.js';
 import { unpad, fobByStoreLatest } from './attention-now.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { CoachingModal } from './coaching-modal.js';
@@ -284,11 +284,13 @@ export function PatchHeatmap({ ds, stores, settings, onOpenStore, onCoachingSave
   const fobByLoc = useMemo(() => fobByStoreLatest(ds?.qsrFobRows || []), [ds]);
 
   const cells = useMemo(() => {
-    // Closed stores (storeLifecycle, e.g. Lindsay-Wal-Mart 18213 since 2026-11-10) are not "stores
-    // shown": the patch rows below already exclude them (supervisorGroups() filters closures), so
-    // leaving them here made the header counter read 28 against 27 patch members. Live singleton
-    // first, then this render's own settings, so it holds whichever settings sync lands first.
-    const lifecycle = { ...(currentStoreLifecycle() || {}), ...((settings && settings.storeLifecycle) || {}) };
+    // TEMPORARY, heatmap-only closed-store filter (Duet card 6, 2026-12-15) -- REMOVE when PR #2451 lands.
+    // #2451 makes the roster handed to every panel (this one's `stores` prop included) already exclude closed
+    // stores via one central isStoreActive/activeStoreLocs, at which point this filter is a no-op. It uses ONLY the
+    // pre-existing `activeStoreIds` + `settings.storeLifecycle` (falling back to DEF_SETTINGS') -- no new helper,
+    // no constants.js change -- so deleting these two lines is the whole cleanup. Lindsay-Wal-Mart (18213, closed
+    // 2026-11-10) was the 28th cell against 27 patch members; supervisorGroups() already filters closures.
+    const lifecycle = { ...(DEF_SETTINGS.storeLifecycle || {}), ...((settings && settings.storeLifecycle) || {}) };
     const all = activeStoreIds((stores || []).filter(s => /^\d+$/.test(String(s.loc))), lifecycle);
     return all.map(store => {
       const loc = unpad(store.loc);

@@ -29,8 +29,9 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
   return { ...actual, supabase: null };
 });
 
-const { AtAGlance, AAG_CORE_TILE_IDS } = await import('../views/at-a-glance.js');
+const { AtAGlance, AAG_CORE_TILE_IDS, AAG_CONTROLS_TILE_IDS } = await import('../views/at-a-glance.js');
 const { PatchHeatmap, tileTooltip, tallyStatuses } = await import('../views/patch-heatmap.js');
+const { sName } = await import('../constants.js');
 const App = await import('../app/App.js');
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -94,22 +95,32 @@ describe('CARD 8 -- At a Glance shows a plain loading state, never a verdict, be
     unmount();
   });
 
-  it('core ready but T2 not: sales/digital/controls/labor render real figures, heatmap + alerts still say Loading', () => {
+  it('core ready but T3 + T2 not: Sales/Digital/Labor render real figures NOW; Controls, heatmap and alerts still say Loading', () => {
     const ds = withSales({
       salesLedgerRows: [{ loc: '3708', date: recent(1), allNetSales: 5000, dtSales: 3000, mopSales: 1000, kioskSales: 500, delivSales: 500 }],
     });
-    const { container, unmount } = mount({ ds, coreReady: true, homeReady: false, allStreamsReady: false });
+    const { container, unmount } = mount({ ds, coreReady: true, controlsReady: false, homeReady: false, allStreamsReady: false });
     const t = container.textContent;
     expect(t).toContain('Sales & Guest Counts');
     expect(t).toContain('Digital Sales');
     expect(t).toContain('40.00%'); // real digital mix: (1000+500+500)/5000 -- a real figure, not a placeholder
-    // the heatmap + the T2-fed tiles are still placeholders
     const loadingIds = Array.from(container.querySelectorAll('[data-aag-loading]')).map(e => e.getAttribute('data-aag-loading'));
     expect(loadingIds).toContain('patch-heatmap');
     expect(loadingIds).toContain('tolerance');
-    for (const id of AAG_CORE_TILE_IDS) expect(loadingIds, `${id} must not be a placeholder once core is ready`).not.toContain(id);
+    expect(loadingIds).toContain('controls'); // ctrl_rows (T3) not in yet
+    // Time-to-first-number: the T3 wait is NOT applied to the tiles that never read T3 data.
+    for (const id of AAG_CORE_TILE_IDS) expect(loadingIds, `${id} must not wait for T3`).not.toContain(id);
     expect(t).not.toMatch(/stores? at red model health/);
     expect(t).toContain('Loading your data');
+    unmount();
+  });
+
+  it('controls tile appears once T3 has landed (controlsReady), while the home-only tiles are still placeholders', () => {
+    const ds = withSales({});
+    const { container, unmount } = mount({ ds, coreReady: true, controlsReady: true, homeReady: false, allStreamsReady: false });
+    const ids = Array.from(container.querySelectorAll('[data-aag-loading]')).map(e => e.getAttribute('data-aag-loading'));
+    for (const id of AAG_CONTROLS_TILE_IDS) expect(ids).not.toContain(id);
+    expect(ids).toContain('patch-heatmap');
     unmount();
   });
 
@@ -120,6 +131,29 @@ describe('CARD 8 -- At a Glance shows a plain loading state, never a verdict, be
     expect(container.textContent).not.toContain('Loading your data');
     expect(container.textContent).toContain('Patch Heatmap');
     expect(container.textContent).toContain('Action Checklist');
+    unmount();
+  });
+
+  it('150 s watchdog (loadStalled): tiles stop hiding behind placeholders, a visible banner says so, and the alert/verdict surfaces STAY OFF', () => {
+    const ds = withSales({ salesLedgerRows: [{ loc: '3708', date: recent(1), allNetSales: 5000, dtSales: 5000 }] });
+    const { container, unmount } = mount({ ds, coreReady: false, controlsReady: false, homeReady: false, allStreamsReady: false, loadStalled: true });
+    const t = container.textContent;
+    expect(container.querySelectorAll('[data-aag-loading]').length).toBe(0);          // tiles shown
+    expect(container.querySelector('[data-aag-stalled]')).toBeTruthy();                // ...behind a visible banner
+    expect(t).toMatch(/Still loading some data/);
+    // ...and partial data does NOT bring back the Card 8 verdicts
+    expect(t).not.toMatch(/stores? at red model health/);
+    expect(t).not.toMatch(/projection commit/i);
+    expect(t).not.toMatch(/unknown amount of time/i);
+    expect(t).not.toMatch(/auto-sync may be down/i);
+    expect(t).not.toContain('Action required');
+    expect(t).toMatch(/Still loading — some data has not arrived/); // rule comment says so instead of giving a verdict
+    unmount();
+  });
+
+  it('once the loader really finishes, the stalled banner goes away even if loadStalled was set', () => {
+    const { container, unmount } = mount({ ds: withSales({}), coreReady: true, controlsReady: true, homeReady: true, allStreamsReady: true, loadStalled: true });
+    expect(container.querySelector('[data-aag-stalled]')).toBeNull();
     unmount();
   });
 
@@ -206,14 +240,29 @@ describe('CARD 6 -- Patch Heatmap', () => {
     unmount();
   });
 
-  it('hover shows the tile\'s own figures -- never "No data available" for a tile that has data', () => {
+  it('hover shows the tile\'s own figures -- the exact title of the critical store, not just any title', () => {
     const { container, unmount } = render(STORES, { storeLifecycle: LIFECYCLE });
-    const titles = Array.from(container.querySelectorAll('[title]')).map(e => e.getAttribute('title'));
-    expect(titles.some(x => /No data available/.test(x))).toBe(false);
-    const crit = titles.find(x => x.startsWith('3708') || /Ardmore-Broadway|Tishomingo/i.test(x.split('\n')[0]) && /critical/.test(x));
-    expect(crit, 'critical store tile title').toBeTruthy();
-    expect(crit).toContain('Sales: -30.0% vs LY');
-    expect(crit).toMatch(/Controls: 90 score \(healthy\)/);
+    const titleOf = loc => {
+      const els = Array.from(container.querySelectorAll('[title]')).filter(e => (e.getAttribute('title') || '').startsWith(sName(loc) + ' —'));
+      expect(els.length, `exactly one tile titled for ${sName(loc)}`).toBe(1);
+      return els[0].getAttribute('title');
+    };
+    // The COMPLETE hover text: verdict line, then every real dimension worst-first with its own figure + verdict.
+    expect(titleOf('3708')).toBe([
+      `${sName('3708')} — critical: worst is Sales`,
+      'Sales: -30.0% vs LY (critical)',
+      'Controls: 90 score (healthy)',
+      'Speed: 140s vs 140s target (healthy)',
+    ].join('\n'));
+    // a clean store reads as healthy, with its figures too -- never "No data available"
+    const clean = titleOf('24471');
+    expect(clean.split('\n')[0]).toBe(`${sName('24471')} — healthy on every dimension`);
+    expect(clean).toContain('Sales: +0.0% vs LY (healthy)');
+    // the watch store names its worst dimension and carries the same line format
+    const watch = titleOf('43380');
+    expect(watch.split('\n')[0]).toBe(`${sName('43380')} — watch: worst is Controls`);
+    expect(watch).toContain('Controls: 60 score (watch)');
+    expect(Array.from(container.querySelectorAll('[title]')).some(e => /No data available/.test(e.getAttribute('title')))).toBe(false);
     unmount();
   });
 
@@ -240,76 +289,51 @@ describe('CARD 6 -- Patch Heatmap', () => {
   });
 });
 
-describe('CARD 1 -- App.js startup loader (structural guards against the live source; the loader is a closure in a mount effect)', () => {
+describe('CARD 1 -- App.js wiring (the loader is a closure in a mount effect; behaviour is in startup-tiers.test.js -- this only checks App calls it)', () => {
   const SRC = readFileSync(join(__dirname, '../app/App.js'), 'utf8');
 
-  it('every _flushDs() that follows a network stage first awaits the ds seed gate', () => {
-    expect(SRC).toMatch(/await dsSeedRef\.current\.promise;\s*\n\s*_flushDs\(\); \/\/ T1/);
-    expect(SRC).toMatch(/performFullIDBRestore[\s\S]*?dsSeedRef\.current\.resolve\(\)/);
-  });
-
-  it('standalone mount-effect merges also wait on the gate before touching ds', () => {
-    expect(SRC).toMatch(/loadLaborRows\(\)\.then\(async sbRows=>\{\s*await dsSeedRef\.current\.promise;/);
-    expect(SRC).toMatch(/loadLaborAnalysisDaily\(\)\.then\(async sbRows=>\{[\s\S]{0,120}await dsSeedRef\.current\.promise;/);
-    expect(SRC).toMatch(/loadAllNewStoreLaunchPlans\(\)\.then\(async rows=>\{[\s\S]{0,120}await dsSeedRef\.current\.promise;/);
-  });
-
-  it('T3 starts right after T1 (concurrent with T2), flushes + settles on its OWN completion', () => {
+  it('App drives the tiers through runStartupTiers with the seed gate as `seeded`, the real T2_BACKGROUND_STAGES, and its own settle setters', () => {
+    expect(SRC).toMatch(/await runStartupTiers\(\{[\s\S]*?backgroundStages: T2_BACKGROUND_STAGES,[\s\S]*?seeded: \(\) => dsSeedRef\.current\.promise,/);
+    expect(SRC).toMatch(/t3Settled: \(\) => setT3Settled\(true\)/);
+    expect(SRC).toMatch(/t2Settled: \(\) => setCloudStreamsReady\(true\)/);
+    expect(SRC).toMatch(/t2HomeSettled: \(\) => setHomeT2Settled\(true\)/);
     expect(SRC).not.toMatch(/const _t3 = _t2\.then\(/);
-    expect(SRC).toMatch(/const _t3Start = performance\.now\(\);\s*\n\s*const _t3 = Promise\.allSettled\(\[/);
-    expect(SRC).toMatch(/\]\)\.then\(\(\) => \{\s*\n\s*_flushDs\(\);[^\n]*\n[^\n]*\n\s*setT3Settled\(true\);/);
   });
 
-  it('T2 is split: _t2 (cloudStreamsReady) still awaits EVERY stage; _t2Home awaits all but the background set', () => {
-    expect(SRC).toMatch(/const _t2 = Promise\.all\(_t2Timed\.map\(\(\[, p\]\) => p\)\);/);
-    expect(SRC).toMatch(/_t2Home = Promise\.all\(_t2Timed\.filter\(\(\[label\]\) => !T2_BACKGROUND_STAGES\.has\(label\)\)/);
-    expect(SRC).toMatch(/setHomeT2Settled\(true\)/);
-    // cloudStreamsReady's own meaning/timing is untouched
-    expect(SRC).toMatch(/_t2\.then\(\(\) => \{\s*\n\s*_t2Done = performance\.now\(\);\s*\n\s*_flushDs\(\);[\s\S]{0,1500}setCloudStreamsReady\(true\);/);
-  });
-
-  it('every T2_BACKGROUND_STAGES label is a real T2 stage, and none of them is a ds key At a Glance / the heatmap read', () => {
-    const stageLabels = [...SRC.matchAll(/\['(T2 [A-Za-z0-9]+)', _st[A-Za-z0-9]+\]/g)].map(m => m[1]);
-    expect(stageLabels.length).toBeGreaterThanOrEqual(40);
-    for (const l of App.T2_BACKGROUND_STAGES) expect(stageLabels, `${l} is not a real T2 stage`).toContain(l);
-    const aag = readFileSync(join(__dirname, '../views/at-a-glance.js'), 'utf8') + readFileSync(join(__dirname, '../views/patch-heatmap.js'), 'utf8');
-    for (const key of ['complianceAuditRows', 'scheduleVarianceRows', 'jobHours', 'employeePerformanceRows', 'payrollReadinessRows', 'daypartActivityRows', 'voiceDaypart', 'squadleChecklistRows', 'hmeDtRows']) {
-      expect(aag, `${key} is read by AtAGlance/PatchHeatmap -- its stage cannot be background`).not.toMatch(new RegExp('ds\\??\\.' + key));
+  it('EVERY standalone ds merge awaits the seed gate -- including loadLaborExceptionsDaily (reviewer: it was missed)', () => {
+    for (const fn of ['loadLaborRows', 'loadLaborAnalysisDaily', 'loadLaborExceptionsDaily', 'loadAllNewStoreLaunchPlans']) {
+      const m = SRC.match(new RegExp(fn + '\\(\\)\\.then\\(async (?:sbRows|rows)=>\\{[\\s\\S]{0,260}?await dsSeedRef\\.current\\.promise'));
+      expect(m, `${fn} must await dsSeedRef`).toBeTruthy();
     }
   });
 
-  it('fail-open: a loader that never settles does not leave "Loading..." forever (own flag, never touches cloudStreamsReady)', () => {
-    expect(SRC).toMatch(/setTimeout\(\(\) => setAagLoadTimedOut\(true\), AAG_LOAD_WATCHDOG_MS\)/);
+  it('the seed gate is released by the committed-ds effect, started at mount with an empty-shell timeout, and cancelled on unmount', () => {
+    expect(SRC).toMatch(/React\.useEffect\(\(\) => \{ if \(ds\) dsSeedRef\.current\.resolve\(\); \}, \[ds\]\);/);
+    expect(SRC).toMatch(/dsSeedRef\.current\.start\(\(\) => \{[\s\S]*?setDs\(prev => prev \|\| makeEmptyDsShell\(\)\);/);
+    expect(SRC).toMatch(/return \(\) => dsSeedRef\.current\.cancel\(\);/);
+    // dsLatestRef is mirrored from committed state, never written inside a setState updater
+    expect(SRC).toMatch(/React\.useEffect\(\(\) => \{ dsLatestRef\.current = ds; \}, \[ds\]\);/);
+    expect(SRC).not.toMatch(/dsLatestRef\.current = annotated/);
+  });
+
+  it('a restore that answers after the seed deadline is dropped (auto path only), a user re-restore always applies', () => {
+    expect(SRC).toMatch(/if \(auto && dsSeedRef\.current\.timedOut\)/);
+    expect(SRC).toMatch(/performFullIDBRestore\(\{ auto: true \}\)/);
+  });
+
+  it('the heal skips when the committed cache is null/empty, and re-asks as a full load only when behind', () => {
+    expect(SRC).toMatch(/_cached && _cached\.length && qsrActCacheBehind\(_cached, qsrActDeltaRows\)[\s\S]{0,300}loadQsrActSummary\(_days, \{ since: null \}\);\s*\n\s*qsrActSince = null;/);
+  });
+
+  it('AtAGlance gets the gates from computeAagGates + the watchdog flag, and no bare setTimeout flips a ready flag', () => {
+    expect(SRC).toMatch(/h\(AtAGlance,\{[^\n]*coreReady:aagGates\.coreReady,controlsReady:aagGates\.controlsReady,homeReady:aagGates\.homeReady,allStreamsReady:aagGates\.allStreamsReady,loadStalled:aagLoadStalled,/);
+    expect(SRC).not.toMatch(/setAagLoadTimedOut/);
+  });
+
+  it('startup-tiers exports are re-exported from App (existing importers keep one entry point)', () => {
     expect(App.AAG_LOAD_WATCHDOG_MS).toBeGreaterThan(60000);
-    expect(SRC).not.toMatch(/setAagLoadTimedOut[\s\S]{0,80}setCloudStreamsReady/);
-  });
-
-  it('the home gate props AtAGlance receives are the loader\'s own settle flags', () => {
-    expect(SRC).toMatch(/h\(AtAGlance,\{[^}]*coreReady:aagLoadTimedOut\|\|\(homeCoreSettled&&t3Settled&&laborMergeSettled&&standaloneSettled\),homeReady:aagLoadTimedOut\|\|\([^)]*homeT2Settled\),allStreamsReady:aagLoadTimedOut\|\|cloudStreamsReady,/);
-    expect(SRC).toMatch(/_flushDs\(\); \/\/ T1: 5 stages → 1 commit\s*\n\s*setHomeCoreSettled\(true\);/);
-  });
-});
-
-describe('CARD 1 -- stale-cache heal for a frozen rollup (the since-delta path that returned [] forever)', () => {
-  const NOW = Date.parse('2026-12-15T18:00:00Z');
-  const d = s => ({ date: new Date(s + 'T00:00:00Z') });
-
-  it('qsrActCacheBehind: cache + delta both end in November -> behind (do a full load with tail fill)', () => {
-    expect(App.qsrActCacheBehind([d('2026-11-17'), d('2026-11-16')], [], NOW)).toBe(true);
-  });
-  it('qsrActCacheBehind: a current cache is NOT behind (healthy stream pays zero extra requests)', () => {
-    expect(App.qsrActCacheBehind([d('2026-12-14')], [], NOW)).toBe(false);
-    expect(App.qsrActCacheBehind([d('2026-11-17')], [d('2026-12-14')], NOW)).toBe(false);
-  });
-  it('qsrActCacheBehind: an EMPTY cache with a watermark (cache cleared, watermark kept) is behind -> full load', () => {
-    expect(App.qsrActCacheBehind([], [], NOW)).toBe(true);
-    expect(App.qsrActCacheBehind(undefined, undefined, NOW)).toBe(true);
-  });
-
-  it('_stQsrsoftActSummary redoes the call as a full load (since:null) when the cache is behind', () => {
-    const SRC = readFileSync(join(__dirname, '../app/App.js'), 'utf8');
-    expect(SRC).toMatch(/if \(qsrActCacheBehind\(_cached, qsrActDeltaRows\)\) \{[\s\S]{0,400}loadQsrActSummary\(_days, \{ since: null \}\);\s*\n\s*qsrActSince = null;/);
-    // and the empty-delta early return only applies when that heal did NOT run
-    expect(SRC).toMatch(/qsrActSince = null;\s*\n\s*\}\s*\n\s*\}\s*\n\s*if \(qsrActSince && !qsrActDeltaRows\.length\) return;/);
+    expect(App.T2_BACKGROUND_STAGES.has('T2 complianceAudit')).toBe(true);
+    expect(App.T2_BACKGROUND_STAGES.has('T2 smgComments')).toBe(false);
+    expect(typeof App.qsrActCacheBehind).toBe('function');
   });
 });

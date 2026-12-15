@@ -216,10 +216,16 @@ const GRID_ORDER_IDS=['attention','visit-readiness-today','tracking-to-plan','co
 // position among the small tiles -- the auto-fill grid gives each item its own row sizing
 // regardless of neighbors, so there's no layout reason to forbid mixing them.
 const FULL_WIDTH_SEC_IDS=new Set(['patch-heatmap','bullseye']);
-// Third-check fix (2026-12-15): which grid tiles may render as soon as App.js's T1 + T3 flushes have
-// committed (`coreReady`), vs. which also need the T2 "home" streams (`homeReady`). Everything not
-// listed waits for homeReady; the always-live ids fetch their own data and never read ds.
-export const AAG_CORE_TILE_IDS=new Set(['sales','labor','controls','digital']);
+// Third-check fix (2026-12-15): which grid tiles may render as soon as App.js's T1 flush + the labor/settings
+// merges have committed (`coreReady`), which also need T3's ops_rows/ctrl_rows/fob_rows (`controlsReady`), and
+// which also need the T2 "home" streams (`homeReady`). Everything not listed waits for homeReady; the
+// always-live ids fetch their own data and never read ds.
+// Sales / Labor / Digital read only qsrActSummaryRows + laborRows + salesLedgerRows/glimpse (T1 + the merges), so
+// they do NOT wait for T3 -- the first cut gated them on T3 too, which pushed the first Sales number from "T1" to
+// "T3" (T3 pages ops_rows/ctrl_rows, ~20k rows). Controls is the one core tile that reads ctrl_rows, and ctrl_rows
+// is the ONLY live source of its OT hours since the 2026-11-17 pause, so it alone waits for T3.
+export const AAG_CORE_TILE_IDS=new Set(['sales','labor','digital']);
+export const AAG_CONTROLS_TILE_IDS=new Set(['controls']);
 export const AAG_ALWAYS_LIVE_TILE_IDS=new Set(['sage']);
 
 // Re-sequence the grid's already-computed children to match `secsArr`'s current order, by id.
@@ -1352,7 +1358,7 @@ function MetricDrillModal({ drill, onClose }) {
   );
 }
 
-function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper, coreReady=true, homeReady=true, allStreamsReady=true}) {
+function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProjections, weeklyCommittedLocs, dateRange, onOpenStore, onCoachingSaved, onPayEventSaved, onOpenProjections, onOpenPVSA, onOpenBrief, onNav, onOpenModal, darRows, perm, userRole, isDeveloper, coreReady=true, controlsReady=true, homeReady=true, allStreamsReady=true, loadStalled=false}) {
   // #189: extends App.js/shell.js's App-tree/AppSidebar span pattern one level deeper — this is
   // the default landing view, prime suspect for the block neither of those alone could name.
   // Reasoning + how the numbers combine: memory/project-instrument-fix-189.md.
@@ -1672,7 +1678,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   const gateAagTile = node => {
     if (!node || node.key==null) return node;
     const id = node.key;
-    const needs = AAG_CORE_TILE_IDS.has(id) ? coreReady : (AAG_ALWAYS_LIVE_TILE_IDS.has(id) ? true : homeReady);
+    // `loadStalled` (the 150 s watchdog): stop hiding tiles -- show what ds holds, under the banner below.
+    const needs = loadStalled || (AAG_CORE_TILE_IDS.has(id) ? coreReady : AAG_CONTROLS_TILE_IDS.has(id) ? (coreReady&&controlsReady) : (AAG_ALWAYS_LIVE_TILE_IDS.has(id) ? true : homeReady));
     if (needs) return node;
     const info = secs.find(s=>s.id===id);
     return div({key:id,'data-aag-loading':id,style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:RC,
@@ -1898,10 +1905,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // showed "No data loaded" / $0 / 0.00% against it. `coreReady` is the real "the loader has
   // delivered" signal; the empty check stays as the belt-and-braces second half.
   const coreStreamsLoading=React.useMemo(()=>{
-    if(!coreReady) return true;
+    if(!coreReady&&!loadStalled) return true;
     const n=k=>(ds?.[k]?.length||0);
     return (n('laborRows')+n('qsrActSummaryRows')+n('opsRows')+n('glimpseRows')+n('ctrlRows')+n('salesLedgerRows'))===0;
-  },[coreReady,ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.ctrlRows?.length,ds?.salesLedgerRows?.length]);
+  },[coreReady,loadStalled,ds?.laborRows?.length,ds?.qsrActSummaryRows?.length,ds?.opsRows?.length,ds?.glimpseRows?.length,ds?.ctrlRows?.length,ds?.salesLedgerRows?.length]);
 
   // True when labInRange is sourced from QSRSoft auto-sync rather than manual upload
   const usingQsrFallback=React.useMemo(()=>{
@@ -2377,7 +2384,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // ── Rule-based state comment ───────────────────────────────────
   const ruleComment=React.useMemo(()=>_mark('compute:ruleComment',()=>{
     // Plain loading state, not a verdict (third-check fix, 2026-12-15, Duet card 8) -- see autoItems.
-    if(!homeReady) return{tone:'loading',color:'var(--text3)',text:'Loading your data… the district summary appears once everything has synced.'};
+    if(!homeReady) return{tone:'loading',color:'var(--text3)',text:loadStalled
+      ?'Still loading — some data has not arrived yet, so no district summary is shown. Figures below may be incomplete.'
+      :'Loading your data… the district summary appears once everything has synced.'};
     const issues=[];const good=[];
     // #171 — was the same pooled dataAge>14/>7 check as autoItems (same bug, same fix):
     // named per-stream via worstAuto instead of a pooled max that only alarms once every
@@ -2398,7 +2407,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
     if(issues.length>0)
       return{tone:'warning',color:'#f59e0b',text:'⚠️  A few items need attention: '+issues.map(i=>i.msg).join(', ')+'.'};
     return{tone:'good',color:'#10b981',text:'✅ Things are looking up! '+(good.length?good.join(', ').replace(/^./,s=>s.toUpperCase())+'.':"District is on track.")};
-  }),[homeReady,allStreamsReady,dataAge,worstAuto,hlth,allLocs,weeklyCommittedLocs,ds?.loaded,settings?.weekStartDay]);
+  }),[homeReady,allStreamsReady,loadStalled,dataAge,worstAuto,hlth,allLocs,weeklyCommittedLocs,ds?.loaded,settings?.weekStartDay]);
 
   const fetchAIComment=async()=>{
     setAiLoading(true);
@@ -3459,7 +3468,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // above) -- was a full-width low-opacity gold wash (rgba(245,188,0,.06)); now a neutral
       // surface + a solid left accent bar in var(--amber), the same real per-theme gold token
       // this strip's own "Today's Movers" label already renders in.
-      viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&coreReady&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
+      viewAsAltitude!=='store'&&secs.find(s=>s.id==='todays-movers'&&s.on)&&(homeReady||loadStalled)&&moversStrip&&(moversStrip.up.length>0||moversStrip.down.length>0||moversStrip.slowDT.length>0)&&div({
         style:{background:'var(--surf2)',borderLeft:'3px solid var(--amber)',
           borderBottom:'.5px solid var(--bdr)',padding:'7px 24px',
           display:'flex',alignItems:'center',gap:12,flexWrap:'wrap',fontSize:'11px'}},
@@ -3668,12 +3677,19 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       // Third-check fix (2026-12-15, Duet card 8): "No data loaded -- Upload Operations Report" is a
       // statement about what the user HAS, so it may only render once the loader has delivered
       // (`coreReady`). Before that it read as "nothing exists" for ~40s of a perfectly healthy load.
-      noData&&!coreReady&&div({style:{padding:'24px',textAlign:'center',color:'var(--text3)',fontSize:'12px'}},
+      // Watchdog banner (reviewer finding, 2026-12-15): after ~150 s without the loader finishing, the per-tile
+      // "Loading..." placeholders drop away so the page is never stuck -- but ONLY behind this banner, and the
+      // alert/verdict surfaces (checklist alerts, red-model-health, the rule comment) stay suppressed until the
+      // real settle flags arrive. Re-enabling them on a timer would just move the Card 8 symptom to 150 s.
+      loadStalled&&!(homeReady&&controlsReady&&allStreamsReady)&&div({'data-aag-stalled':'1',style:{padding:'8px 24px',background:'var(--surf2)',
+        borderLeft:'3px solid var(--amber)',borderBottom:'.5px solid var(--bdr)',fontSize:'11px',color:'var(--text2)'}},
+        'Still loading some data — it has taken longer than 2½ minutes. The figures below are whatever has arrived so far and may be incomplete; alerts stay off until everything has loaded.'),
+      noData&&!coreReady&&!loadStalled&&div({style:{padding:'24px',textAlign:'center',color:'var(--text3)',fontSize:'12px'}},
         div({style:{fontSize:'24px',marginBottom:8}},'⏳'),
         div({style:{fontWeight:600,color:'var(--text)',marginBottom:4}},'Loading your data…'),
         div(null,'Sales, service, controls and labor load first; the rest of the dashboard follows.')
       ),
-      noData&&coreReady&&div({style:{padding:'24px',textAlign:'center',color:'var(--text3)',fontSize:'12px'}},
+      noData&&(coreReady||loadStalled)&&div({style:{padding:'24px',textAlign:'center',color:'var(--text3)',fontSize:'12px'}},
         div({style:{fontSize:'24px',marginBottom:8}},'📂'),
         div({style:{fontWeight:600,color:'var(--text)',marginBottom:4}},'No data loaded'),
         div(null,'Upload Operations Report to see your At a Glance dashboard.')
