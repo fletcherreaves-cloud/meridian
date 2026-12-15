@@ -17,7 +17,7 @@ import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, pe
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
 import { altitudeForRole, viewAsAllowedLocs } from './curated-home.js';
-import { HOLIDAY_MONTH_SET, holidayLabelForMonth } from './time-off-grants.js';
+import { HOLIDAY_MONTH_SET, holidayLabelForMonth, resolveJobTitleDisplay, GRANT_TABLE_BY_JOB_CODE } from './time-off-grants.js';
 import { classifyAndAverage } from './payroll-hours.js';
 import { addD, dKey } from '../utils/date.js';
 
@@ -1416,11 +1416,22 @@ export function timeOffReportCsvRows(report, { nameOf = (id) => id, storeLabelOf
 // store for a clean read. A per-store SUBTOTAL row pair follows each store's people, but only
 // when the scope actually spans more than one store (report.byStore.length > 1) -- a single-
 // store or Individual scope has nothing to subtotal.
-export function timeOffBalanceDetailRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
-  const headers = ['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available'];
+// `jobTitleCodeByPersonId`/`jobCodeTable`/`roleByPersonId` (owner ask, 2026-12-14/15) -- all
+// optional; omitted, every call site before this dispatch behaves byte-identical (the two new
+// trailing columns are simply blank for every row, never breaking the existing 8-column shape's
+// own data). JTC/Job Title print only on each person's first (Vacation) row, blank on their
+// second (PTO) row and on a Subtotal's second (PTO) row -- same blank-on-second-row pairing
+// convention this function already uses for Name/Store, since the pair reads as one person's two
+// numbers, not two people/two titles. A Subtotal row's own JTC/Job Title is left blank too -- a
+// subtotal describes a STORE, not a person, so there is no single job title to show for it.
+export function timeOffBalanceDetailRows(report, {
+  nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null,
+  jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null,
+} = {}) {
+  const headers = ['Name', 'Store', 'Bucket', 'Granted', 'Carried-in', 'Used', 'Adjusted', 'Available', 'JTC', 'Job Title'];
   const n1 = (x) => Number((x || 0).toFixed(1));
-  const bucketRow = (name, store, bucket, granted, carriedIn, used, adjusted, available) =>
-    [name, store, bucket, n1(granted), n1(carriedIn), n1(used), n1(adjusted), n1(available)];
+  const bucketRow = (name, store, bucket, granted, carriedIn, used, adjusted, available, jtc = '', jobTitle = '') =>
+    [name, store, bucket, n1(granted), n1(carriedIn), n1(used), n1(adjusted), n1(available), jtc, jobTitle];
 
   const groups = new Map();
   for (const p of (report?.byPerson || [])) {
@@ -1440,7 +1451,10 @@ export function timeOffBalanceDetailRows(report, { nameOf = (id) => id, storeLab
   for (const g of ordered) {
     const storeLabel = g.loc ? storeLabelOf(g.loc) : 'District/patch';
     for (const p of g.people) {
-      rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable));
+      const { jtc, jobTitle } = resolveJobTitleDisplay({
+        jobTitleCode: jobTitleCodeByPersonId?.get(p.personId), jobCodeTable, role: roleByPersonId?.get(p.personId),
+      });
+      rows.push(bucketRow(nameOf(p.personId), storeLabel, 'Vacation', p.vacationGrantedRaw, p.vacationCarriedIn, p.vacationUsed, p.vacationAdjusted, p.vacationAvailable, jtc || '', jobTitle || ''));
       rows.push(bucketRow('', '', 'PTO', p.ptoGrantedRaw, p.ptoCarriedIn, p.ptoUsed, p.ptoAdjusted, p.ptoAvailable));
     }
     if (showSubtotals) {
@@ -1452,8 +1466,8 @@ export function timeOffBalanceDetailRows(report, { nameOf = (id) => id, storeLab
     }
   }
   if (generatedAt) {
-    rows.push(['', '', '', '', '', '', '', '']);
-    rows.push([`Generated: ${generatedAt}`, '', '', '', '', '', '', '']);
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
   }
   return { headers, rows };
 }
@@ -1517,17 +1531,28 @@ export function timeOffDetailReport({ requests = [], auditLog = [], scopeLocs = 
 // exporters consume. `bucketLabelOf` mirrors nameOf/storeLabelOf -- the engine stays
 // identifier-only (BUCKET_LABEL is a view-layer display map) so this function needs no import
 // from views/time-off.js and stays independently testable with raw bucket ids.
-export function timeOffDetailReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, bucketLabelOf = (b) => b, generatedAt = null } = {}) {
-  const headers = ['Name', 'Location', 'Type', 'Status', 'Start', 'End', 'Days', 'Requested', 'Decided', 'Decided by', 'Note'];
+// `jobTitleCodeByPersonId`/`jobCodeTable`/`roleByPersonId` (owner ask, 2026-12-14/15) -- all
+// optional; omitted, behaves byte-identical to every pre-existing call site (JTC/Job Title are
+// simply blank). Resolved per the REQUEST's own personId -- every row here is already one full
+// request record, so (unlike timeOffBalanceDetailRows' paired Vacation/PTO rows) there is no
+// second row to leave blank.
+export function timeOffDetailReportCsvRows(report, {
+  nameOf = (id) => id, storeLabelOf = (loc) => loc, bucketLabelOf = (b) => b, generatedAt = null,
+  jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null,
+} = {}) {
+  const headers = ['Name', 'Location', 'Type', 'Status', 'Start', 'End', 'Days', 'Requested', 'Decided', 'Decided by', 'Note', 'JTC', 'Job Title'];
   const rows = (report?.rows || []).map(r => {
     const decidedBy = r.status === 'cancelled'
       ? (r.cancelledBySelf == null ? '' : r.cancelledBySelf ? 'Self (employee)' : (r.decidedByActorId ? nameOf(r.decidedByActorId) : 'Someone else'))
       : (r.decidedByActorId ? nameOf(r.decidedByActorId) : '');
+    const { jtc, jobTitle } = resolveJobTitleDisplay({
+      jobTitleCode: jobTitleCodeByPersonId?.get(r.personId), jobCodeTable, role: roleByPersonId?.get(r.personId),
+    });
     return [
       nameOf(r.personId), r.loc ? storeLabelOf(r.loc) : 'District/patch', bucketLabelOf(r.bucket),
       r.status.charAt(0).toUpperCase() + r.status.slice(1), r.startDate, r.endDate, r.daysRequested ?? '',
       r.requestedAt ? String(r.requestedAt).slice(0, 10) : '', r.decidedAt ? String(r.decidedAt).slice(0, 10) : '',
-      decidedBy, r.denyReason || '',
+      decidedBy, r.denyReason || '', jtc || '', jobTitle || '',
     ];
   });
   if (generatedAt) {
@@ -1660,6 +1685,55 @@ export function currentOpenPayPeriod(periods = [], todayStr = null) {
 }
 
 // ============================================================================
+// Payroll start-date anchor -> computed recent pay periods (owner ask, 2026-12-14/15: "Need to
+// add to Time Off Settings a payroll start date. Use one payroll start date range (ask input for
+// one complete 2 week cycle) and populate the dropdown for recent pay periods based on that.
+// continue to allow the custom start and end entry as well.").
+//
+// This is the "invent a biweekly anchor" calculator currentOpenPayPeriod's own header explicitly
+// said NOT to build -- the owner is now explicitly asking for exactly that, as a universally
+// available fallback alongside (never instead of) the real QSRSoft-sourced periods above and the
+// plain manual Start/End inputs. `anchorStart` (YYYY-MM-DD) marks the start of ONE known-complete
+// pay period -- the admin enters this once in Settings. Every generated period's start date is an
+// EXACT multiple of `periodDays` (default 14, biweekly) away from the anchor: `anchorStart +
+// periodDays*n` for some integer n (positive, negative, or zero) -- that exactness is the entire
+// point of anchoring to a real date instead of guessing a cadence from scratch.
+//
+// Dates are always constructed with an explicit T00:00:00Z suffix (consistent with the rest of
+// this file/payroll-hours.js's own date-math convention) so the day-count arithmetic below runs
+// entirely in UTC milliseconds -- no DST, no local-timezone drift, and no rounding: two midnight-
+// UTC instants always differ by an exact whole number of 86400000ms days.
+//
+// Returns the `count` most recent CLOSED-OR-CURRENT periods as of `todayStr` (defaults to today),
+// each `{ start, end }` (`end = start + 13 days`, a 14-day inclusive period when periodDays=14),
+// newest first. "Closed-or-current" means period.start <= today -- a period that hasn't started
+// yet is never counted as "recent". Never returns anything (empty array) with no anchorStart.
+export function recentPayPeriodsFromAnchor(anchorStart, { count = 6, todayStr = null, periodDays = 14 } = {}) {
+  if (!anchorStart) return [];
+  const anchor = new Date(`${anchorStart}T00:00:00Z`);
+  const today = new Date(`${todayStr || new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+  if (isNaN(+anchor) || isNaN(+today) || !(periodDays > 0) || !(count > 0)) return [];
+
+  const dayMs = 86400000;
+  const diffDays = Math.round((+today - +anchor) / dayMs);
+  // The period currently covering `today` is the one whose n*periodDays offset is the LARGEST
+  // multiple of periodDays that is <= diffDays -- i.e. floor division, which also does the right
+  // thing when diffDays is negative (anchor is in the future relative to today): e.g. anchor 5
+  // days ahead of today (diffDays=-5, periodDays=14) -> currentN = floor(-5/14) = -1, whose period
+  // [anchor-14, anchor-1] correctly contains a `today` that sits 5 days before the anchor.
+  const currentN = Math.floor(diffDays / periodDays);
+
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const n = currentN - i;
+    const startMs = +anchor + n * periodDays * dayMs;
+    const endMs = startMs + (periodDays - 1) * dayMs;
+    out.push({ start: new Date(startMs).toISOString().slice(0, 10), end: new Date(endMs).toISOString().slice(0, 10) });
+  }
+  return out;
+}
+
+// ============================================================================
 // PTO Summary report (backlog item, no surviving written spec beyond its one-line title --
 // "Build comprehensive scoped PTO report" -- re-measured 2026-12-08 against everything the
 // 2026-12-06/07 Reports push already shipped before writing this: Balances Report
@@ -1753,19 +1827,29 @@ export function timeOffComprehensiveReport({
 // store-then-name sort), with their current availability, at-risk days, upcoming count + next
 // scheduled window, and YTD denial count all on the SAME row -- the single-screen roll-up the
 // backlog item asked for, not a re-derivation of any of those numbers.
-export function timeOffComprehensiveReportRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
-  const headers = ['Name', 'Store', 'Vacation Avail', 'Vacation Used YTD', 'PTO Avail', 'PTO Used YTD', 'At-Risk Days', 'Upcoming (count)', 'Next Scheduled', 'Denied YTD'];
+// `jobTitleCodeByPersonId`/`jobCodeTable`/`roleByPersonId` (owner ask, 2026-12-14/15) -- all
+// optional; omitted, every pre-existing call site behaves byte-identical (JTC/Job Title blank).
+export function timeOffComprehensiveReportRows(report, {
+  nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null,
+  jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null,
+} = {}) {
+  const headers = ['Name', 'Store', 'Vacation Avail', 'Vacation Used YTD', 'PTO Avail', 'PTO Used YTD', 'At-Risk Days', 'Upcoming (count)', 'Next Scheduled', 'Denied YTD', 'JTC', 'Job Title'];
   const n1 = (x) => Number((x || 0).toFixed(1));
   const sorted = (report?.byPerson || []).slice().sort((a, b) =>
     (a.loc ? storeLabelOf(a.loc) : '￿').localeCompare(b.loc ? storeLabelOf(b.loc) : '￿') || nameOf(a.personId).localeCompare(nameOf(b.personId)));
-  const rows = sorted.map(p => [
-    nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
-    n1(p.vacationAvailable), n1(p.vacationUsed), n1(p.ptoAvailable), n1(p.ptoUsed),
-    n1(p.atRiskDays), p.upcoming.length,
-    p.nextUpcoming ? `${p.nextUpcoming.startDate} – ${p.nextUpcoming.endDate}` : '',
-    p.deniedCount,
-  ]);
-  rows.push(['TOTAL', '', '', '', '', '', n1(report?.totalAtRiskDays), report?.upcomingCount ?? 0, '', report?.deniedCount ?? 0]);
+  const rows = sorted.map(p => {
+    const { jtc, jobTitle } = resolveJobTitleDisplay({
+      jobTitleCode: jobTitleCodeByPersonId?.get(p.personId), jobCodeTable, role: roleByPersonId?.get(p.personId),
+    });
+    return [
+      nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
+      n1(p.vacationAvailable), n1(p.vacationUsed), n1(p.ptoAvailable), n1(p.ptoUsed),
+      n1(p.atRiskDays), p.upcoming.length,
+      p.nextUpcoming ? `${p.nextUpcoming.startDate} – ${p.nextUpcoming.endDate}` : '',
+      p.deniedCount, jtc || '', jobTitle || '',
+    ];
+  });
+  rows.push(['TOTAL', '', '', '', '', '', n1(report?.totalAtRiskDays), report?.upcomingCount ?? 0, '', report?.deniedCount ?? 0, '', '']);
   if (generatedAt) {
     rows.push(Array(headers.length).fill(''));
     rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
@@ -2137,11 +2221,17 @@ export function inviteAcceptanceReportCsvRows(report, { statusLabelOf = (s) => s
 // standing rule), " (trailing avg)" is appended whenever the override actually changed what's
 // displayed (i.e. the bucket's effective display unit is hours -- in days mode the override has
 // no visible effect, so nothing is appended).
+// `roleByPersonId` (owner ask, 2026-12-14/15: JTC + Job Title columns) -- optional Map(personId
+// -> role); omitted, every row's job-title resolution behaves exactly as if no role were on file
+// (the supervisor-and-above fallback simply never fires), so every pre-existing call site is
+// unaffected. See resolveJobTitleDisplay() (time-off-grants.js) for the one shared resolution
+// rule this and every other report's CsvRows builder below reuse.
 export function payrollManualEntryListCsvRows(list, {
   nameOf = (id) => id, storeLabelOf = (loc) => loc, bucketLabelOf = (b) => b, policies = null, generatedAt = null,
   jobTitleCodeByPersonId = null, payBasisOverrides = null, jobCodeTable = undefined, avgHoursPerDayByPersonId = null,
+  roleByPersonId = null,
 } = {}) {
-  const headers = ['Name', 'Location', 'Type', 'Amount', 'Start', 'End', 'Requested'];
+  const headers = ['Name', 'Location', 'Type', 'Amount', 'Start', 'End', 'Requested', 'JTC', 'Job Title'];
   const rows = (list?.rows || []).map(r => {
     const { policies: effPolicies, source } = classifyAndAverage({
       personId: r.personId, bucket: r.bucket, jobTitleCode: jobTitleCodeByPersonId?.get(r.personId),
@@ -2149,9 +2239,13 @@ export function payrollManualEntryListCsvRows(list, {
     });
     let amount = r.daysRequested != null ? fmtDaysCount(r.daysRequested, effPolicies, r.bucket) : '';
     if (source === 'trailing_avg' && displayUnitLabel(effPolicies, r.bucket) === 'hrs') amount += ' (trailing avg)';
+    const { jtc, jobTitle } = resolveJobTitleDisplay({
+      jobTitleCode: jobTitleCodeByPersonId?.get(r.personId), jobCodeTable, role: roleByPersonId?.get(r.personId),
+    });
     return [
       nameOf(r.personId), r.loc ? storeLabelOf(r.loc) : 'District/patch', bucketLabelOf(r.bucket),
       amount, r.startDate, r.endDate, r.requestedAt ? String(r.requestedAt).slice(0, 10) : '',
+      jtc || '', jobTitle || '',
     ];
   });
   if (list?.periodStart) {
@@ -2174,22 +2268,32 @@ export function payrollManualEntryListCsvRows(list, {
 // view of data timeOffUtilizationReport() (above, same file) already computed.
 // ============================================================================
 const _CARRYOVER_RULE_LABEL = { use_it_or_lose_it: 'Use-it-or-lose-it', capped_carryover: 'Capped carryover', unlimited_carryover: 'Unlimited carryover' };
-export function timeOffAtRiskReportCsvRows(report, { nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null } = {}) {
-  const headers = ['Name', 'Location', 'Available (days)', 'At risk (days)'];
+// `jobTitleCodeByPersonId`/`jobCodeTable`/`roleByPersonId` (owner ask, 2026-12-14/15) -- all
+// optional; omitted, every pre-existing call site behaves byte-identical (JTC/Job Title blank).
+export function timeOffAtRiskReportCsvRows(report, {
+  nameOf = (id) => id, storeLabelOf = (loc) => loc, generatedAt = null,
+  jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null,
+} = {}) {
+  const headers = ['Name', 'Location', 'Available (days)', 'At risk (days)', 'JTC', 'Job Title'];
   const atRisk = report?.atRisk || [];
-  const rows = atRisk.map(p => [
-    nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
-    Number((p.available || 0).toFixed(1)), Number(p.atRiskDays.toFixed(1)),
-  ]);
-  rows.push(['TOTAL', '', '', Number(atRisk.reduce((s, p) => s + p.atRiskDays, 0).toFixed(1))]);
+  const rows = atRisk.map(p => {
+    const { jtc, jobTitle } = resolveJobTitleDisplay({
+      jobTitleCode: jobTitleCodeByPersonId?.get(p.personId), jobCodeTable, role: roleByPersonId?.get(p.personId),
+    });
+    return [
+      nameOf(p.personId), p.loc ? storeLabelOf(p.loc) : 'District/patch',
+      Number((p.available || 0).toFixed(1)), Number(p.atRiskDays.toFixed(1)), jtc || '', jobTitle || '',
+    ];
+  });
+  rows.push(['TOTAL', '', '', Number(atRisk.reduce((s, p) => s + p.atRiskDays, 0).toFixed(1)), '', '']);
   const ruleNote = report?.carryoverRule === 'capped_carryover' && report?.carryoverCapDays != null
     ? `${_CARRYOVER_RULE_LABEL.capped_carryover} -- capped at ${report.carryoverCapDays} day(s)`
     : (_CARRYOVER_RULE_LABEL[report?.carryoverRule] || report?.carryoverRule || '');
-  rows.push(['', '', '', '']);
-  rows.push([`Carryover rule: ${ruleNote}`, '', '', '']);
+  rows.push(Array(headers.length).fill(''));
+  rows.push([`Carryover rule: ${ruleNote}`, ...Array(headers.length - 1).fill('')]);
   if (generatedAt) {
-    rows.push(['', '', '', '']);
-    rows.push([`Generated: ${generatedAt}`, '', '', '']);
+    rows.push(Array(headers.length).fill(''));
+    rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);
   }
   return { headers, rows };
 }
@@ -2329,11 +2433,22 @@ export function managerResponseTimeReport({ requests = [], auditLog = [], scopeL
   };
 }
 
-export function managerResponseTimeReportCsvRows(report, { nameOf = (id) => id, generatedAt = null } = {}) {
+// `jobTitleCodeByPersonId`/`jobCodeTable`/`roleByPersonId` (owner ask, 2026-12-14/15) -- resolved
+// for the APPROVER (g.approverId, this report's own identity column), not the requester -- all
+// optional; omitted, every pre-existing call site behaves byte-identical (JTC/Job Title blank).
+export function managerResponseTimeReportCsvRows(report, {
+  nameOf = (id) => id, generatedAt = null,
+  jobTitleCodeByPersonId = null, jobCodeTable = undefined, roleByPersonId = null,
+} = {}) {
   const n1 = x => Number((x || 0).toFixed(1));
-  const headers = ['Approver', 'Requests decided', 'Avg turnaround (hrs)', 'Median turnaround (hrs)', 'Slowest (hrs)', `Slower than ${report?.slowHoursThreshold ?? 72}h`];
-  const rows = (report?.byApprover || []).map(g => [nameOf(g.approverId), g.count, n1(g.avgHours), n1(g.medianHours), n1(g.maxHours), g.slowCount]);
-  rows.push(['TOTAL / overall', report?.count ?? 0, n1(report?.overallAvgHours), n1(report?.overallMedianHours), '', '']);
+  const headers = ['Approver', 'Requests decided', 'Avg turnaround (hrs)', 'Median turnaround (hrs)', 'Slowest (hrs)', `Slower than ${report?.slowHoursThreshold ?? 72}h`, 'JTC', 'Job Title'];
+  const rows = (report?.byApprover || []).map(g => {
+    const { jtc, jobTitle } = resolveJobTitleDisplay({
+      jobTitleCode: jobTitleCodeByPersonId?.get(g.approverId), jobCodeTable, role: roleByPersonId?.get(g.approverId),
+    });
+    return [nameOf(g.approverId), g.count, n1(g.avgHours), n1(g.medianHours), n1(g.maxHours), g.slowCount, jtc || '', jobTitle || ''];
+  });
+  rows.push(['TOTAL / overall', report?.count ?? 0, n1(report?.overallAvgHours), n1(report?.overallMedianHours), '', '', '', '']);
   if (generatedAt) {
     rows.push(Array(headers.length).fill(''));
     rows.push([`Generated: ${generatedAt}`, ...Array(headers.length - 1).fill('')]);

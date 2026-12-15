@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { DEFAULT_ROLES } from './permissions.js';
 // ── Time Off auto grant-calculation engine (owner ask, 2026-12-06) ───────────────────────────────
 // Pure logic only -- no Supabase I/O here, same engine/lib split as src/engine/time-off.js. Given a
 // person's LifeLenz job-title code and their hire/promotion date, computes the VACATION + PTO
@@ -440,4 +441,53 @@ export function classifyPayBasis({ personId = null, jobTitleCode = null, payBasi
     if (ov === 'hourly' || ov === 'salaried') return ov;
   }
   return isTierLabelSalaried(tierLabelForJobCode(jobTitleCode, jobCodeTable)) ? 'salaried' : 'hourly';
+}
+
+// ============================================================================
+// JTC + Job Title display, for reports (owner ask, 2026-12-14/15: "add the Job Title Code of the
+// employee (JTC) and Job Title if we know it, else, list job title for supervisors and above...
+// to Payroll Entry report and other reports as well"). Resolved interpretation (coordinator's
+// call, per the dispatch): show JTC + whatever Job Title it maps to via the benefit-guide table
+// (GRANT_TABLE_BY_JOB_CODE, or the admin-managed jobCodeTableFromTiers(benefitTiers) when live --
+// same fallback convention as classifyPayBasis/tierLabelForJobCode above). When the JTC doesn't
+// map to a known label (or there is no JTC on file at all), Job Title is blank for an ordinary
+// crew/manager-tier employee -- but for anyone whose ROLE is area_supervisor/om/do/vp/owner/admin
+// (DEFAULT_ROLES, permissions.js), fall back to that role's own display label ("Area Supervisor",
+// "DO (District Ops)", etc.) instead, since those role labels are reliable even when the granular
+// JTC mapping isn't (per this file's own "JTC confirmation" header -- above-store roles
+// structurally never carry a real job code to begin with). `gm` is deliberately NOT in this
+// fallback tier (owner's own words, quoted in the dispatch: only "supervisor and up"). Never
+// fabricates a label outside these two real sources.
+//
+// One small shared helper, called from every report's CsvRows builder (payrollManualEntryListCsvRows,
+// timeOffBalanceDetailRows, timeOffDetailReportCsvRows, timeOffComprehensiveReportRows,
+// timeOffAtRiskReportCsvRows, managerResponseTimeReportCsvRows -- all in src/engine/time-off.js)
+// rather than each one copy-pasting the fallback logic, so a future change to the rule (e.g.
+// widening the supervisor tier) has exactly one place to make it.
+const SUPERVISOR_AND_ABOVE_ROLE_IDS = new Set(['area_supervisor', 'om', 'do', 'vp', 'owner', 'admin']);
+
+// Plain role id -> its DEFAULT_ROLES display label ("area_supervisor" -> "AS (Area Supervisor)"),
+// or null for an unrecognized/missing role. Standalone so a caller that already has a role label
+// in hand (unlikely today, but the same dependency-injection convention every other resolver in
+// this file follows) doesn't need to re-derive it.
+export function roleDisplayLabel(role) {
+  if (!role) return null;
+  return DEFAULT_ROLES.find(r => r.id === role)?.label || null;
+}
+
+// `jobTitleCode`/`jobCodeTable`: same inputs tierLabelForJobCode already takes. `role`: the
+// person's profiles.role (e.g. 'area_supervisor', 'gm', 'manager') -- omit it (or pass one not in
+// the supervisor tier) and this behaves exactly as tierLabelForJobCode alone would, just wrapped
+// in the {jtc, jobTitle} shape every report needs. Returns `source` ('jtc' | 'role' | null) purely
+// for callers/tests that want to assert WHICH rule produced the label, never rendered itself.
+export function resolveJobTitleDisplay({ jobTitleCode = null, jobCodeTable = GRANT_TABLE_BY_JOB_CODE, role = null } = {}) {
+  const jtc = (jobTitleCode == null || jobTitleCode === '') ? null : String(jobTitleCode).trim();
+  const mappedLabel = tierLabelForJobCode(jtc, jobCodeTable);
+  if (mappedLabel) return { jtc, jobTitle: mappedLabel, source: 'jtc' };
+  const roleKey = role == null ? null : String(role).trim();
+  if (roleKey && SUPERVISOR_AND_ABOVE_ROLE_IDS.has(roleKey)) {
+    const roleLabel = roleDisplayLabel(roleKey);
+    if (roleLabel) return { jtc, jobTitle: roleLabel, source: 'role' };
+  }
+  return { jtc, jobTitle: null, source: null };
 }
