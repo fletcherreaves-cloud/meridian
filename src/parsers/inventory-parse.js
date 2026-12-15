@@ -694,3 +694,88 @@ export function parseFobContributors(wb, filename) {
     updatedAt: new Date().toISOString(),
   }];
 }
+
+// Purchase Ledger (manual fallback for the automated qsr_ebos_daily "eBOS Purchases" pull --
+// QSRSoft Operator Security Notice compliance pause, same pause as FOB Contributors above;
+// qsr_ebos_daily measured frozen district-wide at max(date)=2026-11-17, 2026-12-15). One sheet,
+// hierarchical rows (Total Purchases / Total Transfers summary -> Vendor Total -> Invoice Total
+// -> individual WRIN line items), header row carries 'Vendor / Invoice' + the 12 category
+// columns (Food/Paper/Ops Supplies/Linens/...). Confirmed 2026-12-15 against a real sample
+// (03708, 2026-11-01_to_2026-11-30): the money cells in this report are literal TEXT strings
+// ("$1,882.6180", "-$435.8000"), never numeric cells with currency formatting -- _moneyToNum
+// below strips the leading sign/$ and thousands commas before parseFloat.
+//
+// Only "Ops Supplies" is extracted -- confirmed live (service-role query, 2026-12-15) that
+// ds.ebosRows[].opsPurchases (ops_purchases, loaded by loadEbosDaily() in src/lib/supabase.js)
+// is the ONLY qsr_ebos_daily category any loader/panel/engine file actually reads; Food/Paper/
+// Non-Product Kids Meal Premiums etc. have no consumer anywhere in the app, so parsing them here
+// would have nothing to feed -- out of scope for this pass (flagged as a possible future idea,
+// not built).
+const PURCHASE_LEDGER_HEADER_NEEDLES = ['vendor / invoice', 'ops supplies'];
+
+export function detectPurchaseLedgerWorkbook(wb) {
+  if (!wb || !wb.SheetNames || !wb.SheetNames.length) return false;
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  if (!ws) return false;
+  return _findHeaderRowByNeedles(_cellRowsNoUtils(ws), PURCHASE_LEDGER_HEADER_NEEDLES) >= 0;
+}
+
+// "$1,882.6180" / "-$435.8000" -> 1882.618 / -435.8. parseFloat alone returns NaN on a string
+// starting with '$' or '-$' (it only accepts a bare leading sign), so the $ and thousands commas
+// must be stripped first. Returns null (never 0) on a genuinely unparseable value, same "honest
+// gap, never fabricated" convention _numOrNull already holds to elsewhere in this file.
+function _moneyToNum(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  const n = parseFloat(String(v).trim().replace(/[$,]/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+export function parsePurchaseLedger(wb, filename) {
+  const sh = wb.SheetNames[0];
+  if (!sh) return [];
+  const raw = XLSX.utils.sheet_to_json(wb.Sheets[sh], { header: 1, defval: '' });
+  const hi = _findHeaderRowByNeedles(raw, PURCHASE_LEDGER_HEADER_NEEDLES);
+  if (hi < 0) return [];
+  // Same loc + LAST-date-in-name convention as parseFobContributors above (the write target,
+  // like qsr_fob, is a daily-as-of snapshot keyed by the period's END date, not its start).
+  const { loc, asOf } = _parseLocAndAsOfDate(raw[0] && raw[0][0], filename);
+  if (!loc || !asOf) return [];
+
+  const hdrs = (raw[hi] || []).map(h => String(h || '').trim());
+  const ci = name => { const i = hdrs.findIndex(h => h.toLowerCase() === name); return i >= 0 ? i : -1; };
+  const C = { opsSupplies: ci('ops supplies') };
+  if (C.opsSupplies < 0) return [];
+
+  // "Total Purchases" is the report's own whole-period category-total row -- measured at row 4
+  // (first data row after the header) in the one real sample on hand, but scanned over a small
+  // window rather than hardcoded to hi+1, in case a future export ever adds a row above it.
+  // "Total Transfers" (the very next row in the real sample) is read too, for a one-shot
+  // sanity check only -- see the comment below on why it is NOT netted against Total Purchases.
+  let opsSupplies = null, transfersOpsSupplies = null, sawTransfers = false;
+  for (let i = hi + 1; i < Math.min(raw.length, hi + 10); i++) {
+    const label = String((raw[i] && raw[i][0]) || '').trim().toLowerCase();
+    if (label === 'total purchases' && opsSupplies == null) {
+      opsSupplies = _moneyToNum(raw[i][C.opsSupplies]);
+    } else if (label === 'total transfers') {
+      transfersOpsSupplies = _moneyToNum(raw[i][C.opsSupplies]);
+      sawTransfers = true;
+    }
+  }
+  if (opsSupplies == null) return [];
+
+  // Total Transfers is a separate, smaller figure (vendor-to-vendor/store-to-store product
+  // movement) that this same report shape nets against the OTHER categories too -- but this
+  // parser deliberately does NOT net it into Ops Supplies. Measured on the one real sample
+  // available (03708, Nov 2026): Total Transfers' own Ops Supplies column is exactly $0.0000, so
+  // there is no real data point showing what a nonzero Transfers Ops Supplies figure should do
+  // to the total (add, subtract, or something report-specific) -- guessing a netting rule from
+  // a single zero-valued example would be exactly the "guessing a rule from one data point"
+  // this repo's standing rule warns against. If `transfersOpsSupplies` is ever nonzero in a
+  // future export, that is new evidence to act on, not something to assume now.
+  if (sawTransfers && transfersOpsSupplies) {
+    console.warn(`[parsePurchaseLedger] loc=${loc} ${asOf}: Total Transfers carries a nonzero Ops Supplies ($${transfersOpsSupplies}) -- NOT netted into the Ops Supplies figure written (no netting rule has been measured against a real export). Re-check this export by hand.`);
+  }
+
+  return [{ loc, date: asOf, opsSupplies, updatedAt: new Date().toISOString() }];
+}
