@@ -10,7 +10,8 @@ import ReactDOMServer from 'react-dom/server';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { ModalShell, RoutePanelShell } from '../components/ModalShell.js';
-import { PanelHoldContext, holdContextFor, isHeldForViewer } from '../components/PanelHold.js';
+import { PanelHoldContext, holdContextFor, holdContextForApp, isHeldForViewer } from '../components/PanelHold.js';
+import fs from 'node:fs';
 import { DEFAULT_ROLES, canSeePanel, hasPermission, routeStillAllowed, buildBundleMigration } from '../engine/permissions.js';
 import { KILL_SWITCH_IDS, holdInfoFor } from '../engine/panel-bundles.js';
 import { PANEL_BY_ID } from '../app/panel-registry.js';
@@ -70,14 +71,6 @@ describe('banner in RoutePanelShell (real shell)', () => {
     expect(banners(c).length).toBe(1);
     expect(c.textContent).toContain('INNER');
   });
-  it('tabs with no shell of their own are addressed by host route + tab: Time Punches (crew-schedule/punches), Skills Matrix (sched-hub/skills)', () => {
-    expect(banners(mount(ctxFor('admin', { routePanel: 'crew-schedule', crewTab: 'punches' }), routeShell()))[0].getAttribute('data-hold-panel')).toBe('time-punches');
-    act(() => root.unmount()); container.remove();
-    expect(banners(mount(ctxFor('admin', { routePanel: 'sched-hub', schedTab: 'skills' }), routeShell()))[0].getAttribute('data-hold-panel')).toBe('skills-matrix');
-    act(() => root.unmount()); container.remove();
-    // the same host route on its other tab is NOT held
-    expect(banners(mount(ctxFor('admin', { routePanel: 'crew-schedule', crewTab: 'schedule' }), routeShell())).length).toBe(0);
-  });
 });
 
 describe('banner in ModalShell (real shell)', () => {
@@ -99,7 +92,7 @@ describe('banner in ModalShell (real shell)', () => {
 });
 
 describe('every held panel is covered by the ONE shared wrapper (no per-panel edits)', () => {
-  it('each id on the hold list is a route panel, one of the four tab/modal aliases, or hosted by a held route', () => {
+  it('each id on the hold list is a route panel, a tab of a tab host (Crew Schedule / Scheduling hub), a held modal, or hosted by a held route', () => {
     const aliases = new Set(['time-punches', 'skills-matrix', 'quick-capture', 'forms-reviews']);
     const uncovered = KILL_SWITCH_IDS.filter(id => !(PANEL_BY_ID[id].route || aliases.has(id) || (id === 'channel-intel' && KILL_SWITCH_IDS.includes('delivery-mix'))));
     expect(uncovered).toEqual([]);
@@ -144,5 +137,25 @@ describe('"On hold" pill in the real sidebar nav', () => {
     const doHtml = nav('do', ['morning-brief', 'perf-reviews']);
     expect(doHtml).not.toContain('nav-hold-pill');
     expect(doHtml).not.toContain('Daily Brief');
+  });
+});
+
+describe('App.js call site: the context Provider wiring and the arguments holdContextFor receives', () => {
+  const roleList = buildBundleMigration(DEFAULT_ROLES);
+  it('holdContextForApp resolves the viewer\'s role from the org list: admin/owner are top tier and named by label, everyone else is not', () => {
+    const a = holdContextForApp({ globalDisabledPanels: ['perf-reviews'], effectiveRole: 'admin', orgRoles: roleList, routePanel: 'perf-reviews' });
+    expect(a).toMatchObject({ heldIds: ['perf-reviews'], isTopTier: true, roleLabel: 'Admin', routeId: 'perf-reviews', modalId: null });
+    expect(holdContextForApp({ globalDisabledPanels: ['perf-reviews'], effectiveRole: 'gm', orgRoles: roleList, routePanel: 'perf-reviews' }).isTopTier).toBe(false);
+    expect(holdContextForApp({ globalDisabledPanels: [], effectiveRole: 'not-a-role', orgRoles: roleList }).isTopTier).toBe(false);   // unknown role fails closed
+    expect(holdContextForApp({ globalDisabledPanels: null, effectiveRole: 'owner', orgRoles: roleList, showQuickCapture: true }).modalId).toBe('quick-capture');
+  });
+  it('App.js builds the context from ITS OWN state (hold list, effective role, role list, open route, the two held modals) and provides it around the app root', () => {
+    const app = fs.readFileSync('src/app/App.js', 'utf8');
+    expect(app).toMatch(/const holdCtx = holdContextForApp\(\{ globalDisabledPanels, effectiveRole, orgRoles, routePanel, showQuickCapture, showFormsReviews \}\);/);
+    // the Provider sits INSIDE the root div (the root `return div({className:'mf-app-root'` shape quick-upload-wiring pins) and wraps its children
+    expect(app).toMatch(/return div\(\{className:'mf-app-root'[^\n]*\n\s*h\(PanelHoldContext\.Provider, \{ value: holdCtx \},/);
+    expect(app).toMatch(/h\(DataPolicyBanner, null\)\n\s*\)\);\n\}/);
+    // the click-path gate is told the hold list (a legacy-model role must not bypass it)
+    expect(app).toContain('sees: seesPanel, heldIds: globalDisabledPanels');
   });
 });

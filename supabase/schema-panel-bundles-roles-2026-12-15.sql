@@ -11,7 +11,6 @@
 
 -- ── 5(1) role_level(): the five department/support roles get level 7; manager 3 -> 7 (2026-12-15 follow-up) ──
 -- (NOT yet run live -- the DB was down. Running this one statement applies both changes; it is idempotent.)
--- 5(1) original heading: ──────────────────────────────
 create or replace function public.role_level(role_id text)
 returns integer language sql immutable as $$
   select case role_id
@@ -38,8 +37,12 @@ $$;
 --     'gm','sm_am_dm','manager','office_staff','maintenance','it_tech','people_training','store_support']) r;
 
 -- ── ROLLBACK ─────────────────────────────────────────────────────────────────────────────────────
--- role_level(): re-run the pre-change definition (the first 9 `when` lines above, `else null`) --
---   it is the version still in git history for supabase/schema.sql before this commit.
+-- role_level(): re-run the pre-change definition: the 9 `when` lines owner..sm_am_dm exactly as above BUT with
+--   `when 'manager' then 3` (manager goes BACK to level 3, not 7), no lines for office_staff / maintenance /
+--   it_tech / people_training / store_support, and `else null`. That is the version in git history for
+--   supabase/schema.sql before the 2026-12-15 commits. Rolling manager back to 3 also restores its old reach
+--   (review-override RLS passes for it again) -- only do that on purpose, and revert the DEFAULT_ROLES level
+--   (permissions.js) and the KNOWN_STALE_VALUES 3 -> 7 reconcile in the same change, or the app will re-save 7.
 -- org_roles: the migration script writes the pre-change JSON to
 --   memory/backup-org-roles-before-bundles-<timestamp>.json before touching it. To roll back, either
 --   `node scripts/migrate-org-roles-bundles.mjs --restore <that file>` (restores the whole value),

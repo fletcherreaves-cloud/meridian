@@ -30,7 +30,7 @@ describe('App.js ?quickupload=1 wiring', () => {
 
   it('the quickUploadMode early return comes before the main dashboard return', () => {
     const earlyReturnIdx = src.indexOf('if (quickUploadMode) {');
-    const mainReturnIdx = src.indexOf("div({className:'mf-app-root'"); // now wrapped in PanelHoldContext.Provider (2026-12-15)
+    const mainReturnIdx = src.indexOf("return div({className:'mf-app-root'");
     expect(earlyReturnIdx).toBeGreaterThan(-1);
     expect(mainReturnIdx).toBeGreaterThan(-1);
     expect(earlyReturnIdx).toBeLessThan(mainReturnIdx);

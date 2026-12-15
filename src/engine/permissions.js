@@ -714,6 +714,12 @@ export function buildBundleMigration(persisted, { force = false } = {}) {
   });
 }
 
+// The load-time normalization every persisted role list goes through (getOrgRoles / syncOrgRolesFromSupabase), as
+// one function so the migration script can see a live list exactly the way the app will.
+export function normalizeOrgRoles(list) {
+  return mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(list)))));
+}
+
 export function getOrgRoles() {
   try {
     const raw = localStorage.getItem(ORG_ROLES_KEY);
@@ -837,8 +843,15 @@ export function canManageRole(myRoleId, targetRoleId, roles) {
   const mine   = getRoleById(myRoleId, r);
   const target = getRoleById(targetRoleId, r);
   if (!mine || !target) return false;
+  // `manager` is the UNASSIGNED sign-up role (every new account lands there). At level 3 only VP and above out-ranked
+  // it; moving it to level 7 (2026-12-15) would have let GM/AS/OM/DO -- who carry users.manage.lower -- see and manage
+  // every unassigned sign-up org-wide. Keep the earlier reach: VP (level 2) and above only. UI-layer only; the RLS
+  // policies hardcode role names and never read levels for this.
+  if (target.id === UNASSIGNED_SIGNUP_ROLE) return mine.level <= UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL;
   return mine.level < target.level;
 }
+export const UNASSIGNED_SIGNUP_ROLE = 'manager';
+export const UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL = 2;
 
 // ── Per-role panel visibility (owner request 2026-11-02 — "role-based panel active/inactive
 // toggles") ──────────────────────────────────────────────────────────────────────────────────
@@ -1018,9 +1031,13 @@ export function canSeePanel(panel, { roleId, userId, roles, overrides, globalLis
 // role on bundles the bundle decides, so a panel the sidebar shows (GM + `proj`, GM lacks that perm key) must
 // also OPEN. Returns a perm-shaped function bound to the modal: `sees(panel)` for a bundle role opening a
 // registry panel, otherwise the real `perm`. A colon-suffixed modal ('ranking:score') resolves to its panel.
-export function panelGateFor(modal, { roleId, roles, perm, sees }) {
+export function panelGateFor(modal, { roleId, roles, perm, sees, heldIds }) {
   const pn = PANEL_BY_ID[String(modal).split(':')[0]];
-  return (pn && usesBundles(getRoleById(roleId, roles))) ? (() => sees(pn)) : perm;
+  const role = getRoleById(roleId, roles);
+  // A panel ON HOLD is closed to everyone but admin/owner in EVERY mode -- a role still on the legacy model falls
+  // back to the bare perm() below, which knows nothing about the hold list (the forms-reviews modal chain did).
+  if (pn && Array.isArray(heldIds) && heldIds.includes(pn.id) && !(role && role.level <= 1)) return () => false;
+  return (pn && usesBundles(role)) ? (() => sees(pn)) : perm;
 }
 
 // The App.js route guard as a pure function: may the user stay on `routePanel`? 'legal' (Terms & Privacy) is the

@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import {
   DEFAULT_ROLES, canSeePanel, hasPermission, isPanelKilledForRole, usesBundles, buildBundleMigration,
   mergeMissingRoleDescriptions, mergeMissingDefaultRoles, panelGateFor, routeStillAllowed, buildTimeOffOnlyOverrideRows,
-  reconcileKnownStaleValues, canOverrideLockedActual,
+  reconcileKnownStaleValues, canOverrideLockedActual, canManageRole,
 } from '../engine/permissions.js';
 import {
   PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, BUNDLE_UNMATCHED, KILL_SWITCH_IDS, KILL_SWITCH_PANELS,
@@ -628,5 +628,28 @@ describe('starred bundles B7/B9/B13/B14: pending, with the exact gate condition 
       for (const r of DEFAULT_ROLES.map(x => x.id).filter(x => !['admin', 'owner'].includes(x))) expect(sees(r, id), `${r}/${id}`).toBe(false);
       expect(sees('admin', id) && sees('owner', id)).toBe(true);
     }
+  });
+});
+
+describe('review of #2462: hold applies in EVERY mode, and the unassigned sign-up role stays VP+-managed', () => {
+  it('the click-path gate refuses a held panel for a LEGACY-model role too (forms-reviews modal chain), and still opens it for admin/owner', () => {
+    const gate = (modal, roleId, rs) => panelGateFor(modal, { roleId, roles: rs, perm: () => true, sees: () => true, heldIds: KILL_SWITCH_IDS });
+    for (const rs of [LEGACY, roles]) {
+      for (const r of ['gm', 'om', 'do', 'vp', 'area_supervisor']) expect(gate('forms-reviews', r, rs)('analytics.store'), `${r} ${rs === LEGACY ? 'legacy' : 'bundle'}`).toBe(false);
+      for (const r of ['admin', 'owner']) expect(gate('forms-reviews', r, rs)('analytics.store')).toBe(true);
+    }
+    // not held -> unchanged behaviour (legacy role falls back to the real perm)
+    expect(gate('proj', 'gm', LEGACY)('x')).toBe(true);
+    // and with no hold list given, nothing changes for anyone
+    expect(panelGateFor('forms-reviews', { roleId: 'gm', roles: LEGACY, perm: () => 'PERM', sees: () => false })()).toBe('PERM');
+  });
+  it('canManageRole: GM/AS/OM/DO cannot see or manage the unassigned sign-up role (only VP and above could at level 3); other ranks are unchanged', () => {
+    for (const r of ['gm', 'area_supervisor', 'om', 'do', 'sm_am_dm', 'manager']) expect(canManageRole(r, 'manager', roles), r).toBe(false);
+    for (const r of ['vp', 'admin', 'owner']) expect(canManageRole(r, 'manager', roles), r).toBe(true);
+    // everything else still compares levels
+    expect(canManageRole('do', 'gm', roles)).toBe(true);
+    expect(canManageRole('gm', 'do', roles)).toBe(false);
+    expect(canManageRole('vp', 'do', roles)).toBe(true);
+    expect(canManageRole('om', 'sm_am_dm', roles)).toBe(true);
   });
 });

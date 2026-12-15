@@ -10,6 +10,7 @@
 //                                                               admin/owner too (it hid panels from them), the new code does not.
 //                                                               `roles` is inert under old code except OM's payroll.view (intended).
 //   ... --tenant <uuid>                                         required only if org_config holds these keys for >1 tenant (validated as a UUID)
+//   ... --allow-gains                                           apply even though some role would GAIN a panel it cannot see today (default: refuse)
 //   ... --force                                                 also RESET enabledBundles on roles that already carry them (default: leave them)
 //   ... --ignore-timeoff-gaps                                   apply even though some Time-Off-only user lacks a time-off ALLOW row
 //   node scripts/migrate-org-roles-bundles.mjs --restore <backup.json>   write a backup's values back (rollback)
@@ -33,9 +34,11 @@
 // The FIRST backup (memory/backup-org-roles-before-bundles.json) is the clean pre-migration state and is never
 // overwritten: a later run writes a timestamped sibling instead.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { buildBundleMigration, DEFAULT_ROLES } from '../src/engine/permissions.js';
-import { KILL_SWITCH_IDS, RETIRED_KILL_IDS } from '../src/engine/panel-bundles.js';
+import { buildBundleMigration, DEFAULT_ROLES, normalizeOrgRoles, canSeePanel, usesBundles } from '../src/engine/permissions.js';
+import { PANELS } from '../src/app/panel-registry.js';
+import { KILL_SWITCH_IDS, RETIRED_KILL_IDS, ROLE_DEFAULT_BUNDLES } from '../src/engine/panel-bundles.js';
 
 let args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
@@ -81,6 +84,36 @@ export function describeDiff(rolesNow, rolesNext, globalsNow, globalsNext) {
   const addedG = globalsNext.filter(x => !(globalsNow || []).includes(x));
   lines.push(`globally_disabled_panels: ${(globalsNow || []).length} -> ${globalsNext.length} (+${addedG.length}: ${addedG.join(', ')})`);
   return lines;
+}
+
+// Pure: per role, the registry panels the BUNDLE model would show that the role's CURRENT (legacy) setup does not --
+// computed from the FETCHED live list exactly the way the app loads it (normalizeOrgRoles), using each saved role's own
+// perm keys and disabledPanels (bundle mode ignores disabledPanels, so a panel a live role hides today can come back).
+// The hold list is left out of both sides: it applies equally to both models. Admin/owner see everything either way.
+export function visibleGains(rolesNow, rolesNext) {
+  const legacy = normalizeOrgRoles(rolesNow || []).map(({ enabledBundles, ...r }) => r);
+  const next = normalizeOrgRoles(rolesNext || []);
+  const out = {};
+  for (const r of next) {
+    if (!usesBundles(r) || r.level <= 1) continue;
+    const gained = PANELS.filter(p => canSeePanel(p, { roleId: r.id, roles: next, globalList: [] }) && !canSeePanel(p, { roleId: r.id, roles: legacy, globalList: [] })).map(p => p.id);
+    if (gained.length) out[r.id] = gained;
+  }
+  return out;
+}
+
+// Pure: roles that ALREADY carry enabledBundles (an earlier run / the first PR) that differ from today's defaults.
+// A normal --apply keeps them exactly as they are, so this is printed LOUDLY in the dry run.
+export function staleBundleRoles(rolesNow) {
+  const out = [];
+  for (const r of rolesNow || []) {
+    const def = ROLE_DEFAULT_BUNDLES[r?.id];
+    if (!def || !usesBundles(r)) continue;
+    const have = Array.isArray(r.enabledBundles) ? r.enabledBundles : [];
+    const added = have.filter(b => !def.includes(b)), removed = def.filter(b => !have.includes(b));
+    if (added.length || removed.length) out.push({ id: r.id, added, removed });
+  }
+  return out;
 }
 
 // Pure: which Time-Off-only users would lose their only visible panel because they lack a time-off ALLOW row.
@@ -157,23 +190,40 @@ async function main() {
   const gaps = timeOffGaps(tg);
   console.log(`Time-Off-only users found: ${tg.length}; WITHOUT a time-off ALLOW row: ${gaps.length}${gaps.length ? ' -> ' + gaps.join(', ') : ''}`);
 
-  // Backup BEFORE anything else. The first backup is the clean one and is never overwritten.
-  const firstBackup = path.join(backupDir(), 'backup-org-roles-before-bundles.json');
+  const force = flag('--force');
+  const { rolesNext, globalsNext } = computeTargets(rolesNow, globalsNow, { force });
+  const gains = visibleGains(rolesNow, rolesNext);
+  const stale = force ? [] : staleBundleRoles(rolesNow);
+
+  console.log(describeDiff(rolesNow, rolesNext, globalsNow, globalsNext).join('\n'));
+  for (const s of stale) console.log(`!! role ${s.id} ALREADY carries enabledBundles that differ from the current defaults (+${s.added.join(',') || '-'} / -${s.removed.join(',') || '-'}): KEPT AS IS (older, possibly broader). Pass --force to reset it to the defaults.`);
+  const gainRoles = Object.keys(gains);
+  if (gainRoles.length) {
+    console.log('\n!! PANELS GAINED under the bundle model (not visible to that role today):');
+    for (const r of gainRoles) console.log(`   ${r}: ${gains[r].join(', ')}`);
+  } else console.log('\nNo role gains a panel it cannot see today (bundle model is a subset of the current setup).');
+
+  // Refuse BEFORE touching anything (not even a backup file) when a safety check fails.
+  const onlyFlag = (args.find(a => a.startsWith('--only=')) || '').slice(7);
+  if (flag('--apply')) {
+    if (onlyFlag !== 'globals' && gainRoles.length && !flag('--allow-gains')) throw new Error(`refusing to apply: ${gainRoles.length} role(s) would GAIN panels they cannot see today (${gainRoles.join(', ')}). Review the list above; pass --allow-gains to apply anyway`);
+    if (gaps.length && !flag('--ignore-timeoff-gaps')) throw new Error('refusing to apply: Time-Off-only users above have no time-off ALLOW row (add it, or pass --ignore-timeoff-gaps)');
+  }
+
+  // Backup. A dry run must not write into the repo: it goes to the OS temp dir. Only --apply writes memory/'s backup,
+  // and the FIRST one there is the clean one and is never overwritten.
   const already = (rolesNow || []).some(r => r && 'enabledBundles' in r);
-  const target = fs.existsSync(firstBackup) ? path.join(backupDir(), `backup-org-roles-before-bundles-${stamp}.json`) : firstBackup;
+  const firstBackup = path.join(backupDir(), 'backup-org-roles-before-bundles.json');
+  const target = !flag('--apply') ? path.join(os.tmpdir(), `backup-org-roles-before-bundles-dryrun-${stamp}.json`)
+    : (fs.existsSync(firstBackup) ? path.join(backupDir(), `backup-org-roles-before-bundles-${stamp}.json`) : firstBackup);
   fs.writeFileSync(target, JSON.stringify({
     savedAt: new Date().toISOString(), tenants: { org_roles: tenant, globally_disabled_panels: tenant },
     note: already ? 'live org_roles ALREADY carried enabledBundles -- NOT a clean pre-migration state; restore from the first backup' : 'clean pre-migration state',
     values: { org_roles: rolesNow ?? [], globally_disabled_panels: globalsNow ?? [] },
   }, null, 2));
-  console.log('backup written:', target, already ? '(live value already migrated -- not a clean state)' : '');
-
-  const force = flag('--force');
-  const { rolesNext, globalsNext } = computeTargets(rolesNow, globalsNow, { force });
-  console.log(describeDiff(rolesNow, rolesNext, globalsNow, globalsNext).join('\n'));
-  if (!flag('--apply')) { console.log('\nDRY RUN -- nothing written. Re-run with --apply.'); return; }
-  if (gaps.length && !flag('--ignore-timeoff-gaps')) throw new Error('refusing to apply: Time-Off-only users above have no time-off ALLOW row (add it, or pass --ignore-timeoff-gaps)');
-  const only = (args.find(a => a.startsWith('--only=')) || '').slice(7);
+  console.log('backup written:', target, flag('--apply') ? '' : '(dry run: temp dir, not the repo)', already ? '(live value already migrated -- not a clean state)' : '');
+  if (!flag('--apply')) { console.log('\nDRY RUN -- nothing written to the database or the repo. Re-run with --apply.'); return; }
+  const only = onlyFlag;
   if (only !== 'globals') await mgmt(upsertSql('org_roles', tenant, rolesNext));
   if (only !== 'roles') await mgmt(upsertSql('globally_disabled_panels', tenant, globalsNext));
   const after = await mgmt(`select key, jsonb_array_length(data) as n from org_config where tenant_id = '${tenant}'::uuid and key in ('org_roles','globally_disabled_panels')`);

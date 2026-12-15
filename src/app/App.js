@@ -417,7 +417,7 @@ import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
 import { holdGroupsFor, holdInfoFor, HOLD_ADMIN_NOTE } from '../engine/panel-bundles.js';
-import { PanelHoldContext, holdContextFor } from '../components/PanelHold.js';
+import { PanelHoldContext, HoldTabScope, HoldPill, holdContextForApp, tabHiddenByHold, isHeldForViewer } from '../components/PanelHold.js';
 import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
 import { canOwnPanel } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
@@ -603,14 +603,17 @@ const SCHED_TABS = [
   // Dispatch #141 — "who is driving this": Patch/Operator/Org/State rollup of every marked
   // store's own before/after workshop delta, alongside (not replacing) the per-store report.
   { id: 'retention-rollup', label: 'Retention Rollup', icon: '📊', perm: 'analytics.store' },
-  { id: 'skills',    label: 'Skills',          icon: '🎓', perm: 'analytics.store' },
+  // panelId = the registry panel this tab IS, when it is one that can be put on hold (card 4): the tab bar hides it
+  // from everyone but admin/owner and marks it for them (a tab has no route of its own for the route guard to bounce).
+  { id: 'skills',    label: 'Skills',          icon: '🎓', perm: 'analytics.store', panelId: 'skills-matrix' },
 ];
 // Exported (like lazyPanel above) so dispatch #140's hub-tab render test can mount the REAL hub
 // -- same "would this verification still pass if reverted" standing rule dispatch16 sets: a test
 // that only imported ScheduleRetentionSection directly could pass unchanged with the SCHED_TABS
 // wiring deleted.
 export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onClose, onPayEventSaved, userRole, isDeveloper }) {
-  const allowed = SCHED_TABS.filter(t => !perm || perm(t.perm));
+  const holdCtx = React.useContext(PanelHoldContext);
+  const allowed = SCHED_TABS.filter(t => (!perm || perm(t.perm)) && !tabHiddenByHold(holdCtx, t.panelId));
   const first = (allowed[0] && allowed[0].id) || 'scheduling';
   const [tab, setTab] = useState(initialTab && allowed.some(t => t.id === initialTab) ? initialTab : first);
   const common = { ds, stores, settings, onClose, embedded: true, onPayEventSaved, userRole, isDeveloper };
@@ -641,12 +644,14 @@ export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onC
         border: '1px solid ' + (tab === t.id ? 'var(--amber)' : 'var(--bdr)'),
         background: tab === t.id ? 'rgba(245,188,0,.14)' : 'var(--surf)',
         color: tab === t.id ? 'var(--amber)' : 'var(--text2)' } },
-      span({ style: { fontSize: 12 } }, t.icon), t.label)));
-  return h(RoutePanelShell, {
+      span({ style: { fontSize: 12 } }, t.icon), t.label, isHeldForViewer(holdCtx, t.panelId) ? h(HoldPill, { inline: true }) : null)));
+  // The banner follows the tab actually SHOWN (tab state lives here, so a click is followed immediately).
+  const shownPanelId = (SCHED_TABS.find(t => t.id === tab) || {}).panelId;
+  return h(HoldTabScope, { panelId: shownPanelId }, h(RoutePanelShell, {
     title: 'Labor & Scheduling', icon: '🗓', onBack: onClose, headerExtra: tabBar,
     subtitle: h(InfoIcon, { articleKey: 'scheduling_hub' }),
     bodyStyle: { minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-  }, active);
+  }, active));
 }
 
 // ── Panel Manager ────────────────────────────────────────────────────────────
@@ -5556,7 +5561,7 @@ function App() {
   // (GM lacks analytics.forecasting) must also be able to OPEN it. Returns a perm-shaped function bound
   // to the modal being opened; shadowed as `perm` at the top of each chain so the ~100 call sites stay
   // untouched. A role on the legacy model, or a modal that is not a registry panel, gets the real perm().
-  const panelGate = (modal) => panelGateFor(modal, { roleId: effectiveRole, roles: orgRoles, perm, sees: seesPanel });
+  const panelGate = (modal) => panelGateFor(modal, { roleId: effectiveRole, roles: orgRoles, perm, sees: seesPanel, heldIds: globalDisabledPanels });
   // Minimal top-level shell (dispatch 2026-12-06) — true only once this user's ENTIRE visible
   // panel surface (every panel in PANEL_BY_ID/PANELS, not just the nav-rendered subset) reduces
   // to exactly the Time Off panel. Pure, derived from seesPanel alone — no admin toggle, no
@@ -5803,10 +5808,10 @@ function App() {
 
   // On-hold context for the shared banner/pill (src/components/PanelHold.js): which panel is open, which are held,
   // and whether this viewer is admin/owner (the only people who still see a held panel).
-  const _holdRole = getRoleById(effectiveRole, orgRoles);
-  const holdCtx = holdContextFor({ heldIds: globalDisabledPanels, roleLevel: _holdRole?.level, roleLabel: _holdRole?.label, routePanel, crewTab, schedTab, showQuickCapture, showFormsReviews });
+  const holdCtx = holdContextForApp({ globalDisabledPanels, effectiveRole, orgRoles, routePanel, showQuickCapture, showFormsReviews });
 
-  return h(PanelHoldContext.Provider, { value: holdCtx }, div({className:'mf-app-root',style:{height:'100vh',display:'flex',background:'var(--bg)',color:'var(--text)',fontFamily:'var(--sans)',overflow:'hidden'}},
+  return div({className:'mf-app-root',style:{height:'100vh',display:'flex',background:'var(--bg)',color:'var(--text)',fontFamily:'var(--sans)',overflow:'hidden'}},
+  h(PanelHoldContext.Provider, { value: holdCtx },
 
     // ── Drag-drop overlay ─────────────────────────────────────────
     isDragging&&div({style:{

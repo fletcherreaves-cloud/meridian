@@ -25,6 +25,13 @@ export default {version:'6.157', date:'2026-12-16', changes:[
   'Starred bundles (B7 speed, B9 FOB, B13 Squadle, B14 card 7) stay pending: audited, none has a fully machine-checkable '
   + 'gate (every condition ends in "3 fresh loads" and nothing persists a per-load history; speed and card 7 also wait on a '
   + 'request card closing). Exact conditions, the existing single-load signal and what is missing are recorded per gate.',
+  'Held tabs are gated at the tab bar: Time Punches (Crew Schedule) and Skills (Scheduling hub) are hidden from everyone but '
+  + 'admin/owner, who see an "On hold" pill and a banner that follows the tab actually shown. The click path refuses a held panel '
+  + 'in every mode, including roles still on the legacy model. The unassigned sign-up role (manager) stays manageable by VP and '
+  + 'above only, as it was at level 3 (canManageRole special case).',
+  'Migration safety: the dry run lists every panel a role would GAIN (from the live list incl. each role\'s disabledPanels) and '
+  + 'prints roles already migrated with older bundles; --apply refuses on any gain unless --allow-gains; a dry run no longer '
+  + 'writes a backup into memory/.',
   'Migration script: a full --apply no longer resets enabledBundles on roles that already carry them (--force does), and '
   + '--tenant is validated as a UUID before it is used in SQL.',
 ]};

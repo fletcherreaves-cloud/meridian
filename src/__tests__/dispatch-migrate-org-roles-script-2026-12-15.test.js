@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_ROLES } from '../engine/permissions.js';
 import { KILL_SWITCH_IDS } from '../engine/panel-bundles.js';
-import { runForTest, upsertSql, timeOffGaps, assertUuid, computeTargets } from '../../scripts/migrate-org-roles-bundles.mjs';
+import { runForTest, upsertSql, timeOffGaps, assertUuid, computeTargets, visibleGains, staleBundleRoles } from '../../scripts/migrate-org-roles-bundles.mjs';
 
 const T1 = '00000000-0000-0000-0000-000000000001';
 const T2 = '11111111-1111-1111-1111-111111111111';
@@ -58,16 +58,20 @@ describe('migrate-org-roles-bundles.mjs', () => {
     expect(q).toContain("it''s"); // quote-escaped
   });
 
-  it('dry run: reads, prints the PK + diff, writes the backup, performs NO database write', async () => {
+  it('dry run: reads, prints the PK + diff, performs NO database write, and writes NO file into the repo backup dir (temp dir only)', async () => {
     const db = fakeDb(); vi.stubGlobal('fetch', db.fetch);
     await runForTest([]);
     expect(db.writes).toEqual([]);
     expect(logged()).toContain('PRIMARY KEY (key, tenant_id)');
     expect(logged()).toContain('payroll.view true -> false');
     expect(logged()).toContain('DRY RUN');
-    const b = JSON.parse(fs.readFileSync(path.join(dir, 'backup-org-roles-before-bundles.json'), 'utf8'));
+    expect(fs.readdirSync(dir)).toEqual([]);                                   // nothing in memory/ (here: the injected backup dir)
+    const m = logged().match(/backup written: (\S+)/);
+    expect(m[1].startsWith(os.tmpdir())).toBe(true);
+    const b = JSON.parse(fs.readFileSync(m[1], 'utf8'));
     expect(b.tenants.org_roles).toBe(T1);
     expect(b.values.org_roles.length).toBe(10);
+    fs.rmSync(m[1]);
   });
 
   it('--apply writes org_roles (14 roles) + the unioned kill list under the composite PK, then --restore puts the originals back', async () => {
@@ -151,5 +155,40 @@ describe('migrate-org-roles-bundles.mjs', () => {
     expect(() => assertUuid('')).toThrow();
     expect(() => assertUuid(undefined)).toThrow();
     expect(assertUuid(T2.toUpperCase())).toBe(T2);
+  });
+
+  it('visibleGains: computed from the FETCHED live list, using each saved role\'s own disabledPanels (bundle mode ignores them)', () => {
+    const live = liveRoles().map(r => r.id === 'gm' ? { ...r, disabledPanels: ['monthly-proj', 'yearly-proj'] } : r);   // live GM hides two panels today
+    const { rolesNext } = computeTargets(live, []);
+    const g = visibleGains(live, rolesNext);
+    expect(g.gm).toEqual(expect.arrayContaining(['monthly-proj', 'yearly-proj']));    // B8a would show them: a GAIN
+    expect(g.om).toBeUndefined();                                                      // untouched roles gain nothing
+    expect(visibleGains(liveRoles(), computeTargets(liveRoles(), []).rolesNext)).toEqual({}); // the default-shaped live list: no gains
+  });
+
+  it('--apply REFUSES while any role would gain a panel; --allow-gains applies; the dry run lists the gains', async () => {
+    const db = fakeDb(); vi.stubGlobal('fetch', db.fetch);
+    db.org_config.find(r => r.key === 'org_roles').data.find(r => r.id === 'gm').disabledPanels = ['monthly-proj'];
+    await runForTest([]);
+    expect(logged()).toMatch(/PANELS GAINED[\s\S]*gm: monthly-proj/);
+    await expect(runForTest(['--apply'])).rejects.toThrow(/would GAIN panels/);
+    expect(db.writes).toEqual([]);
+    expect(fs.readdirSync(dir).length).toBe(0);   // a refused apply leaves nothing behind, not even a backup file
+    await runForTest(['--apply', '--allow-gains']);
+    expect(db.writes.length).toBe(2);
+    expect(db.org_config.find(r => r.key === 'org_roles').data.find(r => r.id === 'gm').disabledPanels).toEqual(['monthly-proj']);  // still never deleted
+  });
+
+  it('a role ALREADY migrated with older/broader bundles is called out loudly and kept unless --force', async () => {
+    const db = fakeDb(); vi.stubGlobal('fetch', db.fetch);
+    const gm = db.org_config.find(r => r.key === 'org_roles').data.find(r => r.id === 'gm');
+    gm.enabledBundles = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B8', 'B16'];       // the first PR's broader GM
+    expect(staleBundleRoles([gm])).toEqual([{ id: 'gm', added: ['B5', 'B6', 'B8'], removed: expect.any(Array) }]);
+    await runForTest([]);
+    expect(logged()).toMatch(/!! role gm ALREADY carries enabledBundles that differ.*KEPT AS IS.*--force/);
+    expect(logged()).toMatch(/PANELS GAINED[\s\S]*gm: [^\n]*proj/);              // and the gain check sees what the kept bundles would expose
+    logSpy.mockClear();
+    await runForTest(['--force']);
+    expect(logged()).not.toMatch(/!! role gm ALREADY/);
   });
 });

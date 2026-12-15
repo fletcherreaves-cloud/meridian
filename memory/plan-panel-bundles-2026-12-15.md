@@ -1,5 +1,9 @@
 # Panel bundles — off-by-default access (Claude role and panel plan, cards 2-5, 2026-12-15, v6.154)
 
+> **Read the "Follow-up (v6.157)" half at the bottom too: it SUPERSEDES parts of this top half** (manager = B16 only, the
+> "assignments that GAIN panels" list, the role defaults for gm/area_supervisor/sm_am_dm/vp/it_tech, the `RETIRED_KILL_IDS`
+> idea). Sections below are marked SUPERSEDED where they are no longer true.
+
 Source: The Pass cards req-1797365100001..005 (Fletcher-approved). Code: `src/engine/panel-bundles.js`
 (bundles, per-role defaults, gates, kill-switch list), `src/engine/permissions.js` (`canSeePanel`,
 `isPanelEnabledForRole`, `usesBundles`, `buildBundleMigration`), `src/app/App.js` (`panelGate`, route guard),
@@ -23,7 +27,7 @@ migration), `supabase/schema-panel-bundles-roles-2026-12-15.sql` (role_level()).
 - Before/after visible registry panels per role (code-default roles; the live persisted lists may differ):
   gm 81->44, om 125->54, area_supervisor 115->54, do 128->55, vp 125->46, sm_am_dm 82->18, manager 82->4,
   office_staff 102->12, maintenance 102->7, it_tech 102->7, people_training 102->12, store_support 102->6.
-- **Assignments that GAIN panels (owner decides; not changed here):** area_supervisor gains above-store, district-lens,
+- **SUPERSEDED by v6.157 (owner: keep as is; no role gains a panel) — Assignments that GAINED panels in #2458:** area_supervisor gains above-store, district-lens,
   operator-summary. GM gains proj, ranking, top-bottom, labor-opportunity-cost, lfz-gap, fcst-accuracy, forecast-exceptions,
   forecast-reports, trend-report, yoy-trends (reversing the 2026-11-03 GM trims). sm_am_dm gains lfz-gap and
   labor-opportunity-cost. vp gains dt-oepe-report and daypart-oepe-report. it_tech gains stream-health.
@@ -96,11 +100,11 @@ live list (not read — DB was down) will now show to admin/owner again. The old
   `analytics.district` in shell.js), Intelligence Summary tile, AI Narrative, Needs You Today tile, Controls and
   Integrity tile, Digital Sales tile, Product Outage panel, SAGE findings. Tile kill-switching needs a follow-up in
   at-a-glance.js (not touched: other stations are in that area).
-- `manager` (new sign-ups) = B16 only per card 3, so a new sign-up can no longer see Time Off. Card-literal; the
+- **SUPERSEDED by v6.157 (manager = B3 + B16, Time Off kept)** — `manager` (new sign-ups) = B16 only per card 3, so a new sign-up can no longer see Time Off. Card-literal; the
   Time-Off-only flow is unaffected (it writes an explicit ALLOW for time-off). Say the word to add B3.
-- `manager` has LEVEL 3 in DEFAULT_ROLES and role_level() (same as DO) — not in cards; looks wrong for the default
+- **SUPERSEDED by v6.157 (manager is level 7 now)** — `manager` has LEVEL 3 in DEFAULT_ROLES and role_level() (same as DO) — not in cards; looks wrong for the default
   sign-up role. Any "level <= N" test misclassifies it, which is why the Theft-Signal gate uses an explicit role-id list.
-- Area Supervisor now sees District Lens (B12, card 3 "same as om") — supersedes the 2026-12-13 Patch trim — and no
+- **SUPERSEDED by v6.157 (AS no longer sees District Lens)** — Area Supervisor now sees District Lens (B12, card 3 "same as om") — supersedes the 2026-12-13 Patch trim — and no
   longer sees priority-brief (in no bundle, also on the kill list).
 - Qualifiers card 3 attaches that a panel-level bundle cannot express are NOT enforced: "B4 read-only", "B5 today
   only", "B6 own store first", "B8 own store", "B1 store view" (card 6). GM sees B8's panels but `projections.own` is
@@ -114,7 +118,7 @@ live list (not read — DB was down) will now show to admin/owner again. The old
 
 
 ---
-# Follow-up (v6.156, 2026-12-16) — owner decisions on #2458's open calls
+# Follow-up (v6.157, 2026-12-16) — owner decisions on #2458's open calls
 
 ## Decisions applied
 1. **Unassigned panels.** live-ops + brief -> B20 (OM, DO, VP). forms-library + forms-print -> B22 (gm, om, area_supervisor,
@@ -178,3 +182,28 @@ pass history; `speed` and `card 7` also depend on a request card closing on The 
 make visibility differ per user/load. To automate later: persist a per-gate pass history (or let the owner flip one
 `bundle gates passed` flag), then set `autoEnable` and add the check. daily-review, dicompare, loc-intel, weather-impact
 stay admin/owner only (owner confirmed).
+
+## Review of #2462 — fixes (same v6.157)
+- **Held TABS are gated at the tab bar.** Time Punches (a tab of Crew Schedule) and Skills (a tab of the Scheduling hub) are
+  not routes, so the route guard never saw them. Both tab bars now hide the tab from everyone but admin/owner
+  (`tabHiddenByHold`), a deep link to a hidden tab falls back to the first tab, and admin/owner see an "On hold" pill on the tab.
+- **The banner follows the tab actually shown**, not App state: each tab host wraps its shell in `HoldTabScope` with the
+  active tab's panel id (state is local to the host, so a click is followed at once). `holdContextFor` no longer takes
+  `crewTab`/`schedTab`.
+- **The hold applies in EVERY mode.** `panelGateFor` refuses a held panel for everyone but admin/owner before it falls back to
+  the bare `perm` of a legacy-model role (the forms-reviews modal chain ignored the hold).
+- **`manager` stays VP+-managed.** At level 3 only VP and above out-ranked it; at level 7 GM/AS/OM/DO (who carry
+  `users.manage.lower`) would have managed every unassigned sign-up org-wide. `canManageRole` special-cases the unassigned
+  sign-up role: `mine.level <= 2`. UI-layer only (RLS hardcodes role names and does not read levels for this); the only SQL
+  consumer of `role_level()` is the review-override policy.
+- **Migration safety.** The dry run computes, per role, the panels the bundle model would show that the role's CURRENT
+  setup (the fetched live org_roles, each saved role's perm keys + `disabledPanels`) does not, prints every GAIN, and
+  `--apply` REFUSES unless `--allow-gains`. A role already migrated by the first PR keeps its older, broader bundles unless
+  `--force`: printed loudly in the dry run. A dry run writes its backup to the OS temp dir, never into `memory/`; a refused
+  apply writes nothing at all.
+- **Starred bundles stay pending.** What each needs to auto-enable: a persisted per-gate pass history ("3 fresh loads")
+  and a machine-readable close state for card req-1797362800001 / card 7.
+- **Real eager gzip (`node scripts/check-bundle-budget.mjs`, which is what `npm run build` ends with), measured 2026-12-16:**
+  base before this PR 828.16 KB with the Supabase VITE vars present in the environment (698.86 KB with them blank) ->
+  this PR 831.14 KB (701.84 KB blank): +2.98 KB, headroom 18.86 KB under the 850 KB budget. The earlier "700 KB" figure was a
+  blank-env build; the figure that matters is the one with the env present (the bundle is ~130 KB larger with it).
