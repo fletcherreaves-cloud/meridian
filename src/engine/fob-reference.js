@@ -32,7 +32,7 @@
 // Target) ARE genuinely per-day independent values in their source streams, so this module reuses
 // the existing, proven auto-first resolvers for them (vs-ly.js's autoFirstTotal/matchedVsLY,
 // metric-source.js's metricAvg/metricSumRatio) rather than reinventing per-day resolution.
-import { metricAvg, metricRate } from './metric-source.js';
+import { metricRate } from './metric-source.js';
 import { matchedVsLY, autoFirstTotal } from './vs-ly.js';
 import { pLFoodCostFromRow, pLPaperCostFromRow } from './eom-inventory.js';
 
@@ -253,7 +253,11 @@ function _resolveWindow(ds, loc, metric, range, deltasForLoc) {
     // time). Confirmed live: store 5985, Dec 1-14 2026, qsr_labor_summary had zero rows for the
     // window while ctrl_rows/ops_rows carried 13 real days of manual data.
     case 'crewLaborPct':    return metricRate(ds, [loc], range, 'laborPct');
-    case 'tpphTarget':      return metricAvg(ds, [loc], range, 'tpph');
+    // [sweep:data-sourcing] 2026-12-15 — tpph is a kind:'ratio' METRIC_SOURCES entry
+    // (Σtransactions/Σhours), so this stayed on the flat mean-of-daily metricAvg while its
+    // sibling crewLaborPct right above it already used metricRate — the one remaining
+    // metricAvg call in this report for a ratio-capable metric. Switched to match.
+    case 'tpphTarget':      return metricRate(ds, [loc], range, 'tpph');
     case 'opSupplyTarget':  { const auto = _ebosSum(ds, loc, range); return auto != null ? auto : _fobManualWindowAvg(ds, loc, 'opsSupplies', range.s, range.e); }
     default: return null;
   }

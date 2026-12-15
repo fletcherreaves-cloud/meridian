@@ -20,13 +20,34 @@ a vs-LY in a panel — call these.**
 
 ### `src/engine/metric-source.js` — per-day metric sourcing (auto-first)
 - `METRIC_SOURCES` — registry: for each metric, the ordered source chain (manual first, then
-  auto Glimpse/DAR) + `mode` (`'pos'` = >0 is real; `'any'` = 0/negative legitimate).
+  auto Glimpse/DAR) + `mode` (`'pos'` = >0 is real; `'any'` = 0/negative legitimate), plus an
+  optional `derive: {inputs, fn, kind}` — `kind:'ratio'` marks a metric whose two inputs are a
+  genuine numerator/denominator pair (not every derive qualifies — see `metricSumRatio`'s own
+  comment in metric-source.js).
 - `metricDaily(ds, loc, date, key)` — one day's value, first source that has it.
 - `metricSeries(ds, loc, range, key)` — `{dateKey: value}` over a range, auto-first per day.
-- `metricAvg(ds, locs, range, key)` — mean of the daily values across locs (the standard RATE
-  aggregate — means raw daily values, never averages a pre-rolled average).
-- Metrics covered: sales, gc, oepe, kvst, park, r2p, laborPct, tpph, otHrs, cashOSPct, tRedAPct,
-  discPct. **Add a metric = add one line to `METRIC_SOURCES`.**
+- `metricAvg(ds, locs, range, key)` — **flat mean of the daily values across locs.** Correct for
+  a metric with no real numerator/denominator pair (laborPct, sales, gc, avgRate, …) — there is
+  nothing else it could sum. For a `kind:'ratio'` metric this is the WRONG default: it blends a
+  low-volume/in-progress day into the average at full weight, same class of bug as this file's
+  "never average averages" standing rule.
+- `metricSumRatio(ds, locs, range, key)` — the true period rollup for a `kind:'ratio'` metric:
+  Σnumerator ÷ Σdenominator across the range. Returns `null` when the metric isn't ratio-marked
+  or nothing resolves both legs for any day — callers must not silently fall back to `metricAvg`
+  and present it as the same number.
+- **`metricRate(ds, locs, range, key)` — the standard accessor for a RATE metric (oepe, r2p,
+  kvst, tpph, avgCheck, …).** Tries `metricSumRatio` first, falls back to `metricAvg` only when
+  `metricSumRatio` has nothing to compute (dispatch #153/#155). **This, not `metricAvg`, is what
+  a NEW call site for oepe/r2p/kvst/tpph/avgCheck (or any other `kind:'ratio'` metric) should
+  call.** `metricAvg` stays correct and in heavy use for metrics with no ratio parts.
+- Metrics covered: sales, gc, oepe, kvst, park, r2p, laborPct, tpph, avgCheck, otHrs, cashOSPct,
+  tRedAPct, discPct, and more added since — see `METRIC_SOURCES` itself for the current list.
+  **Add a metric = add one line to `METRIC_SOURCES`.**
+- ⚠️ **CLAUDE.md's own "Source data through the shared helpers" Dev Rules bullet lists only
+  `metricDaily`/`metricSeries`/`metricAvg` and doesn't name `metricRate` as the standard for
+  ratio metrics — flagged, not fixed here (unattended edits to CLAUDE.md are out of scope for
+  this sweep per its own standing rule). One-line suggested edit: add `metricRate` to that
+  sentence as the accessor for ratio-marked metrics (oepe/r2p/kvst/tpph/avgCheck/…).
 
 ### `src/engine/vs-ly.js` — current-vs-last-year (matched-day)
 - `autoFirstDaily(ds, loc, range, kind)` / `matchedVsLY(ds, locs, range, kind)` /
@@ -77,9 +98,60 @@ replaced). Both have test suites (`__tests__/metric-source.test.js`, `__tests__/
 **Remaining candidates (migrate opportunistically when touching them):** morning-brief peaks
 metrics; any new panel — must use the helpers from day one.
 
+## [sweep:data-sourcing] 2026-12-15 — 4 more call sites migrated
+
+Re-verified live (an earlier run of this same sweep found these but never pushed — no diff to
+compare against, redone from scratch against the real code):
+
+- **`features/projections.js`'s `PreForecastBrief`** ("📋 Brief & Refresh") — the sales-vs-LY
+  trend strip filtered `ds.laborRows` directly, and OEPE/TPPH/Labor % filtered `ds.opsRows`/
+  `ds.ctrlRows` directly. All three are manual-upload tables, last-resort fill only per the
+  auto/emailed-first standing rule, and have been empty district-wide since the DAR/cash-sheet
+  compliance pause — so this panel's trend strip and AI summary were silently blank ("Data
+  pending"/"—") the whole time. Now `matchedVsLY`/`autoFirstTotal` (sales trend) and
+  `metricRate` (OEPE/TPPH/Labor%), windowed to `lastClosedBusinessDay()`.
+- **Above-Store One-Pager's per-store drilldown rows** (`views/above-store-onepager.js`) used
+  `metricAvg` for TPPH/OEPE/R2P while the panel's own headline cards (`buildCurrentState`, via
+  `one-pager-data.js`) already use `metricRate` for the same keys — a drilldown row could
+  disagree with the headline number directly above it. Switched the drilldown to `metricRate`
+  to match. laborPct was left on `metricAvg` on both sides (headline and drilldown already
+  agree, so no revert-detectable bug) — **but note laborPct IS `kind:'ratio'`** (laborDollar÷
+  sales), so this is a real, separate finding of its own, not evidence laborPct is exempt; see
+  the flagged item below. Also found and fixed, independent of the original description: the
+  Controls AND Voice drilldown rows read the narrower `ds` while their own headline cards read
+  the widened `effectiveDs` (a Custom-range widen-fetch) — both now read `effectiveDs` too.
+- **`engine/fob-reference.js`'s `'tpphTarget'`** used `metricAvg` while its sibling
+  `'crewLaborPct'` (literally the next line) already used `metricRate`. Switched to match.
+- **`views/performance-calculator.js`'s baseline memo** seeded its OEPE/TPPH slider starting
+  points from `metricAvg`. Also found, same class: its Avg Check baseline did too, and
+  `avgCheck` is `kind:'ratio'` (Σsales/Σgc) same as OEPE/TPPH. All three moved to `metricRate`;
+  `sales`/`gc`/`avgRate` (not ratio-marked) correctly stayed on `metricAvg`. `laborPct` ALSO
+  stayed on `metricAvg` here, same not-yet-applied situation as the One-Pager bullet above.
+
+**⚠️ Flagged, not applied — `laborPct` is `kind:'ratio'` but several call sites still use
+`metricAvg` for it (found while fixing the above, correcting an initial wrong assumption made
+mid-fix that it was not ratio-marked — see `METRIC_SOURCES`'s own `laborPct` entry,
+`derive:{inputs:['laborDollar','sales'],kind:'ratio'}`).** Left alone in this sweep, on purpose:
+(1) the two sites touched here (above-store-onepager.js's headline + drilldown,
+performance-calculator.js's baseline) read it the SAME way on both sides they're compared
+against, so there is no revert-detectable disagreement the way TPPH/OEPE/R2P had; (2)
+`laborDollar`'s own derive carries a measured ~10% unreconciled-day rate against Daily Glimpse
+ground truth (see metric-source.js's `laborPct` comment, dispatch #327) — switching its
+consumers to Σ/Σ changes which of those disagreeing days get more or less weight, which deserves
+its own dedicated before/after measurement, not a drive-by change bundled into this sweep. A
+real follow-up: audit every `metricAvg(...,'laborPct')` call site and decide, measured, whether
+each should move to `metricRate`.
+
+Test coverage: `src/__tests__/sweep-data-sourcing-2026-12-15.test.js` — renders the real
+consumers (not metric-source.js in isolation), each proven to fail if its one fix is reverted.
+
 ## Rules going forward
 1. **Never** filter `ds.laborRows`/`ctrlRows`/`opsRows` for a metric value in a panel — call
-   `metricDaily`/`metricAvg`.
+   `metricDaily`/`metricAvg`/`metricRate`.
 2. **Never** hand-roll a current-vs-LY — call `matchedVsLY`.
-3. Adding an auto source for a metric (e.g. wiring a new stream) = edit `METRIC_SOURCES` once;
+3. **For a `kind:'ratio'` metric (oepe/r2p/kvst/tpph/avgCheck/laborPct's `laborDollar÷sales`
+   leg/…), call `metricRate`, not `metricAvg`** — `metricAvg` is a flat mean-of-daily-rates and
+   silently blends a low-volume/in-progress day in at full weight. `metricAvg` stays correct
+   for a metric with no declared numerator/denominator pair.
+4. Adding an auto source for a metric (e.g. wiring a new stream) = edit `METRIC_SOURCES` once;
    every consumer benefits.
