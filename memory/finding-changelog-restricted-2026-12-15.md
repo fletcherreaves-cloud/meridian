@@ -35,5 +35,5 @@ Files (version numbers; no values recorded here):
 
 1. Run `supabase/schema-app-changelog-2026-12-15.sql` (SQL editor or Management API).
 2. `VITE_SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... node scripts/publish-changelog.mjs` (dry run), then add `--apply`.
-3. Merge the PR. After that, every push to main touching the changelog republishes automatically (a red "Publish Changelog" run on a main commit means that version is not visible in About yet; re-run it).
+3. Merge the PR. (The publisher never deletes: a scrubbed or removed version file leaves its old `app_changelog` row until it is dropped by hand.) After that, every push to main touching the changelog republishes automatically (a red "Publish Changelog" run on a main commit means that version is not visible in About yet; re-run it).
 4. Verify as a real restricted account (gm / manager / area_supervisor) that `GET /rest/v1/app_changelog` returns `content-range: */0`, and as admin/owner/developer that it returns rows. **Not done by the agent (no live DB access in this task).**

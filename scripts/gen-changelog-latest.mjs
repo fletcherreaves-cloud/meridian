@@ -55,13 +55,30 @@ if (!best) { console.error('[gen-changelog-latest] no version files found'); pro
 
 // Optional headline of the newest version (see the header comment). Import the real module rather
 // than regexing a string literal, so escapes behave exactly as they do in the app.
+//
+// The headline is the ONLY changelog text every role sees, and it sits in the eager bundle, so it
+// is held to a deliberately paranoid, generic-only standard: one short line with no figures of any
+// kind (dollars, percentages, K/M/B magnitudes, sales/labor/cost next to a number, any 4-7 digit
+// number such as a store loc id), no mention of a district, and no store name. Anything specific
+// belongs in the restricted entry body, never here.
+import { STORE_NAMES } from '../src/constants.js';
 const HEADLINE_MAX = 140;
+const STORE_TERMS = [...new Set(Object.values(STORE_NAMES).flatMap(n => [n, n.split('-')[0]]))]
+  .map(t => t.trim()).filter(t => t.length >= 3);
+const escRe = t => t.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
+const STORE_RE = new RegExp('(?<![A-Za-z])(?:' + STORE_TERMS.map(escRe).join('|') + ')(?![A-Za-z])', 'i');
 function headlineProblem(h) {
   if (typeof h !== 'string') return 'headline must be a string';
   if (/[\r\n]/.test(h)) return 'headline must be a single line';
   if (!h.trim()) return 'headline is empty (omit the field instead)';
   if (h.length > HEADLINE_MAX) return `headline is ${h.length} chars (max ${HEADLINE_MAX})`;
   if (/\$\s*\d|\d\s*(?:dollars|usd)\b/i.test(h)) return 'headline looks like it contains a dollar figure';
+  if (h.includes('%')) return 'headline contains a percent sign';
+  if (/\d[\d.,]*\s?[kmb]\b/i.test(h)) return 'headline contains a K/M/B magnitude after a number';
+  if (/\bdistrict/i.test(h)) return 'headline mentions a district';
+  if (STORE_RE.test(h)) return 'headline names a store';
+  if (/\b\d{4,7}\b/.test(h)) return 'headline contains a 4-7 digit number (looks like a store loc id)';
+  if (/\b(?:sales|labor|cost)s?\b[^\d]{0,8}\d|\d[^\d]{0,8}\b(?:sales|labor|cost)s?\b/i.test(h)) return 'headline puts sales/labor/cost within a few characters of a number';
   return null;
 }
 let headline = null;

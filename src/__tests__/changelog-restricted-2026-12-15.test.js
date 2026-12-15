@@ -161,6 +161,9 @@ describe('no client module imports src/app/changelog/', () => {
     expect(wf).not.toMatch(/cron:/);
     expect(wf).toContain('node scripts/publish-changelog.mjs --apply');
     expect(wf).toContain('${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}');
+    // least privilege, and branch code can never see the service key via workflow_dispatch
+    expect(wf).toMatch(/^permissions:\s*\n\s+contents: read\s*$/m);
+    expect(wf).toMatch(/publish:\s*\n(?:\s*#[^\n]*\n)*\s+if: github\.ref == 'refs\/heads\/main'/);
   });
 });
 
@@ -376,13 +379,41 @@ describe('scripts/gen-changelog-latest.mjs headline handling', () => {
       empty: " headline:'  ',",
       dollars: " headline:'District sales hit $1,234,567 today',",
       notString: ' headline:42,',
+      percent: " headline:'Trend improved 12% this week',",
+      percentBare: " headline:'Faster by half %',",
+      magnitudeK: " headline:'Handled 250K requests',",
+      magnitudeM: " headline:'Processed 4.2M rows',",
+      magnitudeB: " headline:'About 1B events',",
+      district: " headline:'District rollup fixed',",
+      districtLower: " headline:'Fixed the districtwide view',",
+      storeFullName: " headline:'Fixed a bug at Elgin',",
+      storeWithSuffix: " headline:'Ardmore-Broadway printing fixed',",
+      storeTownOnly: " headline:'Checklist change for Holdenville',",
+      locId4: " headline:'Fixed store 3708 totals',",
+      locId7: " headline:'Fixed loc 0003708',",
+      salesBeforeNumber: " headline:'Sales of 12 stores corrected',",
+      numberBeforeLabor: " headline:'Corrected 3 labor reports',",
+      costNumberPunct: " headline:'Food cost: 7 items fixed',",
     };
     for (const [label, extra] of Object.entries(bad)) {
       const r = run({ '1.001.js': file('1.001', extra) });
       expect(r.code, label).toBe(1);
       expect(r.gen, label).toBeNull();
+      expect(r.out, label).toMatch(/headline/);
     }
-  });
+  }, 60000);
+
+  it('accepts a generic headline, including bare words like sales/labor/cost with no number beside them', () => {
+    for (const h of [
+      'Detailed release notes are now limited to administrators, owners and developers.',
+      'Faster page loads and a clearer sales view.',
+      'Fixes for labor scheduling and food cost screens.',
+    ]) {
+      const r = run({ '1.001.js': file('1.001', ` headline:'${h}',`) });
+      expect(r.code, h).toBe(0);
+      expect(r.gen, h).toContain(h);
+    }
+  }, 60000);
 
   it('check mode (no --write) passes only when the committed file matches, headline included', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'genlatest-'));

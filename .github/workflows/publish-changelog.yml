@@ -22,12 +22,18 @@ on:
       - '.github/workflows/publish-changelog.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: publish-changelog
   cancel-in-progress: false
 
 jobs:
   publish:
+    # A manual dispatch can be pointed at any branch; never let branch code run with the service-role
+    # key. Only main (what a push trigger already is) may publish.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
