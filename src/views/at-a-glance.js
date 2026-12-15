@@ -26,7 +26,7 @@ import { cycleCompliance, diffNewWrins, WEEKLY_DUE_DAYS } from '../engine/count-
 import { computeCountProgress } from '../engine/eom-inventory.js';
 import { fobDailyTrace } from '../engine/variance-trace.js';
 import { ledgerScopeDiff } from '../engine/eom-ledger-baseline.js';
-import { metricSeries, metricAvg, metricRate, metricDaily } from '../engine/metric-source.js';
+import { metricSeries, metricAvg, metricRate, metricDaily, metricSumCoverage } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
 import { PageTitle } from '../components/PersonBadge.js';
 import { PatchHeatmap } from './patch-heatmap.js';
@@ -2432,11 +2432,23 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
 
   // ── Sales section ─────────────────────────────────────────────
   const salesSec=React.useMemo(()=>_mark('compute:salesSec',()=>{
-    if(!labInRange.length)return null;
-    const byLoc=loc=>labInRange.filter(r=>r.loc===String(loc));
-    const totSales=allLocs.reduce((a,l)=>a+sumOf(byLoc(l),'allNetSales'),0)||allLocs.reduce((a,l)=>a+sumOf(byLoc(l),'sales'),0);
-    const totGC=allLocs.reduce((a,l)=>a+sumOf(byLoc(l),'gc'),0);
+    // totSales/totGC/avgChk + every vs-LY leg below go through the shared auto-first helpers
+    // (metric-source.js's metricSumCoverage, vs-ly.js's matchedVsLY) instead of filtering
+    // labInRange directly -- the exact "never filter raw rows for a metric in a panel" standing
+    // rule, and the same bug class the Movers strip above (dispatch, 2026-12-02) and tasks
+    // #54/#55 already fixed elsewhere in this file. labInRange's own auto-first merge
+    // (laborRows ∪ qsrActSummaryRows, both off `ds`) is missing 2-3 of metric-source.js's own declared
+    // sales/gc tiers entirely (lifelenzDarDailyRows, darManualDailyRows, and for gc also
+    // glimpseRows) -- so a window with real data in one of THOSE, but nothing in
+    // laborRows/qsrActSummaryRows, read as a bare "$0 / —" tile here while sibling tiles sourced
+    // through the full chain (FOB, Controls) showed real numbers for the same window (owner
+    // screenshot, 2026-12-15, supervisor-scoped patch view, 12/9-12/14). metricSumCoverage walks
+    // METRIC_SOURCES' full declared chain for 'sales'/'gc' and sums across every loc passed in.
+    const salesCov=metricSumCoverage(ds,allLocs,effectiveDateRange,'sales');
+    const gcCov=metricSumCoverage(ds,allLocs,effectiveDateRange,'gc');
+    const totSales=salesCov.sum, totGC=gcCov.sum;
     const avgChk=totGC>0?totSales/totGC:0;
+    if(!(totSales>0)&&!(totGC>0))return null; // genuinely nothing resolved anywhere in range
     const channels=[
       {key:'dtSales',pctKey:'dtPctTotal',label:'Drive-Thru'},
       {key:'bfSales',pctKey:'bfPctTotal',label:'Breakfast'},
@@ -2445,8 +2457,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       {key:'kioskSales',pctKey:'kioskPctTotal',label:'Kiosk'},
       {key:'eatInSales',pctKey:null,label:'Eat-In'},
     ];
-    const labScoped=labInRange.filter(r=>allLocs.includes(String(r.loc)));
-    // Channel splits: manual labor rows when present, else auto-synced Sales Ledger.
+    // Channel splits: manual labor rows when present, else auto-synced Sales Ledger (already
+    // auto-first per its own comment on channelRows' construction -- verified, left as-is).
     // % must divide by the SAME source's total sales (not totSales, which comes
     // from a different array) or the ratios blow up.
     const chScoped=channelRows.rows.filter(r=>allLocs.includes(String(r.loc)));
@@ -2456,68 +2468,44 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       const pct=chTot>0&&s>0?s/chTot:null;
       return{...ch,sales:s,pct,okAvgPct:null,flAvgPct:null};
     });
-    // vs-LY as a dollar/guest-weighted RATIO-OF-AGGREGATES over COMP stores only.
-    // The old code averaged each store-day's salesVsLYPct — one new store with a
-    // near-zero last-year baseline (e.g. a store opened this year) then dominated the
-    // mean and produced nonsense like "+2390%" (and "+403%" on guest count). Instead:
-    // sum REAL current$ and REAL last-year$ per store (last year = the same calendar
-    // window 364 days back, from laborRows; cloud-only devices fall back to each
-    // row's lySales), keep only stores with a genuine prior-year baseline (LY ≥ 20%
-    // of current — drops brand-new / still-ramping stores from the COMPARISON, not
-    // from the sales totals), and divide the aggregates. Returned as a FRACTION to
-    // match the tile's *100 render.
-    // MATCHED-DAY vs-LY (v4.508). The prior code summed current$ over the whole current
-    // window but LY$ over whatever LY days happened to have data — with no day-matching.
-    // When the current window covered many days but LY covered only a sparse subset, the
-    // ratio exploded (a store whose LY spanned ~23% of the current days read ~+330%). Fix:
-    // build per-(loc,date) LY maps, then accumulate current AND LY together per store
-    // ONLY on days where BOTH sides have real data, so coverage is identical day-for-day.
-    const _iso=d=>(d instanceof Date?d:new Date(d)).toISOString().slice(0,10);
-    const lyS=addD(dateRange.s,-364),lyE=addD(dateRange.e,-364);
-    const labLY=(ds?.laborRows||[]).filter(r=>r.date>=lyS&&r.date<=lyE&&allLocs.includes(String(r.loc))&&r.gc>0);
-    const lySalesByLocDate={}, lyGcByLocDate={};
-    for(const r of labLY){ const k=String(r.loc)+'|'+_iso(r.date); lySalesByLocDate[k]=(lySalesByLocDate[k]||0)+(r.sales||0); lyGcByLocDate[k]=(lyGcByLocDate[k]||0)+(r.gc||0); }
-    // Per-store matched-day sums (sales + GC). LY for a current day = the actual LY
-    // laborRow 364d back, else that row's own lySales field (cloud-only devices).
-    const mCurS={}, mLyS={}, mCurG={}, mLyG={};
-    for(const r of labInRange){
-      const l=String(r.loc); if(!allLocs.includes(l)) continue;
-      const cur=(r.allNetSales||r.sales)||0, curG=r.gc||0;
-      const lk=l+'|'+_iso(addD(r.date,-364));
-      // LY sources, in order: matched 364-day-back manual row → row's own LY field.
-      // Cloud-fresh devices have no manual laborRows, so the row's own LY (DAR
-      // ly_product_sales / ly_transactions, or Sales-Ledger all_net_sales_ly) is what
-      // keeps vs-LY populated instead of blanking out.
-      let ly=lySalesByLocDate[lk]; if((ly==null||ly<=0)&&(r.lySales>0||r.allNetSalesLY>0)) ly=r.lySales>0?r.lySales:r.allNetSalesLY;
-      let lyG=lyGcByLocDate[lk]; if((lyG==null||lyG<=0)&&r.lyGc>0) lyG=r.lyGc;
-      if(cur>0&&ly>0){ mCurS[l]=(mCurS[l]||0)+cur; mLyS[l]=(mLyS[l]||0)+ly; }
-      if(curG>0&&lyG>0){ mCurG[l]=(mCurG[l]||0)+curG; mLyG[l]=(mLyG[l]||0)+lyG; }
-    }
-    // Ratio-of-aggregates over comp stores. Matched days keep coverage equal, so the
-    // LY≥20%-of-current guard now only drops genuine new/ramping stores from the COMP.
-    const compVsLY=(locSet,curMap,lyMap)=>{
-      let cur=0, base=0;
-      for(const l of locSet){ const c=curMap[String(l)]||0, b=lyMap[String(l)]||0; if(b<=0||b<0.2*c) continue; cur+=c; base+=b; }
-      return base>0 ? (cur-base)/base : null;   // FRACTION
+    // vs-LY (matched-day, auto-first) via vs-ly.js's shared matchedVsLY -- replaces the
+    // hand-rolled mCurS/mLyS/mCurG/mLyG block that used to live here, which filtered
+    // laborRows/labInRange directly (off `ds`) per the same standing-rule violation as totSales/totGC
+    // above. matchedVsLY already does the day-matching this needed (v4.508's own fix, preserved
+    // intact inside the shared helper); `flagged` (lyQuality's young-restaurant check) replaces
+    // the old ad hoc "LY ≥ 20% of current" comp-guard with the engine's own documented
+    // mechanism -- re-run once more with any flagged loc dropped, matching vs-ly.js's own
+    // "caller filters locs using flagged" contract. This is also the suspected #340 fix (see
+    // SHOW_VSLY_COMP_340 above): the old code summed via allLocs.includes(loc) against
+    // laborRows directly (off `ds`), where a loc present there but absent from allLocs could
+    // silently vanish from the comp; matchedVsLY iterates the passed-in loc list itself, so
+    // that specific class of mismatch can't happen here. Still gated behind
+    // SHOW_VSLY_COMP_340 pending its own re-verification against real DAR data -- not
+    // re-enabled by this fix, which is scoped to totSales/totGC/avgChk and the leaderboard.
+    const _matchedVsLYClean=(locs,kind)=>{
+      const first=matchedVsLY(ds,locs,effectiveDateRange,kind);
+      if(!first.flagged.length)return first;
+      const flaggedSet=new Set(first.flagged.map(f=>String(f.loc)));
+      return matchedVsLY(ds,locs.filter(l=>!flaggedSet.has(String(l))),effectiveDateRange,kind);
     };
-    const salesVsLY=compVsLY(allLocs,mCurS,mLyS);
-    const okSalesVsLY=compVsLY(okLocs,mCurS,mLyS);
-    const flSalesVsLY=compVsLY(flLocs,mCurS,mLyS);
+    const salesLY=_matchedVsLYClean(allLocs,'sales');
+    const okSalesLY=_matchedVsLYClean(okLocs,'sales');
+    const flSalesLY=_matchedVsLYClean(flLocs,'sales');
+    const gcLY=_matchedVsLYClean(allLocs,'gc');
+    const salesVsLY=salesLY.days?salesLY.pct:null;
+    const okSalesVsLY=okSalesLY.days?okSalesLY.pct:null;
+    const flSalesVsLY=flSalesLY.days?flSalesLY.pct:null;
+    const gcVsLY=gcLY.days?gcLY.pct:null;
     // Display totals stay FULL current-window sums (these are actuals, not comps).
-    const curSalesByLoc=l=>(sumOf(byLoc(l),'allNetSales')||sumOf(byLoc(l),'sales'));
-    const okSales=okLocs.reduce((a,l)=>a+curSalesByLoc(l),0);
-    const flSales=flLocs.reduce((a,l)=>a+curSalesByLoc(l),0);
-    // GC vs LY — same matched-day comp.
-    const gcVsLY=Object.keys(mLyG).length?compVsLY(allLocs,mCurG,mLyG):null;
-    // Avg check vs LY — per-guest ratio, both sides over matched days.
-    const totSalesLY=Object.values(mLyS).reduce((a,b)=>a+b,0);
-    const totGCLY=Object.values(mLyG).reduce((a,b)=>a+b,0);
-    const curMS=Object.values(mCurS).reduce((a,b)=>a+b,0), curMG=Object.values(mCurG).reduce((a,b)=>a+b,0);
-    const avgCheckLY=totGCLY>0?totSalesLY/totGCLY:0;
-    const avgChkMatched=curMG>0?curMS/curMG:avgChk;
+    const okSales=metricSumCoverage(ds,okLocs,effectiveDateRange,'sales').sum;
+    const flSales=metricSumCoverage(ds,flLocs,effectiveDateRange,'sales').sum;
+    // Avg check vs LY — per-guest ratio, both sides over their own metric's matched days
+    // (same independently-matched-per-metric shape the prior hand-rolled version used).
+    const avgChkMatched=gcLY.cur>0?salesLY.cur/gcLY.cur:avgChk;
+    const avgCheckLY=gcLY.ly>0?salesLY.ly/gcLY.ly:0;
     const avgCheckVsLY=avgCheckLY>0?(avgChkMatched-avgCheckLY)/avgCheckLY:null;
     return{totSales,totGC,avgChk,channels:chData,salesVsLY,gcVsLY,avgCheckVsLY,okSales,flSales,okSalesVsLY,flSalesVsLY};
-  }),[labInRange,channelRows,allLocs,okLocs,flLocs,ds?.laborRows,dateRange]);
+  }),[ds,channelRows,allLocs,okLocs,flLocs,effectiveDateRange]);
 
   // ── Labor section ─────────────────────────────────────────────
   const laborSec=React.useMemo(()=>_mark('compute:laborSec',()=>{
@@ -2985,7 +2973,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
   // ── Leaderboard store rankings ────────────────────────────────────────
   const lbData=React.useMemo(()=>_mark('compute:lbData',()=>{
     const META={
-      sales:{getVal:loc=>{const r=labInRange.filter(r=>r.loc===String(loc));const v=r.reduce((a,x)=>a+(x.allNetSales||0),0);return r.length&&v>0?v:null;},
+      // Auto-first via metric-source.js's shared metricSumCoverage (METRIC_SOURCES' full 'sales'
+      // chain: qsrActSummaryRows -> lifelenzDarDailyRows -> laborRows -> darManualDailyRows) --
+      // was labInRange only (manual laborRows merged with qsrActSummaryRows alone, missing the
+      // lifelenzDarDailyRows/darManualDailyRows tiers), the one leaderboard tab not yet migrated
+      // to the same auto+manual merged-source treatment oepe/labor/tred (just below) already
+      // got. Owner screenshot, 2026-12-15: Store Leaderboard's Sales tab read "No data for this
+      // period" for a window where FOB/Controls tiles had real numbers.
+      sales:{getVal:loc=>{const v=metricSumCoverage(ds,loc,effectiveDateRange,'sales').sum;return v>0?v:null;},
         fmt:v=>f$(Math.round(v)),higherBetter:true,label:'Net Sales',unit:'$'},
       // OEPE/Labor/T-Reds read the AUTO+manual merged effective sources (svcEffective/ctrlEffective) so
       // they populate from the cloud DAR/Glimpse feeds — not just manual Ops/Controls uploads, which
@@ -3004,7 +2999,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       .sort((a,b)=>m.higherBetter?b.value-a.value:a.value-b.value);
     const avg=data.length?data.reduce((a,s)=>a+s.value,0)/data.length:null;
     return{data,avg,fmt:m.fmt,label:m.label,higherBetter:m.higherBetter};
-  }),[lbMetric,labInRange,opsInRange,ctrlInRange,svcEffective,ctrlEffective,allLocs,flLocs]);
+  }),[lbMetric,labInRange,opsInRange,ctrlInRange,svcEffective,ctrlEffective,allLocs,flLocs,ds,effectiveDateRange]);
 
   // Digital sales section useMemo
   const digitalSec=React.useMemo(()=>_mark('compute:digitalSec',()=>{
