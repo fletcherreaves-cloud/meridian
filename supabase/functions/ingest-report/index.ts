@@ -50,6 +50,13 @@ function detectReportType(filename: string): string {
   // schema.sql comments for why.
   if (fn.includes('daily activity report') || fn.includes('daily_activity')) return 'dar-manual';
   if (fn.includes('product mix') || fn.includes('product_mix') || fn.includes('pmix')) return 'pmix-manual';
+  // Purchase Ledger manual export (2026-12-15, same compliance-pause manual-fallback pattern --
+  // see memory/finding-purchase-ledger-manual-upload-2026-12-15.md). Filename pattern:
+  // "<loc>_Ledger_<Month> <Year>_<start>_to_<end>.xlsx". Checked AFTER the 'sales ledger' needle
+  // above, which already returns first for any filename matching it, so a bare 'ledger' needle
+  // here cannot shadow that existing detection (confirmed by reading this function's own
+  // sequential-return order before adding this line).
+  if (fn.includes('ledger')) return 'purchase-ledger';
   // SMG VOICE Customer Comment Report PDFs (filename: eu065119100XXXXXXX.pdf)
   if (/^eu\d{10,}\.pdf$/i.test(filename)) return 'smg-voice';
   // SMG VOICE Operator Performance Reports (filename: McDonalds_VOICE_Operator_Performance_XXXXXXXXXX.PDF)
