@@ -1066,6 +1066,43 @@ function isStoreNotYetOpenOn(loc, storeOpenDates, asOf) {
 let _liveStoreLifecycle = null;
 function setLiveStoreLifecycle(m) { if (m && typeof m === 'object' && Object.keys(m).length) _liveStoreLifecycle = m; }
 function _currentStoreLifecycle() { return _liveStoreLifecycle || DEF_SETTINGS.storeLifecycle; }
+
+// ── The ONE active-store roster (Duet third-check card 5, 2026-12-15) ──────────────────────────
+// Measured (service-role key, 2026-12-15): tenant_stores holds 27 rows -- 44689 (Lindsay) present,
+// 18213 (Lindsay-Wal-Mart) absent -- and org_config 'app_settings' carries storeLifecycle
+// {'18213':'2026-11-10'} + storeOpenDates {'44689':'2026-11-16'}. The app still counted 28
+// because every roster/denominator was built from a DATA-ROW union (ds.storeIds =
+// dsAutoStoreIds: any loc in any stream's rows, and labor_rows alone still holds 263 18213 rows
+// since 2025-11) or from Object.keys(STORE_NAMES) (a NAME registry that must keep 18213 so
+// sName('18213') and history still resolve) -- neither knows a store closed.
+//
+// THE LINE: an ACTIVE roster (store lists, rankings, rollups, "X of N" denominators, pickers) is
+// STORE_NAMES-or-data locs filtered through isStoreActive(); a loc's HISTORICAL rows (any
+// date-bounded query, drill-down, Store Dashboard for a closed loc, record days, backtests) are
+// untouched -- they key off loc+date, not off this roster. STORE_NAMES itself is never trimmed.
+//
+// Two call shapes, same rule: pass storeLifecycle/storeOpenDates explicitly where the caller has
+// `settings` in hand (App.js's rawStores -- the live singletons below sync in a useEffect AFTER
+// render, so a memo reading them would lag one render), or omit them to read the live singletons
+// (panels that never receive `settings`). A store with no entry in either map is active.
+let _liveStoreOpenDates = null;
+function setLiveStoreOpenDates(m) { if (m && typeof m === 'object' && Object.keys(m).length) _liveStoreOpenDates = m; }
+function _currentStoreOpenDates() { return _liveStoreOpenDates || DEF_SETTINGS.storeOpenDates; }
+function isStoreActive(loc, asOf, storeLifecycle, storeOpenDates) {
+  const d = _dstr(asOf || new Date());
+  return !isStoreClosedOn(loc, storeLifecycle || _currentStoreLifecycle(), d)
+      && !isStoreNotYetOpenOn(loc, storeOpenDates || _currentStoreOpenDates(), d);
+}
+// `locs`: loc ids or {loc} objects (default: every STORE_NAMES id). Order preserved.
+function activeStoreLocs(locs, asOf, storeLifecycle, storeOpenDates) {
+  const ids = locs || Object.keys(STORE_NAMES);
+  return ids.filter(x => isStoreActive(typeof x === 'string' ? x : x.loc, asOf, storeLifecycle, storeOpenDates));
+}
+// The canonical "N" for every "X of N" -- the active registry size (27 as of 2026-12-15),
+// independent of how many of those stores happen to have data loaded.
+function activeStoreCount(asOf, storeLifecycle, storeOpenDates) {
+  return activeStoreLocs(null, asOf, storeLifecycle, storeOpenDates).length;
+}
 // Merges any group-map keys that are really the same person (the alias table above, PLUS any two
 // keys that fold to the identical normalized form even with no table entry -- see whoRan()'s own
 // header comment for the two-layer rule), deduping their loc lists. Reference-stable: returns
@@ -1180,4 +1217,4 @@ function setLiveDefaultTargets(targets) {
 // reviews.reviewee_loc/orgAssignments() are unpadded, e.g. "3708") -- reusing this one
 // definition rather than a second copy, per the standing "check whether a helper exists
 // before writing one" rule (dispatch16, 2026-08-17).
-export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };
+export { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, supervisorOf, setLiveOperators, operatorGroups, operatorOf, setLiveDoGroups, doGroups, setLiveOmGroups, omGroups, setLiveAssignments, orgAssignments, whoRan, groupsAt, latestEffective, seedAssignmentsFromGroups, isStoreClosedOn, activeStoreIds, isStoreNotYetOpenOn, setLiveStoreLifecycle, setLiveStoreOpenDates, isStoreActive, activeStoreLocs, activeStoreCount, _unpadLoc as unpadLoc, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, sNameC, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, EVENT_TYPE_VISIBILITY, defaultVisibilityFor, INV_ORG_COORDS, fetchOpenMeteoWeather, getStoreOrg, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, OPTIONAL_PANELS, PANEL_VIS_KEY, loadPanelVis, savePanelVis, POSITION_TAG_SUGGESTIONS };

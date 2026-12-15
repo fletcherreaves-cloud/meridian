@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, EVENT_TYPES, whoRan, getStoreOrg } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, EVENT_TYPES, whoRan, getStoreOrg, activeStoreLocs, activeStoreCount } from '../constants.js';
 import { CONTACTS, STORE_STAFF, setLiveStoreStaff, setLiveContacts, getReportRecipients, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM } from '../engine/contact-directory.js';
 import { dKey, addD } from '../utils/date.js';
 import { supabase, loadLifeLenzShiftAssignments, withDarAutoFallback } from '../lib/supabase.js';
@@ -543,7 +543,7 @@ function computeMorningBrief(ds, targetDate, darByLoc, managersByLoc, scopeLocs)
   // undefined means "no scope given", an explicit [] means "zero stores in scope", which stays
   // zero rather than silently falling back to everything (a real, valid state: a role whose
   // accessible_locs or current patch selection matches no store).
-  const baseLocs = scopeLocs ? scopeLocs.map(String) : Object.keys(STORE_NAMES);
+  const baseLocs = scopeLocs ? scopeLocs.map(String) : activeStoreLocs();
   const stores = baseLocs.filter(loc=>STORE_NAMES[loc]).map(loc=>{
     const data = assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc);
     const flags = evaluateStoreCorrelations(data);
@@ -868,7 +868,7 @@ function TodayPaceCard({date, darRows}) {
       h('div',null,
         h('div',{style:{fontSize:'9px',fontWeight:800,textTransform:'uppercase',letterSpacing:'.07em',
           color:'#10b981',marginBottom:3}},'⚡ Today\'s District Pace'),
-        h('div',{style:{fontSize:'9px',color:'#4a6080'}},'All '+Object.keys(STORE_NAMES).length+' stores · hours '+slotLabel+' · '+completedSlots.length+' hr'+(completedSlots.length!==1?'s':'')+' of data')
+        h('div',{style:{fontSize:'9px',color:'#4a6080'}},'All '+activeStoreCount()+' stores · hours '+slotLabel+' · '+completedSlots.length+' hr'+(completedSlots.length!==1?'s':'')+' of data')
       ),
       h('div',{style:{display:'flex',gap:16,flexWrap:'wrap'}},
         h('div',{style:{textAlign:'right'}},

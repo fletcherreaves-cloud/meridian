@@ -20,7 +20,7 @@ import { RoutePanelShell } from '../components/ModalShell.js';
 import { PANELS, SECTIONS } from '../app/panel-registry.js';
 import { PERMISSION_GROUPS, getRoleById, hasPermission, isPanelEnabledForRole } from '../engine/permissions.js';
 import { altitudeForRole } from '../engine/curated-home.js';
-import { STORE_NAMES, sName } from '../constants.js';
+import { STORE_NAMES, sName, activeStoreCount } from '../constants.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -66,8 +66,8 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
     [userRole, orgRoles, sees]);
 
   const storesLine = Array.isArray(accessibleLocs) && accessibleLocs.length
-    ? accessibleLocs.length + ' of ' + Object.keys(STORE_NAMES).length + ' stores: ' + accessibleLocs.map(l => sName(l) || l).join(', ')
-    : 'All ' + Object.keys(STORE_NAMES).length + ' stores';
+    ? accessibleLocs.length + ' of ' + activeStoreCount() + ' stores: ' + accessibleLocs.map(l => sName(l) || l).join(', ')
+    : 'All ' + activeStoreCount() + ' stores';
 
   return h(RoutePanelShell, {
     title: 'What You Can Do', icon: '🧭', onBack: onClose,

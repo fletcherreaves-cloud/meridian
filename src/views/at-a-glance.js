@@ -15,7 +15,7 @@
 // by the time ds/stores are ready (T1 alone can take several seconds) — see App.js.
 import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, unpadLoc } from '../constants.js';
-import { dKey, addD, mwStart, spanTagInfo, businessDate } from '../utils/date.js';
+import { dKey, addD, mwStart, spanTagInfo, businessDate, lastClosedBusinessDay } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
 import { f$, fP, fmtCompact$ } from '../utils/fmt.js';
@@ -109,6 +109,17 @@ function leaderboardExportSpec(lbData, scopeStr, rangeStr) {
   };
 }
 
+// "X of N stores behind LY" -- N is only the COMPARABLE stores (a real >=$1k LY baseline and a sane
+// swing), so on its own it reads as a short roster ("13 of 25" of 27 active). Duet card 5, 2026-12-15:
+// state the active count and NAME every store left out of the comparison and why, so the gap is never
+// an unexplained 25-vs-27.
+export function moversBehindLabel(m) {
+  if (!m) return '';
+  const ex = m.excludedLocs || [];
+  const base = m.behind + ' of ' + m.total + ' comparable stores behind LY';
+  if (!ex.length) return base;
+  return base + ' (' + (m.total + ex.length) + ' active; no usable LY baseline: ' + ex.map(l => STORE_NAMES[l] || l).join(', ') + ')';
+}
 function buildAtAGlancePrintHtml({ scopeStr, rangeStr, ruleComment, dataAge, latestLab, digitalSec, hlth, salesRecon, moversStrip, lbData }) {
   const now = new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
 
@@ -128,10 +139,10 @@ function buildAtAGlancePrintHtml({ scopeStr, rangeStr, ruleComment, dataAge, lat
   if (moversStrip && (moversStrip.up.length || moversStrip.down.length || moversStrip.slowDT.length)) {
     const moverRows = (label, list, fmtV) => list.length ? `<div style="margin-bottom:8px"><div style="font-size:10px;font-weight:700;color:#6b7280;text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px">${escH(label)}</div>` +
       list.map(r=>`<div style="font-size:12px;padding:3px 0">${escH(STORE_NAMES[r.loc]||r.loc)} <b>${fmtV(r)}</b></div>`).join('') + `</div>` : '';
-    moversHtml = (moversStrip.up.length||moversStrip.down.length ? `<div style="font-size:10px;color:#6b7280;margin-bottom:8px">Sales vs LY · as of ${moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})}${moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):''} · ${moversStrip.behind} of ${moversStrip.total} stores behind LY</div>`:'') +
+    moversHtml = (moversStrip.up.length||moversStrip.down.length ? `<div style="font-size:10px;color:#6b7280;margin-bottom:8px">Sales vs LY · as of ${moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})}${moversStrip.refreshedAt?' · updated '+moversStrip.refreshedAt.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):''} · ${escH(moversBehindLabel(moversStrip))}</div>`:'') +
       moverRows('▲ Up vs LY', moversStrip.up, r=>(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%') +
       moverRows('▼ Down vs LY', moversStrip.down, r=>r.salesVsLYPct.toFixed(2)+'%') +
-      moverRows('🚗 Slowest DT', moversStrip.slowDT, r=>Math.round(r.dt)+'s');
+      moverRows('🚗 Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only', moversStrip.slowDT, r=>Math.round(r.dt)+'s');
   }
 
   const {data, fmt, label, avg} = lbData;
@@ -1253,26 +1264,45 @@ function computeWeeklyTrend(ds, allLocs, weekStartDay, today) {
   if (!ds?.loaded || !allLocs?.length) return [];
   const wsd = weekStartDay ?? 3;
   const getWS = d => { const w = new Date(d); while (w.getDay() !== wsd) w.setDate(w.getDate() - 1); w.setHours(0, 0, 0, 0); return w; };
-  const sumSales = range => {
+  // `days` = how many calendar days the window really spans (7 for a complete week, fewer for the
+  // in-progress current week), so the >=50% coverage gate below measures cells actually POSSIBLE
+  // in the window rather than always dividing by 7.
+  const sumSales = (range, days) => {
     let sales = 0, daysPresent = 0;
     allLocs.forEach(loc => {
       const series = metricSeries(ds, loc, range, 'sales');
       daysPresent += Object.keys(series).length;
       sales += Object.values(series).reduce((a, b) => a + b, 0);
     });
-    return { sales, coverage: allLocs.length > 0 ? daysPresent / (allLocs.length * 7) : 0 };
+    return { sales, coverage: allLocs.length > 0 ? daysPresent / (allLocs.length * days) : 0 };
   };
+  // Duet third-check card 13(a), 2026-12-15 (v6.146 Home: "6-week sales trend ends Dec 2, current
+  // week missing"): the loop used to run w=6..1, i.e. only COMPLETE past weeks, so on Tue Dec 15
+  // (week starts Wed) the newest bar was the Dec 2 week and Dec 9-14 never appeared. The newest
+  // bar is now the CURRENT week to date -- Wed through the last CLOSED business day (never the
+  // partial today, signature #4) -- matched against the SAME elapsed days a year ago (364d back),
+  // never against a full LY week. 6 bars total: 5 complete weeks + this week so far. When no day of
+  // the current week has closed yet (the first hours of a new week) it falls back to the old 6
+  // complete weeks rather than showing an empty bar.
+  const curWs = getWS(today);
+  const lastClosed = lastClosedBusinessDay(today);
+  const curDays = Math.round((lastClosed.getTime() - curWs.getTime()) / 86400000) + 1;
+  const hasPartial = curDays >= 1 && curDays <= 7;
   const result = [];
-  for (let w = 6; w >= 1; w--) {
-    const ws = getWS(addD(today, -(w * 7))), we = addD(new Date(ws), 6); we.setHours(23, 59, 59, 999);
-    const cur = sumSales({ s: ws, e: we });
+  for (let w = hasPartial ? 5 : 6; w >= (hasPartial ? 0 : 1); w--) {
+    const partial = hasPartial && w === 0;
+    const ws = partial ? new Date(curWs) : getWS(addD(today, -(w * 7)));
+    const days = partial ? curDays : 7;
+    const we = addD(new Date(ws), days - 1); we.setHours(23, 59, 59, 999);
+    const cur = sumSales({ s: ws, e: we }, days);
     if (!cur.sales || cur.coverage < 0.5) { result.push({ label: '—', sales: 0, vsLY: null }); continue; }
     const lyWs = addD(new Date(ws), -364), lyWe = addD(new Date(we), -364);
-    const ly = sumSales({ s: lyWs, e: lyWe });
+    const ly = sumSales({ s: lyWs, e: lyWe }, days);
     result.push({
-      label: ws.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      label: ws.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + (partial ? ' WTD' : ''),
       sales: cur.sales, lySales: ly.sales,
       vsLY: (ly.sales > 0 && ly.coverage >= 0.5) ? (cur.sales - ly.sales) / ly.sales : null,
+      ...(partial ? { partial: true, days } : {}),
     });
   }
   return result;
@@ -2317,14 +2347,17 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
       ...darDay.filter(r=>r.refreshedAt).map(r=>r.refreshedAt.getTime()),
       ...ledDay.filter(r=>r.updatedAt).map(r=>new Date(r.updatedAt).getTime()));
     return {date:dayDate,refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
-      behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,source:darDay.length>0?'dar':'ledger'};
+      behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,excludedLocs:perStore.filter(r=>!ly.includes(r)).map(r=>r.loc),source:darDay.length>0?'dar':'ledger'};
   }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,allLocs]);
 
   // ── Model health ───────────────────────────────────────────────
   const hlth=React.useMemo(()=>_mark('compute:hlth',()=>{
-    let g=0,y=0,r=0;
-    allLocs.forEach(loc=>{const h=modelHealthScore(loc,ds,settings);if(h.score==null)return;if(h.score>=75)g++;else if(h.score>=50)y++;else r++;});
-    return{green:g,yellow:y,red:r};
+    let g=0,y=0,r=0;const unscored=[];
+    allLocs.forEach(loc=>{const h=modelHealthScore(loc,ds,settings);if(h.score==null){unscored.push(loc);return;}if(h.score>=75)g++;else if(h.score>=50)y++;else r++;});
+    // unscored/unscoredNames (Duet card 5): green+yellow+red used to be shown under an "N locations"
+    // label while silently summing to fewer (a New Store / recentOnly exemption scores null) -- the
+    // card now names who is not scored so the three dots always reconcile to the roster count.
+    return{green:g,yellow:y,red:r,unscored:unscored.length,unscoredNames:unscored.map(l=>sNameC(l)).join(', ')};
   }),[allLocs,ds?.laborRows?.length,settings?.dialedIn]);
 
   // ── Rule-based state comment ───────────────────────────────────
@@ -3434,11 +3467,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           '▲ '+(STORE_NAMES[r.loc]||r.loc)+' '+(r.salesVsLYPct>=0?'+':'')+r.salesVsLYPct.toFixed(2)+'%')),
         ...moversStrip.down.map((r,i)=>span({key:'d'+i,style:{color:'var(--crit)',whiteSpace:'nowrap',fontWeight:600},title:'Net sales vs last year'},
           '▼ '+(STORE_NAMES[r.loc]||r.loc)+' '+r.salesVsLYPct.toFixed(2)+'%')),
-        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Slowest DT'),
-        ...moversStrip.slowDT.map((r,i)=>span({key:'dt'+i,style:{color:'var(--text2)',whiteSpace:'nowrap'},title:'Average drive-thru until-serve time today'},
+        moversStrip.slowDT.length>0&&span({style:{fontSize:'8px',fontWeight:700,color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.3px',whiteSpace:'nowrap'}},'Slowest DT · '+moversStrip.date.toLocaleDateString('en-US',{month:'short',day:'numeric'})+' only'),
+        // Card 4 (Duet third-check): Lindsay read 211s here vs 245s on the Bullseye. Diffed: this is ONE business day
+        // (the strip's own as-of date, metricDaily oepe); the Bullseye is each store's trailing ~6-wk average
+        // (store.p.oepe). Both are right -- the caption now names this one's window so they can't be read as the same thing.
+        ...moversStrip.slowDT.map((r,i)=>span({key:'dt'+i,style:{color:'var(--text2)',whiteSpace:'nowrap'},title:'Drive-thru OEPE for that single business day only. The Bullseye and store pages show a trailing ~6-week average, which can differ a lot.'},
           '🚗 '+(STORE_NAMES[r.loc]||r.loc)+' '+Math.round(r.dt)+'s')),
-        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'nowrap',marginLeft:'auto'},title:'Stores with net sales below last year today'},
-          moversStrip.behind+' of '+moversStrip.total+' stores behind LY')
+        moversStrip.total>0&&span({style:{color:'var(--text3)',whiteSpace:'nowrap',marginLeft:'auto'},title:'Stores with net sales below last year today. Only stores with a real last-year baseline (>= $1,000 that day) are compared; any store left out is named here.'},
+          moversBehindLabel(moversStrip))
       ),
 
       // ── ACTION CHECKLIST ───────────────────────────────────────
@@ -3676,7 +3712,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           const sl=salesSec,lb=laborSec,fb=fobSec,sv=serviceSec,it=intelSec;
           const noData=!sl&&!lb&&!fb&&!sv;
           // Signal row helper
-          const sigRow=(icon,label,valStr,subStr,col,statusDot,navFn)=>
+          const sigRow=(icon,label,valStr,subStr,col,statusDot,navFn,tgtStr)=>
             div({key:label,style:{display:'flex',alignItems:'center',gap:8,padding:'6px 12px',
               borderBottom:'.5px solid var(--bdr)',cursor:navFn?'pointer':'default'},
               onClick:navFn||undefined},
@@ -3696,7 +3732,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 // whenever ANY data existed, so a plain period total with zero comparison basis
                 // showed "▲ On Track" regardless.
                 statusDot!=null&&div({style:{fontSize:'8px',color:statusDot==='🟢'?'#10b981':statusDot==='🟡'?'#f59e0b':statusDot==='🔴'?'#ef4444':'var(--text3)',fontWeight:700,marginTop:1}},
-                  statusDot==='🟢'?'▲ On Track':statusDot==='🟡'?'△ Watch':statusDot==='🔴'?'⚠ Attention':'— No Data')
+                  // Duet third-check card 13(f), 2026-12-15: a verdict badge names what it was graded
+                  // against (tgtStr) -- "▲ On Track" alone didn't say on track vs what.
+                  (statusDot==='🟢'?'▲ On Track':statusDot==='🟡'?'△ Watch':statusDot==='🔴'?'⚠ Attention':'— No Data')
+                    +(tgtStr&&(statusDot==='🟢'||statusDot==='🟡'||statusDot==='🔴')?' · '+tgtStr:''))
               )
             );
 
@@ -3738,6 +3777,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              dot:SHOW_VSLY_COMP_340
                ?(svLY==null?'—':svLY>=0?'🟢':svLY>=-0.03?'🟡':'🔴')
                :(sl?null:'—'),
+             tgt:SHOW_VSLY_COMP_340?'vs last year':null,
              nav:()=>onOpenModal&&onOpenModal('ranking:t2w')},
             {icon:'👥',label:SHOW_VSLY_COMP_340?'Guest Count vs LY (comp)':'Guest Count (Period)',
              val:SHOW_VSLY_COMP_340
@@ -3751,24 +3791,29 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              dot:SHOW_VSLY_COMP_340
                ?(gcVLY==null?'—':gcVLY>=0?'🟢':gcVLY>=-0.03?'🟡':'🔴')
                :(sl?null:'—'),
+             tgt:SHOW_VSLY_COMP_340?'vs last year':null,
              nav:()=>onOpenModal&&onOpenModal('ranking:gc')},
             {icon:'👷',label:'Labor %',
              val:labor!=null?(labor*100).toFixed(2)+'%':'—',
              sub:it&&labor!=null?'Target '+((it.laborTgt||0)*100).toFixed(2)+'% · '+(labor-(it.laborTgt||0)>=0?'+':'')+((labor-(it.laborTgt||0))*100).toFixed(2)+'pts vs target'+(it.laborSt>0?' · ⚠ '+it.laborSt+' loc over':''):'No labor data',
              col:labor==null?'var(--text3)':labor>(it?.laborTgt||0.22)+0.02?'#ef4444':labor>(it?.laborTgt||0.22)?'#f59e0b':'#10b981',
              dot:labor==null?'—':labor>(it?.laborTgt||0.22)+0.02?'🔴':labor>(it?.laborTgt||0.22)?'🟡':'🟢',
+             tgt:'target '+(((it?.laborTgt)||0.22)*100).toFixed(2)+'%',
              nav:()=>onOpenModal&&onOpenModal('labor-analytics')},
             {icon:'🥗',label:'Total Food Cost %',
              val:fobFC!=null?(fobFC*100).toFixed(2)+'%':'—',
              sub:it&&fobFC!=null?'Target '+((it.fobTgt||0)*100).toFixed(2)+'% · '+(fobFC-(it.fobTgt||0)>=0?'+':'')+((fobFC-(it.fobTgt||0))*100).toFixed(2)+'pts vs target'+(fb?.unexplained>0.001?' · ❓ Unexplained: '+(fb.unexplained*100).toFixed(2)+'%':''):'Load FOB data',
              col:fobFC==null?'var(--text3)':fobFC>(it?.fobTgt||0.279)+0.005?'#ef4444':fobFC>(it?.fobTgt||0.279)?'#f59e0b':'#10b981',
              dot:fobFC==null?'—':fobFC>(it?.fobTgt||0.279)+0.005?'🔴':fobFC>(it?.fobTgt||0.279)?'🟡':'🟢',
+             tgt:'target '+(((it?.fobTgt)||0.279)*100).toFixed(2)+'%',
              nav:()=>onOpenModal&&onOpenModal('fob-analysis')},
             {icon:'🎯',label:'Forecast Accuracy (MAPE)',
              val:mape!=null?mape.toFixed(2)+'%':'—',
-             sub:mape!=null?(projSec.locked||0)+'/'+allLocs.length+' committed · '+(projSec.locked===allLocs.length?'All projections committed':'Commits pending')+'  · Model health: 🟢'+projSec.health.green+' 🟡'+projSec.health.yellow+' 🔴'+projSec.health.red:'Run Dialed-In calibration to compute MAPE',
+             sub:mape!=null?(projSec.locked||0)+'/'+allLocs.length+' committed · '+(projSec.locked===allLocs.length?'All projections committed':'Commits pending')+'  · Model health: 🟢'+projSec.health.green+' 🟡'+projSec.health.yellow+' 🔴'+projSec.health.red+(projSec.health.unscored?' ('+projSec.health.unscored+' of '+allLocs.length+' not scored: '+projSec.health.unscoredNames+')':''):'Run Dialed-In calibration to compute MAPE',
              col:mape==null?'var(--text3)':mape<5?'#10b981':mape<8?'#f59e0b':'#ef4444',
              dot:mape==null?'—':mape<5?'🟢':mape<8?'🟡':'🔴',
+             // MAPE thresholds are the fixed ones in col/dot above: green < 5%, watch < 8%, else attention.
+             tgt:'target < 5.00% MAPE (watch < 8%)',
              nav:()=>onOpenModal&&onOpenModal('forecast-reports')}, // dispatch #106 Phase B: fcst-accuracy merged into forecast-reports
             // Panel-disagreement audit (2026-12-15): `oepe` here is serviceSec.oepe, sourced
             // from the "OEPE W/O Parked" column everywhere in the app (parsers/index.js) — the
@@ -3781,6 +3826,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              sub:it?'Target '+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
              col:oepe<(it?.oepeTgt||140)?'#10b981':oepe<(it?.oepeTgt||140)+15?'#f59e0b':'#ef4444',
              dot:oepe<(it?.oepeTgt||140)?'🟢':oepe<(it?.oepeTgt||140)+15?'🟡':'🔴',
+             tgt:'target '+Math.round(it?.oepeTgt||140)+'s',
              nav:()=>onOpenModal&&onOpenModal('ranking:oepe')},
           ].filter(Boolean);
 
@@ -3820,7 +3866,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
             ),
             !collapsedSecs['intelligence']&&h(React.Fragment,null,
             // Signal rows
-            div(null,...signals.map(s=>sigRow(s.icon,s.label,s.val,s.sub,s.col,s.dot,s.nav))),
+            div(null,...signals.map(s=>sigRow(s.icon,s.label,s.val,s.sub,s.col,s.dot,s.nav,s.tgt))),
             // Footer — clickable alert chips
             !noData&&it&&it.storeAlerts.length>0&&div({style:{padding:'6px 12px',borderTop:'.5px solid var(--bdr)',
               background:'var(--surf2)',display:'flex',gap:6,flexWrap:'wrap',alignItems:'center'}},
@@ -3902,7 +3948,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               div({style:{display:'flex',justifyContent:'center',gap:4}},
                 [['🟢',projSec.health.green,'≥75'],['🟡',projSec.health.yellow,'50-74'],['🔴',projSec.health.red,'<50']].map(([e,n,range])=>
                   span({key:e,style:{fontSize:'10px'},title:e+' = '+n+' stores scoring '+range},e+n)
-                )
+                ),
+                projSec.health.unscored>0&&span({key:'unscored',style:{fontSize:'10px'},title:'Not scored (new store / too little history): '+projSec.health.unscoredNames},'⚪'+projSec.health.unscored)
               ),
               div({style:{fontSize:'8px',color:'var(--text3)',letterSpacing:'.5px',textTransform:'uppercase',marginTop:2}},'Model Health ⓘ')
             )
@@ -3941,7 +3988,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
           // ── 6-week sparkline trend ──────────────────────────────
           weeklyTrend.some(w=>w.sales>0)&&div({style:{padding:'8px 12px 10px',borderTop:'.5px solid var(--bdr)'}},
             div({style:{fontSize:'8px',color:'var(--text3)',letterSpacing:'.5px',textTransform:'uppercase',marginBottom:4}},
-              '6-Week District Sales Trend'),
+              '6-Week District Sales Trend · latest bar = this week to date'),
             (()=>{
               const maxS=Math.max(...weeklyTrend.map(w=>w.sales).filter(x=>x>0))||1;
               const bw=34,gap=6,tot=weeklyTrend.length;
@@ -4194,10 +4241,15 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               {label:'Cash O/S $',val:ctrlSec.cashOSAmt,ok:null,fl:null,fmt:v=>(v<0?'(':'')+'$'+Math.abs(v).toFixed(2)+(v<0?')':''),goodDir:'low'},
               {label:'Cash Refunds',val:ctrlSec.cashRefCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
               {label:'POS Overrings',val:ctrlSec.overringCnt,ok:null,fl:null,fmt:v=>Math.round(v)+'',goodDir:'low'},
-              {label:'OT Hours',val:ctrlSec.otHrs,ok:null,fl:null,fmt:v=>(v||0).toFixed(1)+'h',goodDir:'low'},
+              // 'OT Hours' used to repeat here as a 2nd row (Duet third-check card 13(b), 2026-12-15:
+              // 161.4h under Labor Metrics vs 0.0h down here on the SAME tile). Two different sums --
+              // Labor Metrics falls back ctrlRows -> labInRange when the Controls sheet carries no OT
+              // (laborSec.otHrs), this row read ctrlRows only (ctrlSec.otHrs = 0). OT is a labor
+              // metric, so the one shown (and the one that has the labInRange fallback) is the Labor
+              // Metrics cell above; ctrlSec.otHrs stays on the memo for any other reader.
             ].map((row,i)=>
               div({key:i,style:{display:'flex',alignItems:'center',gap:8,padding:'3px 0',
-                borderBottom:i<8?'.5px solid var(--bdr)':'none'}},
+                borderBottom:i<7?'.5px solid var(--bdr)':'none'}},
                 div({style:{fontSize:'9px',color:'var(--text3)',width:130,flexShrink:0}},row.label),
                 div({style:{fontSize:'10px',fontFamily:'var(--mono)',fontWeight:600,
                   color:row.unavailable?'var(--text3)':'var(--text)',width:64}},
@@ -4324,8 +4376,13 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   digitalSec.digitalSales>0?f$(Math.round(digitalSec.digitalSales)):'--'),
                 div({style:{fontSize:'8px',color:'var(--text3)',letterSpacing:'.5px',
                   textTransform:'uppercase',marginTop:2}},'Digital Revenue'),
-                div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2}},
-                  'of '+f$(Math.round(digitalSec.totSales))+' total'),
+                // Card 4 (Duet third-check): "Net Sales $1,966,602" (Home) vs this "of $1,957,434 total" over the SAME
+                // date range. Diffed: Net Sales walks metric-source.js's full 'sales' chain (DAR -> LifeLenz -> manual);
+                // this denominator is the Sales Ledger / Sales Mix "All Net Sales" column (channelRows) -- a
+                // different source, so a small gap is expected. Said in plain words instead of an unlabeled "total".
+                div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2},
+                  title:'Channel-mix basis: the Sales Ledger / Sales Mix All-Net-Sales column for the selected range. The Net Sales tile uses the DAR sales chain over the same range, so the two can differ slightly.'},
+                  'of '+f$(Math.round(digitalSec.totSales))+' channel-mix sales (Ledger/Sales Mix basis)'),
                 div({style:{fontSize:'8px',color:'rgba(96,165,250,.6)',marginTop:2}},
                   digitalSec.digStoreCount+'/'+digitalSec.storeCount+' stores reporting digital')
               )
@@ -4494,7 +4551,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                 ...METRICS.map((m,i)=>barRow(m,i,false)),
                 div({style:{marginTop:8,paddingTop:8,borderTop:'.5px solid var(--bdr)',
                   display:'flex',justifyContent:'space-between',alignItems:'center'}},
-                  div({style:{fontSize:'9px',color:'var(--text3)'}},'Overall District Health'),
+                  div({style:{fontSize:'9px',color:'var(--text3)'},title:'Average of the five District Pulse metrics above, each scored vs target over the date range selected up top. District View\'s "District Score" is a different measure: the average store Ops+Controls score over a trailing ~4-6 week window.'},'Overall District Health · 5 metrics vs target · '+(dateRange&&dateRange.label?dateRange.label:'selected range')),
                   div({style:{fontSize:'14px',fontWeight:800,fontFamily:'monospace',color:scoreClr}},overallScore+'/100')
                 )
               ),
@@ -4507,7 +4564,7 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                     textTransform:'uppercase'}},'🎯 Overall'),
                   div({style:{fontSize:'22px',fontWeight:800,marginTop:4,fontFamily:'monospace',color:scoreClr}},
                     overallScore,span({style:{fontSize:'10px',color:'var(--text3)',fontWeight:600}},'/100')),
-                  div({style:{fontSize:'7px',color:'var(--text3)',marginTop:3}},'composite — see breakdown')
+                  div({style:{fontSize:'7px',color:'var(--text3)',marginTop:3}},'composite of 5 metrics vs target · '+(dateRange&&dateRange.label?dateRange.label:'selected range'))
                 )
               ),
               pulseView==='gauge'&&div({style:{display:'flex',gap:16,alignItems:'center',flexWrap:'wrap'}},
@@ -4526,7 +4583,8 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                       div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2}},'/ 100')
                     )
                   ),
-                  div({style:{fontSize:'9px',fontWeight:700,color:'var(--text2)',marginTop:4}},'Overall District Health')
+                  div({style:{fontSize:'9px',fontWeight:700,color:'var(--text2)',marginTop:4}},'Overall District Health'),
+                  div({style:{fontSize:'8px',color:'var(--text3)'}},'5 metrics vs target · '+(dateRange&&dateRange.label?dateRange.label:'selected range'))
                 ),
                 div({style:{flex:1,minWidth:220}},
                   ...METRICS.map((m,i)=>barRow(m,i,true))

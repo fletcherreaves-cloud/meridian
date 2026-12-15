@@ -2081,8 +2081,17 @@ function TabDigestRow({store, ds, settings, setTab}) {
           : 'Execution-driven, not the schedule';
       }
     }
-    return {target, actualPct, gapPP, shortVerdict};
-  }, [ds, loc, locS, t]);
+    // Duet third-check card 13(g), 2026-12-15 (Pauls Valley): this tile read '—' + "needs a complete pay
+    // week" while the Overview's own Labor % tile (the same `store.p.laborPct`, "6-wk avg") read 21.09% --
+    // two windows, only one of them labeled. When no complete pay week exists the tile now falls back to
+    // that SAME 6-week figure and says so; when one does exist it states which week it is. Either way the
+    // window is visible text, never implied.
+    const wkLabel = weekRange ? 'wk of ' + weekRange.s.toLocaleDateString('en-US', {month:'short', day:'numeric'}) : null;
+    let windowLabel = wkLabel, shown = actualPct;
+    if (shown == null && store.p && store.p.laborPct > 0) { shown = store.p.laborPct; windowLabel = '6-wk avg (no complete pay week yet)'; }
+    const shownGapPP = (shown!=null && target!=null) ? (shown-target)*100 : null;
+    return {target, actualPct: shown, gapPP: shownGapPP, shortVerdict, windowLabel};
+  }, [ds, loc, locS, t, store.p]);
 
   // 2b. Cash Controls -> cashcontrols. Cash O/S % vs target + gap, plus the worst of the 5
   // Controls drivers (CTRL_DRIVERS, imported from store-cockpit.js rather than re-listed here —
@@ -2102,7 +2111,11 @@ function TabDigestRow({store, ds, settings, setTab}) {
       return { label: d.label, deltaPP };
     }).sort((a, b) => (b.deltaPP ?? -999) - (a.deltaPP ?? -999));
     const worstLabel = (drivers[0] && drivers[0].deltaPP > 0) ? drivers[0].label : null;
-    return { cashOSPct, target, gapPP, worstLabel };
+    // windowLabel only (Card 4, Duet third-check): the Overview's Cash O/S KPI is compute6wk's 6-wk avg, this tile is
+    // the 42 days ending at the last CLOSED business day -- two windows, so this one now says which. Figures/targets
+    // themselves are Wren's cash work and are untouched here.
+    const windowLabel = '6 wk to ' + end.toLocaleDateString('en-US', {month:'short', day:'numeric'});
+    return { cashOSPct, target, gapPP, worstLabel, windowLabel };
   }, [ds, loc, t]);
 
   // 3. Location Intelligence -> intelligence. Total Opp/Year — sum of the roadmap's dollarOpp.
@@ -2154,7 +2167,8 @@ function TabDigestRow({store, ds, settings, setTab}) {
       value: laborInfo.actualPct!=null ? fP(laborInfo.actualPct) : '—',
       detail: (laborInfo.target!=null ? 'target '+fP(laborInfo.target) : 'no target set')
         + (laborInfo.gapPP!=null ? ' · '+(laborInfo.gapPP>=0?'+':'')+laborInfo.gapPP.toFixed(2)+'pp' : '')
-        + (laborInfo.shortVerdict ? ' · '+laborInfo.shortVerdict : ' · needs a complete pay week'),
+        + (laborInfo.windowLabel ? ' · '+laborInfo.windowLabel : '')
+        + (laborInfo.shortVerdict ? ' · '+laborInfo.shortVerdict : (laborInfo.actualPct==null ? ' · needs a complete pay week' : '')),
       ok: laborInfo.actualPct!=null && laborInfo.target!=null && laborInfo.actualPct<=laborInfo.target*1.01,
       bad: laborInfo.actualPct!=null && laborInfo.target!=null && laborInfo.actualPct>laborInfo.target*1.03,
       onClick: () => setTab('laborsched'),
@@ -2164,7 +2178,8 @@ function TabDigestRow({store, ds, settings, setTab}) {
       value: cashInfo.cashOSPct!=null ? fP(cashInfo.cashOSPct,3) : '—',
       detail: (cashInfo.target!=null ? 'target '+fP(cashInfo.target,3) : 'no target set')
         + (cashInfo.gapPP!=null ? ' · '+(cashInfo.gapPP>=0?'+':'')+cashInfo.gapPP.toFixed(3)+'pp' : '')
-        + (cashInfo.worstLabel ? ' · driver: '+cashInfo.worstLabel : ''),
+        + (cashInfo.worstLabel ? ' · driver: '+cashInfo.worstLabel : '')
+        + (cashInfo.windowLabel ? ' · '+cashInfo.windowLabel : ''),
       ok: cashInfo.cashOSPct!=null && cashInfo.target!=null && Math.abs(cashInfo.cashOSPct - cashInfo.target) <= 0.001,
       bad: cashInfo.cashOSPct!=null && cashInfo.target!=null && Math.abs(cashInfo.cashOSPct - cashInfo.target) > 0.005,
       onClick: () => setTab('cashcontrols'),

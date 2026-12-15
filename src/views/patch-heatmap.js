@@ -306,7 +306,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
   return div({ style: { background: 'var(--surf)', borderBottom: '.5px solid var(--bdr)', padding: '10px 24px 12px', flexShrink: 0 } },
     div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' } },
       span({ style: { fontSize: '11px', fontWeight: 800, color: 'var(--text)' } }, '🗺 Patch Heatmap'),
-      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'worst dimension vs each store\'s own targets, rolling ~4-6wk window (not the date range above) · click a store or patch for why'),
+      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'counts STORES (each by its single worst dimension) vs its own targets, rolling ~4-6wk window (not the date range above) · District View counts findings, so its totals run higher · click a store or patch for why'),
       div({ style: { display: 'flex', gap: 8, marginLeft: 'auto', fontSize: '8.5px', color: 'var(--text3)' } },
         countsByStatus.crit ? span({ style: { color: CRIT_COLOR } }, '! ' + countsByStatus.crit + ' critical') : null,
         countsByStatus.warn ? span({ style: { color: WATCH_COLOR } }, '• ' + countsByStatus.warn + ' watch') : null,

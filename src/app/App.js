@@ -23,7 +23,7 @@ const ReactDOM = { createRoot }
 import { addD, addDR, dKey, nDK, dowOf, sodOf, eodOf, setWeekStartDay, mwStart, nwStart, fmtDI, fmtRng, nDays, rngMode, dFmt, dFmtShort, dFmtDow, thisWeek, businessDate } from '../utils/date.js';
 import { mark as _traceMark, reportRender as _traceRender } from '../utils/click-trace.js';
 import { isHoliday, getHolidayAdj, buildHolidays, HOLIDAY_MAP } from '../utils/holidays.js';
-import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
+import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveStoreOpenDates, activeStoreLocs, activeStoreCount, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs, shouldDefaultToCuratedHome } from '../engine/curated-home.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
 import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
@@ -455,7 +455,7 @@ const MorningBriefPanel = lazyPanel(() => import('../features/morning-brief.js')
 const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then(m => ({ default: m.CuratedHomePanel })), 'curated-home');
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
-import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags } from '../engine/pipeline.js';
+import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs } from '../engine/pipeline.js';
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
@@ -511,7 +511,7 @@ async function syncUserEventsToCloud(prev, next) {
     // locally, per the dispatch's "don't touch consumers" framing; the fix is upstream of the DB).
     if (upserts.length) {
       const stateOfLoc = l => (INV_ORG_COORDS[l] || {}).state || null;
-      await saveOrgEvents(collapseScopedEvents(upserts, { allLocs: Object.keys(STORE_NAMES), stateOfLoc }), { method: 'manual' });
+      await saveOrgEvents(collapseScopedEvents(upserts, { allLocs: activeStoreLocs(), stateOfLoc }), { method: 'manual' });
     }
   } catch (e) { console.warn('[Meridian] event cloud sync failed:', e); }
 }
@@ -1616,6 +1616,7 @@ function App() {
     // "current org" answers without needing a settings prop. See constants.js's own comment on
     // setLiveStoreLifecycle/_filterClosedFromGroups for the full why.
     setLiveStoreLifecycle(settings?.storeLifecycle);
+    setLiveStoreOpenDates(settings?.storeOpenDates);
     // GM assignments (2026-10-06 follow-up to the Supervisor timeline) — same live-sync, but
     // morning-brief.js can't be statically imported here (lazyPanel() target, see the
     // contact_registry sync below for the same constraint), so it's a dynamic import like that
@@ -2058,7 +2059,7 @@ function App() {
   const viewAsAltitude = viewAsRole ? altitudeForRole(viewAsRole) : null;
   const viewAsScopeLabel = viewAsAltitude === 'store' ? 'Store' : viewAsAltitude === 'patch' ? 'Patch' : null;
   const viewAsScopeOptions = viewAsAltitude === 'store'
-    ? Object.keys(STORE_NAMES).map(loc => ({ id: loc, label: sName(loc) }))
+    ? activeStoreLocs(null,null,settings?.storeLifecycle,settings?.storeOpenDates).map(loc => ({ id: loc, label: sName(loc) }))
     : viewAsAltitude === 'patch'
     // Dual-role fix (2026-11-13): this used to be ONLY supervisorGroups() keys, so a pure DO who
     // never also holds an AS patch (e.g. Hugh Bonner -- DO over the whole OK district, no
@@ -4355,10 +4356,25 @@ function App() {
   // dsDebounced/dsDeferred are declared once, above mergedTargets — see #386 comment there.
   const rawStores = useMemo(()=>{
     if(!dsDeferred) return [];
-    return _traceMark('rawStores(buildStore x27)', () => dsDeferred.storeIds.filter(loc=>/^\d+$/.test(loc)).sort((a,b)=>+a-+b).map(loc=>buildStore(loc,dsDeferred,{...settings,targets:mergedTargets})));
+    // ACTIVE roster only (Duet third-check card 5): ds.storeIds is a union of every loc in any
+    // stream's rows, so a closed store with history (18213: 263 labor_rows since 2025-11) leaked
+    // into every `stores`-derived count/list/rank ("28 locations", "X of 28"). Filtered through
+    // constants.js's isStoreActive with settings passed EXPLICITLY (the live singletons sync in a
+    // useEffect after this memo runs). History is untouched: closedStoreForDrill below still
+    // builds a closed loc on demand for its Store Dashboard.
+    return _traceMark('rawStores(buildStore x27)', () => activeBuildLocs(dsDeferred.storeIds,settings).map(loc=>buildStore(loc,dsDeferred,{...settings,targets:mergedTargets})));
   },[dsDeferred,settings,mergedTargets]);
 
   const stores = useMemo(()=>normalizeScores(rawStores,settings.scoringMode||'absolute'),[rawStores,settings.scoringMode]);
+
+  // A CLOSED store's own Store Dashboard (history stays reachable -- only active rosters/denominators
+  // exclude it). Built on demand, and only when the selected loc is one that rawStores filtered
+  // out, so the 27-store pass above never pays for it. Falls through to null for an unknown loc.
+  const closedStoreForDrill = useMemo(()=>{
+    if(!dsDeferred||view!=='store'||!selStore||stores.some(s=>s.loc===selStore)) return null;
+    if(!(dsDeferred.storeIds||[]).includes(selStore)||!/^\d+$/.test(selStore)) return null;
+    return normalizeScores([buildStore(selStore,dsDeferred,{...settings,targets:mergedTargets})],settings.scoringMode||'absolute')[0]||null;
+  },[dsDeferred,view,selStore,stores,settings,mergedTargets]);
 
   // View As Role scoping (owner bug reports 2026-11-11, AAG + Security) -- a shared, narrowed
   // `stores` any OTHER call site can use directly, instead of each one re-deriving its own
@@ -5452,7 +5468,7 @@ function App() {
   const sageActiveContext = {
     view,
     storeLoc: view==='store'&&selStore ? selStore : null,
-    storeName: view==='store'&&selStore ? (stores.find(s=>s.loc===selStore)||{}).name||null : null,
+    storeName: view==='store'&&selStore ? (stores.find(s=>s.loc===selStore)||closedStoreForDrill||{}).name||null : null,
     routePanel,
     routePanelLabel: routePanel ? (PANEL_BY_ID[routePanel]?.label||null) : null,
   };
@@ -6006,7 +6022,7 @@ function App() {
       // (owner ask 2026-12-10, back-navigation stack above), which pops to wherever goStore's own
       // pushDestination() captured right before this StoreDash opened -- District is still exactly
       // what it falls back to when that really was the prior destination, or on an empty stack.
-      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
+      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||closedStoreForDrill||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
       view==='patch'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'patch'}),
       view==='org'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'operator'}),
       // Dispatch27 Workstream E — the four panels the plan flags as misclassified destinations
@@ -6602,7 +6618,7 @@ function App() {
         h('div',{style:{fontFamily:"'Syne',sans-serif",fontSize:'16px',fontWeight:800}},
           'Meridian. v'+MERIDIAN_VERSION),
         h('div',{style:{fontSize:'11px',color:'var(--text3)',marginTop:'2px',fontWeight:400}},
-          'QSR Forecasting & Intelligence · '+(settings.districtName||'District')+' · '+Object.keys(STORE_NAMES).length+' Locations · Build '+MERIDIAN_BUILD_DATE)),
+          'QSR Forecasting & Intelligence · '+(settings.districtName||'District')+' · '+activeStoreCount(null,settings.storeLifecycle,settings.storeOpenDates)+' Locations · Build '+MERIDIAN_BUILD_DATE)),
       onClose:()=>setShowAbout(false),maxWidth:720,zIndex:Z.nested,bodyStyle:{padding:'20px 24px'}
     },
           // Stats row
