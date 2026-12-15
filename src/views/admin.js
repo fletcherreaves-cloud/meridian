@@ -15,6 +15,7 @@ import {
   usesBundles,
 } from '../engine/permissions.js';
 import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, ROLE_PENDING_BUNDLES, BUNDLE_GATES } from '../engine/panel-bundles.js';
+import { withAlpha } from '../utils/fmt.js';
 import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
@@ -1515,7 +1516,7 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
                 const on = (role.enabledBundles||[]).includes(b.id);
                 return div({key:b.id, onClick:()=>toggleBundle(role.id,b.id),
                   style:{display:'flex',alignItems:'flex-start',gap:8,padding:'6px 8px',borderRadius:R,cursor:'pointer',
-                    background:on?role.color+'11':'transparent',border:`1px solid ${on?role.color+'33':BDR}`}},
+                    background:on?withAlpha(role.color,'11'):'transparent',border:`1px solid ${on?withAlpha(role.color,'33'):BDR}`}},
                   div({style:{width:16,height:16,borderRadius:4,flexShrink:0,marginTop:1,background:on?role.color:'transparent',
                     border:`1.5px solid ${on?role.color:BDR}`,display:'flex',alignItems:'center',justifyContent:'center',color:'#000',fontSize:10,fontWeight:700}}, on?'✓':''),
                   div({style:{minWidth:0}},

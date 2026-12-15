@@ -25,11 +25,7 @@ const { AppSidebar } = await import('../app/shell.js');
 const { AdminPanel } = await import('../views/admin.js');
 
 describe('isPanelEnabledForRole (permissions.js)', () => {
-  // LEGACY-model fixture (2026-12-15): DEFAULT_ROLES now carry `enabledBundles` (off-by-default
-  // model, dispatch-panel-bundles-2026-12-15.test.js covers that), under which disabledPanels is
-  // ignored. This file's subject is the legacy opt-OUT list, still live for any role that has no
-  // enabledBundles (an org_roles list not yet migrated), so strip the field to exercise it.
-  const roles = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => ({ ...r }));
+  const roles = DEFAULT_ROLES.map(r => ({ ...r }));
 
   it('is true for any panel when no disabledPanels list exists on the role (default: everything visible)', () => {
     // area_supervisor, not gm -- gm carries a real disabledPanels list as of 2026-11-03

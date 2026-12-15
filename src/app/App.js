@@ -416,7 +416,7 @@ import { supabase, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTarge
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
-import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, usesBundles, canSeePanel } from '../engine/permissions.js';
+import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
 import { canOwnPanel } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
@@ -2615,7 +2615,9 @@ function App() {
             // (engine/curated-home.js) -- see its own comment for the full reasoning (why
             // routePanel===null && view==='command' is the correct "nothing claimed this slot
             // yet" check, and why district altitude is deliberately excluded).
-            if (shouldDefaultToCuratedHome({ routePanel, view, roleId: data.role, hasBriefPerm: perm('analytics.brief') })) {
+            // hasBriefPerm now asks the real panel gate (bundle-aware), not the analytics.brief key: a role
+            // without B1 (curated-home) must not be redirected there and bounced straight back by the route guard.
+            if (shouldDefaultToCuratedHome({ routePanel, view, roleId: data.role, hasBriefPerm: canSeePanel(PANEL_BY_ID['curated-home'], { roleId: data.role, roles: getOrgRoles(), globalList: getGloballyDisabledPanels() }) })) {
               goRoute('curated-home');
             }
             // Non-top-tier roles default to release mode (Test Kitchen hidden) unless the user
@@ -5314,10 +5316,7 @@ function App() {
   // (GM lacks analytics.forecasting) must also be able to OPEN it. Returns a perm-shaped function bound
   // to the modal being opened; shadowed as `perm` at the top of each chain so the ~100 call sites stay
   // untouched. A role on the legacy model, or a modal that is not a registry panel, gets the real perm().
-  const panelGate = (modal) => {
-    const pn = PANEL_BY_ID[String(modal).split(':')[0]];
-    return (pn && usesBundles(getRoleById(effectiveRole, orgRoles))) ? (() => seesPanel(pn)) : perm;
-  };
+  const panelGate = (modal) => panelGateFor(modal, { roleId: effectiveRole, roles: orgRoles, perm, sees: seesPanel });
   // Minimal top-level shell (dispatch 2026-12-06) — true only once this user's ENTIRE visible
   // panel surface (every panel in PANEL_BY_ID/PANELS, not just the nav-rendered subset) reduces
   // to exactly the Time Off panel. Pure, derived from seesPanel alone — no admin toggle, no
@@ -5347,7 +5346,7 @@ function App() {
     // sidebar, and is in no bundle by design (card 3: nothing outside the bundles shows in the
     // sidebar/search), so without this exemption the bundle model would bounce every non-admin
     // straight back out of a compliance page they are required to be able to read.
-    if (routePanel && routePanel !== 'legal' && !seesPanel(PANEL_BY_ID[routePanel])) goRoute(null);
+    if (!routeStillAllowed(routePanel, seesPanel)) goRoute(null);
   }, [routePanel, effectiveRole]);
 
   // Render

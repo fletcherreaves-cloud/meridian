@@ -21,7 +21,7 @@
 // PANELS is imported here (not the other way around — panel-registry.js itself imports nothing)
 // strictly for timeOffLockdownPanelIds()/buildTimeOffOnlyOverrideRows() below, so the "deny every
 // OTHER registered panel" list is derived from the real registry rather than hand-maintained.
-import { PANELS } from '../app/panel-registry.js';
+import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
 // The 5-tier default-nav preset (task #88 Stage 2) -- DEFAULT_ROLES below is run through it so the
 // code defaults and an org's persisted Settings -> Roles list (admin.js's "Apply 5-tier preset")
 // resolve through the exact same formula. That module imports only panel-registry.js, never this
@@ -29,6 +29,10 @@ import { PANELS } from '../app/panel-registry.js';
 import { applyTierPreset } from './rbac-tier-preset.js';
 // Panel bundles (Claude role and panel plan, 2026-12-15, cards 2-4): panels are OFF by default; a role
 // sees a panel only when one of its `enabledBundles` holds it. Imports nothing -- no cycle.
+// NOTE: DEFAULT_ROLES deliberately do NOT carry `enabledBundles` -- a role is on the bundle model only
+// when a PERSISTED role says so (the migration script or the "Switch to panel bundles" button write it,
+// from ROLE_DEFAULT_BUNDLES). Otherwise a role appended by mergeMissingDefaultRoles, or the defaults used
+// on a failed org_config fetch, would flip to bundle mode at deploy and break "inert until migrated".
 import { ROLE_DEFAULT_BUNDLES, isPanelInBundles } from './panel-bundles.js';
 
 const ORG_ROLES_KEY = 'mf_org_roles_v1';
@@ -407,7 +411,7 @@ export const ROLE_PERMISSION_TEMPLATES = {
 // what was there" behavior is visible and testable, not folded away.
 export const DEFAULT_ROLES = applyTierPreset([
   // Pre-existing system/utility roles -- kept exactly as they were (see file-header note).
-  { id: 'admin',           label: 'Admin',            level: 1, color: '#f59e0b', system: true,  permissions: ADMIN_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.admin, description: 'Full access to everything, including settings and user management.', descriptionDraft: true },
+  { id: 'admin',           label: 'Admin',            level: 1, color: '#f59e0b', system: true,  permissions: ADMIN_PERMS, description: 'Full access to everything, including settings and user management.', descriptionDraft: true },
   // The 7-rung review-hierarchy ladder (new, dispatch #148).
   // Label changed 2026-12-09 (owner go-ahead, same-day RBAC dispatch): "Owner" in this app's
   // RBAC sense is Fletcher (owner + developer); "Owner / Operator" is the label a business
@@ -419,10 +423,10 @@ export const DEFAULT_ROLES = applyTierPreset([
   // kill switch, management.js's "Dev" Settings section, task-queue.js's Feature-Request
   // dev_notes field) -- deliberately NOT folded into this role id, for the same "don't touch the
   // 24+ hardcoded role-literal RLS policies" reason recorded the night this was scoped.
-  { id: 'owner',           label: 'Owner / Operator', level: 1, color: '#f5bc00', system: true,  permissions: OWNER_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.owner, description: 'Business owner/operator -- sees everything, same top tier as Admin.', descriptionDraft: true },
-  { id: 'vp',              label: 'VP',                level: 2, color: '#8b5cf6', system: true,  permissions: VP_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.vp, description: 'All stores, results only.', descriptionDraft: true },
-  { id: 'do',              label: 'DO (District Ops)', level: 3, color: '#6366f1', system: true,  permissions: DO_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.do, description: 'Director of operations.', descriptionDraft: true },
-  { id: 'om',              label: 'OM (Ops Manager)',  level: 4, color: '#0ea5e9', system: true,  permissions: OM_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.om, description: 'Over several supervisors.', descriptionDraft: true },
+  { id: 'owner',           label: 'Owner / Operator', level: 1, color: '#f5bc00', system: true,  permissions: OWNER_PERMS, description: 'Business owner/operator -- sees everything, same top tier as Admin.', descriptionDraft: true },
+  { id: 'vp',              label: 'VP',                level: 2, color: '#8b5cf6', system: true,  permissions: VP_PERMS, description: 'All stores, results only.', descriptionDraft: true },
+  { id: 'do',              label: 'DO (District Ops)', level: 3, color: '#6366f1', system: true,  permissions: DO_PERMS, description: 'Director of operations.', descriptionDraft: true },
+  { id: 'om',              label: 'OM (Ops Manager)',  level: 4, color: '#0ea5e9', system: true,  permissions: OM_PERMS, description: 'Over several supervisors.', descriptionDraft: true },
   // disabledPanels (Panel Readiness triage, 2026-12-13 -- owner review flagged "District Lens:
   // currently ungated or wrong-gated"). Measured against the real canSeePanel(): true for
   // area_supervisor, because SUPERVISOR_PERMS carries analytics.district:true (needed for
@@ -438,7 +442,7 @@ export const DEFAULT_ROLES = applyTierPreset([
   // NOT a widening of EXPRESSIBLE_KINDS (which would also affect aiscan/model-assign/dialedin,
   // the other "despite having the permission" findings in that same §2 paragraph) -- those were
   // not part of this dispatch's named scope and are flagged separately, not silently swept in.
-  { id: 'area_supervisor', label: 'AS (Area Supervisor)', level: 5, color: '#3b82f6', system: false, permissions: SUPERVISOR_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.area_supervisor, description: '3 to 4 stores.', descriptionDraft: true,
+  { id: 'area_supervisor', label: 'AS (Area Supervisor)', level: 5, color: '#3b82f6', system: false, permissions: SUPERVISOR_PERMS, description: '3 to 4 stores.', descriptionDraft: true,
     disabledPanels: ['district-lens'] },
   // disabledPanels (owner-approved 2026-11-03, memory/plan-role-based-panel-gating-2026-11-03.md)
   // -- panels that pass the analytics.store gate (so they'd render by default) but read as
@@ -451,18 +455,18 @@ export const DEFAULT_ROLES = applyTierPreset([
   // removes every id §2 puts IN the Store tier (loc-intel/trends/signals/conversion-efficiency/
   // oil-efficiency/weather-impact/item-velocity/channel-mix/cash-variance-pattern) and adds §2's
   // Store OUT. 'ranking' survives because §2 never mentions it for Store.
-  { id: 'gm',              label: 'GM (General Manager)', level: 6, color: '#14b8a6', system: true,  permissions: GM_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.gm, description: 'One store.', descriptionDraft: true,
+  { id: 'gm',              label: 'GM (General Manager)', level: 6, color: '#14b8a6', system: true,  permissions: GM_PERMS, description: 'One store.', descriptionDraft: true,
     disabledPanels: ['pricing-engine', 'promo-roi', 'loc-intel', 'trends', 'signals', 'ranking',
       'conversion-efficiency', 'oil-efficiency', 'weather-impact', 'price-change-impact',
       'item-velocity', 'channel-mix', 'labor-opportunity-cost', 'cash-variance-pattern',
       'controls-food-cost-link', 'fob-reference-table', 'loss-prevention', 'custom-reports'] },
-  { id: 'sm_am_dm',        label: 'SM / AM / DM',      level: 7, color: '#84cc16', system: true,  permissions: SM_AM_DM_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.sm_am_dm, description: 'Shift, assistant and department managers.', descriptionDraft: true },
+  { id: 'sm_am_dm',        label: 'SM / AM / DM',      level: 7, color: '#84cc16', system: true,  permissions: SM_AM_DM_PERMS, description: 'Shift, assistant and department managers.', descriptionDraft: true },
   // Pre-existing system/utility role -- kept exactly as it was (see file-header note).
   // system:true (changed 2026-12-09, owner ask) -- this is the DB default every new, unconfigured
   // signup gets (`profiles.role default 'manager'`), so deleting it is a real lockout risk for
   // anyone still on that default, not a cosmetic choice; it now can't be deleted from the UI,
   // same protection every other system role already has.
-  { id: 'manager',         label: 'Manager',          level: 3, color: '#22c55e', system: true, permissions: MANAGER_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.manager,
+  { id: 'manager',         label: 'Manager',          level: 3, color: '#22c55e', system: true, permissions: MANAGER_PERMS, 
     description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
   // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
   // judgment-call flag on its permission template). level:7 -- outside the store/district
@@ -472,16 +476,16 @@ export const DEFAULT_ROLES = applyTierPreset([
   // from rbac-tier-preset.js's TIER_OF_ROLE map (not a store/patch/district/executive tier role at
   // all) -- applyTierPreset above passes an unmapped role id through untouched, so this entry is
   // unaffected by the 5-tier preset, per this dispatch's own "don't touch that work" instruction.
-  { id: 'office_staff',    label: 'Office Staff',     level: 7, color: '#94a3b8', system: false, permissions: OFFICE_STAFF_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.office_staff, description: 'Back office.', descriptionDraft: true },
+  { id: 'office_staff',    label: 'Office Staff',     level: 7, color: '#94a3b8', system: false, permissions: OFFICE_STAFF_PERMS, description: 'Back office.', descriptionDraft: true },
   // Maintenance / IT-Tech / People & Training -- owner ask, live, 2026-12-12 (see
   // MAINTENANCE_PERMS' own comment above for the judgment-call flag on their shared permission
   // template). level:7, system:false -- same placement as office_staff immediately above: outside
   // the store/district operational ladder entirely (never a staff_assignments target, never a
   // buildDirectReports overseer/report, never in rbac-tier-preset.js's TIER_OF_ROLE map), company-
   // wide department teams rather than a store/patch/district tier.
-  { id: 'maintenance',     label: 'Maintenance Department',      level: 7, color: '#eab308', system: false, permissions: MAINTENANCE_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.maintenance, description: 'Company maintenance team -- equipment and repairs.', descriptionDraft: true },
-  { id: 'it_tech',         label: 'IT/Tech Department',          level: 7, color: '#06b6d4', system: false, permissions: IT_TECH_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.it_tech, description: 'Company IT and technology team.', descriptionDraft: true },
-  { id: 'people_training', label: 'People and Training Department', level: 7, color: '#ec4899', system: false, permissions: PEOPLE_TRAINING_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.people_training, description: 'Company people and training team.', descriptionDraft: true },
+  { id: 'maintenance',     label: 'Maintenance Department',      level: 7, color: '#eab308', system: false, permissions: MAINTENANCE_PERMS, description: 'Company maintenance team -- equipment and repairs.', descriptionDraft: true },
+  { id: 'it_tech',         label: 'IT/Tech Department',          level: 7, color: '#06b6d4', system: false, permissions: IT_TECH_PERMS, description: 'Company IT and technology team.', descriptionDraft: true },
+  { id: 'people_training', label: 'People and Training Department', level: 7, color: '#ec4899', system: false, permissions: PEOPLE_TRAINING_PERMS, description: 'Company people and training team.', descriptionDraft: true },
   // Store Support -- owner ask, live, 2026-12-12 (see STORE_SUPPORT_PERMS' own comment above).
   // level:7, same placement reasoning as the department roles directly above: this role has no
   // reports and reports to no one (never a staff_assignments target, never in
@@ -489,7 +493,7 @@ export const DEFAULT_ROLES = applyTierPreset([
   // rather than being given a level that would imply it outranks or reports into an operational
   // tier. Real operational reach (all 27 stores vs. all OK stores vs. one store) is carried by
   // `accessible_locs` at invite time, not by this role's `level`.
-  { id: 'store_support',   label: 'Store Support',    level: 7, color: '#8b5cf6', system: false, permissions: STORE_SUPPORT_PERMS, enabledBundles: ROLE_DEFAULT_BUNDLES.store_support, description: 'Above-store support for graded-visit preparation.', descriptionDraft: true },
+  { id: 'store_support',   label: 'Store Support',    level: 7, color: '#8b5cf6', system: false, permissions: STORE_SUPPORT_PERMS, description: 'Above-store support for graded-visit preparation.', descriptionDraft: true },
 ]);
 
 // ── "N levels above" resolver (dispatch #148) ──────────────────────────────────
@@ -694,9 +698,9 @@ export function mergeMissingRoleDescriptions(roles) {
 export function buildBundleMigration(persisted) {
   const withAll = mergeMissingDefaultRoles(Array.isArray(persisted) ? persisted : []);
   return mergeMissingRoleDescriptions(withAll).map(r => {
-    const def = DEFAULT_ROLES.find(d => d.id === r.id);
-    if (!def) return r;
-    const next = { ...r, enabledBundles: [...def.enabledBundles] };
+    const start = ROLE_DEFAULT_BUNDLES[r.id];
+    if (!start) return r;
+    const next = { ...r, enabledBundles: [...start] };
     if (r.id === 'om') next.permissions = { ...(r.permissions || {}), 'payroll.view': false };
     return next;
   });
@@ -853,8 +857,10 @@ export function isPanelEnabledForRole(panelId, roleId, roles) {
 }
 
 // True when this role is on the bundle (off-by-default) model rather than legacy disabledPanels.
+// `in`, not Array.isArray: a hand-edited null/string `enabledBundles` must NOT silently revert the role to
+// the broader legacy path -- it stays on the bundle model and, being no valid list, grants nothing (fail closed).
 export function usesBundles(role) {
-  return !!role && Array.isArray(role.enabledBundles);
+  return !!role && typeof role === 'object' && 'enabledBundles' in role && role.enabledBundles !== undefined;
 }
 
 // ── Systemwide panel kill switch (owner request 2026-11-12: "for developer/admin role add a
@@ -1002,6 +1008,24 @@ export function canSeePanel(panel, { roleId, userId, roles, overrides, globalLis
   if (usesBundles(role)) return isPanelInBundles(panel.id, role.enabledBundles);
   const permOk = !panel.perm || hasPermission(roleId, panel.perm, roles);
   return permOk && isPanelEnabledForRole(panel.id, roleId, roles);
+}
+
+// Click-path twin of canSeePanel (card 2, 2026-12-15). App.js's onOpenModal chains are lines like
+// `perm('analytics.forecasting') && goRoute('proj')` -- the OLD perm key, not the sidebar's decision. For a
+// role on bundles the bundle decides, so a panel the sidebar shows (GM + `proj`, GM lacks that perm key) must
+// also OPEN. Returns a perm-shaped function bound to the modal: `sees(panel)` for a bundle role opening a
+// registry panel, otherwise the real `perm`. A colon-suffixed modal ('ranking:score') resolves to its panel.
+export function panelGateFor(modal, { roleId, roles, perm, sees }) {
+  const pn = PANEL_BY_ID[String(modal).split(':')[0]];
+  return (pn && usesBundles(getRoleById(roleId, roles))) ? (() => sees(pn)) : perm;
+}
+
+// The App.js route guard as a pure function: may the user stay on `routePanel`? 'legal' (Terms & Privacy) is the
+// one deliberate exemption -- reached from the profile menu, in no bundle by design, and a compliance page every
+// signed-in user must be able to read. Everything else must pass `sees`.
+export function routeStillAllowed(routePanel, sees) {
+  if (!routePanel || routePanel === 'legal') return true;
+  return !!sees(PANEL_BY_ID[routePanel]);
 }
 
 // Is `panelId` switched off for this role by the systemwide list? admin/owner (level 1) are never

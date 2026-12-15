@@ -29,15 +29,9 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 });
 
 const {
-  DEFAULT_ROLES: CODE_DEFAULT_ROLES, ROLE_PERMISSION_TEMPLATES, hasPermission, isPanelEnabledForRole, canSeePanel,
+  DEFAULT_ROLES, ROLE_PERMISSION_TEMPLATES, hasPermission, isPanelEnabledForRole, canSeePanel,
   mergeMissingPermissionKeys, getOrgRoles,
 } = await import('../engine/permissions.js');
-// LEGACY-model fixture (2026-12-15, panel bundles): DEFAULT_ROLES now carry `enabledBundles`, under which
-// disabledPanels and perm keys are not consulted (off-by-default model -- see
-// dispatch-panel-bundles-2026-12-15.test.js). This file asserts the legacy opt-OUT mechanism, which is
-// still live for any role with no enabledBundles (an un-migrated org_roles list, custom roles), so it
-// runs against the roles with that one field stripped.
-const DEFAULT_ROLES = CODE_DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
 const {
   TIER_OF_ROLE, TIER_PRESET, TIERS, tierDisabledPanels, applyTierPresetToRole, applyTierPreset,
   tierPresetDiff, EXPRESSIBLE_KINDS,

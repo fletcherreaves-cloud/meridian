@@ -6,13 +6,35 @@ Source: The Pass cards req-1797365100001..005 (Fletcher-approved). Code: `src/en
 `src/views/admin.js` (Roles & Permissions UI), `scripts/migrate-org-roles-bundles.mjs` (live org_config
 migration), `supabase/schema-panel-bundles-roles-2026-12-15.sql` (role_level()).
 
+## READ FIRST — scope of what this PR does and does not deliver
+- **Tile / non-panel kills are NOT delivered.** Card 4 names the Needs You Today tile, the Controls and Integrity tile,
+  the Digital Sales tile, the Product Outage panel and SAGE findings. None is a registry panel; they live on Home
+  (At-A-Glance, view `command`), which is not gated by `canSeePanel`. So "Office Staff sees only the listed bundles",
+  "none appear for DO" and every other DONE-WHEN here hold **for registry panels only** — the same tiles still show on
+  Home to every role. Building tile gating is deliberately out of scope here (at-a-glance.js is another station's area).
+- **Perm keys no longer cap sensitive panels for a bundle-model role.** The bundle is the one decider. In particular
+  `pay-rate-history` has no internal `payroll.view` check, so "OM has no Payroll" now rests on B15 being absent from OM's
+  bundles (and on no per-person ALLOW override), not on the permission key.
+- **Inert until migrated is real only because `DEFAULT_ROLES` carries NO `enabledBundles`.** A role is on the bundle
+  model only when a PERSISTED role has the field (written by the migration script or the "Switch to panel bundles"
+  button, both from `ROLE_DEFAULT_BUNDLES`). Roles appended by `mergeMissingDefaultRoles` and the defaults used when an
+  org_config fetch fails therefore stay legacy. `usesBundles` is `'enabledBundles' in role`: a hand-edited null/string
+  stays on the bundle model and grants nothing (fail closed) rather than reverting to the broader legacy path.
+- Before/after visible registry panels per role (code-default roles; the live persisted lists may differ):
+  gm 81->44, om 125->54, area_supervisor 115->54, do 128->55, vp 125->46, sm_am_dm 82->18, manager 82->4,
+  office_staff 102->12, maintenance 102->7, it_tech 102->7, people_training 102->12, store_support 102->6.
+- **Assignments that GAIN panels (owner decides; not changed here):** area_supervisor gains above-store, district-lens,
+  operator-summary. GM gains proj, ranking, top-bottom, labor-opportunity-cost, lfz-gap, fcst-accuracy, forecast-exceptions,
+  forecast-reports, trend-report, yoy-trends (reversing the 2026-11-03 GM trims). sm_am_dm gains lfz-gap and
+  labor-opportunity-cost. vp gains dt-oepe-report and daypart-oepe-report. it_tech gains stream-health.
+
 ## Model
 - A role with `enabledBundles: [...]` is on the BUNDLE model: it sees a panel only if a bundle holds it. The panel's
   own `perm` key is NOT consulted (card 2(h): the bundle is the one decider). Admin/owner (level 1) see everything.
 - A panel in no bundle = admin/owner only. A new registry panel is therefore invisible to every other role until
   someone puts it in a bundle (pinned by test).
-- A role WITHOUT `enabledBundles` (un-migrated persisted list, custom roles) keeps the legacy model exactly
-  (perm key AND NOT in disabledPanels). Shipping the code changes nobody until the migration writes bundles.
+- A role WITHOUT `enabledBundles` (un-migrated persisted list, custom roles, roles appended from the defaults) keeps the
+  legacy model exactly (perm key AND NOT in disabledPanels). Shipping the code changes nobody until the migration writes bundles.
 - Order inside canSeePanel: admin/owner bypass -> kill switch -> per-person DENY -> per-person ALLOW -> role.
   Per-person overrides therefore still work on top of bundles in both directions; a kill switch beats an ALLOW.
 - The onOpenModal chains in App.js shadow `perm` with `panelGate(modal)` so a bundle-granted panel can actually be
@@ -32,6 +54,16 @@ live list (not read — DB was down) will now show to admin/owner again. The old
 4. role_level(): re-run the previous definition (first 9 `when` lines; in git history of supabase/schema.sql).
 `disabledPanels` is never deleted or rewritten by the migration (tested: deep-equal before/after).
 
+## Migration script facts (reviewed 2026-12-15)
+- org_config PK is `(key, tenant_id)` once schema-fix-org-config-tenant-pk-2026-11-13.sql is live. The script reads
+  pg_constraint (printed), reads ONE tenant (`--tenant` required if the keys exist for several), and writes with
+  `UPDATE ... WHERE key AND tenant_id` falling back to an INSERT with that explicit tenant — never `on conflict (key)`.
+  `--restore` uses the same writer and the backup's recorded tenant.
+- The first backup `memory/backup-org-roles-before-bundles.json` is the clean one and is never overwritten (a later run
+  writes a timestamped sibling and notes if the live value was already migrated).
+- Dry run also lists every Time-Off-only user (>=40 deny rows) lacking an ALLOW row for time-off; `--apply` refuses
+  until none (or `--ignore-timeoff-gaps`). Reason: a bundle role without Time Off + no ALLOW row = zero panels.
+
 ## Live-write order (when the DB is healthy again)
 1. `role_level()` SQL (additive, safe any time).
 2. `node scripts/migrate-org-roles-bundles.mjs` (dry run, shows diff, writes the backup), then
@@ -46,6 +78,9 @@ live list (not read — DB was down) will now show to admin/owner again. The old
   ("removing one id brings it back for DO"): removal alone returns a panel to DO only if a bundle holds it — none does
   yet. When a gate passes, put the panel in a bundle AND remove it from the list. Mechanism is tested on panels DO's
   bundles do hold.
+- **Unassigned AND not on the kill list — these vanish for every non-admin role once migrated, owner to assign:** brief,
+  daily-review, dicompare, forms-library, forms-print, live-ops, loc-intel, weather-impact, email-digests
+  (leader-one-pager is reached inside above-store; legal and user-settings are special-cased above).
 - 39 registry panels are in no bundle (admin/owner only): attention brief launch-planner channel-intel daily-review
   delivery-mix dicompare forms-completion forms-reviews forms-library forms-print checklist-fill graded-visits
   customer-complaints legal live-ops leader-one-pager loc-intel loss-prevention weather-impact channel-mix

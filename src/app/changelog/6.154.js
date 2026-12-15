@@ -5,8 +5,8 @@ export default {version:'6.154', date:'2026-12-15', changes:[
   + 'subsets); a panel in no bundle is admin/owner only, so a newly registered panel no longer shows to '
   + 'every role the day it ships. Roles are set from the approved card, not translated from the old '
   + 'per-role off-lists, which are left untouched in place.',
-  'Roll-out is safe by construction: a role only switches to bundles when it carries an enabledBundles '
-  + 'list. Shipping this code changes nobody until scripts/migrate-org-roles-bundles.mjs (dry run by '
+  'Roll-out is safe by construction: a role only switches to bundles when a PERSISTED role carries an '
+  + 'enabledBundles list (DEFAULT_ROLES carry none). Shipping this code changes nobody until scripts/migrate-org-roles-bundles.mjs (dry run by '
   + 'default, backs up the live org_roles/globally_disabled_panels JSON first) writes those lists; '
   + 'rollback is the --restore flag, deleting enabledBundles from a role, or Settings > Roles & '
   + 'Permissions > "Back to the old per-panel list".',
@@ -25,11 +25,12 @@ export default {version:'6.154', date:'2026-12-15', changes:[
   + 'shows a one-line description flagged "Claude\'s reading - Fletcher to confirm".',
   '"Theft Signal" is reworded to "Sales and guest count moving apart" and the flag is shown to area '
   + 'supervisors and up only.',
+  'Scope: the Needs You Today / Controls and Integrity / Digital Sales tiles, Product Outage and SAGE findings '
+  + 'from card 4 are NOT delivered -- they live on Home, which is not a registry panel; every other DONE-WHEN '
+  + 'holds for registry panels only.',
   'Finding closed as a side effect: "Time Off only" restricted users were a deny-list (a panel added '
   + 'later leaked to them); for roles on bundles a new panel is now invisible until a bundle holds it.',
-  'Tests: new dispatch-panel-bundles-2026-12-15.test.js (50). Ten older files that asserted the legacy '
-  + 'opt-out model against DEFAULT_ROLES now run against the same roles with enabledBundles stripped '
-  + '(that model is still live for any un-migrated role); three assertions whose semantics deliberately '
-  + 'changed were updated (kill switch no longer hides from admin; area supervisor now sees District '
-  + 'Lens via B12; Time Off only fixture carries its ALLOW row).',
+  'Tests: new dispatch-panel-bundles-2026-12-15.test.js (62), dispatch-curated-home-role-arg-2026-12-15.test.js (2), '
+  + 'dispatch-migrate-org-roles-script-2026-12-15.test.js (7). Only the assertions whose semantics deliberately '
+  + 'changed were edited (kill switch no longer hides from admin; the route guard is now the pure routeStillAllowed).',
 ]};

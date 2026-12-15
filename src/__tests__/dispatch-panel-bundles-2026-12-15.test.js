@@ -5,7 +5,7 @@
 // seam App.js's seesPanel/AuthGate/the route guard all call), AppSidebar (the real sidebar + nav
 // search index render), AdminPanel/RolesTab (the real Roles & Permissions screen) and
 // management.js's Settings tab. A revert of any of those wirings fails a test below.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import * as React from 'react';
 import ReactDOMServer from 'react-dom/server';
 import { createRoot } from 'react-dom/client';
@@ -13,7 +13,7 @@ import { act } from 'react';
 import fs from 'node:fs';
 import {
   DEFAULT_ROLES, canSeePanel, hasPermission, isPanelKilledForRole, usesBundles, buildBundleMigration,
-  mergeMissingRoleDescriptions,
+  mergeMissingRoleDescriptions, mergeMissingDefaultRoles, panelGateFor, routeStillAllowed, buildTimeOffOnlyOverrideRows,
 } from '../engine/permissions.js';
 import {
   PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, BUNDLE_UNMATCHED, KILL_SWITCH_IDS, KILL_SWITCH_PANELS,
@@ -30,7 +30,10 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 const { AppSidebar } = await import('../app/shell.js');
 const { AdminPanel } = await import('../views/admin.js');
 
-const roles = DEFAULT_ROLES;
+// DEFAULT_ROLES deliberately carry NO enabledBundles (bundle mode is opt-in per PERSISTED role -- see the
+// 'inert until migrated' describe below). The bundle model under test is the migration's own output.
+const LEGACY = DEFAULT_ROLES;
+const roles = buildBundleMigration(DEFAULT_ROLES);
 const sees = (roleId, id, extra = {}) => canSeePanel(PANEL_BY_ID[id], { roleId, roles, ...extra });
 const visibleIds = (roleId, extra = {}) => PANELS.filter(p => canSeePanel(p, { roleId, roles, ...extra })).map(p => p.id).sort();
 
@@ -191,7 +194,7 @@ describe('DONE WHEN 2.4 — per-person overrides still work on top of roles (all
 });
 
 describe('legacy parity — a role with no enabledBundles behaves exactly as before the change', () => {
-  const legacy = roles.map(({ enabledBundles, ...r }) => r);
+  const legacy = LEGACY;
   it('usesBundles false; canSeePanel === old perm && !disabledPanels formula for every panel and role', () => {
     for (const r of legacy) {
       expect(usesBundles(r)).toBe(false);
@@ -309,7 +312,7 @@ describe('Roles & Permissions screen + Settings tab (real consumers)', () => {
     act(() => { root.render(h(AdminPanel, props)); });
     return container;
   }
-  function openRoles(userRole = 'owner', orgRoles = DEFAULT_ROLES) {
+  function openRoles(userRole = 'owner', orgRoles = roles) {
     const c = mount({ onClose() {}, orgRoles, setOrgRoles() {}, userRole });
     const tab = [...c.querySelectorAll('button')].find(b => b.textContent === 'Roles & Permissions');
     act(() => { tab.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -330,8 +333,7 @@ describe('Roles & Permissions screen + Settings tab (real consumers)', () => {
     expect(c.textContent).toContain('Waiting on a gate');
   });
   it('a legacy (un-migrated) role keeps the old toggles and offers "Switch to panel bundles"', () => {
-    const legacy = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
-    const c = openRoles('owner', legacy);
+    const c = openRoles('owner', LEGACY);
     const gm = [...c.querySelectorAll('span')].find(s => s.textContent === 'GM (General Manager)');
     act(() => { gm.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(c.textContent).toContain('Switch to panel bundles');
@@ -344,30 +346,122 @@ describe('Roles & Permissions screen + Settings tab (real consumers)', () => {
   });
 });
 
-describe('wiring ratchets (App.js click path, route guard, Theft Signal)', () => {
-  const app = fs.readFileSync('src/app/App.js', 'utf8');
-  it('every onOpenModal chain shadows perm with the bundle-aware panelGate, so a bundle-granted panel can actually be OPENED', () => {
-    expect((app.match(/const perm = panelGate\(modal\);/g) || []).length).toBe(3);
-    expect(app).toContain('const panelGate = (modal) =>');
+describe('inert until migrated (review item B)', () => {
+  it('DEFAULT_ROLES carry no enabledBundles: every built-in role is on the legacy model out of the box', () => {
+    for (const r of DEFAULT_ROLES) expect(usesBundles(r), r.id).toBe(false);
   });
-  it('the route guard exempts only legal (Terms & Privacy); panelEnabled uses the admin-exempt kill rule', () => {
-    expect(app).toContain("routePanel !== 'legal' && !seesPanel(PANEL_BY_ID[routePanel])");
-    expect(app).toContain('!isPanelKilledForRole(id, effectiveRole, orgRoles, globalDisabledPanels)');
+  it('a role ABSENT from a persisted org_roles (appended by mergeMissingDefaultRoles) is legacy, not bundle mode', () => {
+    const persisted = LEGACY.filter(r => !['maintenance', 'it_tech', 'people_training', 'store_support', 'office_staff'].includes(r.id));
+    const merged = mergeMissingDefaultRoles(persisted);
+    for (const id of ['maintenance', 'it_tech', 'people_training', 'store_support', 'office_staff']) {
+      const r = merged.find(x => x.id === id);
+      expect(usesBundles(r), id).toBe(false);
+      // legacy behavior = perm key AND NOT in disabledPanels (a manager-template role sees the analytics.store panels)
+      expect(canSeePanel(PANEL_BY_ID['planning'], { roleId: id, roles: merged }), id).toBe(true);
+    }
   });
-  it('Theft Signal is reworded and limited to area supervisors and up (real rule evaluation, per viewer role)', async () => {
-    const { MORNING_RULES, ruleVisibleToViewer } = await import('../features/morning-brief.js');
-    const rule = MORNING_RULES.find(r => r.id === 'GC_SALES_DIVERGE');
-    expect(rule.name).toBe('Sales and guest count moving apart');
-    expect(MORNING_RULES.some(r => /theft/i.test(r.name))).toBe(false);
-    // the rule really fires on a diverging store...
-    expect(rule.evaluate({ salesVsExp: -10, gcVsExp: 3 })).toBeTruthy();
-    // ...and is shown only to area_supervisor and up
-    for (const r of ['gm', 'sm_am_dm', 'manager', 'office_staff', 'not-a-role']) expect(ruleVisibleToViewer(rule, r), r).toBe(false);
-    for (const r of ['area_supervisor', 'om', 'do', 'vp', 'owner', 'admin']) expect(ruleVisibleToViewer(rule, r), r).toBe(true);
-    expect(ruleVisibleToViewer(rule, undefined)).toBe(true); // no viewer given (headless callers)
-    // ...end to end through computeMorningBrief: a GM viewer's store carries no such flag
+  it('the migration (not the defaults) is what turns bundles on', () => {
+    expect(usesBundles(buildBundleMigration(LEGACY).find(r => r.id === 'gm'))).toBe(true);
+  });
+  it('a hand-edited null/string enabledBundles fails CLOSED (still bundle mode, grants nothing), not back to legacy', () => {
+    for (const bad of [null, 'B1', 42, {}]) {
+      const edited = roles.map(r => r.id === 'gm' ? { ...r, enabledBundles: bad } : r);
+      expect(usesBundles(edited.find(r => r.id === 'gm'))).toBe(true);
+      expect(visibleIds('gm', { roles: edited }), String(bad)).toEqual([]);
+    }
+    const emptyList = roles.map(r => r.id === 'gm' ? { ...r, enabledBundles: [] } : r);
+    expect(canSeePanel(PANEL_BY_ID['proj'], { roleId: 'gm', roles: emptyList })).toBe(false);
+  });
+});
+
+describe('click path: a bundle-granted panel can actually be OPENED (panelGateFor, the gate App.js onOpenModal shadows perm with)', () => {
+  const perm = (roleId) => (key) => hasPermission(roleId, key, roles);
+  const sees = (roleId) => (p) => canSeePanel(p, { roleId, roles });
+  const gate = (modal, roleId, rs = roles) => panelGateFor(modal, { roleId, roles: rs, perm: (k) => hasPermission(roleId, k, rs), sees: (p) => canSeePanel(p, { roleId, roles: rs }) });
+  it('GM lacks analytics.forecasting but B8 shows proj: the OLD perm check refuses, the gate opens it', () => {
+    expect(perm('gm')('analytics.forecasting')).toBe(false);          // what onOpenModal used to test
+    expect(gate('proj', 'gm')('analytics.forecasting')).toBe(true);   // what it tests now
+  });
+  it('and refuses a panel the GM\'s bundles do not hold, even though the key would pass (data-manager, sage)', () => {
+    expect(gate('data-manager', 'gm')('data.opsVisibility')).toBe(false);
+    expect(gate('sage', 'gm')('analytics.sageBeta')).toBe(false);
+  });
+  it('colon-suffixed modals resolve to their panel; non-registry modals and legacy roles fall back to the real perm()', () => {
+    expect(gate('ranking:score', 'gm')('analytics.store')).toBe(true);
+    expect(gate('upload', 'gm')('data.upload')).toBe(perm('gm')('data.upload'));
+    const legacyGate = gate('proj', 'gm', LEGACY);
+    expect(legacyGate('analytics.forecasting')).toBe(hasPermission('gm', 'analytics.forecasting', LEGACY)); // false, as before
+  });
+  it('every registry panel a bundle role can SEE, its gate also lets it open (sidebar and click path agree)', () => {
+    for (const r of ['gm', 'om', 'area_supervisor', 'do', 'vp', 'manager', 'office_staff', 'it_tech']) {
+      for (const p of PANELS) {
+        const g = gate(p.id, r)(p.perm || 'analytics.store');
+        expect(g, r + '/' + p.id).toBe(canSeePanel(p, { roleId: r, roles }));
+      }
+    }
+  });
+});
+
+describe('route guard (routeStillAllowed, the function App.js\'s guard effect calls)', () => {
+  it('bounces a route the role cannot see; allows one it can; no route is fine', () => {
+    const s = (roleId) => (p) => canSeePanel(p, { roleId, roles });
+    expect(routeStillAllowed('stream-health', s('gm'))).toBe(false);
+    expect(routeStillAllowed('proj', s('gm'))).toBe(true);
+    expect(routeStillAllowed(null, s('gm'))).toBe(true);
+    expect(routeStillAllowed('stream-health', s('admin'))).toBe(true);
+  });
+  it('legal (Terms & Privacy) is exempt for EVERY role, including ones whose bundles do not hold it; nothing else is', () => {
+    for (const r of ['gm', 'om', 'manager', 'office_staff', 'it_tech']) {
+      expect(canSeePanel(PANEL_BY_ID.legal, { roleId: r, roles }), r + ' sees legal in sidebar').toBe(false);
+      expect(routeStillAllowed('legal', (p) => canSeePanel(p, { roleId: r, roles })), r).toBe(true);
+    }
+    expect(routeStillAllowed('user-settings', (p) => canSeePanel(p, { roleId: 'gm', roles }))).toBe(false);
+  });
+});
+
+describe('"Time Off only" under bundles (the legacy fixture is unchanged in time-off-e2e-harness.test.js)', () => {
+  const rows = buildTimeOffOnlyOverrideRows('u-restricted'); // the real builder: deny every other panel + ALLOW time-off
+  const sees = (id, extra = {}) => canSeePanel(PANEL_BY_ID[id], { roleId: 'manager', userId: 'u-restricted', roles, overrides: rows, ...extra });
+  it('the restricted manager sees exactly time-off', () => {
+    expect(PANELS.filter(p => sees(p.id)).map(p => p.id)).toEqual(['time-off']);
+  });
+  it('a panel registered AFTER the rows were written no longer leaks (it did under the legacy model)', () => {
+    const brandNew = { id: 'some-future-panel', label: 'Future', perm: null, kind: 'nav', section: 'people' };
+    expect(canSeePanel(brandNew, { roleId: 'manager', userId: 'u-restricted', roles, overrides: rows })).toBe(false);
+    expect(canSeePanel(brandNew, { roleId: 'manager', userId: 'u-restricted', roles: LEGACY, overrides: rows })).toBe(true);
+  });
+  it('a same-role colleague without overrides keeps exactly the manager bundle panels (count derived from the definition)', () => {
+    const expected = [...bundlePanelIds(ROLE_DEFAULT_BUNDLES.manager)].filter(id => PANEL_BY_ID[id]).length;
+    expect(PANELS.filter(p => canSeePanel(p, { roleId: 'manager', userId: 'u-other', roles, overrides: rows })).length).toBe(expected);
+  });
+});
+
+describe('Theft Signal / GC_SALES_DIVERGE through computeMorningBrief with a genuinely diverging store', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-15T15:00:00')); });
+  afterEach(() => { vi.useRealTimers(); });
+  async function brief(viewer) {
     const { computeMorningBrief } = await import('../features/morning-brief.js');
-    const gmBrief = computeMorningBrief({}, '2026-12-14', {}, undefined, ['0003708'], 'gm');
-    for (const st of gmBrief.stores) expect(st.flags.some(f => f.id === 'GC_SALES_DIVERGE')).toBe(false);
+    const { STORE_NAMES } = await import('../constants.js');
+    const loc = Object.keys(STORE_NAMES)[0];
+    const laborRows = [];
+    // 40 days of history: sales $5,000, GC 250 -> norm ratio 0.05 guests per sales dollar
+    for (let i = 2; i <= 41; i++) {
+      const d = new Date('2026-12-15T12:00:00'); d.setDate(d.getDate() - i);
+      laborRows.push({ loc, date: d, sales: 5000, gc: 250, projSales: 5000, actualGC: 250 });
+    }
+    // target day (Dec 14): sales -24% to projection, but guest count +37% above what that sales level implies
+    laborRows.push({ loc, date: new Date('2026-12-14T12:00:00'), sales: 3800, projSales: 5000, gc: 260, actualGC: 260 });
+    return { loc, out: computeMorningBrief({ laborRows }, new Date('2026-12-14T12:00:00'), {}, undefined, [loc], viewer) };
+  }
+  const flagIds = (out) => out.stores.flatMap(s => s.flags.map(f => f.id));
+  it('premise: with no viewer given the store DOES raise the flag (so the next two assertions are not vacuous)', async () => {
+    const { out } = await brief(undefined);
+    expect(flagIds(out)).toContain('GC_SALES_DIVERGE');
+    const f = out.stores[0].flags.find(x => x.id === 'GC_SALES_DIVERGE');
+    expect(f.name).toBe('Sales and guest count moving apart');
+  });
+  it('a GM (and SM/AM/DM, manager) viewer gets no such flag; an OM / area supervisor / DO does', async () => {
+    for (const v of ['gm', 'sm_am_dm', 'manager']) expect(flagIds((await brief(v)).out), v).not.toContain('GC_SALES_DIVERGE');
+    for (const v of ['om', 'area_supervisor', 'do', 'vp', 'owner']) expect(flagIds((await brief(v)).out), v).toContain('GC_SALES_DIVERGE');
   });
 });
