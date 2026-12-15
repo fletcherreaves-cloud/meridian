@@ -194,6 +194,47 @@ describe('Performance Trends -- ONE location control, collapsed by default (owne
     expect(popover()).toBeNull();
   });
 
+  it('keyboard: opening moves focus inside the popover and Tab / Shift+Tab never leave it; Escape returns focus to the trigger', async () => {
+    await mount();
+    trigger().focus();
+    await act(async () => { trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); trigger().click(); await Promise.resolve(); });
+    const pop = popover();
+    expect(pop).toBeTruthy();
+    expect(pop.getAttribute('role')).toBe('dialog');
+    expect(pop.getAttribute('aria-modal')).toBe('true');
+    // focus landed INSIDE (on the first control, the Add group select), not on the trigger / page
+    expect(pop.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(trigger());
+    const focusables = [...pop.querySelectorAll('button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')];
+    const tab = async (shiftKey) => act(async () => { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })); });
+    // Tab from the LAST control wraps to the first; Shift+Tab from the FIRST wraps to the last.
+    focusables[focusables.length - 1].focus();
+    await tab(false);
+    expect(document.activeElement).toBe(focusables[0]);
+    await tab(true);
+    expect(document.activeElement).toBe(focusables[focusables.length - 1]);
+    // a stray focus outside the popover is pulled back in on the next Tab
+    trigger().focus();
+    await act(async () => { pop.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })); });
+    expect(pop.contains(document.activeElement)).toBe(true);
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(popover()).toBeNull();
+    expect(document.activeElement).toBe(trigger());
+  });
+
+  it('a11y + naming: State chips sit in a labelled radiogroup, and the Add group select names the states (Florida/Oklahoma), not raw FL/OK codes', async () => {
+    await mount();
+    await openPicker();
+    const group = popover().querySelector('[role="radiogroup"]');
+    expect(group).toBeTruthy();
+    expect(group.getAttribute('aria-label')).toBe('State');
+    expect(group.querySelectorAll('[role="radio"]').length).toBe(2);
+    const add = [...popover().querySelectorAll('select')].find(s => s.textContent.includes('+ Add group'));
+    const stateOpts = [...add.querySelectorAll('optgroup[label="By State"] option')];
+    expect(stateOpts.map(o => o.textContent)).toEqual(['Florida', 'Oklahoma']);
+    expect(stateOpts.map(o => o.value)).toEqual(['state:FL', 'state:OK']);       // values (and so behavior) unchanged
+  });
+
   it('phone width: the open popover is clamped inside the viewport and scrolls on its own', async () => {
     window.innerWidth = 375; window.innerHeight = 667;
     // Trigger sits against the right edge, low on the screen -- the worst case for overflow.
@@ -250,6 +291,8 @@ describe('LocationSelector collapsed:true is opt-in -- every other call site is 
     expect(container.querySelector('[data-checklist-body]')).toBeTruthy();
     expect(container.querySelectorAll('[data-kind="store"]').length).toBe(ALL.length);
     expect(container.querySelector('[data-kind="state"]')).toBeNull();
+    const add = [...container.querySelectorAll('select')].find(x => x.textContent.includes('+ Add group'));
+    expect([...add.querySelectorAll('optgroup[label="By State"] option')].map(o => o.textContent)).toEqual(['FL', 'OK']); // inline variant byte-identical
   });
   it('with `collapsed` nothing of the body is in the DOM until the trigger is pressed', async () => {
     await render({ collapsed: true });

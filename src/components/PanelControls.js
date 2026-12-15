@@ -403,6 +403,27 @@ function LocationPopover({ label, title, children }) {
     };
   }, [open, measure]);
 
+  // Keyboard: on open, focus moves to the first focusable control inside the popover (the dialog
+  // container itself if there is none), and Tab / Shift+Tab cycle within it until it closes --
+  // the popover is aria-modal, so focus must not wander back into the page behind it. Escape and
+  // Done (and the outside-press path) hand focus back to the trigger.
+  const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), input:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+  const hasPop = open && !!pos;
+  React.useEffect(() => {
+    if (!hasPop || !popRef.current) return;
+    const first = popRef.current.querySelector(FOCUSABLE);
+    (first || popRef.current).focus?.();
+  }, [hasPop]);
+  const onPopKeyDown = (e) => {
+    if (e.key !== 'Tab' || !popRef.current) return;
+    const items = [...popRef.current.querySelectorAll(FOCUSABLE)];
+    if (!items.length) { e.preventDefault(); popRef.current.focus?.(); return; }
+    const firstEl = items[0], lastEl = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === firstEl || active === popRef.current || !popRef.current.contains(active))) { e.preventDefault(); lastEl.focus(); }
+    else if (!e.shiftKey && (active === lastEl || !popRef.current.contains(active))) { e.preventDefault(); firstEl.focus(); }
+  };
+
   const toggle = () => { if (!open) measure(); setOpen((o) => !o); };
 
   return div({ style: { display: 'inline-block', minWidth: 0, maxWidth: '100%' }, 'data-location-picker': 'collapsed' },
@@ -417,11 +438,12 @@ function LocationPopover({ label, title, children }) {
     ),
     open && pos && createPortal(
       div({
-        ref: popRef, role: 'dialog', 'aria-label': 'Choose locations', 'data-location-popover': 'true',
+        ref: popRef, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Choose locations', 'data-location-popover': 'true',
+        tabIndex: -1, onKeyDown: onPopKeyDown,
         style: {
           position: 'fixed', zIndex: Z.modal + 50, boxSizing: 'border-box',
           left: pos.left, width: pos.width, maxHeight: pos.maxHeight, top: pos.top, bottom: pos.bottom,
-          overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch',
+          outline: 'none', overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch',
           background: 'var(--surf)', border: '.5px solid var(--bdr2)', borderRadius: 'var(--rl)',
           boxShadow: '0 8px 28px rgba(0,0,0,.35)', padding: 10,
           display: 'flex', flexDirection: 'column', gap: 8,
@@ -594,7 +616,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
       const stateSection = (collapsed && mode !== 'store' && tree.states.length)
         ? div({ key: 'tier-state', 'data-section': 'state', style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             tierLabel('State'),
-            div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6 } }, tree.states.map((st) => {
+            div({ role: 'radiogroup', 'aria-label': 'State', style: { display: 'flex', flexWrap: 'wrap', gap: 6 } }, tree.states.map((st) => {
               const on = !isAll && _sameLocSet(ids.filter((l) => tree.locs.includes(l)), st.locs);
               return div({
                 key: 'stq-' + st.id, role: 'radio', 'aria-checked': on, tabIndex: 0, 'data-kind': 'state',
@@ -610,7 +632,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
             ? h('select', { value: '', onChange: quickAdd, title: 'Add/remove a whole group at once', style: _selectStyle },
                 h('option', { value: '' }, '+ Add group…'),
                 tree.states.length ? h('optgroup', { label: 'By State' },
-                  ...tree.states.map((s) => h('option', { key: 'qst-' + s.id, value: `state:${s.id}` }, s.label))) : null,
+                  ...tree.states.map((s) => h('option', { key: 'qst-' + s.id, value: `state:${s.id}` }, collapsed ? locationStateName(s.id) : s.label))) : null,
                 tree.patches.length ? h('optgroup', { label: 'By Patch' },
                   ...tree.patches.map((p) => h('option', { key: 'qpt-' + p.id, value: `patch:${p.id}` }, p.label))) : null,
                 tree.operators?.length ? h('optgroup', { label: 'By Operator' },

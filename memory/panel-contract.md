@@ -545,3 +545,5 @@ curated-home (multi-line call sites / bespoke layouts).
 **Test trap for whoever converts the next one:** the popover is portaled to `document.body`, so
 `container.querySelector(...)` will not find it — open `[data-location-trigger]` and query `document`.
 `dispatch-viewas-scope-9-panels-2026-12-06.test.js` has the `openCollapsedPicker()` helper.
+
+**`collapsed` popover limits (reviewer note, same PR):** its z-index is `Z.modal + 50` (350), which sits BELOW `Z.nested` (400), `Z.alert`, and the drawer, so do not use `collapsed` inside a nested modal or the drawer until that is raised; and because it is a React portal, its events bubble to React ancestors (not DOM ancestors), which is only safe under `ModalShell`'s target-guarded backdrop. Keyboard: focus moves into the dialog on open, Tab is trapped inside it, Escape/Done return focus to the trigger.
