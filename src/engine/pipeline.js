@@ -100,7 +100,7 @@ function _saveYearlyTargetsAsync(yearly,filename){
 }
 
 function buildDS(workbooks){
-  const ds={laborRows:[],opsRows:[],opsSalesRows:[],ctrlRows:[],weatherRows:[],inventoryRows:[],
+  const ds={laborRows:[],opsRows:[],ctrlRows:[],weatherRows:[],inventoryRows:[],
     peaksSvcRows:[],peaksSalesRows:[],auditRows:[],fobRows:[],trendsRows:[],
     wasteRows:[],    // qsr_waste — #209 lazy-fill only, never eager (see metric-source.js)
     coachingCycles:[], // coaching_cycles — #208, eager (small table, see App.js _stCoachingCycles)

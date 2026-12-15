@@ -62,7 +62,6 @@ export const PULL_REGISTRY = {
   glimpse:     { table: 'daily_glimpse_daily',       dateCol: 'date', workflowFile: 'qsrsoft-email-parse.yml' },
   cashSheet:   { table: 'cash_sheet_daily',          dateCol: 'date', workflowFile: 'qsrsoft-email-parse.yml' },
   salesLedger: { table: 'sales_ledger_daily',        dateCol: 'date', workflowFile: 'qsrsoft-email-parse.yml' },
-  opsSales:    { table: 'ops_sales_daily',          dateCol: 'date', workflowFile: 'qsrsoft-email-parse.yml' },
   opsCash:     { table: 'qsr_cash_sheet',            dateCol: 'dt',   workflowFile: 'qsrsoft-ops-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   opsLabor:    { table: 'qsr_labor_summary',         dateCol: 'dt',   workflowFile: 'qsrsoft-ops-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },
   opsService:  { table: 'qsr_service_stats',         dateCol: 'dt',   workflowFile: 'qsrsoft-ops-pull.yml', paused: true, pausedReason: QSR_COMPLIANCE_PAUSE },

@@ -463,6 +463,16 @@ export function mapPurchaseLedgerManual(r) {
 // replacement proxy was added -- the existing manual-upload fallback in
 // src/views/eom-supervisor.js already covers this correctly.
 
+// The extra tables one Operations Report workbook feeds BESIDE the 'ops_report' HANDLERS entry's own ops_rows (Service
+// sheet): the Controls sheet -> ctrl_rows and the Sales sheet -> ops_sales_daily, both from the SAME downloaded workbook.
+// An exported list (not inline in main()) so a test can run the real map against a real workbook. Both parsers are
+// daily-aware: a period-summary workbook never reaches here (main() skips it via opsReportIsDaily first), and
+// parseOpsSalesData additionally returns [] for a sheet with no Date column.
+export const OPS_REPORT_SIDE_WRITES = [
+  { table: 'ctrl_rows',       parse: (wb, fn) => parseCtrlData(wb, undefined, fn), map: (r) => mapCtrlRows(r),     onConflict: 'loc,date' },
+  { table: 'ops_sales_daily', parse: (wb)     => parseOpsSalesData(wb),            map: (r) => mapOpsSalesRows(r), onConflict: 'tenant_id,loc,date' },
+];
+
 async function upsertRows(table, rows, onConflict = 'loc,date', requireKeys = ['date']) {
   const clean = rows.filter(r => r.loc && requireKeys.every(k => r[k]));
   if (!clean.length) return 0;
@@ -589,17 +599,12 @@ async function main() {
       // the SAME downloaded workbook into ctrl_rows -- no second download, mirrors the
       // labor-exceptions detail pattern above.
       if (p.report_type === 'ops_report') {
-        const ctrlRows = (parseCtrlData(wb, undefined, p.filename) || []).map(mapCtrlRows);
-        const cn = await upsertRows('ctrl_rows', ctrlRows, 'loc,date');
-        summary.ctrl_rows = (summary.ctrl_rows || 0) + cn;
-        if (DEBUG) console.log(`  ✓ ${p.filename} → ctrl_rows: ${cn} row(s)`);
-        // Sales sheet (Product Sales / All Net Sales / STW GC + LY + channels) -> ops_sales_daily, same
-        // workbook, same daily-only guard (parseOpsSalesData returns [] for a period summary). Written
-        // BEFORE this change nowhere: the sheet was only parsed client-side by parseLaborData.
-        const salesRows = (parseOpsSalesData(wb) || []).map(mapOpsSalesRows);
-        const sn = await upsertRows('ops_sales_daily', salesRows, 'tenant_id,loc,date');
-        summary.ops_sales_daily = (summary.ops_sales_daily || 0) + sn;
-        if (DEBUG) console.log(`  ✓ ${p.filename} → ops_sales_daily: ${sn} row(s)`);
+        for (const w of OPS_REPORT_SIDE_WRITES) {
+          const sideRows = (w.parse(wb, p.filename) || []).map(w.map);
+          const sn = await upsertRows(w.table, sideRows, w.onConflict);
+          summary[w.table] = (summary[w.table] || 0) + sn;
+          if (DEBUG) console.log(`  ✓ ${p.filename} → ${w.table}: ${sn} row(s)`);
+        }
       }
       // dar-manual additionally dual-writes the SAME rows into the pre-existing dar_rows table
       // (task #53, 2026-12-03): qsr_dar_manual and dar_rows turned out to be the identical

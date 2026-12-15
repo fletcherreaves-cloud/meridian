@@ -69,8 +69,14 @@ describe('parseOpsSalesData (two-row header, daily only)', () => {
     const r = rows.find(x => x.loc === '5985' && dayOf(x.date) === '2026-11-11');
     expect(rows.length).toBe(4);
     expect(r.productSales).toBe(22779.53); expect(r.allNetSales).toBe(23115.72); expect(r.stwGc).toBe(2066);
-    expect(r.productSalesLY).toBeGreaterThan(0); expect(r.stwGcLY).toBeGreaterThan(0);
-    expect(r.dtSales).toBeGreaterThan(0); expect(r.dtGc).toBeGreaterThan(0); expect(r.mopSales).not.toBeNull();
+    // LY and channel columns equal the fixture cell under the same header name (looked up independently of the parser)
+    const at = (name, i = 0) => SHEET.rows[i][SHEET.header1.indexOf(name)];
+    expect(r.allNetSalesLY).toBe(at('All Net Sales LY')); expect(r.productSalesLY).toBe(at('Product Sales LY')); expect(r.stwGcLY).toBe(at('STW GC LY'));
+    expect(r.avgCheck).toBe(at('Average Check')); expect(r.avgCheckLY).toBe(at('Average Check LY'));
+    expect(r.dtSales).toBe(at('DT Sales')); expect(r.dtSalesLY).toBe(at('DT Sales LY')); expect(r.dtGc).toBe(at('DT GC')); expect(r.dtGcLY).toBe(at('DT GC LY'));
+    expect(r.mopSales).toBe(at('MOP Sales')); expect(r.mopGcLY).toBe(at('MOP GC LY'));
+    expect(r.takeoutSales).toBe(at('Takeout Sales')); expect(r.kioskGc).toBe(at('Kiosk GC')); expect(r.delivSalesLY).toBe(at('McDelivery Net Sales LY'));
+    expect(r.productSalesLY).toBeGreaterThan(0);
     expect(r.sales).toBe(r.productSales); expect(r.gc).toBe(r.stwGc);          // metric-source aliases
   });
   it('a CLOSED store\'s decorated Loc cell ("18213 (Closed) (18213)") is kept as store 18213 (the other Operations Report parsers drop it)', () => {
@@ -107,6 +113,18 @@ describe('handler mapping (scripts/qsrsoft-email-parse.mjs mapOpsSalesRows)', ()
     for (const col of Object.keys(m)) expect(ddl, col).toMatch(new RegExp('\\b' + col + '\\b'));
     expect(ddl).toMatch(/primary key \(tenant_id, loc, date\)/);
     expect(ddl).toMatch(/enable row level security/); expect(ddl).toMatch(/my_locs\(\)/);
+    const sql = ddl.split('\n').filter(l => !/^\s*--/.test(l)).join('\n');                       // ignore comments
+    // one permissive ALL policy on current_tenant_id() (like ctrl_rows / ops_rows / sales_ledger_daily), no tenant literal in any policy
+    expect(sql).toMatch(/create policy "ops_sales_daily_tenant" on public\.ops_sales_daily\s+for all to authenticated\s+using \(tenant_id = public\.current_tenant_id\(\)\)\s+with check \(tenant_id = public\.current_tenant_id\(\)\)/);
+    const policyText = sql.split('create policy').slice(1).join('create policy');
+    expect(policyText).not.toMatch(/00000000-0000-0000-0000-000000000001/);
+    // the restrictive loc-scope policy is kept
+    expect(sql).toMatch(/create policy "ops_sales_daily: loc scope" on public\.ops_sales_daily\s+as restrictive for all to authenticated/);
+    // privileges: anon gets nothing; authenticated cannot TRUNCATE
+    expect(sql).toMatch(/revoke select, insert, update, delete, truncate on public\.ops_sales_daily from anon;/);
+    expect(sql).toMatch(/revoke truncate on public\.ops_sales_daily from authenticated;/);
+    // the old per-op policies are dropped, not left behind
+    expect(sql).toMatch(/drop policy if exists "ops_sales_daily: tenant read"/); expect(sql).toMatch(/drop policy if exists "ops_sales_daily: tenant write"/);
   });
 });
 
@@ -136,13 +154,81 @@ describe('loadOpsSalesDaily + metric chains', () => {
     expect(await S.loadOpsSalesDaily(120)).toEqual([]);
     expect(S.dataLoadErrors().filter(e => /ops_sales|ops sales/i.test(e.label || ''))).toEqual([]);
   });
-  it('sales/gc chains: ops_sales_daily fills a day the DAR lacks and outranks LifeLenz; the DAR still leads where it has the day', () => {
+  it('sales/gc chains: opsSalesRows is the LAST leg of both (fill-only, behind every auto AND manual stream) -- a day with any other source resolves exactly as before', async () => {
+    const { METRIC_SOURCES } = await import('../engine/metric-source.js');
+    for (const k of ['sales', 'gc']) {
+      const chain = METRIC_SOURCES[k].srcs.map(([src]) => src);
+      expect(chain[chain.length - 1], k).toBe('opsSalesRows');
+      expect(chain.filter(x => x === 'opsSalesRows').length).toBe(1);
+    }
     const d = new Date('2026-11-11T00:00:00');
     const ops = { loc: '5985', date: d, sales: 22779.53, gc: 2066 };
     const ll = { loc: '5985', date: d, netSales: 20040, transactions: 1786 };
-    expect(metricDaily({ opsSalesRows: [ops], lifelenzDarDailyRows: [ll] }, '5985', d, 'sales')).toBe(22779.53);
-    expect(metricDaily({ opsSalesRows: [ops], lifelenzDarDailyRows: [ll] }, '5985', d, 'gc')).toBe(2066);
+    expect(metricDaily({ opsSalesRows: [ops], lifelenzDarDailyRows: [ll] }, '5985', d, 'sales')).toBe(20040);   // LifeLenz still wins
+    expect(metricDaily({ opsSalesRows: [ops], laborRows: [{ loc: '5985', date: d, sales: 21000 }] }, '5985', d, 'sales')).toBe(21000);
     expect(metricDaily({ qsrActSummaryRows: [{ loc: '5985', date: d, sales: 22000, gc: 2000 }], opsSalesRows: [ops] }, '5985', d, 'sales')).toBe(22000);
+    expect(metricDaily({ opsSalesRows: [ops] }, '5985', d, 'sales')).toBe(22779.53);                          // fills an otherwise-empty day
+    expect(metricDaily({ opsSalesRows: [ops] }, '5985', d, 'gc')).toBe(2066);
+  });
+});
+
+describe('freshness: an absent/empty opsSales stream never shows a stale alert (real streamFreshness / worstStream)', () => {
+  it('absent, empty, and empty-while-loading give NO opsSales verdict and never make it the worst stream', async () => {
+    const { streamFreshness, worstStream } = await import('../engine/stream-freshness.js');
+    const asOf = new Date('2026-12-15T15:00:00Z');
+    for (const ds of [{}, { opsSalesRows: [] }, { opsSalesRows: [], streamsLoading: true }]) {
+      expect(streamFreshness(ds, asOf).find(x => x.key === 'opsSales')).toBeUndefined();
+      expect(worstStream(ds, asOf)?.key).not.toBe('opsSales');
+    }
+  });
+  it('once it HAS rows it is judged like any other stream (fresh = ok, 10 days old = crit)', async () => {
+    const { streamFreshness } = await import('../engine/stream-freshness.js');
+    const asOf = new Date('2026-12-15T15:00:00Z');
+    const fresh = streamFreshness({ opsSalesRows: [{ loc: '1', date: new Date('2026-12-14T00:00:00') }] }, asOf).find(x => x.key === 'opsSales');
+    const stale = streamFreshness({ opsSalesRows: [{ loc: '1', date: new Date('2026-12-05T00:00:00') }] }, asOf).find(x => x.key === 'opsSales');
+    expect(fresh.severity).toBe('ok'); expect(stale.severity).toBe('crit');
+  });
+  it('no code seeds `opsSalesRows: []` (an empty seed would read as a never-landed stream): not App.js, startup-tiers, nor buildDS', () => {
+    for (const f of ['../app/App.js', '../app/startup-tiers.js', '../engine/pipeline.js']) {
+      const src = fs.readFileSync(path.join(__dirname, f), 'utf8');
+      expect(src, f).not.toMatch(/opsSalesRows\s*:\s*\[\s*\]/);
+    }
+  });
+});
+
+describe('App wiring (structural -- App.js cannot mount here)', () => {
+  const app = fs.readFileSync(path.join(__dirname, '../app/App.js'), 'utf8');
+  it('imports and calls loadOpsSalesDaily on startup and merges the rows into ds.opsSalesRows', () => {
+    expect(app).toMatch(/import \{[^}]*\bloadOpsSalesDaily\b[^}]*\} from '\.\.\/lib\/supabase\.js'/);
+    expect(app).toMatch(/await loadOpsSalesDaily\(\)/);
+    expect(app).toMatch(/setDs\(prev=>\{if\(!prev\)return prev;return \{\.\.\.prev,opsSalesRows\};\}\)/);
+  });
+  it('a manual Operations Report upload saves ONLY the newly-parsed rows via saveOpsSalesRows', () => {
+    expect(app).toMatch(/import \{[^}]*\bsaveOpsSalesRows\b[^}]*\} from '\.\.\/lib\/supabase\.js'/);
+    expect(app).toMatch(/_bOS=\(currentDS\.opsSalesRows\|\|\[\]\)\.length/);
+    expect(app).toMatch(/_freshOpsSalesRows\.push\(\.\.\.\(currentDS\.opsSalesRows\|\|\[\]\)\.slice\(_bOS\)\)/);
+    expect(app).toMatch(/if\(_freshOpsSalesRows\.length>0\) saveOpsSalesRows\(_freshOpsSalesRows\)/);
+  });
+});
+
+describe('email handler wiring: the REAL HANDLERS map + OPS_REPORT_SIDE_WRITES run on a real workbook', () => {
+  it('ops_report keeps ops_rows (Service) and its side writes are ctrl_rows + ops_sales_daily on the right conflict keys', async () => {
+    const { HANDLERS, OPS_REPORT_SIDE_WRITES } = await import('../../scripts/qsrsoft-email-parse.mjs');
+    expect(HANDLERS.ops_report.table).toBe('ops_rows');
+    expect(OPS_REPORT_SIDE_WRITES.map(w => [w.table, w.onConflict])).toEqual([['ctrl_rows', 'loc,date'], ['ops_sales_daily', 'tenant_id,loc,date']]);
+    const wb = wbOf(SHEET.rows);
+    const w = OPS_REPORT_SIDE_WRITES.find(x => x.table === 'ops_sales_daily');
+    const rows = w.parse(wb, 'Operations Report 2026-11-01 to 2026-11-30.xlsx').map(w.map);
+    expect(rows.length).toBe(4);
+    expect(rows.every(r => r.tenant_id && r.loc && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.source === 'ops_report_email')).toBe(true);
+    expect(rows.find(r => r.loc === '5985' && r.date === '2026-11-11').product_sales).toBe(22779.53);
+    expect(rows.find(r => r.loc === '18213')).toBeTruthy();
+  });
+  it('a period-summary workbook feeds the Sales side write nothing', async () => {
+    const { OPS_REPORT_SIDE_WRITES } = await import('../../scripts/qsrsoft-email-parse.mjs');
+    const w = OPS_REPORT_SIDE_WRITES.find(x => x.table === 'ops_sales_daily');
+    const noDate = wbOf(SHEET.rows.map(r => r.filter((_, i) => i !== 1)), { header0: SHEET.header0.filter((_, i) => i !== 1), header1: SHEET.header1.filter((_, i) => i !== 1) });
+    expect(w.parse(noDate, 'x.xlsx')).toEqual([]);
   });
 });
 
@@ -172,5 +258,14 @@ describe('loadQsrActSummary reconcile prefers EXACT Product Sales from ops_sales
     __fakeConfig.ops_sales_daily.fail = true;
     expect((await S.loadQsrActSummary(400, {})).filter(x => x.reconciled).length).toBe(0);
     expect(S.dataLoadErrors().length).toBe(0);
+  });
+  it('an ops row with NO All Net Sales never borrows Product Sales for allNetSales: it stays the ledger\'s net (or null)', async () => {
+    seed({ withOps: true, withLedger: true });
+    __fakeConfig.ops_sales_daily.rows = __fakeConfig.ops_sales_daily.rows.map(r => ({ ...r, all_net_sales: null }));
+    const withLedger = (await S.loadQsrActSummary(400, {})).find(x => dayOf(x.date) === '2026-11-06');
+    expect(withLedger.sales).toBe(987.65); expect(withLedger.allNetSales).toBe(1000);        // the ledger's net, not 987.65
+    __fakeConfig.sales_ledger_daily.rows = [];
+    const alone = (await S.loadQsrActSummary(400, {})).find(x => dayOf(x.date) === '2026-11-06');
+    expect(alone.sales).toBe(987.65); expect(alone.allNetSales).toBeNull();
   });
 });

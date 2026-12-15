@@ -4510,8 +4510,11 @@ export function reconcileActDaysWithLedger(rows, ledger, { closedBefore, opsSale
   }
   for (const r of opsSales || []) {
     if (!r || r.loc == null || !r.date || !(r.stw_gc > 0) || !(r.product_sales > 0)) continue;
-    L.set(_unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10),
-      { gc: r.stw_gc, net: r.all_net_sales > 0 ? r.all_net_sales : r.product_sales, prod: r.product_sales, src: 'ops_sales_daily' });
+    const key = _unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10);
+    // An ops row with no All Net Sales never borrows Product Sales for it (different measure): net stays the
+    // ledger's for that day if there is one, else null.
+    const net = r.all_net_sales > 0 ? r.all_net_sales : (L.get(key)?.net ?? null);
+    L.set(key, { gc: r.stw_gc, net, prod: r.product_sales, src: 'ops_sales_daily' });
   }
   if (!L.size) return rows;
   const dk = r => (r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10));
@@ -4519,7 +4522,7 @@ export function reconcileActDaysWithLedger(rows, ledger, { closedBefore, opsSale
   const healthy = new Map(), all = [];
   for (const r of rows) {
     const l = L.get(r.loc + '|' + dk(r));
-    if (!l || !(r.sales > 0) || dev(r, l) > ACT_LEDGER_GC_TOLERANCE) continue;
+    if (!l || !l.net || !(r.sales > 0) || dev(r, l) > ACT_LEDGER_GC_TOLERANCE) continue;
     const ratio = r.sales / l.net;
     if (!(ratio > 0.9 && ratio <= 1.0)) continue;
     (healthy.get(r.loc) || healthy.set(r.loc, []).get(r.loc)).push(ratio);
@@ -4533,11 +4536,12 @@ export function reconcileActDaysWithLedger(rows, ledger, { closedBefore, opsSale
     if (!l || dev(r, l) <= ACT_LEDGER_GC_TOLERANCE) return r;
     if (l.prod != null) {            // exact Product Sales from the report itself -- no estimate
       return { ...r, sales: l.prod, allNetSales: l.net, gc: l.gc, txns: l.gc,
-        reconciled: { src: l.src, darSales: r.sales, darGc: r.gc, ledgerNet: l.net, ratio: l.prod / l.net, ratioBasis: 'exact' } };
+        reconciled: { src: l.src, darSales: r.sales, darGc: r.gc, ledgerNet: l.net, ratio: l.net ? l.prod / l.net : null, ratioBasis: 'exact' } };
     }
     const h = healthy.get(r.loc);
     const ratio = h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? _median(h) : districtRatio;
     if (!ratio) return r;
+    if (!l.net) return r;                      // no net to scale from -> leave the DAR row alone
     const sales = l.net * ratio;
     return {
       ...r, sales, allNetSales: l.net, gc: l.gc, txns: l.gc,

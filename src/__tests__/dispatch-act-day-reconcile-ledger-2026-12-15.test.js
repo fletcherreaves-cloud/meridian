@@ -131,7 +131,7 @@ describe('the four measured outlier store-days', () => {
     const { rows } = await compsFor();
     expect(rows.filter(r => r.reconciled).length).toBe(0);
     expect(dataLoadErrors().filter(e => /ledger/i.test(e.label || ''))).toEqual([]);
-    expect(console.warn.mock.calls.some(c => /day-total reconcile/.test(String(c[0])))).toBe(true);
+    expect(console.warn.mock.calls.some(c => /day-total reconcile: sales_ledger_daily read failed/.test(String(c[0])))).toBe(true);
   });
   it('PARTIAL guard: ledger page 1 reads fine but page 2 fails -> nothing is reconciled (page 1 alone would reconcile the Nov outliers), no banner', async () => {
     seedLive({ withLedger: true });
@@ -140,13 +140,13 @@ describe('the four measured outlier store-days', () => {
     const { rows } = await compsFor();
     expect(rows.filter(r => r.reconciled).length).toBe(0);
     expect(dataLoadErrors().filter(e => /ledger/i.test(e.label || ''))).toEqual([]);
-    expect(console.warn.mock.calls.some(c => /day-total reconcile/.test(String(c[0])))).toBe(true);
+    expect(console.warn.mock.calls.some(c => /day-total reconcile: sales_ledger_daily read failed/.test(String(c[0])))).toBe(true);
   });
   it('EMPTY-ledger guard (distinct): a ledger that reads fine but has no rows is a silent no-op -- no warn, no banner, nothing reconciled', async () => {
     seedLive({ withLedger: false });
     const { rows } = await compsFor();
     expect(rows.filter(r => r.reconciled).length).toBe(0);
-    expect(console.warn.mock.calls.some(c => /day-total reconcile/.test(String(c[0])))).toBe(false);
+    expect(console.warn.mock.calls.some(c => /day-total reconcile/.test(String(c[0])))).toBe(false);   // empty ledger: no warn of ANY reconcile kind
     expect(dataLoadErrors().length).toBe(0);
   });
   it('open-day behaviour through the loader: a deviating store-day on/after yesterday-UTC (Dec 14 at the pinned 2026-12-15 clock) is left on the DAR; the same deviation on Dec 13 is reconciled', async () => {

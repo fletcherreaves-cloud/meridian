@@ -2374,7 +2374,7 @@ function App() {
         // guard silently drops cloud data when prev is null.
         // loaded:false is correct — file-based data gates still show "no data" state.
         seedDs({
-          laborRows:[], opsRows:[], opsSalesRows:[], ctrlRows:[], fobRows:[], auditRows:[],
+          laborRows:[], opsRows:[], ctrlRows:[], fobRows:[], auditRows:[],
           peaksSvcRows:[], peaksSalesRows:[], daypartActivityRows:[], darRows:[],
           // Cache-first pilot (egress Phase 1, 2026-11-20): this branch means the LEGACY
           // manual-upload streams (labor/ops/ctrl) have no cached data — but schedRows is a
@@ -2416,7 +2416,7 @@ function App() {
       console.warn('IDB restore failed:',e);
       // Also initialize empty shell on error so Supabase loads can still run.
       seedDs({
-        laborRows:[], opsRows:[], opsSalesRows:[], ctrlRows:[], fobRows:[], auditRows:[],
+        laborRows:[], opsRows:[], ctrlRows:[], fobRows:[], auditRows:[],
         peaksSvcRows:[], peaksSalesRows:[], daypartActivityRows:[], darRows:[],
         pmixData:{}, weatherRows:[], trendsRows:[], inventoryRows:[], onHandRows:[], varianceRows:[], records:{},
         glimpseRows:[], cashRows:[], exceptionRows:[],

@@ -1,14 +1,17 @@
 // @ts-nocheck
 // ops_sales_daily row mapping -- ONE definition shared by the email-parse handler
 // (scripts/qsrsoft-email-parse.mjs), the backfill script, and the client manual-upload save
-// (supabase.js saveOpsSalesRows), so the three writers can never drift. Pure, no imports.
+// (supabase.js saveOpsSalesRows), so the three writers can never drift. Pure; its one import (constants.js's
+// unpadLoc) is already loaded by every node consumer, since src/parsers/index.js imports constants.js too.
 // See supabase/schema-ops-sales-daily.sql for the table and parseOpsSalesData (parsers/index.js) for the source fields.
+import { unpadLoc } from '../constants.js';
+
 export const OPS_SALES_TENANT = '00000000-0000-0000-0000-000000000001';
 export const OPS_SALES_CHANNEL_KEYS = [['bf', 'bf'], ['dt', 'dt'], ['deliv', 'deliv'], ['eatIn', 'eat_in'], ['kiosk', 'kiosk'], ['inStore', 'in_store'], ['fc', 'fc'], ['mop', 'mop'], ['takeout', 'takeout']];
 
 const _num = v => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const _ymd = d => { const x = d instanceof Date ? d : new Date(d); return isNaN(x) ? null : x.toISOString().slice(0, 10); };
-const _loc = l => { const n = parseInt(String(l), 10); return Number.isFinite(n) ? String(n) : String(l || '').trim(); };
+const _loc = l => { const n = unpadLoc(l); return n === 'NaN' ? String(l || '').trim() : n; };
 
 export function opsSalesRowToDb(r, source) {
   const out = {
