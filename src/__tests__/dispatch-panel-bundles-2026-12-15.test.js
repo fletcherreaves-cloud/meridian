@@ -53,7 +53,7 @@ describe('bundle data vs the real registry', () => {
   });
   it('the 19 card-3 bundles exist; owner-assigned B20-B23 and the documented "keep as it is" splits are the only extras', () => {
     expect(PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.id)).toEqual(Array.from({ length: 23 }, (_, i) => 'B' + (i + 1)));
-    expect(PANEL_BUNDLES.filter(b => b.subsetOf).map(b => b.id)).toEqual(['B11a', 'B17a', 'B5a', 'B6a', 'B7a', 'B8a', 'B12a']);
+    expect(PANEL_BUNDLES.filter(b => b.subsetOf).map(b => b.id)).toEqual(['B11a', 'B17a', 'B5a', 'B6a', 'B7a', 'B8a', 'B12a', 'B5b', 'B6b', 'B6c', 'B8b', 'B8c', 'B11b', 'B12b', 'B12c']);
     // every split is a strict subset of its parent -- it can only ever narrow, never add a panel
     for (const b of PANEL_BUNDLES.filter(x => x.subsetOf)) for (const id of b.panels) expect(BUNDLE_BY_ID[b.subsetOf].panels, `${b.id}:${id}`).toContain(id);
   });
@@ -101,10 +101,10 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     manager: ['B3', 'B16'],
     gm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
     sm_am_dm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],
-    area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12a', 'B16', 'B21', 'B22', 'B23'],
-    om: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
+    area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23'],
+    om: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
     do: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
-    vp: ['B1', 'B2', 'B3', 'B5', 'B6', 'B7a', 'B8', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+    vp: ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22'],
   };
 
   for (const [role, b] of Object.entries(expected)) {
@@ -124,13 +124,12 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     for (const id of ['fob-analysis', 'squadle-checklist', 'signals', 'sage']) expect(sees(OM, id)).toBe(false);
     expect(sees('vp', 'fob-analysis')).toBe(false);
   });
-  it('card 3 phrases: GM "events only" gets events (+ its own Impact/Calendar) but not Planning/News; Pay (B15) is VP+DO only', () => {
+  it('card 3 phrases: GM "events only" gets events (+ its own Impact/Calendar) but not Planning/News; Pay (B15) is DO only (VP withheld: payroll-sensitive, and the live VP does not see it)', () => {
     expect(sees(GM, 'events')).toBe(true);
     expect(sees(GM, 'planning')).toBe(false);
     expect(sees(GM, 'news')).toBe(false);
     expect(sees('do', 'pay-rate-history')).toBe(true);
-    expect(sees('vp', 'pay-rate-history')).toBe(true);
-    for (const r of [OM, AS, GM, 'manager']) expect(sees(r, 'pay-rate-history')).toBe(false);
+    for (const r of ['vp', OM, AS, GM, 'manager']) expect(sees(r, 'pay-rate-history')).toBe(false);
   });
   it('admin tools / security never reach a store or district role by default; IT/Tech gets security only (no stream-health: owner "keep as is")', () => {
     for (const r of [GM, OM, AS, 'do', 'vp', 'manager']) for (const id of ['data-manager', 'stream-health', 'settings', 'panel-manager', 'security', 'access-log']) expect(sees(r, id)).toBe(false);
@@ -148,7 +147,7 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     const table = Object.fromEntries(['gm', 'om', 'area_supervisor', 'do', 'vp', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']
       .map(r => [r, [before(r), after(r)]]));
     expect(table).toEqual({
-      gm: [81, 38], om: [125, 60], area_supervisor: [115, 56], do: [128, 61], vp: [125, 50], sm_am_dm: [82, 18],
+      gm: [81, 38], om: [125, 59], area_supervisor: [115, 46], do: [128, 61], vp: [125, 46], sm_am_dm: [82, 18],
       manager: [82, 5], office_staff: [102, 12], maintenance: [102, 7], it_tech: [102, 6], people_training: [102, 12], store_support: [102, 6],
     });
   });
@@ -503,7 +502,7 @@ describe('owner decisions, 2026-12-15 follow-up', () => {
     for (const [r, ids] of Object.entries(gone)) for (const id of ids) expect(sees(r, id), `${r}/${id}`).toBe(false);
     // what each of those roles DOES keep from the split bundles
     expect(sees(GM, 'monthly-proj')).toBe(true); expect(sees(GM, 'yearly-proj')).toBe(true); expect(sees(GM, 'labor-analysis')).toBe(true);
-    expect(sees(AS, 'compare')).toBe(true); expect(sees(AS, 'opportunity-dollars')).toBe(true);
+    expect(sees(AS, 'compare')).toBe(true); expect(sees(AS, 'opportunity-dollars')).toBe(false);   // the live AS does not see it (B12b)
     expect(sees('vp', 'dt-sos')).toBe(true); expect(sees('do', 'dt-oepe-report')).toBe(true);
     expect(sees(AS, 'priority-brief')).toBe(true);               // kept: legacy AS had it (bundle B23)
     expect(legacyVisible(AS).has('priority-brief')).toBe(true);

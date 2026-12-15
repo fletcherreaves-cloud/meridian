@@ -118,6 +118,28 @@ export const PANEL_BUNDLES = [
     panels: ['priority-brief'] },                                                      // Area Supervisor (still on the hold list)
 ];
 
+// ── Splits that close the gains against the owner's LIVE saved roles (2026-12-15, follow-up to #2462) ────────────
+// The first splits (B5a..B12a) were measured against DEFAULT_ROLES. The owner's live saved roles are NARROWER (his
+// earlier per-role trims), and a dry run of scripts/migrate-org-roles-bundles.mjs against them showed three roles
+// GAINING panels they cannot see today. Standing instruction: "keep it as it is currently" -- no role gains a panel.
+// Each split below is its parent minus ONLY the named panels (a typo'd exclusion throws at import, so a split can never
+// silently drop something else), so a role that gets the split instead of the parent keeps everything the parent gave it
+// except the panels it does not see today. The frozen live-shape fixture test pins the zero-gain result.
+const _split = (id, label, parent, without) => {
+  const p = PANEL_BUNDLES.find(b => b.id === parent);
+  const missing = without.filter(x => !p.panels.includes(x));
+  if (missing.length) throw new Error(`panel-bundles: split ${id} excludes ${missing.join(', ')} which ${parent} does not hold`);
+  PANEL_BUNDLES.push({ id, label, subsetOf: parent, panels: p.panels.filter(x => !without.includes(x)) });
+};
+_split('B5b',  'Labor, without the LifeLenz gap (subset of B5)', 'B5', ['lfz-gap']);                                  // AS, OM
+_split('B6b',  'Sales and targets, without my-reports/revenue/trends (subset of B6)', 'B6', ['my-reports', 'revintel', 'trend-report', 'yoy-trends']);   // AS
+_split('B6c',  'Sales and targets, without revenue (subset of B6)', 'B6', ['revintel']);                              // VP
+_split('B8b',  'Forecasts: no proj / forecast reports / exceptions (subset of B8)', 'B8', ['proj', 'forecast-reports', 'forecast-exceptions']);          // AS
+_split('B8c',  'Forecasts, without proj (subset of B8)', 'B8', ['proj']);                                             // VP
+_split('B11b', 'Events and planning, without Planning (subset of B11)', 'B11', ['planning']);                         // AS
+_split('B12b', 'District compare: compare only (subset of B12)', 'B12', ['district-lens', 'above-store', 'operator-summary', 'opportunity-dollars']);   // AS
+_split('B12c', 'District compare, without opportunity-$ (subset of B12)', 'B12', ['opportunity-dollars']);            // VP
+
 export const BUNDLE_BY_ID = Object.fromEntries(PANEL_BUNDLES.map(b => [b.id, b]));
 
 // Card 3 names these but they are not registry panel ids (card 1: "list any id you can't match
@@ -144,12 +166,16 @@ export const ALL_BUNDLE_IDS = PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.
 export const ROLE_DEFAULT_BUNDLES = {
   admin:           ALL_BUNDLE_IDS,
   owner:           ALL_BUNDLE_IDS,
-  // VP: B7a (not B7) -- the legacy VP never saw the two OEPE-without-parked reports.
-  vp:              ['B1', 'B2', 'B3', 'B5', 'B6', 'B7a', 'B8', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
+  // VP: B7a (not B7) -- the legacy VP never saw the two OEPE-without-parked reports; NO B15 (pay-rate-history is
+  // payroll-sensitive and the owner's live VP does not see it -- the card-3 grant is withheld); B6c/B8c/B12c drop
+  // revintel / proj / opportunity-dollars, which the live VP does not see either.
+  vp:              ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22'],
   do:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
-  om:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
-  // AS: B12a (no district-lens / above-store / operator-summary), B23 keeps priority-brief, no B20 (owner: OM/DO/VP).
-  area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12a', 'B16', 'B21', 'B22', 'B23'],
+  // OM: B5b (no lfz-gap -- the live OM does not see it).
+  om:              ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
+  // AS: B12b (compare only: no district-lens / above-store / operator-summary / opportunity-dollars), B23 keeps
+  // priority-brief, no B20 (owner: OM/DO/VP). B5b/B6b/B8b/B11b close the remaining gains against the live saved AS.
+  area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23'],
   // GM: B5a/B6a/B8a -- keeps what the GM has today; gains no forecast/ranking/trend/LifeLenz-gap panels.
   gm:              ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
   sm_am_dm:        ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],
