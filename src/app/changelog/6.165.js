@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.165', date:'2026-12-15', changes:[
+export default {version:'6.165', date:'2026-12-15', headline:'SAGE now applies stricter server-side access checks.', changes:[
   'SAGE security pass (owner ask). The SAGE system prompt is now built ENTIRELY on the server (sage-chat). The browser sends only the '
   + 'conversation, a mode, and three UI hints (which view / store / panel is open); any system, systemPrompt, instructions, role, '
   + 'accessible_locs or scope field in the request body is ignored and never echoed. Role, store scope and tool list come from the verified '

@@ -22,7 +22,11 @@
 // App.js, which changelog-version.test.js's own header explains can't be imported directly.
 import { describe, it, expect } from 'vitest';
 import { LATEST_CHANGELOG_ENTRY } from '../app/changelog-latest.js';
-import { MERIDIAN_CHANGELOG } from '../app/changelog/index.js';
+// 2026-12-15: src/app/changelog/index.js (the client-side aggregator) was deleted when the changelog
+// was restricted to admin/owner/developer. The version files are no longer client modules, so this
+// test globs them itself -- a parse failure in any one still fails here at import time.
+const modules = import.meta.glob('../app/changelog/[0-9]*.js', { eager: true });
+const MERIDIAN_CHANGELOG = Object.values(modules).map(m => m.default);
 
 describe('changelog modules actually parse as JS, not just as regex-matchable text', () => {
   it('changelog-latest.js imports cleanly and exports the expected shape', () => {
@@ -36,7 +40,7 @@ describe('changelog modules actually parse as JS, not just as regex-matchable te
     expect(LATEST_CHANGELOG_ENTRY.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
-  it('src/app/changelog/index.js (via import.meta.glob) imports cleanly and exports a well-formed array', () => {
+  it('every src/app/changelog/<version>.js (via import.meta.glob) imports cleanly and exports a well-formed array', () => {
     expect(Array.isArray(MERIDIAN_CHANGELOG)).toBe(true);
     // A parse failure in any one of the 400+ version files (most likely an unescaped apostrophe
     // terminating a string early, or a leftover conflict marker landing at statement level)
