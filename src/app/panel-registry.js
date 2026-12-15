@@ -1151,3 +1151,21 @@ export function isRestrictedToAccountSetupOnly(sees) {
   if (!splash || !sees(splash)) return false;
   return PANELS.every(p => p.id === ACCOUNT_SETUP_PANEL_ID || !sees(p));
 }
+
+/** App.js's whole Account Setup decision as one pure function, so the call site is testable with real inputs instead of string
+ *  checks. `viewAsActive` = an admin/owner is previewing a role ("View as Manager"): the standalone splash has no top bar and
+ *  therefore no exit control, so it must NEVER take over a preview -- the normal shell (which carries the view-as exit) renders. */
+export function shouldRenderAccountSetupSplash({ sees, viewAsActive = false, timeOffOnly = false } = {}) {
+  if (viewAsActive || timeOffOnly) return false;
+  return isRestrictedToAccountSetupOnly(sees);
+}
+
+/** The role App.js runs under once the signed-in user's own profile read has settled. A real profile row wins. A read that
+ *  SUCCEEDED but found no row (no profile for this auth user) fails CLOSED to the new-sign-up role instead of staying on the
+ *  local-dev 'admin' convenience default, which would paint the full admin shell for someone nobody has vetted. A read that
+ *  ERRORED (outage, 522) keeps `current`: never lock a real admin onto a splash because the database blinked. */
+export function roleAfterProfileRead({ data, error, current }) {
+  if (data?.role) return data.role;
+  if (error) return current;
+  return 'manager';
+}

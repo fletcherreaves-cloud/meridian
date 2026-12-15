@@ -430,7 +430,7 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
 import { DatePicker, AppSidebar, AppTopbar } from '../app/shell.js';
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
-import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly, isRestrictedToAccountSetupOnly } from './panel-registry.js';
+import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly, shouldRenderAccountSetupSplash, roleAfterProfileRead } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
 import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../components/ModalShell.js';
 import { TimeOffAnnouncementGate } from '../features/time-off-announcement-gate.js';
@@ -2713,7 +2713,7 @@ function App() {
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
       supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
-        .then(({ data }) => {
+        .then(({ data, error: profErr }) => {
           setUserName(data?.name || data?.email || user.email || '');
           setUserEmail(data?.email || user.email || '');
           setAccessibleLocs(Array.isArray(data?.accessible_locs) && data.accessible_locs.length ? data.accessible_locs : null);
@@ -2736,6 +2736,9 @@ function App() {
           // unrestricted).
           const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
             .then(setPanelAccessOverrides).catch(()=>{});
+          // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
+          // local-dev 'admin' default; an errored read (outage) keeps the current role. See roleAfterProfileRead.
+          if (!data?.role && !profErr) setUserRole(roleAfterProfileRead({ data, error: profErr, current: 'admin' }));
           if (data?.role) {
             setUserRole(data.role);
             // Contact directory (2026-12-15) -- the real GM/supervisor/operator addresses live in the
@@ -5589,7 +5592,7 @@ function App() {
   // A brand-new sign-up (role `manager`, bundle B24 only) can see exactly the Account Setup splash and nothing else. Computed
   // here beside timeOffOnlyRestricted, checked just AFTER it below (a per-person Time Off ALLOW keeps that person on the Time
   // Off shell, as today).
-  const accountSetupOnly = isRestrictedToAccountSetupOnly(seesPanel);
+  const accountSetupOnly = shouldRenderAccountSetupSplash({ sees: seesPanel, viewAsActive: !!(canViewAsRole && viewAsRole) });
 
   // Route-panel permission guard (Panel Readiness triage, 2026-12-13) — every routePanel===
   // render site below is gated at the CLICK path (onOpenModal's perm(...)&&goRoute(...)), but

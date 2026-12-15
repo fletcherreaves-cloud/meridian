@@ -466,7 +466,8 @@ export const DEFAULT_ROLES = applyTierPreset([
   // signup gets (`profiles.role default 'manager'`), so deleting it is a real lockout risk for
   // anyone still on that default, not a cosmetic choice; it now can't be deleted from the UI,
   // same protection every other system role already has.
-  { id: 'manager',         label: 'Manager',          level: 7, color: '#22c55e', system: true, permissions: MANAGER_PERMS, 
+  { id: 'manager',         label: 'Manager',          level: 7, color: '#22c55e', system: true, permissions: MANAGER_PERMS, enabledBundles: ['B24'],  // FAIL CLOSED: a tenant-less sign-up cannot read org_config, so it runs on THIS list -- it must see only the Account Setup splash, never the legacy 83-panel template
+    
     description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data).' },
   // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
   // judgment-call flag on its permission template). level:7 -- outside the store/district
@@ -668,6 +669,24 @@ const KNOWN_STALE_VALUES = [
   { id: 'manager', field: 'description', from: undefined,
     to: "Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data)." },
 ];
+// The new-sign-up role fails CLOSED (v6.162 review). `manager` is the role of every uninvited sign-up, and a sign-up with a NULL
+// tenant cannot read org_config at all, so its role list is whatever the client falls back to. Two persisted shapes would
+// otherwise hand that person real panels, so both are normalized to the Account Setup bundle on every load:
+//   - no `enabledBundles` at all (a list saved before the bundle model): the legacy manager template shows ~83 panels, Time Off
+//     included, and the splash would never render;
+//   - the superseded owner decision "manager = Time Off + Help" (B3 + B16, in either order).
+// A manager an admin DELIBERATELY gave some other bundle list is left alone (this only catches those two exact shapes).
+const SIGNUP_ROLE_ID = 'manager';
+const SIGNUP_BUNDLES = ['B24'];
+export function reconcileSignupRoleBundles(roles) {
+  return roles.map(r => {
+    if (!r || r.id !== SIGNUP_ROLE_ID) return r;
+    const have = r.enabledBundles;
+    const missing = !('enabledBundles' in r) || have === undefined;
+    const superseded = Array.isArray(have) && have.length === 2 && have.includes('B3') && have.includes('B16');
+    return (missing || superseded) ? { ...r, enabledBundles: [...SIGNUP_BUNDLES] } : r;
+  });
+}
 export function reconcileKnownStaleValues(roles) {
   return roles.map(r => {
     let next = r;
@@ -720,7 +739,7 @@ export function buildBundleMigration(persisted, { force = false } = {}) {
 // The load-time normalization every persisted role list goes through (getOrgRoles / syncOrgRolesFromSupabase), as
 // one function so the migration script can see a live list exactly the way the app will.
 export function normalizeOrgRoles(list) {
-  return mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(list)))));
+  return reconcileSignupRoleBundles(mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(list))))));
 }
 
 export function getOrgRoles() {
@@ -728,7 +747,7 @@ export function getOrgRoles() {
     const raw = localStorage.getItem(ORG_ROLES_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length) return mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(parsed)))));
+      if (Array.isArray(parsed) && parsed.length) return normalizeOrgRoles(parsed);
     }
   } catch {}
   return DEFAULT_ROLES.map(r => ({ ...r, permissions: { ...r.permissions } }));
@@ -743,7 +762,7 @@ export async function syncOrgRolesFromSupabase(sb) {
   try {
     const { data } = await sb.from('org_config').select('data').eq('key', 'org_roles').maybeSingle();
     if (data?.data && Array.isArray(data.data) && data.data.length) {
-      const merged = mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(data.data)))));
+      const merged = normalizeOrgRoles(data.data);
       saveOrgRoles(merged);
       return merged;
     }

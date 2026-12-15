@@ -32,8 +32,10 @@ const { AppSidebar } = await import('../app/shell.js');
 const { AdminPanel } = await import('../views/admin.js');
 
 // DEFAULT_ROLES deliberately carry NO enabledBundles (bundle mode is opt-in per PERSISTED role -- see the
-// 'inert until migrated' describe below). The bundle model under test is the migration's own output.
-const LEGACY = DEFAULT_ROLES;
+// 'inert until migrated' describe below) with ONE exception: `manager` (the role of every uninvited sign-up) fails closed on
+// ['B24'], because a tenant-less sign-up cannot read org_config and runs on DEFAULT_ROLES. LEGACY here is the pre-bundle
+// baseline, so the manager's bundle list is stripped. The bundle model under test is the migration's own output.
+const LEGACY = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
 const roles = buildBundleMigration(DEFAULT_ROLES);
 const sees = (roleId, id, extra = {}) => canSeePanel(PANEL_BY_ID[id], { roleId, roles, ...extra });
 const visibleIds = (roleId, extra = {}) => PANELS.filter(p => canSeePanel(p, { roleId, roles, ...extra })).map(p => p.id).sort();
@@ -355,8 +357,11 @@ describe('Roles & Permissions screen + Settings tab (real consumers)', () => {
 });
 
 describe('inert until migrated (review item B)', () => {
-  it('DEFAULT_ROLES carry no enabledBundles: every built-in role is on the legacy model out of the box', () => {
-    for (const r of DEFAULT_ROLES) expect(usesBundles(r), r.id).toBe(false);
+  it('DEFAULT_ROLES carry no enabledBundles -- except manager, which fails closed on the Account Setup bundle only', () => {
+    for (const r of DEFAULT_ROLES) {
+      if (r.id === 'manager') { expect(r.enabledBundles).toEqual(['B24']); continue; }
+      expect(usesBundles(r), r.id).toBe(false);
+    }
   });
   it('a role ABSENT from a persisted org_roles (appended by mergeMissingDefaultRoles) is legacy, not bundle mode', () => {
     const persisted = LEGACY.filter(r => !['maintenance', 'it_tech', 'people_training', 'store_support', 'office_staff'].includes(r.id));

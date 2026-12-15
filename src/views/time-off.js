@@ -71,7 +71,8 @@ import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/t
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
 import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
-import { updateProfileAsAdmin, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
+import { realLocs, isNoStoresScope, singleRealLoc, NO_STORES_LOC } from '../engine/accessible-locs.js';
+import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -332,7 +333,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   const [requestOpen, setRequestOpen] = useState(false);
   const saveTimer = useRef(null);
 
-  const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
+  const loc = singleRealLoc(me?.accessible_locs) ? unpadLoc(singleRealLoc(me.accessible_locs)) : null;
   const myYear = YEAR();
   // Every real bucket this person actually has a balance row for -- never a hardcoded
   // vacation+PTO pair. `unpaid` is excluded: per this app's own documented design (schema-time-
@@ -1267,7 +1268,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
   const month = useMemo(() => teamCalendarMonth({ year: viewY, month: viewM, requests, blackouts }), [viewY, viewM, requests, blackouts]);
   const todayDk = dKey(today);
   const monthLabel = new Date(viewY, viewM - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const scopeLabel = me?.accessible_locs?.length === 1 ? sName(unpadLoc(me.accessible_locs[0])) : 'All locations you can see';
+  const scopeLabel = singleRealLoc(me?.accessible_locs) ? sName(unpadLoc(singleRealLoc(me.accessible_locs))) : (isNoStoresScope(me?.accessible_locs) ? 'No stores assigned yet' : 'All locations you can see');
 
   // Leading/trailing overflow days from the adjacent months -- the engine (teamCalendarMonth)
   // only returns real cells for the viewed month; the mockup wants the grayed, non-interactive
@@ -1648,7 +1649,10 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
     const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
     if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
   }
-  const stageRes = await stagePendingInvite({
+  // Existing account: apply directly (a staged invite is only ever read when an account is first created).
+  const existing = await applyInviteToExistingProfile(supabase, email, { role, accessibleLocs, positionTag });
+  if (existing.existing && existing.error) return { ok: false, msg: `Could not apply role/stores to their existing account (${existing.error.message}) -- nothing was changed and no sign-in link was sent.` };
+  const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
     email, role, accessibleLocs, positionTag,
     accessType: timeOffOnly === undefined ? undefined : (timeOffOnly ? 'timeoff_only' : 'full'),
     grantAdmin, superAdmin, createdBy, stagedGrant,
@@ -1662,19 +1666,21 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: `Sign-in link sent to ${email}. Role/store locked in.` };
+  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: existing.existing ? `Sign-in link sent to ${email}. ${existing.note}${tenantNote(existing)}` : `Sign-in link sent to ${email}. Role/store locked in.` };
 
-  await new Promise(r => setTimeout(r, 1500));
+  if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
   const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
   if (findErr || !prof?.id) {
     return { ok: true, msg: `Sign-in link sent to ${email}. Their account hasn't shown up here yet -- apply ` +
       (timeOffOnly ? '"Time Off only" ' : '') + (timeOffOnly && grantAdmin ? 'and Time Off Admin ' : grantAdmin ? 'Time Off Admin ' : '') +
       'from their Users row once it appears.' };
   }
-  let note = `Sign-in link sent to ${email}.`;
+  let note = `Sign-in link sent to ${email}.` + (existing.existing ? ' ' + existing.note + tenantNote(existing) : '');
   if (timeOffOnly) {
     const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited from Employee Roster, Time Off only' });
-    const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+    const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
+    const overrideErr = ovRes.error;
+    note += tenantNote(ovRes);
     note += overrideErr
       // "🧩 Panel Access" is now is_developer-gated (2026-12-10) and may not be visible to
       // whoever is reading this message -- naming a specific button they might not have access
@@ -1683,7 +1689,9 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
       : ' Time Off only lockdown applied.';
   }
   if (grantAdmin) {
-    const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+    const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+    const grantErr = grRes.error;
+    note += tenantNote(grRes);
     note += grantErr
       ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
       : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
@@ -2203,7 +2211,14 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
     const emailTrim = email.trim();
     const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree);
 
-    const stageRes = await stagePendingInvite({
+    const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
+      role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
+    if (existing.existing && existing.error) {
+      setMsg(`Could not apply role/stores to their existing account (${existing.error.message}) -- nothing was changed and no invite was sent.`);
+      setSaving(false);
+      return;
+    }
+    const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
       email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
       accessType: access, grantAdmin, superAdmin, createdBy,
     });
@@ -2218,9 +2233,11 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
     });
     if (inviteErr) { setMsg('Could not send invite: ' + inviteErr.message); setSaving(false); return; }
 
-    let applyNote = 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.';
+    let applyNote = existing.existing
+      ? existing.note + tenantNote(existing)
+      : 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.';
     if (access === 'timeoff_only' || grantAdmin) {
-      await new Promise(r => setTimeout(r, 1500));
+      if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
       const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
       if (findErr || !prof?.id) {
         applyNote += ' Their account hasn’t shown up here yet -- apply ' +
@@ -2229,7 +2246,9 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
       } else {
         if (access === 'timeoff_only') {
           const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users, Time Off only' });
-          const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+          const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
+          const overrideErr = ovRes.error;
+          applyNote += tenantNote(ovRes);
           // "🧩 Panel Access" is now is_developer-gated (2026-12-10) -- naming a button whoever
           // is reading this may not have access to would be more misleading than naming none.
           applyNote += overrideErr
@@ -2237,7 +2256,9 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
             : ` Time Off only lockdown applied (${rows.length} panel rules).`;
         }
         if (grantAdmin) {
-          const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grantErr = grRes.error;
+          applyNote += tenantNote(grRes);
           applyNote += grantErr
             ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
             : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
@@ -2433,8 +2454,8 @@ export function TimeOffProfileScreen({ me, onBack }) {
     });
   }
 
-  const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
-  const storeLabel = loc ? sName(loc) : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch');
+  const loc = singleRealLoc(me?.accessible_locs) ? unpadLoc(singleRealLoc(me.accessible_locs)) : null;
+  const storeLabel = loc ? sName(loc) : (isNoStoresScope(me?.accessible_locs) ? 'No stores assigned yet' : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch'));
 
   const chain = useMemo(() => {
     if (loadError) return null;
@@ -3304,8 +3325,10 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
   const current = profiles.find(p => p.id === row.personId);
   const [role, setRole] = useState(current?.role || row.role || 'manager');
   const currentLocs = current?.accessible_locs;
+  // A zero-store profile (['__none__']) seeds an EMPTY multi selection -- never the sentinel as a "store", and never 'all'.
   const [locValue, setLocValue] = useState(
-    currentLocs && currentLocs.length ? { level: 'multi', ids: currentLocs.map(unpadLoc) } : { level: 'all', id: null }
+    isNoStoresScope(currentLocs) ? { level: 'multi', ids: [] }
+      : currentLocs && currentLocs.length ? { level: 'multi', ids: currentLocs.map(unpadLoc) } : { level: 'all', id: null }
   );
   const customGroups = useCustomLocationGroups();
   // Position tag (owner ask, 2026-12-08) -- independent of `role` (which drives permission
@@ -3318,8 +3341,16 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
 
   async function save() {
     setSaving(true); setMsg('');
-    const accessLocs = locValue.level === 'all' ? null
-      : locValue.level === 'multi' ? (locValue.ids.length ? locValue.ids : null)
+    // A person who is zero-store today and still has nothing selected stays zero-store (writing null would widen them to ALL
+    // stores). Giving them a real role while leaving them with no stores is allowed but must be an explicit, confirmed choice.
+    const staysZeroStore = isNoStoresScope(currentLocs) && locValue.level === 'multi' && realLocs(locValue.ids).length === 0;
+    if (staysZeroStore && role !== 'manager'
+        && !(typeof window !== 'undefined' && window.confirm('This person will have NO stores -- they will be able to sign in as ' + role + ' but see no store data. Save anyway?'))) {
+      setSaving(false); setMsg('Not saved -- pick at least one store, or confirm to save with no stores.'); return;
+    }
+    const accessLocs = staysZeroStore ? [NO_STORES_LOC]
+      : locValue.level === 'all' ? null
+      : locValue.level === 'multi' ? (realLocs(locValue.ids).length ? realLocs(locValue.ids) : null)
       : locationSelectorLocs(locValue, _locTree);
     const { error, tenantError } = await updateProfileAsAdmin(supabase, row.personId,
       { role, accessible_locs: accessLocs, position_tag: positionTag.trim() || null });
@@ -4851,7 +4882,7 @@ function _bestOverlapGroup(locs, groupsMap) {
 //   - A null/empty-loc profile (VP/owner/admin -- org-wide) resolves nothing; callers fall back to
 //     the tier's own first entry, same as the "no single natural default" case this was built for.
 export function viewerOwnLocationScope(me, tree) {
-  const locs = (me?.accessible_locs || []).map(unpadLoc).filter(Boolean);
+  const locs = (realLocs(me?.accessible_locs) || []).map(unpadLoc).filter(Boolean);
   if (!locs.length || !tree) return { state: null, patch: null, store: null, operator: null, do: null, om: null };
   const store = locs.length === 1 ? locs[0] : null;
   const state = INV_ORG_COORDS[locs[0]]?.state || null;
@@ -8086,7 +8117,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     if (prof) {
       setPersonModal({
         key: prof.id, personId: prof.id, personKey: prof.person || null, name: prof.name || prof.email || rowOrId,
-        role: prof.role || null, loc: prof.accessible_locs?.length === 1 ? unpadLoc(prof.accessible_locs[0]) : null,
+        role: prof.role || null, loc: singleRealLoc(prof.accessible_locs) ? unpadLoc(singleRealLoc(prof.accessible_locs)) : null,
         email: prof.email || null, lifelenzStatus: null,
       });
       return;

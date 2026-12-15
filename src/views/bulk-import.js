@@ -38,7 +38,7 @@ import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
   markPendingInviteSent,
 } from '../lib/supabase.js';
-import { updateProfileAsAdmin, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
+import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
   parseInviteCsv, classifySeedRow, buildProfileEmailMap, buildPendingEmailMap,
@@ -339,6 +339,16 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
         next[i] = error ? { ...row, stageStatus: 'error', stageError: error.message } : { ...row, stageStatus: 'updated', stageError: null };
         error ? failed++ : updated++;
       } else {
+        // The profile map the row was classified against can be stale or miss an email-case variant: ask the database. An
+        // email that already has an account never reads a staged invite, so it is updated directly instead.
+        const ex = await applyInviteToExistingProfile(supabase, row.email, {
+          role: row.role, accessibleLocs, positionTag: row.positionTag || null });
+        if (ex.existing) {
+          const err = ex.error ? ex.error.message : (ex.tenantError ? TENANT_ADOPT_FAIL_NOTE + ex.tenantError : null);
+          next[i] = err ? { ...row, stageStatus: 'error', stageError: err } : { ...row, stageStatus: 'updated', stageError: null };
+          err ? failed++ : updated++;
+          continue;
+        }
         const res = await stagePendingInvite({
           email: row.email, role: row.role, accessibleLocs, positionTag: row.positionTag || null,
           accessType: row.accessType, createdBy,
@@ -380,8 +390,9 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
         const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
         if (prof?.id) {
           const overrideRows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited via Bulk Import, Time Off only' });
-          const { error: ovErr } = await savePanelAccessOverridesBatch(supabase, overrideRows);
-          msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.';
+          const ovRes = await savePanelAccessOverridesBatch(supabase, overrideRows);
+          const ovErr = ovRes.error;
+          msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.' + tenantNote(ovRes);
         } else {
           msgs[email] += ' Their account hasn’t shown up here yet — apply “Time Off only” from their Users row once it appears.';
         }

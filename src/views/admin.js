@@ -1,7 +1,8 @@
 // @ts-nocheck
 import * as React from 'react';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
-import { updateProfileAsAdmin, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
+import { realLocs, isNoStoresScope, locsToPersist } from '../engine/accessible-locs.js';
+import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
 import {
@@ -132,11 +133,12 @@ function UserPanelAccessModal({ user, orgRoles, onClose }) {
     setApplyingLockdown(true); setLockdownMsg('');
     try {
       const rows = buildTimeOffOnlyOverrideRows(user.id, { note: 'Applied via Admin > Users > 🧩 Panel Access' });
-      const { error } = await savePanelAccessOverridesBatch(supabase, rows);
+      const res = await savePanelAccessOverridesBatch(supabase, rows);
+      const { error } = res;
       if (error) { setLockdownMsg(`Could not apply lockdown: ${error}`); return; }
       setPending({}); // any unsaved per-panel edits are superseded by the real written state
       reload();
-      setLockdownMsg(`Applied — ${rows.length} panel rules written.`);
+      setLockdownMsg(`Applied — ${rows.length} panel rules written.` + tenantNote(res));
     } finally {
       setApplyingLockdown(false);
     }
@@ -191,10 +193,11 @@ function UserPanelAccessModal({ user, orgRoles, onClose }) {
             if (error) throw new Error(error);
           }
         } else {
-          const { error } = await savePanelAccessOverride(supabase, {
+          const res = await savePanelAccessOverride(supabase, {
             scope_type: 'user', scope_id: user.id, panel_id: panelId, mode, note: null,
           });
-          if (error) throw new Error(error);
+          if (res.error) throw new Error(res.error);
+          if (res.tenantError) throw new Error(TENANT_ADOPT_FAIL_NOTE + res.tenantError);
         }
       }
       setPending({});
@@ -360,12 +363,13 @@ export function UserProfileReportModal({ user, orgRoles, userRole, onClose }) {
   const locs = Array.isArray(user.accessible_locs) ? user.accessible_locs : null;
   let scopeLabel;
   if (user.role === 'admin' || user.role === 'owner') scopeLabel = 'All stores (role bypasses accessible_locs)';
+  else if (isNoStoresScope(locs)) scopeLabel = 'No stores assigned yet (zero-store sign-up)';
   else if (!locs || !locs.length) scopeLabel = 'All stores (no accessible_locs restriction set)';
   else {
-    const locSet = new Set(locs.map(String));
+    const locSet = new Set(realLocs(locs).map(String));
     const patchMatch = Object.entries(supervisorGroups()).find(([, patchLocs]) =>
       patchLocs.length === locSet.size && patchLocs.every(l => locSet.has(String(l))));
-    const names = locs.map(l => STORE_NAMES[l] || l);
+    const names = realLocs(locs).map(l => STORE_NAMES[l] || l);
     scopeLabel = (patchMatch ? `${patchMatch[0]}'s patch — ` : '') + names.join(', ');
   }
 
@@ -528,13 +532,16 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
 
   const saveLocs = async (userId, locs) => {
     setSavingLocsFor(userId);
+    // locsToPersist: never writes the zero-store sentinel next to real stores, and an EMPTY save for a zero-store person stays
+    // zero-store instead of silently becoming null (= ALL stores).
+    const persist = locsToPersist(locs, users.find(u => u.id === userId)?.accessible_locs);
     const { error: err, tenantError } = await updateProfileAsAdmin(supabase, userId,
-      { accessible_locs: locs.length ? locs : null });
+      { accessible_locs: persist });
     setSavingLocsFor(null);
     if (err) { alert('Location update failed: ' + err.message); return; }
     if (tenantError) alert(TENANT_ADOPT_FAIL_NOTE + tenantError);
     setUsers(prev => prev.map(u => u.id === userId
-      ? { ...u, accessible_locs: locs.length ? locs : null } : u));
+      ? { ...u, accessible_locs: persist } : u));
     setLocsModalUser(null);
   };
 
@@ -607,8 +614,10 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
           'No users yet. Send an invite above to get started.'),
       !loading&&!error&&users.map((user,idx) => {
         const roleObj   = sortedRoles.find(r=>r.id===user.role);
-        const locCount  = (user.accessible_locs||[]).length;
-        const locsDisplay = locCount === 1 ? STORE_NAMES[user.accessible_locs[0]] || user.accessible_locs[0]
+        const _realLocs = realLocs(user.accessible_locs) || [];
+        const locCount  = _realLocs.length;
+        const locsDisplay = isNoStoresScope(user.accessible_locs) ? '0 stores — none assigned yet'
+          : locCount === 1 ? STORE_NAMES[_realLocs[0]] || _realLocs[0]
           : locCount > 1 ? locCount + ' stores' : '';
         const isEditingPerson = editingPerson[user.id] !== undefined;
         const isSavingPerson  = savingPerson[user.id];
@@ -891,7 +900,16 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
     const emailTrim = email.trim();
     const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, ALL_LOCS_TREE);
 
-    const stageRes = await stagePendingInvite({
+    // An email that ALREADY has an account never reads a staged invite (handle_new_user() only runs on account creation), so
+    // the role/stores go straight onto that profile instead of into a pending_invites row nobody will ever consume.
+    const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
+      role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
+    if (existing.existing && existing.error) {
+      setSaving(false);
+      setSendError(`Could not apply role/stores to their existing account (${existing.error.message}) — nothing was changed and no invite was sent.`);
+      return;
+    }
+    const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
       email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
       accessType, grantAdmin, superAdmin,
     });
@@ -912,9 +930,11 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
     // only / Time Off Admin / Super Admin are NOT trigger-applied (panel-id/table knowledge lives
     // in JS, not SQL -- see buildTimeOffOnlyOverrideRows' own header comment) -- same short
     // post-send poll-then-write Time Off's own AddUserManuallyModal already uses.
-    let note = 'Role, store and position tag are locked in — no further action needed.';
+    let note = existing.existing
+      ? existing.note + tenantNote(existing)
+      : 'Role, store and position tag are locked in — no further action needed.';
     if (accessType === 'timeoff_only' || grantAdmin) {
-      await new Promise(r => setTimeout(r, 1500));
+      if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
       const { data: prof } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
       if (!prof?.id) {
         note += ' Their account hasn’t shown up here yet — apply ' +
@@ -923,16 +943,18 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
       } else {
         if (accessType === 'timeoff_only') {
           const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Admin > Users invite wizard, Time Off only' });
-          const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+          const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
+          const overrideErr = ovRes.error;
           note += overrideErr
             ? ` Time Off only lockdown could not be saved (${overrideErr}) — apply it from their Users row (🧩 Panel Access).`
-            : ` Time Off only lockdown applied (${rows.length} panel rules).`;
+            : ` Time Off only lockdown applied (${rows.length} panel rules).` + tenantNote(ovRes);
         }
         if (grantAdmin) {
-          const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grantErr = grRes.error;
           note += grantErr
             ? ` Time Off Admin could not be granted automatically (${grantErr}).`
-            : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+            : (superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.') + tenantNote(grRes);
         }
       }
     }
@@ -1086,7 +1108,9 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
 // stacking a patch add onto an existing single-store grant is additive, matching "not just
 // access to other stores but access to a whole patch."
 export function LocationsEditorModal({ user, saving, onClose, onSave }) {
-  const [selected, setSelected] = useState(() => new Set(user.accessible_locs || []));
+  // The zero-store sentinel is never a checkbox: it seeds an EMPTY selection (and saving empty keeps the person at zero stores).
+  const zeroStore = isNoStoresScope(user.accessible_locs);
+  const [selected, setSelected] = useState(() => new Set(realLocs(user.accessible_locs) || []));
   const [patchPick, setPatchPick] = useState('');
 
   const byState = React.useMemo(() => {
@@ -1118,7 +1142,7 @@ export function LocationsEditorModal({ user, saving, onClose, onSave }) {
     onClose, maxWidth: 560, scroll: true,
     footer: div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' } },
       span({ style: { fontSize: 11, color: TEXT3 } },
-        selected.size ? selected.size + ' store' + (selected.size === 1 ? '' : 's') + ' selected' : 'No stores selected — blank means ALL stores'),
+        selected.size ? selected.size + ' store' + (selected.size === 1 ? '' : 's') + ' selected' : (zeroStore ? '0 stores selected — this person keeps no store access' : 'No stores selected — blank means ALL stores')),
       div({ style: { display: 'flex', gap: 8 } },
         btn({ onClick: onClose, style: { padding: '7px 14px', background: 'none', color: TEXT3, border: `1px solid ${BDR}`, borderRadius: R, fontSize: 12, cursor: 'pointer' } }, 'Cancel'),
         btn({ onClick: () => onSave([...selected]), disabled: saving,

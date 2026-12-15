@@ -44,3 +44,19 @@ export function describeStoreScope(locs, { total, nameOf } = {}) {
     note: 'No store restriction is set on your account — you see every store this role’s permissions allow.',
   };
 }
+
+// The lone REAL store of a single-store profile, else null (sentinel never counts as a store).
+export function singleRealLoc(locs) {
+  const real = realLocs(locs);
+  return real && real.length === 1 ? real[0] : null;
+}
+
+// What to write to profiles.accessible_locs when an admin saves a store selection. `current` = what the profile holds today.
+//   real stores selected       -> exactly those (a sentinel is NEVER persisted next to real stores)
+//   nothing selected, person is zero-store today -> stay zero-store (an empty save must never widen them to ALL stores)
+//   nothing selected otherwise -> null (the editor's documented "blank = all stores")
+export function locsToPersist(selected, current) {
+  const real = realLocs(Array.isArray(selected) ? selected : []);
+  if (real.length) return real;
+  return isNoStoresScope(current) ? [NO_STORES_LOC] : null;
+}

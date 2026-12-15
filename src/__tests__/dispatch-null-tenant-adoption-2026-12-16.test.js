@@ -15,23 +15,24 @@ import path from 'node:path';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const ADMIN_ID = 'admin-1', ADMIN_TENANT = 'tenant-of-the-acting-admin';
-let table, calls, failTenantWrite;
+let table, calls, failTenantWrite, touched, silentTenantBlock;
 const rowsMatching = (q) => table.filter(r =>
   q.eq.every(([c, v]) => r[c] === v) && q.isNull.every(c => r[c] == null));
 
 function makeClient() {
   return {
     auth: { getUser: async () => ({ data: { user: { id: ADMIN_ID } } }), getSession: async () => ({ data: { session: null } }),
-      signOut: async () => ({}) },
+      signOut: async () => ({}), signInWithOtp: async () => ({ error: null }) },
     rpc: async () => ({ data: null, error: null }),
     from(tbl) {
       const q = { tbl, op: 'select', patch: null, eq: [], isNull: [], wantRows: false, single: false };
       const run = async () => {
-        if (tbl !== 'profiles') return { data: q.single ? null : [], error: null };
+        if (tbl !== 'profiles') { touched.push(tbl + ':' + q.op + (q.patch ? ':w' : '')); return { data: q.single ? null : (q.op === 'upsert' ? [{ id: 'x' }] : []), error: null }; }
         if (q.op === 'update') {
           const hit = rowsMatching(q);
           calls.push({ patch: { ...q.patch }, id: (q.eq.find(([c]) => c === 'id') || [])[1], guarded: q.isNull.includes('tenant_id'), matched: hit.length });
           if ('tenant_id' in q.patch && failTenantWrite) return { data: null, error: { message: 'rls: tenant_id not writable' } };
+          if ('tenant_id' in q.patch && silentTenantBlock) return { data: [], error: null };   // RLS-filtered: no error, zero rows
           hit.forEach(r => Object.assign(r, q.patch));
           return { data: q.wantRows ? hit.map(r => ({ id: r.id })) : null, error: null };
         }
@@ -41,6 +42,7 @@ function makeClient() {
       const api = new Proxy({}, { get(_, k) {
         if (k === 'then') return (res, rej) => run().then(res, rej);
         if (k === 'update') return (p) => { q.op = 'update'; q.patch = p; return api; };
+        if (k === 'upsert' || k === 'insert') return (p) => { q.op = 'upsert'; q.patch = p; return api; };
         if (k === 'select') return () => { if (q.op === 'update') q.wantRows = true; return api; };
         if (k === 'eq') return (c, v) => { q.eq.push([c, v]); return api; };
         if (k === 'is') return (c, v) => { if (v === null) q.isNull.push(c); return api; };
@@ -59,12 +61,18 @@ vi.mock('../lib/supabase.js', async (importOriginal) => ({
 }));
 const { AdminPanel } = await import('../views/admin.js');
 const { updateProfileAsAdmin, adoptNullTenant } = await import('../lib/profile-tenant.js');
-const { DEFAULT_ROLES } = await import('../engine/permissions.js');
+const { DEFAULT_ROLES, normalizeOrgRoles, canSeePanel, getOrgRoles, buildBundleMigration } = await import('../engine/permissions.js');
+const { sendRosterInvite, RoleStoresEditModal } = await import('../views/time-off.js');
+const { LocationsEditorModal } = await import('../views/admin.js');
+const { savePanelAccessOverridesBatch, savePanelAccessOverride } = await import('../lib/supabase.js');
+const { buildTimeOffOnlyOverrideRows } = await import('../engine/permissions.js');
+const { PANELS, PANEL_BY_ID, shouldRenderAccountSetupSplash, roleAfterProfileRead, isRestrictedToAccountSetupOnly } = await import('../app/panel-registry.js');
+const { locsToPersist, singleRealLoc } = await import('../engine/accessible-locs.js');
 const h = React.createElement;
 
 let root, container, alerts;
 beforeEach(() => {
-  failTenantWrite = false; calls = []; alerts = [];
+  failTenantWrite = false; silentTenantBlock = false; calls = []; alerts = []; touched = [];
   table = [
     { id: ADMIN_ID, role: 'admin', tenant_id: ADMIN_TENANT, email: 'admin@x.test', name: 'Admin', created_at: '2026-01-01' },
     { id: 'new-1', role: 'manager', tenant_id: null, accessible_locs: ['__none__'], email: 'new@x.test', name: 'New Signup', created_at: '2026-12-15' },
@@ -136,12 +144,14 @@ describe('updateProfileAsAdmin / adoptNullTenant (the helper every admin role/st
   it('an acting admin whose OWN tenant is null adopts nobody (no guessed/hardcoded tenant)', async () => {
     table.find(r => r.id === ADMIN_ID).tenant_id = null;
     const r = await updateProfileAsAdmin(client, 'new-1', { role: 'gm' });
-    expect(r).toMatchObject({ error: null, adopted: false });
+    // never reported as success: the person is still locked out, and the admin is told why
+    expect(r.error).toBeNull();
+    expect(r.tenantError).toMatch(/no tenant to give/);
     expect(table.find(x => x.id === 'new-1').tenant_id).toBeNull();
     expect((await adoptNullTenant(client, 'new-1')).skipped).toBe('no-admin-tenant');
   });
   it('a failed role update returns the error and never reaches the tenant write', async () => {
-    const bad = { ...client, from: (t) => { const b = client.from(t); return new Proxy(b, { get: (o, k) => k === 'update' ? () => ({ eq: async () => ({ error: { message: 'boom' } }) }) : o[k] }); } };
+    const bad = { ...client, from: (t) => { const b = client.from(t); return new Proxy(b, { get: (o, k) => k === 'update' ? () => ({ eq: () => ({ select: async () => ({ error: { message: 'boom' } }) }) }) : o[k] }); } };
     const r = await updateProfileAsAdmin(bad, 'new-1', { role: 'gm' });
     expect(r.error.message).toBe('boom');
     expect(calls).toEqual([]);
@@ -228,5 +238,219 @@ describe('a profile whose accessible_locs is [\'__none__\'] (uninvited sign-up) 
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
     await act(async () => { root.render(h(AccountSetupPanel, { standalone: true })); });
     expect(container.textContent).toContain(ACCOUNT_SETUP_HEADLINE);
+  });
+});
+
+
+// ── v6.162 review rework ─────────────────────────────────────────────────────────────────────────────
+describe('item 1: success is never claimed while the person is still tenant-less', () => {
+  it('a first write that matches NO row is an error (PostgREST reports a zero-row update as success)', async () => {
+    const r = await updateProfileAsAdmin(client, 'nobody', { role: 'gm' });
+    expect(r.error.message).toMatch(/No profile row was updated/);
+  });
+  it('an adoption RLS silently filters (no error, zero rows) is caught by the re-read and surfaced as tenantError', async () => {
+    silentTenantBlock = true;
+    const r = await updateProfileAsAdmin(client, 'new-1', { role: 'gm' });
+    expect(r.error).toBeNull();
+    expect(r.tenantError).toMatch(/still empty/);
+    expect(table.find(x => x.id === 'new-1').role).toBe('gm');          // role landed...
+    expect(table.find(x => x.id === 'new-1').tenant_id).toBeNull();     // ...and the person is NOT reported as set up
+  });
+  it('through the real Admin > Users handler the admin is told (alert) when the tenant silently did not land', async () => {
+    silentTenantBlock = true;
+    await mountAdminUsers();
+    await chooseRole('new@x.test', 'gm');
+    expect(alerts.join(' ')).toMatch(/no tenant/i);
+  });
+});
+
+describe('item 2: the sign-up role fails CLOSED when org_config is unreadable (tenant-less)', () => {
+  const sees = (roles, id) => canSeePanel(PANEL_BY_ID[id], { roleId: 'manager', roles });
+  it('DEFAULT_ROLES (the fallback a tenant-less sign-up runs on) show a manager ONLY the splash -- no Time Off, no legacy template', () => {
+    const visible = PANELS.filter(p => canSeePanel(p, { roleId: 'manager', roles: DEFAULT_ROLES })).map(p => p.id);
+    expect(visible).toEqual(['account-setup']);
+    expect(isRestrictedToAccountSetupOnly(p => canSeePanel(p, { roleId: 'manager', roles: DEFAULT_ROLES }))).toBe(true);
+  });
+  it('a persisted manager with NO enabledBundles (saved before the bundle model) is normalized to the splash on load', () => {
+    const legacy = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
+    expect(PANELS.filter(p => canSeePanel(p, { roleId: 'manager', roles: legacy })).length).toBeGreaterThan(50);   // the leak the reviewer measured
+    const n = normalizeOrgRoles(legacy);
+    expect(n.find(r => r.id === 'manager').enabledBundles).toEqual(['B24']);
+    expect(PANELS.filter(p => canSeePanel(p, { roleId: 'manager', roles: n })).map(p => p.id)).toEqual(['account-setup']);
+  });
+  it('a persisted manager still on the superseded "Time Off + Help" bundles (B3, B16 in either order) is brought to B24', () => {
+    for (const had of [['B3', 'B16'], ['B16', 'B3']]) {
+      const roles = DEFAULT_ROLES.map(r => r.id === 'manager' ? { ...r, enabledBundles: had } : r);
+      expect(normalizeOrgRoles(roles).find(r => r.id === 'manager').enabledBundles).toEqual(['B24']);
+    }
+  });
+  it('a manager an admin DELIBERATELY gave other bundles is left alone, and other roles are untouched', () => {
+    const roles = DEFAULT_ROLES.map(r => r.id === 'manager' ? { ...r, enabledBundles: ['B3', 'B16', 'B1'] } : r);
+    expect(normalizeOrgRoles(roles).find(r => r.id === 'manager').enabledBundles).toEqual(['B3', 'B16', 'B1']);
+    expect(normalizeOrgRoles(DEFAULT_ROLES).find(r => r.id === 'gm')).not.toHaveProperty('enabledBundles');
+  });
+  it('getOrgRoles() normalizes a cached list the same way', () => {
+    const legacy = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
+    localStorage.setItem('mf_org_roles', JSON.stringify(legacy));
+    try { expect(getOrgRoles().find(r => r.id === 'manager').enabledBundles).toEqual(['B24']); }
+    finally { localStorage.removeItem('mf_org_roles'); }
+  });
+  it('a signed-in user whose profile read SUCCEEDED but has no row fails closed to the sign-up role; an errored read keeps the current role', () => {
+    expect(roleAfterProfileRead({ data: { role: 'gm' }, error: null, current: 'admin' })).toBe('gm');
+    expect(roleAfterProfileRead({ data: null, error: null, current: 'admin' })).toBe('manager');
+    expect(roleAfterProfileRead({ data: null, error: { message: '522' }, current: 'admin' })).toBe('admin');
+  });
+});
+
+describe('item 3: every other assignment path adopts the tenant too', () => {
+  it('a person-scoped panel override (single and batch -- the Time Off only lockdown) adopts the tenant; a role-scoped one does not', async () => {
+    const rows = buildTimeOffOnlyOverrideRows('new-1', { note: 't' });
+    const res = await savePanelAccessOverridesBatch(client, rows);
+    expect(res.tenantError).toBeNull();
+    expect(table.find(x => x.id === 'new-1').tenant_id).toBe(ADMIN_TENANT);
+    table.find(x => x.id === 'new-1').tenant_id = null; calls.length = 0;
+    await savePanelAccessOverride(client, { scope_type: 'role', scope_id: 'gm', panel_id: 'x', mode: 'allow' });
+    expect(calls).toEqual([]);                                           // role scope: nobody to adopt
+    await savePanelAccessOverride(client, { scope_type: 'user', scope_id: 'new-1', panel_id: 'x', mode: 'allow' });
+    expect(table.find(x => x.id === 'new-1').tenant_id).toBe(ADMIN_TENANT);
+  });
+  it('a batch for a person who already has a tenant leaves it alone', async () => {
+    await savePanelAccessOverridesBatch(client, buildTimeOffOnlyOverrideRows('old-1', { note: 't' }));
+    expect(table.find(x => x.id === 'old-1').tenant_id).toBe('tenant-of-someone-else');
+  });
+  it('a batch whose adoption is blocked reports tenantError (never silent success)', async () => {
+    silentTenantBlock = true;
+    const res = await savePanelAccessOverridesBatch(client, buildTimeOffOnlyOverrideRows('new-1', { note: 't' }));
+    expect(res.error).toBeNull();
+    expect(res.tenantError).toMatch(/still empty/);
+  });
+  it('grantTimeOffAdmin adopts the tenant too (pinned at the source: it shares the module-private client, so it is not injectable)', () => {
+    const src = fs.readFileSync('src/lib/supabase.js', 'utf8');
+    const body = src.slice(src.indexOf('export async function grantTimeOffAdmin'), src.indexOf('export async function revokeTimeOffAdmin'));
+    expect(body).toMatch(/adoptNullTenant\(supabase, personId\)/);
+    expect(body).toMatch(/tenantError/);
+  });
+  it('an invite for an email that ALREADY has a profile (sendRosterInvite, the real handler) applies role/stores/tenant to that profile and stages NOTHING', async () => {
+    const res = await sendRosterInvite({ name: 'New Signup', loc: '0003708', personKey: 'k1', preferredEmail: 'new@x.test' },
+      null, { role: 'gm', accessibleLocs: ['0003708'], positionTag: 'GM', timeOffOnly: false, grantAdmin: false });
+    expect(res.ok).toBe(true);
+    expect(touched.some(t => t.startsWith('pending_invites'))).toBe(false);
+    expect(table.find(x => x.id === 'new-1')).toMatchObject({ role: 'gm', accessible_locs: ['0003708'], position_tag: 'GM', tenant_id: ADMIN_TENANT });
+    expect(res.msg).toMatch(/already has an account/);
+    expect(res.msg).not.toMatch(/locked in/);
+  });
+  it('...and an email with NO profile still goes down the staging path (the invite IS consumed on account creation)', async () => {
+    const res = await sendRosterInvite({ name: 'Brand New', loc: '0003708', personKey: 'k2', preferredEmail: 'brand-new@x.test' },
+      null, { role: 'gm', accessibleLocs: ['0003708'], timeOffOnly: false });
+    expect(res.msg).toMatch(/stage role\/store|locked in/);
+  });
+  it('a failed apply on an existing profile does not send the link and says nothing changed', async () => {
+    table.find(x => x.id === 'new-1').id = 'unwritable';     // read finds the email, write matches no row
+    const realFrom = client.from.bind(client);
+    client.from = (t) => { const b = realFrom(t); return t === 'profiles' ? new Proxy(b, { get: (o, k) => k === 'update' ? () => ({ eq: () => ({ select: async () => ({ data: [], error: null }) }) }) : o[k] }) : b; };
+    const res = await sendRosterInvite({ name: 'X', loc: '0003708', personKey: 'k3', preferredEmail: 'new@x.test' }, null, { role: 'gm', accessibleLocs: ['0003708'], timeOffOnly: false });
+    expect(res.ok).toBe(false);
+    expect(res.msg).toMatch(/nothing was changed/);
+  });
+  it('the other three invite surfaces (Admin invite wizard, Time Off Add User Manually, Bulk Import non-profile rows) ask first', () => {
+    const src = (f) => fs.readFileSync('src/views/' + f, 'utf8');
+    for (const f of ['admin.js', 'time-off.js', 'bulk-import.js']) expect(src(f)).toMatch(/applyInviteToExistingProfile\(supabase,/);
+    const wiz = src('admin.js'); expect(wiz.indexOf('applyInviteToExistingProfile(supabase, emailTrim')).toBeLessThan(wiz.indexOf('await stagePendingInvite({\n      email: emailTrim'));
+    const bulk = src('bulk-import.js'); expect(bulk.indexOf('applyInviteToExistingProfile(supabase, row.email')).toBeLessThan(bulk.indexOf('const res = await stagePendingInvite({'));
+  });
+});
+
+describe('item 4: the zero-store sentinel never shows raw and is never written back next to real stores or widened to ALL', () => {
+  it('locsToPersist: real stores only; an empty save for a zero-store person stays zero-store; empty otherwise = null (all)', () => {
+    expect(locsToPersist(['__none__', '3708'], ['__none__'])).toEqual(['3708']);
+    expect(locsToPersist([], ['__none__'])).toEqual(['__none__']);
+    expect(locsToPersist([], null)).toBeNull();
+    expect(locsToPersist([], ['3708'])).toBeNull();
+    expect(singleRealLoc(['__none__'])).toBeNull();
+    expect(singleRealLoc(['3708'])).toBe('3708');
+  });
+  it('Admin > Users shows "0 stores", not "__none__"/"1 store", and an empty Save through the real modal KEEPS the person at zero stores', async () => {
+    await mountAdminUsers();
+    expect(container.textContent).toContain('0 stores');
+    expect(container.textContent).not.toContain('__none__');
+    const trigger = [...container.querySelectorAll('span')].find(sp => sp.textContent.includes('0 stores — none assigned yet'));
+    await act(async () => { trigger.parentElement.click(); await new Promise(r => setTimeout(r, 20)); });
+    expect(document.body.textContent).toContain('0 stores selected');
+    expect(document.body.textContent).not.toContain('__none__');
+    const save = [...document.body.querySelectorAll('button')].find(b => b.textContent === 'Save');
+    await act(async () => { save.click(); await new Promise(r => setTimeout(r, 30)); });
+    expect(table.find(x => x.id === 'new-1').accessible_locs).toEqual(['__none__']);
+  });
+  it('LocationsEditorModal: the sentinel seeds NO checkbox, and Save hands back only what was ticked', async () => {
+    let saved;
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    await act(async () => { root.render(h(LocationsEditorModal, { user: { name: 'Z', accessible_locs: ['__none__'] }, saving: false, onClose() {}, onSave: (l) => { saved = l; } })); });
+    expect(document.body.querySelectorAll('input[type=checkbox]:checked').length).toBe(0);
+    const box = document.body.querySelector('input[type=checkbox]');
+    await act(async () => { box.click(); });
+    await act(async () => { [...document.body.querySelectorAll('button')].find(b => b.textContent === 'Save').click(); });
+    expect(saved.length).toBe(1);
+    expect(saved).not.toContain('__none__');
+  });
+  it('Time Off "Role & Stores": a role-only save of a zero-store person does NOT write [] / null / a sentinel-with-stores; a real role needs an explicit confirm', async () => {
+    const mountModal = async () => {
+      container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+      await act(async () => { root.render(h(RoleStoresEditModal, { row: { personId: 'new-1', name: 'New Signup', role: 'manager' }, profiles: table, onChanged() {}, onClose() {} })); });
+    };
+    const clickSave = async () => { await act(async () => { [...document.body.querySelectorAll('button')].find(b => b.textContent === 'Save').click(); await new Promise(r => setTimeout(r, 30)); }); };
+    // manager stays manager: no warning needed, sentinel preserved (never widened to null = ALL stores)
+    await mountModal(); await clickSave();
+    expect(table.find(x => x.id === 'new-1').accessible_locs).toEqual(['__none__']);
+    act(() => root.unmount()); container.remove();
+    // real role, no stores picked: declined confirm = nothing written; accepted = sentinel kept, never null
+    const sel = () => document.body.querySelector('select');
+    await mountModal();
+    await act(async () => { sel().value = 'gm'; sel().dispatchEvent(new Event('change', { bubbles: true })); });
+    window.confirm = () => true;
+    const conf = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await clickSave();
+    expect(conf).toHaveBeenCalled(); expect(String(conf.mock.calls[0][0])).toMatch(/NO stores/);
+    expect(table.find(x => x.id === 'new-1').role).toBe('manager');
+    conf.mockReturnValue(true);
+    await clickSave();
+    expect(table.find(x => x.id === 'new-1')).toMatchObject({ role: 'gm', accessible_locs: ['__none__'] });
+    conf.mockRestore();
+  });
+  it('bulk-onboarding and duplicate detection read the sentinel as zero stores', async () => {
+    const { diffAgainstExisting } = await import('../engine/bulk-onboarding.js');
+    const d = diffAgainstExisting({ role: 'gm', accessibleLocs: ['3708'] }, { role: 'manager', accessibleLocs: ['__none__'] }, { storeNames: {} });
+    const scope = d.find(x => x.field === 'accessibleLocs');
+    expect(scope.from).toBe('No stores assigned yet');
+    expect(scope.from).not.toMatch(/__none__/);
+    const { findDuplicateProfiles } = await import('../engine/profile-dedup.js');
+    const a = { id: 'a', name: 'Pat Lee', email: 'p1@x.test', role: 'manager', accessible_locs: ['__none__'] };
+    const b = { id: 'b', name: 'Pat Lee', email: 'p2@x.test', role: 'manager', accessible_locs: ['__none__'] };
+    const pairs = findDuplicateProfiles({ profiles: [a, b], candidates: [] });
+    expect(pairs[0].corroboration.sameStore).toBe(false);   // two unassigned sign-ups do not "share" a store
+    const real = findDuplicateProfiles({ profiles: [{ ...a, accessible_locs: ['3708'] }, { ...b, accessible_locs: ['3708'] }], candidates: [] });
+    expect(real[0].corroboration.sameStore).toBe(true);
+  });
+  it('the person card names the zero-store state, never the sentinel (scope label source)', () => {
+    const s = fs.readFileSync('src/views/admin.js', 'utf8');
+    expect(s).toMatch(/isNoStoresScope\(locs\)\) scopeLabel = 'No stores assigned yet/);
+    expect(s).toMatch(/realLocs\(locs\)\.map\(l => STORE_NAMES\[l\] \|\| l\)/);
+  });
+});
+
+describe('items 5 + 6: the splash decision is one exported pure function; "View as Manager" never gets a no-exit splash', () => {
+  const managerSees = (p) => canSeePanel(p, { roleId: 'manager', roles: DEFAULT_ROLES });
+  it('a real manager gets the splash', () => expect(shouldRenderAccountSetupSplash({ sees: managerSees, viewAsActive: false })).toBe(true));
+  it('an admin previewing "View as Manager" does NOT (the splash has no top bar, hence no exit); the normal shell renders', () => {
+    expect(shouldRenderAccountSetupSplash({ sees: managerSees, viewAsActive: true })).toBe(false);
+  });
+  it('no panels, a non-manager, junk input: never a splash', () => {
+    expect(shouldRenderAccountSetupSplash({ sees: () => false })).toBe(false);
+    expect(shouldRenderAccountSetupSplash({ sees: (p) => canSeePanel(p, { roleId: 'gm', roles: buildBundleMigration(DEFAULT_ROLES) }) })).toBe(false);
+    expect(shouldRenderAccountSetupSplash()).toBe(false);
+  });
+  it('App.js calls the exported function with the real viewAs flag (not a re-implemented condition)', () => {
+    const app = fs.readFileSync('src/app/App.js', 'utf8');
+    expect(app).toMatch(/shouldRenderAccountSetupSplash\(\{ sees: seesPanel, viewAsActive: !!\(canViewAsRole && viewAsRole\) \}\)/);
+    expect(app).toMatch(/roleAfterProfileRead\(\{ data, error: profErr/);
   });
 });
