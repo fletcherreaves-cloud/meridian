@@ -299,6 +299,143 @@ export function parseLocationSelectorOptionValue(raw) {
   return i < 0 ? { level: 'all', id: null } : { level: raw.slice(0, i), id: raw.slice(i + 1) };
 }
 
+// ── Collapsed (popover) presentation for the multi-select checklist (2026-12-15) ─────────────
+// Owner, live, on Performance Trends: "the location picker should definitely not be fully
+// visible. needs to be a dropdown." The checklist variant renders EVERY tier (patch chips,
+// operator chips, a checkbox per store) inline -- fine inside a form/modal that is itself about
+// choosing stores, a half-screen wall when it sits in a report's header. `collapsed:true` keeps
+// the exact same checklist body but hosts it in ONE trigger button + a popover, so the closed
+// state is a single control that states the current scope. Opt-in per call site; every existing
+// call site that does not pass it renders byte-identically to before.
+//
+// Full state names for the closed label / State chips. Only a code -> name lookup: WHICH states
+// exist still comes from buildLocationHierarchy (invOrgCoords[loc].state), never from this map.
+const US_STATE_NAMES = {
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut',
+  DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa',
+  KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan',
+  MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire',
+  NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio',
+  OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota',
+  TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia',
+  WI: 'Wisconsin', WY: 'Wyoming',
+};
+export const locationStateName = (code) => US_STATE_NAMES[code] || code;
+
+const _sameLocSet = (a, b) => a.length === b.length && a.length > 0 && a.every((l) => b.includes(l));
+
+// Pure: the one-line description of a LocationSelector scope, for a collapsed trigger button AND
+// for any export/print header that needs to say what the report is scoped to ("All stores",
+// "Oklahoma (21 stores)", "Patch: Amanda Estrada", "3 stores"). Handles the multi shape the
+// checklist emits (an explicit id list is recognised as a whole state / patch / operator / group
+// only when it equals that tier's loc set exactly) plus the single-pick levels.
+export function locationScopeLabel(value, tree) {
+  const n = (k) => k + (k === 1 ? ' store' : ' stores');
+  if (!value || value.level === 'all') return 'All stores';
+  if (value.level === 'state') {
+    const locs = (tree.states.find((s) => s.id === value.id) || {}).locs || [];
+    return `${locationStateName(value.id)} (${n(locs.length)})`;
+  }
+  if (value.level === 'patch') return 'Patch: ' + value.id;
+  if (value.level === 'operator') return 'Operator: ' + value.id;
+  if (value.level === 'group') return 'Group: ' + ((tree.groups || []).find((g) => g.id === value.id)?.label || value.id);
+  if (value.level === 'store') return value.id ? tree.storeLabel(value.id) : 'No stores';
+  const ids = (value.ids || []).filter((id) => tree.locs.includes(id));
+  if (!ids.length) return 'No stores';
+  if (_sameLocSet(ids, tree.locs)) return 'All stores';
+  const st = tree.states.find((s) => _sameLocSet(ids, s.locs));
+  if (st) return `${locationStateName(st.id)} (${n(st.locs.length)})`;
+  const pt = tree.patches.find((p) => _sameLocSet(ids, p.locs));
+  if (pt) return 'Patch: ' + pt.label;
+  const op = (tree.operators || []).find((o) => _sameLocSet(ids, o.locs));
+  if (op) return 'Operator: ' + op.label;
+  const gr = (tree.groups || []).find((g) => _sameLocSet(ids, g.locs));
+  if (gr) return 'Group: ' + gr.label;
+  if (ids.length === 1) return tree.storeLabel(ids[0]);
+  return n(ids.length);
+}
+
+// The trigger button + popover. The popover is portaled to document.body and `position:fixed` from
+// the trigger's real screen coordinates for the same reason ActionMenu (below) is: a header row
+// that scrolls/clips (WebKit coerces overflow) must not be able to clip it. Unlike ActionMenu it
+// holds a scrollable body of its own, so scrolling INSIDE it must not close it -- the popover
+// re-measures (rather than closes) on window scroll/resize and clamps itself to the viewport:
+// width <= viewport - 16, left clamped on-screen, height capped to the space below the trigger
+// (or above it when that is clearly roomier) with its own overflow-y scroll. Closes on an outside
+// press (mouse or touch), Escape (focus returns to the trigger) and its own Done button.
+function LocationPopover({ label, title, children }) {
+  const [open, setOpen] = React.useState(false);
+  const [pos, setPos] = React.useState(null);
+  const trigRef = React.useRef(null);
+  const popRef = React.useRef(null);
+
+  const measure = React.useCallback(() => {
+    if (!trigRef.current) return;
+    const r = trigRef.current.getBoundingClientRect();
+    const vw = window.innerWidth || 360, vh = window.innerHeight || 640;
+    const width = Math.min(560, vw - 16);
+    const left = Math.max(8, Math.min(r.left, vw - width - 8));
+    const below = vh - r.bottom - 12, above = r.top - 12;
+    const flip = below < 260 && above > below;
+    const room = Math.max(160, flip ? above : below);
+    setPos({ left, width, maxHeight: Math.min(room, 560), ...(flip ? { bottom: vh - r.top + 4 } : { top: r.bottom + 4 }) });
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onDoc = (e) => {
+      if (trigRef.current?.contains(e.target) || popRef.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') { setOpen(false); trigRef.current?.focus?.(); } };
+    const onMove = (e) => { if (e?.target && popRef.current?.contains?.(e.target)) return; measure(); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('touchstart', onDoc, { passive: true });
+    document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onMove);
+    window.addEventListener('scroll', onMove, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('touchstart', onDoc);
+      document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onMove);
+      window.removeEventListener('scroll', onMove, { capture: true });
+    };
+  }, [open, measure]);
+
+  const toggle = () => { if (!open) measure(); setOpen((o) => !o); };
+
+  return div({ style: { display: 'inline-block', minWidth: 0, maxWidth: '100%' }, 'data-location-picker': 'collapsed' },
+    btn({
+      ref: trigRef, type: 'button', className: 'btn btn-sm', onClick: toggle, title,
+      'aria-haspopup': 'dialog', 'aria-expanded': open, 'data-location-trigger': 'true',
+      style: { display: 'flex', alignItems: 'center', gap: 6, maxWidth: '100%', minHeight: 30 },
+    },
+      span({ style: { fontSize: 9, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', flexShrink: 0 } }, 'Location'),
+      span({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } }, label),
+      span({ style: { fontSize: 9, color: 'var(--text3)', flexShrink: 0 } }, open ? '▲' : '▼'),
+    ),
+    open && pos && createPortal(
+      div({
+        ref: popRef, role: 'dialog', 'aria-label': 'Choose locations', 'data-location-popover': 'true',
+        style: {
+          position: 'fixed', zIndex: Z.modal + 50, boxSizing: 'border-box',
+          left: pos.left, width: pos.width, maxHeight: pos.maxHeight, top: pos.top, bottom: pos.bottom,
+          overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain', WebkitOverflowScrolling: 'touch',
+          background: 'var(--surf)', border: '.5px solid var(--bdr2)', borderRadius: 'var(--rl)',
+          boxShadow: '0 8px 28px rgba(0,0,0,.35)', padding: 10,
+          display: 'flex', flexDirection: 'column', gap: 8,
+        },
+      },
+        children,
+        div({ style: { display: 'flex', justifyContent: 'flex-end' } },
+          btn({ type: 'button', className: 'btn btn-sm', 'data-location-done': 'true', onClick: () => { setOpen(false); trigRef.current?.focus?.(); } }, 'Done')),
+      ),
+      document.body,
+    ),
+  );
+}
+
 // value: {level:'all'|'state'|'patch'|'store', id} — id is null for 'all', else the state/patch/
 // store id. onChange receives the same shape.
 // mode: 'full' (All → State → Patch → Store, per feedback-selector-ui-standard.md), 'store'
@@ -328,7 +465,12 @@ export function parseLocationSelectorOptionValue(raw) {
 // onChange receives the same shape. Bulk toggles (State/Patch pills, or clicking an individual
 // store) all go through one toggle function so "is this group fully selected" and "what happens on
 // click" can never drift apart.
-export function LocationSelector({ stores, invOrgCoords, storeNames, customGroups, value, onChange, mode = 'full', variant = 'pills', multi = false }) {
+// collapsed: true (2026-12-15, owner: "the location picker should definitely not be fully visible.
+// needs to be a dropdown") -- ONLY meaningful with multi:true + variant:'checklist'. Renders one
+// trigger button stating the current scope (locationScopeLabel) and hosts the SAME checklist body
+// in a popover, with whole-state quick picks (All -> State -> Patch -> Operator -> Group -> Store)
+// at the top of it. Default false: every existing call site is unchanged.
+export function LocationSelector({ stores, invOrgCoords, storeNames, customGroups, value, onChange, mode = 'full', variant = 'pills', multi = false, collapsed = false }) {
   const tree = React.useMemo(
     () => buildLocationHierarchy(stores, invOrgCoords, storeNames, customGroups),
     [stores, invOrgCoords, storeNames, customGroups],
@@ -446,7 +588,23 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(min(150px,100%),1fr))', gap: 4 },
       }, locs.map(row));
       const hasTiers = mode !== 'store' && ((tree.patches.length || 0) + (tree.operators?.length || 0) + (tree.groups?.length || 0) > 0);
-      return div({ style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, maxWidth: '100%' } },
+      // State quick picks (collapsed popover only -- the inline checklist already groups its store
+      // grid under State headers and its Add-group select carries the states). Exclusive: a state
+      // chip sets the scope to exactly that state's stores; pressing the active one returns to All.
+      const stateSection = (collapsed && mode !== 'store' && tree.states.length)
+        ? div({ key: 'tier-state', 'data-section': 'state', style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            tierLabel('State'),
+            div({ style: { display: 'flex', flexWrap: 'wrap', gap: 6 } }, tree.states.map((st) => {
+              const on = !isAll && _sameLocSet(ids.filter((l) => tree.locs.includes(l)), st.locs);
+              return div({
+                key: 'stq-' + st.id, role: 'radio', 'aria-checked': on, tabIndex: 0, 'data-kind': 'state',
+                onClick: () => onChange?.(on ? { level: 'all', id: null } : { level: 'multi', ids: [...st.locs] }),
+                onKeyDown: onKey(() => onChange?.(on ? { level: 'all', id: null } : { level: 'multi', ids: [...st.locs] })),
+                style: { ..._pillStyleSolid(on), display: 'inline-flex', alignItems: 'center', userSelect: 'none', maxWidth: '100%', boxSizing: 'border-box' },
+              }, locationStateName(st.id) + ' (' + st.locs.length + ')');
+            })))
+        : null;
+      const checklistEl = div({ style: { display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, maxWidth: '100%' } },
         div({ style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
           mode !== 'store' && (tree.states.length || tree.patches.length || tree.operators?.length || tree.groups?.length)
             ? h('select', { value: '', onChange: quickAdd, title: 'Add/remove a whole group at once', style: _selectStyle },
@@ -467,6 +625,7 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
         ),
         // No maxHeight / overflow here on purpose -- see the layout comment above.
         div({ 'data-checklist-body': 'true', style: { display: 'flex', flexDirection: 'column', gap: 10, border: '.5px solid var(--bdr)', borderRadius: 8, padding: 8, minWidth: 0 } },
+          stateSection,
           hasTiers ? tierSection('Patch', tree.patches, 'pt-', 'patch') : null,
           hasTiers ? tierSection('Operator', tree.operators, 'op-', 'operator') : null,
           hasTiers ? tierSection('Group', tree.groups, 'gr-', 'group') : null,
@@ -480,6 +639,9 @@ export function LocationSelector({ stores, invOrgCoords, storeNames, customGroup
                 ))),
         ),
       );
+      return collapsed
+        ? h(LocationPopover, { label: locationScopeLabel(value, tree), title: 'Locations in scope: ' + locationScopeLabel(value, tree) }, checklistEl)
+        : checklistEl;
     }
 
     if (variant === 'dropdown') {

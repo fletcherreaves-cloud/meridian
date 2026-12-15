@@ -499,3 +499,46 @@ route:true→shell-type mapping, the hand-rolled-backdrop scan, and the hand-rol
 hits were located but not individually traced against the exception categories — flagged unverified,
 not asserted compliant. Mobile viewport rendering was not visually checked; the passing `CEILING=0`
 ratchet was trusted as the contract's own enforcement mechanism, per this file's own framing.
+
+## 2026-12-15 — `LocationSelector` `collapsed:true`: a multi-select checklist belongs in a dropdown, not on the page
+
+**Owner, live, on Performance Trends (Store Detail):** *"the location picker should definitely not be
+fully visible. needs to be a dropdown. Also, there are 2 location pickers on this panel."* Then:
+*"add the by state options as well."* Same complaint family as the 2026-12-15 COMPACT LAYOUT note
+inside `PanelControls.js` (Daily Performance Scorecard) — that fix made the always-open checklist
+shorter; this one stops it being always open.
+
+**What was actually on the screen (measured by rendering the real panel, not read off the
+screenshot): 38 `role=checkbox` rows in the header** (27 stores + 7 patch chips + 4 operator chips)
+**plus the Add-group select and All/Clear.** The "second picker" was not a picker: it was
+`RANK_MODES` ("All Locations | Top 25% | Top 50% | Bottom 50% | Bottom 25%"), a ranking filter over the
+per-store rows already inside the chosen scope (`rankFilterRows`). Its first pill said "All Locations"
+and it sat in the same header row in the same pill style, so it read as picker #2. Two other things in
+the same panel also said "All Locations" while meaning something else: each period card's combined
+figure (even when narrowed to 3 stores) and the CSV/print scope line (which also fell through to
+`sName(undefined)` for the multi shape).
+
+**The convention, going forward:** a multi-select location filter that sits in a report's header/filter
+bar is `variant:'checklist', multi:true, collapsed:true`. One trigger button states the scope in words
+(`locationScopeLabel`: "All stores" / "Oklahoma (20 stores)" / "Patch: Amanda Estrada" / "3 stores"); the
+same checklist is hosted in a portaled, `position:fixed` popover with the hierarchy All -> State ->
+Patch -> Operator -> Store (state chips come from `INV_ORG_COORDS.state`, `locationStateName` is only a
+code -> name lookup). The inline (non-collapsed) checklist stays correct where the picker IS the form
+field (Time Off / Admin / Bulk Import editors in a modal). A ranking/tier filter next to a location
+control must not be labelled "All Locations" and must not look like a pill row — use a labelled
+"Show:" segmented control (see `RankFilter` in `trend-report.js`).
+
+**Rollout state (this PR):** collapsed on Performance Trends, YoY Trends, Delivery Reconciliation,
+Pricing Engine Cross-Store Compare, Opportunity Dollars, Count Timing, Missed Count (their tests do not
+drive the inline checklist). **Not converted, with the reason:** Forms (`forms-panel.js`), Forms Reviews,
+Visit Readiness, Weekly Count Status — each has tests that click inline store rows
+(`forms-panel.test.js`, `forms-reviews-panel.test.js`, `dispatch-multi-select-sweep-*`,
+`weekly-count-status-report.test.js`, `dispatch-sweep-panel-contract-visit-readiness-multi-*`); adding
+the prop is one line but those tests must open the popover first. Still inline and unreviewed for
+fit: graded-visits, skills-matrix, dt-speedofservice, analytics (2), labor-tools, labor-analysis,
+composite-indices, pay-rate-history, squadle-checklist-panel, equipment-results, labor-allocation,
+curated-home (multi-line call sites / bespoke layouts).
+
+**Test trap for whoever converts the next one:** the popover is portaled to `document.body`, so
+`container.querySelector(...)` will not find it — open `[data-location-trigger]` and query `document`.
+`dispatch-viewas-scope-9-panels-2026-12-06.test.js` has the `openCollapsedPicker()` helper.

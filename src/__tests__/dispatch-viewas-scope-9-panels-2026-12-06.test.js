@@ -116,6 +116,16 @@ const PANELS = [
   },
 ];
 
+// 2026-12-15: Performance Trends' location picker is now a COLLAPSED dropdown (one trigger button,
+// store checklist only in the DOM once opened, portaled to document.body) -- open it first, then
+// read the whole body. A panel with an always-visible picker has no trigger, so this is a no-op
+// for the other panels and their assertions read exactly what they always read.
+async function openCollapsedPicker() {
+  const t = document.querySelector('[data-location-trigger]');
+  if (t) await act(async () => { t.click(); await Promise.resolve(); });
+}
+const pickerText = () => document.body.textContent;
+
 describe.each(PANELS)('$name — View As Role sandbox: location picker respects the caller\'s actual store scope', ({ render }) => {
   let container, root;
   beforeEach(() => { container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container); });
@@ -124,15 +134,17 @@ describe.each(PANELS)('$name — View As Role sandbox: location picker respects 
   it('scoped to one store (admin previewing as a single-store GM), a second real company store never appears in the picker', async () => {
     await act(async () => { root.render(render([{ loc: GOOD }])); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(container.textContent).toContain(GOOD_NAME);
-    expect(container.textContent).not.toContain(BAD_NAME);
+    await openCollapsedPicker();
+    expect(pickerText()).toContain(GOOD_NAME);
+    expect(pickerText()).not.toContain(BAD_NAME);
   });
 
   it('unscoped (both stores known — no simulation, or a real unrestricted login), both real stores remain reachable in the picker', async () => {
     await act(async () => { root.render(render([{ loc: GOOD }, { loc: BAD }])); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(container.textContent).toContain(GOOD_NAME);
-    expect(container.textContent).toContain(BAD_NAME);
+    await openCollapsedPicker();
+    expect(pickerText()).toContain(GOOD_NAME);
+    expect(pickerText()).toContain(BAD_NAME);
   });
 });
 

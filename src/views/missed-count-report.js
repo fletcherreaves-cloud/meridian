@@ -239,7 +239,7 @@ export function MissedCountReportModal({ stores, onHand, period, onClose }) {
     // was hardcoded to activeStoreLocs() (every company store), independent of the real
     // `stores` prop this modal receives -- a simulated lower role could still see every other
     // store's name listed as a selectable option. Derive it from the real `stores` prop instead.
-    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true }),
+    h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true, collapsed: true }),
     div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
       span({ style: { fontSize: 10.5, color: 'var(--text3)' } }, 'Force count date:'),
       h('input', {
