@@ -4119,6 +4119,80 @@ function _finalizeQsrAct(rows) {
 }
 
 // Build the summed shape from one already-aggregated (loc, dt) row.
+// Sums raw per-hour-slot rows (qsr_daily_activity, or the DAR fallback tiers' same shape) into one
+// un-finalized row per (loc, dt). Shared by loadQsrActSummary's hourly-fallback path and its
+// rollup-table tail gap-fill, so both produce identical row shapes.
+function _accumulateQsrActHourlyRows(data) {
+  const map = {};
+  for (const r of data || []) {
+    const loc = String(parseInt(r.loc, 10)); // strip zero-padding ("0003708" → "3708")
+    const key = loc + '_' + r.dt;
+    if (!map[key]) map[key] = {
+      loc, date: new Date(r.dt + 'T00:00:00'),
+      sales: 0, allNetSales: 0, gc: 0, txns: 0,
+      _dtTotal: 0, _dtStore: 0, _dtCars: 0, _dtHeld: 0, _dtHeldTime: 0,
+      _fcServe: 0, _fcDrawer: 0, _fcCnt: 0,
+      projGC: 0, projSales: 0,
+      lySales: 0, lyGc: 0,
+      actHrs: 0, needHrs: 0, darSchedHrs: 0,
+      _kvsH: 0, _kvsU: 0,
+      _mfyTime: 0, _mfyCnt: 0,
+      _isQsrAct: true,
+    };
+    map[key].sales        += r.product_sales   || 0;
+    map[key].allNetSales  += r.product_sales   || 0;
+    // GC = real transaction count (matches ly_transactions used for LY). healthy+unhealthy is
+    // a near-empty KVS order-health count (~1/day) — sourcing GC from it made avg check
+    // (sales ÷ gc) explode and GC-vs-LY read ~-100% (Notes 35: the $21M/wk opportunity bug).
+    // `?? r.trans_scrubbed`: withDarAutoFallback's LifeLenz/manual tiers never set plain
+    // `transactions` (only the scrubbed field — see darRowsToDailyActivityShape's/
+    // lifelenzDarToDailyActivityShape's own header comments) — without this fallback a
+    // fallback-tier row silently summed to a false 0 guest count instead of the real one.
+    map[key].gc           += (r.transactions ?? r.trans_scrubbed) || 0;
+    map[key].txns         += (r.transactions ?? r.trans_scrubbed) || 0;   // true transaction count (for TPPH)
+    map[key]._dtTotal     += r.dt_untilserve   || 0;
+    map[key]._dtStore     += r.dt_untilstore   || 0;
+    map[key]._dtCars      += r.dt_trans_cnt    || 0;
+    map[key]._dtHeld      += r.dt_carsheld     || 0;
+    map[key]._dtHeldTime  += r.dt_heldtime     || 0;
+    // Front-counter timings for R2P (Receipt to Print). Sum the raw ms + counts
+    // across hour slots, then count-weight below.
+    map[key]._fcServe     += r.fc_untilserve      || 0;
+    map[key]._fcDrawer    += r.fc_untilclosedrawer || 0;
+    map[key]._fcCnt       += r.fc_trans_cnt        || 0;
+    // Projected (plan) guests + sales — the store's EXPECTED delivery for the day. Used
+    // to pace the One-Pager GC opportunity vs plan (not vs a best-in-class store), so a
+    // down sales trend doesn't inflate the gap. Same source as Signals Tracking-to-Plan.
+    map[key].projGC       += r.proj_total_transactions || 0;
+    map[key].projSales    += r.proj_sales_dollars      || 0;
+    map[key].lySales      += r.ly_product_sales || 0;
+    map[key].lyGc         += r.ly_transactions || 0;
+    // Actual punched + needed labor hours summed across the day's hour slots —
+    // the auto-pulled DAR labor totals (cloud-fresh on every device).
+    map[key].actHrs       += r.actual_punched_hours || 0;
+    map[key].needHrs      += r.total_needed_hours   || 0;
+    // Scheduled hours (#210 — planning-vs-execution split). The raw hourly table always has
+    // this column (used elsewhere, e.g. loadVisitDAR), so || 0 here is ordinary per-row
+    // noise, not the "column doesn't exist yet" case the rollup path below has to guard.
+    map[key].darSchedHrs  += r.total_scheduled_hours || 0;
+    // KVS Healthy Usage components: did the store open BOTH prep-table sides (MFY2) when the
+    // item volume called for it. healthy_count = time side 2 was correctly on; unhealthy_count =
+    // time it was called for but off. Healthy Usage % = healthy ÷ (healthy+unhealthy) — 100% if on
+    // the whole time it's needed, 50% if half, blank when volume never called for side 2 (NOT a
+    // penalty). Summed across hour slots; ratio finalized below. (owner-explained 2026-07-30)
+    map[key]._kvsH        += r.healthy_count   || 0;
+    map[key]._kvsU        += r.unhealthy_count || 0;
+    // KVS Time components — the Kitchen Video System stations ARE the MFY (make-for-you) lines,
+    // so the DAR's report-computed "KVS Time Per GC" = total MFY serve time ÷ total MFY trans.
+    // Sum the raw ms + counts across hour slots; finalize per-GC seconds below.
+    map[key]._mfyTime     += (r.mfy1_untilserve || 0) + (r.mfy2_untilserve || 0);
+    map[key]._mfyCnt      += (r.mfy1_trans_cnt  || 0) + (r.mfy2_trans_cnt  || 0);
+  }
+  return Object.values(map);
+}
+
+const _QSR_ACT_HOURLY_SELECT = 'loc,dt,product_sales,transactions,healthy_count,unhealthy_count,dt_untilserve,dt_untilstore,dt_trans_cnt,dt_carsheld,dt_heldtime,fc_untilserve,fc_untilclosedrawer,fc_trans_cnt,mfy1_untilserve,mfy1_trans_cnt,mfy2_untilserve,mfy2_trans_cnt,proj_total_transactions,proj_sales_dollars,ly_product_sales,ly_transactions,actual_punched_hours,total_needed_hours,total_scheduled_hours';
+
 function _qsrActFromSummed(loc, dt, v) {
   return {
     loc, date: new Date(dt + 'T00:00:00'),
@@ -4227,6 +4301,28 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
     }
     if (rows.length) {
       const out = rows.map(r => _qsrActFromSummed(String(parseInt(r.loc, 10)), r.dt, r));
+      // Compliance-pause tail gap-fill (2026-12-15; same pattern as loadDailySales below, see
+      // memory/finding-dar-pause-fallback-wiring-sweep-2026-12-14.md). qsr_daily_activity_rollup
+      // has nothing after 2026-11-17, but any window reaching back before that still returns
+      // real rows here, so this branch used to return straight past every fallback and the whole
+      // post-pause tail silently vanished. Measured live: Performance Trends' Nov 2026 vs-LY read
+      // -43.40% (17 of 30 days present this year vs all 30 last year; $5,048,216 / $8,918,764),
+      // and Dec MTD read "--", while dar_rows held all 13 missing Nov days + every Dec day for
+      // all 27 stores. Fill ONLY days after the newest rollup date; a day the rollup already
+      // covers is never touched. The `since` delta path above is deliberately left alone.
+      const maxRollupDt = rows.reduce((m, r) => (r.dt > m ? r.dt : m), '');
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const tailStart = new Date(new Date(maxRollupDt + 'T00:00:00Z').getTime() + 86400000).toISOString().slice(0, 10);
+      // `tailStart < todayStr` = a whole prior day is missing; a healthy stream (newest day is
+      // yesterday or today, today's pull not landed yet) skips this and costs no extra requests.
+      if (!since && tailStart < todayStr) {
+        const tailRaw = await fetchAll((from, to) => supabase
+          .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', tailStart)
+          .order('dt').order('loc').order('hour_slot')
+          .range(from, to), 1000, 'qsr act summary (tail fallback)');
+        const tailRows = await withDarAutoFallback(tailRaw, { startDt: tailStart });
+        out.push(..._accumulateQsrActHourlyRows(tailRows));
+      }
       console.log(`[Meridian] qsr act summary via rollup TABLE — ${out.length} rows, ${Math.ceil(rows.length / PAGE)} request(s)`);
       return _finalizeQsrAct(out);
     }
@@ -4256,7 +4352,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
   // + Promise.allSettled so a partial failure (free-tier egress throttle) still keeps the
   // RECENT days every current-window tile/form needs, and one bad page can't reject the whole
   // load. Aggregation is by (loc,dt) so page order doesn't affect the result.
-  const SELECT = 'loc,dt,product_sales,transactions,healthy_count,unhealthy_count,dt_untilserve,dt_untilstore,dt_trans_cnt,dt_carsheld,dt_heldtime,fc_untilserve,fc_untilclosedrawer,fc_trans_cnt,mfy1_untilserve,mfy1_trans_cnt,mfy2_untilserve,mfy2_trans_cnt,proj_total_transactions,proj_sales_dollars,ly_product_sales,ly_transactions,actual_punched_hours,total_needed_hours,total_scheduled_hours';
+  const SELECT = _QSR_ACT_HOURLY_SELECT;
   const PAGE = 1000;
   const { count, error: countError } = await supabase.from('qsr_daily_activity')
     .select('loc', { count: 'exact', head: true }).gte('dt', cutoffStr);
@@ -4304,72 +4400,7 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
   // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
   // in the same way every other reader already is.
   data = await withDarAutoFallback(data, { startDt: cutoffStr });
-  const map = {};
-  for (const r of data || []) {
-    const loc = String(parseInt(r.loc, 10)); // strip zero-padding ("0003708" → "3708")
-    const key = loc + '_' + r.dt;
-    if (!map[key]) map[key] = {
-      loc, date: new Date(r.dt + 'T00:00:00'),
-      sales: 0, allNetSales: 0, gc: 0, txns: 0,
-      _dtTotal: 0, _dtStore: 0, _dtCars: 0, _dtHeld: 0, _dtHeldTime: 0,
-      _fcServe: 0, _fcDrawer: 0, _fcCnt: 0,
-      projGC: 0, projSales: 0,
-      lySales: 0, lyGc: 0,
-      actHrs: 0, needHrs: 0, darSchedHrs: 0,
-      _kvsH: 0, _kvsU: 0,
-      _mfyTime: 0, _mfyCnt: 0,
-      _isQsrAct: true,
-    };
-    map[key].sales        += r.product_sales   || 0;
-    map[key].allNetSales  += r.product_sales   || 0;
-    // GC = real transaction count (matches ly_transactions used for LY). healthy+unhealthy is
-    // a near-empty KVS order-health count (~1/day) — sourcing GC from it made avg check
-    // (sales ÷ gc) explode and GC-vs-LY read ~-100% (Notes 35: the $21M/wk opportunity bug).
-    // `?? r.trans_scrubbed`: withDarAutoFallback's LifeLenz/manual tiers never set plain
-    // `transactions` (only the scrubbed field — see darRowsToDailyActivityShape's/
-    // lifelenzDarToDailyActivityShape's own header comments) — without this fallback a
-    // fallback-tier row silently summed to a false 0 guest count instead of the real one.
-    map[key].gc           += (r.transactions ?? r.trans_scrubbed) || 0;
-    map[key].txns         += (r.transactions ?? r.trans_scrubbed) || 0;   // true transaction count (for TPPH)
-    map[key]._dtTotal     += r.dt_untilserve   || 0;
-    map[key]._dtStore     += r.dt_untilstore   || 0;
-    map[key]._dtCars      += r.dt_trans_cnt    || 0;
-    map[key]._dtHeld      += r.dt_carsheld     || 0;
-    map[key]._dtHeldTime  += r.dt_heldtime     || 0;
-    // Front-counter timings for R2P (Receipt to Print). Sum the raw ms + counts
-    // across hour slots, then count-weight below.
-    map[key]._fcServe     += r.fc_untilserve      || 0;
-    map[key]._fcDrawer    += r.fc_untilclosedrawer || 0;
-    map[key]._fcCnt       += r.fc_trans_cnt        || 0;
-    // Projected (plan) guests + sales — the store's EXPECTED delivery for the day. Used
-    // to pace the One-Pager GC opportunity vs plan (not vs a best-in-class store), so a
-    // down sales trend doesn't inflate the gap. Same source as Signals Tracking-to-Plan.
-    map[key].projGC       += r.proj_total_transactions || 0;
-    map[key].projSales    += r.proj_sales_dollars      || 0;
-    map[key].lySales      += r.ly_product_sales || 0;
-    map[key].lyGc         += r.ly_transactions || 0;
-    // Actual punched + needed labor hours summed across the day's hour slots —
-    // the auto-pulled DAR labor totals (cloud-fresh on every device).
-    map[key].actHrs       += r.actual_punched_hours || 0;
-    map[key].needHrs      += r.total_needed_hours   || 0;
-    // Scheduled hours (#210 — planning-vs-execution split). The raw hourly table always has
-    // this column (used elsewhere, e.g. loadVisitDAR), so || 0 here is ordinary per-row
-    // noise, not the "column doesn't exist yet" case the rollup path below has to guard.
-    map[key].darSchedHrs  += r.total_scheduled_hours || 0;
-    // KVS Healthy Usage components: did the store open BOTH prep-table sides (MFY2) when the
-    // item volume called for it. healthy_count = time side 2 was correctly on; unhealthy_count =
-    // time it was called for but off. Healthy Usage % = healthy ÷ (healthy+unhealthy) — 100% if on
-    // the whole time it's needed, 50% if half, blank when volume never called for side 2 (NOT a
-    // penalty). Summed across hour slots; ratio finalized below. (owner-explained 2026-07-30)
-    map[key]._kvsH        += r.healthy_count   || 0;
-    map[key]._kvsU        += r.unhealthy_count || 0;
-    // KVS Time components — the Kitchen Video System stations ARE the MFY (make-for-you) lines,
-    // so the DAR's report-computed "KVS Time Per GC" = total MFY serve time ÷ total MFY trans.
-    // Sum the raw ms + counts across hour slots; finalize per-GC seconds below.
-    map[key]._mfyTime     += (r.mfy1_untilserve || 0) + (r.mfy2_untilserve || 0);
-    map[key]._mfyCnt      += (r.mfy1_trans_cnt  || 0) + (r.mfy2_trans_cnt  || 0);
-  }
-  return _finalizeQsrAct(Object.values(map));
+  return _finalizeQsrAct(_accumulateQsrActHourlyRows(data));
 }
 
 // Daily product-sales per (loc,date) for a window. Used by Smart Targets.
