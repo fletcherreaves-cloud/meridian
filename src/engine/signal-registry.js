@@ -162,11 +162,17 @@ export const METRIC_CATEGORIES = [
       // VOICE Performance report (monthly point-in-time) — richer outcomes the
       // FullScale export doesn't carry: DT vs In-Restaurant satisfaction split
       // and product-quality B2B rates. Source ds.smgVoicePerf, report_type=monthly.
-      { key: 'vpDtSat',     label: 'DT Satisfaction % (VOICE)', source: 'smgVoicePerf', field: 'dt_sat',        granularity: ['monthly'],        better: 'higher', unit: 'pct' },
-      { key: 'vpIrSat',     label: 'In-Restaurant Sat % (VOICE)',source:'smgVoicePerf', field: 'ir_sat',        granularity: ['monthly'],        better: 'higher', unit: 'pct' },
-      { key: 'vpQualityB2B',label: 'Overall Quality B2B % (VOICE)',source:'smgVoicePerf',field:'quality_b2b',  granularity: ['monthly'],        better: 'higher', unit: 'pct' },
-      { key: 'vpFriesB2B',  label: 'Fries Quality B2B % (VOICE)',source:'smgVoicePerf', field: 'fries_b2b',     granularity: ['monthly'],        better: 'higher', unit: 'pct' },
-      { key: 'vpSnackB2B',  label: 'Snack Wrap B2B % (VOICE)', source: 'smgVoicePerf', field: 'snack_wrap_b2b', granularity: ['monthly'],        better: 'higher', unit: 'pct' },
+      // pctAlready:true (dispatch finding-trend-explorer-pct-scale-2026-12-15) -- unlike almost
+      // every other unit:'pct' metric in this registry (stored as a 0-1 fraction per parsePct's
+      // own convention, confirmed in metric-source.js's many "fraction, not percent" comments),
+      // smg_voice_performance's own columns are written ALREADY multiplied by 100 -- live-measured
+      // (service-role): dt_sat:63, fries_b2b:20, not 0.63/0.20. fmtMetricValue below must NOT
+      // multiply these by 100 again.
+      { key: 'vpDtSat',     label: 'DT Satisfaction % (VOICE)', source: 'smgVoicePerf', field: 'dt_sat',        granularity: ['monthly'],        better: 'higher', unit: 'pct', pctAlready: true },
+      { key: 'vpIrSat',     label: 'In-Restaurant Sat % (VOICE)',source:'smgVoicePerf', field: 'ir_sat',        granularity: ['monthly'],        better: 'higher', unit: 'pct', pctAlready: true },
+      { key: 'vpQualityB2B',label: 'Overall Quality B2B % (VOICE)',source:'smgVoicePerf',field:'quality_b2b',  granularity: ['monthly'],        better: 'higher', unit: 'pct', pctAlready: true },
+      { key: 'vpFriesB2B',  label: 'Fries Quality B2B % (VOICE)',source:'smgVoicePerf', field: 'fries_b2b',     granularity: ['monthly'],        better: 'higher', unit: 'pct', pctAlready: true },
+      { key: 'vpSnackB2B',  label: 'Snack Wrap B2B % (VOICE)', source: 'smgVoicePerf', field: 'snack_wrap_b2b', granularity: ['monthly'],        better: 'higher', unit: 'pct', pctAlready: true },
     ],
   },
   // ── Cloud / auto-emailed streams ────────────────────────────────────────────
@@ -223,7 +229,14 @@ export const METRIC_CATEGORIES = [
     metrics: [
       { key: 'qaSales',      label: 'Product Sales $ · cloud',   source: 'qsrActSummaryRows', field: 'sales',    granularity: ['daily','monthly'], better: 'higher', unit: '$' },
       { key: 'qaGC',         label: 'Guest Count · cloud',       source: 'qsrActSummaryRows', field: 'gc',       granularity: ['daily','monthly'], better: 'higher', unit: 'guests' },
-      { key: 'qaSalesVsLY',  label: 'Sales vs LY % · cloud',     source: 'qsrActSummaryRows', field: 'salesVsLYPct',granularity: ['daily','monthly'], better: 'higher', unit: 'pct' },
+      // pctAlready:true -- qsrActSummaryRows.salesVsLYPct is written by supabase.js's own
+      // _yoyPct() helper as `g * 100` (an already-scaled percent, e.g. 5.3 for 5.3%), unlike its
+      // sibling slSalesVsLY (salesLedgerRows.salesVsLYPct), which IS a 0-1 fraction (live-
+      // measured both: qsrActSummaryRows read a real 2026-12-13 value out of range for a fraction
+      // while sales_ledger_daily's sales_vs_ly_pct read 0.0198/-0.1428/0.109 etc. for the same
+      // date/stores) -- the two "same concept, different source" metrics do NOT share a storage
+      // convention. See finding-trend-explorer-pct-scale-2026-12-15.md.
+      { key: 'qaSalesVsLY',  label: 'Sales vs LY % · cloud',     source: 'qsrActSummaryRows', field: 'salesVsLYPct',granularity: ['daily','monthly'], better: 'higher', unit: 'pct', pctAlready: true },
       { key: 'qaActHrs',     label: 'Actual Labor Hrs · cloud',  source: 'qsrActSummaryRows', field: 'actHrs',   granularity: ['daily','monthly'], better: null,     unit: 'hrs', aggregate: 'sum' },
       { key: 'qaNeedHrs',    label: 'Needed Labor Hrs · cloud',  source: 'qsrActSummaryRows', field: 'needHrs',  granularity: ['daily','monthly'], better: null,     unit: 'hrs', aggregate: 'sum' },
     ],
@@ -257,7 +270,9 @@ export const METRIC_CATEGORIES = [
     metrics: [
       { key: 'pxDaysSince', label: 'Days Since Price Change', source: '__priceEvents', field: 'daysSinceChange', granularity: ['daily','monthly'], better: null, unit: 'days' },
       { key: 'pxItemsChanged', label: 'Items Repriced', source: '__priceEvents', field: 'itemsChanged', granularity: ['daily'], better: null, unit: 'count', allowZero: true },
-      { key: 'pxMeanStepPct', label: 'Mean Price Step %', source: '__priceEvents', field: 'meanStepPct', granularity: ['daily'], better: null, unit: 'pct', allowZero: true },
+      // pctAlready:true -- price-events.js's stepPct is computed as `((newPrice-oldPrice)/
+      // oldPrice)*100`, an already-scaled percent, not this registry's usual 0-1 fraction.
+      { key: 'pxMeanStepPct', label: 'Mean Price Step %', source: '__priceEvents', field: 'meanStepPct', granularity: ['daily'], better: null, unit: 'pct', allowZero: true, pctAlready: true },
     ],
   },
   // ── Calendar (synthesized from the date — no source table) ───────────────────
@@ -437,6 +452,44 @@ export function findMetric(key) {
   if (METRIC_FLAT[key]) return METRIC_FLAT[key];
   if (isPmixItemKey(key)) return synthesizePmixItemMetric(key);
   return null;
+}
+
+// ── Canonical display formatter (dispatch finding-trend-explorer-pct-scale-2026-12-15) ────────
+// Owner report (2026-12-15): Trend Explorer's KVS Healthy Usage %/DT Park Rate % read as
+// "0.0%" for a real store/month. Measured root cause, service-role, store 6972, Nov 2026 --
+// NOT a sourcing/wiring bug (the AUTO_FIRST_KEY_MAP→metric-source.js bridge already resolves
+// both through their full auto-first chain, dispatch #229, and the parser already nulls an
+// absent glimpse column instead of poisoning it with a false 0, dispatch mass-review-notes-70
+// 2026-10-13 -- both pre-existing fixes are live and correct). The real bug: every pct-unit
+// metric in this registry whose underlying field is parsed through parsers/index.js's parsePct
+// (confirmed live: fob_rows.base_food_pct 0.2276, ops_rows.kvsu 0.91-1.0, ops_rows.park
+// 0.08-0.19, sales_ledger_daily.sales_vs_ly_pct 0.0198, smg_fullscale.osat_top2 0.887 -- all
+// real 0-1 fractions) is stored as a FRACTION, but trends.js's own fmtValue() rendered it with
+// `v.toFixed(1)+'%'` directly, with NO ×100 -- so a real 96% KVS Healthy read as "1.0%" and a
+// real ~12% DT Park Rate read as "0.1%". This is the one, global place that conversion belongs,
+// matching unit:'pct's definition right here. A caller passes the metric's own `meta` (for
+// pctAlready) -- NOT just `unit` -- since three real metric families genuinely violate the
+// fraction convention and must NOT be re-multiplied (see each one's own `pctAlready: true`
+// comment above): qaSalesVsLY (supabase.js's _yoyPct writes `g*100` already), pxMeanStepPct
+// (price-events.js's stepPct is already `*100`), and the whole smgVoicePerf family (vpDtSat/
+// vpIrSat/vpQualityB2B/vpFriesB2B/vpSnackB2B -- smg_voice_performance's own columns are written
+// already-scaled, live-measured dt_sat:63/fries_b2b:20, unlike smg_fullscale's sibling osat_*
+// fields, which ARE fractions).
+// Decimal places (owner's explicit ask, 2026-12-15): 2 decimals for pct AND $ (was 1 and 0),
+// and 2 decimals for every other numeric unit too (was 1) so TPPH ("format to 2 decimals") and
+// every other non-pct/$/sec metric land on the same house rule. `sec` is deliberately left at 0
+// decimals, NOT bumped to 2 -- a service time like "142.37s" is false precision nobody acts on;
+// flagged for the owner rather than guessed, per this dispatch's own instructions.
+export function fmtMetricValue(meta, v) {
+  if (v == null || isNaN(v)) return '—';
+  const unit = meta?.unit;
+  if (unit === 'pct') {
+    const pct = meta?.pctAlready ? v : v * 100;
+    return pct.toFixed(2) + '%';
+  }
+  if (unit === '$') return '$' + v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (unit === 'sec') return v.toFixed(0) + 's';
+  return v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 // ── Concept grouping (scanner de-duplication) ─────────────────────────────────

@@ -13,7 +13,7 @@ import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelector } from '../components/PanelControls.js';
 import { MetricSelect } from './signals.js';
-import { METRIC_CATEGORIES, findMetric, extractMetricValues, scanAllPairs } from '../engine/signal-registry.js';
+import { METRIC_CATEGORIES, findMetric, extractMetricValues, scanAllPairs, fmtMetricValue } from '../engine/signal-registry.js';
 import { TREND_FREQUENCIES, bucketMetricSeries, filterSeriesToRange, dayOfWeekBreakdown, correlatedMetricsFor } from '../engine/trend-explorer.js';
 import { InfoIcon } from '../engine/forecast.js';
 
@@ -35,13 +35,13 @@ const _pillStyle = (active) => ({
   fontSize: '11px', fontWeight: active ? 700 : 400, cursor: 'pointer',
 });
 
-function fmtValue(v, unit) {
-  if (v == null || isNaN(v)) return '—';
-  if (unit === 'pct') return v.toFixed(1) + '%';
-  if (unit === '$') return '$' + v.toLocaleString(undefined, { maximumFractionDigits: 0 });
-  if (unit === 'sec') return v.toFixed(0) + 's';
-  return v.toLocaleString(undefined, { maximumFractionDigits: 1 });
-}
+// Formatting itself now lives in signal-registry.js's fmtMetricValue (exported above) --
+// see that function's own header comment for the root-cause measurement (2026-12-15) of why
+// this used to be wrong: it rendered every pct-unit metric's raw 0-1 fraction directly
+// (`v.toFixed(1)+'%'`, no ×100), so a real 96% KVS Healthy / 12% DT Park Rate read as "1.0%" /
+// "0.1%". fmtMetricValue needs the metric's full `meta` (not just `unit`) because a handful of
+// real metrics (qaSalesVsLY, pxMeanStepPct, the smgVoicePerf family) are already-scaled and must
+// NOT be multiplied again -- `meta.pctAlready` is what tells those apart.
 
 function periodLabel(period, frequency) {
   if (frequency === 'yearly') return period;
@@ -74,12 +74,12 @@ function TrendSparkline({ points, better }) {
   );
 }
 
-function DayOfWeekBars({ rows, unit }) {
+function DayOfWeekBars({ rows, meta }) {
   const vals = rows.map(r => r.value).filter(v => v != null);
   const maxV = Math.max(0.001, ...vals.map(Math.abs));
   return div({ style: { display: 'flex', gap: 6, alignItems: 'flex-end', height: 70 } },
     ...rows.map(r => div({ key: r.dow, style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, flex: 1 } },
-      div({ title: r.value == null ? 'No data' : fmtValue(r.value, unit) + ` (n=${r.n})`,
+      div({ title: r.value == null ? 'No data' : fmtMetricValue(meta, r.value) + ` (n=${r.n})`,
         style: { width: '100%', height: (r.value == null ? 2 : Math.max(3, Math.abs(r.value) / maxV * 40)) + 'px',
           background: r.value == null ? 'var(--bdr)' : 'var(--amber)', borderRadius: 2 } }),
       span({ style: { fontSize: 9, color: 'var(--text3)' } }, r.label),
@@ -162,7 +162,7 @@ export function TrendExplorerPanel({ ds, stores, onClose }) {
         div({ style: { display: 'flex', gap: 6 } },
           ...availFrequencies.map(f => btn({ key: f, style: _pillStyle(frequency === f), onClick: () => setFrequency(f) }, FREQ_LABELS[f]))),
         latest && div({ style: { display: 'flex', alignItems: 'baseline', gap: 8 } },
-          span({ style: { fontSize: 22, fontWeight: 800, color: 'var(--text)' } }, fmtValue(latest.value, meta.unit)),
+          span({ style: { fontSize: 22, fontWeight: 800, color: 'var(--text)' } }, fmtMetricValue(meta, latest.value)),
           delta != null && span({ style: { fontSize: 12, fontWeight: 700, color: deltaGood == null ? 'var(--text3)' : deltaGood ? '#10b981' : '#ef4444' } },
             (delta >= 0 ? '▲ ' : '▼ ') + Math.abs(delta).toFixed(1) + '% vs prior ' + frequency.replace('ly', '')),
         ),
@@ -180,7 +180,7 @@ export function TrendExplorerPanel({ ds, stores, onClose }) {
               h('th', { style: { textAlign: 'right', padding: '4px 8px', color: 'var(--text3)' } }, meta.label))),
             h('tbody', null, ...[...bucketed].reverse().map(b => h('tr', { key: b.period },
               h('td', { style: { padding: '3px 8px', borderTop: '.5px solid var(--bdr)' } }, periodLabel(b.period, frequency)),
-              h('td', { style: { padding: '3px 8px', borderTop: '.5px solid var(--bdr)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtValue(b.value, meta.unit))))),
+              h('td', { style: { padding: '3px 8px', borderTop: '.5px solid var(--bdr)', textAlign: 'right', fontVariantNumeric: 'tabular-nums' } }, fmtMetricValue(meta, b.value))))),
           ),
         ),
       ),
@@ -188,7 +188,7 @@ export function TrendExplorerPanel({ ds, stores, onClose }) {
       // ── Diagnostic: day-of-week read ─────────────────────────────────
       dowRows.length > 0 && div(null,
         div({ style: { fontSize: 11, fontWeight: 700, color: 'var(--text2)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.04em' } }, 'By day of week'),
-        h(DayOfWeekBars, { rows: dowRows, unit: meta.unit }),
+        h(DayOfWeekBars, { rows: dowRows, meta }),
       ),
 
       // ── Diagnostic: what else moves with this ────────────────────────
