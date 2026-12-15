@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { metricDaily, metricSeries, metricAvg } from '../engine/metric-source.js';
+import { metricDaily, metricSeries, metricAvg, cashOSPctMaskedZero } from '../engine/metric-source.js';
 
 const d = s => new Date(s + 'T00:00:00');
 const range = { s: d('2026-06-01'), e: d('2026-06-30') };
@@ -152,5 +152,40 @@ describe('metric-source resolver (auto-first)', () => {
     const ds2 = { ctrlRows: [{ loc: '1', date: d('2026-06-05'), tpph: 6.0 }],
                   qsrActSummaryRows: [{ loc: '1', date: d('2026-06-05'), tpph: 5.4 }] };
     expect(metricDaily(ds2, '1', d('2026-06-05'), 'tpph')).toBeCloseTo(5.4, 4); // auto DAR wins over manual ctrl
+  });
+});
+
+// 2026-12-15, memory/finding-cash-sheet-os-pct-never-derived-2026-12-15.md's follow-up gate:
+// cashOSPctMaskedZero re-checks the exact masking signature that bug produced (a stored 0%
+// next to a real nonzero dollar figure) LIVE, not just at fix time, so a still-un-backfilled
+// row or a future regression can be told apart from a genuine $0 day.
+describe('cashOSPctMaskedZero (live cash-integrity verification, 2026-12-15)', () => {
+  it('flags a day whose stored cashOSPct is 0 while the same day carries a real nonzero cashOS dollar figure', () => {
+    // The exact pre-backfill cash_sheet_daily shape: cash_os_pct never derived (literal 0),
+    // cash_os (the dollar figure) real and large. cashRows carries BOTH fields on the same row.
+    const ds = { cashRows: [{ loc: '5985', date: d('2026-12-13'), cashOSPct: 0, cashOS: -4030.37 }] };
+    expect(cashOSPctMaskedZero(ds, '5985', { s: d('2026-12-01'), e: d('2026-12-13') })).toBe(true);
+  });
+
+  it('does NOT flag a genuine $0/0% day (balanced cash, not a masked miss)', () => {
+    const ds = { cashRows: [{ loc: '5985', date: d('2026-12-13'), cashOSPct: 0, cashOS: 0 }] };
+    expect(cashOSPctMaskedZero(ds, '5985', { s: d('2026-12-01'), e: d('2026-12-13') })).toBe(false);
+  });
+
+  it('does NOT flag once the row has been backfilled with the real derived percentage', () => {
+    const ds = { cashRows: [{ loc: '5985', date: d('2026-12-13'), cashOSPct: -0.1911, cashOS: -4030.37 }] };
+    expect(cashOSPctMaskedZero(ds, '5985', { s: d('2026-12-01'), e: d('2026-12-13') })).toBe(false);
+  });
+
+  it('does NOT flag a day resolved via the derive() fallback itself (it already guards div-by-zero to null, never a false 0)', () => {
+    // No cashRows/glimpseRows/ctrlRows row at all for this day — only the raw $ legs exist, so
+    // cashOSPct can only be answered by METRIC_SOURCES.cashOSPct's own derive(cashOSAmt, netSalesAmt).
+    // A genuine $0-over-$0-sales derived day legitimately resolves to a real 0, source:'derived'.
+    const ds = { opsCashRows: [{ loc: '5985', date: d('2026-12-13'), cashOSAmt: 0, netSalesAmt: 20000 }] };
+    expect(cashOSPctMaskedZero(ds, '5985', { s: d('2026-12-01'), e: d('2026-12-13') })).toBe(false);
+  });
+
+  it('with no data at all for the window, returns false (nothing to flag)', () => {
+    expect(cashOSPctMaskedZero({}, '5985', { s: d('2026-12-01'), e: d('2026-12-13') })).toBe(false);
   });
 });
