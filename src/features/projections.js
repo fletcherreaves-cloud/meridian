@@ -633,6 +633,19 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
   const weekDays = projDays;
 
   // ── QSRSoft projection baseline from qsr_daily_activity ───────────────
+  // 🔴 KNOWN OPEN GAP, flagged not fixed (dispatch 2026-12-14 sweep,
+  // memory/finding-dar-pause-fallback-wiring-sweep-2026-12-14.md) -- qsr_daily_activity has
+  // nothing after 2026-11-17 (QSRSoft DAR compliance pause, CLAUDE.md), so qsrProjByLoc reads
+  // empty for any week/month touching a date after that. Deliberately NOT wired through
+  // withDarAutoFallback like this file's other DAR reads: proj_sales_dollars is QSRSoft's own
+  // forecast-engine output, a number nothing else in the app computes -- neither LifeLenz DAR nor
+  // the dar_rows manual upload (Data Manager's DAR Excel upload) carries any projection/forecast
+  // column at all (confirmed by reading darRowsToDailyActivityShape's/
+  // lifelenzDarToDailyActivityShape's own field lists in src/lib/supabase.js). There is no honest
+  // value to backfill this with, so per CLAUDE.md's "an honest gap, never fabricated" rule this
+  // stays an acknowledged gap, not a fabricated proxy -- same category as the qsr_cash_sheet
+  // cash-handling discrepancy memory/audit-emailed-stream-redundancy-2026-08-27.md already
+  // flagged rather than patched.
   React.useEffect(()=>{
     if(!supabase||!weekDays.length) return;
     const startDt = dKey(weekDays[0]);
