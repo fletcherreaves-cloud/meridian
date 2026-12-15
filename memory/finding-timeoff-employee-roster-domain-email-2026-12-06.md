@@ -25,8 +25,8 @@ single per-row freshness timestamp was available at this call site to show hones
 
 `data/org-structure/Organization_Structure.xlsx`'s `Locations` sheet already has exactly this
 data (confirmed live, 2026-12-06): `OperatorEmail`/`OperatorEmail2`/`SupEmail`/`GMEmail` columns,
-one row per store, e.g. store 3708 -> Ryan Thorley (`Ryan@mcdok.com`), Robert Spencer
-(`Robert@mcdok.com`, supervisor), Cinthya Armedariz (`Cinthya@mcdok.com`, GM). This is the "org
+one row per store, e.g. store 3708 -> Ryan Thorley (`<work-email>`), Robert Spencer
+(`<work-email>`, supervisor), Cinthya Armedariz (`<work-email>`, GM). This is the "org
 structure file" the owner's message refers to -- not a new upload, the SAME workbook
 `parseOrgStructure`/`parseOrgStructureCountDays`/`parseOrgStructureTaxRates` already read for
 other things (dispatch #146, 2026-08-26 workshop-week marks; 2026-09-01 count-day fallback;

@@ -136,9 +136,9 @@ describe('loadQsrActSummary tail: QSRSoft-basis Sales/GC per store-day (Dec 11-1
 
 // ── Labor % and FOB % through computeScopeSummary (the Email Summary's own function) ──
 import { computeScopeSummary, scopeSummaryPeriods, fobSnapshotPeriod } from '../engine/trend-report.js';
-import { metricSumRatio } from '../engine/metric-source.js';
+import { metricSumRatio, metricDaily } from '../engine/metric-source.js';
 
-function buildDs({ withFobRows = true, withContrib = true } = {}) {
+function buildDs({ withFobRows = true, withContrib = true, withCtrlPct = true } = {}) {
   const mk = d => new Date(d + 'T00:00:00');
   const { dates, locs } = FIX.labor;
   const qsrActSummaryRows = [], opsLaborRows = [], glimpseRows = [], ctrlRows = [];
@@ -148,7 +148,7 @@ function buildDs({ withFobRows = true, withContrib = true } = {}) {
       if (L.sales[i] != null) qsrActSummaryRows.push({ loc, date: mk(d), sales: L.sales[i] });
       if (L.glimpse[i] != null) glimpseRows.push({ loc, date: mk(d), laborPct: L.glimpse[i] });
       if (L.crew[i] != null) opsLaborRows.push({ loc, date: mk(d), laborDollar: Number(L.crew[i]) || 0, crewHrs: L.crewHrs[i] });
-      if (L.actHrs[i] != null) ctrlRows.push({ loc, date: mk(d), actHrs: L.actHrs[i] });
+      if (L.actHrs[i] != null) ctrlRows.push({ loc, date: mk(d), actHrs: L.actHrs[i], laborPct: withCtrlPct ? L.ctrlPct[i] : undefined });
     });
   }
   const qsrFobRows = FIX.fob.qsr_fob
@@ -162,9 +162,13 @@ const periodsAt = scopeSummaryPeriods('2026-12-14');
 const row = (out, key) => out.find(p => p.key === key);
 
 describe('Labor % (Operations Report: Nov 21.483%, Dec 1-14 20.997% = Σ punched $ ÷ Σ product sales)', () => {
-  it('Dec 1-14 is a sales-weighted rate, not the flat mean of store-day percentages (21.50%)', () => {
+  it('Dec 1-14 is a sales-weighted rate, not the flat mean of store-day percentages (21.50%) -- and ctrlRows-first lands on the Operations Report', () => {
     const out = computeScopeSummary(buildDs(), [], ALL_LOCS, periodsAt);
     const dec = row(out, 'mtd').laborPct;
+    expect(Math.abs(dec - 0.20997)).toBeLessThan(0.0003);
+  });
+  it('without the settled-first ctrlRows leg (Glimpse-led chain) the weighted fallback is still within 0.1 pt, the flat mean was 0.5 pt off', () => {
+    const dec = row(computeScopeSummary(buildDs({ withCtrlPct: false }), [], ALL_LOCS, periodsAt), 'mtd').laborPct;
     expect(Math.abs(dec - 0.20997)).toBeLessThan(0.0010);
   });
   it('Nov counts the whole month (11-17 stub vetoed, 11-18..30 reconstructed), not only the 16 days that still have a $ numerator', () => {
@@ -173,10 +177,11 @@ describe('Labor % (Operations Report: Nov 21.483%, Dec 1-14 20.997% = Σ punched
     expect(sr.n).toBeGreaterThan(780);                 // 459 store-days before the fix (Nov 1-16 only)
     expect(sr.denSum).toBeGreaterThan(9.0e6);          // ~$9.12M of the month's $9.13M, was ~$4.7M
     const nov = row(computeScopeSummary(ds, [], ALL_LOCS, periodsAt), 'm-2026-11').laborPct;
-    // 21.42% vs 21.48%: 11-18..30 carry the emailed Glimpse % (first in the laborPct chain), which runs
-    // ~0.15 pt under the Operations Report's own Punched Labor % in Nov. The old 21.46% only looked
-    // closer because it covered 16 of 30 days; see the finding note for the ctrl_rows-first option.
-    expect(Math.abs(nov - 0.21483)).toBeLessThan(0.0020);
+    expect(Math.abs(nov - 0.21483)).toBeLessThan(0.0006);
+  });
+  it('ctrlRows leads the daily chain (settled-first, owner-approved 2026-12-15): a day where ctrl and Glimpse disagree resolves to ctrl', () => {
+    const ds = { glimpseRows: [{ loc: '1', date: new Date('2026-12-02T00:00:00'), laborPct: 0.30 }], ctrlRows: [{ loc: '1', date: new Date('2026-12-02T00:00:00'), laborPct: 0.21 }] };
+    expect(metricDaily(ds, '1', new Date('2026-12-02T00:00:00'), 'laborPct')).toBe(0.21);
   });
   it('a real $ numerator still wins its own day (Nov 1-16 are exact qsr_labor_summary dollars)', () => {
     const ds = buildDs();
@@ -214,6 +219,22 @@ describe('FOB % (Operations Report: Nov 3.988% all 28 stores / 3.980% the 27 on 
     ds.qsrFobRows = [];                               // only fob_rows left
     ds.fobRows = FIX.fob.fob_rows.filter(r => r[1] === '2026-11-01').map(([loc, date, sales, fobPct]) => ({ loc, date: new Date(date + 'T00:00:00'), sales, fobPct }));
     expect(fobSnapshotPeriod(ds, ALL_LOCS, { s: '2026-11-01', e: '2026-11-30' })).toBeNull();
+  });
+  it('if the freshest snapshot fails the 10% base check, the next-freshest VALID one is used (not the chain)', () => {
+    const mk = d => new Date(d + 'T00:00:00');
+    const sales = []; for (let d = 1; d <= 30; d++) sales.push({ loc: '1', date: mk('2026-11-' + String(d).padStart(2, '0')), sales: 1000 });
+    const ds = {
+      qsrActSummaryRows: sales,
+      fobRows: [
+        { loc: '1', date: mk('2026-11-30'), sales: 30000, fobPct: 0.04 },   // good, 4.00%
+        { loc: '1', date: mk('2026-11-29'), sales: 90000, fobPct: 0.09 },   // freshest... but 3x the base -> invalid
+      ].sort((a, b) => b.date - a.date),
+    };
+    // make the 11-30 row the OLDER one by dating the bad row later
+    ds.fobRows = [{ loc: '1', date: mk('2026-11-30'), sales: 90000, fobPct: 0.09 }, { loc: '1', date: mk('2026-11-29'), sales: 29000, fobPct: 0.04 }];
+    const snap = fobSnapshotPeriod(ds, ['1'], { s: '2026-11-01', e: '2026-11-30' });
+    expect(snap.kinds.fob_rows).toBe(1);
+    expect(snap.value).toBeCloseTo(0.04, 6);
   });
   it('a range that does not start on the 1st is not a month-to-date snapshot -> falls back to the chain (null here)', () => {
     expect(fobSnapshotPeriod(buildDs(), ['3708'], { s: '2026-11-08', e: '2026-11-30' })).toBeNull();

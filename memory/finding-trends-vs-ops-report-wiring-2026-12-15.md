@@ -1,4 +1,4 @@
-# Performance Trends vs the Operations Reports, Nov + Dec 1-14 2026 — real cause of each gap (2026-12-15, v6.156)
+# Performance Trends vs the Operations Reports, Nov + Dec 1-14 2026 — real cause of each gap (2026-12-15, v6.158)
 
 Ground truth: owner's Operations Report exports (Nov 1-30, Dec 1-14; Sales / Service / Controls / FOB sheets; 28 stores
 incl. closed 18213). Live reads: service-role REST, narrow, date-bounded, 22 requests total; every claim below names
@@ -9,7 +9,7 @@ Dec Sales +4.21 / GC +0.43 / Labor 21.50 / FOB blank.
 |---|---|---|
 | Sales (all stores) | +2.42% -> +2.30% -> +2.375% | +4.22% -> +4.21% -> +4.20% |
 | Guest Count | -1.30% -> -1.34% -> -1.339% | -0.23% -> +0.43% -> -0.25% |
-| Labor % | 21.483% -> 21.49% (lucky, see below) -> 21.42% | 20.997% -> 21.50% -> 20.97% |
+| Labor % | 21.483% -> 21.49% (lucky, see below) -> 21.435% (ctrlRows-first) | 20.997% -> 21.50% -> 20.997% (ctrlRows-first) |
 | FOB % | 3.988% (28 stores; 3.980% on the 27 in fob_rows) -> 3.87% -> 3.93% | 3.713% -> blank -> 3.62% |
 
 ("after" = real engine/loader code replayed on the measured rows; GC/Sales "after" assume the tail is replaced by the exact
@@ -55,10 +55,14 @@ numerator at all -> flat mean of Glimpse daily % = 21.498% vs sales-weighted 20.
 service role; ctrl_rows 1,183). Fix: `laborPct.derive.numFromRate` — a day with a sales denominator and no $ numerator contributes
 (resolved daily laborPct) x sales (chain order unchanged: Glimpse first). Dec 20.969%; Nov 21.42% (Glimpse runs ~0.15 pt under the Ops
 Report's own Punched Labor % in Nov: 62 of 810 store-days >0.5 pt off; Dec 22/378).
-**Owner decision available, not taken:** ctrl_rows (the `ops_report` email handler's feed of the Controls sheet) matches the Ops
-Report's Punched Labor % at mean |diff| 0.002 pt with ZERO store-days >0.5 pt (Nov 793, Dec 378 checked) versus Glimpse 0.08 pt /
-22 misses. Putting ctrlRows first for this one metric (the cash over/short settled-first precedent, which says "do not generalize")
-would give Nov 21.48% / Dec 21.00%. Needs the owner's ruling, same as cash.
+**Owner-approved 2026-12-15 (follow-up in the same PR): ctrlRows-first.** The laborPct chain is now ctrlRows -> glimpseRows -> lifelenzDarDailyRows -> laborRows
+(a per-metric settled-first exception, same ruling as cash over/short, "do not generalize"; allowlisted in metric-source-order.test.js). Evidence: ctrl_rows
+(the `ops_report` handler's feed of the Controls sheet) matches the Ops Report's Punched Labor % at 0.002 pt mean abs diff over 1,171 store-days
+(793 Nov + 378 Dec), none >0.5 pt off, vs Glimpse 0.08 pt in Dec (22/378 >0.5 pt; Nov 62/810). numFromRate keeps the per-day dollar legs, so the period is still
+Σ$/Σsales. Replayed with the real engine on the measured rows: Nov 21.435% (report 21.483%; the 0.05 pt left is qsr_labor_summary crew $ on Nov 1-16, which runs ~0.05 pt under
+the report's Punched Labor $ on 33 store-days), Dec 1-14 20.997% (report 20.997%). Without any ctrl leg: Nov 21.316% / Dec 20.969%.
+Caveat as for cash: the code cannot tell an auto-fed ctrlRows row from a stale manual upload; if the handler stops, days silently fall to Glimpse. A pre-2026-08-03
+manual Controls upload could hold a non-punched value (parser bug since fixed) -- Nov/Dec rows measured clean.
 
 ## FOB %
 Chain: fobPct = Σ(6 FOB $ legs) / Σ prodSalesAmt over the days in range, from qsr_fob only. qsr_fob rows are CUMULATIVE MTD snapshots
@@ -75,9 +79,16 @@ the 1st); rejected if its base is not within 10% of resolved sales over the same
 Σ$/Σbase across stores. Nov 3.935%: the 0.05 pt left vs the sheet's 3.988% is store 18213 (closed 11-10) — its only snapshot is the
 11-16 qsr_fob row with unexplained -$4,380 where the sheet's final count is +5.25%; no table we hold has its final number.
 
+## Blast radius (read before merging)
+- (a) `repairDarHourlyOverlay` lives in the shared dar_rows manual tier: every `withDarAutoFallback` caller gets repaired rows, not only `qsrBasis`. Panels reading `ds.darRows` (dar_rows) directly are NOT repaired.
+- (b) `numFromRate` + ctrlRows-first change every `metricRate`/`metricSumRatio`/`metricDaily` caller of `laborPct` (store-cockpit, store-analytics, labor-tools, At A Glance, Morning Brief...). Golden snapshot 0.2207 -> 0.2206; three Glimpse-first assertions updated.
+- (c) `qsrBasis`: ~13k extra dar_rows rows on the non-delta tail read; store-days won by dar_rows lose LifeLenz `actual_punched_hours`.
+- (d) `loadDailySales` tail (Smart Targets, Yearly Projections) intentionally not switched.
+- FOB: the freshest snapshot failing the 10% base check now falls through to the next-freshest valid one.
+
 ## Not fixed / open
-- Rollup rows 5985 Nov 11-13, 44689 Nov 16 (data; needs re-pull/manual upload; `qsr_daily_activity_rollup` writes are the owner's call).
-- Labor chain order (ctrlRows-first) — owner ruling above. `loadDailySales` tail on the new basis — follow-up.
+- Rollup rows 5985 Nov 11-13, 44689 Nov 16 (data). The owner reports uploading the DAR for those store-days into dar_rows afterwards; NOT re-measured by me (no live read in the follow-up). The rollup rows themselves are still what tier 1 serves for those days.
+- `loadDailySales` tail on the new basis — follow-up.
 - 18213 final-month FOB; Contributors-vs-sheet timing on Dec 14.
 - A LifeLenz store-day carried only because dar_rows lacks it still has the +1.9% GC basis (flagged by `_src:'lifelenz'`).
 Tests: src/__tests__/dispatch-trends-vs-ops-report-wiring-2026-12-15.test.js (+ fixtures/trends-vs-ops-report-wiring-2026-12-15.json, live rows).

@@ -61,14 +61,15 @@ describe('Daily Brief — auto/emailed data now wins over manual for the same st
     expect(storeFrom(brief).tpph).toBe(7.2);
   });
 
-  it('laborPct: the auto Daily Glimpse punched % wins over stale manual Labor and Controls rows', () => {
+  it('laborPct: the Controls (Operations Report) punched % leads (settled-first, owner-approved 2026-12-15); Glimpse still beats the manual Labor rows', () => {
     const ds = {
       laborRows: [{ loc: LOC, date: TARGET, laborPct: 0.35 }],
       ctrlRows:  [{ loc: LOC, date: TARGET, laborPct: 0.32 }],
       glimpseRows: [{ loc: LOC, date: TARGET, laborPct: 0.24 }],
     };
-    const brief = computeMorningBrief(ds, TARGET, {});
-    expect(storeFrom(brief).laborPct).toBeCloseTo(0.24, 5);
+    expect(storeFrom(computeMorningBrief(ds, TARGET, {})).laborPct).toBeCloseTo(0.32, 5);
+    const ds2 = { laborRows: ds.laborRows, glimpseRows: ds.glimpseRows };   // fresh ds: metric-source caches its source indexes on ds
+    expect(storeFrom(computeMorningBrief(ds2, TARGET, {})).laborPct).toBeCloseTo(0.24, 5);
   });
 
   it('actVsNeed: the auto DAR figure wins over a stale manual Controls row', () => {

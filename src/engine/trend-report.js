@@ -12,7 +12,7 @@
 // primitives Trend Explorer, Signals and the At-A-Glance tiles already read for these fields.
 import { metricRate, metricSeries, metricDirection, metricSumRatio } from './metric-source.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
-import { locsForWindow } from '../constants.js';
+import { locsForWindow, unpadLoc } from '../constants.js';
 
 const _iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
@@ -99,7 +99,7 @@ export function trendReportPeriods(asOf = lastClosedBusinessDay()) {
 const _FOB_LEGS = ['compWasteAmt', 'rawWasteAmt', 'condimentsAmt', 'empMgrMealsAmt', 'statVarianceAmt', 'unexplainedAmt'];
 const _FOB_RANK = { qsr_fob: 0, fob_rows: 1, contributors: 2 };
 const _dISO = d => (d instanceof Date ? _iso(d) : String(d).slice(0, 10));
-const _locKey = l => String(parseInt(l, 10));
+const _locKey = unpadLoc;
 
 function _salesBetween(ds, loc, s, e) {
   const series = metricSeries(ds, loc, { s, e }, 'sales');
@@ -112,11 +112,8 @@ export function fobSnapshotPeriod(ds, locs, range) {
   if (!ds || !range || String(range.s).slice(8, 10) !== '01') return null;
   const list = (Array.isArray(locs) ? locs : [locs]).map(_locKey);
   const wanted = new Set(list);
-  const cands = {};   // loc -> best candidate
-  const consider = (loc, c) => {
-    const cur = cands[loc];
-    if (!cur || c.asOf > cur.asOf || (c.asOf === cur.asOf && _FOB_RANK[c.kind] < _FOB_RANK[cur.kind])) cands[loc] = c;
-  };
+  const cands = {};   // loc -> every candidate snapshot; the freshest VALID one is used
+  const consider = (loc, c) => { (cands[loc] || (cands[loc] = [])).push(c); };
   for (const r of (ds.qsrFobRows || [])) {
     if (!r || r.loc == null || !r.date) continue;
     const loc = _locKey(r.loc);
@@ -140,15 +137,18 @@ export function fobSnapshotPeriod(ds, locs, range) {
   let num = 0, den = 0, n = 0;
   const kinds = {};
   for (const loc of list) {
-    const c = cands[loc];
-    let used = null;
-    if (c) {
-      const base = _salesBetween(ds, loc, range.s, c.asOf);
-      if (c.den == null) { if (base.n && base.sum > 0) used = { num: c.num, den: base.sum }; }
-      else if (base.n ? (c.den >= base.sum * 0.9 && c.den <= base.sum * 1.1)
+    // Freshest as-of first; ties prefer a snapshot carrying its own base. If the freshest fails its
+    // base check, the next-freshest valid one is used (a bad newest row must not hide a good older one).
+    const ordered = (cands[loc] || []).slice().sort((a, b) => (a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : _FOB_RANK[a.kind] - _FOB_RANK[b.kind]));
+    let used = null, c = null;
+    for (const cand of ordered) {
+      const base = _salesBetween(ds, loc, range.s, cand.asOf);
+      if (cand.den == null) { if (base.n && base.sum > 0) used = { num: cand.num, den: base.sum }; }
+      else if (base.n ? (cand.den >= base.sum * 0.9 && cand.den <= base.sum * 1.1)
         // no resolved sales up to its as-of date: unverifiable if the store has none at all in the range,
         // but a snapshot dated BEFORE the store's first sale in the range carries a base it cannot own.
-        : !_salesBetween(ds, loc, range.s, range.e).n) used = { num: c.num, den: c.den };
+        : !_salesBetween(ds, loc, range.s, range.e).n) used = { num: cand.num, den: cand.den };
+      if (used) { c = cand; break; }
     }
     if (used) { num += used.num; den += used.den; n++; kinds[c.kind] = (kinds[c.kind] || 0) + 1; continue; }
     const sr = metricSumRatio(ds, [loc], range, 'fobPct');

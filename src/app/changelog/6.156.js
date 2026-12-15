@@ -1,10 +1,22 @@
 // @ts-nocheck
 export default {version:'6.156', date:'2026-12-15', changes:[
-  'Performance Trends (Email Summary) vs the owner\'s Operations Reports, Nov 2026 and Dec 1-14: found the real cause of each remaining gap by measuring per store and per day, then fixed the wiring. '
-  + 'Sales and Guest Count: LifeLenz DAR "won" a whole date on row count alone, but (1) on 11-21 store 37566 had 13 of 24 hours zero-filled ($5,453 vs the Operations Report\'s $12,386; district -$7,265 = the November Sales residual) and (2) LifeLenz `transactions` is not QSRSoft\'s guest count: +1.9% on every store-day it is complete (Dec 11-14: +608/+556/+552/+550 GC a day) while its sales tie to the dollar - that was the whole +0.66 pt December GC gap (app +0.43% vs Ops Report -0.23%). '
-  + 'loadQsrActSummary\'s post-pause tail now chooses per STORE-DAY: the repaired dar_rows day (the owner\'s upload of QSRSoft\'s own DAR - same definitions as the Operations Report and the last-year rows) wins when it has a full day and is not shorter than LifeLenz; LifeLenz fills store-days dar_rows lacks.',
-  'dar_rows overlay repaired: the owner uploaded both an hourly and a 15-minute file for Dec 12-14, and the primary key (loc, date, hour) let each hour-end row hold the HOURLY TOTAL beside its three quarter rows - summed, Dec 12 read $41,789 / 3,138 GC against the Operations Report\'s $23,868 / 1,792 (1.75x; Dec 13 1.76x; Dec 14 1.36x). Detected per store-day (every non-empty hour has its :00 >= its other three quarters: 1.00 on Dec 12-14, 0.00-0.05 on genuine 15-minute days) and undone; store 5985 Dec 12-14 now matches the Operations Report to the dollar and the guest.',
-  'Labor %: the $ numerator stream (qsr_labor_summary) is frozen at 11-17, so a window after the pause had no day with both legs and Labor % fell back to a flat mean of store-day percentages (average of averages): Dec 1-14 read 21.50% against the Operations Report\'s Σ punched $ / Σ product sales of 21.00%. A day with no $ numerator now contributes its resolved daily Labor % x that day\'s sales (a true sales-weighted rate): Dec 20.97%; November now covers all 30 days (21.42% vs 21.48%) instead of only the 16 with a $ numerator.',
-  'FOB %: qsr_fob stops at the 11-17 snapshot (about half of November), so Nov read 3.87% instead of the full-month 3.98%; the Contributors rows the owner still uploads (11-29, 11-30, 12-14) carry all six FOB dollar legs but no sales base, so Dec 1-14 read blank. FOB % for a period now takes each store\'s FRESHEST month-to-date snapshot dated inside the range (qsr_fob, fob_rows = Operations Report FOB sheet, or Contributors with its base rebuilt as Σ product sales from the 1st), then dollar-weights across stores: Nov 3.93%, Dec 1-14 3.62%.',
-  'Not changed: the November residuals that are in the data (store 5985 11-11..13 rollup rows and new Lindsay 44689 on 11-16 differ from the Operations Report by -$3,738 / -397 GC combined; closed store 18213\'s FOB snapshot predates its closing count). 16 new tests (dispatch-trends-vs-ops-report-wiring-2026-12-15.test.js) replay live-measured rows through loadQsrActSummary and computeScopeSummary; 10 fail when the corresponding fix is reverted. No schema change.',
+  'Security: the real GM / supervisor / operator / leadership work email addresses are out of the public '
+  + 'repo. contact-directory.js keeps the roster of NAMES and the routing logic; every address now lives in '
+  + 'a new admin-only table, org_contact_directory (tenant_id + RLS: SELECT for admin/owner only, no client '
+  + 'writes, anon revoked). Scripts read it with the service role; the browser reads it with the signed-in '
+  + 'admin/owner session (App.js, after the profile role resolves). Other roles never request it.',
+  'Nothing fails silently when the table is empty or unreachable. getReportRecipients() / '
+  + 'resolveDigestRecipients() drop blank entries (never return [""]); contactDirectoryHealth() says exactly '
+  + 'why (unloaded / no-client / restricted / empty / error / loaded, plus which roster entries lack an '
+  + 'address). The EOM digest and Spot-Check Ruler digest log a GitHub ::error:: and exit non-zero (so '
+  + 'sync-failure-watch alerts) when nothing resolved; the owner-only-gated copy still sends but carries a red '
+  + '"Recipient directory problem" block; with the gate lifted, zero recipients now returns FAILED instead of '
+  + 'the old silent success; the EOM digest modal shows a banner instead of an empty list.',
+  'Deploy order matters: run supabase/schema-org-contact-directory-2026-12-15.sql, then '
+  + 'scripts/seed-org-contact-directory.mjs with the local seed file, THEN merge. Merged first, the digests '
+  + 'report the directory UNAVAILABLE and exit red (the owner copy still sends); no panel breaks.',
+  'Tests now use reserved .test addresses (src/__tests__/fixtures/fake-contact-directory.js). New guards: a '
+  + 'tree scan that fails on any real work-domain address in src/, scripts/, supabase/, memory/ or .github/, '
+  + 'and empty-vs-populated digest tests that fail if the loader, the loud report or the exit code is reverted. '
+  + 'Memory notes carry placeholders. No live DB calls were made preparing this.',
 ]};

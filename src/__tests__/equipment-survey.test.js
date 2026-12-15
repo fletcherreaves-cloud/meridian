@@ -141,21 +141,21 @@ describe('buildEquipmentRollupRows / buildEquipmentRollupText', () => {
 
 describe('resolveStoreGM', () => {
   const assignments = [
-    { loc: '3708', gm: 'ZüKarr Eaves', gmEmail: 'zukarr@mcdok.com', start: '' },
-    { loc: '3708', gm: 'Sabrina Turner', gmEmail: 'sabrina@mcdok.com', start: '2026-10-05' },
-    { loc: '5183', gm: 'Mukarram Norman', gmEmail: 'mukarram@mcdok.com', start: '' },
+    { loc: '3708', gm: 'ZüKarr Eaves', gmEmail: 'u03@meridian.test', start: '' },
+    { loc: '3708', gm: 'Sabrina Turner', gmEmail: 'u02@meridian.test', start: '2026-10-05' },
+    { loc: '5183', gm: 'Mukarram Norman', gmEmail: 'u01@meridian.test', start: '' },
   ];
 
   it('resolves the current GM for a store as of today (no date given)', () => {
-    expect(resolveStoreGM(assignments, '3708', '2026-10-19')).toEqual({ name: 'Sabrina Turner', email: 'sabrina@mcdok.com' });
+    expect(resolveStoreGM(assignments, '3708', '2026-10-19')).toEqual({ name: 'Sabrina Turner', email: 'u02@meridian.test' });
   });
 
   it('resolves the GM who was effective as of a PAST date, not the current one', () => {
-    expect(resolveStoreGM(assignments, '3708', '2026-09-01')).toEqual({ name: 'ZüKarr Eaves', email: 'zukarr@mcdok.com' });
+    expect(resolveStoreGM(assignments, '3708', '2026-09-01')).toEqual({ name: 'ZüKarr Eaves', email: 'u03@meridian.test' });
   });
 
   it('matches loc regardless of zero-padding', () => {
-    expect(resolveStoreGM(assignments, '0003708', '2026-10-19')).toEqual({ name: 'Sabrina Turner', email: 'sabrina@mcdok.com' });
+    expect(resolveStoreGM(assignments, '0003708', '2026-10-19')).toEqual({ name: 'Sabrina Turner', email: 'u02@meridian.test' });
   });
 
   it('returns null for a store with no assignment on file', () => {

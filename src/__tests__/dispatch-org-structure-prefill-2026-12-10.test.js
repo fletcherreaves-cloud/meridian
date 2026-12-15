@@ -90,14 +90,14 @@ describe('nameSimilarity', () => {
 // ════════════════════════════════════════════════════════════════════════════
 
 const DIRECTORY = [
-  { name: 'Dana Lee', email: 'dana.lee@mcdok.com', roleHint: 'gm' },
-  { name: 'Robert Spencer', email: 'rspencer@mcdok.com', roleHint: 'supervisor' },
-  { name: 'Ryan Thorley', email: 'ryan@mcdok.com', roleHint: 'operator' },
-  { name: 'Jalena Doyle', email: 'jalena@mcdok.com', roleHint: 'directory_contact' },
+  { name: 'Dana Lee', email: 'u01@meridian.test', roleHint: 'gm' },
+  { name: 'Robert Spencer', email: 'u10@meridian.test', roleHint: 'supervisor' },
+  { name: 'Ryan Thorley', email: 'u11@meridian.test', roleHint: 'operator' },
+  { name: 'Jalena Doyle', email: 'u02@meridian.test', roleHint: 'directory_contact' },
   // Same person, two emails on file (mirrors the real mcdok_all_unique_contacts shape) --
   // should merge into ONE identity, not read as two distinct people.
-  { name: 'Matt Timperley', email: 'matt@mcdok.com', roleHint: 'directory_contact' },
-  { name: 'Matt Timperley', email: 'otp3@mcdok.com', roleHint: 'directory_contact' },
+  { name: 'Matt Timperley', email: 'u06@meridian.test', roleHint: 'directory_contact' },
+  { name: 'Matt Timperley', email: 'u08@meridian.test', roleHint: 'directory_contact' },
 ];
 
 const GROUPS = {
@@ -121,7 +121,7 @@ describe('buildOrgStructureSuggestion — no input', () => {
 
 describe('buildOrgStructureSuggestion — exact email match', () => {
   it('matches by email even when the typed name differs completely, and suggests the directory roleHint-derived role', () => {
-    const r = buildOrgStructureSuggestion({ name: 'Whatever Typed', email: 'DANA.LEE@MCDOK.COM', directory: DIRECTORY, groups: GROUPS });
+    const r = buildOrgStructureSuggestion({ name: 'Whatever Typed', email: 'U01@MERIDIAN.TEST', directory: DIRECTORY, groups: GROUPS });
     expect(r.type).toBe('exact');
     expect(r.candidate.name).toBe('Dana Lee');
     expect(r.candidate.roleId).toBe('gm');
@@ -156,7 +156,7 @@ describe('buildOrgStructureSuggestion — exact name match', () => {
 
 describe('buildOrgStructureSuggestion — group-map precedence and store lists', () => {
   it('a name match in supervisorGroups suggests area_supervisor + the real patch store list, outranking the directory roleHint', () => {
-    const r = buildOrgStructureSuggestion({ name: 'Robert Spencer', email: 'rspencer@mcdok.com', directory: DIRECTORY, groups: GROUPS });
+    const r = buildOrgStructureSuggestion({ name: 'Robert Spencer', email: 'u10@meridian.test', directory: DIRECTORY, groups: GROUPS });
     expect(r.type).toBe('exact');
     expect(r.candidate.roleId).toBe('area_supervisor'); // group map wins over directory's own 'supervisor' hint (same answer here, but via the group path)
     expect(r.candidate.roleSource).toBe('group:supervisorGroups');
@@ -171,7 +171,7 @@ describe('buildOrgStructureSuggestion — group-map precedence and store lists',
   });
 
   it('the directory\'s "operator" roleHint alone (no group-map match) suggests NO role — too ambiguous between owner/vp tiers', () => {
-    const r = buildOrgStructureSuggestion({ name: 'Some Operator', email: '', directory: [{ name: 'Some Operator', email: 'op@mcdok.com', roleHint: 'operator' }], groups: {} });
+    const r = buildOrgStructureSuggestion({ name: 'Some Operator', email: '', directory: [{ name: 'Some Operator', email: 'u07@meridian.test', roleHint: 'operator' }], groups: {} });
     expect(r.type).toBe('exact');
     expect(r.candidate.roleId).toBeNull();
     expect(r.candidate.positionTag).toBe('Owner'); // still a usable tag hint, just not a role
@@ -195,8 +195,8 @@ describe('buildOrgStructureSuggestion — ambiguous', () => {
     // each, same length, same resulting score) -- a real tie, not an artifact of one candidate
     // just being the first one found.
     const dir = [
-      { name: 'Jen Reyes', email: 'jen.reyes@mcdok.com', roleHint: 'gm' },
-      { name: 'Jan Reyes', email: 'jan.reyes@mcdok.com', roleHint: 'gm' },
+      { name: 'Jen Reyes', email: 'u04@meridian.test', roleHint: 'gm' },
+      { name: 'Jan Reyes', email: 'u03@meridian.test', roleHint: 'gm' },
     ];
     const r = buildOrgStructureSuggestion({ name: 'Jin Reyes', email: '', directory: dir, groups: {} });
     expect(r.type).toBe('ambiguous');
@@ -210,8 +210,8 @@ describe('buildOrgStructureSuggestion — ambiguous', () => {
 
   it('is NOT ambiguous when one candidate is clearly the single best match, even with a weaker second candidate present', () => {
     const dir = [
-      { name: 'Dana Lee', email: 'dana.lee@mcdok.com', roleHint: 'gm' }, // exact match target
-      { name: 'Robert Spencer', email: 'rspencer@mcdok.com', roleHint: 'supervisor' }, // unrelated, won't reach threshold
+      { name: 'Dana Lee', email: 'u01@meridian.test', roleHint: 'gm' }, // exact match target
+      { name: 'Robert Spencer', email: 'u10@meridian.test', roleHint: 'supervisor' }, // unrelated, won't reach threshold
     ];
     const r = buildOrgStructureSuggestion({ name: 'Dana Lee', email: '', directory: dir, groups: {} });
     expect(r.type).toBe('exact');
@@ -235,10 +235,10 @@ describe('InviteUserWizard — Org Structure pre-population', () => {
   afterEach(() => { act(() => { root?.unmount(); }); container?.remove(); directoryFixture = []; });
 
   it('exact email match: Step 2 shows a role suggestion, Apply sets the role, and it carries through to the Review step', async () => {
-    directoryFixture = [{ name: 'Dana Lee', email: 'dana.lee@mcdok.com', roleHint: 'gm' }];
+    directoryFixture = [{ name: 'Dana Lee', email: 'u01@meridian.test', roleHint: 'gm' }];
     ({ container, root } = await mount({ orgRoles: DEFAULT_ROLES, onClose: () => {}, onInvited: () => {} }));
     const emailInput = container.querySelector('input[type=email]');
-    setValue(emailInput, 'dana.lee@mcdok.com');
+    setValue(emailInput, 'u01@meridian.test');
     await act(async () => { await Promise.resolve(); });
     clickBtn(container, 'Continue →'); // -> Step 2 (Role)
 
@@ -256,7 +256,7 @@ describe('InviteUserWizard — Org Structure pre-population', () => {
   });
 
   it('no match at all: no suggestion card renders, and the wizard works exactly as before', async () => {
-    directoryFixture = [{ name: 'Dana Lee', email: 'dana.lee@mcdok.com', roleHint: 'gm' }];
+    directoryFixture = [{ name: 'Dana Lee', email: 'u01@meridian.test', roleHint: 'gm' }];
     ({ container, root } = await mount({ orgRoles: DEFAULT_ROLES, onClose: () => {}, onInvited: () => {} }));
     setValue(container.querySelector('input[type=email]'), 'totally.unrelated@nowhere.com');
     await act(async () => { await Promise.resolve(); });
@@ -266,12 +266,12 @@ describe('InviteUserWizard — Org Structure pre-population', () => {
   });
 
   it('fuzzy match is labeled as fuzzy, not exact, and shows the two compared names', async () => {
-    directoryFixture = [{ name: 'Dana Lee', email: 'dana.lee@mcdok.com', roleHint: 'gm' }];
+    directoryFixture = [{ name: 'Dana Lee', email: 'u01@meridian.test', roleHint: 'gm' }];
     ({ container, root } = await mount({ orgRoles: DEFAULT_ROLES, onClose: () => {}, onInvited: () => {} }));
     // A typo-but-valid-looking email so Step 1's Continue gate is satisfied; the NAME is what
     // actually drives the fuzzy match here, against the directory's "Dana Lee".
     setValue(container.querySelector('input[type=text]'), 'Dana Le');
-    setValue(container.querySelector('input[type=email]'), 'someone@mcdok.com');
+    setValue(container.querySelector('input[type=email]'), 'u12@meridian.test');
     await act(async () => { await Promise.resolve(); });
     clickBtn(container, 'Continue →');
     expect(container.textContent).toContain('fuzzy match — verify spelling');
@@ -282,12 +282,12 @@ describe('InviteUserWizard — Org Structure pre-population', () => {
 
   it('ambiguous match: both candidates are listed with their own "Use this" action, neither pre-applied', async () => {
     directoryFixture = [
-      { name: 'Jen Reyes', email: 'jen.reyes@mcdok.com', roleHint: 'gm' },
-      { name: 'Jan Reyes', email: 'jan.reyes@mcdok.com', roleHint: 'gm' },
+      { name: 'Jen Reyes', email: 'u04@meridian.test', roleHint: 'gm' },
+      { name: 'Jan Reyes', email: 'u03@meridian.test', roleHint: 'gm' },
     ];
     ({ container, root } = await mount({ orgRoles: DEFAULT_ROLES, onClose: () => {}, onInvited: () => {} }));
     setValue(container.querySelector('input[type=text]'), 'Jin Reyes');
-    setValue(container.querySelector('input[type=email]'), 'jin.reyes@mcdok.com');
+    setValue(container.querySelector('input[type=email]'), 'u05@meridian.test');
     await act(async () => { await Promise.resolve(); });
     clickBtn(container, 'Continue →');
     expect(container.textContent).toContain('Multiple possible Org Structure matches');
@@ -304,7 +304,7 @@ describe('InviteUserWizard — Org Structure pre-population', () => {
     ({ container, root } = await mount({ orgRoles: DEFAULT_ROLES, onClose: () => {}, onInvited: () => {} }));
     setValue(container.querySelector('input[type=text]'), 'Robert Spencer');
     // A validly-formatted but unmatched email, just to satisfy Step 1's Continue gate.
-    setValue(container.querySelector('input[type=email]'), 'robert.spencer@mcdok.com');
+    setValue(container.querySelector('input[type=email]'), 'u09@meridian.test');
     await act(async () => { await Promise.resolve(); });
     clickBtn(container, 'Continue →'); // -> Step 2 (Role) — supervisorGroups() match suggests area_supervisor here too
     expect(container.textContent).toContain('Prefill from Org Structure');
