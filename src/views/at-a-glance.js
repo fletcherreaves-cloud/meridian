@@ -18,7 +18,7 @@ import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COOR
 import { dKey, addD, mwStart, spanTagInfo, businessDate } from '../utils/date.js';
 import { forecastDay, modelHealthScore, getStoreOrg, computeMAPEDrift, computeStoreSigma, locRows, fetchRecentActual, InfoIcon } from '../engine/forecast.js';
 import { computeEventFactors } from '../utils/events.js';
-import { f$, fP } from '../utils/fmt.js';
+import { f$, fP, fmtCompact$ } from '../utils/fmt.js';
 import { districtOpportunity, mtdRange } from '../engine/opportunity-district.js';
 import { reconcile as _recon } from '../lib/accuracy.js';
 import { supabase, loadSagePromptRuns, loadEomCountStatus, loadQsrRawItemDetail, loadQsrVarianceStat, saveUserSetting, loadUserSetting, loadGradedVisits, loadQsrOnHand } from '../lib/supabase.js';
@@ -3692,10 +3692,14 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
              // which read as the tile contradicting itself (owner report, 2026-12-14). The
              // period total itself is real, trusted data (it's not the vs-LY comp #340 flagged
              // as a false alarm), so it's the right thing to show here once the flag is off.
+             // Item 5, UI/UX review 2026-12-15: was `'$'+(sl.totSales/1000).toFixed(0)+'K'` — no
+             // decimal, no comma inside the number, and inconsistent with the full "$1,677,178"
+             // the Store Leaderboard tile right below shows for the same kind of figure. Shared
+             // fmtCompact$ (src/utils/fmt.js) now used both here and in the sub-line.
              val:SHOW_VSLY_COMP_340
                ?(svLY!=null?(svLY>=0?'+':'')+(svLY*100).toFixed(2)+'%':'—')
-               :(sl?'$'+(sl.totSales/1000).toFixed(0)+'K':'—'),
-             sub:sl?'$'+(sl.totSales/1000).toFixed(0)+'K total · '+(sl.totGC||0).toLocaleString()+' guests':'Load Operations Report',
+               :(sl?fmtCompact$(sl.totSales):'—'),
+             sub:sl?fmtCompact$(sl.totSales)+' total · '+(sl.totGC||0).toLocaleString()+' guests':'Load Operations Report',
              col:SHOW_VSLY_COMP_340
                ?(svLY==null?'var(--text3)':svLY>=0.01?'#10b981':svLY>=-0.03?'#f59e0b':'#ef4444')
                :(sl?'var(--text)':'var(--text3)'),
@@ -3876,9 +3880,10 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
               display:'flex',gap:12,alignItems:'center',flexWrap:'wrap'}},
               div({style:{flex:1}},
                 div({style:{fontSize:'8px',color:'var(--text3)',textTransform:'uppercase',letterSpacing:'.5px',marginBottom:2}},'Next Week · 90% Confidence'),
+                // Item 5, same pass: shared fmtCompact$ in place of a local no-decimal/no-comma K.
                 div({style:{fontSize:'11px',fontFamily:'var(--mono)',fontWeight:700,color:'var(--text)'}},
-                  '$'+(ciLow/1000).toFixed(0)+'K',span({style:{color:'var(--text3)',fontWeight:400}},' – '),
-                  '$'+(ciHigh/1000).toFixed(0)+'K')
+                  fmtCompact$(ciLow),span({style:{color:'var(--text3)',fontWeight:400}},' – '),
+                  fmtCompact$(ciHigh))
               ),
               driftStores.length>0&&div({style:{display:'flex',gap:4,flexWrap:'wrap'}},
                 driftStores.slice(0,4).map(({s,d})=>{
@@ -3926,8 +3931,9 @@ function AtAGlance({stores, viewAsAltitude, ds, settings, userEvents, lockedProj
                   const clr=wk.vsLY==null?'var(--text3)':wk.vsLY>=0?'#10b981':wk.vsLY>-.05?'var(--warn)':'var(--crit)';
                   return h('g',{key:i},
                     h('rect',{x,y,width:bw,height:barH,rx:2,style:{fill:clr},fillOpacity:.8}),
+                    // Item 5, same pass: shared fmtCompact$ instead of a local no-decimal K.
                     wk.sales>0&&h('text',{x:x+bw/2,y:y-2,textAnchor:'middle',fontSize:'9',fontWeight:'700',style:{fill:'var(--text)'}},
-                      '$'+(wk.sales/1000).toFixed(0)+'K'),
+                      fmtCompact$(wk.sales)),
                     h('text',{x:x+bw/2,y:dateY,textAnchor:'middle',fontSize:'6',style:{fill:'var(--text2)'}},
                       wk.label||'—'),
                     wk.vsLY!=null&&h('text',{x:x+bw/2,y:vsLYY,textAnchor:'middle',fontSize:'8',fontWeight:'600',

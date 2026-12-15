@@ -31,6 +31,13 @@ export default {version:'6.133', date:'2026-12-15', changes:[
   + 'existed, even with the vs-LY/target comparison explicitly disabled — "On Track" is a verdict '
   + 'against a target and must not render with nothing to grade against; now shows no status at '
   + 'all for a bare period total.',
+  'Inconsistent number formats (item 5 partial): At A Glance\'s "Sales (Period)" row and the '
+  + 'weekly-trend chart showed a $ total as `(n/1000).toFixed(0)+\'K\'` — no decimal, no comma '
+  + 'inside the number, and inconsistent with the Store Leaderboard\'s full "$1,677,178" on the '
+  + 'same screen. New shared `fmtCompact$` (src/utils/fmt.js) — one decimal on K/M always, full '
+  + 'commas under $1,000, a real minus sign (never parens) for negative — applied everywhere '
+  + 'at-a-glance.js was doing this locally. Scoped to this file\'s callers, not an app-wide '
+  + 'rollout of every ad-hoc $ formatter.',
   '26 new tests across 3 new files, each rendering the real component (StoreCard, SwingAlarm, '
   + 'AtAGlance) end to end, not just the underlying pure helper — a revert of either half (engine '
   + 'or wiring) fails the test, per this repo\'s "would this verification still pass if reverted" '

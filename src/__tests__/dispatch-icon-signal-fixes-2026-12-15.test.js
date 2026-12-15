@@ -70,7 +70,9 @@ describe('At A Glance Intelligence Summary — "On Track" requires a real target
     await act(async () => { root = createRoot(container = document.body.appendChild(document.createElement('div'))); root.render(React.createElement(AtAGlance, { ...baseProps, ds })); });
     // The row renders with real data (not "—"/No Data)...
     expect(container.textContent).toMatch(/Sales \(Period\)/);
-    expect(container.textContent).toContain('$50K');
+    // fmtCompact$ (src/utils/fmt.js, item 5 fix landed in the same dispatch) always shows one
+    // decimal on a K/M figure — see that helper's own comment for why.
+    expect(container.textContent).toContain('$50.0K');
     // ...but asserts no verdict it has no target to back up.
     expect(container.textContent).not.toMatch(/On Track/);
   });
