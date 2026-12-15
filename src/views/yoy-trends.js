@@ -257,7 +257,7 @@ export function YoyTrendsPanel({ ds, stores, onClose }) {
         value: metric.key, onChange: e => setMetricKey(e.target.value),
         style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 11, padding: '5px 8px' },
       }, ...PERFORMER_METRICS.map(m => h('option', { key: m.key, value: m.key }, m.label))),
-      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
+      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true, collapsed: true }),
       div({ style: { display: 'flex', gap: 4 } },
         ...YEARS_BACK_OPTIONS.map(o => btn({ key: o.yearsBack, style: _pillStyle(yearsBack === o.yearsBack), onClick: () => setYearsBack(o.yearsBack) }, o.label))),
       // Task #99 (onboarding backfill guidance) -- 4 years is the picker's ceiling, not this
