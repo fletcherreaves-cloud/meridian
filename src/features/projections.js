@@ -1,10 +1,11 @@
 // @ts-nocheck
 import * as React from 'react';
 import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS } from '../constants.js';
-import { dKey, sodOf, addD, eodOf, thisWeek } from '../utils/date.js';
+import { dKey, sodOf, addD, eodOf, thisWeek, lastClosedBusinessDay } from '../utils/date.js';
 import { isHoliday } from '../utils/holidays.js';
 import { forecastDay, fetchLY, getStoreOrg, fetchLYDate, gcCrossCheck } from '../engine/forecast.js';
-import { weightedMean } from '../engine/weighted.js';
+import { metricRate } from '../engine/metric-source.js';
+import { matchedVsLY, autoFirstTotal } from '../engine/vs-ly.js';
 import { computeScheduleRollup } from '../engine/schedule-summary.js';
 import { computeEventFactors } from '../utils/events.js';
 import { TH, f$ } from '../utils/fmt.js';
@@ -315,14 +316,28 @@ function PreForecastBrief({stores,ds,settings,userEvents,weekStart,projPeriod,lo
     if(!ds||!ds.loaded||!stores||!stores.length) return null;
     const locs=(stores||[]).filter(s=>/^\d+$/.test(s.loc)).map(s=>s.loc);
     const now=new Date();
-    // ── Sales trend: last 4 weeks vs LY ────────────────────────────────
+    // Brief #1 fix ([sweep:data-sourcing], 2026-12-15): this memo used to filter ds.laborRows
+    // (the manual Operations Report upload) directly for the sales-vs-LY trend strip, and
+    // ds.opsRows/ds.ctrlRows directly for OEPE/TPPH/Labor% below — all three manual tables,
+    // which per CLAUDE.md's auto/emailed-first standard are last-resort fill only and have been
+    // empty district-wide since the DAR/cash-sheet compliance pause (~2026-08). That left this
+    // panel's trend strip and AI summary silently blank ("Data pending") even though the
+    // auto-first shared helpers (matchedVsLY/autoFirstTotal, metricRate) have real data the
+    // whole time. Switched to those, windowed to end on the last CLOSED business day (never a
+    // still-filling "today") via the shared businessDate/lastClosedBusinessDay cutover helper —
+    // not reimplemented inline, per the standing 4am-ABC-cutover rule.
+    const lastClosed=lastClosedBusinessDay(now);
+    // ── Sales trend: last 4 weeks vs LY (auto-first, matched-day) ───────
     const trendWeeks=[];
     for(let w=3;w>=0;w--){
-      const wStart=addD(now,-w*7-now.getDay()+3); // Wed
-      const wEnd=addD(wStart,6);
-      const actual=ds.laborRows.filter(r=>locs.includes(r.loc)&&r.date>=wStart&&r.date<=wEnd&&r.sales>0).reduce((a,r)=>a+r.sales,0);
-      const ly=ds.laborRows.filter(r=>locs.includes(r.loc)&&r.date>=addD(wStart,-364)&&r.date<=addD(wEnd,-364)&&r.sales>0).reduce((a,r)=>a+r.sales,0);
-      if(actual>0) trendWeeks.push({label:'Wk -'+(3-w),actual,ly,vsLY:ly>0?(actual-ly)/ly:null});
+      const wStart=addD(lastClosed,-w*7-lastClosed.getDay()+3); // Wed
+      let wEnd=addD(wStart,6);
+      if(wEnd>lastClosed) wEnd=lastClosed; // never include a still-open business day
+      if(wEnd<wStart) continue;
+      const range={s:wStart,e:wEnd};
+      const actual=locs.reduce((a,loc)=>a+autoFirstTotal(ds,loc,range,'sales'),0);
+      const m=matchedVsLY(ds,locs,range,'sales');
+      if(actual>0) trendWeeks.push({label:'Wk -'+(3-w),actual,ly:m.ly,vsLY:m.pct});
     }
     const lastVsLY=trendWeeks.filter(w=>w.vsLY!=null).slice(-3);
     const avgVsLY=lastVsLY.length?lastVsLY.reduce((a,w)=>a+w.vsLY,0)/lastVsLY.length:null;
@@ -355,20 +370,17 @@ function PreForecastBrief({stores,ds,settings,userEvents,weekStart,projPeriod,lo
       });
     });
 
-    // ── Ops snapshot: last 2 weeks metrics ──────────────────────────────
-    const cut2w=addD(now,-14);
-    const recentOps=(ds.opsRows||[]).filter(r=>locs.includes(String(r.loc))&&r.date>=cut2w&&r.oepe>0);
-    // OEPE and labor% stay plain means — neither source carries a weighting basis:
-    // opsRows have no car/GC count, and ctrlRows have hours but no sales (labor% needs
-    // sales to weight). Documented in memory/weighted-rollup-audit.md rather than guessed.
-    const avgOEPE=recentOps.length?recentOps.reduce((a,r)=>a+r.oepe,0)/recentOps.length:null;
-    const recentCtrl=(ds.ctrlRows||[]).filter(r=>locs.includes(String(r.loc))&&r.date>=cut2w&&r.tpph>0);
-    // TPPH is transactions per person-hour, so it aggregates as Σtransactions/Σhours.
-    // ctrlRows carry actHrs, and transactions = tpph x actHrs, so weighting by hours
-    // reconstructs that exactly — a plain mean would let a 40-hour day count the same as
-    // a 300-hour one across the whole selected location set.
-    const avgTPPH=recentCtrl.length?(weightedMean(recentCtrl,r=>r.tpph,r=>r.actHrs)||null):null;
-    const avgLaborPct=recentCtrl.length?recentCtrl.reduce((a,r)=>a+r.laborPct,0)/recentCtrl.length:null;
+    // ── Ops snapshot: last 2 weeks metrics (auto-first, Σ/Σ via metricRate) ──────────────
+    // Was: filtering ds.opsRows/ds.ctrlRows directly (manual-only, empty since the pause) and
+    // flat-meaning them. Now goes through metric-source.js's metricRate, which is auto-first
+    // across every stream METRIC_SOURCES knows for oepe/tpph/laborPct (glimpseRows/
+    // qsrActSummaryRows/ctrlRows/laborRows/etc., manual tables included as fallback, never
+    // primary) and sums numerator/denominator across the window rather than averaging daily
+    // rates, so an in-progress day can't skew it — same standard as the rest of the app.
+    const opsRange={s:addD(lastClosed,-13),e:lastClosed};
+    const avgOEPE=metricRate(ds,locs,opsRange,'oepe');
+    const avgTPPH=metricRate(ds,locs,opsRange,'tpph');
+    const avgLaborPct=metricRate(ds,locs,opsRange,'laborPct');
 
     // ── Model confidence: DI calibration status ─────────────────────────
     const dialedIn=settings.dialedIn||{};

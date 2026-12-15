@@ -51,7 +51,7 @@ own table.
 | `views/analytics.js` store rankings | Avg Labor % | `weightedMean(rows, laborPct, sales)` |
 | `views/analytics.js` store rankings | Avg Check | `ratioOfSums(rows, sales, gc)` |
 | `views/analytics.js` store rankings | Avg TPPH | `ratioOfSumsDerived(rows, gc, tpph)` |
-| `features/projections.js` ops snapshot | Avg TPPH | `weightedMean(recentCtrl, tpph, actHrs)` |
+| `features/projections.js` ops snapshot | Avg TPPH | `weightedMean(recentCtrl, tpph, actHrs)` — ⚠️ **superseded, see "[sweep:data-sourcing] 2026-12-15" below: `recentCtrl` was `ds.ctrlRows` (manual-only, empty since the pause), so this correctly-weighted formula was being fed nothing. Now `metricRate(ds, locs, opsRange, 'tpph')` — auto-first AND Σ/Σ in one call.** |
 
 Store rankings matter disproportionately — the owner flagged that table in Notes 54
 ("Rankings > Need to rework and make more impactful > Also fix any broken data links").
@@ -76,21 +76,30 @@ Store rankings matter disproportionately — the owner flagged that table in Not
 
 Not oversights. Fixing these requires new data, not new math.
 
-**OEPE has no car/GC count anywhere it's currently sourced.** `opsRows` parse to exactly
-`{loc, date, oepe, park, kvst, kvsu, r2p}` — no denominator. Affects:
-- `views/analytics.js` store rankings `avgOepe`
-- `features/projections.js` `avgOEPE`
-- `views/store-analytics.js:435`
-- `views/labor-tools.js:129`
+**OEPE's `opsRows`-only framing below is STALE for any call site that has since been migrated
+through `metric-source.js`'s `metricRate`** — see "[sweep:data-sourcing] 2026-12-15" below.
+`metric-source.js`'s `oepe` entry now has a real `derive: {inputs:['oepeNumSec','dtTransCnt'],
+kind:'ratio'}` leg sourced from the DAR's raw DT components, exactly the fix this section's own
+"How to close it" note proposed — `metricRate('oepe')` uses it when it resolves, falling back to
+`metricAvg` only when it can't. This section's original framing (no denominator anywhere) is
+only still true for a site that reads `ds.opsRows` directly rather than going through
+`metric-source.js` at all:
+- `views/analytics.js` store rankings `avgOepe` — not re-checked by this sweep; re-verify before
+  trusting either way.
+- `features/projections.js` `avgOEPE` — ✅ **fixed 2026-12-15, now `metricRate`.**
+- `views/store-analytics.js:435` — not re-checked by this sweep.
+- `views/labor-tools.js:129` — not re-checked by this sweep.
 
-> **How to close it:** DAR (`qsr_daily_activity`) is hourly and does carry DT transaction
-> counts. Re-sourcing OEPE from DAR via `metric-source.js` would make car-weighting
-> possible and fix all four sites at once. That's an auto-first sourcing change, not a
-> math change — worth doing, but it's its own piece of work.
-
-**`features/projections.js` `avgLaborPct`** — `ctrlRows` carry `actHrs` but no sales, and
-labor % needs sales to weight. Could be closed by joining `laborRows` sales on
-(loc, date), or by sourcing through `metric-source.js`.
+**`features/projections.js` `avgLaborPct`** — ✅ **fixed 2026-12-15**, but NOT by adding a
+sales-weighting basis — `laborPct` is deliberately not `kind:'ratio'` in `METRIC_SOURCES` (no
+declared `laborDollar`/`sales` pair resolves cleanly enough district-wide to be trusted as a
+Σ/Σ leg yet), so it is still a flat mean-of-daily `metricAvg` — correctly, per rule 3 above. What
+changed is the SOURCE: it read `ds.ctrlRows` directly (manual-only, empty since the pause); now
+`metricAvg(ds, locs, opsRange, 'laborPct')` goes through the auto-first chain
+(glimpseRows → lifelenzDarDailyRows → ctrlRows → laborRows), so it resolves real data again. The
+sales-weighting gap described in this bullet originally is still open if someone wants to close
+it — that would mean adding a real ratio leg to `METRIC_SOURCES`'s `laborPct` entry, not just
+fixing which table it reads.
 
 ---
 
@@ -127,10 +136,27 @@ the shading is possible but would only shift colour thresholds.
 
 ---
 
+## [sweep:data-sourcing] 2026-12-15 — 4 sites, read through to the real source, not just re-weighted
+
+This sweep's bug shape is a layer below the one this whole file otherwise documents: these 4
+call sites already had (or were given) the *right formula* (Σ/Σ via `metricRate`, or a correctly
+sales-weighted `metricAvg`) but were pointed at the *wrong table* — a manual-upload table that's
+been empty district-wide since the DAR/cash-sheet compliance pause, so the correct math was
+being fed nothing. Full detail + test coverage: `memory/data-sourcing-standard.md`'s own
+"[sweep:data-sourcing] 2026-12-15" section. Summary: `features/projections.js`'s
+`PreForecastBrief` (sales trend + OEPE/TPPH/Labor%), Above-Store One-Pager's drilldown rows
+(TPPH/OEPE/R2P, plus Controls/Voice reading the narrower `ds` instead of the widened
+`effectiveDs`), `engine/fob-reference.js`'s `'tpphTarget'`, and
+`views/performance-calculator.js`'s OEPE/TPPH/Avg Check baseline seeds.
+
 ## Follow-up
 
 - ✅ #84 and #85 both merged 2026-08-06. `views/scheduling.js` still carries local
   `wAvgLaborPct` / `wAvgTPMH` that duplicate `engine/weighted.js`; collapse them into the
   shared primitives (behaviourally identical — they were written first, on a separate
   branch).
-- Consider re-sourcing OEPE from DAR (above) — closes four sites at once.
+- OEPE-from-DAR (the "How to close it" note above) is now built and live in
+  `metric-source.js`'s `oepe` derive — `views/analytics.js` store rankings, `store-analytics.js`,
+  and `labor-tools.js`'s own OEPE call sites were NOT re-checked by the 2026-12-15 sweep (it only
+  touched `features/projections.js`'s `avgOEPE`); re-verify each against the live code before
+  assuming they're still plain means.

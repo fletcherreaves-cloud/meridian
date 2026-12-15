@@ -35,7 +35,7 @@
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC, getKB } from '../constants.js';
 import { LocationSelector } from '../components/PanelControls.js';
-import { metricAvg } from '../engine/metric-source.js';
+import { metricAvg, metricRate } from '../engine/metric-source.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
 import { addDR } from '../utils/date.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -65,12 +65,22 @@ export function PerformanceCalculatorSection({ ds }) {
     const lastClosedPC = lastClosedBusinessDay();
     const cutoff = addDR(lastClosedPC,-41);
     const range = {s: cutoff, e: lastClosedPC};
-    const baseOepe  = metricAvg(ds,selLoc,range,'oepe') || 140;
+    // [sweep:data-sourcing] 2026-12-15 — oepe/tpph/avgCheck are all kind:'ratio' METRIC_SOURCES
+    // entries (Σ/Σ over the window, metricRate), but seeded their slider starting points from
+    // metricAvg (mean-of-daily-rates) instead — the standard mismatch this sweep targets.
+    // sales/gc/avgRate are NOT kind:'ratio' (no declared numerator/denominator leg metricSumRatio
+    // can sum), so metricAvg is already the correct call for them and is left unchanged.
+    // laborPct IS ALSO kind:'ratio' (laborDollar÷sales) but is deliberately left on metricAvg
+    // here — a real, separate finding (not part of this sweep's 4), and its laborDollar leg
+    // carries a measured ~10% unreconciled-day rate (metric-source.js's own laborPct comment)
+    // that makes switching it worth its own dedicated check rather than a drive-by change here.
+    // Flagged in this sweep's memory note, not applied.
+    const baseOepe  = metricRate(ds,selLoc,range,'oepe') || 140;
     const baseLab   = (metricAvg(ds,selLoc,range,'laborPct')||.22) * 100;
-    const baseChk   = metricAvg(ds,selLoc,range,'avgCheck') || 10.50;
+    const baseChk   = metricRate(ds,selLoc,range,'avgCheck') || 10.50;
     const baseDailySales = metricAvg(ds,selLoc,range,'sales') || 12000;
     const baseGC    = metricAvg(ds,selLoc,range,'gc') || Math.round(baseDailySales/baseChk);
-    const baseTpph  = metricAvg(ds,selLoc,range,'tpph') || 5.5;
+    const baseTpph  = metricRate(ds,selLoc,range,'tpph') || 5.5;
     const baseHours = baseDailySales * (baseLab/100) / (metricAvg(ds,selLoc,range,'avgRate')||15);
     return {baseOepe,baseLab,baseChk,baseDailySales,baseGC,baseTpph,baseHours};
   },[ds,selLoc]);

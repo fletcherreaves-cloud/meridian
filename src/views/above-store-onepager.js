@@ -5,7 +5,7 @@
 // vs-LY, plus the Event Impact registry's upcoming events. v1: quantified rollup (read-only) + print.
 import * as React from 'react';
 import { buildCurrentState, buildReviewActuals, fobByRange, buildPerLocationRows, buildScheduleActuals, buildControlsOutliers, summarizeCountStatus } from '../engine/one-pager-data.js';
-import { metricAvg } from '../engine/metric-source.js';
+import { metricAvg, metricRate } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
 import { groupEventRanges } from '../engine/events-import.js';
 import { shiftDays } from '../engine/trading-days.js';
@@ -572,14 +572,34 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
         const s = buildScheduleActuals(ds, [loc], range);
         cols = s ? [['Sched Labor % (Total)', fmtV(s.laborPctTotal, '%')], ['Sched/Fcst hrs', fmtHrs(s.schedHrs) + ' / ' + fmtHrs(s.fcstHrs)], ['Fixed % of Sched', fmtV(s.fixedPct, '%')], ['Floor % of Sched', fmtV(s.floorPct, '%')], ['VLH % of Sched', fmtV(s.vlhPct, '%')]] : [['No schedule rows', '—']];
       } else if (panelKey === 'labor') {
-        cols = [['Labor %', fmtV(metricAvg(effectiveDs, loc, range, 'laborPct'), '%')], ['TPPH', fmtV(metricAvg(effectiveDs, loc, range, 'tpph'), 'n')]];
+        // [sweep:data-sourcing] 2026-12-15 — TPPH is a kind:'ratio' metric (buildCurrentState's
+        // headline card reads it via metricRate, Σtransactions/Σhours) but this drilldown row
+        // used metricAvg (mean-of-daily-rates) for the same key, so a store's drilldown figure
+        // could disagree with the headline number directly above it on any window with an
+        // in-progress day. Moved to metricRate to match. laborPct is ALSO kind:'ratio' in
+        // METRIC_SOURCES (laborDollar÷sales) but is left on metricAvg here deliberately — the
+        // headline card (one-pager-data.js's buildCurrentState) already reads it via metricAvg
+        // too, so headline and drilldown already agree; switching laborPct to metricRate would
+        // be a real, separate finding (both call sites, not just this one), and laborDollar's
+        // own derive carries a measured ~10% unreconciled-day rate (see metric-source.js's
+        // laborPct comment) that makes its Σ/Σ behavior worth its own dedicated verification
+        // rather than a drive-by change here. Flagged in this sweep's memory note, not applied.
+        cols = [['Labor %', fmtV(metricAvg(effectiveDs, loc, range, 'laborPct'), '%')], ['TPPH', fmtV(metricRate(effectiveDs, loc, range, 'tpph'), 'n')]];
       } else if (panelKey === 'service') {
         const rv = buildReviewActuals(effectiveDs, [loc], range);
-        cols = [['OEPE', fmtV(metricAvg(effectiveDs, loc, range, 'oepe'), 's')], ['R2P', fmtV(metricAvg(effectiveDs, loc, range, 'r2p'), 's')], ['KVS/GC', fmtV(rv.kvsPerGc, 's')]];
+        // Same fix: OEPE/R2P are kind:'ratio' and the headline reads both via metricRate.
+        cols = [['OEPE', fmtV(metricRate(effectiveDs, loc, range, 'oepe'), 's')], ['R2P', fmtV(metricRate(effectiveDs, loc, range, 'r2p'), 's')], ['KVS/GC', fmtV(rv.kvsPerGc, 's')]];
       } else if (panelKey === 'controls') {
-        cols = [['Cash O/S', fmtV(metricAvg(ds, loc, range, 'cashOSPct'), '%')], ['T-Reds After', fmtV(metricAvg(ds, loc, range, 'tRedAPct'), '%')], ['Discount', fmtV(metricAvg(ds, loc, range, 'discPct'), '%')]];
+        // [sweep:data-sourcing] 2026-12-15 — this read the narrower `ds` while the panel's own
+        // headline Controls card (data useMemo above) reads the widened `effectiveDs` for the
+        // identical cashOSPct/tRedAPct/discPct keys, so a custom-range-widened scope could show
+        // a drilldown row that disagrees with its own headline. Switched to effectiveDs.
+        cols = [['Cash O/S', fmtV(metricAvg(effectiveDs, loc, range, 'cashOSPct'), '%')], ['T-Reds After', fmtV(metricAvg(effectiveDs, loc, range, 'tRedAPct'), '%')], ['Discount', fmtV(metricAvg(effectiveDs, loc, range, 'discPct'), '%')]];
       } else if (panelKey === 'voice') {
-        const rv = buildReviewActuals(ds, [loc], range);
+        // Same effectiveDs fix — the headline `rv` (buildReviewActuals, osat/osatB2B included)
+        // is built from effectiveDs too; this call site was missed from the original Controls-
+        // only description and found by re-checking every drilldown branch against its headline.
+        const rv = buildReviewActuals(effectiveDs, [loc], range);
         cols = [['OSAT 5★', fmtV(rv.osat, '%')], ['OSAT B2B', fmtV(rv.osatB2B, '%')]];
       }
       return { loc: L, name, cols };
