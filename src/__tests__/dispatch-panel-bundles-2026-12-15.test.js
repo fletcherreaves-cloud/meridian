@@ -51,8 +51,8 @@ describe('bundle data vs the real registry', () => {
     expect(KILL_SWITCH_IDS.filter(id => !PANEL_BY_ID[id])).toEqual([]);
     expect(KILL_SWITCH_IDS.length).toBe(KILL_SWITCH_PANELS.flatMap(g => g.ids).length);
   });
-  it('the 19 card-3 bundles exist; owner-assigned B20-B23 and the documented "keep as it is" splits are the only extras', () => {
-    expect(PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.id)).toEqual(Array.from({ length: 23 }, (_, i) => 'B' + (i + 1)));
+  it('the 19 card-3 bundles exist; owner-assigned B20-B24 and the documented "keep as it is" splits are the only extras', () => {
+    expect(PANEL_BUNDLES.filter(b => !b.subsetOf).map(b => b.id)).toEqual(Array.from({ length: 24 }, (_, i) => 'B' + (i + 1)));
     expect(PANEL_BUNDLES.filter(b => b.subsetOf).map(b => b.id)).toEqual(['B11a', 'B17a', 'B5a', 'B6a', 'B7a', 'B8a', 'B12a', 'B5b', 'B6b', 'B6c', 'B8b', 'B8c', 'B11b', 'B12b', 'B12c']);
     // every split is a strict subset of its parent -- it can only ever narrow, never add a panel
     for (const b of PANEL_BUNDLES.filter(x => x.subsetOf)) for (const id of b.panels) expect(BUNDLE_BY_ID[b.subsetOf].panels, `${b.id}:${id}`).toContain(id);
@@ -98,7 +98,7 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     it_tech: ['B3', 'B16', 'B18'],
     people_training: ['B3', 'B4', 'B16'],
     store_support: ['B2', 'B3', 'B16'],
-    manager: ['B3', 'B16'],
+    manager: ['B24'],
     gm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B6a', 'B8a', 'B10', 'B11a', 'B16', 'B21', 'B22'],
     sm_am_dm: ['B1', 'B2', 'B3', 'B4', 'B5a', 'B16', 'B21'],
     area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23'],
@@ -147,8 +147,8 @@ describe('DONE WHEN 2.2 / card 3 — role defaults are exactly the card bundles'
     const table = Object.fromEntries(['gm', 'om', 'area_supervisor', 'do', 'vp', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']
       .map(r => [r, [before(r), after(r)]]));
     expect(table).toEqual({
-      gm: [81, 38], om: [125, 59], area_supervisor: [115, 46], do: [128, 61], vp: [125, 46], sm_am_dm: [82, 18],
-      manager: [82, 5], office_staff: [102, 12], maintenance: [102, 7], it_tech: [102, 6], people_training: [102, 12], store_support: [102, 6],
+      gm: [82, 38], om: [126, 59], area_supervisor: [116, 46], do: [129, 61], vp: [126, 46], sm_am_dm: [83, 18],
+      manager: [83, 1], office_staff: [103, 12], maintenance: [103, 7], it_tech: [103, 6], people_training: [103, 12], store_support: [103, 6],
     });
   });
 });
@@ -299,10 +299,9 @@ describe('AppSidebar + nav search (real consumer) per test-login role', () => {
       for (const p of navKinds.filter(p => !sectionLabels.has(p.label))) expect(texts.has(p.label), `${r} should list ${p.id}`).toBe(true);
     });
   }
-  it('manager (new sign-up) sees B16 in the sidebar and nothing from Admin tools/analytics', () => {
+  it('manager (new sign-up) gets NO sidebar entries at all (its one panel, Account Setup, is internal and shown by the shell\'s own landing)', () => {
     const t = sidebarTexts('manager');
-    for (const label of ['Knowledge Base', 'About', 'What You Can Do']) expect(t.has(label)).toBe(true);
-    for (const label of ['Data Manager', 'Stream Health', 'Daily Brief', 'Projections', 'Security']) expect(t.has(label)).toBe(false);
+    for (const label of ['Knowledge Base', 'About', 'What You Can Do', 'Time Off', 'Data Manager', 'Stream Health', 'Daily Brief', 'Projections', 'Security', 'Account Setup']) expect(t.has(label), label).toBe(false);
   });
   it('hold through the real sidebar: DO loses Daily Brief when listed, admin keeps it', () => {
     expect(PANEL_BY_ID['morning-brief']).toBeTruthy();
@@ -578,14 +577,13 @@ describe('owner decisions, 2026-12-15 follow-up', () => {
     expect(KILL_SWITCH_PANELS.every(g => g.on && g.why && !/\bkill/i.test(g.on + g.why))).toBe(true);
   });
 
-  it('4. manager (new sign-up default) = Time Off + Help only, bottom rung, and no store data is reachable', () => {
-    expect(ROLE_DEFAULT_BUNDLES.manager).toEqual(['B3', 'B16']);
-    expect(visibleIds('manager')).toEqual(['about', 'kb', 'role-explainer', 'store-kb', 'time-off']);
+  it('4. manager (new sign-up default) = the Account Setup splash ONLY (owner 2026-12-15: no Time Off until granted, no data), bottom rung', () => {
+    expect(ROLE_DEFAULT_BUNDLES.manager).toEqual(['B24']);
+    expect(visibleIds('manager')).toEqual(['account-setup']);
     const gm = DEFAULT_ROLES.find(r => r.id === 'manager');
     expect(gm.level).toBe(7);
-    // accessible_locs NULL = every store, so a new sign-up must see no data panel: none of its panels is a data panel
-    // (store-kb carries analytics.store but is card 3's B16 Help member and legacy manager already had it: no gain)
-    for (const p of PANELS.filter(p => visibleIds('manager').includes(p.id) && p.id !== 'store-kb')) expect(['analytics.store', 'analytics.district', 'analytics.forecasting']).not.toContain(p.perm);
+    // no Time Off, no Help (incl. store-kb, which carries analytics.store), no data panel of any kind
+    for (const id of ['time-off', 'kb', 'about', 'role-explainer', 'store-kb']) expect(sees('manager', id), id).toBe(false);
     // a persisted list still carrying level 3 (and the older 6) is reconciled to 7 on load
     for (const stale of [3, 6]) expect(reconcileKnownStaleValues([{ id: 'manager', label: 'Manager', level: stale, system: true, description: 'x' }])[0].level).toBe(7);
   });

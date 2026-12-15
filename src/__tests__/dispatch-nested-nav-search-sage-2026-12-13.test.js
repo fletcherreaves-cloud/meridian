@@ -53,9 +53,9 @@ function mountSidebar(props = {}) {
 describe('panel-registry: nestedSearchPanels (host field)', () => {
   const internalAndHubTab = PANELS.filter(p => p.kind === 'internal' || p.kind === 'hub-tab');
 
-  it('every kind:internal/hub-tab entry either carries a host, or is one of the two documented exclusions', () => {
+  it('every kind:internal/hub-tab entry either carries a host, or is one of the three documented exclusions (targets, scheduling, and the new-sign-up splash account-setup -- a landing page, not a findable destination)', () => {
     const noHost = internalAndHubTab.filter(p => !p.host).map(p => p.id);
-    expect(noHost.sort()).toEqual(['scheduling', 'targets']);
+    expect(noHost.sort()).toEqual(['account-setup', 'scheduling', 'targets']);
   });
 
   it('every host points at a real, findable panel (kind:nav or kind:test-kitchen -- e.g. forecast-reports -- never another internal/hub-tab id)', () => {

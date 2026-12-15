@@ -405,6 +405,7 @@ const FormsCompletionPanel = lazyPanel(() => import('../views/forms-panel.js').t
 const FormsReviewsPanel = lazyPanel(() => import('../views/forms-reviews-panel.js').then(m => ({ default: m.FormsReviewsPanel })), 'forms-reviews');
 const SquadleChecklistPanel = lazyPanel(() => import('../views/squadle-checklist-panel.js').then(m => ({ default: m.SquadleChecklistPanel })), 'squadle-checklist');
 const QuickCapturePanel = lazyPanel(() => import('../views/quick-capture.js').then(m => ({ default: m.QuickCapturePanel })), 'quick-capture');
+const AccountSetupPanel = lazyPanel(() => import('../views/account-setup.js').then(m => ({ default: m.AccountSetupPanel })), 'account-setup');
 const RoleExplainerPanel = lazyPanel(() => import('../views/role-explainer.js').then(m => ({ default: m.RoleExplainerPanel })), 'role-explainer');
 const LegalPanel = lazyPanel(() => import('../views/legal.js').then(m => ({ default: m.LegalPanel })), 'legal');
 import { computeInsights } from '../engine/insights.js';
@@ -429,7 +430,7 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
 import { DatePicker, AppSidebar, AppTopbar } from '../app/shell.js';
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
-import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly } from './panel-registry.js';
+import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly, isRestrictedToAccountSetupOnly } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
 import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../components/ModalShell.js';
 import { TimeOffAnnouncementGate } from '../features/time-off-announcement-gate.js';
@@ -2042,6 +2043,7 @@ function App() {
   // ever paints before the real answer is known.
   const [identityResolved,    setIdentityResolved]    = useState(!supabase);
   const [userName,            setUserName]            = useState('');
+  const [userEmail,           setUserEmail]           = useState('');   // same profile fetch as userName (no new read) -- for the Account Setup splash
   // The signed-in profile's own store-scope list (RLS `accessible_locs`, single source per
   // CLAUDE.md's RBAC section) — fetched alongside role/name below and handed to panels that need
   // to resolve "the current user's own store(s)" client-side (e.g. eom-dashboard.js's GM default
@@ -2713,6 +2715,7 @@ function App() {
       supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
         .then(({ data }) => {
           setUserName(data?.name || data?.email || user.email || '');
+          setUserEmail(data?.email || user.email || '');
           setAccessibleLocs(Array.isArray(data?.accessible_locs) && data.accessible_locs.length ? data.accessible_locs : null);
           setIsDeveloper(!!data?.is_developer);
           // Panel access overrides (dispatch 2026-12-06) -- loaded here, not in the mount-time
@@ -5573,6 +5576,10 @@ function App() {
   // the render-branch site below, so it reads as one more fact about this signed-in user's
   // access, the same place orgRoles/globalDisabledPanels/panelAccessOverrides already resolve.
   const timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel);
+  // A brand-new sign-up (role `manager`, bundle B24 only) can see exactly the Account Setup splash and nothing else. Computed
+  // here beside timeOffOnlyRestricted, checked just AFTER it below (a per-person Time Off ALLOW keeps that person on the Time
+  // Off shell, as today).
+  const accountSetupOnly = isRestrictedToAccountSetupOnly(seesPanel);
 
   // Route-panel permission guard (Panel Readiness triage, 2026-12-13) — every routePanel===
   // render site below is gated at the CLICK path (onOpenModal's perm(...)&&goRoute(...)), but
@@ -5809,6 +5816,15 @@ function App() {
     );
   }
 
+  // Account Setup splash (owner 2026-12-15) -- the landing for an account with no real role yet. Rendered INSTEAD of the
+  // sidebar/topbar/Home (no data tile, no store list, nothing to navigate to), so it also never falls through to the At A
+  // Glance default landing. Same hook-safety placement as the Time Off branch just above (after every hook, after the
+  // identity gate), and inert for every real role: only a role whose bundles hold nothing but B24 ever reaches it.
+  if (accountSetupOnly) {
+    const _setupRole = getRoleById(effectiveRole, orgRoles);
+    return h(AccountSetupPanel, { standalone: true, name: userName, email: userEmail, roleLabel: _setupRole?.label, roleColor: _setupRole?.color });
+  }
+
   // On-hold context for the shared banner/pill (src/components/PanelHold.js): which panel is open, which are held,
   // and whether this viewer is admin/owner (the only people who still see a held panel).
   const holdCtx = holdContextForApp({ globalDisabledPanels, effectiveRole, orgRoles, routePanel, showQuickCapture, showFormsReviews });
@@ -5971,6 +5987,8 @@ function App() {
         // No perm gate -- every role, including the top tier, can see what its own account is
         // set up for (fresh-eyes role audit, 2026-11-11, §4 Q11a).
         if(modal==='role-explainer') goRoute('role-explainer');
+        // account-setup: a preview for admin/owner (everyone else with it is already on the standalone splash). seesPanel, not perm: the panel has no perm key.
+        if(modal==='account-setup') seesPanel(PANEL_BY_ID['account-setup'])&&goRoute('account-setup');
         // No perm gate -- every account holder is bound by these terms, so every role must be
         // able to read them (bl-8, 2026-12-09).
         if(modal==='legal') goRoute('legal');
@@ -6615,6 +6633,7 @@ function App() {
       // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"
       // reflects real panel_access_overrides rows, not just the role template -- see
       // role-explainer.js's own header comment on `sees`.
+      routePanel==='account-setup'&&h(AccountSetupPanel,{name:userName,email:userEmail,roleLabel:getRoleById(effectiveRole,orgRoles)?.label,roleColor:getRoleById(effectiveRole,orgRoles)?.color,onClose:()=>goBack()}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,seesPanel,heldIds:globalDisabledPanels,onClose:()=>goBack()}),
       routePanel==='legal'&&h(LegalPanel,{onClose:()=>goBack()}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),

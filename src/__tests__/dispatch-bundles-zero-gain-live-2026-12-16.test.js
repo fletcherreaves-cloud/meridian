@@ -38,8 +38,10 @@ describe('ZERO gained panels against the live saved roles (the migration script\
   });
   it('before -> after counts (what the offline dry run prints)', () => {
     expect(visibleCounts(LIVE, rolesNext)).toEqual({
-      admin: [135, 135], owner: [135, 135], area_supervisor: [87, 46], manager: [88, 5], vp: [113, 46], do: [129, 61], om: [122, 59],
-      gm: [84, 38], sm_am_dm: [88, 18], office_staff: [102, 12], maintenance: [102, 7], it_tech: [102, 6], people_training: [102, 12], store_support: [102, 6],
+      // +1 everywhere vs the 2026-12-16 numbers: the new perm:null Account Setup panel is visible in the legacy model to every role
+      // (so it is never a "gain"); under bundles only admin/owner (bypass) and manager (bundle B24) see it.
+      admin: [136, 136], owner: [136, 136], area_supervisor: [88, 46], manager: [89, 1], vp: [114, 46], do: [130, 61], om: [123, 59],
+      gm: [85, 38], sm_am_dm: [89, 18], office_staff: [103, 12], maintenance: [103, 7], it_tech: [103, 6], people_training: [103, 12], store_support: [103, 6],
     });
   });
   it('payroll: VP never sees pay-rate-history (live VP does not today); OM loses it by the owner\'s payroll.view decision; DO keeps it', () => {

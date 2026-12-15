@@ -116,6 +116,10 @@ export const PANEL_BUNDLES = [
     panels: ['forms-library', 'forms-print'] },                                        // GM and up
   { id: 'B23', label: 'Priority actions (kept for Area Supervisor)',
     panels: ['priority-brief'] },                                                      // Area Supervisor (still on the hold list)
+  { id: 'B24', label: 'Account setup (the new-sign-up splash)',
+    // The ONLY thing the `manager` role (every new sign-up) holds: a page saying the account is being set up. No Time Off,
+    // no Help, no data (owner 2026-12-15). admin/owner see it too via their bypass; nobody else is given it.
+    panels: ['account-setup'] },                                                       // manager
 ];
 
 // ── Splits that close the gains against the owner's LIVE saved roles (2026-12-15, follow-up to #2462) ────────────
@@ -185,9 +189,11 @@ export const ROLE_DEFAULT_BUNDLES = {
   it_tech:         ['B3', 'B16', 'B18'],
   people_training: ['B3', 'B4', 'B16'],
   store_support:   ['B2', 'B3', 'B16'],
-  // manager (the role every new sign-up gets): basic access before a real role is assigned -- Time Off + Help only.
-  // NEVER a store-data bundle: accessible_locs NULL means unrestricted, so an sm_am_dm-like grant would expose every store.
-  manager:         ['B3', 'B16'],
+  // manager (the role every new sign-up gets): ONLY the Account Setup splash until an admin assigns a real role and
+  // stores (owner 2026-12-15: "no Time Off until officially granted, and no data panels"). NEVER a store-data bundle:
+  // accessible_locs NULL means unrestricted, so an sm_am_dm-like grant would expose every store. A per-person Time Off
+  // ALLOW override (the Time-Off-only flow) is untouched: it still adds that one panel on top.
+  manager:         ['B24'],
 };
 
 // Starred bundles: add to the role only once the gate passes.

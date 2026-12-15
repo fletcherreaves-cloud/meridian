@@ -139,7 +139,7 @@ live list (not read — DB was down) will now show to admin/owner again. The old
    Before -> after registry panels: gm 81->38, om 125->60, area_supervisor 115->56, do 128->61, vp 125->50,
    sm_am_dm 82->18, manager 82->5, office_staff 102->12, maintenance 102->7, it_tech 102->6, people_training 102->12,
    store_support 102->6. (priority-brief for OM/DO/VP, who had it legacy, is still in no bundle: only AS was asked to keep it.)
-4. **manager (new sign-up default)** = Time Off + Help only (B3 + B16) and level 3 -> 7 (`DEFAULT_ROLES`,
+4. **SUPERSEDED by v6.162 (manager = the Account Setup splash only, B24)** — **manager (new sign-up default)** = Time Off + Help only (B3 + B16) and level 3 -> 7 (`DEFAULT_ROLES`,
    `KNOWN_STALE_VALUES` reconcile, `role_level()` in schema.sql + schema-panel-bundles-roles-2026-12-15.sql — NOT run).
    Nothing else keyed off level 3 except: review_overrides RLS (role_level(GM) - role_level(caller) >= 2 passed for a
    brand-new account at 3) and Time Off's blackout-override picker (roleLevel) — both now correct. B16 includes
@@ -234,3 +234,39 @@ plus the owner's hold list; they are not a side effect of this fix.) Reproduce w
 **Fixture.** `src/__tests__/fixtures/live-role-shapes-2026-12-15.json` is role shapes only (id, level, permission booleans,
 disabledPanels): no labels, names, emails or other org config. It is FROZEN — it pins today's result; if the owner changes the
 live roles materially, re-run the dry run against the new live list rather than editing this file.
+
+---
+# Follow-up (v6.162, 2026-12-16) — manager = the Account Setup splash, nothing else
+
+**Owner:** the new-sign-up role (`manager`, the DB default) gets *no Time Off until officially granted and no data panels* —
+"just a splash page informing them their account is being set up". No live profile has role `manager` today (live: 2 admin,
+2 area_supervisor, 1 om, 1 gm), so there is zero impact on anyone now. VP/DO losing Settings and Panel Manager under the
+bundles: owner OK.
+
+**Built.**
+- `account-setup` panel (`src/views/account-setup.js`, lazy; registry: route:true, kind:'internal' so never a sidebar/search entry,
+  section 'help', perm:null). Shows the headline "Your account is being set up", the sentence "An administrator is assigning your role and
+  stores. You will get access to your panels as soon as that is done.", the signed-in person (name / email from the ONE profile fetch App
+  already makes — `userEmail` is set beside `userName`, no new read), their current role label, "Ask your supervisor or the app owner" (there
+  is no org contact/support setting in the app; `org_contact_directory` is admin-only and not read here) and the shell's existing Sign out
+  button. No data tile, no store name, no load, no effect.
+- Bundle **B24 = ['account-setup']**; `manager = [B24]` ONLY (B3 Time Off and B16 Help removed). admin/owner also carry B24 via the bypass.
+- **Landing.** The shell does not hardcode a default panel for the other roles (Home/At A Glance is a view; Curated Home is only a redirect
+  for roles that see it), so there was no "first visible panel" fallback to extend. Instead `isRestrictedToAccountSetupOnly(sees)`
+  (panel-registry.js) is true when the splash is the viewer's whole visible surface, and App.js renders the splash INSTEAD of the sidebar,
+  topbar, Home and tours — the same mechanism as the Time-Off-only shell, placed right after it. So a manager lands on the splash and can
+  never reach a blank screen or a denied panel.
+- **Per-person Time Off ALLOW keeps working exactly as today.** A manager with an ALLOW row for time-off sees Time Off + the splash and is
+  Time-Off-only (the Time Off shell wins, checked first). `isRestrictedToTimeOffOnly` now ignores the splash, so a lockdown written BEFORE
+  the splash existed (no DENY row for it) still resolves to Time Off only; lockdowns written from now on also DENY it.
+- **Zero-gain rule.** The splash is perm:null, so in the LEGACY model every role already sees it — it is a gain for nobody, and the live-shape
+  zero-gain test needs no exception (the counts are +1 across the board). Under bundles only admin/owner and manager see it.
+- role-explainer: a manager's "What You Can Do" says the account is new and only the Account Setup page is shown; the manager role
+  description says the same and a saved list still on the old text is brought forward on load (`KNOWN_STALE_VALUES`).
+- Migration script: no change needed — it takes the manager list from `ROLE_DEFAULT_BUNDLES`; a role already carrying `enabledBundles` keeps it
+  unless `--force`, so an already-migrated manager (none live) would need `--force` to move to B24.
+
+**Finding to flag.** The splash only controls what is RENDERED. App.js's startup data loads (the same ones the Time-Off-only shell has always
+tolerated) still run for the session before the branch; they are scoped by RLS to the profile's `accessible_locs`, and a brand-new sign-up has
+`accessible_locs` NULL (= unrestricted by that mechanism) — so the real protection for a new sign-up's data is the RLS role policies, not this
+page. Out of scope here; worth a deliberate look before opening sign-up to outside operators.

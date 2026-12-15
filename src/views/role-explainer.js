@@ -33,6 +33,12 @@ const ALTITUDE_BLURB = {
   district: 'You have district-wide visibility — every store, every patch, rolled up together.',
 };
 
+// Roles whose plain-language blurb is NOT their altitude's. `manager` is the default role of every brand-new sign-up: it is
+// not a store-level job at all, it is "no real role yet" (owner 2026-12-15: it sees only the Account Setup page).
+export const ROLE_BLURB = {
+  manager: 'Your account is new and is still being set up. An administrator is assigning your role and stores; until that is done you only see the Account Setup page, and no store numbers.',
+};
+
 export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPanel, heldIds, onClose }) {
   const role = getRoleById(userRole, orgRoles);
   const altitude = altitudeForRole(userRole);
@@ -87,7 +93,7 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
       // Who you are, in plain words.
       div({ style: { background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 10, padding: '14px 16px' } },
         div({ style: { fontSize: 16, fontWeight: 800, color: 'var(--text)' } }, role?.label || userRole),
-        div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 6, lineHeight: 1.5 } }, ALTITUDE_BLURB[altitude] || ALTITUDE_BLURB.store),
+        div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 6, lineHeight: 1.5 } }, ROLE_BLURB[userRole] || ALTITUDE_BLURB[altitude] || ALTITUDE_BLURB.store),
         div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 8 } }, 'Your stores: ' + storesLine),
       ),
 

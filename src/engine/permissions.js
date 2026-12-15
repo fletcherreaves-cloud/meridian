@@ -467,7 +467,7 @@ export const DEFAULT_ROLES = applyTierPreset([
   // anyone still on that default, not a cosmetic choice; it now can't be deleted from the UI,
   // same protection every other system role already has.
   { id: 'manager',         label: 'Manager',          level: 7, color: '#22c55e', system: true, permissions: MANAGER_PERMS, 
-    description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
+    description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data).' },
   // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
   // judgment-call flag on its permission template). level:7 -- outside the store/district
   // operational ladder entirely (never a staff_assignments target, never a buildDirectReports
@@ -661,9 +661,12 @@ const KNOWN_STALE_VALUES = [
   // review_overrides' RLS rule (role_level(GM) - role_level(caller) >= 2 passed for a brand-new account) and in
   // Time Off's blackout-override picker. Chained after the 6 -> 3 line above so a list still carrying 6 lands on 7.
   { id: 'manager', field: 'level',       from: 3,                   to: 7 },
+  // The description gained the Account Setup sentence (2026-12-15): a saved list still carrying the previous exact text is brought forward.
+  { id: 'manager', field: 'description', from: "Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.",
+    to: "Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data)." },
   { id: 'manager', field: 'system',      from: false,               to: true },
   { id: 'manager', field: 'description', from: undefined,
-    to: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
+    to: "Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data)." },
 ];
 export function reconcileKnownStaleValues(roles) {
   return roles.map(r => {
