@@ -6,7 +6,7 @@
 // labor-analysis engine (dollar-weighted OK/FL/grand subtotals), and prints.
 // Config tab edits the "gathered" fixed-hours inputs (maintenance/prep/lobby/24hr).
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { analyzeSheet, aggregateGroup, analyzeStore, fracToTime, deriveBand1FromSchedule, mergeAutoManualWeek } from '../engine/labor-analysis.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
@@ -19,7 +19,7 @@ const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 
-const ALL_LOCS = activeStoreLocs();
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 const locNum = s => { const n = parseInt(s, 10); return Number.isNaN(n) ? String(s == null ? '' : s) : String(n); };
 

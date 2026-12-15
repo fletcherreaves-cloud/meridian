@@ -2300,7 +2300,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
   // sources differ" indicator itself has never once rendered. See
   // memory/finding-sales-ledger-prodsales-phantom-field-2026-12-02.md.
   const salesRecon = React.useMemo(()=>_mark('compute:salesRecon',()=>{
-    const inScope = r => r && r.loc && r.date && allLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange);
+    const inScope = r => r && r.loc && r.date && sumLocs.includes(String(r.loc)) && inRange(r.date, effectiveDateRange); // window sum -> sumLocs (closed store's traded days)
     const darTot = sumOf((ds?.qsrActSummaryRows||[]).filter(inScope), 'sales');
     const ledTot = sumOf((ds?.salesLedgerRows||[]).filter(inScope), 'allNetSales');
     const labTot = sumOf((ds?.laborRows||[]).filter(inScope), 'sales');
@@ -2308,7 +2308,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     if(darTot>0) src.DAR = darTot;
     if(ledTot>0) src.Ledger = ledTot;
     return { r:_recon(src, {tolerance:0.02}), count:Object.keys(src).length, darTot, ledTot, labTot };
-  }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores]);
+  }),[ds?.qsrActSummaryRows?.length, ds?.salesLedgerRows?.length, ds?.laborRows?.length, effectiveDateRange, stores, sumLocs]);
 
   // ── Today's movers (auto-first: DAR, else Sales Ledger + LifeLenz DAR) ─────────
   // Surfaces what changed since you last looked, straight from the freshest
@@ -2892,7 +2892,10 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
     // 22% / 27.9% / 140s fallback getTgt/laborTgt fall to when NO store does. The status badges name the
     // target they graded against, so a fallback must say "default", never pose as a store's own target.
     const _real=(fn)=>allLocs.some(l=>{const t=(settings.targets&&settings.targets[l])||DEFAULT_TARGETS[l]||{};const v=fn(t);return v!=null&&v>0;});
-    const tgtReal={labor:_real(t=>resolveLaborTarget(t)),fob:_real(t=>t.tFOBTotal),oepe:_real(t=>t.tOepe)};
+    // NOTE: `real` = at least ONE in-scope store has an owner-set target for the field (the shown number is then the
+    // district average of the real ones, with the hardcoded default only filling stores that lack one). `false` =
+    // NO store has one, so the number shown is purely the hardcoded fallback.
+    const tgtReal={labor:_real(t=>resolveLaborTarget(t)),fob:_real(t=>t.tFOBTotal),oepe:_real(t=>t.tOepe),tred:_real(t=>t.tRedAPct),fobBase:_real(t=>t.tFOBBase)};
     return{laborTgt,fobTgt,oepeTgt,tpphTgt,parkTgt,tRedTgt,fobBaseTgt,tgtReal,storeAlerts,declineSt,laborSt,mapeSt};
   }),[allLocs,stores,settings,laborSec]);
 
@@ -3815,14 +3818,14 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
              nav:()=>onOpenModal&&onOpenModal('ranking:gc')},
             {icon:'👷',label:'Labor %',
              val:labor!=null?(labor*100).toFixed(2)+'%':'—',
-             sub:it&&labor!=null?'Target '+((it.laborTgt||0)*100).toFixed(2)+'% · '+(labor-(it.laborTgt||0)>=0?'+':'')+((labor-(it.laborTgt||0))*100).toFixed(2)+'pts vs target'+(it.laborSt>0?' · ⚠ '+it.laborSt+' loc over':''):'No labor data',
+             sub:it&&labor!=null?(it.tgtReal?.labor?'Target ':'Default target ')+((it.laborTgt||0)*100).toFixed(2)+'% · '+(labor-(it.laborTgt||0)>=0?'+':'')+((labor-(it.laborTgt||0))*100).toFixed(2)+'pts vs target'+(it.laborSt>0?' · ⚠ '+it.laborSt+' loc over':''):'No labor data',
              col:labor==null?'var(--text3)':labor>(it?.laborTgt||0.22)+0.02?'#ef4444':labor>(it?.laborTgt||0.22)?'#f59e0b':'#10b981',
              dot:labor==null?'—':labor>(it?.laborTgt||0.22)+0.02?'🔴':labor>(it?.laborTgt||0.22)?'🟡':'🟢',
              tgt:_tgtLabel(it?.tgtReal?.labor,(((it?.laborTgt)||0.22)*100).toFixed(2)+'%'),
              nav:()=>onOpenModal&&onOpenModal('labor-analytics')},
             {icon:'🥗',label:'Total Food Cost %',
              val:fobFC!=null?(fobFC*100).toFixed(2)+'%':'—',
-             sub:it&&fobFC!=null?'Target '+((it.fobTgt||0)*100).toFixed(2)+'% · '+(fobFC-(it.fobTgt||0)>=0?'+':'')+((fobFC-(it.fobTgt||0))*100).toFixed(2)+'pts vs target'+(fb?.unexplained>0.001?' · ❓ Unexplained: '+(fb.unexplained*100).toFixed(2)+'%':''):'Load FOB data',
+             sub:it&&fobFC!=null?(it.tgtReal?.fob?'Target ':'Default target ')+((it.fobTgt||0)*100).toFixed(2)+'% · '+(fobFC-(it.fobTgt||0)>=0?'+':'')+((fobFC-(it.fobTgt||0))*100).toFixed(2)+'pts vs target'+(fb?.unexplained>0.001?' · ❓ Unexplained: '+(fb.unexplained*100).toFixed(2)+'%':''):'Load FOB data',
              col:fobFC==null?'var(--text3)':fobFC>(it?.fobTgt||0.279)+0.005?'#ef4444':fobFC>(it?.fobTgt||0.279)?'#f59e0b':'#10b981',
              dot:fobFC==null?'—':fobFC>(it?.fobTgt||0.279)+0.005?'🔴':fobFC>(it?.fobTgt||0.279)?'🟡':'🟢',
              tgt:_tgtLabel(it?.tgtReal?.fob,(((it?.fobTgt)||0.279)*100).toFixed(2)+'%'),
@@ -3843,7 +3846,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             // put true OEPE at 174.2s against this tile's own ~162s for the same days.
             oepe!=null&&{icon:'⚡',label:'OEPE (w/o Parked)',
              val:Math.round(oepe)+'s',
-             sub:it?'Target '+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
+             sub:it?(it.tgtReal?.oepe?'Target ':'Default target ')+Math.round(it.oepeTgt||140)+'s · DT Parked: '+((park||0)*100).toFixed(2)+'%'+(park>(it.parkTgt||0.12)?' ⚠ Over target':''):'No service data',
              col:oepe<(it?.oepeTgt||140)?'#10b981':oepe<(it?.oepeTgt||140)+15?'#f59e0b':'#ef4444',
              dot:oepe<(it?.oepeTgt||140)?'🟢':oepe<(it?.oepeTgt||140)+15?'🟡':'🔴',
              tgt:_tgtLabel(it?.tgtReal?.oepe,Math.round(it?.oepeTgt||140)+'s'),
@@ -4487,19 +4490,19 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
             {label:'Service',short:'OEPE (w/o Park)',icon:'⚡',angle:342,
               score:serviceSec?.oepe?clamp((intelSec?.oepeTgt||140)/serviceSec.oepe,0,1):0.5,
               display:serviceSec?.oepe?Math.round(serviceSec.oepe)+'s':'—',
-              hint:'Target: ≤'+Math.round(intelSec?.oepeTgt||140)+'s OEPE (w/o Parked)'},
+              hint:(intelSec?.tgtReal?.oepe?'Target: ≤':'Default target: ≤')+Math.round(intelSec?.oepeTgt||140)+'s OEPE (w/o Parked)'},
             {label:'Labor',short:'Labor%',icon:'👥',angle:54,
               score:laborSec?.laborPct?clamp((intelSec?.laborTgt||0.22)/Math.max(0.01,laborSec.laborPct),0,1):0.5,
               display:laborSec?.laborPct?((laborSec.laborPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤'+((intelSec?.laborTgt||0.22)*100).toFixed(2)+'% labor'},
+              hint:(intelSec?.tgtReal?.labor?'Target: ≤':'Default target: ≤')+((intelSec?.laborTgt||0.22)*100).toFixed(2)+'% labor'},
             {label:'T-Reds',short:'T-Red',icon:'🔒',angle:126,
               score:ctrlSec?.tRedAPct?clamp((intelSec?.tRedTgt||0.003)/Math.max(0.001,ctrlSec.tRedAPct),0,1):0.5,
               display:ctrlSec?.tRedAPct?((ctrlSec.tRedAPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤'+((intelSec?.tRedTgt||0.003)*100).toFixed(2)+'% T-Red After'},
+              hint:(intelSec?.tgtReal?.tred?'Target: ≤':'Default target: ≤')+((intelSec?.tRedTgt||0.003)*100).toFixed(2)+'% T-Red After'},
             {label:'FOB',short:'FOB%',icon:'🍟',angle:198,
               score:fobSec?.fobPct?clamp((intelSec?.fobBaseTgt||0.04)/Math.max(0.005,fobSec.fobPct),0,1):0.5,
               display:fobSec?.fobPct?((fobSec.fobPct||0)*100).toFixed(2)+'%':'—',
-              hint:'Target: ≤'+((intelSec?.fobBaseTgt||0.04)*100).toFixed(2)+'% FOB'},
+              hint:(intelSec?.tgtReal?.fobBase?'Target: ≤':'Default target: ≤')+((intelSec?.fobBaseTgt||0.04)*100).toFixed(2)+'% FOB'},
           ];
           const overallScore=Math.round(METRICS.reduce((a,m)=>a+m.score,0)/METRICS.length*100);
           const scoreClr=overallScore>=75?'#10b981':overallScore>=50?'var(--warn)':'var(--crit)';

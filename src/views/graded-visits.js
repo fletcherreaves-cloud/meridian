@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { parseGradedVisit, parseEcoSureVisit } from '../parsers/graded-visits.js';
 import { loadGradedVisits, saveGradedVisits, loadVisitDAR } from '../lib/supabase.js';
 import { analyzeGradedVisits } from '../engine/visit-readiness.js';
@@ -12,7 +12,7 @@ import { DateRangeControl, DATE_RANGE_PRESETS, LocationSelector, simpleSelectSty
 import { InfoIcon } from '../engine/forecast.js';
 
 const h = React.createElement;
-const ALL_LOCS = activeStoreLocs();
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald')); // 7 FL panhandle stores
 // STORE_NAMES keys are unpadded ("3708") but the report's restaurant number is
 // zero-padded ("03708"); normalize before any name lookup or loc comparison so

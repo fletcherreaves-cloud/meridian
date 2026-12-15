@@ -15,7 +15,7 @@
 // latest period rather than summing across periods.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { f$, fN } from '../utils/fmt.js';
 import { loadConversionEfficiency } from '../lib/supabase.js';
 import { buildConversionEfficiencyReport, itemsForStore } from '../engine/conversion-efficiency.js';
@@ -51,7 +51,7 @@ function fSigned$(n) {
 function fRatio(n) { return n == null ? '—' : fN(n, 3); }
 function fPctChg(n) { return n == null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(1) + '%'; }
 
-const _allStores = activeStoreLocs().map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 function decisionLine(storeRows) {
   if (!storeRows.length) return null;

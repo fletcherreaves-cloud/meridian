@@ -70,7 +70,7 @@ import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -86,7 +86,7 @@ import { InfoIcon } from '../engine/forecast.js';
 // Stores" filter, Reports' scope selector) -- same buildLocationHierarchy() every other
 // LocationSelector consumer in this app uses (composite-indices.js, above-store-onepager.js),
 // built once over every store the app knows about, not re-derived per render.
-const ALL_LOCS = activeStoreLocs();
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 // Teams' patch scope (2026-12-07) resolves through this SAME tree -- never a second patch
 // definition -- so it can't silently disagree with the Patch tier every other LocationSelector
@@ -3590,7 +3590,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
 // banner below says that plainly rather than letting an admin discover it by submitting a test
 // request.
 // ============================================================================
-const STORE_OPTIONS = activeStoreLocs().sort((a, b) => sNameC(a).localeCompare(sNameC(b)));
+const STORE_OPTIONS = lazyRoster(() => activeStoreLocs().sort((a, b) => sNameC(a).localeCompare(sNameC(b))));
 
 // ── Teams (2026-12-07 build, extends the original Routing tab) ───────────────────────────────
 // `prefill` / the "Suggested from org structure" card (2026-12-06): suggestApprovalRouting()

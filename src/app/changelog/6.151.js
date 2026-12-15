@@ -51,6 +51,19 @@ export default {version:'6.151', date:'2026-12-15', changes:[
   + 'helper (locsForWindow) now exists to wire them one by one. The calendar event-scope collapse change is '
   + 'KEPT: the Calendar picker must stop listing 18213 (card 5a) and collapseScopedEvents only collapses to '
   + '"all/state" when its roster equals the tagged set, so both move together.',
+  'ROUND 3 (second review): the roster can no longer wedge or silently show 28. App.js tracks rosterSource '
+  + '(persisted / pending / cloud / fallback): `stores` is held only until the lifecycle is known, the no-Supabase '
+  + 'branch and a 10 s watchdog release it, and when the cloud settings cannot be confirmed the roster uses the '
+  + 'last-known closure (FALLBACK_STORE_LIFECYCLE, 18213) and a visible notice says so. A persisted empty map no '
+  + 'longer counts as "known". The ~35 module-level ALL_LOCS / _allStores constants are now lazyRoster() '
+  + '(read at render, not frozen at chunk load), and a ratchet test (store-roster-ratchet) fails if a new raw '
+  + 'Object.keys(STORE_NAMES) list appears. Also converted: shell dev strip, session saved/restored messages, '
+  + 'Security panel location list, Model Assignment backtest label + default roster, Record Day, Location Intel '
+  + 'progress, Signals Park/OEPE quadrant. Date Range Report now keeps a closed store\'s traded days '
+  + '(closedStores prop). Remaining panels with their own date picker that sum over `stores` (Projection vs '
+  + 'Actuals, EOM, Labor Analytics, Forecast reports, Performance Trends and similar) still understate a '
+  + 'window that reaches back before 11/10 by 18213\'s days -- locsForWindow is the tool to wire each. '
+  + 'Intelligence Summary / District Pulse "Target" lines read "Default target" when no store has a target.',
   'Today\'s Movers "13 of 25" now names each store left out WITH ITS OWN reason (no last-year match vs the '
   + '>200% swing guard) and the active count. Model health shows the not-scored (new-store) count.',
   'CARD 13 -- (a) the Home 6-week trend now ends with this week to date ("Dec 9 WTD", through the last '
@@ -71,7 +84,7 @@ export default {version:'6.151', date:'2026-12-15', changes:[
   + 'Bullseye/store pages trailing ~6-wk avg; Digital denominator labeled as the Ledger/Sales Mix basis; '
   + 'store-page Cash O/S tile labeled "6 wk to <date>" (cash figures/targets untouched -- Wren). Pauls Valley '
   + 'OEPE 170s vs 177s was not reproduced as a code difference (both read the same store.p.oepe).',
-  'Tests: new duet-third-check-cards-5-13-4-2026-12-15.test.js (31 tests, rendered/behavioral; 9 fail '
-  + 'when the Home/store-page changes are reverted) + 2 weekly-trend tests; the store-lifecycle test now '
+  'Tests: new duet-third-check-cards-5-13-4-2026-12-15.test.js (rendered/behavioral; 9 fail '
+  + 'when the Home/store-page changes are reverted) + date-range-report + roster ratchet + 2 weekly-trend tests; the store-lifecycle test now '
   + 'asserts an empty map clears. Eager payload 815.40 -> ~817.5 KB gzip (budget 850).',
 ]};

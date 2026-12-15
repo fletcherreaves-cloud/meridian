@@ -58,3 +58,24 @@ rebuild, or a 2-wk/4-wk column). Both are now labeled 6-wk.
 A coordinator message asked for a cash-O/S "closed business day only" alert protection and referenced "your card-2
 cash work" / "your existing 'cash O/S unverified' WATCH rule". Neither is part of this task (cash alert evaluation is
 Wren's); not built here. Needs routing to the cash owner.
+
+## Round 3 decisions (per-site, 2026-12-15) + exports/props for the #2454 merge
+
+Roster wedge/28 fixes: `rosterSource` ('persisted'|'pending'|'cloud'|'fallback') in App.js; watchdog 10 s; no-Supabase
+branch; only KNOWN sources seed the live singletons; `FALLBACK_STORE_LIFECYCLE` ({18213:'2026-11-10'}) used by the ROSTER
+helpers only while no lifecycle was ever supplied (explicit `{}` still means none closed; org-group accessors untouched).
+Module constants: `lazyRoster()` Proxy; ratchet `store-roster-ratchet-2026-12-15.test.js`.
+
+Per-site: shell dev strip, session.js messages, security-panel list, labor-tools label + backtest default roster,
+record-day, location-intel progress, Signals ParkOepeTab -> ACTIVE. LEFT (by design): analytics.js audit grid
+(`ds.storeIds` = what is loaded on this device), analytics.js 5101 (already intersected with active `stores`) and 6869
+(user-window "All" report -> now closedStores-aware in DateRangeReport), SAGE 60-day builders, Records engine.
+Still understated for windows before 11/10 (use `locsForWindow`): Projection vs Actuals, EOM Dashboard/Supervisor,
+Labor Analytics, Forecast Reports, Performance Trends, other panels with their own date picker over `stores`.
+`tgtReal` = "at least one in-scope store has a real target" (a mixed district average is labeled Target, not Default).
+
+Exports/props added (for union with #2454): constants.js `setLiveStoreOpenDates`, `FALLBACK_STORE_LIFECYCLE`, `lazyRoster`,
+`isStoreActive`, `isStoreActiveInWindow`, `locsForWindow`, `activeStoreLocs`, `activeStoreCount` (+ `setLiveStoreLifecycle`
+now accepts `{}`); pipeline.js `activeBuildLocs`, `buildDrillStore`; at-a-glance.js `moversBehindLabel`, `AtAGlance` prop
+`closedLocs`, `computeWeeklyTrend(…, opts)`; analytics.js `DateRangeReport` prop `closedStores`; store-analytics.js
+exports `TabDigestRow`; App.js `rosterSource`/`rosterSettings`/`closedStoresBuilt`/`aagClosedLocs`.

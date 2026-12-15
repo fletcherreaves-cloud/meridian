@@ -16,7 +16,7 @@
 // matching, which is correct for a trading-WEEK comparison and wrong for a calendar month.
 import * as React from 'react';
 import { Chart } from 'chart.js/auto';
-import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -32,7 +32,7 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = activeStoreLocs().map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 const YEARS_BACK_OPTIONS = [
   { yearsBack: 1, label: '2 years' },

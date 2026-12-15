@@ -14,7 +14,7 @@
 // that would fail anyway.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { buildCustomReportRows, customReportCatalog, customReportMetricMeta } from '../engine/custom-report.js';
 import { loadCustomReports, saveCustomReport, updateCustomReport, deleteCustomReport, supabase } from '../lib/supabase.js';
@@ -50,7 +50,7 @@ const VIEW_AS_OPTIONS = [
   { id: 'monthly', label: 'Monthly' },
 ];
 
-const _allStores = activeStoreLocs().map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 const _label = (style) => (...children) => div({ style: { fontSize: '9px', color: 'var(--text3)', marginBottom: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.04em', ...style } }, ...children);
 
 export function CustomReportBuilderPanel({ ds, stores, can, onClose }) {

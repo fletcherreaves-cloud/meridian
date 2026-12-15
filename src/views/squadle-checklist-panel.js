@@ -13,7 +13,7 @@
 // Reads directly from `ds.squadleChecklistRows` (already loaded client-side, up to 30 days back
 // per loadSquadleChecklistRecords' own default) -- no separate fetch, unlike Forms' own panel.
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, INV_ORG_COORDS, supervisorGroups, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, INV_ORG_COORDS, supervisorGroups, activeStoreLocs, lazyRoster } from '../constants.js';
 import { flattenSquadleRecords, computeSquadleStoreDayRollup, computeSquadleSummary, extractFlaggedItems } from '../engine/squadle-checklist.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
@@ -23,7 +23,7 @@ const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 
-const ALL_LOCS = activeStoreLocs();
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 const locNum = (s) => { const n = parseInt(s, 10); return Number.isNaN(n) ? String(s == null ? '' : s) : String(n); };
 const storeLabel = (s) => { const n = locNum(s), nm = STORE_NAMES[n]; return nm ? n + ' — ' + nm : n; };

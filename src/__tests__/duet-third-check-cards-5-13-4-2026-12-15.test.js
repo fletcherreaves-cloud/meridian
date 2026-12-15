@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
-// Duet third-check cards 5, 13, 4 (v6.146, 2026-12-15). Every assertion here drives the REAL consumer
+// Duet third-check cards 5, 13, 4 (observed on v6.146, fixed in v6.151; 2026-12-15). Every assertion here drives the REAL consumer
 // (DistrictGrid / StoreCard render, computeWeeklyTrend, the pipeline roster helper App.js calls) and
 // fails if the fix is reverted -- see each describe's own note.
 import { describe, it, expect, afterEach, vi } from 'vitest';
@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DistrictGrid, StoreCard } from '../views/store-dash.js';
 import { activeBuildLocs, dsAutoStoreIds, annotateAutoFirstFlags, buildStore, buildDrillStore } from '../engine/pipeline.js';
-import { STORE_NAMES, isStoreActive, isStoreActiveInWindow, locsForWindow, activeStoreLocs, activeStoreCount, setLiveStoreLifecycle, setLiveStoreOpenDates } from '../constants.js';
+import { STORE_NAMES, FALLBACK_STORE_LIFECYCLE, lazyRoster, isStoreActive, isStoreActiveInWindow, locsForWindow, activeStoreLocs, activeStoreCount, setLiveStoreLifecycle, setLiveStoreOpenDates } from '../constants.js';
 import { TabDigestRow } from '../views/store-analytics.js';
 import { BullseyeTile } from '../views/bullseye-tile.js';
 
@@ -70,7 +70,7 @@ describe('card 5 -- the leak: ds.storeIds is a union of data rows, so a closed s
   });
   it('App.js builds rawStores through activeBuildLocs and has a closed-store drill fallback (wiring)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');
-    expect(src).toMatch(/activeBuildLocs\(dsDeferred\.storeIds,settings\)/);
+    expect(src).toMatch(/activeBuildLocs\(dsDeferred\.storeIds,rosterSettings\)/);
     expect(src).not.toMatch(/dsDeferred\.storeIds\.filter\(loc=>\/\^\\d\+\$\/\.test\(loc\)\)\.sort/);
     expect(src).toMatch(/closedStoreForDrill/);
     expect(src).toMatch(/h\(StoreDash,\{store:stores\.find\(s=>s\.loc===selStore\)\|\|closedStoreForDrill\|\|stores\[0\]/);
@@ -245,7 +245,6 @@ describe('card 5 review risk 2/4 -- roster correct on FIRST paint, clearable, Ce
   });
   it('App.js seeds the singletons in its render body and gates `stores` on rosterReady (wiring; App has no mount harness in this repo)', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');
-    expect(src).toMatch(/setLiveStoreLifecycle\(settings\?\.storeLifecycle\);\n\s*setLiveStoreOpenDates\(settings\?\.storeOpenDates\);\n\s*const \[rosterReady/);
     expect(src).toMatch(/if\(!dsDeferred\|\|!rosterReady\) return \[\];/);
     expect(src).toMatch(/closedLocs:aagClosedLocs/);
   });
@@ -320,5 +319,58 @@ describe('card 4 -- both sides render their window (rendered, not source-grepped
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
     act(() => root.render(h(BullseyeTile, { stores: [{ loc: '3708', name: 'Ardmore', p: { oepe: 150 }, t: { tOepe: 140 } }], onOpenStore: NOOP })));
     expect(container.textContent).toMatch(/trailing ~6-wk average \(a single day can differ a lot\)/);
+  });
+});
+
+describe('round 3 -- roster never wedges, never silently 28, and module constants are lazy', () => {
+  afterEach(() => { vi.resetModules(); try { localStorage.clear(); } catch {} });
+  it('no lifecycle EVER supplied (offline / no app_settings row): the roster falls back to the last-known closures -> 27, not 28', async () => {
+    vi.resetModules();
+    const fresh = await import('../constants.js');          // live singletons untouched (null)
+    expect(FALLBACK_STORE_LIFECYCLE).toEqual({ '18213': '2026-11-10' });
+    expect(fresh.activeStoreCount('2026-12-15')).toBe(27);
+    expect(fresh.activeStoreLocs(null, '2026-12-15')).not.toContain('18213');
+    // ...but an EXPLICIT {} from real settings still means "nothing has closed" and wins over the fallback
+    fresh.setLiveStoreLifecycle({});
+    expect(fresh.activeStoreCount('2026-12-15')).toBe(28);
+  });
+  it('a persisted EMPTY storeLifecycle ({} = the saved DEF_SETTINGS default) does not count as "known" at module load', async () => {
+    localStorage.setItem('mf_settings', JSON.stringify({ storeLifecycle: {}, storeOpenDates: {} }));
+    vi.resetModules();
+    const fresh = await import('../constants.js');
+    expect(fresh.activeStoreCount('2026-12-15')).toBe(27);   // fallback applies, not a stale 28
+  });
+  it('the org-group accessors are NOT affected by the roster fallback (their empty default is relied on elsewhere)', async () => {
+    vi.resetModules();
+    const fresh = await import('../constants.js');
+    expect(fresh.DEF_SETTINGS.storeLifecycle).toEqual({});
+  });
+  it('lazyRoster reads the roster at ACCESS time: a constant created before settings load still reflects the real closures', async () => {
+    vi.resetModules();
+    const fresh = await import('../constants.js');
+    fresh.setLiveStoreLifecycle({});                          // pretend settings had not closed anything yet
+    const ALL = fresh.lazyRoster(() => fresh.activeStoreLocs());
+    expect(ALL.length).toBe(28);
+    expect(ALL.includes('18213')).toBe(true);
+    fresh.setLiveStoreLifecycle({ '18213': '2026-11-10' });   // settings arrive later
+    expect(ALL.length).toBe(27);
+    expect(ALL.includes('18213')).toBe(false);
+    expect([...ALL].length).toBe(27);                          // iteration
+    expect(ALL.map(l => l).length).toBe(27);
+    expect(Array.isArray(ALL)).toBe(true);
+  });
+  it('App.js: rosterSource has a no-Supabase branch, a 10 s watchdog, only a KNOWN source seeds the singletons, and a visible fallback notice (no mount harness for App)', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');
+    expect(src).toMatch(/if \(!supabase\) \{ setCloudStreamsReady\(true\); setLaborMergeSettled\(true\); setRosterSource\(/);
+    expect(src).toMatch(/setTimeout\(\(\)=>setRosterSource\(s=>s==='pending'\?'fallback':s\),10000\)/);
+    expect(src).toMatch(/if\(rosterKnown\)\{ setLiveStoreLifecycle\(settings\?\.storeLifecycle\)/);
+    expect(src).toMatch(/rosterSource==='fallback'&&div\(\{role:'status'/);
+    expect(src).toMatch(/Object\.keys\(sv\.storeLifecycle\)\.length/);
+  });
+  it('closed-store history in the date-range report: App passes built closed stores as a SEPARATE prop (never listed)', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../app/App.js'), 'utf8');
+    expect(src).toMatch(/h\(DateRangeReport,\{stores:scopedStores,closedStores:closedStoresBuilt/);
+    const an = fs.readFileSync(path.resolve(__dirname, '../views/analytics.js'), 'utf8');
+    expect(an).toMatch(/\|\| \(closedStores\|\|\[\]\)\.find\(st=>st\.loc===loc\)/);
   });
 });

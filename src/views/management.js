@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { DEF_SETTINGS, sNameC, STORE_NAMES, INV_ORG_COORDS, groupsAt, seedAssignmentsFromGroups, latestEffective, activeStoreLocs } from '../constants.js';
+import { DEF_SETTINGS, sNameC, STORE_NAMES, INV_ORG_COORDS, groupsAt, seedAssignmentsFromGroups, latestEffective, activeStoreLocs, lazyRoster } from '../constants.js';
 import { businessDate } from '../utils/date.js';
 import { logOrgAssignmentChange, logAppAccess, loadRuntimeErrorReports, loadCustomLocationGroups, saveCustomLocationGroups } from '../lib/supabase.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
@@ -720,7 +720,7 @@ function GroupsEditor({S, onUpdate, field, title, note}) {
 // callers of LocationSelector/buildLocationHierarchy already do when they have no live
 // buildStore() pipeline output on hand (targets-editor.js, above-store-onepager.js, etc. — see
 // `activeStoreLocs().map(...)` grep).
-const _SETTINGS_ALL_STORES = activeStoreLocs().map(loc => ({ loc }));
+const _SETTINGS_ALL_STORES = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 function CustomGroupsManager() {
   const [groups, setGroups] = useState([]);

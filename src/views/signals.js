@@ -1605,7 +1605,7 @@ export function ParkOepeTab({ ds }) {
     if (!ds || !ds.storeIds?.length) return null;
     const e = new Date(); const s = new Date(e.getTime() - QUADRANT_WINDOW_DAYS * 86400000);
     const range = { s, e };
-    const rows = ds.storeIds.filter(loc => /^\d+$/.test(loc)).map(loc => ({
+    const rows = activeStoreLocs(ds.storeIds.filter(loc => /^\d+$/.test(loc))).map(loc => ({
       loc,
       park: metricAvg(ds, loc, range, 'park'),
       // oepe via metricRate, not metricAvg (dispatch #155) — `e` above is literally

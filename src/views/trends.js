@@ -9,7 +9,7 @@
 // rollup isn't generically possible from the registry today without risking the "never average
 // averages" trap on rate/percentage metrics.
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelector } from '../components/PanelControls.js';
 import { MetricSelect } from './signals.js';
@@ -25,7 +25,7 @@ const btn = (p, ...c) => h('button', p, ...c);
 const FREQ_LABELS = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', yearly: 'Yearly' };
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = activeStoreLocs().map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',

@@ -8,7 +8,7 @@
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
 import { simpleSelectStyle } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { fP, f$, fN } from '../utils/fmt.js';
 import { computeFobReferenceTable, FOB_REFERENCE_METRICS } from '../engine/fob-reference.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -45,7 +45,7 @@ function _trendColor(trend, better) {
   return good ? 'var(--good)' : 'var(--crit)';
 }
 
-const _allStores = activeStoreLocs().map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 export function FobReferenceTablePanel({ ds, stores, onClose }) {
   const { useState, useMemo } = React;

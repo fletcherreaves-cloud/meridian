@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { sName, sNameC, DEFAULT_TARGETS, STORE_NAMES, STORE_COORDS } from '../constants.js';
+import { sName, sNameC, DEFAULT_TARGETS, STORE_NAMES, STORE_COORDS, activeStoreLocs } from '../constants.js';
 import { dKey, nDays, spanTagInfo } from '../utils/date.js';
 import { gCol, escapeHtml as esc } from '../utils/fmt.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
@@ -406,7 +406,7 @@ function DemographicsSection({selLoc,activeLevel,locs}){
 
   var runFetch=async function(){
     setRefreshing(true);setErrors([]);setErr(null);
-    setProgress({done:0,total:Object.keys(STORE_COORDS).length,loc:''});
+    setProgress({done:0,total:activeStoreLocs(Object.keys(STORE_COORDS)).length,loc:''});
     try{
       var sbUrl=import.meta.env.VITE_SUPABASE_URL||'';
       var authToken=await getAuthToken();

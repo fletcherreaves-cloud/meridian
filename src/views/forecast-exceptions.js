@@ -9,7 +9,7 @@
 // See memory/finding-forecast-exceptions-2026-12-05.md for what "exception" means and why.
 import * as React from 'react';
 import { computeForecastExceptions } from '../engine/forecast-exceptions.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy } from '../components/PanelControls.js';
 
@@ -17,7 +17,7 @@ const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
-const ALL_LOCS = activeStoreLocs();
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 
 const METRIC_ICON = { sales: '💵', laborPct: '🧑‍🍳', tpph: '⚡' };
 const DIR_COLOR = dir => dir === 'down' ? '#ef4444' : '#f59e0b';

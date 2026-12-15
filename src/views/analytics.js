@@ -6817,7 +6817,7 @@ const FILE_TYPE_LABELS={labor:'Labor Analysis',ops:'Service/Ops',ctrl:'Controls'
 // APP ROOT (SECTION 19)
 
 // DATE-RANGE COMPREHENSIVE REPORT
-function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore}) {
+function DateRangeReport({stores, closedStores, ds, settings, userEvents, onClose, onOpenStore}) {
   const today = new Date();
   const fmt = d => d.toISOString().slice(0,10);
   const [startDate, setStartDate] = React.useState(fmt(addD(today,-13)));
@@ -6888,7 +6888,10 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore
         laborPct: laborSeries[dk]||0,
         avgCheck: checkSeries[dk]||0,
       }));
-      const store = stores.find(st=>st.loc===loc);
+      // `stores` is the ACTIVE roster (the picker lists it); a CLOSED store that traded in this window is looked up
+      // in `closedStores` so its days still count (Duet card 5 review: a window reaching before the close must not
+      // drop that store's real sales). A closed store with no rows in the window already `continue`d above.
+      const store = stores.find(st=>st.loc===loc) || (closedStores||[]).find(st=>st.loc===loc);
       if(!store) continue;
       const {p,t} = store;
       const actualSales  = rows.reduce((a,r)=>a+r.sales,0);
