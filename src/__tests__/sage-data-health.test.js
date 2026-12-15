@@ -17,7 +17,7 @@ describe('streamRegistryEntries', () => {
     const entries = streamRegistryEntries();
     // Same roster this session's Task #70 coverage audit left STREAMS/PULL_REGISTRY in lockstep
     // on -- both real, live modules, not a fixture, so a drift in either would show up here too.
-    expect(entries.length).toBe(STREAMS.length);
+    expect(entries.length).toBe(STREAMS.filter(s => !s.noPullWatch).length);   // opsSales is deliberately unwatched
     const dar = entries.find(e => e.key === 'dar');
     expect(dar).toMatchObject({ label: 'DAR (QSRSoft daily activity)', cadenceDays: 1, table: 'qsr_daily_activity_rollup', dateCol: 'dt' });
     // A month-keyed stream (Task #70's own coverage addition) carries its real dateCol, not a
