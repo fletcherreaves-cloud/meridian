@@ -7919,7 +7919,7 @@ function ProjectionVsActualsReport({stores, ds, settings, userEvents, onClose}) 
 
   // Closed-store note: the weeks picked (or custom range) may start on/before a since-closed store's last day, and
   // this report totals over `stores` (the ACTIVE roster) -- say so rather than silently understate (card 5 review).
-  const _pvsaStart = (rangeMode==='custom'&&customStart) ? customStart : (()=>{const d=new Date();while(d.getDay()!==2)d.setDate(d.getDate()-1);d.setDate(d.getDate()-6-(weeksBack-1)*7);return d;})();
+  const _pvsaStart = (rangeMode==='custom'&&customStart) ? customStart : addD(new Date(),-(weeksBack*7+5)); // conservative (earliest possible) start of the oldest Wed-Tue week -- deliberately no raw week-day arithmetic here
   return h(React.Fragment,null,
     h(ClosedStoreNote,{s:_pvsaStart,style:{padding:'4px 18px 0'}}),
     // Controls toolbar
