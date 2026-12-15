@@ -79,3 +79,7 @@ Exports/props added (for union with #2454): constants.js `setLiveStoreOpenDates`
 now accepts `{}`); pipeline.js `activeBuildLocs`, `buildDrillStore`; at-a-glance.js `moversBehindLabel`, `AtAGlance` prop
 `closedLocs`, `computeWeeklyTrend(…, opts)`; analytics.js `DateRangeReport` prop `closedStores`; store-analytics.js
 exports `TabDigestRow`; App.js `rosterSource`/`rosterSettings`/`closedStoresBuilt`/`aagClosedLocs`.
+
+Trends (after #2455): `TrendReportPanel` takes `closedLocs` (App `scopedClosedLocs`); `computeScopeSummary(ds, actRows, activeLocs,
+periods, extra)` widens per period with closed stores open in the window OR the LY window. Without it the all-stores
+line drifts (+2.42 -> +3.80 Nov, +4.22 -> +6.36 Dec). New prop/arg for the #2454 union: `closedLocs`, `extra`.

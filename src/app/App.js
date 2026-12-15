@@ -4445,6 +4445,14 @@ function App() {
   })();
   // keyed on content: aagAllowedLocs is a fresh Set every render, and an unstable array here would defeat
   // every at-a-glance memo that lists it (the #369 identity trap).
+  // Same closed set WITHOUT the FL/OK pill (the Trends / report panels take scopedStores, which ignores the pill).
+  const _scopedClosedRaw = (()=>{
+    if(!dsDeferred||!rosterReady) return [];
+    const act=new Set(activeBuildLocs(dsDeferred.storeIds,rosterSettings));
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.has(l)&&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l))));
+  })();
+  const _scopedClosedKey = _scopedClosedRaw.join(',');
+  const scopedClosedLocs = useMemo(()=>_scopedClosedRaw,[_scopedClosedKey]);
   const _aagClosedKey = _aagClosedRaw.join(',');
   const aagClosedLocs = useMemo(()=>_aagClosedRaw,[_aagClosedKey]);
 
@@ -6399,7 +6407,7 @@ function App() {
       }, h(FormsCompletionPanel,{stores:scopedStores,userRole:effectiveRole,onClose:()=>goBack()})),
       routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
       routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,closedLocs:scopedClosedLocs,onClose:()=>goBack()}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goBack()}),
       // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"

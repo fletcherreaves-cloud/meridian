@@ -195,7 +195,7 @@ const fmtSummaryCell = (c, r) => (c.comp ? fmtCompPct(r[c.key]) : fmtTrendValue(
 // means (project voice rule). Keep the wording in ONE place so screen/print/CSV agree.
 const COMP_NOTE = 'Sales comp and GC comp are same-store: only store-days with real sales both this year and on the same date last year count, ' +
   'so a new, relocated or closed store cannot inflate or drag the comp. The small line under each is every store, including those ' +
-  'without a last-year base, and ties to the Operations Report.';
+  'without a last-year base, and matches the Operations Report sales/guest-count totals when the same stores and days are included.';
 
 function ScopeSummaryTable({ title, rows }) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 'var(--rl)', overflow: 'hidden' } },
@@ -248,7 +248,7 @@ function printSummary(scopeTables) {
   import('../utils/print-html.js').then(m => m.printHtml(html));
 }
 
-export function TrendReportPanel({ ds, stores, onClose }) {
+export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   const { useState, useMemo, useEffect } = React;
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_STORES used to be a
   // module-level activeStoreLocs() constant regardless of the `stores` prop, so the
@@ -342,10 +342,10 @@ export function TrendReportPanel({ ds, stores, onClose }) {
   const flLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), [allLocs]);
   const summaryPeriods = useMemo(() => scopeSummaryPeriods(), []);
   const scopeTables = useMemo(() => ([
-    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods) },
-    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods) },
-    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods) },
-  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods]);
+    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods, { closedLocs }) },
+    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK') }) },
+    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL') }) },
+  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
 
   return h(RoutePanelShell, {
     icon: '📈',

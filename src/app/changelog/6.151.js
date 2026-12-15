@@ -64,6 +64,13 @@ export default {version:'6.151', date:'2026-12-15', changes:[
   + 'Actuals, EOM, Labor Analytics, Forecast reports, Performance Trends and similar) still understate a '
   + 'window that reaches back before 11/10 by 18213\'s days -- locsForWindow is the tool to wire each. '
   + 'Intelligence Summary / District Pulse "Target" lines read "Default target" when no store has a target.',
+  'PERFORMANCE TRENDS (after #2455): Email Summary derives its stores from the `stores` prop, which is now the '
+  + 'ACTIVE roster, so old Lindsay (18213) fell out of the all-stores line (Nov +2.42% -> +3.80%, Dec 1-14 +4.22% '
+  + '-> +6.36%). computeScopeSummary now widens each period with any closed store that traded in the window OR in '
+  + 'the same dates last year (App passes closedLocs), so the all-stores line again matches the Operations Report '
+  + '(+2.42% / +4.22%, "1 with no sales this year" kept); the comparable headline is unaffected. The comp note now '
+  + 'says "matches the Operations Report sales/guest-count totals when the same stores and days are included" '
+  + 'instead of an unconditional "ties" (not provable live).',
   'Today\'s Movers "13 of 25" now names each store left out WITH ITS OWN reason (no last-year match vs the '
   + '>200% swing guard) and the active count. Model health shows the not-scored (new-store) count.',
   'CARD 13 -- (a) the Home 6-week trend now ends with this week to date ("Dec 9 WTD", through the last '

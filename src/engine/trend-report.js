@@ -12,6 +12,7 @@
 // primitives Trend Explorer, Signals and the At-A-Glance tiles already read for these fields.
 import { metricRate, metricSeries, metricDirection } from './metric-source.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
+import { locsForWindow } from '../constants.js';
 
 const _iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
@@ -352,11 +353,24 @@ export function scopeSummaryPeriods(asOf = lastClosedBusinessDay()) {
 // year of history a real calendar-YoY comp needs for the OLDEST of the 3 trailing months. The
 // view fetches its own broader window (scopeSummaryFetchDaysBack) once, on entering this mode,
 // and passes the result in here.
-export function computeScopeSummary(ds, actRows, locs, periods) {
+//
+// `extra.closedLocs` (Duet card 5 review): `locs` is the ACTIVE roster. A store that closed mid-window still
+// traded part of it, and the all-stores line must tie to the Operations Report, which includes those days -- so
+// per PERIOD the locs are widened with any closed store that was open on some day of that period
+// (constants.js locsForWindow). The comparable headline is unaffected (a closed store has no this-year days in a
+// later window, and in an earlier one its same-store days count exactly as they always did).
+export function computeScopeSummary(ds, actRows, activeLocs, periods, extra) {
   const laborMetric = findTrendMetric('laborPct');
   const fobMetric = findTrendMetric('fobPct');
   return periods.map(period => {
     const range = { s: period.s, e: period.e };
+    // A comp has TWO legs: a closed store that traded in the window (this-year leg) OR in the same dates last year
+    // (LY leg -- old Lindsay's December LY dollars are in the Operations Report's LY column even though it has no
+    // December sales). Either way it is part of the all-stores line, so widen with both windows.
+    const lyS = shiftYearBack(period.s), lyE = shiftYearBack(period.e);
+    const locs = locsForWindow(
+      locsForWindow(activeLocs, extra && extra.closedLocs, period.s, period.e, extra && extra.lifecycle, extra && extra.openDates),
+      extra && extra.closedLocs, lyS, lyE, extra && extra.lifecycle, extra && extra.openDates);
     // Headline = COMPARABLE-store comp (periodComparableComp); the all-stores comp rides along as
     // salesAllPct/gcAllPct + a ready-made plain-words line (salesAllLine/gcAllLine) so the view,
     // CSV and print all say the same thing. salesComp/gcComp keep the full detail for drill-down.
