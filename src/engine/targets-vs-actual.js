@@ -7,7 +7,7 @@
 // (that file's own header explains why qsr_fob's cumulative MTD snapshot can't be averaged
 // directly; getting it wrong silently understates every food-cost %).
 import { DEFAULT_TARGETS } from '../constants.js';
-import { metricAvg, metricSumRatio, metricRate, rollupCapableMetricKeys } from './metric-source.js';
+import { metricAvg, metricRate, rollupCapableMetricKeys } from './metric-source.js';
 import { autoFirstTotal } from './vs-ly.js';
 import { resolveMetricForRange, FOB_REFERENCE_METRICS } from './fob-reference.js';
 import { resolveLaborTarget } from './labor-basis.js';
@@ -174,7 +174,19 @@ export const MONTHLY_TARGET_METRICS = [
     // the `target` resolver below is what actually runs.
     key: 'crewLaborPct', label: 'Crew Labor %', targetField: 'tCrewLabor', unit: 'pct', better: 'lower',
     target: (targets) => resolveLaborTarget(targets),
-    actual: (ds, loc, range) => { const r = metricSumRatio(ds, [loc], range, 'laborPct'); return r ? r.value : null; },
+    // metricRate, NOT a bare metricSumRatio call -- fixed 2026-12-15 (owner report, store 5985,
+    // Dec 1-14 2026: Crew Labor % read "—" with real ctrl_rows/ops_rows manual data sitting in
+    // Supabase for 13 of the 14 days). metricSumRatio only sums laborPct's declared ratio legs
+    // (laborDollar/sales); laborDollar has no `srcs` of its own, only a derive off opsLaborRows
+    // (qsr_labor_summary) -- so metricSumRatio returns null whenever that ONE auto stream is
+    // empty for the window, bypassing laborPct's own glimpseRows/lifelenzDarDailyRows/ctrlRows/
+    // laborRows fallback chain entirely. metricRate tries the true Σ$/Σ$ ratio first and falls
+    // back to metricAvg (which DOES walk that full chain) only when metricSumRatio has nothing —
+    // confirmed live: qsr_labor_summary had zero rows for this store/window while ctrl_rows had
+    // 13 real days. The comment that used to sit on the `tpph` row below ("same fix as
+    // crewLaborPct right above") was wrong — this row had never actually gotten that fix; fixed
+    // here, for real, and the stale comment corrected below.
+    actual: (ds, loc, range) => metricRate(ds, [loc], range, 'laborPct'),
   },
   {
     // The one FOB Reference Table field this report was missing (owner follow-up 2026-11-15:
@@ -189,8 +201,9 @@ export const MONTHLY_TARGET_METRICS = [
   {
     key: 'tpph', label: 'TPPH', targetField: 'tTpph', unit: 'rate', better: 'higher',
     // [sweep:data-sourcing] metricRate (sum-of-legs ÷ sum-of-legs, falling back to metricAvg only
-    // when metricSumRatio has nothing) -- same fix as crewLaborPct right above, just missed here.
-    // This tab's range can include the current, still-open month (owner's own MTD requirement),
+    // when metricSumRatio has nothing) -- the SAME fix crewLaborPct right above now also has
+    // (2026-12-15; this comment used to claim crewLaborPct already had it, which was false --
+    // see that row's own comment). This tab's range can include the current, still-open month (owner's own MTD requirement),
     // so metricAvg blended an in-progress business day into the month average at full weight --
     // the same completeness artifact CLAUDE.md's DAR/hour_slot section documents and that
     // dispatches #153/#155/#221 already fixed for every other tpph/oepe/kvst/r2p call site in
@@ -286,14 +299,18 @@ export const YEARLY_TARGET_METRICS = [
     // reason: review-engine.js's own REVIEW_METRIC_TARGET_FIELD.labor comment (dispatch #142)
     // already corrected this exact field away from the legacy tLabor to tCrewLabor for yearly
     // data too — tCrewLabor is a real yearly_targets column (crew_labor_pct), not monthly-only.
-    // metricSumRatio over the full YTD range IS the dollar-weighted monthly rollup the owner
-    // asked for (Σnumerator/Σdenominator across every day Jan-to-date) -- summing day-level $
+    // metricRate over the full YTD range IS the dollar-weighted monthly rollup the owner asked
+    // for (Σnumerator/Σdenominator across every day Jan-to-date, falling back to the manual-fed
+    // mean-of-daily chain for any stretch the auto $ legs can't answer) -- summing day-level $
     // legs across a year equals summing each month's own $ subtotal, so no separate month loop
     // is needed here the way yProdSales needs one for its pacing.
     key: 'yLabor', label: 'Crew Labor %', targetField: 'tCrewLabor', unit: 'pct', better: 'lower',
     rollupFromMonthly: true, // same reasoning as yProdSales above -- Crew Labor % is also a Monthly Targets field, not a standalone annual one
     target: (targets) => resolveLaborTarget(targets),
-    actual: (ds, loc, range) => { const r = metricSumRatio(ds, [loc], range, 'laborPct'); return r ? r.value : null; },
+    // metricRate, same 2026-12-15 fix as the Monthly tab's crewLaborPct row above (see its
+    // comment) -- a bare metricSumRatio call bypasses laborPct's manual-fallback chain whenever
+    // qsr_labor_summary alone is empty for the YTD range.
+    actual: (ds, loc, range) => metricRate(ds, [loc], range, 'laborPct'),
   },
   {
     key: 'yTpph', label: 'TPPH', targetField: 'tTpph', unit: 'rate', better: 'higher',
@@ -456,8 +473,9 @@ export function effectiveYearlyTarget(loc, year, allYearlyTargets) {
 // day 3 of the month purely because the target was shrunk to day-3-of-30, not because it's
 // actually ahead). So a paced metric sums each included month's FULL target, never prorated.
 // Every other (non-paced) yearly metric already grades against the plain elapsed-to-date actual
-// (e.g. Crew Labor %'s metricSumRatio, which only sums real $ legs through the days that have
-// actually happened) — for those, _blendedMonthlyTarget's existing day-weighted-average already
+// (e.g. Crew Labor %'s metricRate, which sums real $ legs through the days that have actually
+// happened, falling back to the manual-fed mean-of-daily chain only where those legs can't
+// resolve) — for those, _blendedMonthlyTarget's existing day-weighted-average already
 // weights the in-progress month by only its elapsed days, which is already the matching basis, so
 // it's reused completely unmodified.
 function _yearlyTargetFromMonthly(def, range, allMonthlyTargets, loc) {
