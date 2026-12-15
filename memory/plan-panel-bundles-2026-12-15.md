@@ -209,7 +209,7 @@ stay admin/owner only (owner confirmed).
   blank-env build; the figure that matters is the one with the env present (the bundle is ~130 KB larger with it).
 
 ---
-# Follow-up (v6.159, 2026-12-16) — zero gains against the owner's LIVE saved roles
+# Follow-up (v6.160, 2026-12-16) — zero gains against the owner's LIVE saved roles
 
 **Why.** The #2462 subset test ran against `DEFAULT_ROLES`; the owner's live saved roles are NARROWER (his earlier
 per-role trims). The migration dry run against them (live read 2026-12-15, `role_level()` already applied) refused to
