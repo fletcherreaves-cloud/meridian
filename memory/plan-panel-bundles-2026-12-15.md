@@ -207,3 +207,30 @@ stay admin/owner only (owner confirmed).
   base before this PR 828.16 KB with the Supabase VITE vars present in the environment (698.86 KB with them blank) ->
   this PR 831.14 KB (701.84 KB blank): +2.98 KB, headroom 18.86 KB under the 850 KB budget. The earlier "700 KB" figure was a
   blank-env build; the figure that matters is the one with the env present (the bundle is ~130 KB larger with it).
+
+---
+# Follow-up (v6.160, 2026-12-16) — zero gains against the owner's LIVE saved roles
+
+**Why.** The #2462 subset test ran against `DEFAULT_ROLES`; the owner's live saved roles are NARROWER (his earlier
+per-role trims). The migration dry run against them (live read 2026-12-15, `role_level()` already applied) refused to
+apply: area_supervisor would gain my-reports, planning, forecast-exceptions, forecast-reports, lfz-gap, opportunity-dollars,
+proj, revintel, trend-report, yoy-trends; vp pay-rate-history, opportunity-dollars, proj, revintel; om lfz-gap. Standing
+rule: "keep it as it is currently" — no role may gain a panel versus what it sees today.
+
+**Fix (data only, no new mechanism).** Split bundles, each its parent minus ONLY the named panels (a typo'd exclusion
+throws at import): B5b (-lfz-gap: AS, OM), B6b (-my-reports, revintel, trend-report, yoy-trends: AS), B6c (-revintel: VP),
+B8b (-proj, forecast-reports, forecast-exceptions: AS), B8c (-proj: VP), B11b (-planning: AS), B12b (compare only: AS),
+B12c (-opportunity-dollars: VP). **VP no longer carries B15 (Pay):** pay-rate-history is payroll-sensitive and the live VP does
+not see it (DO keeps B15 — the live DO sees it today). Nothing a role sees today was dropped by the closure: the fix removed
+exactly the gained panels (tested per role against the previous compositions).
+
+**Result (offline dry run against the live role shapes), registry panels today -> after, gained:**
+admin 135->135, owner 135->135, area_supervisor 87->46, manager 88->5, vp 113->46, do 129->61, om 122->59, gm 84->38,
+sm_am_dm 88->18, office_staff 102->12, maintenance 102->7, it_tech 102->6, people_training 102->12, store_support 102->6
+— **gained: 0 for every role.** (The big drops are the off-by-default design — panels in no bundle are admin/owner only —
+plus the owner's hold list; they are not a side effect of this fix.) Reproduce without the database:
+`node scripts/migrate-org-roles-bundles.mjs --offline <roles.json> [<globals.json>]` now prints the per-role counts and gains.
+
+**Fixture.** `src/__tests__/fixtures/live-role-shapes-2026-12-15.json` is role shapes only (id, level, permission booleans,
+disabledPanels): no labels, names, emails or other org config. It is FROZEN — it pins today's result; if the owner changes the
+live roles materially, re-run the dry run against the new live list rather than editing this file.

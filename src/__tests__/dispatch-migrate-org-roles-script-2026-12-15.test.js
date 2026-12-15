@@ -15,10 +15,10 @@ const T2 = '11111111-1111-1111-1111-111111111111';
 const liveRoles = () => DEFAULT_ROLES.filter(r => ['admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff'].includes(r.id))
   .map(r => ({ ...r, permissions: { ...r.permissions, ...(r.id === 'om' ? { 'payroll.view': true } : {}) }, disabledPanels: ['x-' + r.id] }));
 
-function fakeDb({ tenants = [T1], pkDef = 'PRIMARY KEY (key, tenant_id)', timeOffRows = [] } = {}) {
+function fakeDb({ tenants = [T1], pkDef = 'PRIMARY KEY (key, tenant_id)', timeOffRows = [], roles } = {}) {
   const db = { org_config: [], writes: [], queries: [] };
   for (const t of tenants) {
-    db.org_config.push({ key: 'org_roles', tenant_id: t, data: liveRoles() });
+    db.org_config.push({ key: 'org_roles', tenant_id: t, data: roles ? JSON.parse(JSON.stringify(roles)) : liveRoles() });
     db.org_config.push({ key: 'globally_disabled_panels', tenant_id: t, data: ['already-off'] });
   }
   db.fetch = vi.fn(async (url, init) => {
@@ -190,5 +190,17 @@ describe('migrate-org-roles-bundles.mjs', () => {
     logSpy.mockClear();
     await runForTest(['--force']);
     expect(logged()).not.toMatch(/!! role gm ALREADY/);
+  });
+
+  it('against the frozen live role shapes: the dry run prints ZERO gains for every role, and --apply is NOT refused (14 roles written)', async () => {
+    const live = JSON.parse(fs.readFileSync('src/__tests__/fixtures/live-role-shapes-2026-12-15.json', 'utf8'));
+    const db = fakeDb({ roles: live }); vi.stubGlobal('fetch', db.fetch);
+    await runForTest([]);
+    expect(logged()).toContain('No role gains a panel it cannot see today');
+    expect(logged()).not.toMatch(/PANELS GAINED/);
+    expect(logged()).toMatch(/area_supervisor\s+87 ->\s+46\s+gained: 0/);
+    expect(logged()).toMatch(/vp\s+113 ->\s+46\s+gained: 0/);
+    await runForTest(['--apply']);                       // no --allow-gains needed
+    expect(db.org_config.find(r => r.key === 'org_roles').data.length).toBe(14);
   });
 });
