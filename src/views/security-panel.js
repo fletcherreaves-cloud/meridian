@@ -24,7 +24,7 @@ import {
   loadSecurityFindingActionsForFindings, saveSecurityFindingAction,
   loadSecurityFindingsRecentHistoryForKeys, loadSecurityFlaggedEventsForRules,
 } from '../lib/supabase.js';
-import { INV_ORG_COORDS, STORE_NAMES, supervisorOf, unpadLoc } from '../constants.js';
+import { INV_ORG_COORDS, STORE_NAMES, supervisorOf, unpadLoc, activeStoreLocs } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs } from '../engine/curated-home.js';
 import { RevealName } from './store-analytics.js';
 import { addD, fmtDI } from '../utils/date.js';
@@ -2463,7 +2463,7 @@ export function SecurityPanel({ userRole, viewAsScope, assignmentRows, onClose, 
   // wiring: it derives state/patch/store tiers itself from INV_ORG_COORDS. Every loc
   // INV_ORG_COORDS knows about, same store universe the old hand-rolled storeLocs pill row used.
   const _stores = React.useMemo(() => {
-    const all = Object.keys(INV_ORG_COORDS).map(loc => ({ loc }));
+    const all = activeStoreLocs(Object.keys(INV_ORG_COORDS)).map(loc => ({ loc }));
     return allowedLocs ? all.filter(s => allowedLocs.has(unpadLoc(s.loc))) : all;
   }, [allowedLocs]);
 

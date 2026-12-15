@@ -3,7 +3,7 @@ import * as React from 'react';
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { supabase, saveTask, saveFeatureRequest, loadSagePrompts, saveSagePrompt, deleteSagePrompt, updateSagePromptSchedule, setSagePromptShared, searchQsrKb } from '../lib/supabase.js';
-import { STORE_NAMES, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap } from '../constants.js';
+import { STORE_NAMES, activeStoreCount, QSR_DAR_FIELDS, QSR_FOB_FIELDS, QSR_EBOS_FIELDS, qsrFieldLabelMap } from '../constants.js';
 import { escapeHtml as esc } from '../utils/fmt.js';
 import { businessDate } from '../utils/date.js';
 import { printHtml } from '../utils/print-html.js';
@@ -527,7 +527,10 @@ export function buildSystemPrompt(ds, signals, customSignalDefs, activeContext, 
   // #270 phase 1 review — ds.storeIds is manual-labor-derived (App.js sets it from laborRows),
   // so it was 0 on the exact cloud-only device this fix targets. Static roster, same as every
   // builder above.
-  const storeCount = Object.keys(STORE_NAMES).length;
+  // Active-store count (Duet card 5): STORE_NAMES still carries closed 18213 for name lookups, so its
+  // raw length said 28. The per-store coverage windows below intentionally keep the full registry --
+  // a 60-day window that straddles a close still contains that store's real days.
+  const storeCount = activeStoreCount();
 
   // Live "what is the owner looking at right now" context, passed down from App.js's
   // sageActiveContext (built from the SAME view/selStore/routePanel state that drives what's

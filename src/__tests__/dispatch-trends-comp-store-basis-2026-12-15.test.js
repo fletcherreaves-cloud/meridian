@@ -158,9 +158,12 @@ describe('TrendReportPanel Email Summary -- headline is the comparable comp, all
   });
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); vi.useRealTimers(); });
 
-  async function openSummary() {
+  // What App.js really passes since the active-roster change (Duet card 5): `stores` is the ACTIVE roster -- 18213
+  // (closed 2026-11-10) is NOT in it -- and the closed store rides along separately as `closedLocs`.
+  const ACTIVE_STORES = ALL_LOCS.filter(l => l !== '18213').map(loc => ({ loc }));
+  async function openSummary(props = { stores: ACTIVE_STORES, closedLocs: ['18213'] }) {
     await act(async () => {
-      root.render(React.createElement(TrendReportPanel, { ds: {}, onClose: () => {} }));
+      root.render(React.createElement(TrendReportPanel, { ds: {}, onClose: () => {}, ...props }));
       for (let i = 0; i < 4; i++) await Promise.resolve();
     });
     const pill = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Email Summary'));
@@ -199,5 +202,43 @@ describe('TrendReportPanel Email Summary -- headline is the comparable comp, all
     const nov = rowCells('Nov 2026');
     expect(nov[3]).not.toContain('All stores');
     expect(nov[4]).not.toContain('All stores');
+  });
+});
+
+describe('card 5 review -- Trends keeps tying to the Operations Report when `stores` is the ACTIVE roster', () => {
+  let container, root;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 15, 10, 0, 0));
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+  });
+  afterEach(() => { act(() => { root.unmount(); }); container.remove(); vi.useRealTimers(); });
+  const ACTIVE = ALL_LOCS.filter(l => l !== '18213').map(loc => ({ loc }));
+  async function open(props) {
+    await act(async () => { root.render(React.createElement(TrendReportPanel, { ds: {}, onClose: () => {}, ...props })); for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    const pill = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Email Summary'));
+    await act(async () => { pill.click(); for (let i = 0; i < 6; i++) await Promise.resolve(); });
+    const cells = label => { const tr = [...container.querySelectorAll('tbody tr')].find(t => t.querySelector('td')?.textContent === label); return tr ? [...tr.querySelectorAll('td')].map(td => td.textContent) : null; };
+    return { nov: cells('Nov 2026'), dec: cells('Dec (MTD - 14 Days)') };
+  }
+  it('active `stores` (no 18213) + closedLocs -> all-stores line still +2.42% (Nov) / +4.22% (Dec) with the "no sales this year" annotation', async () => {
+    const { nov, dec } = await open({ stores: ACTIVE, closedLocs: ['18213'] });
+    expect(nov[1]).toContain('+0.20%');
+    expect(nov[1]).toContain('+2.42%');
+    expect(dec[1]).toContain('+1.41%');
+    expect(dec[1]).toContain('+4.22%');
+    expect(dec[1]).toContain('1 with no sales this year');
+  });
+  it('control (the bug): the same active `stores` WITHOUT closedLocs drifts the all-stores line to +3.80% / +6.36%; the comparable headline barely moves', async () => {
+    const { nov, dec } = await open({ stores: ACTIVE, closedLocs: [] });
+    expect(nov[1]).toMatch(/\+0\.(19|20)%/);
+    expect(nov[1]).toContain('+3.80%');
+    expect(dec[1]).toMatch(/\+1\.4\d%/);
+    expect(dec[1]).toContain('+6.36%');
+  });
+  it('the comp note no longer claims it "ties" to the Operations Report unconditionally', async () => {
+    await open({ stores: ACTIVE, closedLocs: ['18213'] });
+    expect(container.textContent).toContain('matches the Operations Report sales/guest-count totals when the same stores and days are included');
+    expect(container.textContent).not.toContain('and ties to the Operations Report');
   });
 });

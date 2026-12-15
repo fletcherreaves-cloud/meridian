@@ -1,7 +1,7 @@
 // @ts-nocheck
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { sName, OPTIONAL_PANELS } from '../constants.js';
+import { sName, OPTIONAL_PANELS, activeStoreLocs } from '../constants.js';
 import { dataIncompleteMessage } from '../lib/data-source-names.js';
 import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels, nestedSearchPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
@@ -1598,7 +1598,7 @@ function DeveloperStrip({ ds, sessionBanner, onClearSession }) {
   const sbColor = sb.status === 'ok' ? '#34d399' : sb.status === 'error' ? '#f87171' : '#94a3b8';
   const traceColor = classifyLoadHealth(trace ? trace.wall : null).color;
 
-  const manualStores = ds && ds.storeIds ? ds.storeIds.length : null;
+  const manualStores = ds && ds.storeIds ? activeStoreLocs(ds.storeIds).length : null;
   const manualRows = ds && ds.laborRows && ds.laborRows.length > 0 ? Math.floor(ds.laborRows.length / 1000) + 'K' : '0';
 
   const sessionTile = (() => {

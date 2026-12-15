@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { Chart } from 'chart.js/auto';
 import { loadDtHistory } from '../lib/supabase.js';
-import { STORE_NAMES, sName, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, activeStoreIds, currentStoreLifecycle } from '../constants.js';
+import { STORE_NAMES, sName, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 // Dispatch #128 Part 1 -- the DT number below used to sum raw dt_untilserve/dt_trans_cnt
 // directly, which is NOT the reconciled OEPE-without-park formula (#183/#185, r=0.9958 against a
@@ -181,7 +181,7 @@ function StationGauge({ value, green, amber, hasTarget, width = 100, height = 6 
   );
 }
 
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS  = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 
 // Distinct series colors for the multi-line (by store / by patch) trend view.
@@ -587,7 +587,9 @@ function HmeTodayStrip({ hmeRows, activeLocs }) {
   const missing = React.useMemo(() => {
     const have = new Set(latest.map(r => r.loc));
     const inScope = activeLocs.length ? activeLocs : [];
-    return activeStoreIds(inScope.filter(l => !have.has(l)), currentStoreLifecycle());
+    // The ONE active roster (constants.js activeStoreLocs: lifecycle + open dates, with the last-known fallback when
+    // settings are not loaded) -- not a lifecycle-only filter that is blind to the fallback (card 5 + card 7 union).
+    return activeStoreLocs(inScope.filter(l => !have.has(l)));
   }, [latest, activeLocs]);
   if (!latest.length) return null;
   const asOf = latest.reduce((max, r) => (r.date > max ? r.date : max), latest[0].date);

@@ -13,7 +13,7 @@
 import * as React from 'react';
 import { loadEventImpact, saveEventImpact } from '../lib/supabase.js';
 import { setEventImpact } from '../engine/forecast.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle } from '../components/PanelControls.js';
 
@@ -41,7 +41,7 @@ export function EventImpactPanel({ onClose }) {
   useEffect(() => { let live = true; loadEventImpact().then(r => { if (live) setRows(r || []); }).catch(() => { if (live) setRows([]); }); return () => { live = false; }; }, []);
 
   const byKey = useMemo(() => { const m = {}; for (const r of (rows || [])) m[r.loc + '|' + r.eventType] = r; return m; }, [rows]);
-  const allStores = useMemo(() => Object.keys(STORE_NAMES).map(l => ({ loc: l })), []);
+  const allStores = useMemo(() => activeStoreLocs().map(l => ({ loc: l })), []);
   const locTree = useMemo(() => buildLocationHierarchy(allStores, INV_ORG_COORDS, STORE_NAMES), [allStores]);
   const LOCS = useMemo(() => locationSelectorLocs(locScope, locTree)
     .slice().sort((a, b) => (STORE_NAMES[a] || a).localeCompare(STORE_NAMES[b] || b)), [locScope, locTree]);

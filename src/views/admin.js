@@ -20,7 +20,7 @@ import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle } from '../components/PersonBadge.js';
-import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
 import {
   loadStaffAssignments, saveStaffAssignment, deleteStaffAssignment, setPrimaryStaffAssignment,
@@ -55,7 +55,7 @@ const inputStyle = {
 
 // Module-level, computed once -- same convention time-off.js's own ALL_LOCS/_locTree use, for the
 // same LocationSelector/locationSelectorLocs pairing (Invite form's Store scope field below).
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const ALL_LOCS_TREE = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 
 // Panels a per-user/per-role override list can cover -- same filter RolesTab's own panel-access
@@ -1088,7 +1088,7 @@ export function LocationsEditorModal({ user, saving, onClose, onSave }) {
 
   const byState = React.useMemo(() => {
     const groups = {};
-    for (const loc of Object.keys(STORE_NAMES)) {
+    for (const loc of activeStoreLocs()) {
       const state = INV_ORG_COORDS[loc]?.state || 'Other';
       (groups[state] = groups[state] || []).push(loc);
     }
@@ -1964,7 +1964,7 @@ export function AssignmentsTab() {
       ? sel({value:newTarget,onChange:e=>setNewTarget(e.target.value),
           style:{...inputStyle,padding:'5px 6px',minWidth:160}},
           opt({value:''},'Select a store…'),
-          ...Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))
+          ...activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))
             .map(loc=>opt({value:loc,key:loc},STORE_NAMES[loc])))
       // A dropdown of knownPeople, not free text (owner report 2026-11-15: typed "supervisor
       // zukaar" into the old free-text box, following this field's own placeholder literally —

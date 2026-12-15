@@ -16,7 +16,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { SignalBuilder } from '../views/signals.js';
-import { STORE_NAMES } from '../constants.js';
+import { STORE_NAMES, activeStoreLocs } from '../constants.js';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,7 +42,7 @@ describe('SignalBuilder Scope picker -- lists all stores, not just ones with man
     expect(scopeSelect, 'Scope <select> not found').toBeTruthy();
     const optionValues = [...scopeSelect.options].map(o => o.value);
 
-    const allStoreLocs = Object.keys(STORE_NAMES);
+    const allStoreLocs = activeStoreLocs(); // ACTIVE roster: closed 18213 is intentionally not offered (card 5)
     expect(allStoreLocs.length).toBeGreaterThan(20);
     for (const loc of allStoreLocs) {
       expect(optionValues, `store ${loc} (${STORE_NAMES[loc]}) missing from Scope picker`).toContain(loc);
@@ -63,6 +63,6 @@ describe('SignalBuilder Scope picker -- lists all stores, not just ones with man
     // Even with a totally empty ds, the fixed picker still lists every known store (not gated on
     // any data being present at all) -- this is the behavior the old union-of-raw-rows code could
     // never produce, since an empty ds meant an empty Set.
-    expect(scopeSelect.options.length).toBe(Object.keys(STORE_NAMES).length + 1);
+    expect(scopeSelect.options.length).toBe(activeStoreLocs().length + 1);
   });
 });

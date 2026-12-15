@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { attachFindingMeta } from './finding-rules.js';
-import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, DEF_SETTINGS, whoRan } from '../constants.js';
+import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, DEF_SETTINGS, whoRan, activeStoreLocs } from '../constants.js';
 import { dKey, addD } from '../utils/date.js';
 import { bLocIdx, compute6wk } from '../engine/forecast.js';
 import { matchedVsLY } from './vs-ly.js';
@@ -8,6 +8,7 @@ import { lastClosedBusinessDay } from './swing-feed.js';
 import { analyzeRegisterAudit } from '../utils/register-audit.js';
 import { parseInventoryData, parseOnHandData, parseVarianceData } from '../parsers/inventory-parse.js';
 import { STORE_STAFF, CONTACTS } from '../features/morning-brief.js';
+import { localityOf } from './locality.js';
 import { fPct, f$ } from '../utils/fmt.js';
 import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor, lastDateFromFilename } from '../parsers/index.js';
 import { saveMonthlyTargets, saveYearlyTargets } from '../lib/supabase.js';
@@ -48,6 +49,23 @@ export function dsAutoStoreIds(ds) {
     }
   }
   return [...locs].sort();
+}
+// The ACTIVE build roster -- ds.storeIds (above) is "every loc with any row", history included, so it
+// still carries a closed store (18213: 263 labor_rows since 2025-11) -- App.js builds `stores` (and so
+// every count/list/rank/denominator downstream) from THIS instead. Settings passed explicitly because the
+// live singletons sync after render. Numeric locs only, ascending (what rawStores always did).
+export function activeBuildLocs(storeIds, settings, asOf) {
+  return activeStoreLocs((storeIds || []).filter(l => /^\d+$/.test(l)), asOf, settings?.storeLifecycle, settings?.storeOpenDates)
+    .sort((a, b) => +a - +b);
+}
+// A closed store's own Store Dashboard (history stays reachable even though `stores` is the ACTIVE roster).
+// Returns a built + normalized store ONLY for a loc that has data (in ds.storeIds) but is not in the active
+// roster; null for an active store (it is already in `stores`) or an unknown loc. App.js's closedStoreForDrill
+// memo is this call.
+export function buildDrillStore(loc, ds, settings, mergedTargets, activeLocs) {
+  if (!ds || !loc || !/^\d+$/.test(loc)) return null;
+  if ((activeLocs || []).includes(loc) || !(ds.storeIds || []).includes(loc)) return null;
+  return normalizeScores([buildStore(loc, ds, { ...settings, targets: mergedTargets })], settings?.scoringMode || 'absolute')[0] || null;
 }
 // Single call both buildDS/mergeDS (upload time) and App.js's setDs wrapper (every merge,
 // including the ~32 cloud/auto-stream setDs() calls that never touch buildDS/mergeDS at all
@@ -396,8 +414,10 @@ function buildBrief(p,t,os,cs,pSales,pLY,ds,loc){
 
   // ── OPS WATCH FLAGS ─────────────────────────
   if((t.tOepe||0)>0&&(p.oepe||0)>t.tOepe+15){
-    const lost=Math.round(((p.oepe||0)-t.tOepe)/30*4);
-    f.push({rule:'oepe',t:'watch',m:'WATCH — OEPE: '+Math.round(p.oepe||0)+'s vs '+t.tOepe+'s target (+'+Math.round((p.oepe||0)-t.tOepe)+'s). Estimated '+lost+' additional abandoned cars per peak hour. Primary drivers are typically window staffing, beverage positioning, and pull-time execution. Review order-to-pull sequence and window crew alignment.'});
+    // Duet card 13(d): the old gap/30s x 4 "abandoned cars" estimate had no
+    // source anywhere -- abandonment is not a measured field (HME line-abandonment feed isn't connected,
+    // memory/data-acquisition-shopping-list.md section M). Removed rather than cited; the gap itself is real.
+    f.push({rule:'oepe',t:'watch',m:'WATCH — OEPE: '+Math.round(p.oepe||0)+'s vs '+t.tOepe+'s target (+'+Math.round((p.oepe||0)-t.tOepe)+'s). Primary drivers are typically window staffing, beverage positioning, and pull-time execution. Review order-to-pull sequence and window crew alignment.'});
   } else if((t.tOepe||0)>0&&(p.oepe||0)>0&&(p.oepe||0)<=t.tOepe) {
     f.push({rule:'oepeOk',t:'ok',m:'STRENGTH — OEPE: '+Math.round(p.oepe||0)+'s vs '+t.tOepe+'s target. Drive-thru speed is meeting store-specific standard. Window execution and pull-time management are working.'});
   }
@@ -699,7 +719,9 @@ function buildStore(loc,ds,settings){
     if(locs.includes(loc)){operator=op.replace(' (EA)','');break;}
   }
   return{loc,name,t,p,p2,p4,vel,opsScore:os,ctrlScore:cs,opsScoreBlended:osBlended,ctrlScoreBlended:csBlended,pSales,pLY,findings,hasCrit,concern,strength,
-    city:sc2.city||'',state:orgCoords2.state||sc2.state||'',addr:sc2.addr||'',org:sc2.org||'MCDOK',
+    // city: STORE_COORDS never carried one (lat/lon/tz only), so every header read "#31357 · OK" (Duet card 13(h)).
+    // locality.js's LOCALITIES is the one per-store town table (no imports, safe here); '' only for a loc not in it.
+    city:sc2.city||(localityOf(loc)&&localityOf(loc).town)||'',state:orgCoords2.state||sc2.state||'',addr:sc2.addr||'',org:sc2.org||'MCDOK',
     gm:staff.gm||'',gmEmail:staff.gmEmail||'',
     sup:supName,supEmail,
     operator,

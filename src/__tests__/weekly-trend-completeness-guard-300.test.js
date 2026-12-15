@@ -14,7 +14,7 @@ const iso = d => d.toISOString().slice(0, 10);
 const addDays = (d, n) => { const r = new Date(d); r.setUTCDate(r.getUTCDate() + n); return r; };
 
 // Same week-start walk computeWeeklyTrend uses internally, so the test can know exactly which
-// calendar week each `w` bucket (6..1) corresponds to without duplicating date-math guesswork.
+// calendar week each `w` bucket (5..1 complete, 0 = this week to date) corresponds to without duplicating date-math guesswork.
 function weekStart(d, wsd) {
   const w = new Date(d);
   while (w.getUTCDay() !== wsd) w.setUTCDate(w.getUTCDate() - 1);
@@ -56,7 +56,7 @@ describe('#300 computeWeeklyTrend completeness guard', () => {
     ] };
     const trend = computeWeeklyTrend(ds, LOCS, WSD, TODAY);
     expect(trend).toHaveLength(6);
-    const last = trend[trend.length - 1];
+    const last = trend[trend.length - 2]; // w=1: newest COMPLETE week (the final bar is now this week to date, card 13(a))
     expect(last.sales).toBe(2000 * 7); // 2 locs x 1000/day x 7 days
     expect(last.lySales).toBe(1600 * 7);
     expect(last.vsLY).toBeCloseTo((2000 * 7 - 1600 * 7) / (1600 * 7), 10);
@@ -73,7 +73,7 @@ describe('#300 computeWeeklyTrend completeness guard', () => {
       ...rowsFor(lyWs1, 7, { value: 800 }), // LY side fully covered — irrelevant, current gates first
     ] };
     const trend = computeWeeklyTrend(ds, LOCS, WSD, TODAY);
-    const last = trend[trend.length - 1];
+    const last = trend[trend.length - 2]; // w=1: newest COMPLETE week (the final bar is now this week to date, card 13(a))
     expect(last).toEqual({ label: '—', sales: 0, vsLY: null });
   });
 
@@ -85,7 +85,7 @@ describe('#300 computeWeeklyTrend completeness guard', () => {
       ...rowsFor(lyWs1, 7, { skip: (loc, i) => i >= 2, value: 800 }), // LY side ~29% covered
     ] };
     const trend = computeWeeklyTrend(ds, LOCS, WSD, TODAY);
-    const last = trend[trend.length - 1];
+    const last = trend[trend.length - 2]; // w=1: newest COMPLETE week (the final bar is now this week to date, card 13(a))
     expect(last.sales).toBe(2000 * 7); // real, complete current total still renders
     expect(last.label).not.toBe('—');
     expect(last.vsLY).toBeNull(); // but the misleading comparison against a near-empty LY sum is suppressed
@@ -95,5 +95,37 @@ describe('#300 computeWeeklyTrend completeness guard', () => {
     const ds = { loaded: true, laborRows: [] };
     const trend = computeWeeklyTrend(ds, LOCS, WSD, TODAY);
     trend.forEach(wk => expect(wk).toEqual({ label: '—', sales: 0, vsLY: null }));
+  });
+
+  // Duet third-check card 13(a), 2026-12-15: the trend ended at the last COMPLETE week, so on a
+  // Tuesday the current week (Wed..yesterday) never appeared ("ends Dec 2" on Dec 15).
+  describe('current week to date is the newest bar (card 13a)', () => {
+    // Tue Dec 15 2026 1:20 PM Central; weekStartDay Wed => this week = Wed Dec 9; last closed day = Mon Dec 14.
+    const T = new Date('2026-12-15T19:20:00Z');
+    const cur = new Date('2026-12-09T12:00:00Z'); // Wed
+    it('last bar is Dec 9 WTD with 6 elapsed days, and sums ONLY Dec 9-14 (never the in-progress Dec 15)', () => {
+      const ds = { loaded: true, laborRows: [
+        ...rowsFor(cur, 6),                                // Dec 9..14, 1000/loc/day
+        ...rowsFor(new Date('2026-12-15T12:00:00Z'), 1, { value: 9999 }), // today -- must be excluded
+        ...rowsFor(addDays(cur, -364), 6, { value: 800 }), // matched LY days
+      ] };
+      const trend = computeWeeklyTrend(ds, LOCS, WSD, T);
+      expect(trend).toHaveLength(6);
+      const last = trend[trend.length - 1];
+      expect(last.partial).toBe(true);
+      expect(last.days).toBe(6);
+      expect(last.label).toBe('Dec 9 WTD');
+      expect(last.sales).toBe(2000 * 6);
+      // matched against the SAME 6 days last year, not a full LY week
+      expect(last.lySales).toBe(1600 * 6);
+      expect(last.vsLY).toBeCloseTo((12000 - 9600) / 9600, 10);
+    });
+    it('the bar before it is the complete Dec 2 week, so nothing is lost -- it just is no longer last', () => {
+      const ws = new Date('2026-12-02T12:00:00Z');
+      const ds = { loaded: true, laborRows: [...rowsFor(ws, 7), ...rowsFor(cur, 6)] };
+      const trend = computeWeeklyTrend(ds, LOCS, WSD, T);
+      expect(trend[trend.length - 2].label).toBe('Dec 2');
+      expect(trend[trend.length - 2].sales).toBe(2000 * 7);
+    });
   });
 });

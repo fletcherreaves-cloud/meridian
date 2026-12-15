@@ -2082,8 +2082,17 @@ function TabDigestRow({store, ds, settings, setTab}) {
           : 'Execution-driven, not the schedule';
       }
     }
-    return {target, actualPct, gapPP, shortVerdict};
-  }, [ds, loc, locS, t]);
+    // Duet third-check card 13(g), 2026-12-15 (Pauls Valley): this tile read '—' + "needs a complete pay
+    // week" while the Overview's own Labor % tile (the same `store.p.laborPct`, "6-wk avg") read 21.09% --
+    // two windows, only one of them labeled. When no complete pay week exists the tile now falls back to
+    // that SAME 6-week figure and says so; when one does exist it states which week it is. Either way the
+    // window is visible text, never implied.
+    const wkLabel = weekRange ? 'wk of ' + weekRange.s.toLocaleDateString('en-US', {month:'short', day:'numeric'}) : null;
+    let windowLabel = wkLabel, shown = actualPct;
+    if (shown == null && store.p && store.p.laborPct > 0) { shown = store.p.laborPct; windowLabel = '6-wk avg (no complete pay week yet)'; }
+    const shownGapPP = (shown!=null && target!=null) ? (shown-target)*100 : null;
+    return {target, actualPct: shown, gapPP: shownGapPP, shortVerdict, windowLabel};
+  }, [ds, loc, locS, t, store.p]);
 
   // 2b. Cash Controls -> cashcontrols. Cash O/S % vs target + gap, plus the worst of the 5
   // Controls drivers (CTRL_DRIVERS, imported from store-cockpit.js rather than re-listed here —
@@ -2160,7 +2169,8 @@ function TabDigestRow({store, ds, settings, setTab}) {
       value: laborInfo.actualPct!=null ? fP(laborInfo.actualPct) : '—',
       detail: (laborInfo.target!=null ? 'target '+fP(laborInfo.target) : 'no target set')
         + (laborInfo.gapPP!=null ? ' · '+(laborInfo.gapPP>=0?'+':'')+laborInfo.gapPP.toFixed(2)+'pp' : '')
-        + (laborInfo.shortVerdict ? ' · '+laborInfo.shortVerdict : ' · needs a complete pay week'),
+        + (laborInfo.windowLabel ? ' · '+laborInfo.windowLabel : '')
+        + (laborInfo.shortVerdict ? ' · '+laborInfo.shortVerdict : (laborInfo.actualPct==null ? ' · needs a complete pay week' : '')),
       ok: laborInfo.actualPct!=null && laborInfo.target!=null && laborInfo.actualPct<=laborInfo.target*1.01,
       bad: laborInfo.actualPct!=null && laborInfo.target!=null && laborInfo.actualPct>laborInfo.target*1.03,
       onClick: () => setTab('laborsched'),
@@ -3137,5 +3147,5 @@ function MultiStoreComparison({stores, ds, settings, onSelectStore, onClose}) {
   );
 }
 
-export { ShiftAnalysisTab, ModelComparisonPanel, RevenueIntelligence, RegisterAuditTab, StoreDash, StoreRecordsTab, MultiStoreComparison, RevealName, DaypartPaceCard };
+export { TabDigestRow, ShiftAnalysisTab, ModelComparisonPanel, RevenueIntelligence, RegisterAuditTab, StoreDash, StoreRecordsTab, MultiStoreComparison, RevealName, DaypartPaceCard };
 

@@ -16,7 +16,7 @@ import {
   fetchEquipmentCatalog, fetchEquipmentEntries, submitEquipmentEntry, addEquipmentCatalogItem,
   extractEquipmentPlate, fetchEquipmentRecipients, sendEquipmentSurveyEmail,
 } from '../lib/supabase.js';
-import { STORE_NAMES, getStoreOrg } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, activeStoreLocs } from '../constants.js';
 import {
   PLACEMENTS, SIDE_OPTIONS, RELATIVE_OPTIONS, FRIDGE_SUBTYPE_OPTIONS, sideLabel, relativeLabel, fridgeSubtypeLabel,
   describeEquipmentEntry, buildEquipmentRollupRows, buildEquipmentRollupText,
@@ -71,7 +71,7 @@ const ORG_LABELS = { mcdok: 'MCDOK — Oklahoma', emerald: 'Emerald Arches — F
 function StorePicker({ onPick }) {
   const byOrg = useMemo(() => {
     const groups = {};
-    for (const loc of Object.keys(STORE_NAMES)) {
+    for (const loc of activeStoreLocs()) {
       const org = getStoreOrg ? getStoreOrg(loc) : 'other';
       (groups[org] = groups[org] || []).push(loc);
     }

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, DEFAULT_TARGETS } from '../constants.js';
+import { STORE_NAMES, DEFAULT_TARGETS, activeStoreLocs } from '../constants.js';
 import { generateSlideDeckHTML } from './scheduling-deck.js';
 import { metricDaily } from '../engine/metric-source.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
@@ -393,7 +393,7 @@ function OpportunityReport({ schedRows, laborRows, ctrlRows, glimpseRows, qsrAct
 
   // ── Scope options from settings (supervisorGroups + operators)
   const scopeOptions = useMemo(() => {
-    const allLocs = Object.keys(DEFAULT_TARGETS);
+    const allLocs = activeStoreLocs(Object.keys(DEFAULT_TARGETS));
     const okLocs  = allLocs.filter(l => !EMERALD_LOCS.includes(l));
     const opts = [
       { value:'all', label:'All Stores', locs: null },

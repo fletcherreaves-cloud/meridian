@@ -29,7 +29,7 @@
 import { tolStatusesDistrict, tolMergedTarget } from './tolerance-status.js';
 import { computeVisitReadiness, overdueThresholdDays } from './visit-readiness.js';
 import { computeTargetAwareRegisterFlags } from '../utils/register-audit.js';
-import { STORE_NAMES } from '../constants.js';
+import { STORE_NAMES, activeStoreLocs } from '../constants.js';
 
 // Only the FOB category maps to a Tier-2 manual-pull trigger via tolStatusesDistrict (eBOS
 // Purchases) — verified empirically (not assumed) that tolerance-status.js's own 'pos' category
@@ -114,7 +114,7 @@ function fmtTolNum(n, unit) {
 // metricLabel, source: 'tolerance'|'visit-readiness' }, most severe first. `opts.locs` scopes
 // to a subset of stores (same convention tolStatusesDistrict/computeVisitReadiness already use).
 export function computeManualPullTriggers(ds, opts = {}) {
-  const locs = (opts.locs && opts.locs.length) ? opts.locs : Object.keys(STORE_NAMES);
+  const locs = (opts.locs && opts.locs.length) ? opts.locs : activeStoreLocs();
   const triggers = [];
 
   const tolByLoc = tolStatusesDistrict(ds, locs, opts);

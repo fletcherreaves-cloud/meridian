@@ -9,6 +9,7 @@
 import * as React from 'react';
 import { STORE_NAMES, getStoreOrg, supervisorGroups, operatorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
+import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { PanelChrome } from '../components/PanelChrome.js';
 import { EOMDataRefreshButton } from '../components/EOMDataRefreshButton.js';
@@ -3422,7 +3423,10 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // only the widget, not the filtering. "N shown" kept exactly as it was (owner-visible).
   const locationSlot = div({ style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
     h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: locSelValue, onChange: onLocSelChange, mode: 'progressive' }),
-    span({ style: { color: 'var(--text3)', fontSize: '12px' } }, `${rows.length} shown`));
+    span({ style: { color: 'var(--text3)', fontSize: '12px' } }, `${rows.length} shown`),
+    // Closed-store note (Duet card 5 review, round 4): this panel totals over `stores` = the ACTIVE roster, so a
+    // period that starts on/before a store's last day omits that store's counts. Said, not silent.
+    h(ClosedStoreNote, { s: `${period}-01` }));
 
   // mode toggle — EOM count-completion vs year-round cadence vs weekly compliance — is a
   // view-tab selector, so it moves into PanelChrome's tabs slot (band 3, right side) rather

@@ -6,7 +6,7 @@
 // communication, not a one-off export. Print/CSV follow the same printHtml pattern smart-
 // targets.js and the One-Pager panels already use (see utils/print-html.js).
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
 import { escapeHtml } from '../utils/fmt.js';
@@ -24,7 +24,7 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',
@@ -194,8 +194,8 @@ const fmtSummaryCell = (c, r) => (c.comp ? fmtCompPct(r[c.key]) : fmtTrendValue(
 // Plain-words explanation shown under the table, in print, and in tooltips -- the number AND what it
 // means (project voice rule). Keep the wording in ONE place so screen/print/CSV agree.
 const COMP_NOTE = 'Sales comp and GC comp are same-store: only store-days with real sales both this year and on the same date last year count, ' +
-  'so a new, relocated or closed store cannot inflate or drag the comp. The small line under each is every store, including those ' +
-  'without a last-year base, and ties to the Operations Report.';
+  'so a store with no last-year base, or no sales this year, is kept out of the headline (a closed store still counts for the days it traded). The small line under each is every store, including those ' +
+  'without a last-year base, and matches the Operations Report sales/guest-count totals when the same stores and days are included.';
 
 function ScopeSummaryTable({ title, rows }) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 'var(--rl)', overflow: 'hidden' } },
@@ -248,10 +248,10 @@ function printSummary(scopeTables) {
   import('../utils/print-html.js').then(m => m.printHtml(html));
 }
 
-export function TrendReportPanel({ ds, stores, onClose }) {
+export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   const { useState, useMemo, useEffect } = React;
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_STORES used to be a
-  // module-level Object.keys(STORE_NAMES) constant regardless of the `stores` prop, so the
+  // module-level activeStoreLocs() constant regardless of the `stores` prop, so the
   // location picker (and the 'all'/summary rollups it defaults to) could reach any store in the
   // company even while an admin was simulating a lower role's narrower scope. Derive from the
   // `stores` prop instead -- identical to the full company list for a real, unscoped login.
@@ -342,10 +342,10 @@ export function TrendReportPanel({ ds, stores, onClose }) {
   const flLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), [allLocs]);
   const summaryPeriods = useMemo(() => scopeSummaryPeriods(), []);
   const scopeTables = useMemo(() => ([
-    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods) },
-    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods) },
-    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods) },
-  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods]);
+    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods, { closedLocs }) },
+    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK') }) },
+    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL') }) },
+  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
 
   return h(RoutePanelShell, {
     icon: '📈',

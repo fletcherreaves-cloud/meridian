@@ -21,7 +21,7 @@
 // nothing here depends on an earlier tab's data.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { loadOepeHourlyActivity } from '../lib/supabase.js';
 import { computeDaypartOepeReport, DAYPART_PRESETS, ALL_HOUR_SLOTS, customDaypartSegment, dailyOepeRowsForSegment } from '../engine/daypart-oepe-report.js';
 import { DT_OEPE_WINDOW_COLS, DT_OEPE_DRILL_WINDOW_KEY } from '../engine/dt-oepe-report.js';
@@ -40,7 +40,7 @@ const _fmtSec = v => (v == null || isNaN(v)) ? '—' : Math.round(v) + 's';
 const _dstr = d => d.toISOString().slice(0, 10);
 const _drillWindowLabel = DT_OEPE_WINDOW_COLS.find(c => c.key === DT_OEPE_DRILL_WINDOW_KEY)?.label || 'Last 30 Days';
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 export function DaypartOepeReportPanel({ ds, stores, onClose }) {
   const { useState, useEffect, useRef } = React;

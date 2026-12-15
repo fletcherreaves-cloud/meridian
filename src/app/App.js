@@ -23,7 +23,7 @@ const ReactDOM = { createRoot }
 import { addD, addDR, dKey, nDK, dowOf, sodOf, eodOf, setWeekStartDay, mwStart, nwStart, fmtDI, fmtRng, nDays, rngMode, dFmt, dFmtShort, dFmtDow, thisWeek, businessDate } from '../utils/date.js';
 import { mark as _traceMark, reportRender as _traceRender } from '../utils/click-trace.js';
 import { isHoliday, getHolidayAdj, buildHolidays, HOLIDAY_MAP } from '../utils/holidays.js';
-import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
+import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, MODEL_ASSIGNMENT_KEY, DEF_SETTINGS, setLiveSupervisorGroups, supervisorGroups, setLiveOperators, setLiveDoGroups, setLiveOmGroups, setLiveStoreLifecycle, setLiveStoreOpenDates, FALLBACK_STORE_LIFECYCLE, activeStoreLocs, activeStoreCount, setLiveAssignments, seedAssignmentsFromGroups, setLiveStoreNames, setLiveDefaultTargets, AE_DI_PARAMS, MODEL_CODE_LABELS, STORE_COORDS, STORE_NAMES, sName, DOW_BASE, STORE_KB, STORE_KB_EDIT_KEY, getKBEdits, saveKBEdits, getKB, EVENT_TYPES, EVENT_TYPE_GROUPS, INV_ORG_COORDS, fetchOpenMeteoWeather, OPTIONAL_PANELS, loadPanelVis, savePanelVis, unpadLoc } from '../constants.js';
 import { altitudeForRole, viewAsAllowedLocs, shouldDefaultToCuratedHome } from '../engine/curated-home.js';
 import { _masgnInvalidate, getModelAssignment, saveModelOverride, computeMAPEDrift, computeStoreSigma, getStoreOrg, getWeatherNote, isWeatherExtreme, calibrateWeather, forecastEWMA, forecastAdaptiveDI, forecastAdaptiveEnsemble, _wxCache, getForecastWeather, fetchRow, fetchWx, fetchLY, fetchLYDate, storeAgeDays, fetchRampSales, getDOWTrend, getDOWSpecificTrend, forecastDayparts, getWxAdj, modelHealthScore, compute6wk, calcOpsF, forecastDay, forecastRange, forecastRangeAsync, effectivePlusUp, forecastModels, modelAccuracy, getDIRecommendation, computeModelHealth, bLocIdx, locRows, gcCrossCheck, KnowledgeBasePanel, InfoIcon, setEventImpact, getEventImpact } from '../engine/forecast.js';
 import { idbDateKey, idbPutRows, idbGetAllRows, idbGetMeta, idbSetMeta, idbClearAll, coverageFromLoadedRows, idbQuickSessionCheck, loadDsFromIDB, opfsSave, opfsClear } from '../db/index.js';
@@ -455,7 +455,8 @@ const MorningBriefPanel = lazyPanel(() => import('../features/morning-brief.js')
 const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then(m => ({ default: m.CuratedHomePanel })), 'curated-home');
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
-import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags } from '../engine/pipeline.js';
+import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs, buildDrillStore } from '../engine/pipeline.js';
+import { initialRosterSource, rosterSourceReduce, isRosterKnown, ROSTER_WATCHDOG_MS } from '../engine/roster-source.js';
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
 import { dailyComplianceAudit } from '../engine/compliance-audit.js';
@@ -511,7 +512,7 @@ async function syncUserEventsToCloud(prev, next) {
     // locally, per the dispatch's "don't touch consumers" framing; the fix is upstream of the DB).
     if (upserts.length) {
       const stateOfLoc = l => (INV_ORG_COORDS[l] || {}).state || null;
-      await saveOrgEvents(collapseScopedEvents(upserts, { allLocs: Object.keys(STORE_NAMES), stateOfLoc }), { method: 'manual' });
+      await saveOrgEvents(collapseScopedEvents(upserts, { allLocs: activeStoreLocs(), stateOfLoc }), { method: 'manual' });
     }
   } catch (e) { console.warn('[Meridian] event cloud sync failed:', e); }
 }
@@ -1594,6 +1595,26 @@ function App() {
       return merged;
     }catch{return DEF_SETTINGS;}
   });
+  // ROSTER FIRST PAINT (Duet card 5 review, risk 2 + round 3). The active-store roster must never render a stale
+  // 28, and must never wedge empty. `rosterSource`: 'persisted' (saved settings already carry a NON-EMPTY
+  // storeLifecycle -- every returning device), 'pending' (not known yet: `stores` is held back), 'cloud'
+  // (org_config app_settings arrived), 'fallback' (no Supabase client / fetch failed / no app_settings row / 10 s
+  // watchdog: constants.js's last-known closures apply and a visible notice says so). Only a KNOWN source seeds the
+  // live singletons the no-argument activeStoreLocs()/activeStoreCount() read -- pending/fallback leave them null so
+  // constants falls back to FALLBACK_STORE_LIFECYCLE instead of a default `{}` posing as "nothing has closed".
+  const [rosterSource, _setRosterSource] = useState(()=>{
+    try{ return initialRosterSource(JSON.parse(localStorage.getItem('mf_settings')||'{}')); }catch{ return initialRosterSource(null); }
+  });
+  // every transition goes through the pure reducer (engine/roster-source.js, behaviorally tested)
+  const dispatchRoster = useCallback(ev=>_setRosterSource(s=>rosterSourceReduce(s,ev)),[]);
+  const rosterReady = rosterSource!=='pending';
+  const rosterKnown = isRosterKnown(rosterSource);
+  if(rosterKnown){ setLiveStoreLifecycle(settings?.storeLifecycle); setLiveStoreOpenDates(settings?.storeOpenDates); }
+  // settings as the roster should read them: while the lifecycle is NOT known, strip the default `{}` so the
+  // roster helpers use the constants fallback rather than an empty map.
+  const rosterSettings = useMemo(()=>rosterKnown?settings:{...settings,storeLifecycle:undefined,storeOpenDates:undefined},[settings,rosterKnown]);
+  // Watchdog: a hung org_config fetch must not hold `stores` empty forever.
+  useEffect(()=>{ const t=setTimeout(()=>dispatchRoster({type:'watchdog'}),ROSTER_WATCHDOG_MS); return ()=>clearTimeout(t); },[dispatchRoster]);
   // Keep the live org singletons (constants.js) in sync with settings so panels that don't
   // receive `settings` (DT Speed, Skills Matrix, Graded Visits) reflect an org edit immediately
   // + cross-device. supervisorGroups() derives from the effective-dated assignments timeline;
@@ -1616,7 +1637,6 @@ function App() {
     // supervisorGroups()/doGroups()/omGroups()/operatorGroups() can filter a closed store out of
     // "current org" answers without needing a settings prop. See constants.js's own comment on
     // setLiveStoreLifecycle/_filterClosedFromGroups for the full why.
-    setLiveStoreLifecycle(settings?.storeLifecycle);
     // GM assignments (2026-10-06 follow-up to the Supervisor timeline) — same live-sync, but
     // morning-brief.js can't be statically imported here (lazyPanel() target, see the
     // contact_registry sync below for the same constraint), so it's a dynamic import like that
@@ -2059,7 +2079,7 @@ function App() {
   const viewAsAltitude = viewAsRole ? altitudeForRole(viewAsRole) : null;
   const viewAsScopeLabel = viewAsAltitude === 'store' ? 'Store' : viewAsAltitude === 'patch' ? 'Patch' : null;
   const viewAsScopeOptions = viewAsAltitude === 'store'
-    ? Object.keys(STORE_NAMES).map(loc => ({ id: loc, label: sName(loc) }))
+    ? activeStoreLocs(null,null,settings?.storeLifecycle,settings?.storeOpenDates).map(loc => ({ id: loc, label: sName(loc) }))
     : viewAsAltitude === 'patch'
     // Dual-role fix (2026-11-13): this used to be ONLY supervisorGroups() keys, so a pure DO who
     // never also holds an AS patch (e.g. Hugh Bonner -- DO over the whole OK district, no
@@ -2442,7 +2462,7 @@ function App() {
     // Curated Home residual-race fix (2026-12-05): the loadLaborRows() merge below never runs
     // in this branch, so laborMergeSettled must flip here too or curatedHomeReady wedges false
     // forever in dev/offline — same reasoning as setCloudStreamsReady(true) on the same line.
-    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); return; }
+    if (!supabase) { setCloudStreamsReady(true); setLaborMergeSettled(true); dispatchRoster({type:'noSupabase'}); return; }
     setSupabaseClient(supabase);
     // Merge labor rows from Supabase so DI calibration history persists across cache clears and devices
     loadLaborRows().then(sbRows=>{
@@ -2554,6 +2574,9 @@ function App() {
           return merged;
         });
       }).catch(()=>{});
+    // Roster gate (see rosterReady above): the app_settings .then above has already queued its setSettings by
+    // the time this runs, so the merged storeLifecycle lands in the same batch as the flag.
+    _orgConfigBatch.then(cfg=>dispatchRoster({type:'cloud',cfg}),()=>dispatchRoster({type:'cloudFailed'}));
     // Sync store registry from Supabase (Track-B onboarding plumbing) — a future tenant's
     // STORE_NAMES/DEFAULT_TARGETS override, mutated in place onto the constants.js seed.
     // No row for this owner yet → no-op, identical behavior.
@@ -4389,11 +4412,25 @@ function App() {
   // eventual real update non-blocking for whatever the user is doing when it lands.
   // dsDebounced/dsDeferred are declared once, above mergedTargets — see #386 comment there.
   const rawStores = useMemo(()=>{
-    if(!dsDeferred) return [];
-    return _traceMark('rawStores(buildStore x27)', () => dsDeferred.storeIds.filter(loc=>/^\d+$/.test(loc)).sort((a,b)=>+a-+b).map(loc=>buildStore(loc,dsDeferred,{...settings,targets:mergedTargets})));
-  },[dsDeferred,settings,mergedTargets]);
+    if(!dsDeferred||!rosterReady) return [];
+    // ACTIVE roster only (Duet third-check card 5): ds.storeIds is a union of every loc in any
+    // stream's rows, so a closed store with history (18213: 263 labor_rows since 2025-11) leaked
+    // into every `stores`-derived count/list/rank ("28 locations", "X of 28"). Filtered through
+    // constants.js's isStoreActive with settings passed EXPLICITLY (the live singletons sync in a
+    // useEffect after this memo runs). History is untouched: closedStoreForDrill below still
+    // builds a closed loc on demand for its Store Dashboard.
+    return _traceMark('rawStores(buildStore x27)', () => activeBuildLocs(dsDeferred.storeIds,rosterSettings).map(loc=>buildStore(loc,dsDeferred,{...settings,targets:mergedTargets})));
+  },[dsDeferred,settings,mergedTargets,rosterReady,rosterSettings]);
 
   const stores = useMemo(()=>normalizeScores(rawStores,settings.scoringMode||'absolute'),[rawStores,settings.scoringMode]);
+
+  // A CLOSED store's own Store Dashboard (history stays reachable -- only active rosters/denominators
+  // exclude it). Built on demand, and only when the selected loc is one that rawStores filtered
+  // out, so the 27-store pass above never pays for it. Falls through to null for an unknown loc.
+  const closedStoreForDrill = useMemo(()=>{
+    if(!dsDeferred||view!=='store'||!selStore||stores.some(s=>s.loc===selStore)) return null;
+    return buildDrillStore(selStore,dsDeferred,settings,mergedTargets,stores.map(s=>s.loc));
+  },[dsDeferred,view,selStore,stores,settings,mergedTargets]);
 
   // View As Role scoping (owner bug reports 2026-11-11, AAG + Security) -- a shared, narrowed
   // `stores` any OTHER call site can use directly, instead of each one re-deriving its own
@@ -4420,6 +4457,41 @@ function App() {
         : scopedStores,
     [scopedStores, locScope]
   );
+
+  // CLOSED stores for date-window SUMS (Duet card 5 review, risk 1). `stores`/aagStores above are the ACTIVE
+  // roster (lists, counts, "X of N"); but a sum over a window that includes days a store traded -- last month,
+  // QTD, YTD, trend weeks -- must still include that store's days (18213's Nov 1-9 sales belong in November's
+  // district total). These are the loc ids of data-bearing stores that are no longer active, scoped by the same
+  // View-As / FL-OK pill as aagStores; AtAGlance decides per window which of them were open
+  // (constants.js locsForWindow). Never rendered as a list.
+  // Built CLOSED stores (same scope as scopedStores) for the few date-window reports that must still price the
+  // days a closed store traded (DateRangeReport). Never listed -- passed as a separate `closedStores` prop.
+  const aagAllowedKey = aagAllowedLocs?[...aagAllowedLocs].sort().join(','):'';
+  const closedStoresBuilt = useMemo(()=>{
+    if(!dsDeferred||!rosterReady||routePanel!=='report') return []; // built only while the date-range report is open
+    const act=activeBuildLocs(dsDeferred.storeIds,rosterSettings);
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.includes(l)&&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l))))
+      .map(l=>buildDrillStore(l,dsDeferred,settings,mergedTargets,act)).filter(Boolean);
+  },[dsDeferred,rosterReady,rosterSettings,settings,mergedTargets,routePanel,aagAllowedKey]);
+  const _aagClosedRaw = (()=>{
+    if(!dsDeferred||!rosterReady) return [];
+    const act=new Set(activeBuildLocs(dsDeferred.storeIds,rosterSettings));
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.has(l)
+      &&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l)))
+      &&(locScope==='ok'?(INV_ORG_COORDS[l]||{}).state==='OK':locScope==='fl'?(INV_ORG_COORDS[l]||{}).state==='FL':true));
+  })();
+  // keyed on content: aagAllowedLocs is a fresh Set every render, and an unstable array here would defeat
+  // every at-a-glance memo that lists it (the #369 identity trap).
+  // Same closed set WITHOUT the FL/OK pill (the Trends / report panels take scopedStores, which ignores the pill).
+  const _scopedClosedRaw = (()=>{
+    if(!dsDeferred||!rosterReady) return [];
+    const act=new Set(activeBuildLocs(dsDeferred.storeIds,rosterSettings));
+    return (dsDeferred.storeIds||[]).filter(l=>/^\d+$/.test(l)&&!act.has(l)&&(!aagAllowedLocs||aagAllowedLocs.has(unpadLoc(l))));
+  })();
+  const _scopedClosedKey = _scopedClosedRaw.join(',');
+  const scopedClosedLocs = useMemo(()=>_scopedClosedRaw,[_scopedClosedKey]);
+  const _aagClosedKey = _aagClosedRaw.join(',');
+  const aagClosedLocs = useMemo(()=>_aagClosedRaw,[_aagClosedKey]);
 
   // ── In-app back-navigation stack (owner ask 2026-12-10) ─────────────────────────────────────
   // See goRoute's own comment above (and nav-history.js's header) for why this is separate from
@@ -5160,7 +5232,7 @@ function App() {
     }
     const names=loaded.map(f=>f.name.replace(/\.[^.]+$/,'').split(' ').slice(0,3).join(' ')).join(', ');
     const _skipMsg=_skipped.length?'  ⚠ Skipped '+_skipped.length+' period-summary file'+(_skipped.length>1?'s':'')+' (no daily dates — upload the daily Operations Report instead)':'';
-    setLoadMsg((loaded.length?'✓ '+names+' loaded · '+currentDS.storeIds.length+' stores':'⚠ No files loaded')+_skipMsg);
+    setLoadMsg((loaded.length?'✓ '+names+' loaded · '+activeStoreLocs(currentDS.storeIds).length+' stores':'⚠ No files loaded')+_skipMsg);
     // ── Content-based upload summary ─────────────────────────────────────────
     // SMG bakes every export as "eu065119 (N).pdf" — the name carries no month
     // or type — so summarize by CONTENT: group by report type, list the distinct
@@ -5500,7 +5572,7 @@ function App() {
   const sageActiveContext = {
     view,
     storeLoc: view==='store'&&selStore ? selStore : null,
-    storeName: view==='store'&&selStore ? (stores.find(s=>s.loc===selStore)||{}).name||null : null,
+    storeName: view==='store'&&selStore ? (stores.find(s=>s.loc===selStore)||closedStoreForDrill||{}).name||null : null,
     routePanel,
     routePanelLabel: routePanel ? (PANEL_BY_ID[routePanel]?.label||null) : null,
   };
@@ -5990,6 +6062,9 @@ function App() {
       // overflowY:'auto', padding) below.
       div({className:'mf-main-content',style:{flex:1,overflowY:'auto',padding:'0 16px 32px'}},
       // ── Session restore banner (shown on startup if IDB session found) ────
+      rosterSource==='fallback'&&div({role:'status',style:{margin:'8px 0',padding:'6px 12px',fontSize:11,borderRadius:6,background:'var(--surf2)',border:'.5px solid var(--warn)',color:'var(--text2)'}},
+        'Store list not confirmed from the cloud settings (offline, unavailable, or no closed-store list saved yet) — using the built-in last-known default: '
+        +Object.entries(FALLBACK_STORE_LIFECYCLE).map(([loc,d])=>sName(loc)+' closed '+d).join('; ')+'. Reload to retry.'),
       sessionBanner&&h(SessionBanner,{
         session:sessionBanner,
         onDismiss:()=>setSessionBanner(null),
@@ -5998,7 +6073,7 @@ function App() {
           await performFullIDBRestore();
         }
       }),
-      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,
+      view==='command'&&!anyModalOpen&&!routePanel&&h(AtAGlance,{stores:aagStores,closedLocs:aagClosedLocs,viewAsAltitude,ds,settings,userEvents,lockedProjections,weeklyCommittedLocs,dateRange,darRows,perm,userRole:effectiveRole,isDeveloper,
         onOpenStore:(s,tab)=>{goStore(s,tab);},
         onCoachingSaved:refreshCoachingCycles,
         onPayEventSaved:refreshPayEvents,
@@ -6057,7 +6132,7 @@ function App() {
       // (owner ask 2026-12-10, back-navigation stack above), which pops to wherever goStore's own
       // pushDestination() captured right before this StoreDash opened -- District is still exactly
       // what it falls back to when that really was the prior destination, or on an empty stack.
-      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
+      view==='store'&&selStore&&!anyModalOpen&&!routePanel&&h(StoreDash,{store:stores.find(s=>s.loc===selStore)||closedStoreForDrill||stores[0],ds,settings,allStores:stores,onBack:()=>goBack(),onNav:goStore,dateRange,userEvents,onUpdateSettings:saveSettings,initialTab:storeDashInitialTab,onCoachingSaved:refreshCoachingCycles}),
       view==='patch'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'patch'}),
       view==='org'&&!anyModalOpen&&!routePanel&&h(OrgView,{stores:scopedStores,ds,settings,onSelectStore:goStore,groupBy:'operator'}),
       // Dispatch27 Workstream E — the four panels the plan flags as misclassified destinations
@@ -6101,7 +6176,7 @@ function App() {
         title:'📊 Daily Performance Scorecard',
         subtitle:h('span',null,'Sales vs. projection, guest counts, TPPH, labor %, and avg check -- with our custom scoring -- for any date range across selected locations.',h(InfoIcon,{articleKey:'date_range_report_guide'})),
         onBack:()=>goBack(),
-      }, h(DateRangeReport,{stores:scopedStores,ds,settings,userEvents,onClose:()=>goBack(),
+      }, h(DateRangeReport,{stores:scopedStores,closedStores:closedStoresBuilt,ds,settings,userEvents,onClose:()=>goBack(),
         // Deep-link into the store's own Store Dashboard -- same goRoute(null)+goStore
         // convention LeaderboardPanel/AttentionPanel already use (close this route panel first,
         // then navigate, so the Store Dashboard doesn't render on top of it).
@@ -6386,7 +6461,7 @@ function App() {
       }, h(FormsCompletionPanel,{stores:scopedStores,userRole:effectiveRole,onClose:()=>goBack()})),
       routePanel==='store-assessments'&&h(StoreAssessmentsPanel,{stores:scopedStores,onClose:()=>goBack(),userRole:effectiveRole,isDeveloper}),
       routePanel==='trends'&&h(TrendExplorerPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
-      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
+      routePanel==='trend-report'&&h(TrendReportPanel,{ds,stores:scopedStores,closedLocs:scopedClosedLocs,onClose:()=>goBack()}),
       routePanel==='yoy-trends'&&h(YoyTrendsPanel,{ds,stores:scopedStores,onClose:()=>goBack()}),
       routePanel==='delivery-reconciliation'&&h(DeliveryReconciliationPanel,{onClose:()=>goBack()}),
       // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"
@@ -6653,7 +6728,7 @@ function App() {
         h('div',{style:{fontFamily:"'Syne',sans-serif",fontSize:'16px',fontWeight:800}},
           'Meridian. v'+MERIDIAN_VERSION),
         h('div',{style:{fontSize:'11px',color:'var(--text3)',marginTop:'2px',fontWeight:400}},
-          'QSR Forecasting & Intelligence · '+(settings.districtName||'District')+' · '+Object.keys(STORE_NAMES).length+' Locations · Build '+MERIDIAN_BUILD_DATE)),
+          'QSR Forecasting & Intelligence · '+(settings.districtName||'District')+' · '+activeStoreCount(null,settings.storeLifecycle,settings.storeOpenDates)+' Locations · Build '+MERIDIAN_BUILD_DATE)),
       onClose:()=>setShowAbout(false),maxWidth:720,zIndex:Z.nested,bodyStyle:{padding:'20px 24px'}
     },
           // Stats row
