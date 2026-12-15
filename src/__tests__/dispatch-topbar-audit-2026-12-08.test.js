@@ -306,9 +306,18 @@ describe('Sidebar footer — keeps version + one "Data loaded" dot for everyone;
     expect(container.textContent).not.toContain('K rows');
   });
 
-  it('still renders "No data" + version when nothing is loaded', () => {
-    mountSidebar({ ds: {} });
+  // Card 10 (2026-12-15 "third check"): the version is a developer diagnostic -- shown to
+  // admin/developer (canSeeDevDetail) only; a non-admin sees "No data" and nothing else here.
+  // The role-level matrix lives in dispatch-third-check-card10-dev-detail-2026-12-15.test.js.
+  it('still renders "No data" + version when nothing is loaded (admin/developer)', () => {
+    mountSidebar({ ds: {}, canSeeDevDetail: true });
     expect(container.textContent).toContain('No data');
     expect(container.textContent).toContain('v—');
+  });
+
+  it('a non-admin sees "No data" but not the version', () => {
+    mountSidebar({ ds: {} });
+    expect(container.textContent).toContain('No data');
+    expect(container.textContent).not.toContain('v—');
   });
 });

@@ -13,6 +13,7 @@ import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { loadLifeLenzLaborWeek, loadStoreLaborConfig, saveStoreLaborConfig, loadLifeLenzSchedule } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -60,7 +61,7 @@ const FLH_FIXED = [
 const storeNm = l => STORE_NAMES[locNum(l)] || locNum(l);
 const isFL = l => FL_LOCS.has(locNum(l));
 
-const money = v => v == null || Number.isNaN(v) ? '—' : '$' + Math.round(v).toLocaleString();
+const money = v => fmtMoney(v, { cents: 'never' });
 const num1 = v => v == null || Number.isNaN(v) ? '—' : (Math.round(v * 10) / 10).toLocaleString();
 const pct = v => v == null || Number.isNaN(v) ? '—' : (v * 100).toFixed(2) + '%';
 const signNum = v => v == null || Number.isNaN(v) ? '—' : (v >= 0 ? '+' : '') + (Math.round(v * 10) / 10).toLocaleString();

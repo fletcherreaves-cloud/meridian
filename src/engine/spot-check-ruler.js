@@ -32,6 +32,7 @@
 
 import { fobComponentDeltas, DRIVER_KEYS } from './eom-diagnosis.js';
 import { normClass, isDeactivatedByDescr } from './eom-inventory.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 export const DEFAULT_TOP_N = 3; // matches the owner's own example (3 items, not variance-top5's default 5)
 export const MATERIAL_GAP_PTS = 1.0; // a swing this size or larger is "worth a conversation" on its own,
@@ -173,7 +174,7 @@ export function impossibilityFlags({ varianceRows = [], onHandByWrin = {} } = {}
     const onHandAmt = oh.onHandAmt != null ? Number(oh.onHandAmt) : null;
     if (onHandAmt != null && onHandAmt < 0) {
       out.push({ wrin: v.wrin, descr: v.descr, rule: 'negative-on-hand',
-        detail: `On-hand value is negative ($${onHandAmt.toFixed(2)}) — not a physically possible count.` });
+        detail: `On-hand value is negative (${fmtMoney(onHandAmt)}) — not a physically possible count.` });
     }
     const absDol = Math.abs(Number(v.dolDiff) || 0);
     if (onHandAmt != null && onHandAmt > 0 && absDol > onHandAmt + 0.01) {

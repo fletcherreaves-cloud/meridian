@@ -138,3 +138,27 @@ export function newlyOpenedKeys(stillOpenResolveKeys, priorRows) {
   }
   return out;
 }
+
+/**
+ * The number the bell's badge shows for the generic (`app_notifications`) source: unread rows
+ * that THIS viewer would actually be shown in the open dropdown, not every unread row in the
+ * tenant. Card 10, 2026-12-15 "third check": the badge read "99+" while the dropdown held a
+ * handful of rows, because the count query was a blind head-count of every unread row (including
+ * rows targeted at other people and rows deep-linking into panels this role cannot open) while
+ * the list applied both filters. One predicate set, used for BOTH the list and the count, so the
+ * two cannot disagree again.
+ *   - `forUserId`: apply isNotificationForUser() (a row targeted at specific people counts only
+ *     for them). Omitted = no per-user narrowing, same as loadAppNotifications' own behaviour.
+ *   - `isVisible(row)`: the bell's panel-visibility predicate (seesPanel via the row's link/type).
+ * Rows already read, dismissed or cleared never count.
+ */
+export function countVisibleUnread(rows, { forUserId = null, isVisible = null } = {}) {
+  let n = 0;
+  for (const r of rows || []) {
+    if (!r || r.read_at || !isNotificationVisible(r)) continue;
+    if (forUserId && !isNotificationForUser(r, forUserId)) continue;
+    if (isVisible && !isVisible(r)) continue;
+    n++;
+  }
+  return n;
+}

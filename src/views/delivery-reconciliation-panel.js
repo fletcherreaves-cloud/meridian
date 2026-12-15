@@ -19,6 +19,7 @@ import {
   periodKeyOf, summarizeUberEatsFacilitatorRemittance, summarizeDoorDashFacilitatorRemittance,
 } from '../engine/delivery-reconciliation.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -32,7 +33,7 @@ const ALL_STORES = Object.keys(STORE_NAMES).map(loc => ({ loc }));
 // truncate a real multi-year backfill right as it's happening.
 const DAYS_BACK = 730;
 
-const fMoney = n => (n == null ? '—' : (n < 0 ? '-$' + Math.abs(n).toFixed(2) : '$' + n.toFixed(2)));
+const fMoney = n => fmtMoney(n, { cents: 'always' });
 const fRate = n => (n == null ? '—' : (n * 100).toFixed(3) + '%'); // 3 decimals to match actual rate precision (e.g. 9.125%), and the diagnosis tooltips below which already use toFixed(3)
 const fDate = d => (d instanceof Date && !isNaN(d) ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
 

@@ -57,6 +57,7 @@
 import { metricRate, metricSeries } from './metric-source.js';
 import { DEFAULT_TARGETS, unpadLoc } from '../constants.js';
 import { QUARTER_MONTHS, H1_MONTHS, H2_MONTHS } from './review-engine.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 export const RECAP_TOTAL_POINTS = 100;
 
@@ -69,7 +70,9 @@ export const RECAP_TOTAL_POINTS = 100;
 // against were a SOURCING problem, not a formatting one -- see manualOpsAvgFor's own header below.
 function pctFmt(v) { return v == null ? '—' : `${(v * 100).toFixed(2)}%`; }
 function secFmt(v) { return v == null ? '—' : `${v.toFixed(0)}s`; }
-function dollarFmt(v) { return v == null ? '—' : `$${v.toFixed(2)}`; }
+// cents:'always' -- the recap's Cash +/- keeps its 2-decimal dollar format (pinned by
+// dispatch-gm-monthly-recap-manual-override-2026-12-12.test.js); only commas + the minus-sign position change.
+function dollarFmt(v) { return fmtMoney(v, { cents: 'always' }); }
 function countFmt(v) { return v == null ? '—' : String(Math.round(v)); }
 
 // ── Manual Operations Report / Controls override (owner ask, 2026-12-12) ───────────────────────

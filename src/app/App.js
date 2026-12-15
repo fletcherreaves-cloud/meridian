@@ -426,6 +426,8 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // day.js was previously one of the few views/ modules statically imported here instead of behind
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
 import { DatePicker, AppSidebar, AppTopbar } from '../app/shell.js';
+import { canSeeDevDetail as canSeeDevDetailFor } from '../lib/dev-detail.js';
+import { shouldShowUploadSummary } from '../lib/upload-summary-gate.js'; // card 3 (2026-12-15): background syncs never raise the Upload summary modal
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
 import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
@@ -2028,6 +2030,10 @@ function App() {
   const [viewAsRole, setViewAsRoleState] = useState(null);
   const canViewAsRole = userRole === 'admin' || userRole === 'owner';
   const effectiveRole = (canViewAsRole && viewAsRole) ? viewAsRole : userRole;
+  // Developer-only diagnostics (load timer, build version, raw table names) -- card 10, 2026-12-15.
+  // Follows the VIEW-AS sandbox: an admin previewing "GM" sees exactly the GM's chrome. See
+  // src/lib/dev-detail.js for why this reuses canSeePipelineDetail rather than a new permission key.
+  const canSeeDevDetail = canSeeDevDetailFor({ userRole, isDeveloper, viewAsRole: canViewAsRole ? viewAsRole : null, effectiveRole });
   // Owner request 2026-11-08: "a way for me to select what patch or operator or store to
   // mimic... Tag @ would be awesome." viewAsRole alone only simulates the NAV/PANEL SHAPE for a
   // role -- an admin/owner's own ds is unrestricted, so "View as GM" with no further narrowing
@@ -2676,7 +2682,7 @@ function App() {
         }
         if(!filesToProcess.length) return;
         // Reuse existing handleFiles — parses, merges, saves to OPFS
-        await handleFiles(filesToProcess);
+        await handleFiles(filesToProcess,{background:true});
         // Mark this device as having processed these files
         const newSynced=new Set([...emailSynced,...toFetch.map(r=>String(r.id))]);
         try{localStorage.setItem('mf_email_report_ids',JSON.stringify([...newSynced]));}catch{}
@@ -2879,7 +2885,7 @@ function App() {
           }catch(e){console.warn('[Meridian] Failed to fetch',rec.filename,e);}
         }
         if(!filesToSync.length) return;
-        await handleFiles(filesToSync);
+        await handleFiles(filesToSync,{background:true});
         filesToSync.forEach(f=>_markSynced(f._manualSyncId));
         console.log(`[Meridian] ✓ Cloud-synced ${filesToSync.length} report(s)`);
       }catch(e){console.warn('[Meridian] Cross-device sync failed:',e);}
@@ -4594,8 +4600,17 @@ function App() {
     return {found:recs.length, comments:allRows.length, saved, error:saveErr};
   },[]);
 
-  const handleFiles = useCallback(async(files)=>{
+  // `opts.background` (card 3, 2026-12-15 "third check"): true for the two automatic cloud syncs
+  // that feed this same pipeline on every sign-in (the pending_reports email auto-ingest and the
+  // cross-device manual-upload sync, both in the mount effect above). They share this function so
+  // a synced file parses/merges/persists exactly like a hand-dropped one, but nobody started
+  // them -- so they must never pop the "Upload summary" modal (the first load after a fresh
+  // sign-in used to open it by itself, "Received 4 files ... On-Hand Inventory", blocking clicks).
+  // Strictly `=== true`: every user-initiated caller (file picker, drag-drop, share target,
+  // Quick Upload) passes nothing, or an event/array that is not `true`, and keeps the summary.
+  const handleFiles = useCallback(async(files, opts)=>{
     if(!files||!files.length) return;
+    const isBackground = !!opts && opts.background === true;
     const fileArr=Array.from(files);
     setLoadMsg('⏳ Reading '+fileArr.length+' file'+(fileArr.length>1?'s…':'…'));
     let currentDS=dsRef.current||buildDS([]);
@@ -5146,7 +5161,9 @@ function App() {
       // Cloud-save problems (e.g. a missing Supabase table) — parsing succeeds
       // but the data never persists, so the panel only shows the current session.
       const saveErrs=[...new Set(loaded.filter(f=>f.saveErr).map(f=>f.saveErr))];
-      setUploadReport({ received:fileArr.length, loaded:loaded.length, errored:_errored.slice(), skipped:_skipped.slice(), lines, saveErrs, retentionImport:_retentionImport });
+      const _report={ received:fileArr.length, loaded:loaded.length, errored:_errored.slice(), skipped:_skipped.slice(), lines, saveErrs, retentionImport:_retentionImport };
+      if(shouldShowUploadSummary({ background:isBackground, report:_report })) setUploadReport(_report);
+      else console.info('[upload-summary] background sync parsed '+_report.loaded+'/'+_report.received+' file(s) -- not shown (nobody started an upload)');
     }catch(e){ console.warn('[upload-summary]',e); }
     // ── Persist to IndexedDB (survives refresh) ──────────────────────────
     (async()=>{
@@ -5588,6 +5605,7 @@ function App() {
       panelVis,
       panelEnabled,
       seesPanel,
+      canSeeDevDetail,
       onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
       onOpenModal: (modal) => {
         if(modal==='ranking'||modal.startsWith('ranking:')) perm('analytics.store')&&(setRankingDefault(modal.includes(':')?modal.split(':')[1]:'score'),setLeaderboardMode('ranking'),goRoute('ranking'));
@@ -5855,6 +5873,7 @@ function App() {
         // NotificationBell can gate each source/row by the panel it actually deep-links into,
         // instead of one role-level permission string.
         seesPanel,
+        canSeeDevDetail,
         onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
         onSaveSession: handleSaveSession,
         onRestoreSession: handleRestoreSession,

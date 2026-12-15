@@ -272,8 +272,8 @@ describe('dispatch #227 — Recount Impact report', () => {
     expect(text).toMatch(/RJ1/);
     expect(text).toMatch(/Ardmore-Broadway/);
     expect(text).toMatch(/↻ 1/);              // recounted once
-    expect(text).toMatch(/\$-300/);            // baseline (money()'s own "$" + signed-number convention)
-    expect(text).toMatch(/\$-80/);             // post-recount
+    expect(text).toMatch(/-\$300/);            // baseline -- shared fmtMoney: minus sign in front of the $ (card 12, 2026-12-15; was the "$-300" misprint)
+    expect(text).toMatch(/-\$80/);             // post-recount
     // recountVerdictText()'s plain-language sentence for a $220 undercount correction — 2026-08-31
     // added a clause explaining which way this moves food cost, so this only anchors the stable
     // prefix rather than the full sentence (that exact wording is covered by
@@ -304,8 +304,8 @@ describe('dispatch #227 — Recount Impact report', () => {
     await selectPeriod(container);
     await clickTab(container, 'Recount Impact');
     const text = container.textContent;
-    expect(text).toMatch(/\$-300 \(-0\.30%\)/);
-    expect(text).toMatch(/\$-80 \(-0\.08%\)/);
+    expect(text).toMatch(/-\$300 \(-0\.30%\)/);
+    expect(text).toMatch(/-\$80 \(-0\.08%\)/);
     expect(text).toMatch(/-0\.22%/);
   });
 

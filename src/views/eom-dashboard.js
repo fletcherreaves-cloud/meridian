@@ -76,6 +76,7 @@ import { EOMRecountImpactPanel } from './eom-recount-report.js';
 // later count this period superseded it), with manager attribution and case-formatted quantities.
 // storeSwingLedger() (eom-item-journey.js) is a pure flatten of buildStoreJourneys() — no new pull.
 import { EOMSwingLedgerReportPanel } from './eom-swing-ledger-report.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const { useState, useEffect, useMemo, useCallback } = React;
 const h = React.createElement;
@@ -186,7 +187,7 @@ function printDiagnosis(name, period, reportText) {
     <div class="rpt">${mdToHtml(reportText)}</div></body></html>`;
   printHtml(html);
 }
-const money = v => (v == null || isNaN(v)) ? '—' : '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
+const money = v => fmtMoney(v, { cents: 'never' });
 
 // Recent period options (current month + prior 3), as 'YYYY-MM'.
 // Two modes (Notes 29 owner idea): 'eom' = count-completion tracking (only
@@ -4254,7 +4255,7 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
                 div({ key: 'dh', style: { fontSize: '10px', color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: '3px' } }, `Waste events (largest first) — ${evs.length}`),
                 ...evs.slice(0, 40).map((e, i) => div({ key: 'e' + i, style: { display: 'flex', gap: '8px', alignItems: 'baseline', fontSize: '11.5px', color: 'var(--text2)', padding: '1px 0', fontFamily: 'ui-monospace,Menlo,monospace' } },
                   span({ style: { color: 'var(--text3)', minWidth: '92px' } }, `${e.dt}${e.tm ? ' ' + String(e.tm).slice(0, 5) : ''}`),
-                  span({ style: { color: 'var(--text)', fontWeight: 600, minWidth: '64px', textAlign: 'right' } }, `$${Number(e.amount).toFixed(2)}`),
+                  span({ style: { color: 'var(--text)', fontWeight: 600, minWidth: '64px', textAlign: 'right' } }, fmtMoney(Number(e.amount))),
                   span({ style: { flex: 1 } }, `${e.type || 'waste'} · ${e.manager || '?'}`),
                   e.edited && span({ style: { color: '#fb923c', fontSize: '9px', fontWeight: 700 } }, 'EDITED'),
                   e.reason && span({ style: { color: 'var(--text3)', fontSize: '10px' } }, e.reason))),

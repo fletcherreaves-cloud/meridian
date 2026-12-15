@@ -14,7 +14,7 @@ import { metricAvg, metricRate, metricSeries as _msSeries, ensureLazyFill, ensur
 import { diagnoseMiss, lookupMissEvent, CauseLinks } from '../engine/why.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
-import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc, truncateAtWord } from '../utils/fmt.js';
+import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc, truncateAtWord, fmtCompact$ } from '../utils/fmt.js';
 import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { lastPriceChangeByStore } from '../engine/price-events.js';
 import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
@@ -2023,7 +2023,7 @@ function StoreCard({store, onSelect, priceChange}) {
     return val>=tgt?'#10b981':val>=tgt*0.95?'#f59e0b':'#ef4444';
   };
 
-  const fmtSales = v => !v ? '—' : v>=1e6?'$'+(v/1e6).toFixed(1)+'M':'$'+(v/1e3).toFixed(1)+'K';
+  const fmtSales = v => !v ? '—' : fmtCompact$(v);
   const vsLY = pSales>0&&pLY>0 ? (pSales-pLY)/pLY : null;
 
   const crits = store.findings.filter(f=>f.t==='crit');
