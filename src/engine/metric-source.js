@@ -397,12 +397,39 @@ export const METRIC_SOURCES = {
   // the pct but not a dollar amount for this specific upload, so no manual fallback exists yet.
   tRedAAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedAAmt']] },
   tRedBAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedBAmt']] },
-  cashOSPct: { mode: 'any', direction: 'lower', srcs: [['glimpseRows', 'cashOSPct'], ['cashRows', 'cashOSPct'], ['ctrlRows', 'cashOSPct']],
-               derive: { inputs: ['cashOSAmt', 'netSalesAmt'], fn: (a, s) => (s > 0 ? a / s : null), kind: 'ratio' } },
+  // 2026-12-15 (Duet third-check card 2, memory/finding-cash-os-settled-vs-snapshot-2026-12-15.md):
+  // ctrlRows (the Operations Report's Controls sheet -- the ops_report email-parse HANDLER's daily
+  // feed, or the same file uploaded by hand) now LEADS this chain, and opsCashRows (the API pull,
+  // paused since 2026-11-17) sits ahead of the two emailed snapshots. MEASURED against the owner's
+  // own Operations Report exports (Nov 1-Dec 14, 1,183 store-days): ctrl_rows matched them on all
+  // 1,183; cash_sheet_daily/daily_glimpse_daily (the emailed Cash Sheet / Daily Glimpse) were off by
+  // more than $100 on 72/84 store-days -- and every one of those misses equals that store's own bank
+  // deposit for the day (3708 on Nov 4: email -$3,571.88, Ops Report +$1.12, deposit $3,573). The
+  // emailed reports are an early snapshot taken BEFORE the day's deposit is keyed into QSRSoft, so a
+  // full day's deposit reads as a full day's cash short, and an email is forward-only so it is never
+  // corrected afterwards. qsr_cash_sheet's own Nov 16/17 pause-transition partial days (28 rows) are
+  // the same class of bad row, which is why ctrlRows outranks it too.
+  cashOSPct: { mode: 'any', direction: 'lower', srcs: [['ctrlRows', 'cashOSPct'], ['opsCashRows', 'cashOSPct'], ['glimpseRows', 'cashOSPct'], ['cashRows', 'cashOSPct']],
+               // cashSalesBase (not netSalesAmt): metricSumRatio/metricRate sums these two legs across a
+               // window, and netSalesAmt is opsCashRows-only -- paused since 2026-11-17 -- so the Cash
+               // Controls cockpit's "6 weeks" rate was really Nov 3-17 only, including the Nov 17
+               // partial day (31357: -$1,272 against $3,320 of sales = the card's -0.744%).
+               derive: { inputs: ['cashOSAmt', 'cashSalesBase'], fn: (a, s) => (s > 0 ? a / s : null), kind: 'ratio' } },
   // Cash Over/Short $ (dollar, not %) — auto-first (dispatch #175): the auto-pulled Operations
   // Report cash-sheet leads, then emailed Glimpse/Cash Sheet (kept as a fallback for any (loc,
   // date) the ops-pull hasn't reached yet — correct since #172's fix), then manual Controls last.
-  cashOSAmt: { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'cashOSAmt'], ['glimpseRows', 'cashOS'], ['cashRows', 'cashOS'], ['ctrlRows', 'cashOSAmt']] },
+  // Same ordering as cashOSPct above, for the same measured reason: settled Operations Report first,
+  // then the API pull, then the two early-snapshot emails. (dispatch #175 put the API first because
+  // email was backwards from the auto-first rule; that is still true of opsCashRows vs the emails --
+  // what this adds is the settled Controls sheet ahead of both, since the API is paused.)
+  cashOSAmt: { mode: 'any', direction: 'lower', srcs: [['ctrlRows', 'cashOSAmt'], ['opsCashRows', 'cashOSAmt'], ['glimpseRows', 'cashOS'], ['cashRows', 'cashOS']] },
+  // Net sales $ for the cash O/S % denominator -- cash_os_pct is cash_os / all_net_sales (verified
+  // exact on 5985/2026-12-13: -4030.37 / 21085.35 = -19.11%), so the window rate must divide by the
+  // same quantity. opsCashRows.netSalesAmt matches cash_sheet_daily.all_net_sales on 428 of 432 days
+  // where both exist, so the emailed all_net_sales is a sound fill for the post-pause days. Kept as
+  // its OWN key (not widened onto netSalesAmt) so discPct/tRed* Sum/Sum math is not silently
+  // extended onto days whose numerator has a different source.
+  cashSalesBase: { mode: 'pos', srcs: [['opsCashRows', 'netSalesAmt'], ['cashRows', 'allNetSales'], ['glimpseRows', 'allNetSales']] },
   // T-Reds Before/After % — manual Controls, then the cloud-fresh Operations Report cash-sheet
   // (treds $ ÷ net sales, same net-sales-weighted math as discPct). Closes #37 for T-Reds.
   tRedAPct:  { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'tRedAPct'], ['ctrlRows', 'tRedAPct']],

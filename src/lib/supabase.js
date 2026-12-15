@@ -17,6 +17,7 @@ import { resolveAnnouncementAudience } from '../engine/time-off-announcements.js
 // the full design. Hooked ONLY into _fetchPageWithRetry below (one centralized spot shared by
 // fetchAll + _pagedParallel), never at individual loader call sites.
 import { isConnectivityFailure, recordConnectivityFailure, recordConnectivitySuccess } from './connectivity.js';
+import { plainSourceName } from './data-source-names.js';
 
 const URL  = import.meta.env.VITE_SUPABASE_URL;
 const KEY  = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -158,8 +159,19 @@ export async function checkSupabaseConnectivity() {
 const _dataErrors = [];
 export function dataLoadErrors() { return _dataErrors.slice(); }
 export function clearDataLoadErrors() { _dataErrors.length = 0; }
+// Duet third-check card 9: a label that failed on an earlier load and then loads cleanly has
+// recovered — drop its entries and tell the banner, so a transient failure doesn't keep a red bar
+// on screen (and in dataLoadErrors()) for the rest of the session.
+function _clearDataError(label) {
+  let removed = false;
+  for (let i = _dataErrors.length - 1; i >= 0; i--) {
+    if (_dataErrors[i].label === label) { _dataErrors.splice(i, 1); removed = true; }
+  }
+  if (!removed) return;
+  try { window.dispatchEvent(new CustomEvent('mf:data-error-clear', { detail: { label } })); } catch { /* non-browser context */ }
+}
 function _recordDataError(label, failed, total, detail) {
-  const entry = { label, failed, total, detail: detail || null, at: new Date().toISOString() };
+  const entry = { label, plain: plainSourceName(label), failed, total, detail: detail || null, at: new Date().toISOString() };
   _dataErrors.push(entry);
   console.error(
     `%c[Meridian] DATA INCOMPLETE — ${label}: ${failed}/${total} page(s) failed. Values from this source are UNDERSTATED.`,
@@ -434,6 +446,31 @@ async function _fetchPageWithRetry(pageFn) {
 // never attempted. MAX_CONSECUTIVE_FAILURES bounds the "keep going" behavior so a table that is
 // genuinely unreachable (not just one unlucky page) still gives up instead of hammering forever.
 const MAX_CONSECUTIVE_PAGE_FAILURES = 3;
+// Duet third-check card 9 (2026-12-15): a page that fails every retry for a SIZE reason (statement
+// timeout, 57014 — the heavy-row tables like squadle_checklist_records, whose 30-day window is ~255 MB
+// of JSON, 18 s to serialise 1,000 rows against the authenticated role's 8 s statement_timeout) will
+// fail identically on every identical retry, which is exactly what produced a red banner on every
+// load. Re-asking for the SAME rows in two half-size requests, recursively down to MIN_SPLIT_ROWS,
+// makes the retry different in the one way that matters. Only runs after the normal retries are
+// already exhausted, so a healthy fetch never takes this path.
+const MIN_SPLIT_ROWS = 25;
+async function _fetchRangeResilient(builderFn, from, to) {
+  const res = await _fetchPageWithRetry(() => builderFn(from, to));
+  if (!res.error) return res;
+  const size = to - from + 1;
+  // Only a SIZE failure is worth splitting (a statement timeout / canceled statement); any other error
+  // would fail identically at half the size and just multiply requests against a dead table.
+  const isTimeout = res.error.code === '57014' || /statement timeout|canceling statement/i.test(res.error.message || '');
+  if (!isTimeout || size <= MIN_SPLIT_ROWS) return res;
+  const mid = from + Math.floor(size / 2);
+  const a = await _fetchRangeResilient(builderFn, from, mid - 1);
+  if (a.error) return a;
+  // The first half came back short: the table ended inside it, nothing left to ask the second half for.
+  if ((a.data?.length || 0) < mid - from) return a;
+  const b = await _fetchRangeResilient(builderFn, mid, to);
+  if (b.error) return b;
+  return { data: [...(a.data || []), ...(b.data || [])], error: null };
+}
 async function fetchAll(builderFn, pageSize = 1000, label = '') {
   let all = [], from = 0, pageAttempts = 0, failedPages = 0, consecutiveFailures = 0;
   while (true) {
@@ -444,7 +481,7 @@ async function fetchAll(builderFn, pageSize = 1000, label = '') {
     // moments later succeeds. _fetchPageWithRetry (shared with _pagedParallel above) retries
     // before falling through to the skip-and-continue behavior below, which only applies once
     // a page's own retries are exhausted.
-    let { data, error } = await _fetchPageWithRetry(() => builderFn(from, from + pageSize - 1));
+    let { data, error } = await _fetchRangeResilient(builderFn, from, from + pageSize - 1);
     // A mid-pagination error (e.g. a free-tier egress/throttle cutoff, or one page's worth of
     // rows that genuinely times out on a big table) SKIPS this one page's row range and keeps
     // going, instead of abandoning everything from here on — a bounded, known-size hole (at most
@@ -478,6 +515,7 @@ async function fetchAll(builderFn, pageSize = 1000, label = '') {
   // the array — now with REAL counts (failedPages of pageAttempts), not the old hardcoded `1, 0`
   // that read as "1 of 0 pages failed" no matter how much was actually attempted or lost.
   if (failedPages) _recordDataError(label || 'a data table', failedPages, pageAttempts, 'one or more pages failed after retries (statement timeout or transient error) — the rest of the table was still attempted, but some rows may be missing');
+  else if (label) _clearDataError(label);
   return all;
 }
 
@@ -3215,7 +3253,12 @@ export async function loadSquadleChecklistRecords({ daysBack = 30, since } = {})
       .gte('dt', cutoffStr);
     if (since) q = q.gt('updated_at', since);
     return q.order('dt', { ascending: false }).range(from, to);
-  }, 1000, 'squadle_checklist_records');
+    // Page size 50, not 1000 — MEASURED 2026-12-15 (Management API, role authenticated, an unrestricted
+    // admin profile, statement_timeout=8s as configured on that role): 639 rows / 30 days = 54 MB of
+    // compressed jsonb, ~255 MB as JSON text (`data` averages ~88 KB compressed per row); a 1,000-row
+    // page hit 57014 "canceling statement due to statement timeout" every time, while 25 rows took
+    // 0.28 s, 100 rows 0.94 s and 300 rows 2.8 s. 50 rows is ~0.5 s with a wide margin.
+  }, 50, 'squadle_checklist_records');
   if (!data.length) return [];
   return data.map(r => ({
     // Strip zero-padding — same reasoning as loadHmeDtRows above and

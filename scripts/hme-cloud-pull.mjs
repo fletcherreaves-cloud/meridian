@@ -31,7 +31,7 @@ const supabase = safeCreateClient(
 // direct-password account) -- not strictly required for login to succeed, but kept because the
 // real browser client always calls it first and HME's backend may track it; cheap to skip on
 // failure since step 2 alone has been confirmed sufficient.
-async function hmeLogin(username, password) {
+async function hmeLoginSession(username, password) {
   const body = { username, ip: '', portalBaseUrl: 'https://portal.hmecloud.com', isAdmin: false, isPartner: false };
   try {
     await fetch(`${AUTH_BASE}/api/auth-service`, {
@@ -46,7 +46,46 @@ async function hmeLogin(username, password) {
   if (!resp.ok) throw new Error(`HME login HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
   const data = await resp.json();
   if (!data?.accessToken) throw new Error(`HME login returned no accessToken: ${JSON.stringify(data).slice(0, 200)}`);
-  return data.accessToken;
+  return { accessToken: data.accessToken, userId: data.userId || null };
+}
+async function hmeLogin(username, password) {
+  return (await hmeLoginSession(username, password)).accessToken;
+}
+
+// Duet third-check card 7 (2026-12-15): hme_dt_daily has had 24 stores every day since 2026-11-13 —
+// 0035242 Cottondale, 0037566 Mossy Head and 0044689 Lindsay have NEVER had a row — and the only
+// record of why was "getDashboardData returned 24". That answers "is the script dropping them" (no)
+// but not "does HME know about them", which decides whether this is a mapping problem we can fix or
+// a store with no timer feed. getAllStores is HME's own store + timer-device directory
+// (finding-hme-squadle-integration-2026-11-06.md), so this asks it and says, per store missing from
+// the dashboard: not in HME at all / in HME with N timer devices (hidden by the dashboard's own
+// hidePreconfiguredDevices=1 or not yet active) / in HME with no timer devices.
+async function getAllStores(accessToken, uuid) {
+  const url = `${API_BASE}/api/store/getAllStores?uuid=${encodeURIComponent(uuid || '')}&timerDevicesAndNonNitroEssentialsOnly=true&includeDaypartIDs=false`;
+  const resp = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!resp.ok) throw new Error(`getAllStores HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`);
+  return await resp.json();
+}
+
+const _bareStore = v => String(v == null ? '' : v).replace(/\D/g, '').replace(/^0+/, '');
+
+/** Pure: classify every expected store against what HME returned. Exported for tests. */
+export function summarizeHmeCoverage({ dashboardRows, directory, expected }) {
+  const inDash = new Set((dashboardRows || []).map(r => _bareStore(r.storeNumber)).filter(Boolean));
+  const dirByStore = new Map();
+  for (const d of (Array.isArray(directory) ? directory : (directory?.stores || directory?.data || []))) {
+    const n = _bareStore(d.Store_Number ?? d.storeNumber ?? d.store_number);
+    if (n) dirByStore.set(n, d);
+  }
+  const out = { inDashboard: [], inDirectoryNotDashboard: [], notInHmeAtAll: [] };
+  for (const loc of (expected || [])) {
+    const n = _bareStore(loc);
+    if (inDash.has(n)) { out.inDashboard.push(n); continue; }
+    const d = dirByStore.get(n);
+    if (d) out.inDirectoryNotDashboard.push({ store: n, name: d.Store_Name ?? null, timerDevices: Array.isArray(d.Device_Details) ? d.Device_Details.length : null });
+    else out.notInHmeAtAll.push(n);
+  }
+  return out;
 }
 
 async function getDashboardData(accessToken) {
@@ -112,7 +151,8 @@ async function main() {
   if (fresh.message) (fresh.status === 'error' ? console.error : console.warn)(fresh.message);
 
   console.log('[hme-cloud-pull] logging in…');
-  const accessToken = await hmeLogin(username, password);
+  const session = await hmeLoginSession(username, password);
+  const accessToken = session.accessToken;
   console.log('[hme-cloud-pull] ✓ authenticated');
 
   const dashboard = await getDashboardData(accessToken);
@@ -141,6 +181,25 @@ async function main() {
     });
   }
 
+  // Coverage diagnosis — read-only, never blocks the pull (any failure here is a warning only).
+  try {
+    const { STORE_NAMES } = await import('../src/constants.js');
+    const directory = await getAllStores(accessToken, session.userId);
+    const cov = summarizeHmeCoverage({ dashboardRows: rawRows, directory, expected: Object.keys(STORE_NAMES) });
+    console.log(`[hme-cloud-pull] coverage: ${cov.inDashboard.length} of ${Object.keys(STORE_NAMES).length} Meridian stores in the dashboard response`);
+    for (const m of cov.inDirectoryNotDashboard) console.log(`[hme-cloud-pull]   not in dashboard but IN HME's store directory: ${m.store} (${m.name ?? 'no name'}) — ${m.timerDevices ?? '?'} timer device(s)`);
+    for (const n of cov.notInHmeAtAll) console.log(`[hme-cloud-pull]   not in HME at all (no dashboard row, no directory entry): ${n}`);
+    // The one setting the dashboard URL itself controls: does showing preconfigured devices surface them?
+    const probeUrl = `${API_BASE}/api/dashboard/getDashboardData?isAdmin=0&reportType=&eventType=2000&hidePreconfiguredDevices=0&sortBy=undefined&sortType=undefined&period=undefined`;
+    const probe = await fetch(probeUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (probe.ok) {
+      const pj = await probe.json();
+      const prows = ((pj?.dashboard || []).find(t => t.title === 'Stores') || (pj?.dashboard || [])[0])?.rows || [];
+      const pcov = summarizeHmeCoverage({ dashboardRows: prows, directory: [], expected: Object.keys(STORE_NAMES) });
+      console.log(`[hme-cloud-pull] probe hidePreconfiguredDevices=0 → ${prows.length} row(s); newly visible: ${rawRows.length < prows.length ? 'yes' : 'no'} (still absent: ${pcov.notInHmeAtAll.join(', ') || 'none'})`);
+    }
+  } catch (e) { console.warn('[hme-cloud-pull] coverage diagnosis skipped:', e.message); }
+
   const { saved, savedLocs } = await upsertRows(rows);
   // Coverage is tracked by the raw store-number/name string, matching requestedUnits above --
   // and only for rows that actually WROTE, not merely parsed (a parsed-but-unsaved row is a
@@ -159,7 +218,7 @@ async function main() {
   if (code) process.exit(code);
 }
 
-export { padLoc, hmeLogin, getDashboardData };
+export { padLoc, hmeLogin, hmeLoginSession, getDashboardData, getAllStores };
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch(err => {
     console.error('[hme-cloud-pull] fatal error:', err);
