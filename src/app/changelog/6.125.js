@@ -1,49 +1,29 @@
 // @ts-nocheck
-export default {version:'6.125', date:'2026-12-14', changes:[
-  'Owner report, same evening as the T-Red "paused" fix: "We are NOT deprived of that data via '
-  + 'manual uploads, which i have been doing... get it wired to go through the manual data '
-  + 'route." Confirmed live: dar_rows (manual DAR upload) and ctrl_rows (Operations Report, '
-  + 'auto-fed by the ops_report email HANDLER) are both current through today, while '
-  + 'qsr_daily_activity/qsr_cash_sheet sit frozen at Nov 17 -- so a blank tile past that date was '
-  + 'always a WIRING gap, not a real data gap. Two real gaps found and fixed by tracing read '
-  + 'paths instead of re-diagnosing the pause.',
-  'src/lib/supabase.js\'s loadQsrActSummary -- the loader behind ds.qsrActSummaryRows (the FIRST '
-  + 'tier metric-source.js\'s own gc/sales chains check: Net Sales, Guest Count, Store '
-  + 'Leaderboard, District Pulse Sales-vs-LY) -- was the one qsr_daily_activity reader in the '
-  + 'file never wired through withDarAutoFallback\'s 3-tier chain, unlike every sibling reader. '
-  + 'Wired in the same established way, plus fixed a second bug it exposed: the aggregation read '
-  + 'only `transactions` for guest count, but the fallback tiers never set that field, only '
-  + '`trans_scrubbed` -- now reads `(r.transactions ?? r.trans_scrubbed)`. 4 new tests '
-  + '(dispatch-qsr-act-summary-dar-manual-fallback-2026-12-14.test.js) prove real numbers come '
-  + 'through from dar_rows when both auto tiers are empty, not just that the code compiles.',
-  'at-a-glance.js\'s ctrlAuto now also backfills T-Red (tRedAPct/tRedBPct/tRedACnt/tRedBCnt) '
-  + 'from ctrlRows -- careful to only fill INTO a day another auto source already covers, never '
-  + 'creating a bare new entry (which would make the final mergeFresh step discard ctrlRows\' '
-  + 'whole row for a manual-only day -- the exact trap dispatch-223-autofirst-merge.test.js '
-  + 'guards, caught on the first attempt by running that test).',
-  'qsr_daily_activity (hourly table) corrected for 2026-11-17 across all 27 real stores, '
-  + 'mirroring the rollup-table fix from earlier this session (owner-approved). Each store\'s '
-  + 'real captured hours (before the pull stopped that morning) left untouched; the missing '
-  + 'hours filled proportional to that store\'s own shape on the nearest usable reference day '
-  + '(Nov 10, same Tuesday; Nov 16 for store 44689, a brand-new ramp-up store with zero sales '
-  + 'Nov 6-15). Every store\'s hourly sum re-verified live to match its corrected rollup total '
-  + 'exactly. 469 rows patched.',
-  'Date-selector dropdown fix (owner: "the dropdown getting swallowed") -- shell.js\'s DatePicker '
-  + 'was the one top-bar dropdown never converted to the portal fix NotificationBell/ProfileMenu/'
-  + 'the load-status toast already got: position:absolute nested inside the scrollable '
-  + 'right-actions row, clipped by the same CSS Overflow cross-axis coercion this repo has fixed '
-  + 'three times before. Portaled to document.body, position:fixed, same established pattern. 3 '
-  + 'new tests in the existing dispatch-topbar-portrait-overflow-2026-11-10.test.js.',
-  'New CLAUDE.md standing rule: the QSRSoft DAR/Ops-Report pause is a permanent fact, not an '
-  + 'open question to re-find -- any future blank/zero tile on a post-pause date gets checked '
-  + 'against whether its reader is wired through withDarAutoFallback (or an equivalent '
-  + 'field-level backfill) BEFORE being written up as a new finding.',
-  'Task #232 (Cash Sheet/Sales Ledger silent streams) closed out -- PR #2413 merged: confirmed '
-  + 'the dense-cron-collision fix\'s first full on-schedule cycle landed exactly on time, '
-  + 're-measured cash O/S/refund reconciliation against the live API source (91-99% match, up '
-  + 'from 44-79% in the original Aug audit -- most of the old gap was itself a symptom of the '
-  + 'broken pipeline). Streams stay muted pending a multi-day re-check >= 2026-12-17; a genuine '
-  + 'residual (loc 33222-class cash_os discrepancy) flagged for the owner, needs the raw QSRSoft '
-  + 'report or a drawer count to settle.',
-  'npm run build clean, eager payload 812.06 KB gzip (budget 850 KB). Full suite passing.',
-]}
+export default {version:'6.125', date:'2026-12-15', changes:[
+  'Location selector re-audit (owner, live: "location selector work needs the same rigo[r]. '
+  + 'still wrong here, and still lots not converted") -- reproduced the real Opportunity $ panel '
+  + 'in a headless browser against real data before touching anything. The PATCH/OPERATOR circle '
+  + 'rows the owner screenshotted are NOT raw HTML radio inputs (confirmed zero exist anywhere in '
+  + 'src/) and are not unconverted -- LocationSelector\'s own `checklist` variant, working '
+  + 'correctly, per the owner\'s own 2026-12-08/12-14 design requests. The real bug: '
+  + 'LocationSelector\'s shared pill style (`_pillStyle`) still used the pre-Daybreak '
+  + '10%-tint-on-border look (measured: `rgba(255,90,31,.1)` background) while the topbar scope '
+  + 'filter one screen above it (shell.js\'s OK/FL/All CapsuleToggle) was already converted to a '
+  + 'solid fill back in the 2026-12-10 Daybreak pass -- two design eras stacked in one screenshot.',
+  'Added `_pillStyleSolid` (solid var(--accent,#f5bc00) fill + black text when active, same fill '
+  + 'the checklist variant\'s own circle indicator already uses) and swapped it into every pill '
+  + 'render INSIDE LocationSelector (23 call sites: checklist/dropdown toolbars\' All/Clear, every '
+  + 'multi-mode tier pill, every single-pick State/Patch/Operator/Group/Store pill) -- one shared '
+  + 'component, fixed once, reaches all 84 LocationSelector call sites app-wide. '
+  + 'DateRangeControl\'s own pill variant deliberately left on the old style this pass -- a '
+  + 'different control the owner did not flag, flagged as a separate follow-on rather than '
+  + 'widening this dispatch\'s blast radius.',
+  'Re-measured (not trusted) the adoption numbers from the prior sweep: shared `simpleSelectStyle` '
+  + 'is still 8 of 161 raw `<select>` call sites app-wide (unchanged, nothing regressed or newly '
+  + 'converted); zero raw `<input type=radio>` anywhere in src/. Verified live against the running '
+  + 'app both before and after the fix (Opportunity $ and above-store-onepager.js, the two named '
+  + 'reference panels), plus 4 new tests asserting the raw serialized style attribute (not a '
+  + 'happy-dom style getter, which reconstructs border shorthand lossily). Full writeup incl. '
+  + 'what was flagged but left out of scope: '
+  + 'memory/finding-location-selector-pill-solid-fill-2026-12-15.md.',
+]};
