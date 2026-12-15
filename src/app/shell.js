@@ -11,6 +11,7 @@ import { SEVERITY_COLOR } from '../engine/app-notifications.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { useUpdateAvailable } from '../lib/update-check.js';
 import { useActiveAnnouncements } from '../lib/announcements.js';
+import { useSupabaseConnectivity } from '../lib/connectivity.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
 import { CapsuleToggle, AlertBanner, alertTone } from '../components/PersonBadge.js';
 
@@ -1344,6 +1345,35 @@ function ProfileMenu({ userRole, settings, onOpenModal, onSaveSession, onRestore
 }
 
 // ── App Topbar (slim contextual header) ─────────────────────────────
+// ── Supabase-unreachable banner (owner ask, 2026-12-15) ─────────────────────────────────────
+// Automatic, role-agnostic ("every signed-in user, every role" -- no perm/role gate anywhere in
+// this component), app-wide top-of-shell banner driven by src/lib/connectivity.js's hybrid
+// passive+active reachability signal -- see that file's header for the full design and for why
+// this is a genuinely different problem from DataErrorBanner just below (that one means "some
+// rows are missing"; this one means "we may not be able to reach the backend AT ALL right now,
+// so what you're looking at could be stale/incomplete across the board").
+// Deliberately NO dismiss button: unlike DataErrorBanner/AnnouncementBanner/UpdateAvailableBanner,
+// this is reporting a live, currently-true fact, not a one-time event -- a dismiss that could
+// silence it for the REST of a real, ongoing outage would defeat the one thing the owner asked
+// for ("so they know... rather than silently trusting it"). It appears and disappears on its own
+// as the signal flips, same auto-recovery convention the DAR-pause-era banners already use (no
+// stuck-forever state, no stale "still down" message once connectivity is actually back).
+// Plain language, no internal jargon ("Supabase"/"503"/"PostgREST" never reach the user-facing
+// text) -- matches CLAUDE.md's "say the number and the decision, in restaurant words" voice rule,
+// though this particular banner has no number to report, only the one decision that matters:
+// don't fully trust what's on screen until this clears.
+function SupabaseDownBanner() {
+  const down = useSupabaseConnectivity(supabase);
+  if (!down) return null;
+  return h(AlertBanner, {
+    tone: 'crit', label: '⚠ CONNECTION ISSUE',
+    title: 'Meridian cannot currently reach the server. This clears on its own once the connection is confirmed back.',
+  },
+    span({ style: { flex: '1 1 240px', minWidth: 0 } },
+      "Can't reach the server right now — the data shown may not be current. This will clear on its own once the connection is back."),
+  );
+}
+
 // ── Data-load failure banner ─────────────────────────────────────────────────
 // Systemic bug class 4 (silent emptiness), the visible half. src/lib/supabase.js records
 // every partial page-load failure and dispatches `mf:data-error`; this makes that visible
@@ -1669,6 +1699,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
   },[settings.weekStartDay]);
 
   return h(React.Fragment, null,
+    h(SupabaseDownBanner),
     h(DataErrorBanner),
     h(AnnouncementBanner, { userRole, accessibleLocs }),
     h(UpdateAvailableBanner),
