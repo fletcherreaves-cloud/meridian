@@ -398,7 +398,7 @@ returns integer language sql immutable as $$
     when 'admin'           then 1
     when 'vp'               then 2
     when 'do'               then 3
-    when 'manager'          then 3
+    when 'manager'          then 7  -- was 3 (owner decision 2026-12-15): the default sign-up role is the bottom rung, not DO's peer
     when 'om'               then 4
     when 'area_supervisor'  then 5
     when 'gm'               then 6

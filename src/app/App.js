@@ -416,6 +416,8 @@ import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, lo
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
 import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pushConfigToSupabase, syncTemplatesFromSupabase } from '../engine/review-engine.js';
+import { holdGroupsFor, holdInfoFor, HOLD_ADMIN_NOTE } from '../engine/panel-bundles.js';
+import { PanelHoldContext, HoldTabScope, HoldPill, holdContextForApp, tabHiddenByHold, isHeldForViewer } from '../components/PanelHold.js';
 import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
 import { canOwnPanel } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
@@ -601,16 +603,22 @@ const SCHED_TABS = [
   // Dispatch #141 — "who is driving this": Patch/Operator/Org/State rollup of every marked
   // store's own before/after workshop delta, alongside (not replacing) the per-store report.
   { id: 'retention-rollup', label: 'Retention Rollup', icon: '📊', perm: 'analytics.store' },
-  { id: 'skills',    label: 'Skills',          icon: '🎓', perm: 'analytics.store' },
+  // panelId = the registry panel this tab IS, when it is one that can be put on hold (card 4): the tab bar hides it
+  // from everyone but admin/owner and marks it for them (a tab has no route of its own for the route guard to bounce).
+  { id: 'skills',    label: 'Skills',          icon: '🎓', perm: 'analytics.store', panelId: 'skills-matrix' },
 ];
 // Exported (like lazyPanel above) so dispatch #140's hub-tab render test can mount the REAL hub
 // -- same "would this verification still pass if reverted" standing rule dispatch16 sets: a test
 // that only imported ScheduleRetentionSection directly could pass unchanged with the SCHED_TABS
 // wiring deleted.
 export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onClose, onPayEventSaved, userRole, isDeveloper }) {
-  const allowed = SCHED_TABS.filter(t => !perm || perm(t.perm));
+  const holdCtx = React.useContext(PanelHoldContext);
+  const allowed = SCHED_TABS.filter(t => (!perm || perm(t.perm)) && !tabHiddenByHold(holdCtx, t.panelId));
   const first = (allowed[0] && allowed[0].id) || 'scheduling';
-  const [tab, setTab] = useState(initialTab && allowed.some(t => t.id === initialTab) ? initialTab : first);
+  const [tabSel, setTab] = useState(initialTab && allowed.some(t => t.id === initialTab) ? initialTab : first);
+  // Clamp: if the hold list arrives AFTER mount (cold device, before the org_config sync) and the user is
+  // already on a tab that just became held, fall back to the first allowed tab instead of rendering it.
+  const tab = allowed.some(t => t.id === tabSel) ? tabSel : first;
   const common = { ds, stores, settings, onClose, embedded: true, onPayEventSaved, userRole, isDeveloper };
   const active =
     tab === 'analytics' ? h(LaborAnalyticsPanel, common) :
@@ -639,12 +647,14 @@ export function SchedulingHubPanel({ ds, stores, settings, initialTab, perm, onC
         border: '1px solid ' + (tab === t.id ? 'var(--amber)' : 'var(--bdr)'),
         background: tab === t.id ? 'rgba(245,188,0,.14)' : 'var(--surf)',
         color: tab === t.id ? 'var(--amber)' : 'var(--text2)' } },
-      span({ style: { fontSize: 12 } }, t.icon), t.label)));
-  return h(RoutePanelShell, {
+      span({ style: { fontSize: 12 } }, t.icon), t.label, isHeldForViewer(holdCtx, t.panelId) ? h(HoldPill, { inline: true }) : null)));
+  // The banner follows the tab actually SHOWN (tab state lives here, so a click is followed immediately).
+  const shownPanelId = (SCHED_TABS.find(t => t.id === tab) || {}).panelId;
+  return h(HoldTabScope, { panelId: shownPanelId }, h(RoutePanelShell, {
     title: 'Labor & Scheduling', icon: '🗓', onBack: onClose, headerExtra: tabBar,
     subtitle: h(InfoIcon, { articleKey: 'scheduling_hub' }),
     bodyStyle: { minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-  }, active);
+  }, active));
 }
 
 // ── Panel Manager ────────────────────────────────────────────────────────────
@@ -665,7 +675,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, s
   // Mounted only while this panel is actually showing (same lifetime as the logAppAccess call
   // just above), so 'panel-manager' here is unambiguous. `markPanelAction` is wired to the
   // per-panel visibility toggle below (the clearest single primary CTA this panel has) -- the
-  // systemwide "disable for everyone" kill switch (onToggleGlobal) is deliberately left
+  // systemwide "disable for everyone" hold (onToggleGlobal) is deliberately left
   // untracked, a rarer developer-only action, not the panel's everyday CTA.
   const markPanelAction = usePanelViewSession('panel-manager');
   const shownCount = OPTIONAL_PANELS.filter(p => vis && vis[p.id]).length;
@@ -677,7 +687,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, s
   // and are not listed here") — reused directly rather than a second hand-maintained list, which
   // is exactly the kind of drift this registry itself was built to end (see its own header).
   const coreSecs = [...new Set(PANELS.filter(p => p.kind === 'nav').map(p => p.section))];
-  // Owner request 2026-11-12 (follow-on to the optional-panel kill switch): "Do you think the
+  // Owner request 2026-11-12 (follow-on to the optional-panel hold): "Do you think the
   // option should be there for the core panels as well? If so, go ahead and wire that up also."
   // isPanelGloballyEnabled/globalDisabled already gate CORE panels end-to-end for free -- shell.js's
   // navP/navPBeta (sidebar) and navIndex (search) both call panelOk(id) with no kind:'nav' vs
@@ -690,21 +700,23 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, s
   const coreRow = (p) => {
     const allowed = sees ? sees(p) : (!p.perm || !perm || perm(p.perm));
     const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
+    const held = !!(globalDisabled && globalDisabled.includes(p.id)); // anyone opening Panel Manager sees what is on hold and why it comes back
     return div({ key:p.id, style:{ display:'flex', alignItems:'center', gap:10, padding:'7px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.4,
       border:'.5px solid '+(killed?'rgba(244,63,94,.35)':'var(--bdr)'), background:killed?'rgba(244,63,94,.06)':'var(--surf2)' } },
       span({ style:{ fontSize:15, width:20, textAlign:'center', flexShrink:0 } }, p.icon),
       div({ style:{ flex:1, minWidth:0, fontSize:12, fontWeight:700, color:'var(--text)' } }, p.label,
-        killed ? span({ style:{ fontSize:9, color:'var(--crit)', fontWeight:500, marginLeft:6 } }, 'off for everyone') : null),
+        held ? span({ style:{ fontSize:9, color:'var(--crit)', fontWeight:500, marginLeft:6 } }, 'on hold') : null,
+        held && holdInfoFor(p.id) ? div({ style:{ fontSize:9, color:'var(--text3)', fontWeight:400, marginTop:2 } }, 'Turns back on when ' + holdInfoFor(p.id).on) : null),
       !allowed ? span({ style:{ fontSize:9, color:'var(--text3)' } }, 'no access') : null,
-      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — hides it from the sidebar and search for every role except admin/owner (they still see it, so they can verify the fix)',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Take off hold':'Put on hold — paused for every role except admin/owner (they still see it, so they can check the fix)',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
-        span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
+        span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '⏸ On hold'),
         sw(killed, 'var(--crit)')));
   };
   const sw = (on, color) => div({ style:{ width:34, height:19, borderRadius:99, background:on?(color||'var(--amber)'):'var(--surf3)', position:'relative', transition:'background .15s', flexShrink:0 } },
     div({ style:{ position:'absolute', top:2, left:on?17:2, width:15, height:15, borderRadius:'50%', background:'#fff', transition:'left .15s' } }));
   // Owner request 2026-11-12: "for developer/admin role add a secondary toggle to disable
-  // systemwide" -- a true global kill switch (no per-role bypass, unlike disabledPanels).
+  // systemwide" -- a true global hold (no per-role bypass, unlike disabledPanels).
   // ⚠️ CHANGED 2026-12-09 (RBAC dispatch, owner go-ahead): this used to be gated by role level
   // (isAdmin, effectiveRole's level<=1 -- so any admin/owner-tier login, including a business
   // owner/operator, could flip it). The owner was explicit that marking a panel unavailable for
@@ -718,6 +730,7 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, s
     const on = !!(vis && vis[p.id]);
     const allowed = sees ? sees(p) : (!p.perm || !perm || perm(p.perm));
     const killed = isDeveloper && globalDisabled && globalDisabled.includes(p.id);
+    const held = !!(globalDisabled && globalDisabled.includes(p.id));
     return div({ key:p.id,
       style:{ display:'flex', alignItems:'flex-start', gap:10, padding:'9px 12px', borderRadius:8, opacity:(allowed&&!killed)?1:0.5,
         border:'.5px solid '+(killed?'rgba(244,63,94,.35)':'var(--bdr)'), background:killed?'rgba(244,63,94,.06)':(on?'rgba(245,188,0,.06)':'var(--surf2)') } },
@@ -725,12 +738,12 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, s
         span({ style:{ fontSize:16, width:20, textAlign:'center', flexShrink:0 } }, p.icon),
         div({ style:{ flex:1, minWidth:0 } },
           div({ style:{ fontSize:12, fontWeight:700, color:'var(--text)' } }, p.label,
-            span({ style:{ fontSize:9, color:'var(--text3)', fontWeight:500, marginLeft:6 } }, killed?'off for everyone':(on?'shown':'hidden'))),
+            span({ style:{ fontSize:9, color:'var(--text3)', fontWeight:500, marginLeft:6 } }, held?'on hold':(on?'shown':'hidden'))),
           div({ style:{ fontSize:10, color:'var(--text3)', marginTop:2, lineHeight:1.4 } }, p.blurb))),
       allowed ? sw(on && !killed) : span({ style:{ fontSize:9, color:'var(--text3)', alignSelf:'center' } }, 'no access'),
-      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Re-enable for everyone':'Disable for everyone, systemwide — overrides every role except admin/owner',
+      isDeveloper && div({ onClick:()=>onToggleGlobal(p.id), title:killed?'Take off hold':'Put on hold — paused for every role except admin/owner (they still see it, so they can check the fix)',
         style:{ display:'flex', alignItems:'center', gap:5, cursor:'pointer', flexShrink:0, paddingLeft:8, borderLeft:'.5px solid var(--bdr)' } },
-        span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '🔒 Everyone'),
+        span({ style:{ fontSize:8.5, color:killed?'var(--crit)':'var(--text3)', fontWeight:700, textTransform:'uppercase', letterSpacing:'.03em' } }, '⏸ On hold'),
         sw(killed, 'var(--crit)')));
   };
   return div({ style:{ position:'fixed', inset:0, background:'rgba(0,0,0,.82)', zIndex:460, display:'flex', flexDirection:'column', paddingTop:20 } },
@@ -741,11 +754,20 @@ export function PanelManagerPanel({ vis, onToggle, onShowAll, onHideAll, perm, s
         div({ style:{ flex:1, minWidth:160 } },
           div({ style:{ fontSize:14, fontWeight:800, color:'var(--text)', display:'flex', alignItems:'center', gap:6 } }, 'Panel Manager', h(InfoIcon,{articleKey:'panel_manager_guide'})),
           div({ style:{ fontSize:9, color:'var(--text3)' } }, 'Show or hide optional / experimental panels in the sidebar. '+shownCount+' of '+OPTIONAL_PANELS.length+' shown. Hidden panels are never deleted — toggle any back on anytime.'),
-          isDeveloper && div({ style:{ fontSize:9, color:'var(--crit)', marginTop:2 } }, '🔒 Everyone: disables a panel for every user, every device, every role — including you. Developer access only.')),
+          isDeveloper && div({ style:{ fontSize:9, color:'var(--crit)', marginTop:2 } }, '⏸ On hold: pauses a panel for every user and device until you take it off hold. Admin and owner still see held panels, so the fix can be checked first. Developer access only.')),
         btn({ className:'btn btn-sm', style:{ fontSize:10 }, onClick:onShowAll }, 'Show all'),
         btn({ className:'btn btn-sm', style:{ fontSize:10 }, onClick:onHideAll }, 'Hide all'),
         btn({ className:'btn btn-sm', style:{ color:'var(--text3)' }, onClick:onClose }, '✕')),
       div({ style:{ flex:1, overflowY:'auto', padding:'12px 16px' } },
+        // Panels currently ON HOLD, grouped, each group with the condition that turns it back on. Visible to
+        // everyone who can open Panel Manager (it is information, not a control).
+        holdGroupsFor(globalDisabled).length ? div({ 'data-testid':'hold-summary', style:{ marginBottom:14, padding:'8px 10px', borderRadius:8, border:'.5px solid rgba(244,63,94,.35)', background:'rgba(244,63,94,.06)' } },
+          div({ style:{ fontSize:10, fontWeight:800, color:'var(--text)', marginBottom:2 } }, 'On hold (paused until fixed)'),
+          div({ style:{ fontSize:9, color:'var(--text3)', marginBottom:6, lineHeight:1.5 } }, HOLD_ADMIN_NOTE),
+          ...holdGroupsFor(globalDisabled).map((g,i) => div({ key:'hold'+i, style:{ fontSize:10, color:'var(--text2)', marginBottom:5, lineHeight:1.45 } },
+            div({ style:{ fontWeight:700 } }, g.ids.map(id => (PANEL_BY_ID[id]||{}).label || id).join(', ')),
+            div({ style:{ fontSize:9, color:'var(--text3)' } }, 'Why: ' + g.why),
+            div({ style:{ fontSize:9, color:'var(--text3)' } }, 'Turns back on when ' + g.on)))) : null,
         ...cats.map(c => div({ key:c, style:{ marginBottom:14 } },
           div({ style:{ fontSize:9, fontWeight:700, color:'var(--text3)', textTransform:'uppercase', letterSpacing:'.5px', marginBottom:6 } }, c),
           div({ style:{ display:'flex', flexDirection:'column', gap:6 } },
@@ -1778,14 +1800,14 @@ function App() {
   const togglePanelVis = (id) => setPanelVis(v => { const n = { ...v, [id]: !v[id] }; savePanelVis(n); return n; });
   const setAllPanelVis = (on) => setPanelVis(() => { const n = {}; OPTIONAL_PANELS.forEach(p => { n[p.id] = on; }); savePanelVis(n); return n; });
   // Owner request 2026-11-12: "for developer/admin role add a secondary toggle to disable
-  // systemwide" -- a TRUE global kill switch (org_config-persisted, no per-role bypass), separate
+  // systemwide" -- a TRUE global hold (org_config-persisted, no per-role bypass), separate
   // from panelVis above (per-device, opt-in) -- see permissions.js's isPanelGloballyEnabled.
   const [globalDisabledPanels, setGlobalDisabledPanels] = useState(getGloballyDisabledPanels);
   // Panel access overrides (dispatch 2026-12-06) -- the active panel_access_overrides rows
   // relevant to the signed-in user (their own userId plus their current role), loaded once below
   // alongside orgRoles/globalDisabledPanels. No localStorage mirror (unlike those two) -- this is
   // a small, admin-written table with no synchronous-read requirement the way role templates/the
-  // kill switch have, and RLS is a tenant-wide read anyway, so there's nothing stale to fall back
+  // hold have, and RLS is a tenant-wide read anyway, so there's nothing stale to fall back
   // to between logins. Fed into seesPanel() below (effectiveRole's own permission composition),
   // not plain userRole -- so "view as role" previewing also previews that role's overrides.
   const [panelAccessOverrides, setPanelAccessOverrides] = useState([]);
@@ -2001,7 +2023,7 @@ function App() {
   // disguised role check. Defaults false (fail-closed, same posture as every other permission
   // gate in this codebase) until the profile fetch below resolves, including on localhost/
   // AuthGate-bypassed dev sessions -- this is NOT userRole's 'admin' convenience default; a local
-  // dev session that needs the Dev tab/kill switch sets its profile row's is_developer like any
+  // dev session that needs the Dev tab/hold sets its profile row's is_developer like any
   // other account would.
   const [isDeveloper,         setIsDeveloper]         = useState(false);
   // identityResolved (owner-reported 2026-12-06, "flashed entire site before rendering" on a
@@ -2619,7 +2641,7 @@ function App() {
     syncTemplatesFromSupabase(supabase).catch(()=>{});
     // Sync org roles (role definitions + permissions) from Supabase
     syncOrgRolesFromSupabase(supabase).then(roles => { if (roles) setOrgRoles(roles); }).catch(()=>{});
-    // Sync the systemwide panel kill switch (admin/owner-set, applies to everyone) from Supabase
+    // Sync the systemwide panel hold (admin/owner-set, applies to everyone) from Supabase
     syncGloballyDisabledPanelsFromSupabase(supabase).then(ids => { if (ids) setGlobalDisabledPanels(ids); }).catch(()=>{});
     // Sync app settings from Supabase — Supabase wins over localStorage for any key it has
     // Batched (backlog firing #6, 2026-09-24): these 4 org_config reads all fire in the same
@@ -5515,7 +5537,7 @@ function App() {
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
   // off even for admin/owner, unlike isPanelEnabledForRole's own per-role level-1 bypass.
-  // CHANGED 2026-12-15 (card 2(g)): the systemwide list is a kill switch for every role EXCEPT
+  // CHANGED 2026-12-15 (card 2(g)): the systemwide list is a hold for every role EXCEPT
   // admin/owner (isPanelKilledForRole exempts level 1) -- it used to hide the panel from them too.
   const panelEnabled = (id) => !isPanelKilledForRole(id, effectiveRole, orgRoles, globalDisabledPanels) && isPanelEnabledForRole(id, effectiveRole, orgRoles);
   // Panel access overrides (dispatch 2026-12-06) — the ONE function every panel-visibility call
@@ -5542,7 +5564,7 @@ function App() {
   // (GM lacks analytics.forecasting) must also be able to OPEN it. Returns a perm-shaped function bound
   // to the modal being opened; shadowed as `perm` at the top of each chain so the ~100 call sites stay
   // untouched. A role on the legacy model, or a modal that is not a registry panel, gets the real perm().
-  const panelGate = (modal) => panelGateFor(modal, { roleId: effectiveRole, roles: orgRoles, perm, sees: seesPanel });
+  const panelGate = (modal) => panelGateFor(modal, { roleId: effectiveRole, roles: orgRoles, perm, sees: seesPanel, heldIds: globalDisabledPanels });
   // Minimal top-level shell (dispatch 2026-12-06) — true only once this user's ENTIRE visible
   // panel surface (every panel in PANEL_BY_ID/PANELS, not just the nav-rendered subset) reduces
   // to exactly the Time Off panel. Pure, derived from seesPanel alone — no admin toggle, no
@@ -5787,7 +5809,12 @@ function App() {
     );
   }
 
+  // On-hold context for the shared banner/pill (src/components/PanelHold.js): which panel is open, which are held,
+  // and whether this viewer is admin/owner (the only people who still see a held panel).
+  const holdCtx = holdContextForApp({ globalDisabledPanels, effectiveRole, orgRoles, routePanel, showQuickCapture, showFormsReviews });
+
   return div({className:'mf-app-root',style:{height:'100vh',display:'flex',background:'var(--bg)',color:'var(--text)',fontFamily:'var(--sans)',overflow:'hidden'}},
+  h(PanelHoldContext.Provider, { value: holdCtx },
 
     // ── Drag-drop overlay ─────────────────────────────────────────
     isDragging&&div({style:{
@@ -6046,12 +6073,12 @@ function App() {
         // 'sage' gated 2026-12-08 (topbar/status-strip audit) -- was perm:null since day one,
         // zero role gate on either the sidebar nav entry or this dispatch handler. Now
         // admin/owner only (perm 'analytics.sageBeta', panel-registry.js). seesPanel (not a bare
-        // perm() check) so the systemwide kill switch and any future panel_access_overrides row
+        // perm() check) so the systemwide hold and any future panel_access_overrides row
         // apply here too, the same composed check the sidebar nav entry already goes through.
         if(modal==='sage')              seesPanel(PANEL_BY_ID['sage'])&&(setShowSage(true),setSageMin(false));
         // 'quick-capture' gated the same way, same dispatch -- NOT a new restriction (perm stays
         // null, every signed-in role keeps access); this dispatch handler used to bypass the
-        // systemwide kill switch entirely (an admin disabling 'quick-capture' in Panel Manager's
+        // systemwide hold entirely (an admin disabling 'quick-capture' in Panel Manager's
         // Core panels list still left this handler working). seesPanel(...) already composes
         // that check, matching the sidebar nav entry's own gate.
         if(modal==='quick-capture')     seesPanel(PANEL_BY_ID['quick-capture'])&&setShowQuickCapture(true);
@@ -6138,7 +6165,7 @@ function App() {
           if(modal==='troubleshoot') setShowTroubleshoot(true);
           // 'sage'/'quick-capture' gated via seesPanel (topbar/status-strip audit, 2026-12-08)
           // -- see the matching gate on the main sidebar onOpenModal below for the full reasoning
-          // (SAGE is now admin/owner only; quick-capture now honors the systemwide kill switch).
+          // (SAGE is now admin/owner only; quick-capture now honors the systemwide hold).
           if(modal==='sage')         seesPanel(PANEL_BY_ID['sage'])&&(setShowSage(true),setSageMin(false));
           if(modal==='quick-capture') seesPanel(PANEL_BY_ID['quick-capture'])&&setShowQuickCapture(true);
           // dispatch #209 — the notification bell (NotificationBell, inside AppTopbar) deep-
@@ -6588,7 +6615,7 @@ function App() {
       // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"
       // reflects real panel_access_overrides rows, not just the role template -- see
       // role-explainer.js's own header comment on `sees`.
-      routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,seesPanel,onClose:()=>goBack()}),
+      routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,seesPanel,heldIds:globalDisabledPanels,onClose:()=>goBack()}),
       routePanel==='legal'&&h(LegalPanel,{onClose:()=>goBack()}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),
       routePanel==='delivery-mix'&&h(DeliveryMixPanel,{ds,stores:scopedStores,onSelectStore:s=>{goStore(s);goRoute(null);},onClose:()=>goBack()}),
@@ -6614,7 +6641,7 @@ function App() {
         // role"): reportsCatalog(can) already filters the direct-launch TILES shown by each
         // panel's own registry perm, so this mainly guards a future catalog entry that forgets
         // to; seesPanel (not a bare perm(p.perm)) so an ALLOW/DENY override and the systemwide
-        // kill switch apply here too, same composed gate every other click-path already uses.
+        // hold apply here too, same composed gate every other click-path already uses.
         onOpenPanel:(id)=>{ const p=PANEL_BY_ID[id]; if(p&&!seesPanel(p)) return; goRoute(id); },
         onLaunchSubscription:(sub)=>{
           // The REAL gap this closes: reports-catalog.js deliberately does NOT perm-filter these
@@ -6905,7 +6932,7 @@ function App() {
     showTutorial&&h(TutorialOverlay,{onClose:()=>setShowTutorial(false)}),
     // ── Data policy notice (fixed-bottom, dismissed once per device) ─────────
     h(DataPolicyBanner, null)
-  );
+  ));
 }
 
 export default App;
