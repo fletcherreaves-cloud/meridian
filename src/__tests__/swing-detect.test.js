@@ -173,3 +173,34 @@ describe('input robustness', () => {
     expect(SWING_DEFAULTS.minRun).toBe(2);
   });
 });
+
+// 2026-12-15 (dispatch, production data check, owner report: the Momentum Watch banner
+// "headlines a 4-week-old alert ... with contradictory wording"). A one-week swing's title used
+// to read "this week" unconditionally — a claim about right now that the item's own `detail`
+// field (which already names the real week-ending date) can directly contradict once the
+// underlying feed has been frozen for weeks (QSRSoft compliance pause, 2026-11-17-). Fixed by
+// naming the real date instead of making a relative-to-now claim the item has no way to verify.
+describe('swingItem title wording — never claims "this week" when it cannot know that', () => {
+  it('a one-week (run=1) swing names the real week-ending date instead of "this week"', () => {
+    const swing = detectSwing(S10422);
+    expect(swing.run).toBeGreaterThanOrEqual(2); // this fixture is a multi-week run — use a 1-week one below
+    const oneWeek = detectSwing([
+      { label: '2026-11-02', cur: 100000, base: 100000 },
+      { label: '2026-11-09', cur: 70000, base: 100000 }, // -30%, crit on one week alone
+    ]);
+    expect(oneWeek.run).toBe(1);
+    const item = swingItem('3708', oneWeek, () => 'Store 3708');
+    expect(item.title).not.toMatch(/this week/i);
+    expect(item.title).toContain('week of Nov 9');
+    // The date in the title and the date in the detail must never be able to disagree — same
+    // underlying swing.to both read from.
+    expect(item.detail).toContain('2026-11-09');
+  });
+
+  it('a multi-week run still reports the run length, unaffected by this fix', () => {
+    const swing = detectSwing(S10422);
+    const item = swingItem('10422', swing, () => 'Store 10422');
+    expect(item.title).toMatch(/weeks running/);
+    expect(item.title).not.toMatch(/this week/i);
+  });
+});

@@ -68,9 +68,31 @@ const KNOWN_LEGITIMATE = [
 // stream-freshness.js's own freshness check reads) -- but both tables are written by the
 // SAME paused pull (qsrsoft-dar-pull.yml writes the raw hourly rows AND the rollup from one
 // run), so 'dar' is the correct pause signal for this raw table too.
+// 2026-12-15 (dispatch, production data check): two more active, unpaused daily streams added
+// -- confirmed live via direct Supabase queries before adding, per this file's own "ships with
+// the two streams that already have DOCUMENTED real incidents" scoping note above (every other
+// stream #263 covers is still deliberately left for its own follow-up, same as before; these two
+// are the ones a specific dispatch finding already measured a real gap against):
+//   - hme_dt_daily: confirmed covering only 24 of 27 active stores (missing 0035242/0037566/
+//     0044689) every day checked, not an isolated outage -- this stream has no `pausedKey`
+//     (HME Cloud, unrelated to the QSRSoft compliance pause), so this per-store absence will
+//     now surface as a real, sustained open incident per missing store (one row per store,
+//     its date_end shifting forward each run via this script's own existing "re-date in place"
+//     logic) rather than going completely unwatched the way it was before this addition.
+//   - lifelenz_dar: also unpaused and already the PRIMARY live Net Sales/GC source district-
+//     wide right now (metric-source.js's sales/gc chains, since qsrActSummaryRows froze for the
+//     compliance pause) -- a silent per-store gap here has real downstream effect and had zero
+//     completeness coverage of any kind before this.
+// Neither stream's accuracy is in question here -- this only watches for a MISSING (loc,date)
+// row, same shape as the two pre-existing entries. lifelenzDar's own separate, measured
+// ACCURACY caveat (an unreconciled $ gap against an independent source on specific days, not a
+// missing-row problem) is flagged instead on its stream-freshness.js STREAMS entry, per this
+// repo's "don't silently fix the numbers" rule -- this script fixes neither.
 export const STREAMS = [
   { name: 'qsr_service_stats', table: 'qsr_service_stats', locCol: 'loc', dateCol: 'dt', pausedKey: 'opsService' },
   { name: 'qsr_daily_activity', table: 'qsr_daily_activity', locCol: 'loc', dateCol: 'dt', pausedKey: 'dar' },
+  { name: 'hme_dt_daily', table: 'hme_dt_daily', locCol: 'loc', dateCol: 'dt' },
+  { name: 'lifelenz_dar', table: 'lifelenz_dar', locCol: 'loc', dateCol: 'dt' },
 ];
 
 const dkey = d => d.toISOString().slice(0, 10);

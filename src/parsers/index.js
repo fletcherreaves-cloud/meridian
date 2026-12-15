@@ -1018,7 +1018,22 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   // upload day. The row genuinely covers the WHOLE month, so its as-of date should be the
   // month's LAST day (the real freshness-relevant date) -- same convention the period-summary
   // branch above already uses via defaultDateOverride/sheet-name dates.
-  const _endOfMonth=d=>{if(!(d instanceof Date)||isNaN(d))return d;return new Date(d.getFullYear(),d.getMonth()+1,0,12,0,0);};
+  // 2026-12-15 (dispatch, production data check): the fix above has no ceiling, so a row whose
+  // Month/Date column names the CURRENT, still-in-progress month (an MTD Ops Report run before
+  // the month closes — confirmed live: 27 fob_rows rows, Month=2026-12-01, uploaded 2026-12-04,
+  // landed dated 2026-12-31, 27 days in the future) projects to a month-end that hasn't happened
+  // yet. A completed month's end-of-month date is always <= today by construction and this
+  // ceiling never touches it (see the "handles December correctly" test, which mocks `now` past
+  // month-end) — only an in-progress month's row is affected, and for that row "the whole month"
+  // hasn't happened yet, so the real as-of date is today (the upload itself), not a fabricated
+  // future date. Same "never claim data exists past right now" convention stream-freshness.js's
+  // groupFreshness() already applies to a different future-date class.
+  const _endOfMonth=d=>{
+    if(!(d instanceof Date)||isNaN(d))return d;
+    const eom=new Date(d.getFullYear(),d.getMonth()+1,0,12,0,0);
+    const now=new Date();
+    return eom>now?new Date(now.getFullYear(),now.getMonth(),now.getDate(),12,0,0):eom;
+  };
   const C = {
     loc:        fc('Loc','Store','Location','NS#'),
     date:       _dateColIdx,

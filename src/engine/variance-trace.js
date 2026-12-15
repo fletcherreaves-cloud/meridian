@@ -78,7 +78,19 @@ export function fobDailyTrace(fobRows, { loc, period, since = null } = {}) {
   const out = [];
   for (const day of days) {
     const r = byDay[day];
-    const sales = +r.prodSalesAmt || 0;
+    // 2026-12-15 (dispatch, production data check): a "fob-contributors" manual snapshot
+    // (qsrsoft-email-parse.mjs's 2026-12-01 fix — see that handler's own comment) deliberately
+    // leaves prod_sales_amt NULL rather than write a wrong proxy. `+null||0` used to coerce that
+    // into a real zero-sales day, so a trailing window landing entirely on contributors-only
+    // rows (e.g. Dec's manual snapshots while the credential-login eBOS pull stays compliance-
+    // paused) silently summed to $0 sales — not "unknown," a fabricated zero — and every
+    // consumer (CountFobPulseTile's FOB%) divided by it and read as "no FOB data" even though
+    // real $ cost components were right there in the same rows. `null` (not 0) now means "no
+    // usable sales figure for this day," same distinction fobByMonth's 2026-12-10 fix already
+    // draws at the month grain — a consumer can tell a true $0 sales day from a day this engine
+    // simply has no denominator for.
+    const hasSales = r.prodSalesAmt != null;
+    const sales = hasSales ? +r.prodSalesAmt || 0 : null;
     const cum = {};
     for (const c of FOB_TRACE_COMPONENTS) cum[c] = +r[_COMP_FIELD[c]] || 0;
     cum.fob = FOB_TRACE_COMPONENTS.reduce((s, c) => s + cum[c], 0);
@@ -86,7 +98,7 @@ export function fobDailyTrace(fobRows, { loc, period, since = null } = {}) {
     cum.fobPct = sales > 0 ? cum.fob / sales : null;
     // Paper's only daily-resolvable $ — see the file-header comment. Same MTD-cumulative
     // snapshot shape as the 6 FOB components, so it diffs the same way.
-    cum.pLPaperCost = pLPaperCostFromRow(r, sales).pLPaperCost || 0;
+    cum.pLPaperCost = pLPaperCostFromRow(r, sales || 0).pLPaperCost || 0;
 
     if (!inPeriod(day)) { prevCum = cum; prevDay = day; continue; }   // lead-in row: seeds the delta only
 
@@ -97,6 +109,11 @@ export function fobDailyTrace(fobRows, { loc, period, since = null } = {}) {
     for (const c of [...FOB_TRACE_COMPONENTS, 'fob', 'pLPaperCost']) {
       delta[c] = (prevCum && sameMonth) ? cum[c] - prevCum[c] : cum[c];
     }
+    // sales deltas separately — null propagates (no fabricated number) instead of NaN or a
+    // false zero when either side of the diff has no usable sales figure.
+    delta.sales = (cum.sales == null || (sameMonth && prevCum && prevCum.sales == null))
+      ? null
+      : (prevCum && sameMonth) ? cum.sales - prevCum.sales : cum.sales;
     out.push({ date: day, cumulative: cum, delta, daysSincePrev: prevDay ? _daysBetween(prevDay, day) : null });
     prevCum = cum; prevDay = day;
   }
