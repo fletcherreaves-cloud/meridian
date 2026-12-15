@@ -2361,7 +2361,7 @@ function AtAGlance({stores, closedLocs, viewAsAltitude, ds, settings, userEvents
       ...ledDay.filter(r=>r.updatedAt).map(r=>new Date(r.updatedAt).getTime()));
     return {date:dayDate,refreshedAt:refreshedMs>0?new Date(refreshedMs):null,up,down,slowDT:dt.slice(0,2),
       behind:ly.filter(r=>r.salesVsLYPct<0).length,total:ly.length,activeCount:allLocs.length,excluded:perStore.filter(r=>!ly.includes(r)).map(r=>({loc:r.loc,reason:r.salesVsLYPct==null?'no last-year match':!(r.lySales>=1000)?'last-year sales under $1,000':'swing over 200% (comp guard)'})),source:darDay.length>0?'dar':'ledger'};
-  }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,allLocs]);
+  }),[ds?.qsrActSummaryRows?.length,ds?.salesLedgerRows?.length,ds?.lifelenzDarDailyRows?.length,ds?.qsrActLyRows?.length,allLocs]);
 
   // ── Model health ───────────────────────────────────────────────
   const hlth=React.useMemo(()=>_mark('compute:hlth',()=>{
