@@ -132,3 +132,46 @@ describe('Load-status toast (loadMsg) escapes the scrollable right-actions group
     expect(toast).toBeFalsy();
   });
 });
+
+// Owner-reported 2026-12-14: "need to fix date selector, the dropdown getting swallowed" --
+// screenshot showed the open popup squashed to a single clipped line below the bar. Same
+// mechanism as every case above (position:'absolute' nested inside the scrollable right-actions
+// group), but this was the ONE dropdown in the row never converted to the portal fix -- it still
+// relied on the row's overflowY:'visible' pin, which the CSS Overflow spec does not actually
+// honor once overflowX is 'auto' on the same box (the exact coercion this file's own 2026-11-10
+// follow-on section already documents). Fixed the same established way.
+describe('DatePicker dropdown escapes the scrollable right-actions group (dispatch 2026-12-14)', () => {
+  it('renders its open popup outside the scrollable group, position:fixed, not absolute', async () => {
+    mount();
+    const dateBtn = container.querySelector('.drp-btn');
+    expect(dateBtn, 'date-range toggle button not found').toBeTruthy();
+    await act(async () => { dateBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const popup = document.querySelector('.drp-popup');
+    expect(popup, 'open date-range popup not found in document').toBeTruthy();
+    expect(container.contains(popup), 'date-range popup must not be a descendant of the scrollable top bar').toBe(false);
+    expect(popup.style.position).toBe('fixed');
+  });
+
+  it('still shows presets, custom range inputs, and the footer badge once open (nothing lost in the portal move)', async () => {
+    mount();
+    const dateBtn = container.querySelector('.drp-btn');
+    await act(async () => { dateBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    const popup = document.querySelector('.drp-popup');
+    expect(popup.querySelector('.drp-presets')).toBeTruthy();
+    expect(popup.querySelector('.drp-custom')).toBeTruthy();
+    expect(popup.querySelector('.drp-foot')).toBeTruthy();
+  });
+
+  it('selecting a preset closes the popup and fires onDateChange (backdrop-close does not eat the real click)', async () => {
+    let lastChange = null;
+    mount({ onDateChange: r => { lastChange = r; } });
+    const dateBtn = container.querySelector('.drp-btn');
+    await act(async () => { dateBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    let popup = document.querySelector('.drp-popup');
+    const preset = popup.querySelector('.drp-pre');
+    expect(preset, 'no preset button found in popup').toBeTruthy();
+    await act(async () => { preset.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
+    expect(lastChange, 'onDateChange was not called by the preset click').toBeTruthy();
+    expect(document.querySelector('.drp-popup'), 'popup should have closed after selecting a preset').toBeFalsy();
+  });
+});
