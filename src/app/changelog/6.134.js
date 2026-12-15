@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.132', date:'2026-12-15', changes:[
+export default {version:'6.134', date:'2026-12-15', changes:[
   'UI/UX review (automated screen-by-screen pass, 2026-12-15), item 9: a store header read '
   + '"#31357, , OK" — missing city, with the state only reading correctly there by coincidence '
   + 'with the header\'s own \'OK\' fallback. Root cause, measured directly: pipeline.js\'s '
