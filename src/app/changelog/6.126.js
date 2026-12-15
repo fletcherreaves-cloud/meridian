@@ -1,54 +1,37 @@
 // @ts-nocheck
-export default {version:'6.126', date:'2026-12-15', changes:[
-  'Panel-disagreement audit (owner-flagged, automated review of the live app found the same '
-  + 'measure showing different numbers on different panels in 8+ places). Full findings and '
-  + 'per-item measurements in memory/finding-panel-disagreement-audit-2026-12-15.md. Fixed the '
-  + 'two root causes that were genuine mechanical bugs (not judgment calls) — everything else '
-  + 'in that review is either already fixed elsewhere (the cash O/S parser bug, a separate '
-  + 'parallel dispatch), or a real definitional judgment call written up for the owner.',
-  'District Pulse (At A Glance radar tile) hardcoded flat literal targets — "≤150s OEPE", '
-  + '"≤22% labor", "≤0.30% T-Red", "≤4.0% FOB" — baked into the JSX, reused for both its score '
-  + 'math and its on-screen hint text, completely independent of DEFAULT_TARGETS/settings.targets. '
-  + 'Intelligence Summary, three inches away on the exact same screen, already computes the real '
-  + 'district-wide average target for OEPE/labor correctly (intelSec.oepeTgt ≈141s, '
-  + 'intelSec.laborTgt ≈22.17% via resolveLaborTarget/tCrewLabor) — which is why the two cards '
-  + 'disagreed on "the" district OEPE/labor target (150s/22% vs 141s/22.17%) despite living on '
-  + 'the same page. Reused that correctly-computed value for OEPE/Labor, and added two matching '
-  + 'district averages (tRedTgt via tRedAPct, fobBaseTgt via tFOBBase — NOT tFOBTotal, a '
-  + 'different ~28% total-food-cost field fobSec.fobPct is never compared against) for the '
-  + 'T-Red/FOB wedges, which had no equivalent real target computed anywhere else on the page. '
-  + 'All four wedges now also respect a live Monthly Targets override the same way Intelligence '
-  + 'Summary already does, which a hardcoded literal structurally never could.',
-  'OEPE mislabeling: `serviceSec.oepe` — read by the Service tile, District Pulse, and '
-  + 'Intelligence Summary alike — is sourced from the "OEPE W/O Parked" column everywhere in '
-  + 'the app (parsers/index.js), never the fuller figure with parked cars included. The Service '
-  + 'tile already says so ("OEPE W/O Parked"); District Pulse labeled the identical number bare '
-  + '"OEPE" and Intelligence Summary labeled it "OEPE / Drive-Thru Speed" — both implying the '
-  + 'fuller measure, which runs meaningfully higher (an independent Dec 9-13 measurement put '
-  + 'true district OEPE at 174.2s against this app\'s own ~162s for the same days). Relabeled '
-  + 'both to "OEPE (w/o Parked)" — no data/engine change, label only.',
-  'at-a-glance.js\'s laborSec.ranked (the per-store Labor % used by Intelligence Summary\'s '
-  + 'storeAlerts and any other per-store reader of this section) was computed as '
-  + 'avgOf(cRows,\'laborPct\')||avgOf(lRows,\'laborPct\') — a raw average straight off two row '
-  + 'arrays, bypassing metric-source.js\'s auto-first resolver entirely (skipping '
-  + 'lifelenzDarDailyRows as a source) in the exact shape CLAUDE.md\'s "never filter raw rows for '
-  + 'a metric" standing rule warns about. The DISTRICT-level laborPct two lines above it in the '
-  + 'same function already correctly calls metricAvg. Store Dashboard\'s own per-store Labor % '
-  + '(pipeline.js\'s compute6wk) has always used metricAvg too — so this was the one path in the '
-  + 'app computing a store\'s Labor % a third, different way, for the same metric name. Now calls '
-  + 'metricAvg/metricRate like its neighbors. (The two panels can still show different Labor % '
-  + 'for one store when they are deliberately looking at different windows — Home\'s '
-  + 'toolbar-selected period vs. Store Dashboard\'s fixed trailing 6 weeks — that window choice '
-  + 'is unchanged and is a legitimate, separate design decision, not touched here.)',
-  'Confirmed, NOT independently fixed: Pauls Valley\'s two disagreeing Cash O/S% readings trace '
-  + 'to the same cash_sheet_daily parser bug (cash_os_pct stuck near 0) a parallel dispatch is '
-  + 'already fixing — metric-source.js\'s cashOSPct chain (glimpseRows → cashRows → ctrlRows, '
-  + 'mode:"any") is correctly designed and needs no change; it will self-correct once that '
-  + 'parser fix lands, since it currently has no way to tell a genuine 0 from the bug\'s one.',
-  'District/store-count disagreements (28 vs 27 vs 26 vs other), the District Score 68-vs-61 '
-  + 'split, the Critical Findings 5-vs-21 split, and the OEPE/MAPE window differences are all '
-  + 'written up with their measured root causes in the memory file above as decisions for the '
-  + 'owner, not silently picked here.',
-  'npm run build clean, eager payload within the 850 KB gzip budget. Full suite passing '
-  + '(1169 files / 11251 tests).',
+export default {version:'6.126', date:'2026-12-14', changes:[
+  'Systematic sweep for every remaining qsr_daily_activity/qsr_daily_activity_rollup/ '
+  + 'qsr_cash_sheet reader never wired through withDarAutoFallback (CLAUDE.md\'s new '
+  + 'standing-fact rule on the DAR pause mandates this before writing up any future blank-tile '
+  + 'finding) -- the two earlier same-day fixes (loadQsrActSummary, At-A-Glance\'s ctrlAuto) '
+  + 'were found reactively from owner screenshots, not from an exhaustive audit. This is that '
+  + 'audit. 6 real gaps found and fixed, 2 genuine open gaps flagged (no fabrication). Full '
+  + 'writeup: memory/finding-dar-pause-fallback-wiring-sweep-2026-12-14.md.',
+  'loadDailySales (src/lib/supabase.js) -- the widest-blast-radius gap: Yearly Projections\' '
+  + 'Sales Pace view (its ONLY source for YTD actual/month sales) and Smart Targets\' sales '
+  + 'metric fallback fetch. Old code returned as soon as qsr_daily_activity_rollup had ANY '
+  + 'rows for the window -- true of every real caller here (window always wide enough to '
+  + 'include pre-pause days) -- so withDarAutoFallback, which only engages on a genuinely EMPTY '
+  + 'tier-1 input, never ran. Restructured to fill only the genuinely-missing tail (newest date '
+  + 'rollup covers through today), never double-counting an already-covered day.',
+  'loadVisitDAR (Graded-Visit Predictor operational context) and three view-layer readers -- '
+  + 'store-analytics.js\'s DaypartPaceCard (always targets today/yesterday, i.e. inside the '
+  + 'pause for its entire duration), morning-brief.js\'s TodayPaceCard own-fetch path (runs '
+  + 'whenever the owner picks a Morning Brief date the shared darRows doesn\'t cover -- the one '
+  + 'case the 2026-12-10 useBriefDarByLoc fix in the same file didn\'t reach), and '
+  + 'labor-tools.js\'s StoreKBEditor Primary Daypart auto-pull -- all wired through '
+  + 'withDarAutoFallback, each scoped to its own store/date/hour-slot window. Fields with no '
+  + 'fallback equivalent degrade honestly to 0/undefined, never fabricated.',
+  'sage-chat\'s query_labor_summary tool now names its one genuinely unfixable gap explicitly: '
+  + 'the Act-vs-Need staffing figure has no fallback (total_needed_hours exists nowhere but '
+  + 'qsr_daily_activity_rollup -- neither LifeLenz DAR nor dar_rows computes a needed-hours '
+  + 'baseline), so an empty window now returns an explicit note instead of a silent null.',
+  'Flagged, not fixed (no honest fallback exists): Projections\' QSRSoft proj_sales_dollars '
+  + 'baseline -- documented in place why this stays an acknowledged gap.',
+  '8 new tests across 2 files (dispatch-dar-pause-fallback-sweep-2026-12-14.test.js, '
+  + 'dispatch-dar-pause-fallback-sweep-views-2026-12-14.test.js) -- real production code/'
+  + 'components rendered against a mocked Supabase client, proving real fallback data reaches '
+  + 'the consumer, not just that the code compiles. DaypartPaceCard/TodayPaceCard added to their '
+  + 'files\' existing export lists (were previously unexported).',
+  'npm run build clean. Full suite passing.',
 ]}

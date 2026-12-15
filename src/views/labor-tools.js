@@ -8,7 +8,7 @@ import { DAYPART_SLOTS } from '../engine/labor-standard.js';
 import { TH, f$, gCol } from '../utils/fmt.js';
 import { parseCtrlData, parseOpsData } from '../parsers/index.js';
 import { runModelAssignmentBacktest, runPeriodTotalBacktest, applyPeriodTotalWinners } from '../engine/backtest.js';
-import { saveUserSetting, loadUserSetting, loadVlhStoreConfigs, supabase } from '../lib/supabase.js';
+import { saveUserSetting, loadUserSetting, loadVlhStoreConfigs, supabase, withDarAutoFallback } from '../lib/supabase.js';
 import { pushBlob as _pushBlob, readBlobLocal as _readBlobLocal, hydrateBlob as _hydrateBlob, normalizeDialedIn as _normalizeDialedIn } from '../lib/blob-sync.js';
 import { computeInsights, normLoc } from '../engine/insights.js';
 import { computeLaborGapSplit, latestCompleteWeekByStore, laborGapSplitSummary } from '../engine/labor-gap-split.js';
@@ -1426,6 +1426,14 @@ function StoreKBEditor({onClose, ds, stores}) {
         if (data.length < PAGE) break;
         from += PAGE;
       }
+      // withDarAutoFallback (dispatch 2026-12-14 sweep) -- qsr_daily_activity has nothing after
+      // 2026-11-17 (CLAUDE.md), so this trailing-90-day window was quietly missing its most
+      // recent ~27+ days with no fallback, skewing the Primary Daypart auto-pull suggestion
+      // toward whatever pre-pause days happened to still be in the window. hourSlots scoped to
+      // this card's own DAYPART_MIX_DEF slots so a fallback hit can't widen the query beyond
+      // what this reader already asks for.
+      const allSlots = DAYPART_MIX_DEF.flatMap(dp => dp.slots);
+      rows = await withDarAutoFallback(rows, { startDt: cutoffStr, locs: [selLoc], hourSlots: allSlots });
       if (cancelled) return;
       const byLabel = {};
       for (const dp of DAYPART_MIX_DEF) {
