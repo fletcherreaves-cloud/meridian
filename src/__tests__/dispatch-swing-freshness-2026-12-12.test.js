@@ -113,3 +113,42 @@ describe('SwingAlarm -- freshness banner (Wren finding #1, 2026-12-12)', () => {
     expect(container.textContent).toMatch(/Atoka/);               // the modal itself still renders
   });
 });
+
+// 2026-12-15 (dispatch, production data check, owner report: "the Momentum Watch banner still
+// headlines a 4-week-old alert ... with contradictory wording"). buildSwingFeed has no staleness
+// awareness of its own -- once ds.qsrActSummaryRows freezes (same Nov 17 pause as above), the
+// SAME swing item keeps getting re-detected and re-rendered with the SAME full warn-tone visual
+// weight, with nothing distinguishing it from a brand-new finding. The 📉 MOMENTUM WATCH bar
+// itself (not just the separate freshness banner above it) now greys out once freshness is
+// 'crit', and says so in both the label and the title.
+describe('SwingAlarm -- the 📉 MOMENTUM WATCH bar itself greys out once the feed is frozen (dispatch 2026-12-15)', () => {
+  const WATCH_ITEM = {
+    loc: '31357', title: 'Store 31357 — sales down 12.0% vs LY (week of Nov 16)', icon: '📉',
+    requiresAck: false, detail: '2026-11-09 → 2026-11-16 · $3,100 vs LY',
+    swing: { direction: 'down', pct: -12, guestPct: -10, dollars: 3100, run: 1,
+             from: '2026-11-09', to: '2026-11-16', kind: 'traffic' },
+  };
+
+  it('stays full warn-tone (not greyed) when the feed is fresh', () => {
+    mount({ items: [WATCH_ITEM], acks: {}, onAck: () => {},
+      freshness: { latestDate: new Date('2026-12-14'), staleDays: 0, severity: 'ok' } });
+    expect(container.textContent).toMatch(/MOMENTUM WATCH/);
+    expect(container.textContent).not.toMatch(/frozen data/i);
+  });
+
+  it('greys out and labels itself "(frozen data)" once the underlying feed is crit-stale', () => {
+    mount({ items: [WATCH_ITEM], acks: {}, onAck: () => {},
+      freshness: { latestDate: new Date('2026-11-17'), staleDays: 28, severity: 'crit', explainedByPause: true, pausedReason: 'QSRSoft compliance pause' } });
+    expect(container.textContent).toMatch(/MOMENTUM WATCH \(frozen data\)/);
+    // The title (tooltip) also says plainly that this isn't a new finding.
+    const bar = [...container.querySelectorAll('div')].find(el => (el.title || '').includes("hasn't advanced"));
+    expect(bar).toBeTruthy();
+  });
+
+  it('does not grey out for a merely "warn" (not yet crit) stale feed', () => {
+    mount({ items: [WATCH_ITEM], acks: {}, onAck: () => {},
+      freshness: { latestDate: new Date('2026-12-10'), staleDays: 3, severity: 'warn' } });
+    expect(container.textContent).toContain('📉 MOMENTUM WATCH');
+    expect(container.textContent).not.toMatch(/frozen data/i);
+  });
+});

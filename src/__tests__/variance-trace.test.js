@@ -270,3 +270,46 @@ describe('variance-trace — classDelta / classTrace (F/C/P breakdown)', () => {
     expect(out[0].cls.paper).toBeCloseTo(5, 6);   // NOT 5 - 900
   });
 });
+
+// 2026-12-15 (dispatch, production data check): a "fob-contributors" manual snapshot
+// (qsrsoft-email-parse.mjs, 2026-12-01 fix) deliberately leaves prod_sales_amt NULL — there is
+// no honest source for it while the credential-login eBOS pull stays compliance-paused. Before
+// this fix, `+null||0` coerced that into a real $0 sales day, so a consumer dividing cost $ by
+// sales $ over a window landing entirely on contributors-only rows got a fabricated "$0 sales,
+// real cost dollars" ratio instead of "no usable sales data." Confirmed live: 27 qsr_fob rows,
+// Dec 2026, every one with prod_sales_amt NULL.
+describe('variance-trace — fobDailyTrace distinguishes "no usable sales figure" from a real $0 day', () => {
+  const noSales = (date, o = {}) => ({
+    loc: '3708', date, prodSalesAmt: null,
+    compWasteAmt: 200, rawWasteAmt: 0, condimentsAmt: 0, empMgrMealsAmt: 0, statVarianceAmt: 0, unexplainedAmt: 0,
+    ...o,
+  });
+
+  it('cumulative.sales is null (not 0) when the row carries no prod_sales_amt', () => {
+    const trace = fobDailyTrace([noSales('2026-12-04')], { loc: '3708', period: '2026-12' });
+    expect(trace[0].cumulative.sales).toBeNull();
+    expect(trace[0].cumulative.fobPct).toBeNull();
+  });
+
+  it('delta.sales is null when EITHER side of the diff has no usable sales figure — never a fabricated 0 or NaN', () => {
+    const rows = [
+      mk('3708', '2026-12-01'),          // real sales
+      noSales('2026-12-02'),             // contributors-only, no sales figure
+      noSales('2026-12-03'),
+    ];
+    const trace = fobDailyTrace(rows, { loc: '3708', period: '2026-12' });
+    expect(trace[0].delta.sales).toBe(10000);      // day 1: real, diffed against $0 (month start)
+    expect(trace[1].delta.sales).toBeNull();       // day 2: no usable figure, NOT 0 - 10000
+    expect(trace[2].delta.sales).toBeNull();       // day 3: still no usable figure
+    // The $ cost delta is unaffected — contributors rows DO carry real cost components.
+    expect(trace[1].delta.fob).toBeGreaterThan(0);
+  });
+
+  it('a district aggregator that naively sums delta.sales must guard the null, or it poisons the whole sum to NaN', () => {
+    const trace = fobDailyTrace([mk('3708', '2026-12-01'), noSales('2026-12-02')], { loc: '3708', period: '2026-12' });
+    let sales = 0;
+    for (const t of trace) sales += t.delta.sales || 0; // the guard every real call site now uses
+    expect(sales).toBe(10000);
+    expect(Number.isNaN(sales)).toBe(false);
+  });
+});
