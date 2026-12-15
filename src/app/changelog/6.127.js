@@ -1,0 +1,58 @@
+// @ts-nocheck
+export default {version:'6.127', date:'2026-12-15', changes:[
+  'Owner report: Trend Explorer (src/views/trends.js) showed KVS Healthy Usage %/DT Park Rate % '
+  + 'as "0.0%" for store 6972, Nov 2026, plus a broader formatting ask (2 decimals for every %/$ '
+  + 'metric, TPPH included). Measured the real cause live, service-role, before writing anything '
+  + '-- NOT a sourcing/wiring bug: AUTO_FIRST_KEY_MAP already bridges kvsHealthy/parkPct through '
+  + 'metric-source.js\'s full auto-first chain (dispatch #229), and the Daily Glimpse parser '
+  + 'already nulls an absent column instead of poisoning it with a false 0 (dispatch '
+  + 'mass-review-notes-70, 2026-10-13) -- both pre-existing fixes are live and correct, confirmed '
+  + 'by querying daily_glimpse_daily/qsr_service_stats/qsr_daily_activity_rollup/ops_rows '
+  + 'directly for this exact store/month.',
+  'The real bug was display-only. trends.js\'s own fmtValue() rendered every pct-unit metric\'s '
+  + 'raw stored value with `v.toFixed(1)+\'%\'`, with NO x100 -- but nearly every pct metric in '
+  + 'signal-registry.js is stored as a 0-1 FRACTION (parsers/index.js\'s parsePct convention), '
+  + 'confirmed live across every family sampled (ops_rows.kvsu 0.91-1.0, ops_rows.park 0.08-0.19, '
+  + 'fob_rows.base_food_pct 0.2276, sales_ledger_daily.sales_vs_ly_pct 0.0198, '
+  + 'smg_fullscale.osat_top2 0.887). So a real 97.96% KVS Healthy read as "1.0%" and a real 7.84% '
+  + 'DT Park Rate read as "0.1%" -- exactly the owner-reported symptom, on top of correctly-'
+  + 'resolved data.',
+  'Found a genuine 3rd wrinkle while auditing "the remainder of the metrics" as asked: 3 metric '
+  + 'families (6 registry keys) do NOT follow the fraction convention and would have broken a '
+  + 'blanket x100 fix -- qaSalesVsLY (supabase.js\'s _yoyPct writes g*100 already, unlike its '
+  + 'same-concept sibling slSalesVsLY, which IS a fraction), pxMeanStepPct (price-events.js\'s '
+  + 'stepPct is already *100), and the whole smgVoicePerf family (vpDtSat/vpIrSat/vpQualityB2B/'
+  + 'vpFriesB2B/vpSnackB2B -- live-measured smg_voice_performance.dt_sat:63, not 0.63, unlike its '
+  + 'sibling smgFullscale family, which IS fractions). Each now carries an explicit, measured '
+  + '`pctAlready: true` flag with its own comment -- this doubles as the "rule" the owner asked '
+  + 'for if formatting confusion recurs: every future pct metric declares its own scale '
+  + 'convention right next to `unit`, instead of a silently assumed default.',
+  'Fix: new exported fmtMetricValue(meta, v) in signal-registry.js (the single canonical '
+  + 'formatter, living next to where `unit`/`pctAlready` are defined) -- pct scales by x100 '
+  + 'unless pctAlready, $ and pct both now 2 decimals (was 0 and 1), and the generic fallback '
+  + '(TPPH and everything else non-pct/$/sec) also now 2 decimals (was 1), per the owner\'s '
+  + 'explicit ask. `sec` (OEPE/KVS Time/R2P) deliberately left at 0 decimals -- flagged for the '
+  + 'owner rather than guessed, since he didn\'t name it and a service time to 2 decimals is '
+  + 'false precision. trends.js now imports this instead of its own local fmtValue() at all 3 '
+  + 'real render sites (the big current-value number, the period table, the day-of-week '
+  + 'tooltips) -- DayOfWeekBars now takes the metric\'s full `meta`, not just `unit`.',
+  'Checked signals.js (Signals\' own Scanner, which Trend Explorer reuses the correlation engine '
+  + 'from) for a second re-implementation of the same bug, per this dispatch\'s own instruction -- '
+  + 'it is NOT a second copy of the bug: its fmtPct() takes an already-scaled value and every one '
+  + 'of its ~50+ call sites does the x100 scaling inline right where the raw fraction is read, '
+  + 'already at 2 decimals. That confirmed the fraction convention and the 2-decimal target '
+  + 'rather than needing a fix; consolidating those call sites onto fmtMetricValue is a larger, '
+  + 'separate refactor, noted as a future candidate, not done here.',
+  '14 new tests (src/__tests__/finding-trend-explorer-pct-scale-2026-12-15.test.js): the exact '
+  + 'real store-6972 KVS Healthy/Park values scaled correctly, a regression guard reproducing the '
+  + 'owner-reported wrong output, all 6 pctAlready overrides verified to not double-scale, 20+ '
+  + 'fraction metrics verified to not carry a spurious override, $/generic/sec decimal places, '
+  + 'and a source-level guard that trends.js actually calls the shared formatter and never '
+  + 'reintroduces its own fmtValue().',
+  'Full findings + every live measurement (credential + observation, not just "queried live"): '
+  + 'memory/finding-trend-explorer-pct-scale-2026-12-15.md. Left for the owner: store 6972\'s real '
+  + 'KVS Healthy reads 91-100%, above his stated 35-70% expectation -- that\'s the real measured '
+  + 'value, not a scale bug, flagged rather than force-fit; and qaSalesVsLY vs slSalesVsLY\'s '
+  + 'scale mismatch is a real pre-existing inconsistency with no live display bug today, but worth '
+  + 'an owner-level call on normalizing _yoyPct() for consistency.',
+]};
