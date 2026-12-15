@@ -16,6 +16,15 @@ export default {version:'6.152', date:'2026-12-15', changes:[
   + 'median 0.998 and max 1.039; exactly 26 outliers (25 on the pause day 2026-11-17, 1 on 2026-10-20) '
   + 'sit at <= 0.314 with nothing between 0.314 and 0.859. Unguarded, 11-17\'s LY ($61K vs ~$256K '
   + 'district-wide) inflated every window containing it (Nov 1-17 read +5.44%; now +1.14%).',
+  'Follow-up (owner: "take care of the problem. don\'t sit on it"): aggregateLifelenzDarDaily rows now carry '
+  + '`date` and `hours`. They used to carry only `dt`, and metric-source.js\'s _srcIdx/_srcDates skip rows without '
+  + '`date`, so EVERY lifelenzDarDailyRows leg (sales, gc, oepe, r2p, kvst, laborPct, actHrs) was silently dead. '
+  + 'Revived WITH v6.148\'s completeness rule so it cannot win on understated data: a LifeLenz store-day only counts '
+  + 'at >= 23 of 24 hours (the 98% rule, per store-day); an incomplete day yields to the next leg.',
+  'Guest-count vs LY: the live 60-day DAR window never held the 364-day-back rows, and labor_rows has no gc '
+  + 'column, so post-pause GC vs LY was blank (or +226% on a partial-LY day). New lazy ds.qsrActLyRows '
+  + '(loadQsrActLyShadow: 4 columns, qsr_daily_activity_rollup, ~60 days of 2025, ~2 requests, fetched once on '
+  + 'first vs-LY use, not in the startup waterfall) feeds the auto LY shadow for both sales and GC.',
   'Not changed: SHOW_VSLY_COMP_340 stays off (see memory/finding-vsly-auto-first-2026-12-15.md for the '
   + 'before/after table and the two blockers measured).',
 ]};

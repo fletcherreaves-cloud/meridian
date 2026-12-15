@@ -78,3 +78,22 @@ of vs-ly.js: (a) v6.148's tail completeness, (b) a >=364-day DAR window (or a `g
 `labor_rows`) for the GC LY leg, plus the 2026-11-17 `ly_*` data fix. Re-measure with
 `memory/finding-vsly-auto-first-2026-12-15.md`'s method once those land; the sensitivity table
 shows the engine itself then lands within 0.1-0.7 pt.
+
+## Follow-up (same day, owner: "make the fix and then turn back on" / "take care of the problem")
+- **lifelenzDarDailyRows key bug (finding 7) fixed**: `aggregateLifelenzDarDaily` rows now carry `date` and `hours`;
+  `metric-source.js`'s `_srcIdx`/`_srcDates` drop a `lifelenzDarDailyRows` row unless `lifelenzDayComplete`
+  (`hours >= floor(24*0.98) = 23`, the v6.148 98% rule applied per store-day; a row with no `hours` is trusted so
+  hand-built fixtures keep working). vs-ly.js's LifeLenz leg uses the same gate.
+  Effect, from the saved dump: ds.qsrActSummaryRows already holds a value for every store-day through yesterday
+  (28 locs), so for the `sales`/`gc` chains the revived leg decides ZERO store-days in the live shape (qsrAct is first).
+  It can only move chains whose earlier legs are empty for a day (oepe/r2p/kvst/laborPct/actHrs behind glimpse/ops).
+  **Per-chain live before/after for those NOT measured: lifelenz_dar / REST was unreachable (DB outage, coordinator
+  notice 2026-12-15 ~19:50Z; curl timed out at 20 s, Cloudflare error page), and the coordinator asked for no more
+  live reads.** Measure when the DB is back: one narrow read, `lifelenz_dar` `select=loc,dt` for dt >= 2026-11-17.
+- **GC LY shadow**: lazy `ds.qsrActLyRows` (`loadQsrActLyShadow`, 4 columns, rollup, [today-424, today-362], ~1,700
+  rows, 2 pages, fetched once on first vs-LY use via `ensureLazyFill`). Not in the startup waterfall.
+- **SHOW_VSLY_COMP_340 stays OFF.** The required re-measure of the live shape on post-#2449 loaders could not be taken
+  (DB down), and a saved-dump simulation of v6.148's tail was NOT faithful (weekly swings of +-14 pts from
+  un-collapsed 15-minute dar_rows), so it is not evidence. Sensitivity with the report's own current leg + the shadow
+  rows still lands within 1 pt (Nov +0.93/-3.06 vs +0.20/-3.26; Dec 1-14 +1.53/-2.87 vs +1.41/-2.86), so the engine is
+  not the blocker; what is unmeasured is the live current leg. Flip it after one narrow post-recovery run.

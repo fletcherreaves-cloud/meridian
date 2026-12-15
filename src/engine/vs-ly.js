@@ -33,6 +33,9 @@
 // 'sales' vs 'gc' (DAR's own `lyGc`/`lySales` fields are both real, but Sales Ledger has no
 // guest-count LY at all).
 
+import { ensureLazyFill } from './metric-source.js';
+import { lifelenzDayComplete } from './lifelenz-dar-daily.js';
+
 const _iso = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 const _addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
@@ -62,6 +65,9 @@ const _addD = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); ret
 //   the 364-day-back row of MANUAL laborRows (last-resort fill only).
 // A manual row therefore only ever fills a (loc, date) the auto streams have no usable value for.
 export function autoFirstDaily(ds, loc, range, kind = 'sales') {
+  // Pull the 364-day-back DAR slice (ds.qsrActLyRows, lazy, one fetch per session -- see
+  // loadQsrActLyShadow) so the auto LY shadow below has something to read in the live 60-day shape.
+  ensureLazyFill('qsrActLyRows');
   const L = String(loc);
   const curField = kind === 'gc' ? 'gc' : 'sales';
   const lyField = kind === 'gc' ? 'lyGc' : 'lySales';
@@ -93,6 +99,13 @@ export function autoFirstDaily(ds, loc, range, kind = 'sales') {
     }
     if (k >= lyS && k <= lyE && v > 0) autoShadow[shadowKey(r.date)] = v;
   }
+  // ds.qsrActLyRows: the lazily loaded prior-year DAR slice (same row shape, finalized 2025 data).
+  for (const r of (ds?.qsrActLyRows || [])) {
+    if (String(r.loc) !== L || !r.date) continue;
+    const k = _iso(r.date);
+    const v = kind === 'gc' ? r.gc : (r.sales || r.allNetSales);
+    if (k >= lyS && k <= lyE && v > 0 && autoShadow[shadowKey(r.date)] == null) autoShadow[shadowKey(r.date)] = v;
+  }
   // 2. AUTO Sales Ledger: fills current-day gaps the DAR has nothing for (every day since the
   //    2026-11-16 compliance pause, if the DAR tail is missing) + its own LY column when
   //    populated. No guest-count LY exists on this report ('gc' kind never gains an LY leg here).
@@ -109,6 +122,7 @@ export function autoFirstDaily(ds, loc, range, kind = 'sales') {
   for (const r of (ds?.lifelenzDarDailyRows || [])) {
     const dRaw = r.date || r.dt;
     if (!dRaw || (String(r.loc).replace(/^0+/, '') || '0') !== Lun) continue;
+    if (!lifelenzDayComplete(r)) continue;   // a partial LifeLenz day must yield to the next leg (v6.148's 98% rule)
     const k = _iso(dRaw);
     if (k >= rs && k <= re) fillCur(k, kind === 'gc' ? r.transactions : r.netSales);
   }

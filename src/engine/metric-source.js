@@ -80,6 +80,8 @@
 // asserts against it: no chain may place a manual stream ahead of an auto one.
 export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualDailyRows']);
 
+import { lifelenzDayComplete } from './lifelenz-dar-daily.js';
+
 const _dk = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 
 // srcs are tried in order; first source with a usable value for that day wins.
@@ -939,7 +941,7 @@ export const MANUAL_ONLY_METRICS = {
 // name change is deliberate, not cosmetic: nothing should re-add a 'darManualRows' (raw hourly)
 // entry to any of these chains without the same daily rollup in front of it. See
 // memory/finding-dar-manual-daily-aggregation-2026-12-02.md.
-export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows']);
+export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
 
 let _lazyFillHook = null;                 // { setDs, loaders: { [src]: () => Promise<rows> } }
 const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'error'
@@ -1125,6 +1127,7 @@ function _srcDates(ds, src) {
     const byLoc = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
+      if (src === 'lifelenzDarDailyRows' && !lifelenzDayComplete(r)) continue;   // partial LifeLenz day yields to the next leg
       const l = _srcLocKey(src, r.loc);
       (byLoc[l] || (byLoc[l] = new Set())).add(_dk(r.date));
     }
@@ -1142,6 +1145,7 @@ function _srcIdx(ds, src) {
     const idx = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
+      if (src === 'lifelenzDarDailyRows' && !lifelenzDayComplete(r)) continue;   // partial LifeLenz day yields to the next leg
       const k = _srcLocKey(src, r.loc) + '_' + _dk(r.date);
       (idx[k] || (idx[k] = [])).push(r);
     }

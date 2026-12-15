@@ -119,3 +119,83 @@ describe('vs-ly legs and last-year resolution order', () => {
     expect(noShadow.lyByDate['2026-12-01']).toBe(300);
   });
 });
+
+// ── v6.152 follow-up: LifeLenz daily leg alive + completeness-gated; GC LY shadow ───────────────
+import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
+import { metricDaily, metricSeries, ensureLazyFill, configureLazyFill, _resetLazyFillForTests } from '../engine/metric-source.js';
+
+// real hourly shape (what loadLifeLenzDar emits), N hours for one store-day
+const hourly = (loc, dt, n, sales = 100, trans = 10) => Array.from({ length: n }, (_, i) => ({
+  loc, dt, startTime: `${dt}T${String(i).padStart(2, '0')}:00:00Z`, netSales: sales, transactions: trans,
+  avgDtServiceTime: 120, avgFcServiceTime: 90, avgMfyServiceTime: 30, actualPunchHours: 2, labourPercentageOfSales: 25,
+}));
+
+describe('lifelenzDarDailyRows leg (was dead: rows keyed dt, no date) -- through metric-source + vs-ly', () => {
+  it('aggregate output now carries date + hours; a COMPLETE day resolves for sales/gc/oepe/actHrs via metricDaily', () => {
+    const rows = aggregateLifelenzDarDaily(hourly('7', '2026-12-01', 24));
+    expect(rows[0].date).toBe('2026-12-01'); expect(rows[0].hours).toBe(24);
+    const ds = { lifelenzDarDailyRows: rows };
+    const day = d('2026-12-01');
+    expect(metricDaily(ds, '7', day, 'sales')).toBe(2400);
+    expect(metricDaily(ds, '7', day, 'gc')).toBe(240);
+    expect(metricDaily(ds, '7', day, 'actHrs')).toBe(48);
+    expect(metricDaily(ds, '7', day, 'oepe')).toBeCloseTo(120, 6);
+  });
+
+  it('an INCOMPLETE LifeLenz day (12 of 24 hours) must NOT win over a complete lower-priority source', () => {
+    const ds = {
+      lifelenzDarDailyRows: aggregateLifelenzDarDaily(hourly('7', '2026-12-01', 12)),   // $1,200 partial
+      laborRows: [{ loc: '7', date: d('2026-12-01'), sales: 2500 }],                      // complete (manual, lower priority)
+      darManualDailyRows: [{ loc: '7', date: d('2026-12-01'), sales: 2450, gc: 245 }],
+    };
+    expect(metricDaily(ds, '7', d('2026-12-01'), 'sales')).toBe(2500);
+    expect(metricDaily(ds, '7', d('2026-12-01'), 'gc')).toBe(245);
+    // 23 of 24 hours (= the 98% rule) still counts; 22 does not
+    expect(metricDaily({ lifelenzDarDailyRows: aggregateLifelenzDarDaily(hourly('7', '2026-12-01', 23)) }, '7', d('2026-12-01'), 'sales')).toBe(2300);
+    expect(metricDaily({ lifelenzDarDailyRows: aggregateLifelenzDarDaily(hourly('7', '2026-12-01', 22)) }, '7', d('2026-12-01'), 'sales')).toBeNull();
+    // and the series path (metricSeries uses the _srcDates index) agrees
+    expect(metricSeries(ds, '7', { s: d('2026-12-01'), e: d('2026-12-01') }, 'sales')['2026-12-01']).toBe(2500);
+  });
+
+  it('vs-ly LifeLenz leg: same completeness gate, through matchedVsLY', () => {
+    const ds = {
+      lifelenzDarDailyRows: [
+        ...aggregateLifelenzDarDaily(hourly('7', '2026-12-01', 24)),   // complete: 2400
+        ...aggregateLifelenzDarDaily(hourly('7', '2026-12-02', 10)),   // partial: must yield to manual 2600
+      ],
+      laborRows: [{ loc: '7', date: d('2026-12-02'), sales: 2600 }, { loc: '7', date: d('2025-12-02'), sales: 2000 }, { loc: '7', date: d('2025-12-03'), sales: 2000 }],
+    };
+    const m = matchedVsLY(ds, ['7'], { s: d('2026-12-01'), e: d('2026-12-02') }, 'sales');
+    expect(m.cur).toBe(2400 + 2600); expect(m.ly).toBe(4000);
+  });
+});
+
+describe('GC / sales LY shadow from the lazily loaded ds.qsrActLyRows (live 60-day shape has no 364-day history)', () => {
+  it('post-pause days (no own LY, no manual gc) get their guest-count LY from qsrActLyRows; consumer reads it', () => {
+    const ds = {
+      qsrActSummaryRows: [{ loc: '7', date: d('2026-12-01'), gc: 1100 }, { loc: '7', date: d('2026-12-02'), gc: 1150 }],   // fallback-tier rows: no lyGc
+      qsrActLyRows: [{ loc: '7', date: d('2025-12-02'), gc: 1000 }, { loc: '7', date: d('2025-12-03'), gc: 1000 }],
+    };
+    const out = buildReviewActuals(ds, ['7'], { s: '2026-12-01', e: '2026-12-02' });
+    expect(out.gcVsLY).toBeCloseTo(2250 / 2000 - 1, 9);
+    // without the shadow rows the same ds has no GC LY at all (the pre-fix live behaviour)
+    expect(buildReviewActuals({ qsrActSummaryRows: ds.qsrActSummaryRows }, ['7'], { s: '2026-12-01', e: '2026-12-02' }).gcVsLY).toBeNull();
+  });
+
+  it('a partial own lyGc (the 2026-11-17 shape) is overridden by the shadow for GC too', () => {
+    const ds = {
+      qsrActSummaryRows: [{ loc: '7', date: d('2026-12-01'), gc: 1100, lyGc: 300 }],
+      qsrActLyRows: [{ loc: '7', date: d('2025-12-02'), gc: 1000 }],
+    };
+    expect(autoFirstDaily(ds, '7', { s: d('2026-12-01'), e: d('2026-12-01') }, 'gc').lyByDate['2026-12-01']).toBe(1000);
+  });
+
+  it('vs-ly demands the lazy fill (and the source is a registered lazy source)', () => {
+    _resetLazyFillForTests();
+    let loads = 0, setDsCalls = 0;
+    configureLazyFill({ setDs: () => { setDsCalls++; }, loaders: { qsrActLyRows: () => { loads++; return Promise.resolve([]); } } });
+    matchedVsLY({}, ['7'], range, 'gc'); matchedVsLY({}, ['7'], range, 'sales');
+    expect(loads).toBe(1);   // one fetch per session, however many calls
+    _resetLazyFillForTests();
+  });
+});
