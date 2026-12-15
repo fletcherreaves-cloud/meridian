@@ -144,7 +144,7 @@ describe('App.js wiring (structural: App has no mount precedent in this repo)', 
     expect(identity).toBeGreaterThan(-1);
     expect(timeOff).toBeGreaterThan(identity);
     expect(setup).toBeGreaterThan(timeOff);
-    expect(app).toContain('const accountSetupOnly = isRestrictedToAccountSetupOnly(seesPanel);');
+    expect(app).toContain('const accountSetupOnly = shouldRenderAccountSetupSplash({ sees: seesPanel, viewAsActive: !!(canViewAsRole && viewAsRole) });');
     expect(app).toMatch(/h\(AccountSetupPanel, \{ standalone: true, name: userName, email: userEmail, roleLabel: _setupRole\?\.label, roleColor: _setupRole\?\.color \}\)/);
     // the main shell's root return comes after the splash branch, so nothing below it (sidebar, Home, tours) is mounted for this viewer
     expect(app.indexOf("return div({className:'mf-app-root'")).toBeGreaterThan(setup);

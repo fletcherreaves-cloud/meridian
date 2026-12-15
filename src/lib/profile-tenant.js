@@ -88,9 +88,12 @@ export async function updateProfileAsAdmin(client, personId, patch) {
 export async function findProfileIdByEmail(client, email) {
   const e = String(email || '').trim().toLowerCase();
   if (!e) return null;
-  const { data, error } = await client.from('profiles').select('id').eq('email', e).maybeSingle();
-  if (error) return null;
-  return data?.id || null;
+  // A lookup that cannot run (offline, test double) is "no known profile": the invite then stages exactly as it always did.
+  try {
+    const { data, error } = await client.from('profiles').select('id').eq('email', e).maybeSingle();
+    if (error) return null;
+    return data?.id || null;
+  } catch { return null; }
 }
 
 // -> { existing:false } | { existing:true, id, error, tenantError, note }

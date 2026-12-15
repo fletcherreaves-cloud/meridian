@@ -61,7 +61,12 @@ function findButton(container, text) {
   return [...container.querySelectorAll('button')].find(b => b.textContent.trim() === text);
 }
 
-beforeEach(() => { vi.clearAllMocks(); });
+// v6.162: every invite surface first asks whether the email ALREADY has an account (then role/stores apply to it directly instead of
+// staging an invite nobody would read). These tests model a BRAND-NEW person, so that first lookup finds nothing; the profile appears
+// afterwards (the post-send poll the tests are about).
+let _profileLookups = 0;
+const firstLookupNull = (row) => Promise.resolve({ data: (_profileLookups++ === 0) ? null : row, error: null });
+beforeEach(() => { _profileLookups = 0; vi.clearAllMocks(); });
 
 describe('AddUserManuallyModal: Super Admin', () => {
   it('the Super Admin checkbox only appears once "Time Off Admin" is selected', async () => {
@@ -77,7 +82,7 @@ describe('AddUserManuallyModal: Super Admin', () => {
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'molly-id' }, error: null }) }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'molly-id' }) }) }),
             update: () => ({ eq: () => Promise.resolve({ error: null }) }),
           };
         }
@@ -104,7 +109,7 @@ describe('AddUserManuallyModal: Super Admin', () => {
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'x' }, error: null }) }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'x' }) }) }),
             update: () => ({ eq: () => Promise.resolve({ error: null }) }),
           };
         }
@@ -165,7 +170,7 @@ describe('RosterInviteModal: Account Access Type + Time Off Admin (previously mi
     vi.useFakeTimers();
     try {
       fromMock.mockImplementation((table) => {
-        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'pat-id' }, error: null }) }) }) };
+        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'pat-id' }) }) }) };
         throw new Error('unexpected table ' + table);
       });
       const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
@@ -187,7 +192,7 @@ describe('RosterInviteModal: Account Access Type + Time Off Admin (previously mi
     vi.useFakeTimers();
     try {
       fromMock.mockImplementation((table) => {
-        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'pat-id' }, error: null }) }) }) };
+        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'pat-id' }) }) }) };
         throw new Error('unexpected table ' + table);
       });
       const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
@@ -204,6 +209,6 @@ describe('RosterInviteModal: Account Access Type + Time Off Admin (previously mi
   it('a plain invite with neither option set never looks up the new profile at all (same as before this change)', async () => {
     const { container } = await mount(React.createElement(RosterInviteModal, { roster, onChanged: vi.fn(), onClose: vi.fn() }));
     await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(fromMock).not.toHaveBeenCalled();
+    expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the pre-send existing-account check -- no post-send profile polling
   });
 });

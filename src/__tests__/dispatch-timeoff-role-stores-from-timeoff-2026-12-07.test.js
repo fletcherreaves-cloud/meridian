@@ -80,7 +80,8 @@ describe('AdminUsersTab -- "Role & Stores" action (Time Off Super Admin only)', 
   it('opens the editor and saves role + accessible_locs to the SAME profiles fields admin.js writes', async () => {
     const admins = [{ personId: 'me-id', superAdmin: true }];
     const updateEq = vi.fn().mockResolvedValue({ error: null });
-    const update = vi.fn(() => ({ eq: updateEq }));
+    // v6.162: updateProfileAsAdmin selects the written row (a zero-row write is a failure), so the chain is update().eq().select().
+    const update = vi.fn(() => ({ eq: (...a) => { updateEq(...a); return { select: () => Promise.resolve({ data: [{ id: 'hugh-id' }], error: null }) }; } }));
     fromMock.mockImplementation((table) => {
       if (table === 'profiles') return { update };
       return {};
@@ -111,7 +112,7 @@ describe('AdminUsersTab -- "Role & Stores" action (Time Off Super Admin only)', 
   it('surfaces a real RLS failure plainly instead of swallowing it (a Time Off Admin whose own role is not literally "admin")', async () => {
     const admins = [{ personId: 'me-id', superAdmin: true }];
     fromMock.mockImplementation((table) => {
-      if (table === 'profiles') return { update: () => ({ eq: () => Promise.resolve({ error: { message: 'new row violates row-level security policy' } }) }) };
+      if (table === 'profiles') return { update: () => ({ eq: () => ({ select: () => Promise.resolve({ error: { message: 'new row violates row-level security policy' } }) }) }) };
       return {};
     });
     const profiles = [{ id: 'hugh-id', role: 'manager', accessible_locs: null }];

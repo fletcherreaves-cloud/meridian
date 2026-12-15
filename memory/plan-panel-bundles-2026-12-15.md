@@ -300,3 +300,33 @@ for a new sign-up is the database. Measured under real RLS (anon key + a signed-
    the splash branch return empty under RLS for such a profile (same tolerance the Time-Off-only shell has always relied on).
    Tests: `src/__tests__/dispatch-null-tenant-adoption-2026-12-16.test.js` (drives the REAL Admin > Users handler against an in-memory table that
    honours `.eq/.is/.select`; four mutations -- guard removed, adoption removed, sentinel ignored, raw update restored -- each fail it).
+
+**Review rework (v6.162, independent review of #2466 = REWORK; all addressed in the same PR).**
+- **Live fact (coordinator, measured):** profiles policies are `admin_write_profiles` (ALL, authenticated, `get_my_role()='admin'`, NO tenant
+  condition), `profiles_select_own` (`id = auth.uid() OR get_my_role()='admin'`) and `profiles: tenant read`. So a role=`admin` CAN read and update a
+  NULL-tenant profile and adoption needs no DB change. **Role `owner` has NO write policy on profiles (admin only)**: an owner-role account cannot
+  assign roles/stores/tenant, and the adoption UPDATE would match zero rows for them -- which is why the helper now treats a zero-row write as a
+  failure to surface, not success. The repo's `schema-multitenant-phase2-rls.sql` is NOT what is live.
+- **Fail-closed sign-up role.** A tenant-less sign-up cannot read `org_config`, so roles fall back to `DEFAULT_ROLES`, which used to carry no
+  `enabledBundles`: a manager there saw 83 panels including Time Off and the splash never showed (reviewer-measured). Now `DEFAULT_ROLES.manager`
+  carries `enabledBundles:['B24']` (the one exception to "DEFAULT_ROLES carry none"; the legacy-parity tests strip it from their LEGACY baseline), and
+  `reconcileSignupRoleBundles` (in `normalizeOrgRoles`/`getOrgRoles`/`syncOrgRolesFromSupabase`) brings a persisted manager with NO `enabledBundles`
+  or the superseded B3+B16 pair to `['B24']` on every load. A manager an admin deliberately gave other bundles is left alone. A signed-in user whose
+  profile read succeeded but returned no row now fails closed to `manager` (splash) instead of the local-dev 'admin' default
+  (`roleAfterProfileRead`); an ERRORED read (outage) keeps the current role. `identityResolved` already blocked any shell until the profile + overrides
+  settled, so there is no legacy flash.
+- **Adoption is verified.** `updateProfileAsAdmin` selects the written row (zero rows = error), and `adoptNullTenant` RE-READS `tenant_id` after
+  the write; a person still tenant-less is reported as `tenantError` (never success). An admin whose own tenant is NULL cannot adopt anyone and says so.
+- **More assignment paths adopt the tenant:** `savePanelAccessOverride`/`savePanelAccessOverridesBatch` (user scope; includes the Time Off only
+  lockdown) and `grantTimeOffAdmin` -- a tenant-less person cannot read their own overrides or admin grant. Invites for an email that ALREADY has a
+  profile (Admin invite wizard, Time Off Add User Manually and `sendRosterInvite`, Bulk Import's non-profile rows) apply role/stores/position tag to
+  that profile via `applyInviteToExistingProfile` instead of staging a `pending_invites` row `handle_new_user()` will never consume, and the UI no
+  longer says "locked in" for them. A brand-new email still stages as before.
+- **Zero-store sentinel hygiene.** Users list ("0 stores -- none assigned yet"), person card, `LocationsEditorModal` (sentinel seeds no checkbox;
+  footer "0 stores selected"), `locsToPersist` (never persists the sentinel beside real stores; an EMPTY save of a zero-store person stays zero-store
+  instead of becoming NULL = ALL stores), Time Off `RoleStoresEditModal` (a real role with no stores needs an explicit confirm; the sentinel is kept,
+  never widened), bulk-onboarding `locsLabel`, profile-dedup `sameStore`, and Time Off's single-store resolvers all read it as zero stores.
+- **View-as trap.** `shouldRenderAccountSetupSplash({sees, viewAsActive})` (panel-registry.js) is the whole App.js decision, exported and tested with
+  real inputs; an admin/owner previewing "View as Manager" gets the normal shell (with its exit), never the exit-less splash.
+- **Known limits:** `grantTimeOffAdmin` is pinned structurally (it uses the module-private client, so not injectable). The migration script still
+  keeps a raw-persisted manager that carries B3+B16 "as is" when run; the load-time normalization covers the app side without a DB write.
