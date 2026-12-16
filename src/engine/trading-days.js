@@ -85,3 +85,35 @@ export function comparableRange(curStart, curEnd, { basis = 'ly', yearsBack = 1 
   }
   return { start: curStart, end: curEnd, days, aligned: false, method: 'calendar-ok', note: 'no basis alignment applied' };
 }
+
+// ── Which last-year dates a window compares against (owner rule, 2026-12-16) ─────────────────────────────────
+// "For 7, 14, 21 and 28 day and eom reporting you should always use Calendar date for comparison. Any other mix
+// of dates gets trading day comps." So:
+//   • a 7 / 14 / 21 / 28-day window, or a month / month-to-date / month-end window (starts on the 1st, or ends
+//     on the last day of its month)  -> 'calendar': the SAME calendar dates one year earlier;
+//   • anything else (a custom range)  -> 'trading': 364 days back, the same weekdays.
+// This is deliberately NOT comparableRange() above, which shifts a whole-week window by 364 days too and calls it
+// "calendar-ok" -- under the 2026-12-16 rule a 14-day window is a calendar comparison, full stop.
+export const CALENDAR_WINDOW_DAYS = [7, 14, 21, 28];
+export function lyBasisForRange(start, end) {
+  const a = toLocal(start), b = toLocal(end);
+  if (!a || !b || b < a) return 'trading';
+  const n = rangeDays(start, end);
+  if (CALENDAR_WINDOW_DAYS.includes(n)) return 'calendar';
+  if (a.getDate() === 1) return 'calendar';                                   // a month, or month-to-date
+  if (new Date(b.getFullYear(), b.getMonth(), b.getDate() + 1).getDate() === 1) return 'calendar';   // ends on the month's last day
+  return 'trading';
+}
+// One calendar date -> its last-year date for a basis ('calendar': same month/day a year back, no Date arithmetic so no
+// DST/timezone drift, Feb 29 -> Feb 28; 'trading': 364 days back).
+export function lyDateFor(day, basis = 'calendar') {
+  const d = toLocal(day); if (!d) return null;
+  if (basis === 'trading') return shiftDays(day, -364);
+  const y = d.getFullYear() - 1, m = d.getMonth(), dd = d.getDate();
+  return fmt(new Date(y, m, m === 1 && dd === 29 ? 28 : dd));
+}
+// The LY range for a window under the rule: { start, end, basis }.
+export function lyRangeFor(start, end) {
+  const basis = lyBasisForRange(start, end);
+  return { start: lyDateFor(start, basis), end: lyDateFor(end, basis), basis };
+}

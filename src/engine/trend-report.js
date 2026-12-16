@@ -12,7 +12,8 @@
 // primitives Trend Explorer, Signals and the At-A-Glance tiles already read for these fields.
 import { metricRate, metricSeries, metricDirection, metricSumRatio } from './metric-source.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
-import { locsForWindow, unpadLoc } from '../constants.js';
+import { locsForWindow, unpadLoc, isStoreActiveInWindow, FALLBACK_STORE_OPEN_DATES } from '../constants.js';
+import { lyBasisForRange, lyDateFor } from './trading-days.js';
 
 const _iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 
@@ -272,6 +273,10 @@ export function shiftYearBack(dateISO) {
   return `${y - 1}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
+// LY date for a basis (owner rule 2026-12-16, see trading-days.js lyBasisForRange): 'calendar' = same month/day a year back,
+// 'trading' = 364 days back. Default everywhere is calendar, which is what every Email Summary window (month / MTD) is.
+function _lyShift(dateISO, basis) { return basis === 'trading' ? lyDateFor(dateISO, 'trading') : shiftYearBack(dateISO); }
+
 function sumFieldInRange(rows, locs, range, field) {
   const locSet = new Set(locs.map(String));
   let sum = 0, n = 0;
@@ -287,8 +292,8 @@ function sumFieldInRange(rows, locs, range, field) {
 // month/day span shifted back one year, both summed independently from real per-day rows
 // (never a `ly_*` shadow field). Absence is honest: null when either side has no data at all,
 // or the LY side sums to <= 0 (nothing to divide by) -- never a fabricated 0%.
-export function periodRealComp(rows, locs, range, field) {
-  const lyRange = { s: shiftYearBack(range.s), e: shiftYearBack(range.e) };
+export function periodRealComp(rows, locs, range, field, basis = 'calendar') {
+  const lyRange = { s: _lyShift(range.s, basis), e: _lyShift(range.e, basis) };
   const cur = sumFieldInRange(rows, locs, range, field);
   const ly = sumFieldInRange(rows, locs, lyRange, field);
   if (!cur.n || !ly.n || ly.sum <= 0) return null;
@@ -335,8 +340,8 @@ export function periodRealComp(rows, locs, range, field) {
 //   noCurLocs -- stores with last-year data but NO current data in the window (closed)
 //   excludedDays/excludedCur -- current-side store-days (and their $/GC) left out as non-comparable
 //   all -- periodRealComp's all-stores comp for the same range, unchanged, or null
-export function periodComparableComp(rows, locs, range, field) {
-  const lyRange = { s: shiftYearBack(range.s), e: shiftYearBack(range.e) };
+export function periodComparableComp(rows, locs, range, field, basis = 'calendar') {
+  const lyRange = { s: _lyShift(range.s, basis), e: _lyShift(range.e, basis) };
   const locSet = new Set((locs || []).map(String));
   const curBy = {}, lyBy = {};
   for (const r of (rows || [])) {
@@ -357,7 +362,7 @@ export function periodComparableComp(rows, locs, range, field) {
       const v = curBy[L][d];
       if (!(v > 0)) continue;
       hasCur = true;
-      const l = lyBy[L] ? lyBy[L][shiftYearBack(d)] : null;
+      const l = lyBy[L] ? lyBy[L][_lyShift(d, basis)] : null;
       if (l > 0) { cur += v; ly += l; days++; hasMatch = true; }
       else { excludedDays++; excludedCur += v; }
     }
@@ -369,11 +374,115 @@ export function periodComparableComp(rows, locs, range, field) {
     const hasCur = curBy[L] && Object.keys(curBy[L]).some(d => curBy[L][d] > 0);
     if (hasLy && !hasCur) noCurLocs.push(L);
   }
-  const all = periodRealComp(rows, locs, range, field);
+  const all = periodRealComp(rows, locs, range, field, basis);
   return {
     cur, ly, pct: days > 0 && ly > 0 ? (cur - ly) / ly : null, days, stores: matchedStores.size,
     noLyLocs: noLyLocs.sort(), noCurLocs: noCurLocs.sort(), excludedDays, excludedCur, all,
   };
+}
+
+// ── Settled store-day overlay (owner ask 2026-12-16: "Make it match please. You actually have the data to do so.") ──
+// The Email Summary's Sales/GC comps used to be built only from qsr_daily_activity_rollup (+ the post-pause
+// dar_rows/LifeLenz tail). Measured against the owner's own QSRSoft/Operations Report figures (Sep 1.39 / -2.51,
+// Nov 2.42 / -1.30, Dec 1-14 6.36 / 2.02 ... all 24 Sales/GC cells) that stream is not the report: the DAR is a
+// vendor/hour-boundary rollup. Two stores of the report's OWN numbers are in the database and they reproduce all 24
+// cells exactly:
+//   ops  = ops_sales_daily  (Operations Report Sales sheet: Product Sales / STW GC + the report's LY columns;
+//          Nov 1 -> the newest daily upload)
+//   mix  = qsr_sales_mix    (QSRSoft API pull: product_sales_amt, gross_sales_qty = STW GC, ly_* columns;
+//          measured: gross_sales_qty equals sales_ledger_daily.gc on 1,647 of 1,647 Sep-Oct store-days and the DAR
+//          rollup's product sales differs on 79 of them; paused after 2026-11-16 with the other credential pulls)
+// Per (store, date, field) the FIRST of ops, mix that has a real value (> 0) replaces the DAR stream's value;
+// everything else stays as the stream had it, so a day neither report holds (the tail past the last upload) still
+// comes from the DAR chain.
+// LAST-YEAR side. Owner rule 2026-12-16 -- 7/14/21/28-day and month reporting compares the SAME CALENDAR DATES last
+// year (any other date mix gets trading-day comps). The reports' LY columns are not all keyed that way: measured on
+// the stored ops rows, the November rows' LY column is the same calendar date (678 of 1,130 store-days equal the
+// 2025 rollup on that date), the December rows' column is the 364-day same-weekday date (288 of 350 equal it 364
+// days back, none on the calendar date), and store 18213's November column is 364-day while every other store's
+// is calendar. So each LY value is RE-KEYED to the 2025 date it actually describes -- found by majority vote against
+// the stream we already hold, per store per month (>= 3 agreeing days and a strict majority, otherwise that group's
+// LY is not used) -- and only then used as that date's actual. The 2025 rollup has real glitch days (store 37566 on
+// 2025-12-05: $13,926 / 1,190 vs the report's $12,973 / 1,111) and that is what this removes.
+// Pure; returns the SAME array when there is nothing to overlay.
+function _addDaysISO(iso, n) {
+  const { y, m, d } = _parseISODate(iso);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
+}
+const _dKey = (r) => (r.date instanceof Date ? _iso(r.date) : String(r.date).slice(0, 10));
+const _lKey = (l) => String(parseInt(l, 10));
+const _near = (a, b) => a != null && b != null && Math.abs(a - b) <= Math.max(5, 0.005 * Math.abs(a));
+
+// The date (relative to a TY date) each (store, month)'s LY column describes: 'cal' | 't364' | absent (unknown).
+export function lyAlignments(srcRows, chainSales) {
+  const votes = new Map();
+  for (const o of srcRows || []) {
+    if (!(o && o.salesLy > 0 && o.date)) continue;
+    const loc = _lKey(o.loc), d = String(o.date).slice(0, 10), g = loc + '|' + d.slice(0, 7);
+    const v = votes.get(g) || { cal: 0, t364: 0 }; votes.set(g, v);
+    if (_near(o.salesLy, chainSales.get(loc + '|' + shiftYearBack(d)))) v.cal++;
+    if (_near(o.salesLy, chainSales.get(loc + '|' + _addDaysISO(d, -364)))) v.t364++;
+  }
+  const out = new Map();
+  for (const [g, v] of votes) {
+    if (v.cal >= 3 && v.cal > v.t364) out.set(g, 'cal');
+    else if (v.t364 >= 3 && v.t364 > v.cal) out.set(g, 't364');
+  }
+  return out;
+}
+
+// settled = { ops:[{loc,date,sales,salesLy,gc,gcLy}], mix:[same shape] } (ISO dates, unpadded or padded loc)
+export function applySettledRows(actRows, settled, periods) {
+  if (!settled) return actRows;
+  const sources = [settled.ops || [], settled.mix || []];
+  if (!sources.some(a => a.length)) return actRows;
+  const rows = actRows || [];
+  const inAny = (d, side) => (periods || []).some(p => (side === 'ty'
+    ? d >= p.s && d <= p.e
+    : (() => { const b = lyBasisForRange(p.s, p.e); return d >= _lyShift(p.s, b) && d <= _lyShift(p.e, b); })()));
+  const chainSales = new Map();
+  for (const r of rows) { if (r && r.sales != null && r.date) { const k = _lKey(r.loc) + '|' + _dKey(r); chainSales.set(k, (chainSales.get(k) || 0) + r.sales); } }
+  const ov = new Map();   // loc|date -> { sales?, gc? }
+  const put = (loc, d, f, v) => {
+    if (!(v > 0)) return;
+    const k = _lKey(loc) + '|' + d, cur = ov.get(k) || {};
+    if (cur[f] != null) return;                // a higher-precedence source already set this (date, field)
+    cur[f] = v; ov.set(k, cur);
+  };
+  // precedence: every source's TY first, then every source's re-keyed LY (a TY actual is never replaced by an LY echo)
+  for (const src of sources) for (const o of src) {
+    if (!o || !o.date) continue;
+    const d = String(o.date).slice(0, 10);
+    if (inAny(d, 'ty')) { put(o.loc, d, 'sales', o.sales); put(o.loc, d, 'gc', o.gc); }
+  }
+  for (const src of sources) {
+    const align = lyAlignments(src, chainSales);
+    for (const o of src) {
+      if (!o || !o.date) continue;
+      const d = String(o.date).slice(0, 10), a = align.get(_lKey(o.loc) + '|' + d.slice(0, 7));
+      if (!a) continue;
+      const ld = a === 'cal' ? shiftYearBack(d) : _addDaysISO(d, -364);
+      if (!inAny(ld, 'ly')) continue;
+      put(o.loc, ld, 'sales', o.salesLy); put(o.loc, ld, 'gc', o.gcLy);
+    }
+  }
+  if (!ov.size) return rows;
+  const done = new Set(), out = [];
+  for (const r of rows) {
+    if (!r || !r.date) { out.push(r); continue; }
+    const k = _lKey(r.loc) + '|' + _dKey(r), o = ov.get(k);
+    if (!o) { out.push(r); continue; }
+    if (done.has(k)) continue;                 // duplicate stream rows for an overridden store-day: one settled row replaces them all
+    done.add(k);
+    out.push({ ...r, sales: o.sales != null ? o.sales : r.sales, gc: o.gc != null ? o.gc : r.gc, _settled: true });
+  }
+  for (const [k, o] of ov) {
+    if (done.has(k)) continue;
+    const [loc, d] = k.split('|');
+    out.push({ loc, date: new Date(d + 'T00:00:00'), sales: o.sales != null ? o.sales : null, gc: o.gc != null ? o.gc : null, _settled: true });
+  }
+  return out;
 }
 
 // Signed percent for a comp ("+0.20%" / "-3.26%"), 2 decimals like fmtTrendValue's pct. A comp is
@@ -381,7 +490,9 @@ export function periodComparableComp(rows, locs, range, field) {
 export function fmtCompPct(v) {
   if (v == null || isNaN(v)) return '—';
   const p = v * 100;
-  return (p > 0 ? '+' : '') + p.toFixed(2) + '%';
+  const t = p.toFixed(2);
+  if (Number(t) === 0) return '0.00%';          // never "-0.00%" / "+0.00%": a flat comp has no sign
+  return (p > 0 ? '+' : '') + t + '%';
 }
 
 // The one-line, plain-words second line under a comp headline: the all-stores figure (so it still
@@ -393,6 +504,14 @@ export function allStoresCompLine(comp) {
   if (comp.noLyLocs.length) bits.push(`${comp.noLyLocs.length} without last-year`);
   if (comp.noCurLocs.length) bits.push(`${comp.noCurLocs.length} with no sales this year`);
   return `All stores${bits.length ? ' (incl. ' + bits.join(', ') + ')' : ''}: ${fmtCompPct(comp.all.pct)}`;
+}
+
+// Second line under the all-stores headline (owner 2026-12-16 made all-stores the headline; the comparable-store
+// comp it replaced stays visible): "Comparable stores (N without last-year excluded): +0.19%".
+export function comparableCompLine(comp) {
+  if (!comp || comp.pct == null) return null;
+  const n = (comp.noLyLocs ? comp.noLyLocs.length : 0);
+  return `Comparable stores${n ? ' (' + n + ' without last-year left out)' : ''}: ${fmtCompPct(comp.pct)}`;
 }
 
 // `asOf` may be a Date (what lastClosedBusinessDay() returns) or a 'YYYY-MM-DD' string (what the
@@ -492,31 +611,53 @@ export function scopeSummaryPeriods(asOf = lastClosedBusinessDay()) {
 export function computeScopeSummary(ds, actRows, activeLocs, periods, extra) {
   const laborMetric = findTrendMetric('laborPct');
   const fobMetric = findTrendMetric('fobPct');
+  // Settled store-day overlay (ops_sales_daily / ledger GC / re-keyed ops LY / labor_rows LY sales) -- see
+  // applySettledRows. A no-op (same array) when extra.settled is absent, so every other caller is unchanged.
+  const rows = applySettledRows(actRows, extra && extra.settled, periods);
+  // Labor % / FOB % divide by the SAME sales the comps use. When the overlay changed the stream, hand the rate metrics the
+  // overlaid rows too, so a labor-$ numerator is never divided by a DAR glitch-day denominator the report disagrees with
+  // (Sep/Oct: crew labor $ / report product sales reproduces the owner's 21.78 / 21.37 / 23.02 exactly).
+  const rateDs = rows !== actRows ? { ...ds, qsrActSummaryRows: rows } : ds;
+  // A store that had not opened by a period's end is not part of that period (owner 2026-12-16: "for September and October, make
+  // sure 44689 not showing"). Explicit open dates (constants FALLBACK_STORE_OPEN_DATES, overridden by settings.storeOpenDates), not a
+  // guess from which rows exist: a stray early row must not smuggle a store into a month it had not opened.
+  const openDates = { ...FALLBACK_STORE_OPEN_DATES, ...((extra && extra.openDates) || {}) };
   return periods.map(period => {
     const range = { s: period.s, e: period.e };
-    // A comp has TWO legs: a closed store that traded in the window (this-year leg) OR in the same dates last year
-    // (LY leg -- old Lindsay's December LY dollars are in the Operations Report's LY column even though it has no
-    // December sales). Either way it is part of the all-stores line, so widen with both windows.
-    const lyS = shiftYearBack(period.s), lyE = shiftYearBack(period.e);
-    const locs = locsForWindow(
-      locsForWindow(activeLocs, extra && extra.closedLocs, period.s, period.e, extra && extra.lifecycle, extra && extra.openDates),
-      extra && extra.closedLocs, lyS, lyE, extra && extra.lifecycle, extra && extra.openDates);
-    // Headline = COMPARABLE-store comp (periodComparableComp); the all-stores comp rides along as
-    // salesAllPct/gcAllPct + a ready-made plain-words line (salesAllLine/gcAllLine) so the view,
-    // CSV and print all say the same thing. salesComp/gcComp keep the full detail for drill-down.
-    const salesComp = periodComparableComp(actRows, locs, range, 'sales');
-    const gcComp = periodComparableComp(actRows, locs, range, 'gc');
+    // A store that closed mid-window still traded part of it, so it is widened in for any period that overlaps its
+    // trading days (constants.js locsForWindow: November includes 18213 -- closed 2026-11-10 -- December does not).
+    // Owner 2026-12-16: "November 18213 closed, so 28 stores org wide and 21 for OK ... December, drop 18213." The
+    // old second widening (for the SAME dates last year) is gone: it kept a closed store's last-year dollars in the
+    // denominator after it stopped trading, which is exactly what made December read +4.20 against the report.
+    const widened = locsForWindow(activeLocs, extra && extra.closedLocs, period.s, period.e, extra && extra.lifecycle, openDates);
+    const locs = widened.filter(l => isStoreActiveInWindow(l, period.s, period.e, extra && extra.lifecycle, openDates));
+    // HEADLINE = ALL stores in the set (this period's total vs the same CALENDAR dates last year), which is the
+    // figure the Operations Report prints; the comparable-store comp (a store-day counts only when it has real
+    // sales both years) rides along as the labeled second line. salesComp/gcComp keep the full detail.
+    const lyBasis = lyBasisForRange(period.s, period.e);   // 'calendar' for every month / MTD / 7-14-21-28-day window
+    const salesComp = periodComparableComp(rows, locs, range, 'sales', lyBasis);
+    const gcComp = periodComparableComp(rows, locs, range, 'gc', lyBasis);
+    const trading = new Set();
+    for (const r of rows || []) {
+      if (!r || !(r.sales > 0) || !r.date) continue;
+      const d = _dKey(r);
+      if (d >= range.s && d <= range.e && locs.some(l => _lKey(l) === _lKey(r.loc))) trading.add(_lKey(r.loc));
+    }
     return {
       ...period,
-      salesPct: salesComp.pct,
-      gcPct: gcComp.pct,
+      lyBasis,
+      salesPct: salesComp.all ? salesComp.all.pct : null,
+      gcPct: gcComp.all ? gcComp.all.pct : null,
       salesAllPct: salesComp.all ? salesComp.all.pct : null,
       gcAllPct: gcComp.all ? gcComp.all.pct : null,
-      salesAllLine: allStoresCompLine(salesComp),
-      gcAllLine: allStoresCompLine(gcComp),
+      salesComparablePct: salesComp.pct,
+      gcComparablePct: gcComp.pct,
+      salesCompLine: comparableCompLine(salesComp),
+      gcCompLine: comparableCompLine(gcComp),
+      storeCount: trading.size,
       salesComp, gcComp,
-      laborPct: periodValue(ds, locs, range, laborMetric),
-      fobPct: periodValue(ds, locs, range, fobMetric),
+      laborPct: periodValue(rateDs, locs, range, laborMetric),
+      fobPct: periodValue(rateDs, locs, range, fobMetric),
     };
   });
 }
