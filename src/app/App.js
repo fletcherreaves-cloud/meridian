@@ -407,6 +407,7 @@ const FormsCompletionPanel = lazyPanel(() => import('../views/forms-panel.js').t
 const FormsReviewsPanel = lazyPanel(() => import('../views/forms-reviews-panel.js').then(m => ({ default: m.FormsReviewsPanel })), 'forms-reviews');
 const SquadleChecklistPanel = lazyPanel(() => import('../views/squadle-checklist-panel.js').then(m => ({ default: m.SquadleChecklistPanel })), 'squadle-checklist');
 const QuickCapturePanel = lazyPanel(() => import('../views/quick-capture.js').then(m => ({ default: m.QuickCapturePanel })), 'quick-capture');
+const AccountSetupPanel = lazyPanel(() => import('../views/account-setup.js').then(m => ({ default: m.AccountSetupPanel })), 'account-setup');
 const RoleExplainerPanel = lazyPanel(() => import('../views/role-explainer.js').then(m => ({ default: m.RoleExplainerPanel })), 'role-explainer');
 const LegalPanel = lazyPanel(() => import('../views/legal.js').then(m => ({ default: m.LegalPanel })), 'legal');
 import { computeInsights } from '../engine/insights.js';
@@ -431,7 +432,7 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
 import { DatePicker, AppSidebar, AppTopbar } from '../app/shell.js';
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
-import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly } from './panel-registry.js';
+import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly, shouldRenderAccountSetupSplash, roleAfterProfileRead } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
 import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../components/ModalShell.js';
 import { TimeOffAnnouncementGate } from '../features/time-off-announcement-gate.js';
@@ -2044,6 +2045,7 @@ function App() {
   // ever paints before the real answer is known.
   const [identityResolved,    setIdentityResolved]    = useState(!supabase);
   const [userName,            setUserName]            = useState('');
+  const [userEmail,           setUserEmail]           = useState('');   // same profile fetch as userName (no new read) -- for the Account Setup splash
   // The signed-in profile's own store-scope list (RLS `accessible_locs`, single source per
   // CLAUDE.md's RBAC section) — fetched alongside role/name below and handed to panels that need
   // to resolve "the current user's own store(s)" client-side (e.g. eom-dashboard.js's GM default
@@ -2708,13 +2710,22 @@ function App() {
         });
       }).catch(()=>{});
     // Fetch the logged-in user's role from their Supabase profile
+    // Fail closed (v6.166): the local-dev 'admin' default of userRole only survives on localhost (AuthGate bypasses auth there). On a
+    // real host, a signed-in user whose profile read errors or throws must not be left on it.
+    const _isLocalhost = typeof window !== 'undefined' && window.location.hostname === 'localhost';
+    let _roleResolved = false;
     supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!user) { setIdentityResolved(true); return; }
+      // supabase-js getUser() does NOT throw for an AuthError (session missing, revoked/invalid JWT, a retryable network error): it
+      // resolves { user: null, error }. Leaving userRole on its local-dev 'admin' default here painted the full admin shell + Home
+      // for a signed-in session (an uninvited sign-up included) on a network blip. A real host fails closed to the sign-up role;
+      // AuthGate already keeps a genuinely signed-out visitor out, and localhost keeps its dev bypass.
+      if (!user) { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); return; }
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
       supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
-        .then(({ data }) => {
+        .then(({ data, error: profErr }) => {
           setUserName(data?.name || data?.email || user.email || '');
+          setUserEmail(data?.email || user.email || '');
           setAccessibleLocs(Array.isArray(data?.accessible_locs) && data.accessible_locs.length ? data.accessible_locs : null);
           setIsDeveloper(!!data?.is_developer);
           // Panel access overrides (dispatch 2026-12-06) -- loaded here, not in the mount-time
@@ -2735,7 +2746,11 @@ function App() {
           // unrestricted).
           const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
             .then(setPanelAccessOverrides).catch(()=>{});
+          // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
+          // local-dev 'admin' default; an errored read (outage) fails closed to the sign-up role too, except on localhost. See roleAfterProfileRead.
+          if (!data?.role) setUserRole(roleAfterProfileRead({ data, error: profErr, current: 'admin', localhost: _isLocalhost }));
           if (data?.role) {
+            _roleResolved = true;
             setUserRole(data.role);
             // Contact directory (2026-12-15) -- the real GM/supervisor/operator addresses live in the
             // admin-only org_contact_directory table, not in the repo. Loaded with THIS user's own
@@ -2772,9 +2787,9 @@ function App() {
           }
           return overridesLoaded;
         })
-        .catch(() => {})
+        .catch(() => { if (!_roleResolved) setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); })
         .finally(() => setIdentityResolved(true));
-    }).catch(() => setIdentityResolved(true));
+    }).catch(() => { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); });
     // ── Auto-ingest pending QSRSoft reports ───────────────────────────────────
     // Check for files uploaded by the Gmail poller (pending_reports table).
     // Per-device tracking via localStorage: the global 'processed' flag is only
@@ -5585,6 +5600,10 @@ function App() {
   // the render-branch site below, so it reads as one more fact about this signed-in user's
   // access, the same place orgRoles/globalDisabledPanels/panelAccessOverrides already resolve.
   const timeOffOnlyRestricted = isRestrictedToTimeOffOnly(seesPanel);
+  // A brand-new sign-up (role `manager`, bundle B24 only) can see exactly the Account Setup splash and nothing else. Computed
+  // here beside timeOffOnlyRestricted, checked just AFTER it below (a per-person Time Off ALLOW keeps that person on the Time
+  // Off shell, as today).
+  const accountSetupOnly = shouldRenderAccountSetupSplash({ sees: seesPanel, viewAsActive: !!(canViewAsRole && viewAsRole), roleId: effectiveRole });
 
   // Route-panel permission guard (Panel Readiness triage, 2026-12-13) — every routePanel===
   // render site below is gated at the CLICK path (onOpenModal's perm(...)&&goRoute(...)), but
@@ -5732,30 +5751,6 @@ function App() {
     routePanelLabel: routePanel ? (PANEL_BY_ID[routePanel]?.label||null) : null,
   };
 
-  // ?quickupload=1 — see the QuickUploadView import's comment + the early-return block below.
-  const quickUploadMode = new URLSearchParams(typeof location!=='undefined'?location.search:'').get('quickupload')==='1';
-
-  // Quick Upload (?quickupload=1) — a dedicated, low-chrome screen meant to be pinned to an
-  // iPhone home screen (Share → Add to Home Screen) for one-tap-after-launch uploads, since iOS
-  // Safari has no Web Share Target API to hook into (v5.816's finding). Still goes through the
-  // normal AuthGate login above — this is the SAME handleFiles pipeline and SAME
-  // UploadSummaryModal confirmation the full dashboard's sidebar "Load" button uses, just
-  // without the rest of the dashboard mounted. Checked after every hook above is declared, so
-  // this early return never skips a hook.
-  if (quickUploadMode) {
-    return React.createElement(React.Fragment, null,
-      h(QuickUploadView, {
-        loadMsg,
-        onFiles: handleFiles,
-        onExitToFullApp: () => {
-          const u = new URL(location.href);
-          u.searchParams.delete('quickupload');
-          location.href = u.toString();
-        },
-      }),
-      uploadReport && h(UploadSummaryModal, { report: uploadReport, onClose: () => setUploadReport(null) }),
-    );
-  }
 
   // Identity gate (owner-reported 2026-12-06, "flashed entire site before rendering") — renders
   // neither real shell below until identityResolved (declared alongside userRole above) is true.
@@ -5783,7 +5778,9 @@ function App() {
   // (resolveAnnouncementAudience), so by construction only an eligible person's userId can ever
   // have a pending row here at all; an admin/owner (excluded from that roster) simply never gets
   // one unless also individually targeted.
-  if (pendingTimeOffAnnouncements.length) {
+  // `!accountSetupOnly`: a sign-up who has been adopted into the tenant but not yet assigned a role is in the Time Off eligible roster
+  // (manager is an eligible role), so a pending announcement would otherwise put the Time Off modal in front of the splash.
+  if (pendingTimeOffAnnouncements.length && !accountSetupOnly) {
     return h(TimeOffAnnouncementGate, {
       announcements: pendingTimeOffAnnouncements,
       onAcknowledged: (readId) => setPendingTimeOffAnnouncements(prev => prev.filter(a => a.readId !== readId)),
@@ -5797,7 +5794,7 @@ function App() {
   // Off panel directly, with no RoutePanelShell chrome (there is nothing else to "go back" to —
   // Time Off's own internal tabs are this person's whole navigation by definition) and no
   // sidebar at all. Checked after every hook above is declared, same hook-safety reasoning as
-  // the quickUploadMode early return just above, so this never skips a hook either.
+  // the identity gate above, so this never skips a hook either.
   // timeOffOnlyRestricted is false for every real existing user today (see its own definition,
   // above, and panel-registry.js's isRestrictedToTimeOffOnly) — this branch is inert until a
   // real restriction row exists; src/__tests__/dispatch-minimal-timeoff-shell-2026-12-06.test.js
@@ -5818,6 +5815,43 @@ function App() {
     // one prop is the entire remaining integration step on this side.
     return h(MinimalTimeOffShell, { perm, seesPanel, onOpenModal: () => {} },
       h(TimeOffPanel, { onClose: () => {}, initialApprovalRequestId: timeOffReqId, viewAsRole, viewAsScope }),
+    );
+  }
+
+  // Account Setup splash (owner 2026-12-15) -- the landing for an account with no real role yet. Rendered INSTEAD of the
+  // sidebar/topbar/Home (no data tile, no store list, nothing to navigate to), so it also never falls through to the At A
+  // Glance default landing. Same hook-safety placement as the Time Off branch just above (after every hook, after the
+  // identity gate), and inert for every real role: only a role whose bundles hold nothing but B24 ever reaches it.
+  if (accountSetupOnly) {
+    const _setupRole = getRoleById(effectiveRole, orgRoles);
+    return h(AccountSetupPanel, { standalone: true, name: userName, email: userEmail, roleLabel: _setupRole?.label, roleColor: _setupRole?.color });
+  }
+
+  // Moved here (v6.166 review): ?quickupload=1 used to return BEFORE the identity gate and the Account Setup / Time-Off-only branches,
+  // so an uninvited sign-up or a Time-Off-only login could open the upload screen by URL. It is now reachable only by someone who
+  // already reached the real shell. Still after every hook, so it never skips one.
+  // ?quickupload=1 — see the QuickUploadView import's comment + the early-return block below.
+  const quickUploadMode = new URLSearchParams(typeof location!=='undefined'?location.search:'').get('quickupload')==='1';
+
+  // Quick Upload (?quickupload=1) — a dedicated, low-chrome screen meant to be pinned to an
+  // iPhone home screen (Share → Add to Home Screen) for one-tap-after-launch uploads, since iOS
+  // Safari has no Web Share Target API to hook into (v5.816's finding). Still goes through the
+  // normal AuthGate login above — this is the SAME handleFiles pipeline and SAME
+  // UploadSummaryModal confirmation the full dashboard's sidebar "Load" button uses, just
+  // without the rest of the dashboard mounted. Checked after every hook above is declared, so
+  // this early return never skips a hook.
+  if (quickUploadMode) {
+    return React.createElement(React.Fragment, null,
+      h(QuickUploadView, {
+        loadMsg,
+        onFiles: handleFiles,
+        onExitToFullApp: () => {
+          const u = new URL(location.href);
+          u.searchParams.delete('quickupload');
+          location.href = u.toString();
+        },
+      }),
+      uploadReport && h(UploadSummaryModal, { report: uploadReport, onClose: () => setUploadReport(null) }),
     );
   }
 
@@ -5983,6 +6017,8 @@ function App() {
         // No perm gate -- every role, including the top tier, can see what its own account is
         // set up for (fresh-eyes role audit, 2026-11-11, §4 Q11a).
         if(modal==='role-explainer') goRoute('role-explainer');
+        // account-setup: a preview for admin/owner (everyone else with it is already on the standalone splash). seesPanel, not perm: the panel has no perm key.
+        if(modal==='account-setup') seesPanel(PANEL_BY_ID['account-setup'])&&goRoute('account-setup');
         // No perm gate -- every account holder is bound by these terms, so every role must be
         // able to read them (bl-8, 2026-12-09).
         if(modal==='legal') goRoute('legal');
@@ -6627,6 +6663,7 @@ function App() {
       // seesPanel passed through (Panel Readiness triage, 2026-12-13) so "What You Can Do"
       // reflects real panel_access_overrides rows, not just the role template -- see
       // role-explainer.js's own header comment on `sees`.
+      routePanel==='account-setup'&&h(AccountSetupPanel,{name:userName,email:userEmail,roleLabel:getRoleById(effectiveRole,orgRoles)?.label,roleColor:getRoleById(effectiveRole,orgRoles)?.color,onClose:()=>goBack()}),
       routePanel==='role-explainer'&&h(RoleExplainerPanel,{userRole:effectiveRole,orgRoles,accessibleLocs,seesPanel,heldIds:globalDisabledPanels,onClose:()=>goBack()}),
       routePanel==='legal'&&h(LegalPanel,{onClose:()=>goBack()}),
       routePanel==='operator-summary'&&h(OperatorSummaryPanel,{stores:scopedStores,ds,settings,onClose:()=>goBack()}),

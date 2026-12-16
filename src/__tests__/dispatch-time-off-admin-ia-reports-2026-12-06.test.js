@@ -139,7 +139,13 @@ async function mount(el) {
   return { container, root };
 }
 
+// v6.166: every invite surface first asks whether the email ALREADY has an account (then role/stores apply to it directly instead of
+// staging an invite nobody would read). These tests model a BRAND-NEW person, so that first lookup finds nothing; the profile appears
+// afterwards (the post-send poll the tests are about).
+let _profileLookups = 0;
+const firstLookupNull = (row) => Promise.resolve({ data: (_profileLookups++ === 0) ? null : row, error: null });
 beforeEach(() => {
+  _profileLookups = 0;
   signInWithOtp.mockClear();
   stagePendingInvite.mockClear();
   stagePendingInvite.mockResolvedValue({ ok: true });
@@ -641,7 +647,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
     expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });
-    expect(fromMock).not.toHaveBeenCalled();
+    expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the pre-send existing-account check -- no post-send profile polling
     expect(container.textContent).toContain('Invite sent to newmgr@example.com');
     expect(container.textContent).toContain('locked in -- applied automatically the instant their account is created');
     expect(onChanged).toHaveBeenCalled();
@@ -717,8 +723,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -760,8 +766,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -786,8 +792,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -851,8 +857,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-admin-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-admin-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -880,8 +886,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-user-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-user-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -906,8 +912,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-admin-id2' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-admin-id2' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);

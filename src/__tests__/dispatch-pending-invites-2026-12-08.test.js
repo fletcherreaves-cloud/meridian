@@ -181,7 +181,8 @@ describe('RoleStoresEditModal -- position_tag field (owner ask 2026-12-08)', () 
   it('pre-fills from the real profile row and saves position_tag alongside role/accessible_locs', async () => {
     const updateMock = vi.fn().mockResolvedValue({ error: null });
     fromMock.mockImplementation((table) => {
-      if (table === 'profiles') return { update: (patch) => ({ eq: (col, val) => updateMock(patch, col, val) }) };
+      if (table === 'profiles') return { // v6.166: updateProfileAsAdmin selects the written row, so the chain is update().eq().select().
+        update: (patch) => ({ eq: (col, val) => { const r = updateMock(patch, col, val); return { select: () => Promise.resolve(r).then(x => (x && x.error) ? x : { data: [{ id: val }], error: null }) }; } }) };
       throw new Error('unexpected table ' + table);
     });
     const profiles = [{ id: 'u1', role: 'manager', accessible_locs: null, position_tag: 'AM' }];
