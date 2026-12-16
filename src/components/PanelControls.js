@@ -48,6 +48,14 @@ const _dstr = (d) => {
 // itself, so every existing caller of that shared list is unaffected.
 export const MTD_PRESET = { id: 'mtd', label: 'MTD', mtd: true };
 
+// Last completed month, whole: {id:'monthend', label:'Last month-end', monthEnd:true} resolves to
+// [1st, last day] of the most recent COMPLETE month as of the last closed business day (if that day is
+// itself a month-end, that month is complete and is the one returned). Additive and opt-in like
+// MTD_PRESET -- not in DATE_RANGE_PRESETS, so no existing caller changes. Added 2026-12-16 for
+// Performance Trends' Email Summary, whose range END anchors the month rows (a preliminary monthly email
+// wants "the month that just closed").
+export const MONTH_END_PRESET = { id: 'monthend', label: 'Last month-end', monthEnd: true };
+
 // Pure: preset id -> {s,e} ISO date strings, trailing N days ending on the last CLOSED
 // business day — never a naive "yesterday" (that misses the 4am ABC cutover: between
 // midnight and 4am, yesterday's calendar date is still today's still-filling business day)
@@ -66,6 +74,11 @@ export function resolveDatePreset(presetId, presets = DATE_RANGE_PRESETS, today 
   if (preset.mtd) {
     const s = new Date(e.getFullYear(), e.getMonth(), 1);
     return { id: presetId, s: _dstr(s), e: _dstr(e) };
+  }
+  if (preset.monthEnd) {
+    const eom = new Date(e.getFullYear(), e.getMonth() + 1, 0);
+    const end = e.getDate() === eom.getDate() ? e : new Date(e.getFullYear(), e.getMonth(), 0);
+    return { id: presetId, s: _dstr(new Date(end.getFullYear(), end.getMonth(), 1)), e: _dstr(end) };
   }
   const s = new Date(e);
   s.setDate(s.getDate() - (preset.days - 1));
