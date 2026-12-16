@@ -2100,7 +2100,7 @@ function App() {
   // Developer-only diagnostics (load timer, build version, raw table names) -- card 10, 2026-12-15.
   // Follows the VIEW-AS sandbox: an admin previewing "GM" sees exactly the GM's chrome. See
   // src/lib/dev-detail.js for why this reuses canSeePipelineDetail rather than a new permission key.
-  const canSeeDevDetail = canSeeDevDetailFor({ userRole, isDeveloper, viewAsRole: canViewAsRole ? viewAsRole : null, effectiveRole });
+  const canSeeDevDetail = canSeeDevDetailFor({ userRole, isDeveloper, viewAsRole: canViewAsRole ? viewAsRole : null, effectiveRole, identityResolved });
   // Owner request 2026-11-08: "a way for me to select what patch or operator or store to
   // mimic... Tag @ would be awesome." viewAsRole alone only simulates the NAV/PANEL SHAPE for a
   // role -- an admin/owner's own ds is unrestricted, so "View as GM" with no further narrowing

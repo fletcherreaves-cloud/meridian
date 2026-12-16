@@ -1797,7 +1797,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
     // (hamburger, title, bell, settings, account -- always pinned, always fully visible); row 2 is
     // the working controls (SAGE, Log, scope pills, date range), which wrap further rather than
     // scroll. Desktop/tablet (>=768px) is byte-identical to before: one 44px row.
-    div({style:{...(isMb?{minHeight:44,flexWrap:'wrap',rowGap:2,padding:'3px 8px'}:{height:44,padding:'0 8px'}),
+    div({'data-app-topbar':true,style:{...(isMb?{minHeight:44,flexWrap:'wrap',rowGap:2,padding:'3px 8px'}:{height:44,padding:'0 8px'}),
     background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
     display:'flex',alignItems:'center',gap:isMb?4:12,flexShrink:0}},
 

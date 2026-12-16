@@ -101,6 +101,36 @@ describe('canSeeDevDetail -- who may see engineering diagnostics', () => {
   });
 });
 
+describe('role not yet resolved (App.js starts userRole at the local-dev "admin" placeholder)', () => {
+  const slow = { n: 20, wall: 105600, sum: 105600, busy: 105600, idle: 0, ratio: 1 };
+  // Exactly what App.js evaluates before the profile fetch lands: role 'admin' (placeholder),
+  // identityResolved false.
+  const unresolved = canSeeDevDetail({ userRole: 'admin', isDeveloper: false, identityResolved: false });
+
+  it('the flag fails closed, even for the placeholder admin and even with is_developer', () => {
+    expect(unresolved).toBe(false);
+    expect(canSeeDevDetail({ userRole: 'admin', isDeveloper: true, identityResolved: false })).toBe(false);
+    expect(canSeeDevDetail({ userRole: 'admin', isDeveloper: false, identityResolved: true })).toBe(true);
+  });
+  it('footer: no version, no "Very slow load", no startup tooltip', () => {
+    mockState.summary = slow;
+    sidebar({ canSeeDevDetail: unresolved });
+    expect(footerText()).not.toMatch(/v\d|slow/i);
+    expect(container.innerHTML).not.toContain('Startup load');
+  });
+  it('banner: no table name in text or title', () => {
+    topbar({ userRole: 'admin', canSeeDevDetail: unresolved });
+    act(() => { window.dispatchEvent(new CustomEvent('mf:data-error', { detail: { label: 'squadle_checklist_records', failed: 3, total: 3, detail: 'statement timeout' } })); });
+    expect(container.textContent).toContain('DATA INCOMPLETE');
+    expect(container.innerHTML).not.toContain('squadle_checklist_records');
+  });
+  it('App.js feeds identityResolved into the gate (revert of the wiring fails this)', async () => {
+    const fs = await import('node:fs'); const path = await import('node:path');
+    const src = fs.readFileSync(path.join(process.cwd(), 'src/app/App.js'), 'utf8');
+    expect(src).toMatch(/canSeeDevDetailFor\(\{[^}]*identityResolved[^}]*\}\)/);
+  });
+});
+
 describe('sidebar footer (load timer + version + tooltip)', () => {
   const slow = { n: 20, wall: 105600, sum: 105600, busy: 105600, idle: 0, ratio: 1 };
 

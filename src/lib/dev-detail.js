@@ -24,7 +24,12 @@
 // verify this very rule.
 import { canSeePipelineDetail } from '../engine/permissions.js';
 
-export function canSeeDevDetail({ userRole, isDeveloper, viewAsRole = null, effectiveRole = null } = {}) {
+// `identityResolved` (2026-12-16 review): App.js initialises userRole to 'admin' (a local-dev
+// convenience that CANNOT be removed -- AuthGate-bypassed sessions have no profile to read), so until
+// the profile fetch lands the role is a placeholder, not a fact. Dev detail needs a RESOLVED
+// admin/owner/developer: an explicit `false` here fails closed. Omitted = resolved (pure callers).
+export function canSeeDevDetail({ userRole, isDeveloper, viewAsRole = null, effectiveRole = null, identityResolved = true } = {}) {
+  if (identityResolved === false) return false;
   if (viewAsRole) return canSeePipelineDetail(effectiveRole || viewAsRole, false);
   return canSeePipelineDetail(userRole, isDeveloper);
 }
