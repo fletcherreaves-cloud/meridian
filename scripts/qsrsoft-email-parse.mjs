@@ -20,6 +20,7 @@ import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
+import { replaceDarStoreDays } from '../src/lib/dar-replace.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
@@ -433,6 +434,20 @@ export function toDarRowsPayload(mappedRows) {
   return (mappedRows || []).map(r => ({ ...r, loc: String(parseInt(r.loc, 10)) }));
 }
 
+// dar-manual write (card req-1797374900001, 2026-12-16): a DAR file REPLACES every (loc,date) it
+// contains, as a set, in BOTH qsr_dar_manual (7-char padded loc) and dar_rows (unpadded loc) --
+// the generic per-key upsert let a quarter-hour file and an hourly file for one store-day stack
+// (Dec 12-14 read ~1.75x) and let a fuller re-parse leave a partial day's extra slots behind.
+// `client` is a supabase-js client (main() passes the service-role one); exported so the real
+// write path is testable without a full main() run. Returns the row counts main() reports.
+export async function writeDarManual(client, mappedRows) {
+  mappedRows = (mappedRows || []).filter(r => r.date && r.hour); // same requireKeys the generic upsert applied
+  const man = await replaceDarStoreDays(client, 'qsr_dar_manual', mappedRows);
+  const dar = await replaceDarStoreDays(client, 'dar_rows', toDarRowsPayload(mappedRows));
+  for (const e of [...man.errors, ...dar.errors]) console.error(`  ✗ ${e}`);
+  return { manual: man.saved, dar: dar.saved, pruned: man.pruned + dar.pruned };
+}
+
 // qsr_pmix_manual's own columns -- loc/date already extracted from the filename by the HANDLERS
 // 'pmix-manual' parse step above (parsePMixData's own rows carry neither), so this mapper only
 // re-pads loc and renames fields, same shape as every other manual mapper above.
@@ -583,7 +598,10 @@ async function main() {
       const parsed = h.parse(wb, p.filename) || [];
       let rows = parsed.map(h.map);
       if (h.enrich) rows = await h.enrich(rows);
-      const n = await upsertRows(h.table, rows, h.onConflict || 'loc,date', h.requireKeys || ['date']);
+      let darWrite = null;
+      const n = p.report_type === 'dar-manual'
+        ? (darWrite = await writeDarManual(sb, rows)).manual
+        : await upsertRows(h.table, rows, h.onConflict || 'loc,date', h.requireKeys || ['date']);
       summary[h.table] = (summary[h.table] || 0) + n;
       if (DEBUG) console.log(`  ✓ ${p.filename} → ${h.table}: ${n} row(s)`);
       // labor-exceptions additionally writes the per-employee compliance detail (GEID,
@@ -631,7 +649,8 @@ async function main() {
       // rule warns about. So this re-strips the padding back off before writing here, rather
       // than reusing `rows` as-is.
       if (p.report_type === 'dar-manual') {
-        const dn = await upsertRows('dar_rows', toDarRowsPayload(rows), 'loc,date,hour');
+        // Already written (replace-as-a-set) by writeDarManual() above, together with qsr_dar_manual.
+        const dn = darWrite.dar;
         summary.dar_rows = (summary.dar_rows || 0) + dn;
         if (DEBUG) console.log(`  ✓ ${p.filename} → dar_rows: ${dn} row(s)`);
       }
