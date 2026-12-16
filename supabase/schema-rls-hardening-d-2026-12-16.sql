@@ -1,7 +1,7 @@
 -- ============================================================================================================
 -- RLS hardening D -- profiles read scope, PIN column privileges, unassigned sign-up role   (2026-12-16)
 --
---   *** NOT YET APPLIED. *** Written for the coordinator to run AFTER the matching code (this PR) is merged and
+--   *** Dry-run verified (rolled back) 2026-12-16; applied live after this PR deployed. *** Written for the coordinator to run AFTER the matching code (this PR) is merged and
 --   deployed. Do not run it before: the old admin Users tab does `select('*')` on profiles, which step 2 below
 --   turns into a 42501 for every browser session. The code in this PR is safe both before and after.
 --
@@ -106,26 +106,30 @@ alter table public.profiles alter column role drop default;
 --   * UNINVITED: role NULL, tenant_id NULL (every `tenant_id = current_tenant_id()` policy then fails closed), accessible_locs
 --     ['__none__'] (my_locs() matches no real store). The tenant is set when an admin assigns the person a role or stores.
 create or replace function public.handle_new_user()
-returns trigger as $$
+returns trigger
+language plpgsql
+security definer
+set search_path to 'public', 'pg_temp'
+as $body$
 declare
   pending public.pending_invites%rowtype;
-  display_name text := coalesce(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1));
 begin
   select * into pending from public.pending_invites
     where lower(email) = lower(new.email) and consumed_at is null
     order by created_at desc limit 1;
 
-  if pending.email is not null then
-    insert into public.profiles (id, email, name, role, accessible_locs, position_tag)
-    values (new.id, new.email, display_name, coalesce(pending.role, 'manager'), pending.accessible_locs, pending.position_tag)
-    on conflict (id) do nothing;
-  else
-    insert into public.profiles (id, email, name, role, accessible_locs, position_tag, tenant_id)
-    values (new.id, new.email, display_name, null, array['__none__']::text[], null, null)
-    on conflict (id) do nothing;
-  end if;
+  insert into public.profiles (id, email, name, role, accessible_locs, position_tag, tenant_id)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)),
+    case when pending.email is not null then coalesce(pending.role, 'manager') else null end,
+    case when pending.email is not null then pending.accessible_locs else array['__none__']::text[] end,
+    pending.position_tag,
+    case when pending.email is not null then '00000000-0000-0000-0000-000000000001'::uuid else null end
+  )
+  on conflict (id) do nothing;
 
-  -- Staged entitlement amounts -- written in the SAME trigger transaction as the profile above (unchanged).
   if pending.email is not null and pending.staged_grant_year is not null and pending.staged_loc is not null then
     if pending.staged_vacation_days is not null then
       insert into public.time_off_balances (person_id, loc, bucket, year, granted_days, grant_source)
@@ -150,6 +154,6 @@ begin
 
   return new;
 end;
-$$ language plpgsql security definer;
+$body$;
 
 -- The trigger itself already exists (on_auth_user_created, after insert on auth.users) and keeps pointing at this function.

@@ -3277,6 +3277,33 @@ export async function loadOpsSalesDaily(daysBack = 120) {
   return (data || []).map(opsSalesRowFromDb);
 }
 
+// ── Settled store-day sales/GC for the Performance Trends Email Summary (owner ask 2026-12-16, "make it match") ──
+// Two narrow, quiet (best-effort, no data-error banner) reads, normalized to {loc (unpadded), date ISO, sales,
+// salesLy, gc, gcLy} -- the report's own figures, including its own last-year columns:
+//   ops  ops_sales_daily -- the Operations Report Sales sheet (Product Sales / STW GC + LY)
+//   mix  qsr_sales_mix   -- the QSRSoft API pull: product_sales_amt, gross_sales_qty (= STW GC: equals the ledger's gc
+//                           on 1,647 of 1,647 Sep-Oct store-days), ly_product_sales_amt, ly_gross_sales_qty. Read through
+//                           the JSON-path aliases so only these four numbers travel, not the ~50-key metrics blob.
+// Consumed by engine/trend-report.js applySettledRows. `failed` names any table whose read errored (a missing table reads as failed), so the panel can say so.
+export async function loadSettledSalesRows({ start, end } = {}) {
+  if (!supabase || !start) return { ops: [], mix: [], failed: ['client'] };
+  const d10 = (v) => String(v).slice(0, 10);
+  const num = (v) => (v == null || v === '' ? null : Number(v));
+  const opsRaw = await _bestEffortPages('ops_sales_daily', 'loc,date,product_sales,product_sales_ly,stw_gc,stw_gc_ly', 'date', start, end);
+  const mixRaw = await _bestEffortPages('qsr_sales_mix', SETTLED_MIX_SELECT, 'dt', start, end);
+  const failed = [];
+  if (opsRaw == null) failed.push('ops_sales_daily');   // a null page read = the read FAILED (an empty table is [])
+  if (mixRaw == null) failed.push('qsr_sales_mix');
+  return {
+    failed,
+    ops: (opsRaw || []).map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.date), sales: r.product_sales, salesLy: r.product_sales_ly, gc: r.stw_gc, gcLy: r.stw_gc_ly })),
+    mix: (mixRaw || []).map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.dt), sales: num(r.ps), salesLy: num(r.lps), gc: num(r.gq), gcLy: num(r.lgq) })),
+  };
+}
+// PostgREST JSON-path aliases (`alias:column->>key`): only these four numbers of the ~50-key metrics blob travel. Measured live
+// 2026-12-16 (one narrow GET): each alias comes back as a STRING ("10135.51"), so the loader Number()s them.
+export const SETTLED_MIX_SELECT = 'loc,dt,ps:metrics->>product_sales_amt,lps:metrics->>ly_product_sales_amt,gq:metrics->>gross_sales_qty,lgq:metrics->>ly_gross_sales_qty';
+
 export async function saveCtrlRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
@@ -4560,11 +4587,14 @@ export function reconcileActDaysWithLedger(rows, ledger, { closedBefore, opsSale
 }
 
 // Best-effort paged read for the reconcile (see _reconcileQsrActRows): null on any page error, never a banner.
-async function _bestEffortPages(table, select, gteCol, minD) {
+async function _bestEffortPages(table, select, gteCol, minD, maxD) {
   const out = [];
   for (let from = 0; from < 50000; from += 1000) {
-    const { data, error } = await _fetchPageWithRetry(() => supabase.from(table)
-      .select(select).gte(gteCol, minD).order(gteCol).order('loc').range(from, from + 999));
+    const { data, error } = await _fetchPageWithRetry(() => {
+      let q = supabase.from(table).select(select).gte(gteCol, minD);
+      if (maxD) q = q.lte(gteCol, maxD);
+      return q.order(gteCol).order('loc').range(from, from + 999);
+    });
     if (error) { console.warn(`[Meridian] day-total reconcile: ${table} read failed:`, error.message || error); return null; }
     out.push(...(data || []));
     if (!data || data.length < 1000) break;

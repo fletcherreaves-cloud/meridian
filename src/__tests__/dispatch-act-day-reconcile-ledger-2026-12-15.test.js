@@ -93,11 +93,13 @@ describe('Operations Report Nov/Dec 1-14 all-stores comps through loadQsrActSumm
     expect(nov.gcComp.all.pct * 100).toBeCloseTo(-1.292, 2);
     expect(Math.abs(nov.salesComp.all.pct * 100 - 2.42)).toBeLessThan(0.01);
   });
-  it('Dec 1-14 is already on the report and is not disturbed (+4.20 / -0.25: LY basis differences only)', async () => {
+  it('Dec 1-14 is on the report: with closed store 18213 dropped (owner 2026-12-16) the all-stores comp is +6.33 / +2.01 on the 2025 rollup LY (the owner\'s +6.36 / +2.02 needs the settled LY overlay, tested in dispatch-trends-ops-report-match-2026-12-16)', async () => {
     seedLive({ withLedger: true });
     const { dec } = await compsFor();
-    expect(dec.salesComp.all.pct * 100).toBeCloseTo(4.20, 1);
-    expect(dec.gcComp.all.pct * 100).toBeCloseTo(-0.25, 1);
+    // Was +4.20 / -0.25 while the closed store's last-year December dollars stayed in the denominator (18213 is passed here as an
+    // ACTIVE loc but its lifecycle closes it 2026-11-10, so computeScopeSummary now leaves it out of December).
+    expect(dec.salesComp.all.pct * 100).toBeCloseTo(6.33, 1);
+    expect(dec.gcComp.all.pct * 100).toBeCloseTo(2.01, 1);
   });
 });
 
