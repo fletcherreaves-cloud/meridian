@@ -4775,7 +4775,7 @@ function App() {
   // View As Role scoping (owner bug report 2026-11-11) -- see aagAllowedLocs above.
   const swingState = React.useMemo(() => {
     try { return buildSwingFeedFromDs(ds, { storeName: sName, allowedLocs: aagAllowedLocs }); }
-    catch (e) { console.warn('[swing]', e); return { items: [], currentRows: [], suppressedStale: 0 }; }
+    catch (e) { console.warn('[swing]', e); return { items: [], currentRows: [], suppressedStale: 0, noCurrentWindow: false }; }
   }, [ds?.qsrActSummaryRows, ds?.qsrActLyRows, ds?.salesLedgerRows, ds?.lifelenzDarDailyRows, ds?.laborRows, ds?.darManualDailyRows, viewAsAltitude, viewAsScope]);
   const swingItems = swingState.items;
   // Pure observability (Wren's finding #1, 2026-12-12, memory/finding-dar-pause-ripple-audit-
@@ -6153,7 +6153,7 @@ function App() {
     div({style:{flex:1,display:'flex',flexDirection:'column',overflow:'hidden',minWidth:0}},
 
       h(SwingAlarm, { items: swingItems, acks: swingAcks, onAck: ackSwing, contextFor: swingContextFor,
-        metricContextFor: swingMetricContextFor, freshness: swingFreshness, userRole: effectiveRole, isDeveloper,
+        metricContextFor: swingMetricContextFor, freshness: swingFreshness, noCurrentWindow: swingState.noCurrentWindow, userRole: effectiveRole, isDeveloper,
         onOpenStore: (loc) => { const st=(stores||[]).find(x=>String(x.loc)===String(loc)); if(st) goStore(st); },
         onOpenPanel: () => goRoute('signals') }),
 

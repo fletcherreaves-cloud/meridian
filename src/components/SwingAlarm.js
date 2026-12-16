@@ -231,12 +231,12 @@ function SwingFreshnessBanner({ freshness, userRole, isDeveloper }) {
  * Top-level alarm. Renders a modal for the first unacknowledged critical swing and a
  * bar for everything else outstanding.
  *
- * props: { items, acks, onAck(item), onOpenStore(loc), onOpenPanel(), freshness }
+ * props: { items, acks, onAck(item), onOpenStore(loc), onOpenPanel(), freshness, noCurrentWindow }
  * `freshness` (optional): swingFeedFreshness()'s return — { latestDate, staleDays, severity }
  * — rendered as a standing banner whenever the alarm's own underlying rows are stale, visible
  * whether or not there happen to be any pending swing items right now.
  */
-export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null, freshness = null, userRole = null, isDeveloper = false }) {
+export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPanel, contextFor = null, metricContextFor = null, freshness = null, userRole = null, isDeveloper = false, noCurrentWindow = false }) {
   const staleBanner = h(SwingFreshnessBanner, { freshness, userRole, isDeveloper });
   const pending = (items || []).filter(i => !acks || !acks[ackKey(i)]);
   const crits = pending.filter(i => i.requiresAck);
@@ -256,7 +256,18 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
         : null);
   }
 
-  if (!rest.length) return staleBanner;
+  // Silent-hide fix (2026-12-16): buildSwingFeedFromDs hides the banner when no store has a recent run of full
+  // weeks with last-year numbers to judge, and the DAR-paused pill only shows when freshness is not ok -- so
+  // an empty alarm could not tell "all quiet" from "cannot tell". Say so, small and muted, never a banner.
+  if (!rest.length) {
+    return noCurrentWindow
+      ? h(React.Fragment, null, staleBanner,
+          div({ 'data-testid': 'swing-no-window', style: { padding: '3px 12px', fontSize: 11, lineHeight: 1.4,
+                         color: 'var(--text3,#6b7280)', background: 'var(--surf)' },
+                title: 'Momentum Watch compares each full week to the same days last year. Until a recent week has last-year numbers for every day, it has nothing current to judge.' },
+            'Momentum Watch: no full recent week with last-year numbers to compare yet, so it is not checking the latest days.'))
+      : staleBanner;
+  }
 
   // NOTE (item 2, UI/UX review 2026-12-15): the review also asked to hide this banner
   // entirely once its underlying data is >7 days old. That's deliberately NOT done here —

@@ -163,6 +163,77 @@ describe('buildSwingFeedFromDs — current weeks, matched-day vs LY, same thresh
   });
 });
 
+describe('buildSwingFeedFromDs — a missing week is a series break (review fix 1)', () => {
+  // Everything from Nov 18 on runs +30% so every matched week is a "up" week; only the holes differ.
+  const build = (loseLyDays) => {
+    const shadow = lyShadow().filter(r => !loseLyDays.includes(iso(r.date)));
+    const tail = tailRows().map(r => ({ ...r, sales: 13000, allNetSales: 13000 }));
+    return buildSwingFeedFromDs({ qsrActSummaryRows: [...rollupRows(), ...tail], qsrActLyRows: shadow }, { now: NOW });
+  };
+  const ly = (k) => addIso(k, -364);
+
+  it('a hole in the middle ends the run: Dec 15 + Dec 8 are "2 weeks running", NOT 3+ reaching across the Dec 1 gap to Nov 24', () => {
+    const out = build([ly('2026-11-28')]);                          // Nov 25-Dec 1 week loses a LY day -> 6/7 -> hole
+    expect(out.items).toHaveLength(1);
+    const sw = out.items[0].swing;
+    expect(sw.to).toBe('2026-12-15');
+    expect(sw.from).toBe('2026-12-08');                              // would be 2026-11-10 or so if the hole were stepped over
+    expect(sw.run).toBe(2);
+    expect(out.items[0].title).toMatch(/\(2 weeks running\)/);
+    expect(sw.dollars).toBe(42000);                                  // two weeks only, nothing from beyond the hole
+  });
+
+  it('weeks ending Dec 8 and Nov 24 with the Dec 1 week missing are NOT consecutive: no run, no alarm', () => {
+    // Dec 15 week also a hole -> newest evaluable week is Dec 8; Dec 1 is a hole; Nov 24 is evaluable but not adjacent.
+    const out = build([ly('2026-12-12'), ly('2026-11-28')]);
+    expect(out.items).toEqual([]);                                   // reverted (hole skipped): 2+ "consecutive" up weeks -> a false item
+    expect(out.evaluable).toBe(0);                                   // a lone newest week cannot be judged on a run
+  });
+
+  it('an unbroken run is unaffected by the break rule (control)', () => {
+    const out = build([]);
+    expect(out.items[0].swing.to).toBe('2026-12-15');
+    expect(out.items[0].swing.run).toBe(6);                          // every adjacent week back to the week ending Nov 10 is up >= 12%
+    expect(out.items[0].swing.from).toBe('2026-11-10');
+  });
+});
+
+describe('buildSwingFeedFromDs — guest legs use the same matched days as sales (review optional)', () => {
+  it('a 7/7 sales week with a guest-count day missing carries NO guest figure, not a 6-day guest ratio', () => {
+    // Dec 9-15 guests run 1200 (+50% vs LY) except Dec 12, which has no guest count at all.
+    const rows = [...rollupRows(), ...tailRows()].map(r => iso(r.date) === '2026-12-12' ? { ...r, gc: 0 }
+      : iso(r.date) >= '2026-12-09' ? { ...r, gc: 1200 } : r);
+    const shadow = lyShadow();                                       // LY guests present on every day
+    const out = buildSwingFeedFromDs({ qsrActSummaryRows: rows, qsrActLyRows: shadow }, { now: NOW });
+    expect(out.items).toHaveLength(1);
+    expect(out.items[0].swing.to).toBe('2026-12-15');
+    expect(out.items[0].swing.pct).toBeCloseTo(30, 6);               // sales unaffected
+    // Dec 8 week has full guests (+25%); the Dec 15 week has 6/7 -> no guest figure. A 6-day ratio would read +50% and average to +37.5%.
+    expect(out.items[0].swing.guestPct).toBeCloseTo(25, 6);
+  });
+});
+
+describe('buildSwingFeedFromDs — noCurrentWindow state (review fix 2)', () => {
+  it('true when stores are in scope but none has a recent run of full matched weeks (frozen at Nov 17 + no LY tail)', () => {
+    const out = buildSwingFeedFromDs({ qsrActSummaryRows: rollupRows(), qsrActLyRows: lyShadow() }, { now: NOW });
+    expect(out.items).toEqual([]);
+    expect(out.scoped).toBe(1);
+    expect(out.evaluable).toBe(0);
+    expect(out.noCurrentWindow).toBe(true);
+  });
+  it('false when a current window is evaluable (even if it fires nothing)', () => {
+    const quiet = buildSwingFeedFromDs({ qsrActSummaryRows: [...rollupRows(), ...tailRows().map(r => ({ ...r, sales: 10000, allNetSales: 10000 }))], qsrActLyRows: lyShadow() }, { now: NOW });
+    expect(quiet.items).toEqual([]);
+    expect(quiet.evaluable).toBe(1);
+    expect(quiet.noCurrentWindow).toBe(false);
+    expect(buildSwingFeedFromDs(dsOf(), { now: NOW }).noCurrentWindow).toBe(false);
+  });
+  it('false when nothing is loaded or nothing is in scope (no data is not a "cannot compare" claim)', () => {
+    expect(buildSwingFeedFromDs({}, { now: NOW }).noCurrentWindow).toBe(false);
+    expect(buildSwingFeedFromDs(dsOf(), { now: NOW, allowedLocs: new Set(['99999']) }).noCurrentWindow).toBe(false);
+  });
+});
+
 describe('SwingAlarm banner — through the real component', () => {
   let container, root;
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NOW); });
@@ -196,6 +267,26 @@ describe('SwingAlarm banner — through the real component', () => {
     expect(container.textContent).toMatch(/DAR paused — data as of Nov 17/);
   });
 
+  it('silent-hide fix: with no current window the alarm SAYS so in a small muted line (no banner, no emoji), next to the pause pill', () => {
+    const feed = buildSwingFeedFromDs({ qsrActSummaryRows: rollupRows(), qsrActLyRows: lyShadow() }, { now: NOW });
+    mount({ items: feed.items, noCurrentWindow: feed.noCurrentWindow, freshness: swingFeedFreshness(feed.currentRows, { now: NOW }) });
+    const line = container.querySelector('[data-testid="swing-no-window"]');
+    expect(line).not.toBeNull();
+    expect(line.textContent).toMatch(/no full recent week with last-year numbers to compare/);
+    expect(line.textContent).not.toMatch(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u);
+    expect(container.textContent).not.toMatch(/MOMENTUM WATCH/);
+    expect(container.textContent).toMatch(/DAR paused — data as of Nov 17/);
+  });
+  it('the muted line is absent when the feed is simply quiet, and absent when a real banner is showing', () => {
+    mount({ items: [], noCurrentWindow: false });
+    expect(container.querySelector('[data-testid="swing-no-window"]')).toBeNull();
+    act(() => root.unmount()); container.remove();
+    const feed = buildSwingFeedFromDs(dsOf(), { now: NOW });
+    mount({ items: feed.items, noCurrentWindow: feed.noCurrentWindow });
+    expect(container.textContent).toMatch(/MOMENTUM WATCH/);
+    expect(container.querySelector('[data-testid="swing-no-window"]')).toBeNull();
+  });
+
   it('defense in depth: handed an old window anyway, the banner says how old it is and greys out', () => {
     const rows = [...rollupRows(), ...tailRows()];
     const legacy = buildSwingFeed(rows, { now: NOW, storeName: () => 'Pauls Valley-Ballard Rd' });
@@ -214,6 +305,10 @@ describe('App wiring (revert guard)', () => {
     expect(app).toMatch(/swingFeedFreshness\(swingState\.currentRows\)/);
     // the single-array path that caused the bug must not come back
     expect(app).not.toMatch(/\bbuildSwingFeed\(/);
+  });
+  it('App passes the no-current-window state from the feed into SwingAlarm (and the catch fallback carries it)', () => {
+    expect(app).toMatch(/h\(SwingAlarm, \{[^]*?noCurrentWindow: swingState\.noCurrentWindow/);
+    expect(app).toMatch(/return \{ items: \[\], currentRows: \[\], suppressedStale: 0, noCurrentWindow: false \}/);
   });
   it('the memo re-runs when the LY shadow and the auto-first legs land (lazy fill must not leave a stale result)', () => {
     const memo = app.slice(app.indexOf('const swingState = React.useMemo'), app.indexOf('const swingItems = swingState.items'));

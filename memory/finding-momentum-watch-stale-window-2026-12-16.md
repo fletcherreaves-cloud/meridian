@@ -21,3 +21,8 @@ Owner: "the momentum watch is not current. list Nov 10-17" (banner: Pauls Valley
 - The 2026-11-17 own-LY on the rollup is a partial-day artifact ($61K vs ~$256K district-wide, per vs-ly.js); the old feed used it raw. autoFirstDaily's PARTIAL_LY_FRACTION guard now handles it.
 - Other `ds.qsrActSummaryRows` readers that read `lySales`/`lyGc` directly (not through vs-ly.js) have the same blind spot for post-pause days: not audited here.
 - `swingWindowAgeDays` in SwingAlarm uses wall-clock now (like the rest of the component).
+
+## Review follow-ups (same PR)
+- Hole in the series: `buildSwingFeedFromDs` now treats a week failing the 7/7 matched-day test as a BREAK once a newer evaluable week exists, so streaks and from-to labels only span adjacent weeks (previously weeks ending Dec 8 and Nov 24 read "2 weeks running").
+- Silent hide: the feed returns `evaluable`/`scoped`/`noCurrentWindow`; App passes `noCurrentWindow` to SwingAlarm, which renders a small muted line (no banner) when nothing can be judged. Empty feed with no data loaded, or an empty scope, does not claim "cannot compare".
+- Guest legs count only on days the sales legs counted; a week missing a guest day carries no guest figure (never a partial-day ratio).

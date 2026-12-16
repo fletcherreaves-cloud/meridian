@@ -163,6 +163,8 @@ export function swingWindowAgeDays(to, { now = null } = {}) {
  *                      through any auto/manual leg (feed this to swingFeedFreshness).
  * `suppressedStale`  — stores whose newest evaluable window was older than `maxWindowAgeDays`
  *                      and were therefore NOT shown (a month-old window is never presented as current).
+ * `evaluable`/`scoped`/`noCurrentWindow` — how many in-scope stores had a recent run of adjacent full
+ *                      matched weeks to judge; noCurrentWindow is true when that is none of them.
  * `allowedLocs` (optional Set of unpadded locs) scopes stores (View-As-Role); null = every store.
  */
 export function buildSwingFeedFromDs(ds, { storeName = String, now = null, weeks = 8, allowedLocs = null, opts = {}, maxWindowAgeDays = SWING_MAX_WINDOW_AGE_DAYS } = {}) {
@@ -173,28 +175,45 @@ export function buildSwingFeedFromDs(ds, { storeName = String, now = null, weeks
   for (const r of (ds?.qsrActSummaryRows || [])) if (r && r.loc) locs.add(String(r.loc));
   for (const r of (ds?.salesLedgerRows || [])) if (r && r.loc) locs.add(String(r.loc));
   const items = [], currentRows = [];
-  let suppressedStale = 0;
+  let suppressedStale = 0, evaluable = 0, scoped = 0;
   for (const loc of locs) {
     if (allowedLocs && !allowedLocs.has(_unpad(loc))) continue;
+    scoped++;
     const sales = autoFirstDaily(ds, loc, range, 'sales');
     const gc = autoFirstDaily(ds, loc, range, 'gc');
     let newest = null;
     for (const k in sales.curByDate) if (!newest || k > newest) newest = k;
     if (newest) currentRows.push({ loc, date: new Date(newest + 'T00:00:00') });
+    // Newest -> oldest. A week that fails the matched-day test is a HOLE in the series, not a week to
+    // step over: detectSwing counts consecutive entries as consecutive weeks, so skipping a hole would
+    // read weeks ending Dec 8 and Nov 24 as "2 weeks running" and the from-to label would span the gap.
+    // So the series is the CONTIGUOUS run of matched weeks starting at the newest evaluable one; the
+    // first hole ends it. (detectSwing only judges the END of the series, so older weeks past a hole
+    // cannot change today's verdict anyway -- cutting them off loses nothing.)
     const periods = [];
     for (let w = 0; w < weeks; w++) {
       const end = _isoAdd(closed, -7 * w);
-      let cur = 0, base = 0, curG = 0, baseG = 0, matched = 0;
+      let cur = 0, base = 0, curG = 0, baseG = 0, matched = 0, gMatched = 0;
       for (let d = 0; d < 7; d++) {
         const k = _isoAdd(end, -d);
-        if (sales.curByDate[k] > 0 && sales.lyByDate[k] > 0) { cur += sales.curByDate[k]; base += sales.lyByDate[k]; matched++; }
-        if (gc.curByDate[k] > 0 && gc.lyByDate[k] > 0) { curG += gc.curByDate[k]; baseG += gc.lyByDate[k]; }
+        if (!(sales.curByDate[k] > 0 && sales.lyByDate[k] > 0)) continue;
+        cur += sales.curByDate[k]; base += sales.lyByDate[k]; matched++;
+        // Guest legs ride the SAME matched days as the sales legs: a guest day only counts on a day the
+        // sales legs counted, so the two ratios never describe different days.
+        if (gc.curByDate[k] > 0 && gc.lyByDate[k] > 0) { curG += gc.curByDate[k]; baseG += gc.lyByDate[k]; gMatched++; }
       }
-      if (matched < 7) continue;                                        // not a complete matched-day week
+      if (matched < 7) {                                                // hole: not a complete matched-day week
+        if (periods.length) break;                                      // the run of adjacent weeks ends here
+        continue;                                                       // newest week(s) not evaluable yet: keep looking back
+      }
+      // Guest counts missing on any matched sales day -> no guest figure for the week (never a partial-day ratio).
+      if (gMatched < matched) { curG = 0; baseG = 0; }
       periods.push({ label: end, cur, base, curGuests: curG, baseGuests: baseG });
     }
     periods.reverse();                                                  // oldest -> newest
     if (periods.length < 2) continue;                                   // can't judge a run on one week
+    // "Evaluable" = a store with a recent enough run of adjacent matched weeks to judge, swing or no swing.
+    if (maxWindowAgeDays == null || _isoDiff(closed, periods[periods.length - 1].label) <= maxWindowAgeDays) evaluable++;
     const swing = detectSwing(periods, opts);
     if (!swing) continue;
     if (maxWindowAgeDays != null && _isoDiff(closed, swing.to) > maxWindowAgeDays) { suppressedStale++; continue; }
@@ -203,7 +222,9 @@ export function buildSwingFeedFromDs(ds, { storeName = String, now = null, weeks
   }
   const SEV = { crit: 3, warn: 2, info: 1 };
   items.sort((a, b) => (SEV[b.severity] - SEV[a.severity]) || (Math.abs(b.dollars || 0) - Math.abs(a.dollars || 0)));
-  return { items, currentRows, suppressedStale };
+  // noCurrentWindow: stores are in scope but NONE has a recent run of full matched weeks to judge, so an
+  // empty `items` means "cannot tell", not "all quiet" -- the UI says so instead of hiding silently.
+  return { items, currentRows, suppressedStale, evaluable, scoped, noCurrentWindow: scoped > 0 && evaluable === 0 };
 }
 
 /**
