@@ -73,7 +73,9 @@ describe('PULL_CATALOG stays in step with the real workflow files', () => {
     // the exact spend-cap-throttle outage this was built for; see memory/finding-supabase-
     // spend-cap-outage-and-resilience-2026-12-11.md). Watched for failure via the existing
     // sync-failure-watch.yml mechanism instead, same as every other workflow here.
-    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml', 'stream-reconciliation.yml', 'weekly-platform-digest.yml', 'supabase-health-check.yml']);
+    // drift-alert.yml (2026-12-16) is the same exclusion for the same reason as stream-reconciliation.yml: a read-only
+    // comparison of the app against the settled Operations Report, not a pull that writes a stream.
+    const EXCLUDED = new Set(['scheduled-pull-watchdog.yml', 'stream-reconciliation.yml', 'drift-alert.yml', 'weekly-platform-digest.yml', 'supabase-health-check.yml']);
     const allWorkflows = readdirSync(WF_DIR).filter(f => f.endsWith('.yml'));
     const catalogued = new Set([...PULL_CATALOG.map(s => s.workflowFile), ...COMPLIANCE_PAUSED_WORKFLOWS, ...EXCLUDED]);
     const uncovered = allWorkflows.filter(f => {

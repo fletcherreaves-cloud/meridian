@@ -8,6 +8,7 @@ import { schedHrsOf, fcstHrsOf, normLaborPct } from '../engine/schedule-summary.
 import { ratioOfSumsDerived } from '../engine/weighted.js';
 import { weekStartOf } from '../utils/date.js';
 import { AlertBanner } from '../components/PersonBadge.js';
+import { f$ } from '../utils/fmt.js';
 
 const { useState, useMemo, useCallback } = React;
 
@@ -113,7 +114,7 @@ const BLUE   = '#3b82f6';
 const sName    = loc => (STORE_NAMES && STORE_NAMES[loc] && STORE_NAMES[loc] !== loc) ? STORE_NAMES[loc] : null;
 const shortLoc = loc => String(parseInt(loc, 10) || loc);
 
-function fmt$(v) { return '$' + (v||0).toFixed(0).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+function fmt$(v) { return f$(v); }
 function fmtN(v, dec=1) { return (v||0).toFixed(dec); }
 function fmtPct(v) { return (v||0).toFixed(2) + '%'; }
 

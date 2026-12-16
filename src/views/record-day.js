@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { sName, STORE_NAMES, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
 import { dKey, businessDate, weekStartOf } from '../utils/date.js';
-import { fN } from '../utils/fmt.js';
+import { fN, fmtMoney } from '../utils/fmt.js';
 import { metricSeries, dailyDataFreshness, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError, ensureLazyFill, isLazyFillPending, isLazyFillError } from '../engine/metric-source.js';
 import {
   computeHourRecords, scopeHourRecords, windowLabel,
@@ -90,7 +90,7 @@ function fGC(v)  { return v > 0 ? Math.round(v).toLocaleString() : '—'; }
 // Local 2-decimal dollar formatter, scoped to this file only (dispatch #103: "For Record
 // days, use 2 decimals for all dollar and any percents"). `f$` in utils/fmt.js stays at its
 // global 0-decimal default -- every OTHER panel that imports `f$` is unaffected by this file.
-function f$2(v) { return '$' + (v||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function f$2(v) { return fmtMoney(v || 0, { cents: 'always' }); }
 
 // Local HTML-escaper for the print report only -- same tiny pattern every other print/export
 // builder in this codebase repeats locally (analytics.js, eom-dashboard.js, skills-matrix.js,

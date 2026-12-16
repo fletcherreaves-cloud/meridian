@@ -28,7 +28,7 @@ describe('CASH_OS rule — verify End of Business Day first (owner request 2026-
     const brief = computeMorningBrief(ds, TARGET, {});
     const flag = storeFrom(brief).flags.find(f => f.id === 'CASH_OS');
     expect(flag, 'CASH_OS flag did not fire').toBeTruthy();
-    expect(flag.headline).toBe('Cash O/S short by $3147.59');
+    expect(flag.headline).toBe('Cash O/S short by $3,148'); // card 12 (2026-12-15): shared fmtMoney -- commas, whole dollars from $1,000 (was "$3147.59")
     expect(flag.detail).toMatch(/^First, confirm End of Business Day has been completed in QSRSoft/);
     expect(flag.action).toMatch(/^First, confirm End of Business Day has been completed in QSRSoft/);
     // The regular recommendations still follow, not replaced.

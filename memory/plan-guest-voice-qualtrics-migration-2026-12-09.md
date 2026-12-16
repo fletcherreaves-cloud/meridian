@@ -102,3 +102,27 @@ window 2026-12-28 through 2026-12-30:
 
 Phase 1 (name + user-facing branding) shipped this session. Phase 2 (real data migration) is
 explicitly future work, gated on the owner having real Qualtrics data to design against.
+
+## OSAT bonus target: the higher of 82% and the business unit average (owner, 2026-12-16)
+
+Owner, verbatim: "the 82% for added context with the * is a dual part target. The standing target is
+at or above 82% is good for bonus, the caveat is has to better than the business unit average, which
+could be higher, in which case the higher number would be the determining factor." Source of the BU
+average: "I should be able to get it from the new Qualtrics once it goes live in a week or so."
+Period: "Monthly, i presume. I can always update later."
+
+Design (agreed direction, not built yet; card on The Pass):
+- The yearly target stays the literal 82% from the 2027 file ("82%*" parses as 0.82; the owner asked
+  for the percent only, no flag). The rule lives on the OSAT metric, not on the cell: effective
+  target = max(0.82, business unit OSAT average for the same month).
+- New table `target_benchmarks` (tenant_id, metric, scope 'business_unit', year, month, value,
+  source 'qualtrics'|'manual', updated_by/at), written under the same designated-editor RLS as
+  monthly_targets (`can_edit_official_targets()`). Never stored in yearly_targets or
+  monthly_targets, so it cannot overwrite or leak into another metric.
+- Grading: when the month's BU value is missing, grade against 82% and say so on the tile ("BU
+  average not in yet -- the bar may rise"). When present, the tile shows which number governs:
+  "Target 84.1% (BU average, above 82%)".
+- Period: monthly, held as a single setting so it can change later without touching data.
+- Source: capture the BU average from the first real Qualtrics export (do not guess the field until
+  real data exists -- same rule as the rest of this migration); a manual monthly entry for the
+  designated editor is the fallback until then.

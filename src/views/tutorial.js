@@ -103,8 +103,28 @@ const STEPS = [
   },
 ];
 
+// Real bottom edge of AppTopbar (shell.js tags its root `data-app-topbar`). The bar is 44px on a
+// desktop but wraps to two rows below 768px (card 11, 2026-12-15), so a hard-coded 44 left the
+// second row (SAGE / Log / scope / date range) under the tour backdrop on a phone. 44 is only the
+// fallback when the bar is not in the DOM (tests, early paint).
+export const TOPBAR_FALLBACK_HEIGHT = 44;
+export function measureTopbarBottom(doc = typeof document !== 'undefined' ? document : null) {
+  try {
+    const el = doc && doc.querySelector('[data-app-topbar]');
+    const b = el ? Math.ceil(el.getBoundingClientRect().bottom) : 0;
+    return b > 0 ? b : TOPBAR_FALLBACK_HEIGHT;
+  } catch { return TOPBAR_FALLBACK_HEIGHT; }
+}
+
 export function TutorialOverlay({ onClose }) {
   const [step, setStep] = React.useState(0);
+  const [barTop, setBarTop] = React.useState(() => measureTopbarBottom());
+  React.useLayoutEffect(() => {
+    const upd = () => setBarTop(measureTopbarBottom());
+    upd();
+    window.addEventListener('resize', upd);
+    return () => window.removeEventListener('resize', upd);
+  }, []);
   const total = STEPS.length;
   const s = STEPS[step];
   const isLast = step === total - 1;
@@ -127,7 +147,7 @@ export function TutorialOverlay({ onClose }) {
       // comments) -- a tour (or a stuck one, if its own TUTORIAL_KEY write ever silently fails)
       // should never be able to take that away. The dialog itself already anchors to the
       // bottom (alignItems:'flex-end'), so this costs nothing visually.
-      position: 'fixed', top: 44, left: 0, right: 0, bottom: 0, zIndex: 500,
+      position: 'fixed', top: barTop, left: 0, right: 0, bottom: 0, zIndex: 500,
       background: 'rgba(0,0,0,.55)',
       display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
       padding: '0 16px 24px',

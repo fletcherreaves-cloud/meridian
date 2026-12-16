@@ -49,12 +49,13 @@ import { DIGEST_CLASS_LABELS } from '../engine/eom-digest.js';
 import { crossStoreConsistencyText } from '../engine/eom-ledger-baseline.js';
 import { openPrintWindow } from './eom-supervisor.js';
 import { groupRowsByLocationThenKey } from './eom-report-grouping.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const { useState, useCallback } = React;
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
-const money = v => (v == null || isNaN(v)) ? '—' : '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
+const money = v => fmtMoney(v, { cents: 'never' });
 const pct = v => (v == null || isNaN(v)) ? null : (v * 100).toFixed(2) + '%';
 // Dollar AND percent in one cell (owner req, 2026-10-02: "assign a dollar and percent to it") --
 // combined rather than doubling the column count, which would crowd a table already showing

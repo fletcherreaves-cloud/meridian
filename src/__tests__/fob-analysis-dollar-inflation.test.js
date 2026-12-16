@@ -89,8 +89,11 @@ describe('FOBAnalysisPanel -- dispatch #102 dollar-inflation guard', () => {
     const buggyTotalK = correctTotalK * 23;
     expect(correctTotalK).toBe(418);
 
-    expect(container.textContent).toContain('$' + correctTotalK + 'K');
+    // Net Sales (Period) renders through the shared fmtCompact$ since card 12 (2026-12-15): one
+    // decimal on K/M ("$418.0K"), where it used to be the no-decimal "$418K".
+    expect(container.textContent).toContain('$418.0K');
     expect(container.textContent).not.toContain('$' + buggyTotalK + 'K');
+    expect(container.textContent).not.toContain('$9.6M'); // the pre-fix 23x sum, in the new format
 
     // "2 locations · 2 records" -- one collapsed row per store, not 46 (2 stores x 23 dup rows).
     expect(container.textContent).toContain('2 locations');
@@ -127,8 +130,9 @@ describe('FOBAnalysisPanel -- dispatch #102 dollar-inflation guard', () => {
     const select = container.querySelector('select[value]') || container.querySelector('select');
     // Net sales should reflect the Aug 23 snapshot only ($237,550.49 -> "$238K"), never the July
     // row's $999,999 and never a sum of the three August rows ($437,550.49 -> "$438K").
-    expect(container.textContent).toContain('$238K');
-    expect(container.textContent).not.toContain('$438K');
-    expect(container.textContent).not.toContain('$1238K'); // would-be sum including the July row
+    // (shared fmtCompact$ since card 12, 2026-12-15: "$237.6K", one decimal -- was "$238K")
+    expect(container.textContent).toContain('$237.6K');
+    expect(container.textContent).not.toContain('$437.6K');
+    expect(container.textContent).not.toContain('$1.2M'); // would-be sum including the July row
   });
 });

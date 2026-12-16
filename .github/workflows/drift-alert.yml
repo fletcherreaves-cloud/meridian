@@ -1,0 +1,68 @@
+# Nightly Drift Alert
+#
+# WHY THIS EXISTS: the check that caught a week of wrong numbers (2026-12) was the settled Operations Report
+# compared store by store. This runs that check every night, so a wrong number is found by the system, not by the
+# owner. Card req-1797442000001, owner-approved 2026-12-16.
+#
+# WHAT IT DOES: reads what the app shows (the app's own supabase.js loaders + metric-source.js chains, run in Node)
+# and compares it with the NEWEST filed Operations Report export for each of the last 35 closed business days,
+# store by store: Product Net Sales, All Net Sales, guest count, OEPE w/o Parked, cash over/short. It records which
+# source the app used for every comparison -- where that was the settled table itself, the comparison is "not
+# independent" and never counts as a pass. Findings go to ONE GitHub issue (baseline in its body); a comment is
+# posted only when a store-day newly differs or an old difference clears. See scripts/drift-alert.mjs and
+# memory/plan-drift-alert-2026-12-16.md.
+#
+# READ-ONLY: never writes Supabase, never dispatches a pull. It runs the real loaders, so it needs the service key
+# only to read every store (RLS would otherwise scope it to nothing).
+#
+# CADENCE: daily 11:23 UTC = 5:23am CST / 6:23am CDT. The business day closes at 4am Central, so the previous
+# day is closed and (when the owner has uploaded it) its report is filed. Off the top-of-hour cluster on purpose.
+
+name: Nightly Drift Alert
+
+on:
+  schedule:
+    - cron: '23 11 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: drift-alert-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write   # baseline + comment live in one GitHub issue; no actions:write -- this job dispatches nothing
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compare the app against the newest Operations Report
+        run: node scripts/drift-alert.mjs
+        env:
+          TZ:                        UTC
+          VITE_SUPABASE_URL:         ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GITHUB_TOKEN:              ${{ secrets.GITHUB_TOKEN }}
+          DRIFT_OUT_DIR:             drift-out
+
+      - name: Attach the full list
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-report
+          path: drift-out/
+          if-no-files-found: ignore
+          retention-days: 30

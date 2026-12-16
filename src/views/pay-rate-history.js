@@ -22,6 +22,7 @@ import {
   ASSUMED_MANAGEMENT_WEEKLY_HOURS,
 } from '../engine/employee-pay-history.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -50,7 +51,7 @@ const PAY_HISTORY_DATE_PRESETS = [
   { id: '52w', label: '52 Weeks', days: 364 },
 ];
 
-const money = v => v == null ? '—' : (v < 0 ? '-$' + Math.abs(v).toFixed(2) : '$' + v.toFixed(2));
+const money = v => fmtMoney(v, { cents: 'always' });
 const moneyRound = v => v == null ? '—' : (v < 0 ? '-$' + Math.round(Math.abs(v)).toLocaleString() : '$' + Math.round(v).toLocaleString());
 const rate = v => v == null ? '—' : '$' + v.toFixed(2);
 

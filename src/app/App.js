@@ -431,6 +431,8 @@ import { OnboardingTour } from '../components/OnboardingTour.js';
 // day.js was previously one of the few views/ modules statically imported here instead of behind
 // lazyPanel() (see record-day.js's own updated header comment for the before/after).
 import { DatePicker, AppSidebar, AppTopbar } from '../app/shell.js';
+import { canSeeDevDetail as canSeeDevDetailFor } from '../lib/dev-detail.js';
+import { shouldShowUploadSummary } from '../lib/upload-summary-gate.js'; // card 3 (2026-12-15): background syncs never raise the Upload summary modal
 import { MinimalTimeOffShell } from '../app/shell-minimal.js';
 import { PANEL_BY_ID, PANELS, SECTIONS, isRestrictedToTimeOffOnly, shouldRenderAccountSetupSplash, roleAfterProfileRead } from './panel-registry.js';
 import { SwingAlarm } from '../components/SwingAlarm.js';
@@ -482,6 +484,7 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 // — never referenced, only used by analytics.js/labor-tools.js/store-analytics.js, which are
 // already lazy themselves. See the _storeDash() lazyPanel group below for the real panels.
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
+import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
 import { AAG_LOAD_WATCHDOG_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -2097,6 +2100,10 @@ function App() {
   const [viewAsRole, setViewAsRoleState] = useState(null);
   const canViewAsRole = userRole === 'admin' || userRole === 'owner';
   const effectiveRole = (canViewAsRole && viewAsRole) ? viewAsRole : userRole;
+  // Developer-only diagnostics (load timer, build version, raw table names) -- card 10, 2026-12-15.
+  // Follows the VIEW-AS sandbox: an admin previewing "GM" sees exactly the GM's chrome. See
+  // src/lib/dev-detail.js for why this reuses canSeePipelineDetail rather than a new permission key.
+  const canSeeDevDetail = canSeeDevDetailFor({ userRole, isDeveloper, viewAsRole: canViewAsRole ? viewAsRole : null, effectiveRole, identityResolved });
   // Owner request 2026-11-08: "a way for me to select what patch or operator or store to
   // mimic... Tag @ would be awesome." viewAsRole alone only simulates the NAV/PANEL SHAPE for a
   // role -- an admin/owner's own ds is unrestricted, so "View as GM" with no further narrowing
@@ -2835,7 +2842,7 @@ function App() {
         }
         if(!filesToProcess.length) return;
         // Reuse existing handleFiles — parses, merges, saves to OPFS
-        await handleFiles(filesToProcess);
+        await handleFiles(filesToProcess,{background:true});
         // Mark this device as having processed these files
         const newSynced=new Set([...emailSynced,...toFetch.map(r=>String(r.id))]);
         try{localStorage.setItem('mf_email_report_ids',JSON.stringify([...newSynced]));}catch{}
@@ -3038,7 +3045,7 @@ function App() {
           }catch(e){console.warn('[Meridian] Failed to fetch',rec.filename,e);}
         }
         if(!filesToSync.length) return;
-        await handleFiles(filesToSync);
+        await handleFiles(filesToSync,{background:true});
         filesToSync.forEach(f=>_markSynced(f._manualSyncId));
         console.log(`[Meridian] ✓ Cloud-synced ${filesToSync.length} report(s)`);
       }catch(e){console.warn('[Meridian] Cross-device sync failed:',e);}
@@ -3090,23 +3097,14 @@ function App() {
         const all = await loadAllMonthlyTargets();
         const periods = Object.keys(all);
         if(periods.length > 0){
-          // Also derive the most recent month for backward-compat monthlyTargets field
-          const latestKey = periods.sort().reverse()[0];
-          setDs(prev => {
-            if(!prev) return prev;
-            return {
-              ...prev,
-              allMonthlyTargets: all,
-              // #156 — cloud-first: this used to spread cloud FIRST then prev.monthlyTargets on
-              // top, so a stale device-local cache silently beat a corrected cloud value for any
-              // store present in both. Not deliberate (memory/project-scoring-revisit.md traced
-              // the write path -- saveMonthlyTargets/loadAllMonthlyTargets already round-trip
-              // correctly; this was only ever a precedence bug). Cloud now wins per store;
-              // prev.monthlyTargets only fills in a store the cloud fetch doesn't have (yet).
-              monthlyTargets: { ...prev.monthlyTargets, ...(all[latestKey]||{}) },
-            };
-          });
-          console.log(`[Meridian] ✓ Loaded monthly targets for ${periods.join(', ')} (${Object.values(all[latestKey]||{}).length} stores/period)`);
+          // Card req-1797474900006: the monthly tier is the month of the BUSINESS DAY being
+          // graded (4am cutover), never the newest saved key (a text sort put "2026-9" after
+          // "2026-12", and early-uploaded next-month sheets would win even when numerically
+          // sorted). A month with no upload leaves ds.monthlyTargets empty -> yearly fallback.
+          // #156 precedence (cloud wins per store) lives in applyLoadedMonthlyTargets.
+          const _ymd = targetsDateNow();
+          setDs(prev => applyLoadedMonthlyTargets(prev, all, _ymd));
+          console.log(`[Meridian] ✓ Loaded monthly targets for ${periods.join(', ')} (graded month ${monthKeyForDate(_ymd)}: ${Object.keys(all[monthKeyForDate(_ymd)]||{}).length} stores)`);
         }
       }catch(e){console.warn('[Meridian] Monthly targets load failed:',e);} };
       // Dispatch #107 Part 1: ds.targets (yearly workbook: OEPE/CSAT/Digital/People/Labor-FOB)
@@ -3123,16 +3121,10 @@ function App() {
         const allY = await loadAllYearlyTargets();
         const years = Object.keys(allY);
         if(years.length > 0){
-          const latestYear = years.sort((a,b)=>b-a)[0];
-          setDs(prev => {
-            if(!prev) return prev;
-            return {
-              ...prev,
-              allYearlyTargets: allY,
-              targets: { ...(allY[latestYear]||{}), ...prev.targets },
-            };
-          });
-          console.log(`[Meridian] ✓ Loaded yearly targets for ${years.join(', ')} (${Object.values(allY[latestYear]||{}).length} stores/latest year)`);
+          // Yearly tier = the year of the business day being graded, not the newest year.
+          const _ymd = targetsDateNow();
+          setDs(prev => applyLoadedYearlyTargets(prev, allY, _ymd));
+          console.log(`[Meridian] ✓ Loaded yearly targets for ${years.join(', ')} (graded year ${_ymd.slice(0,4)}: ${Object.keys(allY[_ymd.slice(0,4)]||{}).length} stores)`);
         }
       }catch(e){console.warn('[Meridian] Yearly targets load failed:',e);} };
       // Targets-editor overrides (dispatch #132 item 3) -- indexed ONCE here, not per-lookup,
@@ -4543,6 +4535,10 @@ function App() {
   const dsDebounced = useDebouncedValue(ds, 250);
   const dsDeferred = React.useDeferredValue(dsDebounced);
 
+  // Card req-1797474900006: targets are chosen by the business day being graded (4am cutover),
+  // not the newest saved month/year. _tgtYmd is read per render so the 4am rollover is picked up
+  // on the next recompute; the memo key makes it cheap.
+  const _tgtYmd = targetsDateNow();
   const mergedTargets = useMemo(()=>{
     const merged={};
     const locs = dsDeferred?dsDeferred.storeIds:Object.keys(DEFAULT_TARGETS);
@@ -4550,11 +4546,11 @@ function App() {
     const v2=loadTargetsV2();
     const v2cur=v2[curYm]||{};
     locs.forEach(loc=>{
-      // Priority: v2 monthly override > user flat override > monthly projections targets > yearly targets > DEFAULT_TARGETS
-      merged[loc]={...DEFAULT_TARGETS[loc],...(dsDeferred&&dsDeferred.targets&&dsDeferred.targets[loc]||{}),...(dsDeferred&&dsDeferred.monthlyTargets&&dsDeferred.monthlyTargets[loc]||{}),...(userTargets[loc]||{}),...(v2cur[loc]||{})};
+      // Priority: v2 monthly override > user flat override > monthly targets of the graded month > yearly targets of the graded year > DEFAULT_TARGETS
+      merged[loc]={...mergeTargetsForDate(dsDeferred,loc,_tgtYmd,DEFAULT_TARGETS[loc]||{}),...(userTargets[loc]||{}),...(v2cur[loc]||{})};
     });
     return merged;
-  },[dsDeferred,userTargets]);
+  },[dsDeferred,userTargets,_tgtYmd]);
 
   // ── rawStores: the single most expensive computation in the app ──────────────
   // buildStore runs compute6wk + buildBrief for all 27 stores. MEASURED with ?clicktrace=1 on
@@ -4875,8 +4871,17 @@ function App() {
     return {found:recs.length, comments:allRows.length, saved, error:saveErr};
   },[]);
 
-  const handleFiles = useCallback(async(files)=>{
+  // `opts.background` (card 3, 2026-12-15 "third check"): true for the two automatic cloud syncs
+  // that feed this same pipeline on every sign-in (the pending_reports email auto-ingest and the
+  // cross-device manual-upload sync, both in the mount effect above). They share this function so
+  // a synced file parses/merges/persists exactly like a hand-dropped one, but nobody started
+  // them -- so they must never pop the "Upload summary" modal (the first load after a fresh
+  // sign-in used to open it by itself, "Received 4 files ... On-Hand Inventory", blocking clicks).
+  // Strictly `=== true`: every user-initiated caller (file picker, drag-drop, share target,
+  // Quick Upload) passes nothing, or an event/array that is not `true`, and keeps the summary.
+  const handleFiles = useCallback(async(files, opts)=>{
     if(!files||!files.length) return;
+    const isBackground = !!opts && opts.background === true;
     const fileArr=Array.from(files);
     setLoadMsg('⏳ Reading '+fileArr.length+' file'+(fileArr.length>1?'s…':'…'));
     let currentDS=dsRef.current||buildDS([]);
@@ -5437,7 +5442,9 @@ function App() {
       // Cloud-save problems (e.g. a missing Supabase table) — parsing succeeds
       // but the data never persists, so the panel only shows the current session.
       const saveErrs=[...new Set(loaded.filter(f=>f.saveErr).map(f=>f.saveErr))];
-      setUploadReport({ received:fileArr.length, loaded:loaded.length, errored:_errored.slice(), skipped:_skipped.slice(), lines, saveErrs, retentionImport:_retentionImport });
+      const _report={ received:fileArr.length, loaded:loaded.length, errored:_errored.slice(), skipped:_skipped.slice(), lines, saveErrs, retentionImport:_retentionImport };
+      if(shouldShowUploadSummary({ background:isBackground, report:_report })) setUploadReport(_report);
+      else console.info('[upload-summary] background sync parsed '+_report.loaded+'/'+_report.received+' file(s) -- not shown (nobody started an upload)');
     }catch(e){ console.warn('[upload-summary]',e); }
     // ── Persist to IndexedDB (survives refresh) ──────────────────────────
     (async()=>{
@@ -5921,6 +5928,7 @@ function App() {
       panelVis,
       panelEnabled,
       seesPanel,
+      canSeeDevDetail,
       onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
       onOpenModal: (modal) => {
         const perm = panelGate(modal);
@@ -6191,6 +6199,7 @@ function App() {
         // NotificationBell can gate each source/row by the panel it actually deep-links into,
         // instead of one role-level permission string.
         seesPanel,
+        canSeeDevDetail,
         onLoadFiles: () => document.getElementById('file-input-main')&&document.getElementById('file-input-main').click(),
         onSaveSession: handleSaveSession,
         onRestoreSession: handleRestoreSession,

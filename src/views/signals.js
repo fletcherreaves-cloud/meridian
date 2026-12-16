@@ -1349,7 +1349,7 @@ export function LiveOpsTab({ darRows: sharedDarRows, refreshDar, onExportReady, 
   // Plan widget calls the SAME function, so the two can never disagree (CLAUDE.md: "diff
   // the two computations" rule, applied before the duplicate ever got written, not after).
   const planPace = uM(() => intradayPace(rows), [rows]);
-  const money = n => `$${Math.round(n).toLocaleString('en-US')}`;
+  const money = n => f$(n);
   const num = n => Math.round(n).toLocaleString('en-US');
   // Batch 4 / Wren, 2026-12-13 (owner: DAR-pause ripple audit, finding #3 -- "Signals LiveOps
   // 'Pace vs Plan' card has silently vanished since Nov 17"). intradayPace() correctly returns

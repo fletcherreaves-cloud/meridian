@@ -46,3 +46,7 @@ supabase/.temp/
 # Local-only contact seed for scripts/seed-org-contact-directory.mjs -- real addresses, NEVER commit
 contact-directory-seed*.json
 *-seed.local.json
+
+# nightly drift alert output (scripts/drift-alert.mjs)
+drift-out/
+.tmpx/
