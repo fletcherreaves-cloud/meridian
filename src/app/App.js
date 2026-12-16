@@ -438,7 +438,7 @@ import { ModalShell, RoutePanelShell, DrawerShell, MinimizedDock, Z } from '../c
 import { TimeOffAnnouncementGate } from '../features/time-off-announcement-gate.js';
 import { parseRoute, pushRoute, onRouteChange, readDefaultLandingPanel } from './routing.js';
 import { createNavHistory } from './nav-history.js';
-import { buildSwingFeed, swingFeedFreshness, acknowledge, pruneAcks, ACK_SETTING_KEY } from '../engine/swing-feed.js';
+import { buildSwingFeedFromDs, swingFeedFreshness, acknowledge, pruneAcks, ACK_SETTING_KEY } from '../engine/swing-feed.js';
 import { newsContextFor, metricContextFor } from '../engine/swing-context.js';
 // LocationIntelligence — dispatch #206: was a static top-level import; lazy-wrapped as part of
 // the route:true conversion (same "lazy-wrap + route conversion together" bundling dispatch #192
@@ -4766,25 +4766,25 @@ function App() {
     loadUserSetting(ACK_SETTING_KEY).then(v => { if (live && v && typeof v === 'object') setSwingAcks(v); }).catch(()=>{});
     return () => { live = false; };
   }, []);
-  const swingItems = React.useMemo(() => {
-    try {
-      const rows = ds?.qsrActSummaryRows || [];
-      // View As Role scoping (owner bug report 2026-11-11) -- see aagAllowedLocs above.
-      const scoped = aagAllowedLocs ? rows.filter(r => aagAllowedLocs.has(unpadLoc(r.loc))) : rows;
-      return buildSwingFeed(scoped, { storeName: sName });
-    }
-    catch (e) { console.warn('[swing]', e); return []; }
-  }, [ds?.qsrActSummaryRows, viewAsAltitude, viewAsScope]);
+  // Owner report 2026-12-16 ("the momentum watch is not current. list Nov 10-17"): this used to be
+  // the single-array swing feed over ds.qsrActSummaryRows, which took each row's OWN last-year columns -- empty on
+  // every post-2026-11-17 compliance-pause tail row -- so the newest week with a LY comparison was
+  // the week the paused pull last stamped, a month ago. buildSwingFeedFromDs resolves current + LY
+  // per store-day through the shared auto-first matched-day resolver (vs-ly.js autoFirstDaily) and
+  // never presents a window older than a week as current. Detection math/thresholds unchanged.
+  // View As Role scoping (owner bug report 2026-11-11) -- see aagAllowedLocs above.
+  const swingState = React.useMemo(() => {
+    try { return buildSwingFeedFromDs(ds, { storeName: sName, allowedLocs: aagAllowedLocs }); }
+    catch (e) { console.warn('[swing]', e); return { items: [], currentRows: [], suppressedStale: 0 }; }
+  }, [ds?.qsrActSummaryRows, ds?.qsrActLyRows, ds?.salesLedgerRows, ds?.lifelenzDarDailyRows, ds?.laborRows, ds?.darManualDailyRows, viewAsAltitude, viewAsScope]);
+  const swingItems = swingState.items;
   // Pure observability (Wren's finding #1, 2026-12-12, memory/finding-dar-pause-ripple-audit-
-  // 2026-12-12.md) -- buildSwingFeed above has no recency check against today, so a paused/dead
-  // qsrActSummaryRows feed silently keeps rendering the same "most recent complete week"
-  // forever with nothing distinguishing a frozen alarm from a live one. Does NOT change the
-  // source or add a fallback (owner-only sourcing-authority call) -- only measures how stale
-  // the SAME rows the alarm already reads are, so SwingAlarm can show it on screen.
+  // 2026-12-12.md): how old is the CURRENT-value data the alarm judges? Now measured over the same
+  // auto-first legs the feed itself reads (swingState.currentRows), not one array's row dates.
   const swingFreshness = React.useMemo(() => {
-    try { return swingFeedFreshness(ds?.qsrActSummaryRows || []); }
+    try { return swingFeedFreshness(swingState.currentRows); }
     catch (e) { console.warn('[swing:freshness]', e); return null; }
-  }, [ds?.qsrActSummaryRows]);
+  }, [swingState]);
   // Local news for the alarm. Loaded ONLY when a critical swing actually exists — a
   // store in trouble is rare, so this must not cost anything on a normal login.
   const [swingNews, setSwingNews] = React.useState([]);

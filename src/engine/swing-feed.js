@@ -52,6 +52,9 @@ export { businessDate, lastClosedBusinessDay };
 // (the dar stream's standing QSR_COMPLIANCE_PAUSE) from a genuinely new one — see that function's
 // own comment for why this matters.
 import { WARN_GRACE_DAYS, CRIT_GRACE_DAYS, STREAMS } from './stream-freshness.js';
+// buildSwingFeedFromDs (below) reads current + last-year through the SAME auto-first, matched-day
+// per-(loc,day) resolver every vs-LY panel uses, instead of trusting one array's own `lySales`.
+import { autoFirstDaily } from './vs-ly.js';
 
 // swingFeedFreshness (below) tracks ds.qsrActSummaryRows specifically — that's stream-freshness.js's
 // 'dar' STREAMS entry (dsField:'qsrActSummaryRows'). Looked up BY dsField rather than hardcoded to
@@ -118,6 +121,89 @@ export function buildSwingFeed(rows = [], { storeName = String, asOf = null, now
   const SEV = { crit: 3, warn: 2, info: 1 };
   return out.sort((a, b) => (SEV[b.severity] - SEV[a.severity]) ||
                             (Math.abs(b.dollars || 0) - Math.abs(a.dollars || 0)));
+}
+
+// ── Current-data swing feed (2026-12-16, owner: "the momentum watch is not current. list Nov 10-17") ──
+// ROOT CAUSE (measured by reading the call path, reproduced in dispatch-momentum-watch-current-
+// data-2026-12-16.test.js): buildSwingFeed above reads ONE array, ds.qsrActSummaryRows, and takes
+// each row's OWN `lySales`/`lyGc`. Since the 2026-11-17 QSRSoft DAR pause the only rows after that
+// day are loadQsrActSummary's compliance-pause TAIL (withDarAutoFallback: LifeLenz / dar_rows),
+// and those tiers carry NO last-year columns -- `lySales` is 0 on every one of them. weeklyBuckets
+// happily buckets those weeks (cur > 0, base 0) and pctSeries then DROPS every week whose base is
+// 0, so the newest week that survives is the last one the paused pull stamped with LY: the week
+// ending 2026-11-17. detectSwing judges "the end of the series", which is now a month old, and
+// emits an item whose window reads Nov 10-17.
+// WHY THE FRESHNESS GUARDS (#224/#229) STAYED SILENT: swingFeedFreshness measures the newest row
+// DATE in the array. After the 2026-12-15 tail gap-fill the array runs to yesterday, so it reads
+// "ok" -- the rows ARE current; it is the LY comparison that is a month old. Neither the 'crit'
+// "(frozen data)" grey-out nor the quiet DAR-paused pill can fire on a feed that is fresh but
+// whose comparable window is not.
+// FIX: resolve cur AND LY per store-day with vs-ly.js's autoFirstDaily (auto DAR -> Sales Ledger ->
+// LifeLenz -> manual last-resort; LY = row's own LY -> ledger LY -> the 364-day-back DAR shadow
+// ds.qsrActLyRows -> manual shadow), bucket CALENDAR weeks anchored on the last closed business
+// day, count a day only when BOTH sides have it (matched-day), and refuse to present a window
+// older than SWING_MAX_WINDOW_AGE_DAYS as current. detectSwing/SWING_DEFAULTS are untouched.
+export const SWING_MAX_WINDOW_AGE_DAYS = 7;
+const _isoAdd = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const _isoDiff = (a, b) => Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 864e5);
+const _unpad = (l) => { const n = parseInt(l, 10); return isNaN(n) ? String(l) : String(n); };
+
+/** Whole days between a window's last day ('YYYY-MM-DD', swing.to) and the last CLOSED business day. */
+export function swingWindowAgeDays(to, { now = null } = {}) {
+  if (!to) return null;
+  const closed = _isoAdd(businessDate(now || new Date()), -1);
+  return _isoDiff(closed, String(to).slice(0, 10));
+}
+
+/**
+ * Swing alerts from the whole `ds`, current-data aware. Returns
+ *   { items, currentRows, suppressedStale }
+ * `items`            — same shape as buildSwingFeed's (swingItem), worst first.
+ * `currentRows`      — one {loc, date} per store: the newest day that store has a CURRENT value for
+ *                      through any auto/manual leg (feed this to swingFeedFreshness).
+ * `suppressedStale`  — stores whose newest evaluable window was older than `maxWindowAgeDays`
+ *                      and were therefore NOT shown (a month-old window is never presented as current).
+ * `allowedLocs` (optional Set of unpadded locs) scopes stores (View-As-Role); null = every store.
+ */
+export function buildSwingFeedFromDs(ds, { storeName = String, now = null, weeks = 8, allowedLocs = null, opts = {}, maxWindowAgeDays = SWING_MAX_WINDOW_AGE_DAYS } = {}) {
+  const closed = _isoAdd(businessDate(now || new Date()), -1);          // last CLOSED business day (4am cutover)
+  const startKey = _isoAdd(closed, -(weeks * 7 - 1));
+  const range = { s: new Date(startKey + 'T00:00:00'), e: new Date(closed + 'T00:00:00') };
+  const locs = new Set();
+  for (const r of (ds?.qsrActSummaryRows || [])) if (r && r.loc) locs.add(String(r.loc));
+  for (const r of (ds?.salesLedgerRows || [])) if (r && r.loc) locs.add(String(r.loc));
+  const items = [], currentRows = [];
+  let suppressedStale = 0;
+  for (const loc of locs) {
+    if (allowedLocs && !allowedLocs.has(_unpad(loc))) continue;
+    const sales = autoFirstDaily(ds, loc, range, 'sales');
+    const gc = autoFirstDaily(ds, loc, range, 'gc');
+    let newest = null;
+    for (const k in sales.curByDate) if (!newest || k > newest) newest = k;
+    if (newest) currentRows.push({ loc, date: new Date(newest + 'T00:00:00') });
+    const periods = [];
+    for (let w = 0; w < weeks; w++) {
+      const end = _isoAdd(closed, -7 * w);
+      let cur = 0, base = 0, curG = 0, baseG = 0, matched = 0;
+      for (let d = 0; d < 7; d++) {
+        const k = _isoAdd(end, -d);
+        if (sales.curByDate[k] > 0 && sales.lyByDate[k] > 0) { cur += sales.curByDate[k]; base += sales.lyByDate[k]; matched++; }
+        if (gc.curByDate[k] > 0 && gc.lyByDate[k] > 0) { curG += gc.curByDate[k]; baseG += gc.lyByDate[k]; }
+      }
+      if (matched < 7) continue;                                        // not a complete matched-day week
+      periods.push({ label: end, cur, base, curGuests: curG, baseGuests: baseG });
+    }
+    periods.reverse();                                                  // oldest -> newest
+    if (periods.length < 2) continue;                                   // can't judge a run on one week
+    const swing = detectSwing(periods, opts);
+    if (!swing) continue;
+    if (maxWindowAgeDays != null && _isoDiff(closed, swing.to) > maxWindowAgeDays) { suppressedStale++; continue; }
+    const item = swingItem(loc, swing, storeName);
+    if (item) items.push(item);
+  }
+  const SEV = { crit: 3, warn: 2, info: 1 };
+  items.sort((a, b) => (SEV[b.severity] - SEV[a.severity]) || (Math.abs(b.dollars || 0) - Math.abs(a.dollars || 0)));
+  return { items, currentRows, suppressedStale };
 }
 
 /**

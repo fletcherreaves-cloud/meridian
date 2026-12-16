@@ -18,7 +18,7 @@
 
 import * as React from 'react';
 import { KIND_LABEL } from '../engine/swing-detect.js';
-import { ackKey } from '../engine/swing-feed.js';
+import { ackKey, swingWindowAgeDays, SWING_MAX_WINDOW_AGE_DAYS } from '../engine/swing-feed.js';
 import { contextSummary, aiScourForSwing } from '../engine/swing-context.js';
 import { canSeePipelineDetail } from '../engine/permissions.js';
 import { AlertBanner, StatusPill } from './PersonBadge.js';
@@ -295,8 +295,16 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
     const d = new Date(iso + 'T00:00:00');
     return isNaN(d.getTime()) ? iso : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
-  const rangeTxt = worst.swing && worst.swing.from && worst.swing.to
-    ? ` (${fmtShort(worst.swing.from)}–${fmtShort(worst.swing.to)})` : '';
+  // Defense in depth (owner report 2026-12-16, "the momentum watch is not current. list Nov 10-17"):
+  // buildSwingFeedFromDs already refuses to emit a window older than SWING_MAX_WINDOW_AGE_DAYS, but
+  // this component is the one place that knows what it is about to put on screen -- if a caller
+  // ever hands it an older window (a different feed, a stale cache), the banner SAYS how old the
+  // window is and greys out instead of reading as live.
+  const windowAge = worst.swing && worst.swing.to ? swingWindowAgeDays(worst.swing.to) : null;
+  const windowStale = windowAge != null && windowAge > SWING_MAX_WINDOW_AGE_DAYS;
+  const rangeTxt = (worst.swing && worst.swing.from && worst.swing.to
+    ? ` (${fmtShort(worst.swing.from)}–${fmtShort(worst.swing.to)})` : '')
+    + (windowStale ? ` — window ended ${windowAge} days ago, not current` : '');
   // 2026-12-15 (dispatch, production data check, owner report: the banner "still headlines a
   // 4-week-old alert ... with contradictory wording"). These items are built from
   // ds.qsrActSummaryRows, which froze on 2026-11-17 (QSR compliance pause) — buildSwingFeed has
@@ -320,8 +328,8 @@ export function SwingAlarm({ items = [], acks = {}, onAck, onOpenStore, onOpenPa
   return h(React.Fragment, null,
     loudFreshBanner,
     h(AlertBanner, {
-      tone: feedFrozen ? 'muted' : 'warn',
-      label: feedFrozen ? `${dirIcon} MOMENTUM WATCH (frozen data)` : `${dirIcon} MOMENTUM WATCH`,
+      tone: feedFrozen || windowStale ? 'muted' : 'warn',
+      label: feedFrozen ? `${dirIcon} MOMENTUM WATCH (frozen data)` : windowStale ? `${dirIcon} MOMENTUM WATCH (old window)` : `${dirIcon} MOMENTUM WATCH`,
       onClick: () => onOpenPanel && onOpenPanel(),
       title: (feedFrozen
         ? `This data hasn't advanced since the underlying feed froze — not a new finding. `
