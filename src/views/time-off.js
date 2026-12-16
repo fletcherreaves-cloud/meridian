@@ -58,7 +58,7 @@ import {
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
-  buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
+  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
 } from '../engine/time-off.js';
 import {
@@ -435,11 +435,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   // the dates themselves (loc/person only), so this is stable while the user is still picking dates.
   const previewChain = useMemo(() => {
     const rawChain = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return rawChain.map(step => {
-      const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
-        : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
-      return { name: row?.name || step.approverPersonKey || 'Unassigned', role: row?.role || null };
-    });
+    return previewApprovalChain(rawChain, roster);
   }, [me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   // Draft resume -- owner decision 2026-12-05: a session timing out mid-form must neither
@@ -2466,11 +2462,7 @@ export function TimeOffProfileScreen({ me, onBack }) {
   const chain = useMemo(() => {
     if (loadError) return null;
     const raw = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return raw.map(step => {
-      const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
-        : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
-      return { name: row?.name || step.approverPersonKey || 'Unassigned', role: row?.role || null, escalateAfterHours: step.escalateAfterHours };
-    });
+    return previewApprovalChain(raw, roster).map((p, i) => ({ ...p, escalateAfterHours: raw[i].escalateAfterHours }));
   }, [loadError, me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   async function doSignOut() { await supabase.auth.signOut(); }
