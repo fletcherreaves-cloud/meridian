@@ -15,6 +15,7 @@
 // perm()/panelEnabled() helpers call. If the admin table or the sidebar ever drift from this
 // screen, it is because one of them stopped calling the shared functions -- not because this
 // screen has its own copy to go stale.
+import { describeStoreScope } from '../engine/accessible-locs.js';
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { PANELS, SECTIONS } from '../app/panel-registry.js';
@@ -31,6 +32,12 @@ const ALTITUDE_BLURB = {
   store: 'You manage one store (or a small, named handful). Everything on your screens is scoped to it — you are not seeing other stores\' numbers.',
   patch: 'You oversee a group of stores (a patch). Dashboards and reports here roll up across every store in your patch, not just one.',
   district: 'You have district-wide visibility — every store, every patch, rolled up together.',
+};
+
+// Roles whose plain-language blurb is NOT their altitude's. `manager` is the default role of every brand-new sign-up: it is
+// not a store-level job at all, it is "no real role yet" (owner 2026-12-15: it sees only the Account Setup page).
+export const ROLE_BLURB = {
+  manager: 'Your account is new and is still being set up. An administrator is assigning your role and stores; until that is done you only see the Account Setup page, and no store numbers.',
 };
 
 export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPanel, heldIds, onClose }) {
@@ -74,9 +81,8 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
     [heldIds, userRole, orgRoles]);
   const isTopTier = (role?.level ?? 99) <= 1;
 
-  const storesLine = Array.isArray(accessibleLocs) && accessibleLocs.length
-    ? accessibleLocs.length + ' of ' + activeStoreCount() + ' stores: ' + accessibleLocs.map(l => sName(l) || l).join(', ')
-    : 'All ' + activeStoreCount() + ' stores';
+  // describeStoreScope treats the ['__none__'] zero-store sentinel as "no stores", never as a store.
+  const storesLine = describeStoreScope(accessibleLocs, { total: activeStoreCount(), nameOf: sName }).line;
 
   return h(RoutePanelShell, {
     title: 'What You Can Do', icon: '🧭', onBack: onClose,
@@ -87,7 +93,7 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
       // Who you are, in plain words.
       div({ style: { background: 'var(--surf2)', border: '.5px solid var(--bdr)', borderRadius: 10, padding: '14px 16px' } },
         div({ style: { fontSize: 16, fontWeight: 800, color: 'var(--text)' } }, role?.label || userRole),
-        div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 6, lineHeight: 1.5 } }, ALTITUDE_BLURB[altitude] || ALTITUDE_BLURB.store),
+        div({ style: { fontSize: 12, color: 'var(--text2)', marginTop: 6, lineHeight: 1.5 } }, ROLE_BLURB[userRole] || ALTITUDE_BLURB[altitude] || ALTITUDE_BLURB.store),
         div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 8 } }, 'Your stores: ' + storesLine),
       ),
 

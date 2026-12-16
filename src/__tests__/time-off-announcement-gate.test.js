@@ -143,7 +143,8 @@ describe('App.js — the forced-splash gate is actually wired in', () => {
   });
 
   it('the early return for a pending queue is declared BEFORE the timeOffOnlyRestricted branch, so it gates BOTH shells', () => {
-    const gateIdx = APP.indexOf('if (pendingTimeOffAnnouncements.length)');
+    // v6.166: the gate also yields to the Account Setup splash for an unassigned sign-up (`&& !accountSetupOnly`).
+    const gateIdx = APP.indexOf('if (pendingTimeOffAnnouncements.length && !accountSetupOnly) {');
     const minimalShellIdx = APP.indexOf('if (timeOffOnlyRestricted) {');
     expect(gateIdx).toBeGreaterThan(-1);
     expect(minimalShellIdx).toBeGreaterThan(-1);

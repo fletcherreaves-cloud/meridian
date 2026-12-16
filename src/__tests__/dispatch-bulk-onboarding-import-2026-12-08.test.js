@@ -278,7 +278,8 @@ const profilesMaybeSingleMock = vi.fn().mockResolvedValue({ data: null });
 const fromMock = vi.fn((table) => {
   if (table === 'profiles') {
     return {
-      update: (patch) => ({ eq: (col, val) => profilesUpdateMock(patch, col, val) }),
+      // v6.166: updateProfileAsAdmin selects the written row, so the chain is update().eq().select().
+      update: (patch) => ({ eq: (col, val) => { const r = profilesUpdateMock(patch, col, val); return { select: () => Promise.resolve(r).then(x => (x && x.error) ? x : { data: [{ id: val }], error: null }) }; } }),
       select: () => ({ eq: () => ({ maybeSingle: () => profilesMaybeSingleMock() }) }),
     };
   }

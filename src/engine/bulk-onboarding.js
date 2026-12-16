@@ -18,6 +18,7 @@
 // one — that gate is in the component, driven by a per-row acknowledgment checkbox.
 
 import { DEFAULT_ROLES } from './permissions.js';
+import { isNoStoresScope, realLocs } from './accessible-locs.js';
 
 // ── CSV parsing ──────────────────────────────────────────────────────────────────────────────
 
@@ -284,6 +285,7 @@ function roleLabel(id, roles = DEFAULT_ROLES) {
   return roles.find(r => r.id === id)?.label || id;
 }
 function locsLabel(locs, storeNames = {}) {
+  if (isNoStoresScope(locs)) return 'No stores assigned yet';
   if (locs == null || !locs.length) return 'All stores';
   if (locs.length === 1) { const l = locs[0]; return storeNames[l] ?? storeNames[normLoc(l)] ?? l; }
   return `${locs.length} stores`;

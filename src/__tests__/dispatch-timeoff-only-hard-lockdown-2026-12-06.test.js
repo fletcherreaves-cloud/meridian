@@ -29,7 +29,7 @@ global.performance = global.performance || { now: () => 0 };
 
 const { MinimalTimeOffShell } = await import('../app/shell-minimal.js');
 const h = React.createElement;
-const roles = DEFAULT_ROLES.map(r => ({ ...r }));
+const roles = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => ({ ...r }));
 
 describe('timeOffLockdownPanelIds — derived from the live registry, not hand-maintained', () => {
   it('is every real panel id except time-off, with no duplicates and nothing extra', () => {

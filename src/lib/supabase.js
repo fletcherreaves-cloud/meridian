@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
+import { adoptNullTenant } from './profile-tenant.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
@@ -5799,7 +5800,10 @@ export async function savePanelAccessOverride(sb, row) {
     .upsert(payload, { onConflict: 'scope_type,scope_id,panel_id' })
     .select().maybeSingle();
   if (error) { console.warn('[panel_access_overrides] save error:', error.message); return { error: error.message }; }
-  return { error: null, row: data || null };
+  // A person-scoped override is an admin granting/restricting THAT person: a tenant-less sign-up cannot read their own
+  // overrides (panel_access_overrides is tenant-scoped), so the grant must also give them the admin's tenant.
+  const adopt = row.scope_type === 'user' ? await adoptNullTenant(sb, row.scope_id) : null;
+  return { error: null, row: data || null, tenantError: adopt?.error || null };
 }
 
 export async function deletePanelAccessOverride(sb, id) {
@@ -5830,7 +5834,13 @@ export async function savePanelAccessOverridesBatch(sb, rows) {
     .upsert(payload, { onConflict: 'scope_type,scope_id,panel_id' })
     .select();
   if (error) { console.warn('[panel_access_overrides] batch save error:', error.message); return { error: error.message, rows: [] }; }
-  return { error: null, rows: data || [] };
+  // Same reason as savePanelAccessOverride: every person this batch restricts/grants must be able to read their own rows.
+  let tenantError = null;
+  for (const uid of new Set(payload.filter(r => r.scope_type === 'user').map(r => r.scope_id))) {
+    const a = await adoptNullTenant(sb, uid);
+    if (a.error) tenantError = a.error;
+  }
+  return { error: null, rows: data || [], tenantError };
 }
 
 // ── Org assignment audit (owner, 2026-10-06) ──────────────────────────────────
@@ -10101,7 +10111,9 @@ export async function grantTimeOffAdmin({ personId, superAdmin = false }) {
     { onConflict: 'person_id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'admin.grant', targetType: 'time_off_admins', targetId: personId, after: { superAdmin } });
-  return { error: null };
+  // A Time Off admin who still has no tenant cannot read time_off_admins/requests at all -- adopt it (see profile-tenant.js).
+  const adopt = await adoptNullTenant(supabase, personId);
+  return { error: null, tenantError: adopt.error || null };
 }
 
 export async function revokeTimeOffAdmin(personId) {
