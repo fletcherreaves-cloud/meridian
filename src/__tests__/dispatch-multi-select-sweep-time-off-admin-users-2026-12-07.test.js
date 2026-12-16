@@ -67,7 +67,9 @@ describe('AdminUsersTab -- multi:true (multi-select sweep, 2026-12-07)', () => {
 
     // 2026-12-14 (location-selector rollout) -- converted from variant:'dropdown' (native
     // <select multiple>) to variant:'checklist' (circle rows); pick via the store rows instead.
-    const storeRows = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')];
+    // 2026-12-16: the Users toolbar picker is collapsed:true (owner: "fix this location picker"), so the store rows only exist after the trigger is pressed.
+    await act(async () => { document.querySelector('[data-location-trigger]').click(); await Promise.resolve(); });
+    const storeRows = [...document.querySelector('[data-location-popover]').querySelectorAll('[role="checkbox"][data-kind="store"]')];
     const row3708 = storeRows.find(r => r.textContent.includes('3708'));
     const row5183 = storeRows.find(r => r.textContent.includes('5183'));
     expect(row3708 && row5183, 'expected store circle rows not found').toBeTruthy();
