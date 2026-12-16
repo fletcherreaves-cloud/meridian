@@ -21,8 +21,14 @@ import { resolveAnnouncementAudience } from '../engine/time-off-announcements.js
 import { isConnectivityFailure, recordConnectivityFailure, recordConnectivitySuccess } from './connectivity.js';
 import { plainSourceName } from './data-source-names.js';
 
-const URL  = import.meta.env.VITE_SUPABASE_URL;
-const KEY  = import.meta.env.VITE_SUPABASE_ANON_KEY;
+// Node guard (owner-approved 2026-12-16, drift-alert card): plain Node has no `import.meta.env`, so
+// the two reads below used to throw at import. In the browser/Vite path `import.meta.env` is always
+// an object, so the first branch is taken and nothing changes there (the static VITE_ replacement
+// is untouched). Only a Node script that passes VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY in
+// process.env reaches the second branch.
+const _nodeEnv = (typeof process !== 'undefined' && process.env) ? process.env : {};
+const URL  = import.meta.env ? import.meta.env.VITE_SUPABASE_URL : _nodeEnv.VITE_SUPABASE_URL;
+const KEY  = import.meta.env ? import.meta.env.VITE_SUPABASE_ANON_KEY : _nodeEnv.VITE_SUPABASE_ANON_KEY;
 
 if (!URL || !KEY) {
   console.info('Meridian: VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY not set — running in local-only mode');
