@@ -3,6 +3,14 @@
 > Standing decision, referenced from CLAUDE.md's UI Conventions. Read before touching any
 > panel's visual layer, same spirit as `memory/panel-contract.md`'s structural checklist.
 
+## Re-confirmed 2026-12-16 (owner, answering The Pass card req-1797366000001)
+
+The Dec 15 DayBreak plan proposed replacing "convert opportunistically" with a commissioned
+DayBreak-everywhere project. **Owner declined, for now:** *"since we are so backlogged continue as
+we touch them. Once backlog is clear or more manageable let's set up a dedicated pass."* So the
+opportunistic rule below stands. The dedicated pass is deferred, not rejected: raise it again once
+the Pass backlog is manageable, and not before.
+
 ## The decision
 
 The owner, after seeing the real Time Off build next to its original Design-canvas mockup
