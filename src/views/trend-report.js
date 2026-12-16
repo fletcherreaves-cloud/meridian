@@ -339,7 +339,7 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
     setAsOfNote(null);
     setRange({ id: v.id, s: v.s, e: ok });
   };
-  const pickDate = (iso) => pickRange({ id: 'custom', s: String(iso || '').slice(0, 8) + '01', e: iso });
+  const pickDate = (iso) => pickRange({ id: 'custom', s: String(iso || '').replace(/\d{2}$/, '01'), e: iso });
   const needDays = useMemo(() => scopeSummaryFetchDaysBack(asOfISO, lcbd), [asOfISO, lcbd]);
 
   useEffect(() => {
