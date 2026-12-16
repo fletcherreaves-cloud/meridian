@@ -415,6 +415,7 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
+import { freshDarRows } from '../utils/dar-replace.js';
 import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
@@ -4878,8 +4879,12 @@ function App() {
     const _skipped=[]; // period-summary Operations Reports refused (no daily dates)
     const _errored=[]; // files that threw during parse (surfaced in the upload summary)
     let _retentionImport=null; // Organization Structure "1st Schedule Week" import summary (dispatch #146)
-    const _toDs=r=>r.date instanceof Date?r.date.toISOString().slice(0,10):String(r.date).slice(0,10);
-    const _prevDarKeys   =new Set((currentDS.darRows      ||[]).map(r=>r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
+    // DAR rows loaded BEFORE this batch, by object identity (2026-12-16). mergeDS replaces each
+    // store-day a DAR file covers, so after the batch anything not in this set came from a file
+    // parsed here and is saved, even when its loc|date|hour key already existed. The old
+    // key-diff skipped exactly that case: the full Dec 15 file re-uploaded over the 8:59 AM
+    // partial saved 0 rows. See src/utils/dar-replace.js.
+    const _prevDarRowSet =new Set(currentDS.darRows||[]);
     // Product Mix save-on-upload (task #52, 2026-12-03) — ds.pmixData is keyed by FILENAME
     // (holding {rows,byFamily} per file), not a flat accumulating array like onHandRows/
     // varianceRows, so it needs its own diff: track which filenames already existed before this
@@ -5371,7 +5376,7 @@ function App() {
     }
     // Persist new rows to Supabase for cross-device sync
     if(supabase){
-      const newDarRows=(currentDS.darRows||[]).filter(r=>!_prevDarKeys.has(r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
+      const newDarRows=freshDarRows(currentDS.darRows,_prevDarRowSet);
       const _freshPeaksAll=[..._freshPeakSvcRows,..._freshPeakSalesRows];
       // Product Mix: for each newly-uploaded file, derive loc/date from its FILENAME (parsePMixData's
       // own rows carry neither — same convention the Node local-watcher's 'pmix-manual' HANDLERS

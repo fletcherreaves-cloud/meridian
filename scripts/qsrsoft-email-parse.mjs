@@ -23,6 +23,7 @@ import { opsSalesRowToDb } from '../src/lib/ops-sales-map.js';
 import { parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborData, parseLaborExceptions, parseLaborExceptionsDetail, parseOpsData, parseOpsSalesData, parseCtrlData, opsReportIsDaily, parseRegisterAudit, parseDARData, parsePMixData, locFromFilename, lastDateFromFilename, ensureParsersXLSXReady } from '../src/parsers/index.js';
 import { parseOnHandData, parseVarianceData, parseFobContributors, parsePurchaseLedger, ensureInventoryXLSXReady } from '../src/parsers/inventory-parse.js';
 import { inCountWindow, inCtBusinessHours } from './lib/count-window.mjs';
+import { pruneDarStaleHours } from '../src/utils/dar-replace.js';
 // 2026-12-15 (dispatch, production data check): reused, not reimplemented — same precedent as
 // weekly-cycle-digest-send.mjs/eom-notification-resend.mjs/spot-check-ruler-digest.mjs/
 // eom-digest-send.mjs, which already cross-import from this module. See the 'onhand' handler's
@@ -433,6 +434,21 @@ export function toDarRowsPayload(mappedRows) {
   return (mappedRows || []).map(r => ({ ...r, loc: String(parseInt(r.loc, 10)) }));
 }
 
+// Prune stale hour slots for each { table, rows, written } after its upsert, but only when the
+// upsert wrote every row that upsertRows would keep (loc, date and hour present) -- a partly
+// failed write is left alone, so a store-day is never left emptier than before. Exported for
+// direct testing with a mock client.
+export async function pruneAfterFullWrite(client, writes) {
+  const out = [];
+  for (const { table, rows, written } of writes) {
+    const expected = (rows || []).filter(r => r.loc && r.date && r.hour).length;
+    if (!expected || written !== expected) { out.push({ table, deleted: 0, errors: [], skipped: true }); continue; }
+    const { deleted, errors } = await pruneDarStaleHours(client, table, rows);
+    out.push({ table, deleted, errors, skipped: false });
+  }
+  return out;
+}
+
 // qsr_pmix_manual's own columns -- loc/date already extracted from the filename by the HANDLERS
 // 'pmix-manual' parse step above (parsePMixData's own rows carry neither), so this mapper only
 // re-pads loc and renames fields, same shape as every other manual mapper above.
@@ -534,6 +550,7 @@ async function main() {
   await ensureInventoryXLSXReady();
 
   const summary = {};
+  const pruned = {}; // stale DAR hour slots removed, per table (kept out of the upsert total)
   let failed = 0;
   for (const p of pending) {
     const h = HANDLERS[p.report_type];
@@ -631,9 +648,23 @@ async function main() {
       // rule warns about. So this re-strips the padding back off before writing here, rather
       // than reusing `rows` as-is.
       if (p.report_type === 'dar-manual') {
-        const dn = await upsertRows('dar_rows', toDarRowsPayload(rows), 'loc,date,hour');
+        const darRowsPayload = toDarRowsPayload(rows);
+        const dn = await upsertRows('dar_rows', darRowsPayload, 'loc,date,hour');
         summary.dar_rows = (summary.dar_rows || 0) + dn;
         if (DEBUG) console.log(`  ✓ ${p.filename} → dar_rows: ${dn} row(s)`);
+        // This file replaces each store-day it covers as a set, in BOTH tables (2026-12-16):
+        // a quarter-hour export and an hourly export of the same day used to stack (Dec 12-14
+        // read ~1.75x). pending_reports is read oldest-first, so the newest file for a day is
+        // the one left standing. Prune only a table whose upsert wrote every row.
+        const pruneResults = await pruneAfterFullWrite(sb, [
+          { table: 'qsr_dar_manual', rows, written: n },
+          { table: 'dar_rows', rows: darRowsPayload, written: dn },
+        ]);
+        for (const r of pruneResults) {
+          if (r.errors.length) console.error(`  ✗ prune ${r.table}: ${r.errors.join('; ')}`);
+          pruned[r.table] = (pruned[r.table] || 0) + r.deleted;
+          if (DEBUG) console.log(`  ✓ ${p.filename} → ${r.table}: removed ${r.deleted} stale hour slot(s)${r.skipped ? ' (skipped: partial write)' : ''}`);
+        }
       }
       // 2026-12-15 (dispatch, production data check): confirmed live, inv_count_sessions and
       // qsr_onhand_item_history both froze at 2026-11-17 while qsr_onhand itself kept updating
@@ -673,6 +704,7 @@ async function main() {
   }
   const upserted = Object.values(summary).reduce((a, b) => a + b, 0);
   console.log('Done. Upserted:', JSON.stringify(summary));
+  if (Object.keys(pruned).length) console.log('Stale DAR hour slots removed:', JSON.stringify(pruned));
 
   // A run that parsed NOTHING is a quiet no-op, not a success. This job exited 0 on 15/15 failures
   // for eight days while every emailed stream went stale behind it -- sync-failure-watch.yml only

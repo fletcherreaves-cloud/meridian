@@ -9,6 +9,7 @@ import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser } from '../engine/app-notifications.js';
 import { ownerNotificationTargets } from '../engine/panel-ownership.js';
+import { pruneDarStaleHours } from '../utils/dar-replace.js';
 import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 // Shared cross-loc roster-duplicate decision (dispatch, 2026-12-06, Bobbie Marshall finding) --
 // zero-import pure logic, also used by scripts/lifelenz-pull.mjs's own post-pull cleanup. See
@@ -3436,8 +3437,18 @@ export async function saveDarRows(rows) {
     if (error) { console.warn('[dar_rows] save error:', error); errors.push(error.message); }
     else saved += Math.min(CHUNK, upsert.length - i);
   }
-  console.log(`[dar_rows] saved ${saved} rows`);
-  return { saved, errors };
+  // The uploaded file replaces each store-day it covers as a set (2026-12-16): remove hour
+  // slots this upload doesn't carry for those store-days, so a quarter-hour export and an
+  // hourly export of the same day never stack (Dec 12-14 read ~1.75x). Only after every chunk
+  // wrote cleanly, so a failed save never leaves a store-day emptier than before.
+  let pruned = 0;
+  if (!errors.length) {
+    const pr = await pruneDarStaleHours(supabase, 'dar_rows', upsert);
+    pruned = pr.deleted;
+    if (pr.errors.length) { console.warn('[dar_rows] prune error:', pr.errors); errors.push(...pr.errors); }
+  }
+  console.log(`[dar_rows] saved ${saved} rows, removed ${pruned} stale hour slot(s)`);
+  return { saved, pruned, errors };
 }
 
 // ── HME Cloud (DT timer) + Squadle (food-safety checklist) — task #105 Phase 2 (2026-11-13) ──

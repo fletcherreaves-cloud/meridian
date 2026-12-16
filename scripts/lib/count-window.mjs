@@ -50,3 +50,29 @@ export function centralWeekday(now = new Date()) {
   const d = parts.find(p => p.type === 'day').value;
   return new Date(`${y}-${m}-${d}T00:00:00`).getDay();
 }
+
+// 2026-12-16 (speed pull due check) -- the McDonald's business date in Central time, with the
+// 4:00am ABC cutover (00:00-03:59 CT still belongs to the previous business day; see CLAUDE.md
+// "THE BUSINESS DAY RUNS 4:00am -> 4:00am"). src/utils/date.js's businessDate() does the same
+// cutover but in the PROCESS's local zone, which is UTC on a GitHub runner, so a script can't
+// use it. Reads the CT wall-clock date and hour via Intl (formatToParts, hourCycle 'h23', no
+// locale-format parsing); before 4am the business date is the previous calendar day. Reading
+// the wall clock rather than shifting the instant 4 hours keeps spring-forward day right
+// (4:30am CDT on a DST-start day is that day's business, not the day before).
+export function centralBusinessDateISO(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Chicago', hourCycle: 'h23',
+    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit',
+  }).formatToParts(now);
+  const get = t => parts.find(p => p.type === t).value;
+  const d = new Date(`${get('year')}-${get('month')}-${get('day')}T00:00:00Z`);
+  if (Number(get('hour')) < 4) d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The last CLOSED business date in Central time, 'YYYY-MM-DD' (the day before centralBusinessDateISO). */
+export function centralLastClosedBusinessDateISO(now = new Date()) {
+  const d = new Date(`${centralBusinessDateISO(now)}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
