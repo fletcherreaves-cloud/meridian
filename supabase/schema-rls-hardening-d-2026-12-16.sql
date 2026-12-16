@@ -1,7 +1,7 @@
 -- ============================================================================================================
 -- RLS hardening D -- profiles read scope, PIN column privileges, unassigned sign-up role   (2026-12-16)
 --
---   *** Dry-run verified (rolled back) 2026-12-16; applied live after this PR deployed. *** Written for the coordinator to run AFTER the matching code (this PR) is merged and
+--   *** NOT YET APPLIED when this PR opened (dry-run verified, rolled back, 2026-12-16; applied live only after this code deployed). *** Written for the coordinator to run AFTER the matching code (this PR) is merged and
 --   deployed. Do not run it before: the old admin Users tab does `select('*')` on profiles, which step 2 below
 --   turns into a 42501 for every browser session. The code in this PR is safe both before and after.
 --
