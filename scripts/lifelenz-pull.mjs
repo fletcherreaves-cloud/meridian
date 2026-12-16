@@ -1880,7 +1880,9 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     }
     if (!rawRows.length) continue;
 
-    const { rows, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous } = resolveRosterPersonKeys(rawRows, nameToId, rosterInfoById);
+    const { rows: resolvedRows, ambiguous, unresolved, jobCodeMatched, jobCodeAmbiguous } = resolveRosterPersonKeys(rawRows, nameToId, rosterInfoById);
+    // Collapse same-person rows HERE, before anything is counted, so a collapsed duplicate is not reported as an unsaved row (it was never a distinct person) and the change-detection below sees one row per person too.
+    const rows = dedupeRosterRows(resolvedRows);
     totalAmbiguous += ambiguous; totalUnresolved += unresolved;
     totalJobCodeMatched += jobCodeMatched; totalJobCodeAmbiguous += jobCodeAmbiguous;
 
