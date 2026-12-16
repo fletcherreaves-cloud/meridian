@@ -15,6 +15,7 @@ import { diagnoseMiss, lookupMissEvent, CauseLinks } from '../engine/why.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc } from '../utils/fmt.js';
+import { targetBasisLabel } from '../engine/targets-by-date.js';
 import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { lastPriceChangeByStore } from '../engine/price-events.js';
 import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
@@ -3639,7 +3640,9 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
               div({style:{fontSize:'9px',color:'var(--text3)',marginTop:1}},
                 coverageCount+'/'+locs.length+' stores configured'+
                 (filteredLocs.length!==locs.length?' · showing '+filteredLocs.length:'')+' · '+
-                (isLocked?'Locked — targets cannot be edited':'Click any target to edit inline'))
+                (isLocked?'Locked — targets cannot be edited':'Click any target to edit inline')+
+                // Card req-1797474900006: say which tier the live grades actually use today.
+                ((()=>{const b=(Object.values(mergedTargets||{}).find(t=>t&&t._targetBasis)||{})._targetBasis;return b?' · Grading now uses: '+targetBasisLabel(b):'';})()))
             ),
             div({style:{marginLeft:'auto',display:'flex',gap:6}},
               // Copy from month selector

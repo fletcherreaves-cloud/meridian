@@ -18,14 +18,16 @@ import { readFileSync } from 'node:fs';
 const SRC = readFileSync('src/app/App.js', 'utf8');
 
 describe('#156 — monthly-target startup hydration is cloud-first, not device-cache-first', () => {
-  it('the real App.js _stMonthlyTargets merge spreads prev.monthlyTargets FIRST, cloud data SECOND (cloud wins on overlap)', () => {
-    const m = SRC.match(/monthlyTargets:\s*\{\s*\.\.\.prev\.monthlyTargets\s*,\s*\.\.\.\(all\[latestKey\]\s*\|\|\s*\{\}\)\s*\}/);
-    expect(m).toBeTruthy();
+  it('the real App.js _stMonthlyTargets goes through applyLoadedMonthlyTargets, whose merge spreads the device cache FIRST and cloud SECOND (cloud wins on overlap)', () => {
+    expect(SRC).toMatch(/applyLoadedMonthlyTargets\(prev, all, _ymd\)/);
+    const ENG = readFileSync('src/engine/targets-by-date.js', 'utf8');
+    expect(ENG).toMatch(/monthlyTargets:\s*\{\s*\.\.\.kept\s*,\s*\.\.\.stamped\s*\}/);
   });
 
-  it('the pre-fix (device-cache-wins) spread order is no longer present anywhere in App.js', () => {
+  it('the pre-fix (device-cache-wins) spread order is no longer present in App.js or the selection engine', () => {
     const stale = /monthlyTargets:\s*\{\s*\.\.\.\(all\[latestKey\]\s*\|\|\s*\{\}\)\s*,\s*\.\.\.prev\.monthlyTargets\s*\}/;
     expect(stale.test(SRC)).toBe(false);
+    expect(/monthlyTargets:\s*\{\s*\.\.\.stamped\s*,\s*\.\.\.kept/.test(readFileSync('src/engine/targets-by-date.js', 'utf8'))).toBe(false);
   });
 
   it('functionally: a fresh cloud value overrides a stale device-cached value for the same store', () => {
