@@ -209,16 +209,31 @@ export function tolMergedTarget(ds, loc, settings) {
   return {...(DEFAULT_TARGETS[loc]||{}), ...((ds&&ds.targets&&ds.targets[loc])||{}), ...((ds&&ds.monthlyTargets&&ds.monthlyTargets[loc])||{}), ...((settings&&settings.targets&&settings.targets[loc])||{})};
 }
 
-// ── The tol-based threshold comparison (dispatch #94 Phase 1) ─────────────────────────────
-// green if |cur-off| <= tol, yellow if <= tol*2, red beyond. Multiplier picked from real
-// district data — see memory/dispatch-94.md Resolution (Phase 1). THE single implementation;
-// every consumer (UnifiedTargetsPanel's statusCol, the Phase 2 rollup tile, Phase 3 coaching
-// findings) calls this rather than re-deriving the math.
-export function tolStatus(cur, off, tol) {
+// ── The tol-based threshold comparison (dispatch #94 Phase 1, direction added 2026-12-16) ──────
+// Direction-aware: `dir` is 'lower' (lower is better: OEPE, park, KVS, R2P, labor, FOB family)
+// or 'higher' (higher is better: TPPH). Meeting the target or beating it is green at any
+// distance. Only a miss in the wrong direction is graded: green inside `tol`, yellow inside
+// tol*2, red beyond (multiplier picked from real district data -- memory/dispatch-94.md).
+// With no `dir` (or an unrecognized one) the old symmetric |cur-off| comparison runs unchanged,
+// so any caller that cannot classify its metric keeps today's behavior. Get the default for a
+// metric from tolDirectionFor(metricId). THE single implementation; every consumer
+// (UnifiedTargetsPanel's statusCol, the rollup tile, coaching findings) calls this.
+export function tolDirectionFor(metricId) {
+  const m = TOL_METRICS.find(x => x.id === metricId);
+  if (!m || typeof m.lowerBetter !== 'boolean') return null;
+  return m.lowerBetter ? 'lower' : 'higher';
+}
+
+export function tolStatus(cur, off, tol, dir) {
   if (cur == null || off == null || tol == null) return null;
-  const diff = Math.abs(cur - off);
-  if (diff <= tol) return 'green';
-  if (diff <= tol * 2) return 'yellow';
+  let miss;
+  if (dir === 'lower') miss = cur - off;
+  else if (dir === 'higher') miss = off - cur;
+  else miss = Math.abs(cur - off);
+  // Tiny epsilon so a miss that is exactly tol (or tol*2) in decimal does not flip band on float noise.
+  const eps = 1e-9;
+  if (miss <= tol + eps) return 'green';
+  if (miss <= tol * 2 + eps) return 'yellow';
   return 'red';
 }
 
@@ -246,7 +261,7 @@ export function tolStatusesForStore(ds, loc, { l4wMs, settings, officialTarget }
     const offVal = off[m.offKey];
     if (offVal == null) continue;
     const cur = tolCurrentValue(ds, m.id, loc, sinceMs);
-    const status = tolStatus(cur, offVal, m.tol);
+    const status = tolStatus(cur, offVal, m.tol, tolDirectionFor(m.id));
     if (!status) continue;
     out.push({ metricId: m.id, label: m.l, cat: m.cat, unit: m.unit, cur, off: offVal, tol: m.tol, status });
   }
