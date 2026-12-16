@@ -17,7 +17,7 @@ summed ~1.75x. Those stacked rows are still in dar_rows; cleanup needs the owner
 cadence gate (`shouldSkipRun`) then skipped, so Dec 15 was missing until a hand-run (run
 49820647435).
 
-**Fix (branch claude/project-thread-24mba6, v6.185):** `src/utils/dar-replace.js` -- a DAR file
+**Fix (branch claude/project-thread-24mba6, v6.188):** `src/utils/dar-replace.js` -- a DAR file
 replaces each store-day it covers as a set. mergeDS uses `replaceDarStoreDays`; App.js saves
 `freshDarRows` (rows parsed in this batch, by identity); `saveDarRows` and the email parse's
 `pruneAfterFullWrite` upsert first, then `pruneDarStaleHours`. MCP pull runs when the last
