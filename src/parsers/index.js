@@ -605,7 +605,7 @@ function parseCtrlData(wb,sheet,defaultDateOverride){
   const rows=[];
   for(let i=hi+1;i<raw.length;i++){
     const r=raw[i];if(!r)continue;
-    const loc=String(r[C.loc]||'').trim();if(!loc||!/^\d+$/.test(loc))continue;
+    const loc=opsLocCell(r[C.loc]);if(!loc)continue;
     const dt=C.date>=0?parseXLDate(r[C.date]):_summaryDate;if(!dt)continue;
     const pettyAmt=parseFloat(r[C.petty])||0;
     // Prefer Punched Labor % (2026-08-03 — was backwards; see the owner-verified C.actLabor
@@ -1040,6 +1040,15 @@ function parse3PeaksSales(wb, sheet) {
 // Per-employee, per-register, per-date
 // FOB (Food Over Base) Parser
 // Sheet name: 'FOB' in Operations Report
+// A store cell on an Operations Report sheet is a bare number ("3708") -- except a CLOSED store, which QSRSoft prints decorated, measured on
+// the owner's real November export: "18213 (Closed) (18213)". Returns the digits of the store number or null. Added 2026-12-16: the
+// Controls and FOB parsers dropped (Controls) or MANGLED (FOB: every non-digit stripped -> "1821318213") that row, so a closed store's final
+// month never reached ctrl_rows / fob_rows even though the owner's workbook carries it (the Sales sheet parser already handled it).
+function opsLocCell(v) {
+  const m = String(v == null ? '' : v).trim().match(/^(\d+)(?:\s*\(.*)?$/);
+  return m ? m[1] : null;
+}
+
 function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   sheet = sheet || (wb.SheetNames||[]).find(s=>s.toLowerCase()==='fob'||s.toLowerCase().startsWith('fob '))||
           (wb.SheetNames||[]).find(s=>s.toLowerCase().includes('fob'))||'FOB';
@@ -1115,7 +1124,7 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   const rows=[];
   for(let ri=hi+1;ri<raw.length;ri++){
     const row=raw[ri];if(!row||row.every(v=>v==null||v===''))continue;
-    const locRaw=String(row[C.loc]||'').trim().split('-')[0].trim().replace(/[^0-9]/g,'');
+    const locRaw=opsLocCell(row[C.loc])||String(row[C.loc]||'').trim().split('-')[0].trim().replace(/[^0-9]/g,'');
     if(!locRaw||isNaN(+locRaw))continue;
     const loc=String(+locRaw);
     const _rawDt=C.date>=0?parseXLDate(row[C.date]):_summaryDate;
@@ -3410,6 +3419,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseOpsSalesData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
+export { opsLocCell, parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseOpsSalesData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';
