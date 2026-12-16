@@ -6,8 +6,13 @@ import { describe, it, expect, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
+// Node 20 (one of CI's two runtimes) has no native WebSocket, and supabase-js builds its realtime
+// client inside createClient, so it throws there before the guard under test is reached. The drift
+// alert itself runs on Node 22 (drift-alert.yml pins it), which has WebSocket. So on Node 20 the
+// child gets the `ws` package (already installed as a supabase-js dependency) as its WebSocket first.
 const node = (env) => execFileSync(process.execPath, ['--input-type=module', '-e',
-  `const m = await import(${JSON.stringify(new URL('../lib/supabase.js', import.meta.url).href)});
+  `if (typeof globalThis.WebSocket === 'undefined') { globalThis.WebSocket = (await import('ws')).default; }
+   const m = await import(${JSON.stringify(new URL('../lib/supabase.js', import.meta.url).href)});
    console.log(JSON.stringify({ hasClient: !!m.supabase, hasLoader: typeof m.loadQsrActSummary === 'function' }));
    process.exit(0);`], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8', timeout: 60000 }).trim().split('\n').pop();
 
