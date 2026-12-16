@@ -859,7 +859,7 @@ function parseMonthlyTargets(wb){
     if(C.condiment>=0&&parsePct(r[C.condiment]))    t.tCondiment=parsePct(r[C.condiment]);
     if(C.empFood>=0&&parsePct(r[C.empFood]))        t.tEmpFood=parsePct(r[C.empFood]);
     if(C.statLoss>=0&&parsePct(r[C.statLoss]))      t.tStatLoss=parsePct(r[C.statLoss]);
-    if(C.unex>=0&&parsePct(r[C.unex]))              t.tUnex=parsePct(r[C.unex]);
+    if(C.unex>=0)                                   t.tUnex=parsePct(r[C.unex]);
     if(C.fobTarget>=0&&parsePct(r[C.fobTarget]))    t.tFOBTarget=parsePct(r[C.fobTarget]);
     if(C.fobTotal>=0&&parsePct(r[C.fobTotal]))      t.tFOBTotal=parsePct(r[C.fobTotal]);
     if(C.fobBonus>=0&&parsePct(r[C.fobBonus]))      t.tFOBBonusBase=parsePct(r[C.fobBonus]);

@@ -434,8 +434,10 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
       saveCustomMetricTarget(loc, fieldKey, 'yearly', value).catch(() => {});
       return;
     }
-    const fullRow = { ...(effectiveByLoc[loc] || {}), [fieldKey]: value };
-    saveYearlyTargets({ [loc]: fullRow }, year, 'override').catch(() => {});
+    // Only the edited column is sent (saveYearlyTargets is a partial upsert now): a whole-row save built
+    // from effectiveByLoc would null every column that object does not carry (bonus, per-peak, total-day,
+    // anything loaded after the grid rendered).
+    saveYearlyTargets({ [loc]: { [fieldKey]: value } }, year, 'override').catch(() => {});
     if (onNotifyOwners) {
       onNotifyOwners({ grants: projOwnerGrants, actorUserId: userId,
         title: (userName || 'Someone') + ' edited a Yearly Target',

@@ -7,8 +7,8 @@
 //              value Smart Targets applied that the file would replace (kept unless that box is ticked).
 import * as React from 'react';
 import { ModalShell, Z } from '../components/ModalShell.js';
-import { saveYearlyTargets, loadMonthlyTargetRowsRaw, saveMonthlyTargetsPlanned } from '../lib/supabase.js';
-import { diffMonthly, planMonthlyWrites } from '../engine/targets-upload-preview.js';
+import { saveYearlyTargets, loadYearlyTargets, loadMonthlyTargetRowsRaw, saveMonthlyTargetsPlanned } from '../lib/supabase.js';
+import { diffMonthly, planMonthlyWrites, diffYearly, planYearlyWrites } from '../engine/targets-upload-preview.js';
 import { STORE_NAMES } from '../constants.js';
 
 const h = React.createElement;
@@ -28,30 +28,52 @@ function Footer({ canSave, busy, onSave, onCancel, saveLabel }) {
 function YearlyBody({ staged, onCancel, onDone }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [diff, setDiff] = useState(null);
+  const [applyClears, setApplyClears] = useState(false);
+  useEffect(() => {
+    let live = true;
+    loadYearlyTargets(staged.year).then((ex) => { if (live) setDiff(diffYearly(staged.targets, staged.skipped, ex || {})); });
+    return () => { live = false; };
+  }, [staged]);
+  const plan = diff ? planYearlyWrites(diff, applyClears) : {};
+  const nWrites = Object.keys(plan).length;
   const save = async () => {
     setBusy(true);
-    const r = await saveYearlyTargets(staged.targets, staged.year).catch((e) => ({ saved: 0, errors: [e.message] }));
+    const r = await saveYearlyTargets(plan, staged.year).catch((e) => ({ saved: 0, errors: [e.message] }));
     setBusy(false);
     if (r.errors && r.errors.length) setMsg('Save failed: ' + r.errors[0]);
-    else onDone('Saved ' + r.saved + ' stores of ' + staged.year + ' yearly targets.');
+    else onDone('Saved ' + r.saved + ' changed stores of ' + staged.year + ' yearly targets.');
   };
+  const cells = (list, withTo) => h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 11, maxHeight: '18vh', overflow: 'auto' } },
+    ...list.map((c, i) => h('li', { key: i }, nm(c.loc) + ' — ' + c.label + ': ' + (c.from == null ? 'blank' : fmtV(c.from)) + (withTo ? ' → ' + fmtV(c.to) : ' → cleared'))));
   return h(React.Fragment, null,
     h('div', { style: { fontSize: 12, marginBottom: 8 } },
       staged.rows.length + ' stores · ' + staged.columns.length + ' metrics · target year ' + staged.year + ' · ' + staged.skipped.length + ' blank or unreadable cell' + (staged.skipped.length === 1 ? '' : 's') + '. Nothing is saved until you approve.',
       staged.excluded.length ? h('div', { style: { color: 'var(--text3)', fontSize: 11 } }, 'Not loaded (closed): ' + staged.excluded.join(', ')) : null),
-    h('div', { style: { overflow: 'auto', maxHeight: '42vh', border: '1px solid var(--bdr)', borderRadius: 6, marginBottom: 10 }, 'data-testid': 'targets-preview-table' },
+    staged.yearWarnings.length ? h('div', { 'data-testid': 'targets-preview-year-warning', style: { fontSize: 11, color: 'var(--amber)', marginBottom: 8 } }, ...staged.yearWarnings.map((w, i) => h('div', { key: i }, 'Warning: ' + w))) : null,
+    h('div', { style: { overflow: 'auto', maxHeight: '36vh', border: '1px solid var(--bdr)', borderRadius: 6, marginBottom: 10 }, 'data-testid': 'targets-preview-table' },
       h('table', { style: { borderCollapse: 'collapse', width: '100%' } },
         h('thead', null, h('tr', null, h('th', { style: { ...th, textAlign: 'left', left: 0, zIndex: 2 } }, 'Store'), ...staged.columns.map((c) => h('th', { key: c.field, style: th, title: c.field }, c.label)))),
         h('tbody', null, ...staged.rows.map((r, i) => h('tr', { key: r.loc, style: { background: i % 2 ? 'var(--surf2)' : 'transparent' } },
           h('td', { style: { ...td, textAlign: 'left', fontFamily: 'inherit', position: 'sticky', left: 0, background: 'var(--surf)' } }, nm(r.loc)),
           ...staged.columns.map((c) => h('td', { key: c.field, style: td }, r.values[c.field] == null ? '—' : fmtV(r.values[c.field])))))))),
     staged.skipped.length ? h('div', { 'data-testid': 'targets-preview-skipped', style: { marginBottom: 10 } },
-      h('div', { style: { fontWeight: 700, fontSize: 12, marginBottom: 4 } }, 'Blank or unreadable cells (will not be saved)'),
-      h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 11, maxHeight: '18vh', overflow: 'auto' } },
+      h('div', { style: { fontWeight: 700, fontSize: 12, marginBottom: 4 } }, 'Blank or unreadable cells (never saved as a value)'),
+      h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 11, maxHeight: '14vh', overflow: 'auto' } },
         ...staged.skipped.map((s, i) => h('li', { key: i }, nm(s.loc) + ' — ' + s.label + ': ' + (s.reason === 'blank' ? 'blank' : 'not a number' + (s.raw ? ' ("' + s.raw + '")' : '')))))) : null,
     staged.unmapped.length ? h('div', { style: { fontSize: 11, color: 'var(--amber)', marginBottom: 10 } }, 'Columns not recognised and not loaded: ' + staged.unmapped.join('; ')) : null,
+    !diff ? h('div', { style: { fontSize: 12, marginBottom: 10 } }, 'Comparing with what is saved…') : h(React.Fragment, null,
+      h('div', { style: { fontSize: 12, marginBottom: 6 } }, diff.changes.length + ' cell' + (diff.changes.length === 1 ? '' : 's') + ' will be written · ' + diff.unchanged + ' already match (not rewritten).'),
+      diff.changes.length ? cells(diff.changes, true) : null,
+      diff.clears.length ? h('div', { 'data-testid': 'targets-preview-clears', style: { margin: '8px 0', padding: 8, border: '1px solid var(--amber)', borderRadius: 6 } },
+        h('div', { style: { fontWeight: 700, fontSize: 12 } }, diff.clears.length + ' saved value' + (diff.clears.length === 1 ? ' is' : 's are') + ' blank in this file and will clear only if you tick the box'),
+        cells(diff.clears, false),
+        h('label', { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, marginTop: 6 } },
+          h('input', { type: 'checkbox', checked: applyClears, onChange: (e) => setApplyClears(e.target.checked), 'data-testid': 'targets-preview-apply-clears' }),
+          'Clear them. Left unticked, the saved values stay.')) : null,
+      !nWrites ? h('div', { style: { fontSize: 12, margin: '8px 0' } }, 'Nothing would change. This file matches what is already saved.') : null),
     msg && h('div', { style: { color: 'var(--red)', fontSize: 12, marginBottom: 8 } }, msg),
-    h(Footer, { canSave: true, busy, onSave: save, onCancel, saveLabel: 'Approve and save ' + staged.year + ' targets' }));
+    h(Footer, { canSave: nWrites > 0, busy, onSave: save, onCancel, saveLabel: 'Approve and save ' + nWrites + ' store' + (nWrites === 1 ? '' : 's') }));
 }
 
 function MonthlyBody({ staged, onCancel, onDone }) {

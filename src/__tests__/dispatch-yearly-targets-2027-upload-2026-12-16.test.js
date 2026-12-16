@@ -19,11 +19,11 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 const { mergeDS, buildDS } = await import('../engine/pipeline.js');
-const { takeStagedTargetsUpload, buildYearlyPreview, diffMonthly, planMonthlyWrites } = await import('../engine/targets-upload-preview.js');
-const { saveMonthlyTargetsPlanned } = await import('../lib/supabase.js');
+const { takeStagedTargetsUpload, takeAllStagedTargetsUploads, clearStagedTargetsUploads, stageTargetsUpload, buildYearlyPreview, diffMonthly, planMonthlyWrites, diffYearly, planYearlyWrites } = await import('../engine/targets-upload-preview.js');
+const { saveMonthlyTargetsPlanned, saveYearlyTargets } = await import('../lib/supabase.js');
 await ensureParsersXLSXReady();
 
-beforeEach(() => { _upserts = []; takeStagedTargetsUpload(); });
+beforeEach(() => { _upserts = []; clearStagedTargetsUploads(); });
 
 // ── synthetic 2027-layout workbook ────────────────────────────────────────────────────────────────
 // spec: [group, r3, sub, r7, { loc: value }]; columns are laid out left to right after col 7.
@@ -206,5 +206,81 @@ describe('monthly re-upload keeps applied values unless the preview replaces the
     const plan = planMonthlyWrites(diff, false);
     await saveMonthlyTargetsPlanned(plan, 2026, 12);
     expect(Object.keys(_upserts[0].rows[0]).sort()).toEqual(['data_source', 'loc', 'month', 'sales_proj', 'updated_at', 'year']);
+  });
+});
+
+describe('yearly re-upload never clears a saved value silently', () => {
+  const targets = { 3708: { tTpph: 5.6, tLabor: 0.231 }, 5183: { tTpph: 5.4 } };
+  const skipped = [{ loc: '3708', field: 'tBonusLabor', label: 'Bonus Labor', reason: 'blank' }, { loc: '5183', field: 'tBonusLabor', label: 'Bonus Labor', reason: 'blank' }];
+  const existing = { 3708: { tTpph: 5.6, tLabor: 0.2, tBonusLabor: 0.21, tBonusOepe: 145 }, 5183: { tTpph: 5.4 } };
+
+  it('lists a blank-in-file cell that has a saved value as "will clear"; only that one, and it is not written by default', () => {
+    const diff = diffYearly(targets, skipped, existing);
+    expect(diff.clears).toEqual([expect.objectContaining({ loc: '3708', field: 'tBonusLabor', from: 0.21 })]);
+    expect(diff.changes).toEqual([expect.objectContaining({ loc: '3708', field: 'tLabor', from: 0.2, to: 0.231 })]);
+    expect(diff.unchanged).toBe(2);
+    expect(planYearlyWrites(diff, false)).toEqual({ 3708: { tLabor: 0.231 } });
+    expect(planYearlyWrites(diff, true)).toEqual({ 3708: { tLabor: 0.231, tBonusLabor: null } });
+  });
+
+  it('an unchanged re-upload plans nothing, so nothing is sent', async () => {
+    const plan = planYearlyWrites(diffYearly({ 3708: { tTpph: 5.6 } }, [], { 3708: { tTpph: 5.6 } }), false);
+    expect(plan).toEqual({});
+    await saveYearlyTargets(plan, 2027);
+    expect(_upserts).toEqual([]);
+  });
+
+  it('saveYearlyTargets writes only the columns it was given: the bonus/peak columns are not in the row', async () => {
+    await saveYearlyTargets({ 3708: { tLabor: 0.231 } }, 2027);
+    const row = _upserts[0].rows[0];
+    expect(row.labor_pct).toBe(0.231);
+    expect(Object.keys(row).sort()).toEqual(['labor_pct', 'loc', 'source', 'updated_at', 'year']);
+  });
+
+  it('an approved clear is an explicit null on just that column', async () => {
+    await saveYearlyTargets({ 3708: { tBonusLabor: null } }, 2027);
+    const row = _upserts[0].rows[0];
+    expect(row.bonus_labor_pct).toBeNull();
+    expect('labor_pct' in row).toBe(false);
+  });
+});
+
+describe('staging is a queue, cleared per batch', () => {
+  it('two targets files in one batch both reach a preview, in order', () => {
+    const ds = buildDS([]);
+    mergeDS(ds, buildWorkbook(), 'targets', 'a.xlsx');
+    mergeDS(ds, buildWorkbook(), 'targets', 'b.xlsx');
+    const all = takeAllStagedTargetsUploads();
+    expect(all.map((x) => x.kind)).toEqual(['yearly', 'yearly']);
+    expect(takeAllStagedTargetsUploads()).toEqual([]);
+  });
+
+  it('clearStagedTargetsUploads drops a stale entry so it cannot surface on a later upload', () => {
+    stageTargetsUpload({ kind: 'yearly', year: 2020 });
+    clearStagedTargetsUploads();
+    expect(takeStagedTargetsUpload()).toBeNull();
+  });
+});
+
+describe('a file with more than one target year does not guess silently', () => {
+  const aoa = [
+    [null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, 'OEPE'],
+    ['Index', null, null, null, null, 'Location Number', null, '2026 Target', '2026 Target', '2026 Target', '2027 Target'],
+    [1, null, null, null, null, 3708, null, 1, 2, 3, 4],
+  ];
+  it('picks the year with the most Target columns and reports the other as a warning', () => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Table 1');
+    const d = parseYearlyTargetsDetailed(wb);
+    expect(d.year).toBe(2026);
+    expect(d.yearWarnings).toHaveLength(1);
+    expect(d.yearWarnings[0]).toMatch(/2027/);
+    expect(buildYearlyPreview({ year: d.year, targets: d.targets, detail: d }).yearWarnings).toEqual(d.yearWarnings);
+  });
+  it('the normal file (more 2027 than 2026 Target columns) loads 2027 and says the 2026 columns were not read', () => {
+    const d = parseYearlyTargetsDetailed(buildWorkbook());
+    expect(d.year).toBe(2027);
+    expect(d.yearWarnings[0]).toMatch(/2026/);
   });
 });

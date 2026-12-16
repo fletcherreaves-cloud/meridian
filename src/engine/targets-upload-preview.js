@@ -7,9 +7,14 @@
 // (the preview component does the loading/saving) so this is testable on its own.
 import { YEARLY_FIELD_LABELS } from '../parsers/yearly-targets-2027.js';
 
-let _staged = null;
-export function stageTargetsUpload(x) { _staged = x; }
-export function takeStagedTargetsUpload() { const s = _staged; _staged = null; return s; }
+// A queue, not a single slot: two targets files in one upload batch must both reach a preview, and
+// handleFiles empties it before each batch so a leftover from an earlier, unrelated parse (buildDS also
+// parses) can never surface on a later upload.
+let _staged = [];
+export function stageTargetsUpload(x) { _staged.push(x); }
+export function takeStagedTargetsUpload() { return _staged.shift() || null; }
+export function takeAllStagedTargetsUploads() { const all = _staged; _staged = []; return all; }
+export function clearStagedTargetsUploads() { _staged = []; }
 
 // ── Yearly ───────────────────────────────────────────────────────────────────
 // Store x metric matrix + every blank/skipped cell. `detail` is parseYearlyTargets's `_meta`
@@ -33,6 +38,7 @@ export function buildYearlyPreview({ year, targets, detail, filename }) {
     skipped: (detail && detail.skipped) || [],
     excluded: (detail && detail.excluded) || [],
     unmapped: (detail && detail.unmapped) || [],
+    yearWarnings: (detail && detail.yearWarnings) || [],
   };
 }
 
@@ -87,4 +93,35 @@ export function planMonthlyWrites(diff, replaceSmart) {
     }
   }
   return Object.values(byLoc);
+}
+
+// ── Yearly re-upload: compare with what is saved ─────────────────────────────────────────────────
+// existing: { loc: { field: value } } from loadYearlyTargets (null columns already stripped, so a key
+// present means a real saved value). skipped: the preview's blank/unreadable cells. A blank cell never
+// clears a saved value on its own; it is listed under `clears` and only written when approved.
+export function diffYearly(targets, skipped, existing) {
+  const out = { changes: [], clears: [], unchanged: 0, newStores: [] };
+  for (const loc of Object.keys(targets || {})) {
+    const ex = existing && existing[loc];
+    if (!ex) out.newStores.push(loc);
+    for (const [field, to] of Object.entries(targets[loc])) {
+      if (field.startsWith('_') || to == null || !isFinite(to)) continue;
+      const from = ex ? ex[field] : null;
+      if (from != null && same(from, to)) { out.unchanged++; continue; }
+      out.changes.push({ loc, field, label: YEARLY_FIELD_LABELS[field] || field, from: from == null ? null : Number(from), to: Number(to) });
+    }
+  }
+  for (const sk of skipped || []) {
+    const from = existing && existing[sk.loc] ? existing[sk.loc][sk.field] : null;
+    if (from != null) out.clears.push({ loc: sk.loc, field: sk.field, label: sk.label, from: Number(from) });
+  }
+  return out;
+}
+
+// -> { loc: { field: value | null } } holding ONLY changed cells (null = approved clear). Empty object = no-op.
+export function planYearlyWrites(diff, applyClears) {
+  const plan = {};
+  for (const c of diff.changes) (plan[c.loc] = plan[c.loc] || {})[c.field] = c.to;
+  if (applyClears) for (const c of diff.clears) (plan[c.loc] = plan[c.loc] || {})[c.field] = null;
+  return plan;
 }

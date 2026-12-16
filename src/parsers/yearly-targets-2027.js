@@ -155,8 +155,14 @@ export function parseYearlyTargets2027(raw, ws) {
   }
   if (sub < 0) return null;
   const subRow = raw[sub] || [];
-  const years = subRow.map((c) => { const m = yearRe.exec(norm(c)); return m ? +m[1] : 0; }).filter(Boolean);
-  const year = Math.max(...years); // the target year in the file, never the filename
+  // The target year is the file's own, never the filename's. When the file carries "Target" columns for
+  // more than one year, do not guess silently: take the year with the most Target columns (ties go to the
+  // later year) and report every other year so the preview can show it as a warning.
+  const yearCounts = {};
+  for (const c of subRow) { const m = yearRe.exec(norm(c)); if (m) yearCounts[m[1]] = (yearCounts[m[1]] || 0) + 1; }
+  const year = +Object.keys(yearCounts).sort((a, b) => yearCounts[b] - yearCounts[a] || +b - +a)[0];
+  const yearWarnings = Object.keys(yearCounts).filter((y) => +y !== year).sort()
+    .map((y) => `The file also has ${yearCounts[y]} "${y} Target" column${yearCounts[y] === 1 ? '' : 's'}; only the ${year} Target columns (${yearCounts[year]}) were read.`);
   const locCol = subRow.findIndex((c) => /^location number$/i.test(norm(c)));
   if (locCol < 0) return null;
   // Second names row: first row below the sub row whose store-number header repeats.
@@ -222,5 +228,5 @@ export function parseYearlyTargets2027(raw, ws) {
     }
     targets[loc] = t;
   }
-  return { year, targets, columns, skipped, excluded, unmapped, storeLocs };
+  return { year, yearWarnings, targets, columns, skipped, excluded, unmapped, storeLocs };
 }
