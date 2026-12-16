@@ -20,12 +20,11 @@ vi.mock('../lib/app-changelog.js', async (importOriginal) => {
 import { loadAppChangelog } from '../lib/app-changelog.js';
 import { ChangelogPanel, safeHeadline } from '../app/changelog-panel.js';
 import { LATEST_CHANGELOG_ENTRY } from '../app/changelog-latest.js';
-// The newest changelog file by version (picked by glob so a new release never needs this test edited).
-const _verKey = (f) => f.match(/(\d+)\.(\d+)\.js$/).slice(1).map(Number);
-const _changelogFiles = import.meta.glob('../app/changelog/*.js', { eager: true });
-const latestEntryFile = Object.entries(_changelogFiles)
-  .filter(([f]) => /\/\d+\.\d+\.js$/.test(f))
-  .sort(([a], [b]) => { const [a1, a2] = _verKey(a), [b1, b2] = _verKey(b); return b1 - a1 || b2 - a2; })[0][1].default;
+// The NEWEST version file, whichever it is (this used to hard-code one version and broke on every renumber/merge).
+const _versionFiles = import.meta.glob('../app/changelog/[0-9]*.js', { eager: true });
+const _vkey = (v) => String(v).split('.').map(Number);
+const latestEntryFile = Object.values(_versionFiles).map(m => m.default)
+  .sort((a, b) => { const x = _vkey(a.version), y = _vkey(b.version); return (x[0] - y[0]) || (x[1] - y[1]); }).pop();
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 

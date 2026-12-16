@@ -56,7 +56,7 @@ describe('callSageStream', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  it('POSTs messages+systemPrompt with a bearer token to sage-chat', async () => {
+  it('POSTs the conversation with a bearer token to sage-chat -- and NEVER a systemPrompt field (the server builds the prompt; a caller\'s instruction line is folded into the first user turn)', async () => {
     global.fetch = vi.fn(() => Promise.resolve({
       ok: true,
       body: sseBody([{ text: 'hi' }, '[DONE]']),
@@ -66,7 +66,13 @@ describe('callSageStream', () => {
     expect(url).toBe('https://test.supabase.co/functions/v1/sage-chat');
     expect(opts.method).toBe('POST');
     expect(opts.headers.Authorization).toBe('Bearer tok-123');
-    expect(JSON.parse(opts.body)).toEqual({ messages: [{ role: 'user', content: 'hello' }], systemPrompt: 'sys prompt' });
+    const sent = JSON.parse(opts.body);
+    expect(Object.keys(sent)).toEqual(['messages']);
+    expect(sent.systemPrompt).toBeUndefined();
+    expect(sent.messages).toHaveLength(1);
+    expect(sent.messages[0].role).toBe('user');
+    expect(sent.messages[0].content).toContain('sys prompt');
+    expect(sent.messages[0].content).toContain('hello');
   });
 
   it('streams text-delta chunks to onChunk and stops at [DONE]', async () => {

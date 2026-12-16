@@ -20,7 +20,12 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { PANELS, PANEL_BY_ID, nestedSearchPanels, navigationDirectory } from '../app/panel-registry.js';
-import { buildSystemPrompt } from '../views/sage.js';
+import { buildSystemPrompt as buildServerPrompt } from '../../supabase/functions/sage-chat/system-prompt.js';
+// 2026-12-15: SAGE's prompt is built on the server now (supabase/functions/sage-chat/system-prompt.js); this
+// shim keeps the original (ds, signals, defs, ctx, role) call shape these assertions were written against.
+const buildSystemPrompt = (_ds, _sig, _defs, _ctx, role) => buildServerPrompt({
+  mode: 'chat', today: '2026-12-15', scope: { role, restricted: false, allowed: null, name: '' },
+});
 
 global.performance = global.performance || { now: () => 0 };
 
