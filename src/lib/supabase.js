@@ -3437,13 +3437,15 @@ export async function saveDarRows(rows) {
   // there can never fail the dar_rows save.
   const res = await replaceDarStoreDays(supabase, 'dar_rows', upsert);
   const errors = [...res.errors];
+  let manualErrors = [];
   if (!errors.length) {
     const m = await replaceDarStoreDays(supabase, 'qsr_dar_manual', darRowsToManualPayload(upsert));
-    if (m.errors.length) console.warn('[qsr_dar_manual] replace error:', m.errors);
+    manualErrors = m.errors;
+    if (manualErrors.length) console.warn('[qsr_dar_manual] replace error:', manualErrors);
   }
   if (errors.length) console.warn('[dar_rows] save error:', errors);
   console.log(`[dar_rows] saved ${res.saved} rows (replaced ${res.pruned} stale)`);
-  return { saved: res.saved, errors };
+  return { saved: res.saved, errors, manualErrors };
 }
 
 // ── HME Cloud (DT timer) + Squadle (food-safety checklist) — task #105 Phase 2 (2026-11-13) ──

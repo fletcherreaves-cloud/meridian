@@ -65,13 +65,14 @@ export async function replaceDarStoreDays(client, table, rows, { chunk = 500, pr
   return { saved, pruned, errors };
 }
 
-// One file's parsed DAR rows (parseDARData shape) -> qsr_dar_manual's 7-char padded payload.
+// DAR rows -> qsr_dar_manual's 7-char padded payload. Accepts BOTH shapes: parseDARData's
+// (oepePk, check) and dar_rows' DB columns (oepe_pk, check_avg).
 export function darRowsToManualPayload(rows) {
   const now = new Date().toISOString();
   return (rows || []).filter(r => isRealStoreLoc(r.loc)).map(r => ({
     loc: String(r.loc).padStart(7, '0'), date: toDate(r.date), hour: String(r.hour || ''),
-    oepe: r.oepe ?? null, oepe_pk: r.oepePk ?? null, r2p: r.r2p ?? null, ctp: r.ctp ?? null,
-    sales: r.sales ?? null, gc: r.gc ?? null, check_avg: r.check ?? null, updated_at: now,
+    oepe: r.oepe ?? null, oepe_pk: r.oepePk ?? r.oepe_pk ?? null, r2p: r.r2p ?? null, ctp: r.ctp ?? null,
+    sales: r.sales ?? null, gc: r.gc ?? null, check_avg: r.check ?? r.check_avg ?? null, updated_at: now,
   }));
 }
 

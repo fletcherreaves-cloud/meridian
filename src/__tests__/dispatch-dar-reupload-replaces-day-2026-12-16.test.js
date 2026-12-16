@@ -163,6 +163,36 @@ describe('DONE WHEN 5 -- quarter-hour file then hourly file leaves only the hour
   });
 });
 
+describe('review fixes', () => {
+  it('in-app path writes oepe_pk and check_avg non-null into qsr_dar_manual (and dar_rows)', async () => {
+    const rows = parsers.parseDARData(darWb(HOURLY.slice(0, 3), 10), new Date('2026-12-14T12:00:00'));
+    expect(rows[0].oepePk).toBe(190);
+    const r = await sup.saveDarRows(rows);
+    expect(r.manualErrors).toEqual([]);
+    for (const t of ['dar_rows', 'qsr_dar_manual']) {
+      expect(tables[t].size).toBe(3);
+      for (const x of tables[t].values()) { expect(x.oepe_pk).toBe(190); expect(x.check_avg).toBe(7); expect(x.r2p).toBe(40); expect(x.ctp).toBe(28); }
+    }
+  });
+  it('a qsr_dar_manual failure is returned as manualErrors without failing the dar_rows save', async () => {
+    sup.supabase.from = t => { const b = makeBuilder(t); if (t === 'qsr_dar_manual') b.upsert = () => Promise.resolve({ error: { message: 'denied' } }); return b; };
+    const r = await sup.saveDarRows(parsers.parseDARData(darWb(HOURLY.slice(0, 3), 10), new Date('2026-12-14T12:00:00')));
+    expect(r.errors).toEqual([]);
+    expect(r.saved).toBe(3);
+    expect(r.manualErrors.length).toBe(1);
+    expect(tables.dar_rows.size).toBe(3);
+  });
+  it('writeDarManual reports errors when either table fails', async () => {
+    const bad = { from: t => { const b = makeBuilder(t); if (t === 'dar_rows') b.upsert = () => Promise.resolve({ error: { message: 'x' } }); return b; } };
+    const r = await mail.writeDarManual(bad, parsers.parseDARData(darWb(HOURLY.slice(0, 2), 5), new Date('2026-12-14T12:00:00')).map(mail.mapDarManual));
+    expect(r.errors.length).toBe(1);
+  });
+  it('main() counts a write error as a failed file and sets a non-zero exit code', () => {
+    const src = read('scripts/qsrsoft-email-parse.mjs');
+    expect(src).toMatch(/darWrite && darWrite\.errors\.length\) \{ failed\+\+; process\.exitCode = 1;/);
+  });
+});
+
 describe('req-1797337500005 -- district-total rows never reach the tables', () => {
   it('parseDARData drops loc 0 / Total rows', () => {
     const wb = darWb(HOURLY.slice(0, 2), 5, '3708', [['0', '06:00'], ['Total', '06:00']]);

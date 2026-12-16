@@ -444,8 +444,9 @@ export async function writeDarManual(client, mappedRows) {
   mappedRows = (mappedRows || []).filter(r => r.date && r.hour); // same requireKeys the generic upsert applied
   const man = await replaceDarStoreDays(client, 'qsr_dar_manual', mappedRows);
   const dar = await replaceDarStoreDays(client, 'dar_rows', toDarRowsPayload(mappedRows));
-  for (const e of [...man.errors, ...dar.errors]) console.error(`  ✗ ${e}`);
-  return { manual: man.saved, dar: dar.saved, pruned: man.pruned + dar.pruned };
+  const errors = [...man.errors, ...dar.errors];
+  for (const e of errors) console.error(`  ✗ ${e}`);
+  return { manual: man.saved, dar: dar.saved, pruned: man.pruned + dar.pruned, errors };
 }
 
 // qsr_pmix_manual's own columns -- loc/date already extracted from the filename by the HANDLERS
@@ -602,6 +603,8 @@ async function main() {
       const n = p.report_type === 'dar-manual'
         ? (darWrite = await writeDarManual(sb, rows)).manual
         : await upsertRows(h.table, rows, h.onConflict || 'loc,date', h.requireKeys || ['date']);
+      // A half-written DAR day (one table replaced, the other not) is a failed file, not a quiet success.
+      if (darWrite && darWrite.errors.length) { failed++; process.exitCode = 1; console.error(`  ✗ ${p.filename}: dar-manual write incomplete (${darWrite.errors.length} error(s))`); }
       summary[h.table] = (summary[h.table] || 0) + n;
       if (DEBUG) console.log(`  ✓ ${p.filename} → ${h.table}: ${n} row(s)`);
       // labor-exceptions additionally writes the per-employee compliance detail (GEID,
