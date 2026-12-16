@@ -15,9 +15,10 @@ import { diagnoseMiss, lookupMissEvent, CauseLinks } from '../engine/why.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
 import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc, fmtCompact$ } from '../utils/fmt.js';
+import { targetBasisLabel } from '../engine/targets-by-date.js';
 import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { lastPriceChangeByStore } from '../engine/price-events.js';
-import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
+import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, tolDirectionFor, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
 import { aggregateAutoPeaks } from '../engine/daypart-peaks.js';
 import { worstStream, staleSentence, STREAMS } from '../engine/stream-freshness.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
@@ -3225,8 +3226,8 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
   // implementation, shared with the district rollup tile and Coaching findings) -- these two
   // wrappers just translate its 'green'/'yellow'/'red' string back to the hex color + icon this
   // table's render code already expects, so nothing downstream of statusCol/statusIcon changed.
-  const statusCol = (cur,off,m)=> TOL_STATUS_COLOR[tolStatus(cur,off,m.tol)] || null;
-  const statusIcon = (cur,off,m)=> TOL_STATUS_ICON[tolStatus(cur,off,m.tol)] || null;
+  const statusCol = (cur,off,m)=> TOL_STATUS_COLOR[tolStatus(cur,off,m.tol,tolDirectionFor(m.id))] || null;
+  const statusIcon = (cur,off,m)=> TOL_STATUS_ICON[tolStatus(cur,off,m.tol,tolDirectionFor(m.id))] || null;
 
   const visMetrics = METRICS.filter(m=>selCat==='all'||m.cat===selCat);
   const thS={padding:'5px 8px',fontSize:'8px',fontWeight:700,textTransform:'uppercase',letterSpacing:'.4px',color:'var(--text3)',borderBottom:'.5px solid var(--bdr)',whiteSpace:'nowrap'};
@@ -3639,7 +3640,9 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
               div({style:{fontSize:'9px',color:'var(--text3)',marginTop:1}},
                 coverageCount+'/'+locs.length+' stores configured'+
                 (filteredLocs.length!==locs.length?' · showing '+filteredLocs.length:'')+' · '+
-                (isLocked?'Locked — targets cannot be edited':'Click any target to edit inline'))
+                (isLocked?'Locked — targets cannot be edited':'Click any target to edit inline')+
+                // Card req-1797474900006: say which tier the live grades actually use today.
+                ((()=>{const b=(Object.values(mergedTargets||{}).find(t=>t&&t._targetBasis)||{})._targetBasis;return b?' · Grading now uses: '+targetBasisLabel(b):'';})()))
             ),
             div({style:{marginLeft:'auto',display:'flex',gap:6}},
               // Copy from month selector

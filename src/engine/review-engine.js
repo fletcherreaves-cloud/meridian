@@ -2,6 +2,7 @@
 import { DEFAULT_TARGETS } from '../constants.js';
 import { metricAvg, metricRate, metricSeries } from './metric-source.js';
 import { applyTargetOverrides } from './target-overrides.js';
+import { mergeTargetsForDate, targetsDateNow } from './targets-by-date.js';
 // Dispatch #161 — mo.foodOB (the review's FOB $ actual) is sourced through fobByRange(),
 // the SAME canonical qsr_fob dollar-aggregator every other FOB view in the app already uses
 // (both One-Pagers, fixed v5.203) — not a hand-rolled sum over the manual ds.fobRows array.
@@ -1267,11 +1268,9 @@ export const REVIEW_METRIC_TARGET_FIELD = {
 // builds it once at startup from loadTargetOverrides()), not raw rows.
 export function mergedTargetsForLoc(ds, loc) {
   const L = String(loc);
-  const base = {
-    ...(DEFAULT_TARGETS[L] || {}),
-    ...((ds && ds.targets && ds.targets[L]) || {}),
-    ...((ds && ds.monthlyTargets && ds.monthlyTargets[L]) || {}),
-  };
+  // Month/year of the CURRENT business day (4am cutover), via the shared date-keyed selection --
+  // never the newest saved key (card req-1797474900006).
+  const base = mergeTargetsForDate(ds, L, targetsDateNow(), DEFAULT_TARGETS[L] || {});
   return applyTargetOverrides(base, ds && ds.targetOverrides, L);
 }
 
@@ -1290,16 +1289,7 @@ export function mergedTargetsForLoc(ds, loc) {
 // leak into a different one — the exact cross-month contamination this fix exists to close.
 export function mergedTargetsForLocMonth(ds, loc, year, month) {
   const L = String(loc);
-  const periodKey = `${year}-${month}`;
-  const fromAll = (ds && ds.allMonthlyTargets && ds.allMonthlyTargets[periodKey] && ds.allMonthlyTargets[periodKey][L]) || null;
-  const snap = (ds && ds.monthlyTargets && ds.monthlyTargets[L]) || null;
-  const snapOK = snap && (snap._year == null || (snap._year === year && snap._month === month));
-  const base = {
-    ...(DEFAULT_TARGETS[L] || {}),
-    ...((ds && ds.targets && ds.targets[L]) || {}),
-    ...(fromAll || {}),
-    ...(snapOK ? snap : {}),
-  };
+  const base = mergeTargetsForDate(ds, L, `${year}-${String(month).padStart(2, '0')}-01`, DEFAULT_TARGETS[L] || {});
   // Targets-editor override wins over this month's resolved workbook value too — same
   // precedence tier as mergedTargetsForLoc above (dispatch #132 item 3).
   return applyTargetOverrides(base, ds && ds.targetOverrides, L);

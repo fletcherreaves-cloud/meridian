@@ -484,6 +484,7 @@ import { QuickUploadView } from '../views/quick-upload-view.js';
 // — never referenced, only used by analytics.js/labor-tools.js/store-analytics.js, which are
 // already lazy themselves. See the _storeDash() lazyPanel group below for the real panels.
 import { ymKey, loadTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
+import { targetsDateNow, monthKeyForDate, mergeTargetsForDate, applyLoadedMonthlyTargets, applyLoadedYearlyTargets } from '../engine/targets-by-date.js';
 import { AAG_LOAD_WATCHDOG_MS, T2_BACKGROUND_STAGES, makeEmptyDsShell, createSeedGate, computeAagGates, qsrActCacheBehind, useLoadWatchdog, runStartupTiers } from './startup-tiers.js';
 
 const { useState, useEffect, useRef, useMemo, useCallback } = React;
@@ -3092,23 +3093,14 @@ function App() {
         const all = await loadAllMonthlyTargets();
         const periods = Object.keys(all);
         if(periods.length > 0){
-          // Also derive the most recent month for backward-compat monthlyTargets field
-          const latestKey = periods.sort().reverse()[0];
-          setDs(prev => {
-            if(!prev) return prev;
-            return {
-              ...prev,
-              allMonthlyTargets: all,
-              // #156 — cloud-first: this used to spread cloud FIRST then prev.monthlyTargets on
-              // top, so a stale device-local cache silently beat a corrected cloud value for any
-              // store present in both. Not deliberate (memory/project-scoring-revisit.md traced
-              // the write path -- saveMonthlyTargets/loadAllMonthlyTargets already round-trip
-              // correctly; this was only ever a precedence bug). Cloud now wins per store;
-              // prev.monthlyTargets only fills in a store the cloud fetch doesn't have (yet).
-              monthlyTargets: { ...prev.monthlyTargets, ...(all[latestKey]||{}) },
-            };
-          });
-          console.log(`[Meridian] ✓ Loaded monthly targets for ${periods.join(', ')} (${Object.values(all[latestKey]||{}).length} stores/period)`);
+          // Card req-1797474900006: the monthly tier is the month of the BUSINESS DAY being
+          // graded (4am cutover), never the newest saved key (a text sort put "2026-9" after
+          // "2026-12", and early-uploaded next-month sheets would win even when numerically
+          // sorted). A month with no upload leaves ds.monthlyTargets empty -> yearly fallback.
+          // #156 precedence (cloud wins per store) lives in applyLoadedMonthlyTargets.
+          const _ymd = targetsDateNow();
+          setDs(prev => applyLoadedMonthlyTargets(prev, all, _ymd));
+          console.log(`[Meridian] ✓ Loaded monthly targets for ${periods.join(', ')} (graded month ${monthKeyForDate(_ymd)}: ${Object.keys(all[monthKeyForDate(_ymd)]||{}).length} stores)`);
         }
       }catch(e){console.warn('[Meridian] Monthly targets load failed:',e);} };
       // Dispatch #107 Part 1: ds.targets (yearly workbook: OEPE/CSAT/Digital/People/Labor-FOB)
@@ -3125,16 +3117,10 @@ function App() {
         const allY = await loadAllYearlyTargets();
         const years = Object.keys(allY);
         if(years.length > 0){
-          const latestYear = years.sort((a,b)=>b-a)[0];
-          setDs(prev => {
-            if(!prev) return prev;
-            return {
-              ...prev,
-              allYearlyTargets: allY,
-              targets: { ...(allY[latestYear]||{}), ...prev.targets },
-            };
-          });
-          console.log(`[Meridian] ✓ Loaded yearly targets for ${years.join(', ')} (${Object.values(allY[latestYear]||{}).length} stores/latest year)`);
+          // Yearly tier = the year of the business day being graded, not the newest year.
+          const _ymd = targetsDateNow();
+          setDs(prev => applyLoadedYearlyTargets(prev, allY, _ymd));
+          console.log(`[Meridian] ✓ Loaded yearly targets for ${years.join(', ')} (graded year ${_ymd.slice(0,4)}: ${Object.keys(allY[_ymd.slice(0,4)]||{}).length} stores)`);
         }
       }catch(e){console.warn('[Meridian] Yearly targets load failed:',e);} };
       // Targets-editor overrides (dispatch #132 item 3) -- indexed ONCE here, not per-lookup,
@@ -4545,6 +4531,10 @@ function App() {
   const dsDebounced = useDebouncedValue(ds, 250);
   const dsDeferred = React.useDeferredValue(dsDebounced);
 
+  // Card req-1797474900006: targets are chosen by the business day being graded (4am cutover),
+  // not the newest saved month/year. _tgtYmd is read per render so the 4am rollover is picked up
+  // on the next recompute; the memo key makes it cheap.
+  const _tgtYmd = targetsDateNow();
   const mergedTargets = useMemo(()=>{
     const merged={};
     const locs = dsDeferred?dsDeferred.storeIds:Object.keys(DEFAULT_TARGETS);
@@ -4552,11 +4542,11 @@ function App() {
     const v2=loadTargetsV2();
     const v2cur=v2[curYm]||{};
     locs.forEach(loc=>{
-      // Priority: v2 monthly override > user flat override > monthly projections targets > yearly targets > DEFAULT_TARGETS
-      merged[loc]={...DEFAULT_TARGETS[loc],...(dsDeferred&&dsDeferred.targets&&dsDeferred.targets[loc]||{}),...(dsDeferred&&dsDeferred.monthlyTargets&&dsDeferred.monthlyTargets[loc]||{}),...(userTargets[loc]||{}),...(v2cur[loc]||{})};
+      // Priority: v2 monthly override > user flat override > monthly targets of the graded month > yearly targets of the graded year > DEFAULT_TARGETS
+      merged[loc]={...mergeTargetsForDate(dsDeferred,loc,_tgtYmd,DEFAULT_TARGETS[loc]||{}),...(userTargets[loc]||{}),...(v2cur[loc]||{})};
     });
     return merged;
-  },[dsDeferred,userTargets]);
+  },[dsDeferred,userTargets,_tgtYmd]);
 
   // ── rawStores: the single most expensive computation in the app ──────────────
   // buildStore runs compute6wk + buildBrief for all 27 stores. MEASURED with ?clicktrace=1 on
