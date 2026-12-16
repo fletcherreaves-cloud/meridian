@@ -1963,12 +1963,20 @@ export async function loadLifelenzDarFreshness() {
 // America/Chicago -- constants.js's INV_ORG_COORDS, no per-store variance to handle) rather than
 // a fixed UTC offset, and hourCycle is pinned per this repo's own standing Node-ICU-version
 // warning (CLAUDE.md Dev Rules -- an unpinned hour12:false already broke main once, same trap).
+//
+// The formatter is built ONCE and reused (lazy module singleton). This runs once per LifeLenz hourly
+// row -- ~19.5k rows per loadLifeLenzDar() tail call, and that tail runs at app start, again on
+// Store Detail and again on Email Summary -- and constructing an Intl.DateTimeFormat is the
+// expensive part (ICU locale + timezone resolution), so a per-row `new` was ~40k constructions of
+// the same formatter per panel open: multi-second long tasks and a ~1.2 GB peak that crashed the
+// tab ("Aw, Snap" error 5) on Performance Trends from v6.146 on. Output is byte-identical.
+let _CHICAGO_HOUR_FMT = null;
 function _lifelenzDarHourSlot(startTimeIso) {
   const d = new Date(startTimeIso);
-  const centralHour = parseInt(
-    new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: '2-digit', hourCycle: 'h23' }).format(d),
-    10
-  );
+  if (!_CHICAGO_HOUR_FMT) {
+    _CHICAGO_HOUR_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: '2-digit', hourCycle: 'h23' });
+  }
+  const centralHour = parseInt(_CHICAGO_HOUR_FMT.format(d), 10);
   const slot = centralHour < 4 ? centralHour + 1 + 24 : centralHour + 1;
   return String(slot).padStart(2, '0') + ':00';
 }
