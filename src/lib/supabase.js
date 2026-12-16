@@ -758,6 +758,19 @@ export async function listMonthlyTargetPeriods() {
 // year). Mirrors saveMonthlyTargets/loadMonthlyTargets/loadAllMonthlyTargets field-
 // for-field, one tier up (PK loc+year, no month). `source` defaults to 'upload'; the
 // Planning > Yearly manual-override editor (store-dash.js) passes 'override'.
+// 2027-workbook fields (cards ...001/...007): new columns, nullable, added by
+// supabase/schema-yearly-targets-2027-columns-2026-12-16.sql. [parsed field, column].
+export const YEARLY_2027_COLS = [
+  ['tOepePk1', 'oepe_pk1'], ['tOepePk2', 'oepe_pk2'], ['tOepePk3', 'oepe_pk3'],
+  ['tR2pPk1', 'r2p_pk1'], ['tR2pPk2', 'r2p_pk2'], ['tR2pPk3', 'r2p_pk3'],
+  ['tKvstPk1', 'kvs_pk1'], ['tKvstPk2', 'kvs_pk2'], ['tKvstPk3', 'kvs_pk3'],
+  ['tKvsuPk1', 'kvs_usage_pk1'], ['tKvsuPk2', 'kvs_usage_pk2'], ['tKvsuPk3', 'kvs_usage_pk3'],
+  ['tParkPk1', 'park_pk1'], ['tParkPk2', 'park_pk2'], ['tParkPk3', 'park_pk3'],
+  ['tOepeDay', 'oepe_day'], ['tParkDay', 'park_day'], ['tKvstDay', 'kvs_day'], ['tKvsuDay', 'kvs_usage_day'], ['tR2pDay', 'r2p_day'],
+  ['tBonusLabor', 'bonus_labor_pct'], ['tBonusFOB', 'bonus_fob_pct'], ['tBonusOepe', 'bonus_oepe_open_11pm'],
+  ['tCrewTrainers', 'crew_trainer_target'], ['tYearSales', 'year_sales_target'], ['tYearGuests', 'year_guest_count_target'],
+];
+
 export async function saveYearlyTargets(targets, year, source = 'upload') {
   if (!supabase || !year) return { saved: 0, errors: ['Supabase not configured or year missing'] };
   const rows = Object.entries(targets || {}).map(([loc, t]) => ({
@@ -793,17 +806,30 @@ export async function saveYearlyTargets(targets, year, source = 'upload') {
     // saves — never a hard failure of the whole upload.
     prod_sales:               t.tProdSales     ?? null,
     crew_labor_pct:           t.tCrewLabor     ?? null,
+    ...Object.fromEntries(YEARLY_2027_COLS.map(([f, c]) => [c, t[f] ?? null])),
     source,
     updated_at: new Date().toISOString(),
   }));
   if (!rows.length) return { saved: 0, errors: [] };
-  let { error } = await supabase
-    .from('yearly_targets')
-    .upsert(rows, { onConflict: 'loc,year' });
-  if (error && error.code === '42703') {
-    console.error('[yearly_targets] prod_sales/crew_labor_pct column missing — run supabase/schema-dispatch-142-sales-labor-targets.sql in your Supabase SQL editor to persist Sales/Labor targets (dispatch #142). Saving the rest of the workbook without them for now.');
-    const fallbackRows = rows.map(({ prod_sales, crew_labor_pct, ...rest }) => rest);
-    ({ error } = await supabase.from('yearly_targets').upsert(fallbackRows, { onConflict: 'loc,year' }));
+  // Self-heal a not-yet-migrated table, same pattern as saveMonthlyTargets: PostgREST names the column
+  // it cannot find (PGRST204 "Could not find the 'X' column" / Postgres 42703), drop just that column and
+  // retry (bounded), so the rest of the workbook still saves instead of the whole batch failing.
+  let rowsToSend = rows;
+  let error = null;
+  const droppedCols = [];
+  for (let attempt = 0; attempt < 40; attempt++) {
+    ({ error } = await supabase.from('yearly_targets').upsert(rowsToSend, { onConflict: 'loc,year' }));
+    if (!error) break;
+    const m = /column\s+["']?([a-z_0-9]+)["']?\s+of relation|find the\s+["']([a-z_0-9]+)["']\s+column|column\s+"?([a-z_0-9.]+)"?\s+does not exist/i.exec(error.message || '');
+    const missingCol = m && (m[1] || m[2] || (m[3] || '').split('.').pop());
+    if (!missingCol || !(missingCol in rowsToSend[0])) break; // not a self-healable column miss
+    // dispatch #142's pair is always dropped together (the original fallback's behavior).
+    const drop = ['prod_sales', 'crew_labor_pct'].includes(missingCol) ? ['prod_sales', 'crew_labor_pct'] : [missingCol];
+    droppedCols.push(...drop);
+    rowsToSend = rowsToSend.map((r) => { const rest = { ...r }; for (const d of drop) delete rest[d]; return rest; });
+  }
+  if (!error && droppedCols.length) {
+    console.warn(`[yearly_targets] saved WITHOUT ${droppedCols.join(', ')} — run supabase/schema-yearly-targets-2027-columns-2026-12-16.sql (and the earlier yearly_targets migrations) in Supabase to stop losing ${droppedCols.length === 1 ? 'this field' : 'these fields'}.`);
   }
   if (error) {
     if (error.message?.includes('relation') || error.code === '42P01') {
@@ -876,9 +902,58 @@ function _yearlyRowToTargets(r) {
     // this is safe to add unconditionally on the load side.
     tProdSales:     r.prod_sales,
     tCrewLabor:     r.crew_labor_pct,
+    ...Object.fromEntries(YEARLY_2027_COLS.map(([f, c]) => [f, r[c]])),
     _year:          r.year,
     _source:        r.source,
   };
+}
+
+// ── Monthly: preview + non-destructive save (card ...007 items 3/4) ─────────────────────────────
+// Raw rows for one period with each row's `source`, so the upload preview can tell a value the owner
+// uploaded from one Smart Targets applied. Returns { loc: { source, cols: { column: value } } }.
+export async function loadMonthlyTargetRowsRaw(year, month) {
+  if (!supabase || !year || !month) return {};
+  const { data, error } = await supabase.from('monthly_targets').select('*').eq('year', year).eq('month', month);
+  if (error || !data) { console.warn('[monthly_targets] raw load error:', error); return {}; }
+  const meta = new Set(['loc', 'year', 'month', 'updated_at', 'updated_by', 'source', 'data_source', 'tenant_id']);
+  const out = {};
+  for (const r of data) {
+    const cols = {};
+    for (const [k, v] of Object.entries(r)) if (!meta.has(k) && v != null) cols[k] = v;
+    out[String(r.loc)] = { source: r.source || 'upload', cols };
+  }
+  return out;
+}
+
+// Applies a plan from targets-upload-preview.js's planMonthlyWrites: ONLY the cells that changed, so a
+// value set since (Smart Targets) or absent from the file is never nulled. Nothing sent for a no-op.
+export async function saveMonthlyTargetsPlanned(writes, year, month) {
+  if (!supabase) return { saved: 0, errors: ['Supabase not configured'] };
+  if (!writes || !writes.length) return { saved: 0, errors: [] };
+  const at = new Date().toISOString();
+  // One upsert per distinct column set: PostgREST fills a column a row omits with NULL when other rows in
+  // the same batch carry it, which would erase values this plan never meant to touch.
+  const groups = {};
+  for (const w of writes) {
+    const row = { loc: String(w.loc), year, month, ...w.cols, data_source: null, updated_at: at };
+    if (w.replacesSmart) row.source = 'upload';
+    (groups[Object.keys(row).sort().join(',')] = groups[Object.keys(row).sort().join(',')] || []).push(row);
+  }
+  let saved = 0;
+  const errors = [];
+  for (let rowsToSend of Object.values(groups)) {
+    let error = null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      ({ error } = await supabase.from('monthly_targets').upsert(rowsToSend, { onConflict: 'loc,year,month' }));
+      if (!error) break;
+      const m = /find the\s+["']([a-z_]+)["']\s+column|column\s+["']([a-z_]+)["']\s+of relation/i.exec(error.message || '');
+      const missingCol = m && (m[1] || m[2]);
+      if (!missingCol || !['data_source', 'source'].includes(missingCol)) break; // only the optional audit columns may be dropped
+      rowsToSend = rowsToSend.map((r) => { const { [missingCol]: _d, ...rest } = r; return rest; });
+    }
+    if (error) errors.push(error.message); else saved += rowsToSend.length;
+  }
+  return { saved, errors };
 }
 
 // ── Target Overrides (dispatch #132 item 3) ───────────────────────────────────

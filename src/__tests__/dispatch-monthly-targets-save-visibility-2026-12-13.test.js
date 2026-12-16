@@ -38,7 +38,8 @@ vi.mock('@supabase/supabase-js', () => ({
   }),
 }));
 
-const { saveMonthlyTargets } = await import('../lib/supabase.js');
+const { saveMonthlyTargets, saveMonthlyTargetsPlanned } = await import('../lib/supabase.js');
+const { takeStagedTargetsUpload } = await import('../engine/targets-upload-preview.js');
 const { mergeDS, buildDS } = await import('../engine/pipeline.js');
 await ensureParsersXLSXReady();
 
@@ -115,21 +116,18 @@ const TARGETS_AOA = [
   ['3708 - ARDMORE-BROADWAY', '21.0%', '23.0%'],
 ];
 
-describe('mergeDS — exposes the real save promise instead of pure fire-and-forget (2026-12-13)', () => {
-  it('sets ds._monthlyTargetsSavePromise to a promise that resolves to the real saveMonthlyTargets outcome', async () => {
+describe('mergeDS — stages the monthly upload instead of saving it (cards ...001/...007, supersedes the 2026-12-13 save-promise)', () => {
+  it('stages the parsed month for a preview and sets no save promise (nothing reaches Supabase on parse)', () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
     const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx');
-    expect(ds._monthlyTargetsSavePromise).toBeTruthy();
-    const result = await ds._monthlyTargetsSavePromise;
-    expect(result.saved).toBe(1);
-    expect(result.errors).toEqual([]);
+    expect(ds._monthlyTargetsSavePromise).toBeUndefined();
+    expect(_upsertedBatches).toHaveLength(0);
+    expect(takeStagedTargetsUpload()).toEqual(expect.objectContaining({ kind: 'monthly', year: 2026, month: 12 }));
   });
 
-  it('a genuine Supabase failure surfaces through that same promise (never just a console.error) -- App.js awaits this to fold into the visible saveErr', async () => {
+  it('a genuine Supabase failure is still reported: the planned save returns the real error for the preview to show', async () => {
     _errorQueue = [{ message: 'permission denied for table monthly_targets' }];
-    const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx');
-    const result = await ds._monthlyTargetsSavePromise;
+    const result = await saveMonthlyTargetsPlanned([{ loc: '3708', cols: { sales_proj: 1 }, replacesSmart: false }], 2026, 12);
     expect(result.saved).toBe(0);
     expect(result.errors[0]).toMatch(/permission denied/);
   });

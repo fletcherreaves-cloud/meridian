@@ -10,6 +10,7 @@ import { parseInventoryData, parseOnHandData, parseVarianceData } from '../parse
 import { STORE_STAFF, CONTACTS } from '../features/morning-brief.js';
 import { localityOf } from './locality.js';
 import { fPct, f$ } from '../utils/fmt.js';
+import { stageTargetsUpload, buildYearlyPreview } from './targets-upload-preview.js';
 import { parseXLDate, findCol, fc, fcx, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseOpsSalesData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLifeLenzLabor, lastDateFromFilename } from '../parsers/index.js';
 import { saveMonthlyTargets, saveYearlyTargets } from '../lib/supabase.js';
 import { resolveLaborTarget } from './labor-basis.js';
@@ -92,11 +93,12 @@ function _yearlyTargetsYear(filename){
 // (mergeDS) persist identically.
 function _saveYearlyTargetsAsync(yearly,filename){
   if(!yearly||!Object.keys(yearly).length) return;
-  const ty=_yearlyTargetsYear(filename);
-  saveYearlyTargets(yearly,ty).then(r=>{
-    if(r&&r.errors&&r.errors.length) console.error('[pipeline] yearly targets Supabase save failed:',r.errors);
-    else console.log(`[pipeline] yearly targets: saved ${r?.saved||0} stores for ${ty}`);
-  }).catch(e=>console.error('[pipeline] yearly targets save exception:',e));
+  // The year comes from the workbook's own "<year> Target" sub-columns when it has them; the filename is
+  // only the fallback for the older layout. Nothing is saved here: the upload is STAGED, the app shows a
+  // preview (store x metric, every blank cell named), and saveYearlyTargets runs only when it is approved.
+  const meta=yearly._meta;
+  const ty=(meta&&meta.year)||_yearlyTargetsYear(filename);
+  stageTargetsUpload(buildYearlyPreview({year:ty,targets:yearly,detail:meta,filename}));
 }
 
 function buildDS(workbooks){
@@ -861,11 +863,10 @@ function mergeDS(existing, wb, type, filename) {
         // showing up, days later. The promise is now also stashed on `ds` so App.js's
         // handleFiles can await it and fold a real failure into the same visible `saveErr` it
         // already shows for the "couldn't detect the period" case just below — never silent.
-        const _mtSavePromise = saveMonthlyTargets(mtTargets,mtYear,mtMonth);
-        ds._monthlyTargetsSavePromise = _mtSavePromise;
-        _mtSavePromise.then(r=>{
-          if(r&&r.errors&&r.errors.length) console.error('[pipeline] monthly targets Supabase save failed:',r.errors);
-        }).catch(e=>console.error('[pipeline] monthly targets save exception:',e));
+        // Card ...007: staged for a preview instead of saved on parse. The preview compares the file to
+        // what is stored and only writes cells that changed (a value Smart Targets applied is kept unless
+        // the preview says it will be replaced and it is approved); App.js's TargetsUploadPreview saves.
+        stageTargetsUpload({kind:'monthly',year:mtYear,month:mtMonth,label:mtLabel,filename,targets:mtTargets});
       } else if(Object.keys(mtTargets).length>0){
         console.warn('[pipeline] monthly targets: could not detect year/month from filename or sheet title:',filename,'— targets saved locally only, NOT persisted to Supabase');
         // Read by App.js's handleFiles right after mergeDS returns, so the upload summary

@@ -176,6 +176,7 @@ const _AtAGlanceInner = React.lazy(() => _ataglance().then(m => ({ default: m.At
 const AtAGlance = (props) => React.createElement(React.Suspense, { fallback: null }, React.createElement(_AtAGlanceInner, props));
 
 const _laborTools = () => import('../views/labor-tools.js');
+const TargetsUploadPreview = lazyPanel(() => import('../views/targets-upload-preview.js').then(m => ({ default: m.TargetsUploadPreview })), 'targets-upload-preview');
 const ChecklistFillPanel  = lazyPanel(() => import('../views/checklist-fill.js').then(m => ({ default: m.ChecklistFillPanel })), 'checklist-fill');
 const DARDaypartPanel     = lazyPanel(() => _laborTools().then(m => ({ default: m.DARDaypartPanel })), 'dar-daypart');
 const ProductMixPanel     = lazyPanel(() => _laborTools().then(m => ({ default: m.ProductMixPanel })), 'product-mix-panel');
@@ -463,6 +464,7 @@ const CuratedHomePanel = lazyPanel(() => import('../views/curated-home.js').then
 import { loadRecurringRules, saveRecurringRules, expandRecurringRule, getRecurringInstancesNeedingConfirm, searchUpcomingEvents } from '../features/calendar.js';
 import { ErrorBoundary, mfExportSession, mfRestoreSession, mfIDBLoad, mfIDBSave, mfIDBClear, _mfOpenDB, _mfSerDS, _mfDeserDS, _mfSessionMeta, SessionBanner } from '../features/session.js';
 import { buildDS, mergeDS, buildStore, buildBrief, normalizeScores, annotateAutoFirstFlags, activeBuildLocs, buildDrillStore } from '../engine/pipeline.js';
+import { takeStagedTargetsUpload } from '../engine/targets-upload-preview.js';
 import { initialRosterSource, rosterSourceReduce, isRosterKnown, ROSTER_WATCHDOG_MS } from '../engine/roster-source.js';
 import { supplementLaborWithSched } from '../engine/labor-supplement.js';
 import { dailyScheduleVariance } from '../engine/schedule-discipline.js';
@@ -2199,6 +2201,7 @@ function App() {
   const [userTargets, setUserTargets]  = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_targets')||'{}');}catch{return {};}});
   const [loadMsg, setLoadMsg]          = useState(null);
   const [uploadReport, setUploadReport]= useState(null); // per-batch content summary
+  const [targetsPreview, setTargetsPreview]= useState(null); // staged targets upload awaiting approval (nothing saved yet)
   const [isDragging, setIsDragging]    = useState(false);
   const dragCounter                    = useRef(0);
   const [sessionRestoring, setSessionRestoring] = useState(false);
@@ -4879,6 +4882,7 @@ function App() {
     const fileArr=Array.from(files);
     setLoadMsg('⏳ Reading '+fileArr.length+' file'+(fileArr.length>1?'s…':'…'));
     let currentDS=dsRef.current||buildDS([]);
+    const _targetsAtStart={targets:currentDS.targets,monthlyTargets:currentDS.monthlyTargets,allMonthlyTargets:currentDS.allMonthlyTargets,monthlyTargetsMeta:currentDS.monthlyTargetsMeta};
     const loaded=[];
     const _skipped=[]; // period-summary Operations Reports refused (no daily dates)
     const _errored=[]; // files that threw during parse (surfaced in the upload summary)
@@ -5287,6 +5291,10 @@ function App() {
             // own comment on _monthlyTargetsSavePromise for the full incident this closes.
             const _mtSavePromise=currentDS._monthlyTargetsSavePromise;
             if(_mtSavePromise){ delete currentDS._monthlyTargetsSavePromise; }
+            // Yearly/monthly targets are STAGED by mergeDS, not saved: open the preview, which is the
+            // only thing that persists them (cancel puts this session's targets back as they were).
+            const _stagedTargets=takeStagedTargetsUpload();
+            if(_stagedTargets) setTargetsPreview({..._stagedTargets,_restore:_targetsAtStart});
             let _mtSaveErr=null;
             if(_mtSavePromise&&!_mtUndetected){
               try{ const _r=await _mtSavePromise; if(_r&&_r.errors&&_r.errors.length) _mtSaveErr=_r.errors[0]; }
@@ -5859,6 +5867,9 @@ function App() {
         },
       }),
       uploadReport && h(UploadSummaryModal, { report: uploadReport, onClose: () => setUploadReport(null) }),
+      targetsPreview && h(TargetsUploadPreview, { staged: targetsPreview,
+        onCancel: () => { const r = targetsPreview._restore; setTargetsPreview(null); if (r) setDs(prev => prev ? { ...prev, ...r } : prev); },
+        onDone: (m) => { setTargetsPreview(null); setLoadMsg('✓ ' + m); } }),
     );
   }
 
@@ -6776,6 +6787,9 @@ function App() {
     showKB&&h(KnowledgeBasePanel,{onClose:()=>setShowKB(false)}),
     showEmailDigests&&h(EmailDigestSubscriptionsPanel,{onClose:()=>setShowEmailDigests(false)}),
     uploadReport&&h(UploadSummaryModal,{report:uploadReport,onClose:()=>setUploadReport(null)}),
+    targetsPreview&&h(TargetsUploadPreview,{staged:targetsPreview,
+      onCancel:()=>{ const r=targetsPreview._restore; setTargetsPreview(null); if(r) setDs(prev=>prev?{...prev,...r}:prev); },
+      onDone:(m)=>{ setTargetsPreview(null); setLoadMsg('✓ '+m); }}),
     // showSmartTargets/SmartTargetPanel — RETIRED (2026-12-04 strategic review): the v1 panel
     // had no reachable nav entry or in-app link, only a dead URL deep-link nobody used. Its one
     // genuinely live export (trendSlope) was relocated to engine/fob-reference.js; its one real,
