@@ -724,7 +724,8 @@ export function mergeMissingRoleDescriptions(roles) {
 //     path: delete `enabledBundles` from a role and it is back on the legacy opt-out behavior;
 //   - missing built-in roles (the four department roles, store_support, ...) are appended from
 //     DEFAULT_ROLES so org_roles holds all 14 (card 5(2));
-//   - OM loses payroll.view (card 5(3)); descriptions fill where absent (card 5(5));
+//   - OM KEEPS payroll.view (owner decision 2026-12-16, reversing card 5(3)'s drop: "they can keep the view") -- the
+//     migration never touches any role's `permissions`; descriptions fill where absent (card 5(5));
 //   - custom (non-built-in) roles are left untouched and stay on legacy behavior.
 // A role that ALREADY carries `enabledBundles` is left exactly as it is (the owner may have edited it in the Roles
 // screen) unless `{ force: true }` -- a second full --apply must not reset those.
@@ -734,9 +735,7 @@ export function buildBundleMigration(persisted, { force = false } = {}) {
     const start = ROLE_DEFAULT_BUNDLES[r.id];
     if (!start) return r;
     if (!force && usesBundles(r)) return r;
-    const next = { ...r, enabledBundles: [...start] };
-    if (r.id === 'om') next.permissions = { ...(r.permissions || {}), 'payroll.view': false };
-    return next;
+    return { ...r, enabledBundles: [...start] };
   });
 }
 
