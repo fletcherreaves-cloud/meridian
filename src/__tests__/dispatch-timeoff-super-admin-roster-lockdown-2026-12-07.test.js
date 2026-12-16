@@ -16,6 +16,7 @@
 //      Off only" at invite time the way AddUserManuallyModal already could. Ported the same real
 //      mechanism (buildTimeOffOnlyOverrideRows/savePanelAccessOverridesBatch) here.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';

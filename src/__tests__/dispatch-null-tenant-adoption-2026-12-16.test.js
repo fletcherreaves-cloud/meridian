@@ -6,6 +6,7 @@
 // PostgREST does, so "does not touch a person who already has a tenant" is measured, not assumed. It also covers the
 // ['__none__'] zero-store profile through the real Settings/Role-Explainer renderers.
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';

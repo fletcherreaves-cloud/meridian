@@ -23,6 +23,7 @@
 //   6. RosterInviteModal / AddUserManuallyModal -- the real invite mechanisms (signInWithOtp),
 //      the honest no-email fallback, and the honest "Time Off only" deferred-toggle note.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
