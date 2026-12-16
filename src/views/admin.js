@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
 import { realLocs, isNoStoresScope, locsToPersist } from '../engine/accessible-locs.js';
+import { ADMIN_USER_PROFILE_COLUMNS } from '../lib/profile-columns.js';
 import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
@@ -241,7 +242,7 @@ function UserPanelAccessModal({ user, orgRoles, onClose }) {
     div({ style: { fontSize: 11, color: TEXT3, lineHeight: 1.6, marginBottom: 14, padding: 10,
       background: S2, borderRadius: R, border: `1px solid ${BDR}` } },
       'Click a panel to cycle Inherit → Deny → Allow → Inherit. "Inherit" means this person sees ',
-      'exactly what their role (', user.role || 'manager', ') normally shows; "Deny"/"Allow" ',
+      'exactly what their role (', user.role || 'none assigned yet', ') normally shows; "Deny"/"Allow" ',
       'overrides that for this person specifically, regardless of role.'),
     // "🔒 Apply Time Off only lockdown" -- see the state/handler comment above for the full
     // reasoning. Shown for every user (not just ones created via the Time Off "App access"
@@ -507,15 +508,14 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
   const [editingPerson, setEditingPerson] = useState({});
   const [savingPerson,  setSavingPerson]  = useState({});
   // Bulk Import (owner ask, live, 2026-12-08) -- see src/views/bulk-import.js's own header
-  // comment for the full design. `users` (this component's own state, already a raw `profiles.*`
-  // read) is reused directly for duplicate detection -- no second query.
+  // comment for the full design. `users` (this component's own state, the explicit ADMIN_USER_PROFILE_COLUMNS read -- never `profiles.*`, see profile-columns.js) is reused directly for duplicate detection -- no second query.
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
 
   const loadUsers = useCallback(async () => {
     if (!supabase) { setLoading(false); return; }
     setLoading(true); setError('');
     const { data, error: err } = await supabase
-      .from('profiles').select('*').order('created_at', { ascending: false });
+      .from('profiles').select(ADMIN_USER_PROFILE_COLUMNS).order('created_at', { ascending: false });
     if (err) setError('Could not load users: ' + err.message);
     else setUsers(data || []);
     setLoading(false);
@@ -643,7 +643,7 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
               div({style:{minWidth:0}},
                 div({style:{fontWeight:600,fontSize:12,color:TEXT,
                   overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},
-                  user.name||user.email.split('@')[0]),
+                  user.name||String(user.email||'').split('@')[0]||'(unnamed)'),
                 div({style:{fontSize:10,color:TEXT3,
                   overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},user.email),
                 user.created_at&&div({style:{fontSize:9,color:TEXT3,marginTop:1}},
@@ -652,10 +652,14 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
               )
             )
           ),
-          sel({value:user.role||'manager',
-            onChange:e=>updateRole(user.id,e.target.value),
-            style:{padding:'5px 6px',background:SURF,border:`1px solid ${BDR}`,
+          // A NULL role is an uninvited sign-up nobody has assigned yet (RLS hardening D, 2026-12-16: profiles.role no longer defaults to
+          // 'manager'). It is shown as its own "No role yet" entry -- NOT as Manager, or picking Manager would never fire onChange --
+          // and picking any real role (Manager included) assigns it, adopting the tenant through updateProfileAsAdmin like every role write.
+          sel({value:user.role||'',
+            onChange:e=>{ if (e.target.value) updateRole(user.id,e.target.value); },
+            style:{padding:'5px 6px',background:SURF,border:`1px solid ${user.role?BDR:AMBER}`,
               borderRadius:R,color:TEXT,fontSize:11,cursor:'pointer',width:'100%'}},
+            !user.role && opt({value:'',key:'__no_role__'},'No role yet - assign one'),
             ...sortedRoles.map(r=>opt({value:r.id,key:r.id},r.label))
           ),
           user.role==='admin'
@@ -1678,7 +1682,7 @@ function OwnersTab({ onAction } = {}) {
     ? div({ style: { fontSize: 12, color: TEXT3 } }, 'No named grants — only the Admin/Owner/VP/DO role baseline currently applies.')
     : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, ...grantRows);
 
-  const pickerOptions = pickable.map(u => opt({ key: u.id, value: u.id }, nameFor(u) + ' (' + u.role + ')'));
+  const pickerOptions = pickable.map(u => opt({ key: u.id, value: u.id }, nameFor(u) + ' (' + (u.role || 'no role yet') + ')'));
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.5 } },
