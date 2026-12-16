@@ -12,6 +12,7 @@ import { printHtml } from '../utils/print-html.js';
 import { LocationSelector } from '../components/PanelControls.js';
 import { callSageOnce } from '../lib/sage-client.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { storeTownState } from '../engine/locality.js';
 
 const {useState, useEffect, useMemo, useRef, useCallback} = React;
 const h    = React.createElement;
@@ -1804,9 +1805,11 @@ function getRecurringInstancesNeedingConfirm(rules, userEvents, monthsAhead=14){
 // review queue in CalendarManagerPanel.
 // ─────────────────────────────────────────────────────────────────────────────
 async function searchUpcomingEvents(loc){
-  const coord=STORE_COORDS[loc]||{};
-  const city=coord.city||'';
-  const state=coord.state||'OK';
+  // Town/state from locality.js (2026-12-16): STORE_COORDS has no city/state fields, so the school-
+  // calendar search went out with a blank city and every Florida store as Oklahoma.
+  const place=storeTownState(loc);
+  const city=place?place.town:'';
+  const state=place?place.state:((INV_ORG_COORDS[loc]||{}).state||'OK');
   const stateFull = state==='FL'?'Florida':'Oklahoma';
   const storeName=STORE_NAMES[loc]||loc;
 

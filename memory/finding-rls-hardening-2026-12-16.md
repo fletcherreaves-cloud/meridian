@@ -27,3 +27,28 @@ Measured through real RLS (anon key + signed-in test-user JWTs minted by admin `
 - Regression: `verify_a` (reviews, cash_sheet_daily, dar_rows) ALL PASS; `verify_c` (PIN functions, `my_locs`, `get_my_role`, store settings) unchanged.
 - No `from('profiles').select('*')` remains anywhere in `src/` on main.
 - Not tested: the admin Users tab with a real admin session (it uses the explicit column list, which the restricted logins prove works); a future column added to `public.profiles` is NOT readable by `authenticated` until granted explicitly.
+
+## Official targets: one designated editor, assigned by an admin (APPLIED LIVE 2026-12-16, card req-1797474900010 DB side item 1)
+
+Owner decision, verbatim: "I write them and propose to operators monthly/yearly and make changes only on their explicit request ... If future orgs onboard, this would need to be setup for admin with ability to designate someone in charge. You do not need multiple hands with ability to change this whenever."
+So no role writes targets by itself -- not owner, not admin. SQL: `supabase/schema-targets-editor-rls-2026-12-16.sql`.
+- `can_edit_official_targets()` (security definer, search_path pinned): an active `panel_owner_grants` row with `panel_id='official-targets'` for `auth.uid()` in the caller's tenant.
+- RESTRICTIVE insert/update/delete policies on `monthly_targets` and `yearly_targets` using it. Reads unchanged. Service-role import scripts bypass RLS and are unaffected.
+- RESTRICTIVE insert/update on `panel_owner_grants`: rows in zone 'official-targets' only by role `admin`. (No delete policy exists on that table; revoking is an update of `revoked_at`.)
+- Seed: the owner's account is the one designated editor for tenant 1.
+- Companion items already live: `monthly_targets.source` + `stamp_target_write()` trigger (`schema-targets-source-audit-2026-12-16.sql`, item 2). Item 3 (target_overrides year/month) ships with card 11.
+
+Measured through real RLS (anon key + signed-in JWTs from `sec/h.mjs`; the two test accounts temporarily set to role `do` (Maria) and `vp` (Priya), restored to gm/om after; canary rows in year 2099, loc 3708, removed after):
+
+| probe | before | after |
+|---|---|---|
+| DO update / insert / delete monthly, update yearly | 200 rows=1 / 201 / 200 rows=1 / 200 rows=1 (all succeeded) | 200 rows=0 / 403 42501 / 200 rows=0 / 200 rows=0 |
+| VP update yearly | 200 rows=1 | 200 rows=0 |
+| VP self-assigns zone 'official-targets' | 201 (succeeded -- the hole) | 403 42501 |
+| DO / VP read monthly 2026 | 206 | 206 (unchanged) |
+| VP holding a grant: update monthly + yearly | -- | 200 rows=1 each |
+| VP holding a grant assigns someone else | -- | 403 42501 |
+| admin without a grant: update monthly | -- | 200 rows=0 |
+| admin assigns (self) | -- | 201, then update 200 rows=1; trigger stamped updated_by = that user |
+
+App side: PR #2511 (claude/targets-edit-gate) mirrors this -- gate = active grant only, assign tab admin-only. Until it merges, a non-designated user who clicks Apply or uploads sees the save fail (RLS), rather than the button being hidden.
