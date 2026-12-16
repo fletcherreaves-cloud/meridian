@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
-// Owner approval (Pass decision dec-trends-comp-store-basis-2026-12-15): Performance Trends'
-// Sales/GC comps HEADLINE comparable stores only; the all-stores comp stays as a labeled second
-// line so it still ties to the Operations Report. Labor %/FOB % are untouched.
+// 2026-12-15 (Pass decision dec-trends-comp-store-basis-2026-12-15): the Email Summary headlined the
+// COMPARABLE-store comp with the all-stores comp as a labeled second line.
+// REVERSED 2026-12-16 (owner, "Make it match please"): the owner's own table is the Operations Report's
+// all-stores comp (Nov 2.42% / -1.30%, Dec 6.36% / 2.02%), so the HEADLINE is now all stores and the
+// comparable-store figure is the labeled second line. The comparable DEFINITION (periodComparableComp) is unchanged.
 //
 // Ground truth is the owner's own Operations Report workbooks (Sales tab: Product Sales, Product
 // Sales LY, STW GC, STW GC LY per store per day), committed as a compact fixture. Workbook-derived
@@ -107,33 +109,33 @@ describe('periodComparableComp -- the definition, on a hand-computable case', ()
 
 describe('owner Operations Report workbooks -- the engine against the workbook-derived figures', () => {
   const pct = x => Math.round(x * 10000) / 100;
-  it('Nov 2026: comparable +0.20% sales / -3.26% GC; all stores +2.42% / -1.30%', () => {
-    const [row] = computeScopeSummary({}, ACT_ROWS, ALL_LOCS, [NOV]);
-    expect(pct(row.salesPct)).toBe(0.2);
-    expect(pct(row.gcPct)).toBe(-3.26);
-    expect(pct(row.salesAllPct)).toBe(2.42);
-    expect(pct(row.gcAllPct)).toBe(-1.3);
+  const ACTIVE = ALL_LOCS.filter(l => l !== '18213');
+  it('Nov 2026 (28 stores, 18213 in): headline all stores +2.42% / -1.30%; comparable +0.20% / -3.26%', () => {
+    const [row] = computeScopeSummary({}, ACT_ROWS, ACTIVE, [NOV], { closedLocs: ['18213'] });
+    expect(pct(row.salesPct)).toBe(2.42);
+    expect(pct(row.gcPct)).toBe(-1.3);
+    expect(pct(row.salesComparablePct)).toBe(0.2);
+    expect(pct(row.gcComparablePct)).toBe(-3.26);
     expect(row.salesComp.noLyLocs).toEqual(['43701', '44689']);
-    expect(row.salesAllLine).toBe('All stores (incl. 2 without last-year): +2.42%');
+    expect(row.salesCompLine).toBe('Comparable stores (2 without last-year left out): +0.20%');
+    expect(row.storeCount).toBe(28);
   });
-  it('Dec 1-14: comparable +1.41% sales / -2.86% GC; all stores +4.22% / -0.23%', () => {
-    const [row] = computeScopeSummary({}, ACT_ROWS, ALL_LOCS, [DEC]);
-    expect(pct(row.salesPct)).toBe(1.41);
-    expect(pct(row.gcPct)).toBe(-2.86);
-    expect(pct(row.salesAllPct)).toBe(4.22);
-    expect(pct(row.gcAllPct)).toBe(-0.23);
-    // ~$216K of December current sales has no last-year base (the 2.8-pt gap).
+  it('Dec 1-14 (18213 dropped): headline +6.36% / +2.02%; comparable +1.41% / -2.86%', () => {
+    const [row] = computeScopeSummary({}, ACT_ROWS, ACTIVE, [DEC], { closedLocs: ['18213'] });
+    expect(pct(row.salesPct)).toBe(6.36);
+    expect(pct(row.gcPct)).toBe(2.02);
+    expect(pct(row.salesComparablePct)).toBe(1.41);
+    expect(pct(row.gcComparablePct)).toBe(-2.86);
+    // ~$216K of December current sales has no last-year base: it is IN the headline, out of the comparable.
     expect(Math.round(row.salesComp.excludedCur / 1000)).toBe(216);
-    // old Lindsay (closed 2026-11-10) has last-year dollars and no current sales in December.
-    expect(row.salesComp.noCurLocs).toEqual(['18213']);
-    expect(row.salesAllLine).toBe('All stores (incl. 2 without last-year, 1 with no sales this year): +4.22%');
+    expect(row.storeCount).toBe(27);
   });
   it('OK / FL scopes use the same rule on their own store lists', () => {
     const fl = ['35242', '38609', '43701', '10915', '31357', '10422', '13113'];
     const flRows = ACT_ROWS.filter(r => fl.includes(r.loc));
     const [row] = computeScopeSummary({}, flRows, fl.filter(l => ALL_LOCS.includes(l)), [DEC]);
     expect(row.salesComp.noLyLocs).toContain('43701');
-    expect(row.salesPct).not.toBeCloseTo(row.salesAllPct, 3);
+    expect(row.salesPct).not.toBeCloseTo(row.salesComparablePct, 3);
   });
 });
 
@@ -143,13 +145,14 @@ vi.mock('../lib/supabase.js', () => ({
   loadCustomLocationGroups: async () => [],
   loadQsrActSummary: vi.fn().mockImplementation(() => Promise.resolve(ACT_ROWS)),
   loadOpsLaborSummary: vi.fn().mockResolvedValue([]),
+  loadSettledSalesRows: () => Promise.resolve({ ops: [], ledger: [], labor: [] }),
   loadQsrFob: vi.fn().mockResolvedValue([]),
   loadOpsCashSheet: vi.fn().mockResolvedValue([]),
 }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { TrendReportPanel } = await import('../views/trend-report.js');
 
-describe('TrendReportPanel Email Summary -- headline is the comparable comp, all-stores is the labeled second line', () => {
+describe('TrendReportPanel Email Summary -- headline is the all-stores comp (ties to the Operations Report), the comparable comp is the labeled second line', () => {
   let container, root;
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
@@ -174,31 +177,31 @@ describe('TrendReportPanel Email Summary -- headline is the comparable comp, all
     return tr ? [...tr.querySelectorAll('td')].map(td => td.textContent) : null;
   };
 
-  it('Combined Nov row: Sales comp +0.20% with "All stores (incl. 2 without last-year): +2.42%" beneath; GC -3.26%', async () => {
+  it('Combined Nov row: Sales +2.42% with "Comparable stores (2 without last-year left out): +0.20%" beneath; GC -1.30%', async () => {
     await openSummary();
     const nov = rowCells('Nov 2026');
     expect(nov).toBeTruthy();
-    expect(nov[1]).toContain('+0.20%');
-    expect(nov[1]).toContain('All stores (incl. 2 without last-year): +2.42%');
+    expect(nov[1].startsWith('+2.42%')).toBe(true);
+    expect(nov[1]).toContain('Comparable stores (2 without last-year left out): +0.20%');
+    expect(nov[2].startsWith('-1.30%')).toBe(true);
     expect(nov[2]).toContain('-3.26%');
-    expect(nov[2]).toContain('All stores (incl. 2 without last-year): -1.30%');
   });
 
-  it('Combined Dec MTD row: +1.41% / -2.86% headline, +4.22% / -0.23% all-stores', async () => {
+  it('Combined Dec MTD row: +6.36% / +2.02% headline (18213 dropped), +1.41% / -2.86% comparable beneath', async () => {
     await openSummary();
     const dec = rowCells('Dec (MTD - 14 Days)');
+    expect(dec[1].startsWith('+6.36%')).toBe(true);
     expect(dec[1]).toContain('+1.41%');
-    expect(dec[1]).toContain('+4.22%');
+    expect(dec[2].startsWith('+2.02%')).toBe(true);
     expect(dec[2]).toContain('-2.86%');
-    expect(dec[2]).toContain('-0.23%');
   });
 
   it('says in plain words what the comp means, and keeps Labor/FOB columns (no all-stores line there)', async () => {
     await openSummary();
     expect(container.textContent).toContain('same-store');
-    expect(container.textContent).toContain('without a last-year base');
+    expect(container.textContent).toContain('SAME CALENDAR DATES');
     const headers = [...container.querySelectorAll('thead th')].map(t => t.textContent);
-    expect(headers).toEqual(expect.arrayContaining(['Sales comp', 'GC comp', 'Labor', 'FOB']));
+    expect(headers).toEqual(expect.arrayContaining(['Sales vs LY', 'GC vs LY', 'Labor', 'FOB']));
     const nov = rowCells('Nov 2026');
     expect(nov[3]).not.toContain('All stores');
     expect(nov[4]).not.toContain('All stores');
@@ -221,24 +224,21 @@ describe('card 5 review -- Trends keeps tying to the Operations Report when `sto
     const cells = label => { const tr = [...container.querySelectorAll('tbody tr')].find(t => t.querySelector('td')?.textContent === label); return tr ? [...tr.querySelectorAll('td')].map(td => td.textContent) : null; };
     return { nov: cells('Nov 2026'), dec: cells('Dec (MTD - 14 Days)') };
   }
-  it('active `stores` (no 18213) + closedLocs -> all-stores line still +2.42% (Nov) / +4.22% (Dec) with the "no sales this year" annotation', async () => {
+  it('active `stores` (no 18213) + closedLocs -> Nov headline +2.42% with 18213 in; Dec headline +6.36% with it dropped', async () => {
     const { nov, dec } = await open({ stores: ACTIVE, closedLocs: ['18213'] });
+    expect(nov[1].startsWith('+2.42%')).toBe(true);
     expect(nov[1]).toContain('+0.20%');
-    expect(nov[1]).toContain('+2.42%');
+    expect(dec[1].startsWith('+6.36%')).toBe(true);
     expect(dec[1]).toContain('+1.41%');
-    expect(dec[1]).toContain('+4.22%');
-    expect(dec[1]).toContain('1 with no sales this year');
   });
-  it('control (the bug): the same active `stores` WITHOUT closedLocs drifts the all-stores line to +3.80% / +6.36%; the comparable headline barely moves', async () => {
+  it('control (the bug): the same active `stores` WITHOUT closedLocs drops 18213 from November too and drifts the headline to +3.80%', async () => {
     const { nov, dec } = await open({ stores: ACTIVE, closedLocs: [] });
-    expect(nov[1]).toMatch(/\+0\.(19|20)%/);
-    expect(nov[1]).toContain('+3.80%');
-    expect(dec[1]).toMatch(/\+1\.4\d%/);
-    expect(dec[1]).toContain('+6.36%');
+    expect(nov[1].startsWith('+3.80%')).toBe(true);
+    expect(dec[1].startsWith('+6.36%')).toBe(true);
   });
-  it('the comp note no longer claims it "ties" to the Operations Report unconditionally', async () => {
+  it('the comp note says what the headline is: every store in the month\'s set vs the same calendar dates', async () => {
     await open({ stores: ACTIVE, closedLocs: ['18213'] });
-    expect(container.textContent).toContain('matches the Operations Report sales/guest-count totals when the same stores and days are included');
-    expect(container.textContent).not.toContain('and ties to the Operations Report');
+    expect(container.textContent).toContain('so they tie to the Operations Report');
+    expect(container.textContent).toContain('The small line under each is the same-store figure');
   });
 });
