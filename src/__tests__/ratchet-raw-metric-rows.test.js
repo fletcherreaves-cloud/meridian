@@ -131,7 +131,10 @@ const ROOT = 'src/views';
 // 139 -> 138 (Duet third check card 2, 2026-12-15): store-analytics.js's Cash O/S KPI card no longer gates
 // on a raw `ds.ctrlRows` manual-upload check — it reads the shared cash-integrity evaluator instead. One
 // read REMOVED, none added (every new read in that change goes through metric-source.js / cash-integrity.js).
-const CEILING = 138;
+// 138 -> 135 (SAGE server-built prompt, 2026-12-15): src/views/sage.js's client-side prompt builders (buildLaborSummary /
+// buildOpsSummary / buildControlsSummary / buildScheduleSummary, which read ds.laborRows/opsRows/ctrlRows) were deleted
+// with the client-side prompt -- 3 reads REMOVED, none added.
+const CEILING = 135;
 
 const PATTERN = /\bds\??\.(laborRows|ctrlRows|opsRows)\b/g;
 

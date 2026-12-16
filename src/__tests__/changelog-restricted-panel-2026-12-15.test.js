@@ -20,7 +20,11 @@ vi.mock('../lib/app-changelog.js', async (importOriginal) => {
 import { loadAppChangelog } from '../lib/app-changelog.js';
 import { ChangelogPanel, safeHeadline } from '../app/changelog-panel.js';
 import { LATEST_CHANGELOG_ENTRY } from '../app/changelog-latest.js';
-import latestEntryFile from '../app/changelog/6.164.js';
+// The NEWEST version file, whichever it is (this used to hard-code one version and broke on every renumber/merge).
+const _versionFiles = import.meta.glob('../app/changelog/[0-9]*.js', { eager: true });
+const _vkey = (v) => String(v).split('.').map(Number);
+const latestEntryFile = Object.values(_versionFiles).map(m => m.default)
+  .sort((a, b) => { const x = _vkey(a.version), y = _vkey(b.version); return (x[0] - y[0]) || (x[1] - y[1]); }).pop();
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
