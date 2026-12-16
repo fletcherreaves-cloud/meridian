@@ -565,14 +565,14 @@ describe('RosterInviteModal -- real invite mechanism', () => {
     await act(async () => { addEmailBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const emailInput = container.querySelector('input[type="email"]');
     expect(emailInput).toBeTruthy();
-    await act(async () => { setNativeValue(emailInput, 'noemail@mcdok.com'); });
+    await act(async () => { setNativeValue(emailInput, 'u01@meridian.test'); });
     const saveInviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Save & Invite');
     expect(saveInviteBtn).toBeTruthy();
     await act(async () => { saveInviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(saveOrgEmailDirectoryEntry).toHaveBeenCalledWith({ name: 'No Email Person', email: 'noemail@mcdok.com' });
+    expect(saveOrgEmailDirectoryEntry).toHaveBeenCalledWith({ name: 'No Email Person', email: 'u01@meridian.test' });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(signInWithOtp.mock.calls[0][0].email).toBe('noemail@mcdok.com');
-    expect(container.textContent).toContain('Sign-in link sent to noemail@mcdok.com');
+    expect(signInWithOtp.mock.calls[0][0].email).toBe('u01@meridian.test');
+    expect(container.textContent).toContain('Sign-in link sent to u01@meridian.test');
   });
 });
 

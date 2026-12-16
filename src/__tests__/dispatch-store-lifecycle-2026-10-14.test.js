@@ -81,10 +81,13 @@ describe('setLiveStoreLifecycle() -- closed-store filtering on the "current org"
     expect(supervisorGroups()).toEqual({ 'Test AS': ['3708'] });
   });
 
-  it('an empty object does NOT override an existing live storeLifecycle value (same guard every other live setter uses)', () => {
+  it('an EMPTY object now CLEARS the live storeLifecycle (Duet card 5 review: clearing the last closure in Settings must take effect); null/undefined are ignored', () => {
     setLiveStoreLifecycle({ '18213': '2026-11-10' });
-    setLiveStoreLifecycle({});
+    setLiveStoreLifecycle(undefined);
+    setLiveStoreLifecycle(null);
     setLiveDoGroups({ 'Test DO': ['3708', '18213'] });
-    expect(doGroups()).toEqual({ 'Test DO': ['3708'] }); // still filtered -- the empty object never cleared it
+    expect(doGroups()).toEqual({ 'Test DO': ['3708'] });           // null/undefined never clear it
+    setLiveStoreLifecycle({});
+    expect(doGroups()).toEqual({ 'Test DO': ['3708', '18213'] });  // {} is a real value: no store has closed
   });
 });

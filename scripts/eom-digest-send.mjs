@@ -90,7 +90,7 @@ import {
   STORE_NSNS, fetchFobSnapshotForStore, resolveFobTargets, buildFobTargetReport, toEngineRows,
 } from './qsrsoft-onhand-pull.mjs';
 import { inCountWindow } from './lib/count-window.mjs';
-import { sendDigestEmail } from './lib/eom-digest-notify.mjs';
+import { sendDigestEmail, reportContactDirectoryHealth } from './lib/eom-digest-notify.mjs';
 
 const DEBUG = process.env.QSRSOFT_DEBUG === '1';
 const FORCE = process.env.DIGEST_FORCE === '1';
@@ -109,6 +109,12 @@ export function filterRowsByLoc(rows, locArg) {
 // person") — a comma-separated email list to drop from EVERY group's resolved recipients this
 // run, passed straight through to sendDigestEmail()/recipientsFor()'s own exclude filter.
 const EXCLUDE_ARG = (process.env.DIGEST_EXCLUDE || '').trim();
+// Exit code for the run (pure, exported for tests): non-zero when NOTHING sent, OR when the contact
+// directory is wholly unavailable (see the 2026-12-15 note in main()) -- both turn the run red so
+// sync-failure-watch.yml alerts instead of a dead recipient list hiding behind a green check.
+export function digestExitCode({ sent = 0, failed = 0, dirHealth = null } = {}) {
+  return ((failed && !sent) || (dirHealth && !dirHealth.ok)) ? 1 : 0;
+}
 export function parseExcludeEmails(excludeArg) {
   return excludeArg ? excludeArg.split(',').map(s => s.trim()).filter(Boolean) : [];
 }
@@ -410,7 +416,14 @@ async function main() {
     }
   }
   console.log(`[eom-digest-send] ✓ ${sent} sent, ${failed} failed`);
-  if (failed && !sent) process.exitCode = 1;
+  // 2026-12-15: recipient addresses come from the org_contact_directory table now. With the
+  // owner-only gate on, the owner's copy still sends even when that table is unseeded/unreachable,
+  // so a green run could hide a dead recipient list -- turn the run red (sync-failure-watch.yml
+  // then alerts) when nothing could be resolved at all. A merely incomplete directory warns only.
+  // (Only when at least one group was attempted -- recipientsFor() is what loads the directory, so a
+  // run that sent nothing never tried and would otherwise read as a false 'unloaded'.)
+  const dirHealth = (sent + failed) ? reportContactDirectoryHealth('eom-digest-send') : null;
+  if (digestExitCode({ sent, failed, dirHealth })) process.exitCode = 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

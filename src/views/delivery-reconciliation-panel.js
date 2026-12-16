@@ -9,7 +9,7 @@
 // matched -- see PRs #2127/#2129 and the DoorDash dispatch). ONE view for both platforms, per
 // the owner's own framing ("tie in to our reconciliation") -- not a second silo.
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, simpleSelectStyle, useCustomLocationGroups } from '../components/PanelControls.js';
 import { loadUberEatsPayoutSummary, loadUberEatsOrderDetail, loadStoreTaxRates, loadDeliveryTransactionsDaily, loadDoorDashTransactions, loadDoorDashPayoutSummary } from '../lib/supabase.js';
@@ -25,7 +25,7 @@ const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 
-const ALL_STORES = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+const ALL_STORES = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 // 2 years back -- the owner is actively backfilling Uber Eats history as of 2026-12-03 ("Data
 // depth is never the limiter" standing rule); the loaders' own default (180d) would silently
@@ -391,7 +391,7 @@ export function DeliveryReconciliationPanel({ onClose }) {
     subtitle: 'Uber Eats + DoorDash — payout periods (derived date range) + per-order/per-transaction tax verification',
     onBack: onClose,
     headerExtra: div({ style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
+      h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true, collapsed: true }),
       // Loads once on mount and caches in state (see the effect above) -- after uploading a new
       // export through the normal Data Manager flow, this is how to see it without closing and
       // reopening the whole panel. Resetting `data` to null re-triggers that same effect.

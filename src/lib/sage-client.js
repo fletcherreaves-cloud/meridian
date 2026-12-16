@@ -7,7 +7,33 @@
 // already does for every caller.
 import { supabase } from './supabase.js';
 
-export async function callSageStream(messages, systemPrompt, onChunk, signal, onStatus) {
+// 2026-12-15 (owner security ask): sage-chat builds the ENTIRE system prompt on the server and ignores
+// any system/instruction field in the request body. So this client no longer sends one. A caller that
+// still hands us a one-line persona/format instruction (the ~12 one-shot brief/letter/lookup callers)
+// gets it folded into the FIRST user message -- where it is ordinary user text, which is exactly what it
+// always effectively was. `mode` ('chat' = the SAGE panel, which gets the full server-built SAGE prompt;
+// default 'task' = a minimal server prompt for everything else) and `context` (three validated UI hints:
+// view / storeLoc / routePanelId) are the only other fields sent.
+export function foldInstructionsIntoMessages(messages, systemPrompt) {
+  const instr = String(systemPrompt || '').trim();
+  if (!instr) return messages;
+  const out = (messages || []).map(m => ({ ...m }));
+  const i = out.findIndex(m => m.role === 'user');
+  if (i === -1) return [{ role: 'user', content: instr }, ...out];
+  out[i] = { ...out[i], content: `Instructions for this request (apply to your whole reply):\n${instr}\n\n---\n\n${out[i].content}` };
+  return out;
+}
+
+export function buildSageRequestBody(messages, systemPrompt, opts = {}) {
+  const body = { messages: foldInstructionsIntoMessages(messages, systemPrompt) };
+  if (opts.mode === 'chat') {
+    body.mode = 'chat';
+    if (opts.context) body.context = opts.context;
+  }
+  return body;
+}
+
+export async function callSageStream(messages, systemPrompt, onChunk, signal, onStatus, opts = {}) {
   const sbUrl = import.meta.env.VITE_SUPABASE_URL || '';
   if (!sbUrl) throw new Error('VITE_SUPABASE_URL not set — Supabase not configured.');
 
@@ -22,7 +48,7 @@ export async function callSageStream(messages, systemPrompt, onChunk, signal, on
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${token}`,
     },
-    body: JSON.stringify({ messages, systemPrompt }),
+    body: JSON.stringify(buildSageRequestBody(messages, systemPrompt, opts)),
   });
 
   if (!response.ok) {

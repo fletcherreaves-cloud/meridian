@@ -19,7 +19,7 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
   const actual = await importOriginal();
   return {
     ...actual,
-    addCoachingCycleNote: vi.fn(async (args) => { addedNote = args; return { id: 'note-1', createdAt: '2026-10-14T18:00:00Z', author: 'test@mcdok.com', error: null }; }),
+    addCoachingCycleNote: vi.fn(async (args) => { addedNote = args; return { id: 'note-1', createdAt: '2026-10-14T18:00:00Z', author: 'u01@meridian.test', error: null }; }),
   };
 });
 

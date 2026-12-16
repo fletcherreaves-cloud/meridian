@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, getKB, getKBEdits, saveKBEdits, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, DEFAULT_TARGETS, MODEL_ASSIGNMENT_KEY, STORE_KB, supervisorGroups, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_COFFEE } from '../constants.js';
+import { STORE_NAMES, activeStoreCount, sName, sNameC, getKB, getKBEdits, saveKBEdits, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, DEFAULT_TARGETS, MODEL_ASSIGNMENT_KEY, STORE_KB, supervisorGroups, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_COFFEE } from '../constants.js';
 import { forecastDay, getModelAssignment, saveModelOverride, _masgnInvalidate, InfoIcon } from '../engine/forecast.js';
 import { addD, sodOf, dKey } from '../utils/date.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
@@ -916,7 +916,7 @@ function ModelAssignmentPanel({stores, ds, settings, userEvents, onClose}) {
             btSummary.changedCount > 0
               ? btSummary.changedCount+' assignment'+(btSummary.changedCount!==1?'s':'')+' updated · '
               : 'No changes — all assignments confirmed · ',
-            (Object.keys(STORE_NAMES).length * 3)+' total (store × horizon) evaluated'
+            (activeStoreCount() * 3)+' total (store × horizon) evaluated'
           )
         ),
         btSummary.changes && btSummary.changes.length > 0 && div({style:{fontSize:'8px',color:'var(--text2)',maxWidth:340}},

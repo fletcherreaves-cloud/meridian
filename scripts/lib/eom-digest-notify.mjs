@@ -7,7 +7,7 @@
 import { postResend, EMAIL_TO, gateRecipients, fobComponentsTableHtml } from './resend-notify.mjs';
 import { safeCreateClient } from './safe-supabase-client.mjs';
 import { loadDigestSubscriberEmails } from './email-digest-subscriptions.mjs';
-import { resolveDigestRecipients } from '../../src/engine/contact-directory.js';
+import { resolveDigestRecipients, ensureContactDirectory, contactDirectoryHealth } from '../../src/engine/contact-directory.js';
 import { escapeHtml } from '../../src/utils/fmt.js';
 
 const supabase = safeCreateClient(process.env.VITE_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -31,8 +31,8 @@ const money = (n) => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n || 0)).toLocal
 // 2026-10-29 (owner req, verbatim: "automatically send the email digests to the stores and
 // supervisor over it as well as the owner (operator) and hugh... I want to be able to send those
 // emails directly to them") — `level`/`groupKey` are used now. For every level, the group's own
-// stores' GMs are included (reusing STORE_STAFF, src/engine/contact-directory.js -- real GM
-// emails already on file for all 27 stores, nothing new to collect), plus the role-appropriate
+// stores' GMs are included (reusing STORE_STAFF, src/engine/contact-directory.js -- GM emails
+// come from the admin-only org_contact_directory table now, loaded below), plus the role-appropriate
 // leadership via getReportRecipients() (the SAME scope-based routing already live elsewhere in
 // this app -- not a second lookup). CONTACTS.aboveStore (Hugh Bonner + Fletcher Reaves + Molly
 // Mcgill) is returned by every getReportRecipients() branch, so "owner and hugh" is covered at
@@ -62,11 +62,37 @@ const money = (n) => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n || 0)).toLocal
 // without qualification). Case-insensitive; matches whatever the UI collected in its checklist.
 export async function recipientsFor(level, groupKey, stores = [], excludeEmails = []) {
   const subs = await loadDigestSubscriberEmails(supabase, 'eom_digest');
+  // 2026-12-15: the GM/supervisor/operator/leadership addresses live in the admin-only
+  // org_contact_directory table, not in the repo. Load it (service role) before resolving; a no-op
+  // when addresses are already in memory. An empty/unreachable table is REPORTED, never silent --
+  // see reportContactDirectoryHealth() and its callers' exit-code handling.
+  await ensureContactDirectory(supabase);
+  reportContactDirectoryHealth('recipientsFor');
   const automatic = resolveDigestRecipients(level, groupKey, stores);
   const all = subs.length ? [...new Set([...automatic, ...subs])] : automatic;
   if (!excludeEmails.length) return all;
   const excluded = new Set(excludeEmails.map(e => String(e).toLowerCase()));
   return all.filter(e => !excluded.has(e.toLowerCase()));
+}
+
+// Loud, once-per-process-per-state report of the contact directory's health (2026-12-15). A GitHub
+// Actions `::error::`/`::warning::` annotation surfaces it on the run page; the string it returns
+// is also embedded in the owner's digest copy (buildDigestEmailContent's 4th param) so the problem
+// is visible in the one email that still lands while the owner-only gate is on. Returns the health
+// object. NEVER prints an address (counts and roster names only).
+const _reported = new Set();
+export function reportContactDirectoryHealth(tag = 'eom-digest-notify') {
+  const health = contactDirectoryHealth();
+  if (health.complete) return health;
+  const key = `${health.state}|${health.have}|${health.ok}`;
+  if (!_reported.has(key)) {
+    _reported.add(key);
+    const line = `[${tag}] ${health.message}`;
+    if (health.ok) console.warn(`::warning title=Contact directory incomplete::${line}`);
+    else console.error(`::error title=Contact directory unavailable::${line}`);
+    console.error(line);
+  }
+  return health;
 }
 
 // dispatch #224 Task 6 — one store's full FOB+components table + recount-opportunities list,
@@ -110,12 +136,17 @@ ${recountHtml}
 // turns that copy into a manual-forward tool -- open it, select the monospace list, paste into
 // To/Bcc, forward the rest of the body. Harmless to leave in place once the gate lifts and every
 // recipient starts receiving their own copy directly (optional to remove then, not required to).
-export function buildDigestEmailContent(group, level, recipients = []) {
+export function buildDigestEmailContent(group, level, recipients = [], directoryWarning = null) {
   const levelLabel = LEVEL_LABELS[level] || level;
   const subject = `Meridian — ${levelLabel} EOM Digest: ${group.label}`;
   const recipientsBlock = recipients.length ? `<div style="margin:0 0 14px;padding:10px 14px;background:#fff8e1;border:1px dashed #f5bc00;border-radius:8px;font-size:11.5px;color:#555">
 <strong>📬 Intended recipients (${recipients.length})</strong> — this copy currently reaches only you, by a deliberate owner-set gate (not a Resend limitation — the sending domain is verified). Copy the list below into your email client's To/Bcc field and forward/paste the rest of this message to send it yourself; once the gate lifts, every recipient gets their own copy automatically and this block goes away.<br>
 <span style="font-family:ui-monospace,Menlo,monospace">${recipients.map(escapeHtml).join(', ')}</span>
+</div>` : '';
+  // 2026-12-15: an unseeded/unreachable org_contact_directory used to be indistinguishable from "no
+  // recipients" (the block above simply vanished). Say so, in red, in the one copy that still lands.
+  const directoryWarningBlock = directoryWarning ? `<div style="margin:0 0 14px;padding:10px 14px;background:#fdecea;border:1px solid #d93025;border-radius:8px;font-size:12px;color:#8a1c14">
+<strong>⚠️ Recipient directory problem</strong> — ${escapeHtml(directoryWarning)} The intended-recipients list ${recipients.length ? 'above is INCOMPLETE' : 'could not be built'}; do not rely on it until this is fixed.
 </div>` : '';
 
   const classRows = CLASS_ORDER.map(k => {
@@ -135,7 +166,7 @@ export function buildDigestEmailContent(group, level, recipients = []) {
 
   const html = `<div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:600px">
 <h2 style="margin:0 0 4px">${levelLabel} EOM Digest — ${group.label}</h2>
-${recipientsBlock}
+${directoryWarningBlock}${recipientsBlock}
 <p style="margin:0 0 16px;color:#555">${group.storeCount} store${group.storeCount === 1 ? '' : 's'}${group.daysLeft != null ? ` · ${group.daysLeft} day${group.daysLeft === 1 ? '' : 's'} left in the count window` : ''}</p>
 <p style="margin:0 0 12px;font-weight:600">${group.headline}</p>
 <table style="border-collapse:collapse;margin-bottom:16px">${classRows}</table>
@@ -154,10 +185,17 @@ export async function sendDigestEmail(group, level, excludeEmails = []) {
   const recipients = await recipientsFor(level, group.key, group.stores || [], excludeEmails);
   // buildDigestEmailContent() renders the REAL recipients list in its own "📬 Intended
   // recipients" preview block regardless of the gate below -- see that function's own comment.
-  const { subject, html } = buildDigestEmailContent(group, level, recipients);
+  const health = contactDirectoryHealth();
+  const { subject, html } = buildDigestEmailContent(group, level, recipients, health.complete ? null : health.message);
   // Owner-only safety gate (resend-notify.mjs's EMAIL_DIGESTS_OWNER_ONLY_GATE) -- caps the
   // actual Resend send to the owner's own address only, until other users/recipients are ready.
   const sendTo = gateRecipients(recipients);
+  // Gate lifted + nobody resolved: `[].every(Boolean)` below would report success having sent
+  // NOTHING. That is the exact silent failure this table move must not introduce -- fail loudly.
+  if (!sendTo.length) {
+    console.error(`::error title=EOM digest has no recipients::[eom-digest-notify] ${level}/${group.key}: resolved 0 recipients -- ${health.message}`);
+    return false;
+  }
   const results = await Promise.all(sendTo.map(to => postResend({ to, subject, html })));
   return results.every(Boolean);
 }

@@ -61,14 +61,15 @@ describe('Daily Brief — auto/emailed data now wins over manual for the same st
     expect(storeFrom(brief).tpph).toBe(7.2);
   });
 
-  it('laborPct: the auto Daily Glimpse punched % wins over stale manual Labor and Controls rows', () => {
+  it('laborPct: the Controls (Operations Report) punched % leads (settled-first, owner-approved 2026-12-15); Glimpse still beats the manual Labor rows', () => {
     const ds = {
       laborRows: [{ loc: LOC, date: TARGET, laborPct: 0.35 }],
       ctrlRows:  [{ loc: LOC, date: TARGET, laborPct: 0.32 }],
       glimpseRows: [{ loc: LOC, date: TARGET, laborPct: 0.24 }],
     };
-    const brief = computeMorningBrief(ds, TARGET, {});
-    expect(storeFrom(brief).laborPct).toBeCloseTo(0.24, 5);
+    expect(storeFrom(computeMorningBrief(ds, TARGET, {})).laborPct).toBeCloseTo(0.32, 5);
+    const ds2 = { laborRows: ds.laborRows, glimpseRows: ds.glimpseRows };   // fresh ds: metric-source caches its source indexes on ds
+    expect(storeFrom(computeMorningBrief(ds2, TARGET, {})).laborPct).toBeCloseTo(0.24, 5);
   });
 
   it('actVsNeed: the auto DAR figure wins over a stale manual Controls row', () => {
@@ -89,13 +90,27 @@ describe('Daily Brief — auto/emailed data now wins over manual for the same st
     expect(storeFrom(brief).posOverAmt).toBe(0);
   });
 
-  it('cashOSAmt: the auto opsCashRows figure wins over a stale manual Controls row', () => {
+  // 2026-12-15 (Duet third check, card 2; owner-approved the same day: "Elgin is fine, go with Operations
+  // Report first" — CLAUDE.md documents it as the per-metric exception): cashOSAmt/cashOSPct lead with
+  // ctrlRows, the settled Operations Report Controls sheet (auto-fed by the ops_report email handler),
+  // THEN opsCashRows, then the early emails. This test used to encode the old order (opsCashRows over
+  // ctrlRows). The metric-source.js comment on cashOSPct has the measurement: ctrl_rows matched the
+  // owner's Operations Report exports on 1,183/1,183 store-days; the emailed snapshots were >$100 off on
+  // 72/84, every miss equal to that day's deposit.
+  it('cashOSAmt: the settled Operations Report (ctrlRows) figure leads the opsCashRows API figure for the same day', () => {
     const ds = {
       ctrlRows: [{ loc: LOC, date: TARGET, cashOSAmt: -40 }],
       opsCashRows: [{ loc: LOC, date: TARGET, cashOSAmt: -3 }],
     };
     const brief = computeMorningBrief(ds, TARGET, {});
-    expect(storeFrom(brief).cashOSAmt).toBe(-3);
+    expect(storeFrom(brief).cashOSAmt).toBe(-40);
+  });
+
+  it('cashOSAmt: a day covered ONLY by the auto opsCashRows (or the emails) still resolves — no ctrlRows needed', () => {
+    const apiOnly = computeMorningBrief({ opsCashRows: [{ loc: LOC, date: TARGET, cashOSAmt: -3 }] }, TARGET, {});
+    expect(storeFrom(apiOnly).cashOSAmt).toBe(-3);
+    const emailOnly = computeMorningBrief({ glimpseRows: [{ loc: LOC, date: TARGET, cashOS: -7 }] }, TARGET, {});
+    expect(storeFrom(emailOnly).cashOSAmt).toBe(-7);
   });
 
   it('refundAmt: the auto opsCashRows cash+cashless refund total wins over a stale manual Controls row', () => {

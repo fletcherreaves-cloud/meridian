@@ -20,7 +20,7 @@
 // performance-reviews.js and easiest to keep separately testable/greppable there.
 import * as React from 'react';
 import { LocationSelector } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
 import { loadTargetOverrides, saveTargetOverride, deleteTargetOverride } from '../lib/supabase.js';
 import {
   TARGET_OVERRIDE_FIELDS, SCOPE_LABELS, COMPANY_SCOPE_ID,
@@ -71,7 +71,7 @@ export function TargetsEditorSection({ ds }) {
   const [valueInput, setValueInput] = useState('');
   const [previewStore, setPreviewStore] = useState(null);
 
-  const _stores = useMemo(() => Object.keys(STORE_NAMES).map(loc => ({ loc })), []);
+  const _stores = useMemo(() => activeStoreLocs().map(loc => ({ loc })), []);
   const fieldDef = TARGET_OVERRIDE_FIELDS.find(f => f.field === fieldKey) || TARGET_OVERRIDE_FIELDS[0];
 
   const reload = () => { loadTargetOverrides().then(r => setRows(r)).catch(() => setRows([])); };

@@ -70,7 +70,7 @@ import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -86,7 +86,7 @@ import { InfoIcon } from '../engine/forecast.js';
 // Stores" filter, Reports' scope selector) -- same buildLocationHierarchy() every other
 // LocationSelector consumer in this app uses (composite-indices.js, above-store-onepager.js),
 // built once over every store the app knows about, not re-derived per render.
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 // Teams' patch scope (2026-12-07) resolves through this SAME tree -- never a second patch
 // definition -- so it can't silently disagree with the Patch tier every other LocationSelector
@@ -1851,7 +1851,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
             // (sendRosterInvite's own manualEmail handling) so this prompt never shows for this
             // person again once answered.
             !hasAccount && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
-              h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@mcdok.com', autoFocus: true,
+              h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@company.com', autoFocus: true,
                 style: { flex: 1, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 11.5 } }),
               btn({ onClick: () => invite(row, emailDraft.trim()), disabled: busyKey === row.key || !emailDraft.trim(), type: 'button',
                 style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (busyKey === row.key || !emailDraft.trim()) ? .6 : 1 } },
@@ -3590,7 +3590,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
 // banner below says that plainly rather than letting an admin discover it by submitting a test
 // request.
 // ============================================================================
-const STORE_OPTIONS = Object.keys(STORE_NAMES).sort((a, b) => sNameC(a).localeCompare(sNameC(b)));
+const STORE_OPTIONS = lazyRoster(() => activeStoreLocs().sort((a, b) => sNameC(a).localeCompare(sNameC(b))));
 
 // ── Teams (2026-12-07 build, extends the original Routing tab) ───────────────────────────────
 // `prefill` / the "Suggested from org structure" card (2026-12-06): suggestApprovalRouting()

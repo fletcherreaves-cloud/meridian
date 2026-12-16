@@ -7,6 +7,8 @@ metadata:
   originSessionId: 5b414dcb-fdd6-4da2-ac88-7ae8b2b824d9
 ---
 
+> **SUPERSEDED 2026-12-15 (v6.165) — read before trusting the "Phase 2 / runner" and "system prompt" paragraphs below.** The system prompt is now built ENTIRELY server-side (`supabase/functions/sage-chat/system-prompt.js`; the browser sends only the conversation + mode + 3 UI hints). Scheduled runs no longer use `SAGE_RUNNER_EMAIL`/`SAGE_RUNNER_PASSWORD`: they use a single-purpose `SAGE_RUNNER_TOKEN` and run read-only under the prompt owner's own scope — see `memory/finding-sage-runner-token-2026-12-15.md`. Per-tool store-scope audit and its fixes: `memory/finding-sage-tool-scope-audit-2026-12-15.md`.
+
 SAGE (Strategic Analytics & Guidance Engine) is the Claude API-backed AI advisor built into Meridian BI at v4.281. **Fully deployed and working as of 2026-07-03.**
 
 **Architecture:**

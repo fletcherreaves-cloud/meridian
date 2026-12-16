@@ -7,7 +7,6 @@
 // projection adjustment, and never gets handed to SAGE framed as a fresh finding.
 import { describe, it, expect } from 'vitest';
 import { getProjectionInfluence } from '../engine/signal-registry.js';
-import { buildSystemPrompt } from '../views/sage.js';
 
 describe('getProjectionInfluence -- blocks an obvious pair from driving a projection adjustment', () => {
   const confirmedSig = { confirmed: true, regression: { slope: 1.1, intercept: 0, mx: 1000, my: 1100 } };
@@ -27,32 +26,7 @@ describe('getProjectionInfluence -- blocks an obvious pair from driving a projec
   });
 });
 
-describe('buildSystemPrompt -- splits promoted-to-sage custom signals into noteworthy vs known/given', () => {
-  const minimalDs = {};
-  const customSignalDefs = [
-    { id: 'noteworthy-1', name: 'Weather vs Sales', xMetric: 'wxTmax', yMetric: 'sales',
-      status: 'promoted', promoted_to: ['sage'], latest_r: 0.42, latest_n: 300 },
-    { id: 'given-1', name: 'Net Sales vs Guest Count', xMetric: 'glSales', yMetric: 'glGC',
-      status: 'promoted', promoted_to: ['sage'], latest_r: 0.99, latest_n: 648 },
-  ];
-
-  it('puts the genuine candidate under CUSTOM SIGNALS and the obvious one under KNOWN/EXPECTED', () => {
-    const prompt = buildSystemPrompt(minimalDs, [], customSignalDefs, null, 'owner');
-    expect(prompt).toMatch(/CUSTOM SIGNALS \(user-promoted to SAGE\):[\s\S]*Weather vs Sales/);
-    expect(prompt).toMatch(/KNOWN\/EXPECTED RELATIONSHIPS[\s\S]*Net Sales vs Guest Count/);
-    // The obvious one must NOT also appear in the noteworthy block.
-    const customSignalsBlock = prompt.split('CUSTOM SIGNALS (user-promoted to SAGE):')[1]?.split('\n\n')[0] || '';
-    expect(customSignalsBlock).not.toMatch(/Net Sales vs Guest Count/);
-  });
-
-  it('tells the model never to present a known/expected pair as a new finding', () => {
-    const prompt = buildSystemPrompt(minimalDs, [], customSignalDefs, null, 'owner');
-    expect(prompt).toMatch(/never present these as a new finding or discovery/);
-  });
-
-  it('omits the KNOWN/EXPECTED block entirely when nothing promoted is obvious', () => {
-    const onlyNoteworthy = [customSignalDefs[0]];
-    const prompt = buildSystemPrompt(minimalDs, [], onlyNoteworthy, null, 'owner');
-    expect(prompt).not.toMatch(/KNOWN\/EXPECTED RELATIONSHIPS/);
-  });
-});
+// The SAGE half (buildSystemPrompt's CUSTOM SIGNALS / KNOWN-EXPECTED blocks) was retired 2026-12-15: those blocks were
+// built in the browser from the user's own saved signal definitions and pasted into the system prompt, so the
+// prompt is now built server-side WITHOUT them (memory/finding-sage-tool-scope-audit-2026-12-15.md). If signals
+// are re-added to SAGE they must be read server-side from the signal tables and keep this obviousness split.

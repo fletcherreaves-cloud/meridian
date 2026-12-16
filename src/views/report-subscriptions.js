@@ -7,7 +7,7 @@
 // today these drive in-app, pre-scoped launch only.
 import * as React from 'react';
 import { loadReportSubs, saveReportSubs } from '../lib/supabase.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, activeStoreLocs } from '../constants.js';
 import { ONEPAGER_PANELS } from './above-store-onepager.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
@@ -116,7 +116,7 @@ export function ReportSubscriptionsBody({ onLaunch }) {
   const groups = useMemo(() => { try { return supervisorGroups() || {}; } catch { return {}; } }, []);
   const rptDef = REPORTS.find(r => r.key === report) || REPORTS[0];
   // {loc} shape only — LocationSelector derives state/patch from INV_ORG_COORDS itself.
-  const _stores = useMemo(() => Object.keys(STORE_NAMES).map(loc => ({ loc })), []);
+  const _stores = useMemo(() => activeStoreLocs().map(loc => ({ loc })), []);
 
   useEffect(() => { let live = true; loadReportSubs().then(r => { if (live) setSubs(Array.isArray(r) ? r : []); }).catch(() => { if (live) setSubs([]); }); return () => { live = false; }; }, []);
 

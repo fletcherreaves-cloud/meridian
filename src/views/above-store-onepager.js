@@ -10,11 +10,12 @@ import { matchedVsLY } from '../engine/vs-ly.js';
 import { groupEventRanges } from '../engine/events-import.js';
 import { shiftDays } from '../engine/trading-days.js';
 import { lastClosedBusinessDay } from '../engine/swing-feed.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, EVENT_TYPES, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, EVENT_TYPES, supervisorGroups, activeStoreLocs, activeStoreCount } from '../constants.js';
 import { supabase, loadEomCountStatus, loadLaborRows, loadQsrActSummary } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
+import { buildSageRequestBody } from '../lib/sage-client.js';
 // Dispatch #190 — merges the retired "Leadership One-Pager" (registry id leader-one-pager,
 // src/views/one-pager.js) into this panel via a `view` scope selector (see AboveStoreOnePager's
 // headerExtra below). LeadershipCascadeBody is the harvested content, header-less so it embeds
@@ -32,7 +33,7 @@ async function askSageStream(prompt, systemPrompt, onChunk) {
   if (!token) throw new Error('Sign in to use AI analysis.');
   const res = await fetch(`${sbUrl}/functions/v1/sage-chat`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ messages: [{ role: 'user', content: prompt }], systemPrompt }) });
+    body: JSON.stringify(buildSageRequestBody([{ role: 'user', content: prompt }], systemPrompt)) });
   if (!res.ok) throw new Error((await res.text().catch(() => '')) || ('SAGE error ' + res.status));
   const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '';
   for (;;) { const { done, value } = await reader.read(); if (done) break;
@@ -197,14 +198,14 @@ export function AboveStoreOnePager({ ds, settings, userEvents, eventImpact, onCl
   const groups = useMemo(() => { try { return supervisorGroups() || {}; } catch { return {}; } }, []);
   // {loc} shape only — LocationSelector derives state/patch from INV_ORG_COORDS itself (same
   // report-subscriptions.js pattern).
-  const locSelectorStores = useMemo(() => Object.keys(STORE_NAMES).map(loc => ({ loc })), []);
+  const locSelectorStores = useMemo(() => activeStoreLocs().map(loc => ({ loc })), []);
   const locs = useMemo(() => {
     if (scope.startsWith('grp:')) return (groups[scope.slice(4)] || []).map(l => String(l).replace(/^0+/, ''));
-    return Object.keys(STORE_NAMES).filter(l =>
+    return activeStoreLocs().filter(l =>
       scope === 'all' ? true : scope === 'ok' ? (INV_ORG_COORDS[l] || {}).state === 'OK'
         : scope === 'fl' ? (INV_ORG_COORDS[l] || {}).state === 'FL' : l === scope);
   }, [scope, groups]);
-  const scopeLabel = scope === 'all' ? ('All ' + Object.keys(STORE_NAMES).length + ' stores') : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
+  const scopeLabel = scope === 'all' ? ('All ' + activeStoreCount() + ' stores') : scope === 'ok' ? 'Oklahoma' : scope === 'fl' ? 'Florida'
     : scope.startsWith('grp:') ? ('Patch: ' + scope.slice(4) + ' (' + locs.length + ')') : (sName(scope) || scope);
 
   const range = useMemo(() => {

@@ -18,7 +18,7 @@ import * as React from 'react';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs } from '../constants.js';
 import { buildEquipmentStoreSummary, buildEquipmentStoreDetail } from '../engine/equipment-survey.js';
 import {
   loadEquipmentCatalogDirect, loadAllEquipmentEntriesDirect,
@@ -216,7 +216,7 @@ export function EquipmentResultsPanel({ stores, onClose }) {
     return m;
   }, [catalog]);
 
-  const storeList = (stores && stores.length) ? stores : Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+  const storeList = (stores && stores.length) ? stores : activeStoreLocs().map(l => ({ loc: l }));
   const tree = useMemo(() => buildLocationHierarchy(storeList, INV_ORG_COORDS, STORE_NAMES), [storeList]);
   const inScope = useMemo(() => new Set(locationSelectorLocs(locValue, tree).map(String)), [locValue, tree]);
 

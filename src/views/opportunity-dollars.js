@@ -82,7 +82,7 @@ export function OpportunityDollars({ stores, ds, onClose, onSelectStore }) {
       // locationSelectorLocs(scope, tree), which has handled the 'multi' level since 2026-11-02
       // (see panel-contract.md); no other change needed, same as pricing-engine.js's own
       // Cross-Store Compare conversion.
-      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scope, onChange: setScope, variant: 'checklist', multi: true })),
+      h(LocationSelector, { stores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scope, onChange: setScope, variant: 'checklist', multi: true, collapsed: true })),
     div({ 'data-testid': 'opportunity-headline', style: { padding: 14, borderBottom: '.5px solid var(--bdr)', display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' } },
       div(null,
         div({ style: { fontSize: 9, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.05em' } },

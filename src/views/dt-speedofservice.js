@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { Chart } from 'chart.js/auto';
 import { loadDtHistory } from '../lib/supabase.js';
-import { STORE_NAMES, sName, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, sName, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, resolveDatePreset, LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 // Dispatch #128 Part 1 -- the DT number below used to sum raw dt_untilserve/dt_trans_cnt
 // directly, which is NOT the reconciled OEPE-without-park formula (#183/#185, r=0.9958 against a
@@ -181,7 +181,7 @@ function StationGauge({ value, green, amber, hasTarget, width = 100, height = 6 
   );
 }
 
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS  = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 
 // Distinct series colors for the multi-line (by store / by patch) trend view.
@@ -577,6 +577,20 @@ function HmeTodayStrip({ hmeRows, activeLocs }) {
     return Object.entries(byLoc).map(([loc, r]) => ({ loc, ...r }))
       .sort((a, b) => (a.storeRank ?? 999) - (b.storeRank ?? 999));
   }, [hmeRows, activeLocs]);
+  // Duet third-check card 7 (2026-12-15): stores in scope that HME Cloud returns NOTHING for used to
+  // vanish from this strip with no trace (24 of 27 listed, the other three simply absent) — so a
+  // reader could not tell "no timer data for this store" from "this strip forgot it". Measured:
+  // hme_dt_daily has had 24 stores every day since 2026-11-13 (35242 Cottondale, 37566 Mossy Head and
+  // 44689 Lindsay have never had a row) and the pull script maps whatever getDashboardData returns
+  // with no filter of its own. They are now listed explicitly, labelled "no timer data". A store that
+  // has closed (storeLifecycle) is not a gap and is left out.
+  const missing = React.useMemo(() => {
+    const have = new Set(latest.map(r => r.loc));
+    const inScope = activeLocs.length ? activeLocs : [];
+    // The ONE active roster (constants.js activeStoreLocs: lifecycle + open dates, with the last-known fallback when
+    // settings are not loaded) -- not a lifecycle-only filter that is blind to the fallback (card 5 + card 7 union).
+    return activeStoreLocs(inScope.filter(l => !have.has(l)));
+  }, [latest, activeLocs]);
   if (!latest.length) return null;
   const asOf = latest.reduce((max, r) => (r.date > max ? r.date : max), latest[0].date);
   // Owner request 2026-11-13: the date alone doesn't say how fresh this read is — this is a live
@@ -605,7 +619,11 @@ function HmeTodayStrip({ hmeRows, activeLocs }) {
           h('td', { style:{ padding:'4px 8px', textAlign:'right', fontVariantNumeric:'tabular-nums',
             color: r.pct==null ? 'var(--text3)' : r.pct<70 ? '#ef4444' : r.pct<85 ? '#f59e0b' : '#10b981' }},
             r.pct!=null ? Math.round(r.pct)+'%' : '—'),
-        )))),
+        )).concat(missing.map(loc => h('tr', { key:'nodata-'+loc, style:{ borderTop:'.5px solid var(--bdr)' }},
+          h('td', { style:{ padding:'4px 8px', textAlign:'right', color:'var(--text3)' }}, '—'),
+          h('td', { style:{ padding:'4px 8px', fontWeight:600 }}, sName(loc)),
+          h('td', { colSpan:3, title:'HME Cloud does not return this store, so there is no drive-thru timer reading for it. It is not counted in any average here.',
+            style:{ padding:'4px 8px', textAlign:'right', color:'var(--text3)', fontStyle:'italic' }}, 'no timer data')))))),
     ));
 }
 

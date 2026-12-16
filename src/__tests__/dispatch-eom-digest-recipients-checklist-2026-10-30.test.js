@@ -12,7 +12,12 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
-import { CONTACTS, STORE_STAFF } from '../engine/contact-directory.js';
+import { CONTACTS, STORE_STAFF, loadContactDirectory, contactDirectoryHealth } from '../engine/contact-directory.js';
+import { applyFakeContactDirectory, buildFakeDirectoryRows } from './fixtures/fake-contact-directory.js';
+
+// 2026-12-15: the real addresses live in the admin-only org_contact_directory table now, not in
+// contact-directory.js -- apply the FAKE directory (reserved .test domain) the way a loaded table would.
+applyFakeContactDirectory();
 
 const triggerSync = vi.fn(async () => ({ ok: true }));
 
@@ -174,5 +179,49 @@ describe('EOM Digest modal — Recipients checklist (owner req 2026-10-30: unsel
     const schedHeading = [...container.querySelectorAll('div')].find(d => d.textContent.trim() === '⚙️ Scheduled send');
     const schedLabels = [...schedHeading.parentElement.querySelectorAll('input[type="checkbox"]')].map(b => b.closest('label').textContent);
     expect(schedLabels).toEqual(['District', 'Patch', 'Market', 'Operator']);
+  });
+});
+
+// 2026-12-15 — the directory is a runtime table now, so the modal must say so when it is not there
+// (these mutate the module-level directory, so they stay LAST in the file).
+describe('EOM Digest modal — recipient directory unavailable is VISIBLE, not an empty modal', () => {
+  let container, root;
+  beforeEach(() => { triggerSync.mockClear(); ({ container, root } = mountRoot()); });
+  afterEach(() => { act(() => { root.unmount(); }); container.remove(); });
+  const wipe = () => {
+    CONTACTS.aboveStore.forEach(c => { c.email = ''; });
+    Object.values(CONTACTS.operators).forEach(o => { o.emails = []; });
+    Object.values(CONTACTS.supervisors).forEach(o => { o.email = ''; });
+    Object.values(STORE_STAFF).forEach(o => { o.gmEmail = ''; });
+  };
+  const banner = () => container.querySelector('[data-testid="eom-digest-directory-banner"]');
+
+  it('unseeded/unreachable: a red banner states the problem and no recipients checklist renders', async () => {
+    wipe();
+    await renderPanel(root, { initialStore: '3708' });
+    await openDigestModal(container);
+    expect(banner()).toBeTruthy();
+    expect(banner().textContent).toMatch(/Contact directory UNAVAILABLE/);
+    expect([...container.querySelectorAll('div')].some(d => d.children.length === 0 && d.textContent.trim().startsWith('📬 Recipients'))).toBe(false);
+  });
+
+  it('non-admin role (RLS) gets the neutral "Admin/Owner only" note, not a fault banner', async () => {
+    wipe();
+    await loadContactDirectory({ from: () => { throw new Error('must not query'); } }, { role: 'gm' });
+    await renderPanel(root, { initialStore: '3708' });
+    await openDigestModal(container);
+    expect(banner().textContent).toMatch(/Admin\/Owner only/);
+  });
+
+  it('the directory finishing its load AFTER the panel rendered refreshes the list live (no reopen needed)', async () => {
+    wipe();
+    await renderPanel(root, { initialStore: '3708' });
+    await openDigestModal(container);
+    expect(banner()).toBeTruthy();
+    const rows = buildFakeDirectoryRows();
+    await act(async () => { await loadContactDirectory({ from: () => ({ select: async () => ({ data: rows, error: null }) }) }, { role: 'owner' }); });
+    expect(contactDirectoryHealth().complete).toBe(true);
+    expect(banner()).toBeNull();
+    expect(recipientsSection(container).textContent).toContain('📬 Recipients');
   });
 });

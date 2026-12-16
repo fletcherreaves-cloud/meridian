@@ -5,7 +5,7 @@
 // never shown together as a trend report before.
 import * as React from 'react';
 import { ReportShell } from '../components/ReportShell.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { fP } from '../utils/fmt.js';
 import { buildChannelMixReport, CHANNEL_MIX_METRICS, channelMixDailyRows } from '../engine/channel-mix.js';
 import { useSortedRows, SortTh } from '../components/SortableTh.js';
@@ -22,7 +22,7 @@ const btn = (p, ...c) => h('button', p, ...c);
 function fTrendPts(n) { return n == null ? '—' : (n >= 0 ? '+' : '') + n.toFixed(1) + 'pt'; }
 function fPctOrDash(v) { return v == null ? '—' : fP(v, 1); }
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 export function ChannelMixPanel({ ds, stores, onClose }) {
   const { useState } = React;

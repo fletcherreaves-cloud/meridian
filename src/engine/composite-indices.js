@@ -51,7 +51,7 @@
 // Full formula writeup, weight rationale, and the known honesty caveats:
 // memory/finding-composite-indices-2026-12-04.md
 
-import { DEFAULT_TARGETS } from '../constants.js';
+import { DEFAULT_TARGETS, activeStoreLocs } from '../constants.js';
 import { metricSeries } from './metric-source.js';
 import { SPEED, ACCURACY, subScore } from './visit-readiness.js';
 
@@ -169,7 +169,7 @@ export function computeProfitLeakIndex(ds, opts = {}) {
   const windowDays = opts.windowDays || LEAK_WINDOW_DAYS;
   const asOfMs = opts.asOfMs || Date.now();
   const range = _leakRange(windowDays, asOfMs);
-  let locs = Object.keys(DEFAULT_TARGETS).filter(l => /^\d+$/.test(l));
+  let locs = activeStoreLocs(Object.keys(DEFAULT_TARGETS)).filter(l => /^\d+$/.test(l));
   if (Array.isArray(opts.locs) && opts.locs.length) {
     const want = new Set(opts.locs.map(_normLoc));
     locs = locs.filter(l => want.has(l));
@@ -306,7 +306,7 @@ export const ALIGNMENT_GAP_THRESHOLD = 25;
 
 // Public: per-store Operational Coherence Score.
 export function computeOperationalCoherence(ds, opts = {}) {
-  let locs = Object.keys(DEFAULT_TARGETS).filter(l => /^\d+$/.test(l));
+  let locs = activeStoreLocs(Object.keys(DEFAULT_TARGETS)).filter(l => /^\d+$/.test(l));
   if (Array.isArray(opts.locs) && opts.locs.length) {
     const want = new Set(opts.locs.map(_normLoc));
     locs = locs.filter(l => want.has(l));
