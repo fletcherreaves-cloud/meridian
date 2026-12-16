@@ -126,7 +126,7 @@ describe('dispatch #182 — no other metric\'s derive behavior changed', () => {
     expect(METRIC_SOURCES.avgCheck.direction).toBe('higher');
     expect(METRIC_SOURCES.avgCheck.srcs.map(([s]) => s))
       .toEqual(['glimpseRows', 'cashRows', 'salesLedgerRows', 'laborRows', 'darManualDailyRows']);
-    expect(METRIC_SOURCES.avgCheck.derive.inputs).toEqual(['sales', 'gc']);
+    expect(METRIC_SOURCES.avgCheck.derive.inputs).toEqual(['checkSalesBase', 'gc']);
     expect(METRIC_SOURCES.avgCheck.derive.kind).toBe('ratio');
   });
 
