@@ -72,7 +72,7 @@ export async function fetchWindow(supabase, { table, select, dateCol }, cutoffIs
 // helpers rather than importing them, since this script's issue lifecycle (always-open
 // baseline issue, body rewritten every run, comment only on drift) differs from the
 // watchdog's (open-on-incident, close-on-recovery) and the two shouldn't be coupled). ────────
-function ghHeaders(token) {
+export function ghHeaders(token) {
   return {
     Authorization: `Bearer ${token}`,
     Accept: 'application/vnd.github+json',
@@ -80,17 +80,17 @@ function ghHeaders(token) {
     'Content-Type': 'application/json',
   };
 }
-async function ensureLabel({ fetchImpl = fetch, token, owner, repo, label }) {
+export async function ensureLabel({ fetchImpl = fetch, token, owner, repo, label, description = 'Standing cross-stream reconciliation baseline (read-only, weekly)' }) {
   const getUrl = `https://api.github.com/repos/${owner}/${repo}/labels/${encodeURIComponent(label)}`;
   const got = await fetchImpl(getUrl, { headers: ghHeaders(token) }).catch(() => null);
   if (got && got.ok) return;
   const createUrl = `https://api.github.com/repos/${owner}/${repo}/labels`;
   await fetchImpl(createUrl, {
     method: 'POST', headers: ghHeaders(token),
-    body: JSON.stringify({ name: label, color: '0e8a16', description: 'Standing cross-stream reconciliation baseline (read-only, weekly)' }),
+    body: JSON.stringify({ name: label, color: '0e8a16', description }),
   }).catch(() => {});
 }
-async function findIssue({ fetchImpl = fetch, token, owner, repo, label, title }) {
+export async function findIssue({ fetchImpl = fetch, token, owner, repo, label, title }) {
   // state=all — a baseline issue is never closed by this script (it's a persistent record,
   // not an incident), but don't blow up if a human closed it by hand; reopen rather than
   // silently starting a second one.
@@ -100,17 +100,17 @@ async function findIssue({ fetchImpl = fetch, token, owner, repo, label, title }
   const list = await res.json();
   return (Array.isArray(list) ? list : []).find(i => i.title === title) || null;
 }
-async function createIssue({ fetchImpl = fetch, token, owner, repo, title, body, label }) {
+export async function createIssue({ fetchImpl = fetch, token, owner, repo, title, body, label }) {
   const url = `https://api.github.com/repos/${owner}/${repo}/issues`;
   const res = await fetchImpl(url, { method: 'POST', headers: ghHeaders(token), body: JSON.stringify({ title, body, labels: [label] }) });
   return res.ok ? res.json() : null;
 }
-async function updateIssueBody({ fetchImpl = fetch, token, owner, repo, number, body, reopen }) {
+export async function updateIssueBody({ fetchImpl = fetch, token, owner, repo, number, body, reopen }) {
   const url = `https://api.github.com/repos/${owner}/${repo}/issues/${number}`;
   const payload = reopen ? { body, state: 'open' } : { body };
   return fetchImpl(url, { method: 'PATCH', headers: ghHeaders(token), body: JSON.stringify(payload) });
 }
-async function commentOnIssue({ fetchImpl = fetch, token, owner, repo, number, body }) {
+export async function commentOnIssue({ fetchImpl = fetch, token, owner, repo, number, body }) {
   const url = `https://api.github.com/repos/${owner}/${repo}/issues/${number}/comments`;
   return fetchImpl(url, { method: 'POST', headers: ghHeaders(token), body: JSON.stringify({ body }) });
 }
