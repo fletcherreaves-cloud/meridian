@@ -23,6 +23,7 @@ import { fobDailyTrace, biggestJumpDay, classTrace, FOB_CLASS_KEYS } from '../en
 import { sessionsFromLog } from '../engine/count-cycle.js';
 import { computeStoreDataDiscipline } from '../engine/waste-discipline.js';
 import { scanAllPairs } from '../engine/signal-registry.js';
+import { evaluateCashIntegrity, formatCashWindow } from '../engine/cash-integrity.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { computeLaborGapSplit, laborCoachVerdict, DEFAULT_LABOR_COACH_HRS_PER_DAY } from '../engine/labor-gap-split.js';
 import { overnightOpenness, overnightExcessByStore } from '../engine/labor-standard.js';
@@ -728,8 +729,15 @@ export function CashControlsCockpitTab({ store, ds, onCoachingSaved, settings })
   const avgOf = (key) => { if (!ds) return null; const vals = Object.values(metricSeries(ds, loc, range, key)); return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null; };
 
   const netSales = useMemo(() => sumOf('netSalesAmt'), [ds, loc, range]);
-  const cashOSPct = useMemo(() => (ds ? metricRate(ds, loc, range, 'cashOSPct') : null), [ds, loc, range]);
-  const cashOSAmtSum = useMemo(() => sumOf('cashOSAmt'), [ds, loc, range]);
+  // Duet third-check card 2: the hero figure is the ONE shared cash-integrity verdict (30 days,
+  // dollar-weighted Σ$÷Σsales, Operations-Report-confirmed days first, 0.50% alert line) — the same
+  // number every Needs You Today / District View card and the Store Analytics tile read. It was
+  // metricRate over this tab's 6-week range, whose denominator leg was the paused qsr_cash_sheet only:
+  // for Pauls Valley that meant Nov 3-17 alone, including the Nov 17 pause-transition partial day
+  // (-$1,272 on $3,320 of sales = the card's -0.744%), while the store's own page read -0.040%.
+  const cashCi = useMemo(() => (ds ? evaluateCashIntegrity(ds, loc) : null), [ds, loc]);
+  const cashOSPct = cashCi ? cashCi.pct : null;
+  const cashOSAmtSum = cashCi && cashCi.pct != null ? cashCi.sumAmt : null;
   const cashTarget = t.tCashOSPct != null ? Number(t.tCashOSPct) : null;
   const gapPP = (cashOSPct != null && cashTarget != null) ? (cashOSPct - cashTarget) * 100 : null;
 
@@ -739,7 +747,10 @@ export function CashControlsCockpitTab({ store, ds, onCoachingSaved, settings })
   const sc = settings?.scoring || {};
   const cashT2 = sc.cashT2 ?? DEF_SETTINGS.scoring.cashT2, cashT4 = sc.cashT4 ?? DEF_SETTINGS.scoring.cashT4;
   const absCash = cashOSPct != null ? Math.abs(cashOSPct) : null;
-  const cashStatus = absCash == null ? 'flat' : absCash <= cashT2 ? 'good' : absCash <= cashT4 ? 'warn' : 'crit';
+  // 'crit' only when the shared evaluator says CRITICAL (past the line on Operations-Report-confirmed
+  // days); a reading past the line that the Operations Report has not confirmed yet is 'warn'.
+  const _tier = absCash == null ? 'flat' : absCash <= cashT2 ? 'good' : absCash <= cashT4 ? 'warn' : 'crit';
+  const cashStatus = _tier === 'crit' && !(cashCi && cashCi.level === 'crit') ? 'warn' : _tier;
 
   const drivers = useMemo(() => CTRL_DRIVERS.map(d => {
     const actual = ds ? metricRate(ds, loc, range, d.key) : null;
@@ -777,7 +788,7 @@ export function CashControlsCockpitTab({ store, ds, onCoachingSaved, settings })
   }
 
   const verdictText = (cashStatus !== 'good' && cashStatus !== 'flat')
-    ? span(null, 'Cash Over/Short is running ', h('b', { style: { color: STATUS_COLOR[cashStatus] } }, (cashOSPct >= 0 ? '+' : '') + fP(cashOSPct, 3)), ' over the trailing 6 weeks — target is ', h('b', null, cashTarget != null ? fP(cashTarget, 3) : '—'), '. A swing this size usually traces to drawer-count discipline or a specific register/shift, not the whole store.')
+    ? span(null, 'Cash Over/Short is running ', h('b', { style: { color: STATUS_COLOR[cashStatus] } }, (cashOSPct >= 0 ? '+' : '') + fP(cashOSPct, 3)), ' over the last ' + (cashCi ? cashCi.windowDays : 30) + ' days (' + (cashCi ? formatCashWindow(cashCi.from, cashCi.to) : '') + ') — store target is ', h('b', null, cashTarget != null ? fP(cashTarget, 3) : '—'), '. A swing this size usually traces to drawer-count discipline or a specific register/shift, not the whole store.')
     : span(null, 'Cash Over/Short is within normal range — no coaching signal here.');
   const whyText = (drivers[0] && drivers[0].deltaPP > 0)
     ? `Why: ${drivers[0].label} is currently ${drivers[0].deltaPP.toFixed(2)}pp over its own target, the largest gap of the five Controls drivers tracked here.`
@@ -787,13 +798,13 @@ export function CashControlsCockpitTab({ store, ds, onCoachingSaved, settings })
     div(gridStyle('1.3fr 1fr'),
       Card({ accent: 'var(--amber)' },
         HeroNumber({
-          label: span(null, 'Cash Over/Short % — trailing 6 weeks', h(InfoIcon, { articleKey: 'cash_os' })),
+          label: span(null, 'Cash Over/Short % — last ' + (cashCi ? cashCi.windowDays : 30) + ' days' + (cashCi ? ' (' + formatCashWindow(cashCi.from, cashCi.to) + ')' : ''), h(InfoIcon, { articleKey: 'cash_os' })),
           value: cashOSPct != null ? fP(cashOSPct, 3) : '—',
           valueColor: STATUS_COLOR[cashStatus],
           delta: gapPP != null ? (gapPP >= 0 ? '+' : '') + gapPP.toFixed(3) + 'pp' : null,
           deltaColor: gapPP != null ? STATUS_COLOR[cashStatus] : 'var(--text3)',
-          sub: 'vs target ' + (cashTarget != null ? fP(cashTarget, 3) : '—') + ' · ' + (netSales ? f$(Math.round(netSales)) + ' net sales' : ''),
-          oppLabel: cashOSAmtSum != null ? (cashOSAmtSum >= 0 ? 'Net over (6 wk)' : 'Net short (6 wk)') : null,
+          sub: 'vs store target ' + (cashTarget != null ? fP(cashTarget, 3) : '—') + ' · alert line 0.500% · ' + (cashCi && cashCi.sumSales ? f$(Math.round(cashCi.sumSales)) + ' net sales' : ''),
+          oppLabel: cashOSAmtSum != null ? (cashOSAmtSum >= 0 ? 'Net over (30 days)' : 'Net short (30 days)') : null,
           oppValue: cashOSAmtSum != null ? f$(Math.round(Math.abs(cashOSAmtSum))) : null,
         }),
         VerdictBand('Coach', verdictText, whyText, h(CoachThisButton, { loc, metricKey: 'cash_os_pct', ds, onCoachingSaved }))),

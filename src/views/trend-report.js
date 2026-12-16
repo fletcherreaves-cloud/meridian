@@ -6,16 +6,17 @@
 // communication, not a one-off export. Print/CSV follow the same printHtml pattern smart-
 // targets.js and the One-Pager panels already use (see utils/print-html.js).
 import * as React from 'react';
-import { STORE_NAMES, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, locationScopeLabel, useCustomLocationGroups, DateRangeControl, resolveDatePreset, MTD_PRESET, MONTH_END_PRESET } from '../components/PanelControls.js';
+import { lastClosedBusinessDay } from '../utils/date.js';
 import { escapeHtml } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
-import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet } from '../lib/supabase.js';
+import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet, loadSettledSalesRows } from '../lib/supabase.js';
 import {
   TREND_REPORT_METRICS, findTrendMetric, fmtTrendValue, trendReportPeriods,
   computeTrendReport, rankFilterRows, RANK_MODES, scopeSummaryPeriods, computeScopeSummary,
-  scopeSummaryFetchDaysBack,
+  scopeSummaryFetchDaysBack, fmtCompPct, summaryAsOfBounds, validSummaryAsOf,
 } from '../engine/trend-report.js';
 
 const h = React.createElement;
@@ -24,7 +25,18 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
+
+// Email Summary's "As of" control = the shared DateRangeControl's two quick picks (resolved through the shared
+// resolveDatePreset, so the 4am business-day cutover lives in one place) + ONE single-date input. Email Summary uses
+// only an END date -- the month rows are fixed (3 trailing complete months + the as-of month through the as-of day) --
+// so a start/end Custom range is the wrong shape (and the shared control's Apply stays disabled when only the end is
+// edited, s<=e). There are deliberately NO 14D/28D/60D/90D presets: trailing windows all end on the same last closed
+// day, so each would give the identical table, a control that looks live and is not (the v6.118 confusion). Picks:
+//   MTD             -> as-of = last closed business day (the default; the old output exactly)
+//   Last month-end  -> as-of = last day of the most recent completed month (that month is the final row, complete)
+//   date input      -> as-of = that day (must be a closed day, validSummaryAsOf)
+const SUMMARY_DATE_PRESETS = [MTD_PRESET, MONTH_END_PRESET];
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',
@@ -104,7 +116,35 @@ function SortableTh({ col, label, align, sort, onSort }) {
   }, label, active ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '');
 }
 
-function PeriodSection({ period, metric, rankMode, priorPoints }) {
+// The "All Locations | Top 25% | Top 50% | Bottom 50% | Bottom 25%" control is NOT a location
+// picker -- it is a RANKING filter on the per-store rows already inside the chosen location scope
+// (rankFilterRows keeps the stores whose percentile for this metric falls in the chosen band).
+// Owner, live 2026-12-15: it read as a second location picker ("there are 2 location pickers on
+// this panel"), mostly because its first pill was literally labelled "All Locations" and it sat
+// in the header row next to the real picker, in the same pill style. Now: a labelled "Show:"
+// segmented control in the table toolbar (one joined group, not loose pills), with the first
+// option reading "All ranks". The engine's RANK_MODES ids/labels are untouched; only the label
+// shown here differs.
+const RANK_LABEL = { all: 'All ranks' };
+function RankFilter({ rankMode, setRankMode, scopeLabel }) {
+  return div({ 'data-rank-filter': 'true', style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
+    span({ style: { fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'Show:'),
+    div({ role: 'group', 'aria-label': 'Filter stores by rank', style: { display: 'inline-flex', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', overflow: 'hidden', maxWidth: '100%', flexWrap: 'wrap' } },
+      ...RANK_MODES.map((rm, i) => btn({
+        key: rm.id, type: 'button', 'aria-pressed': rankMode === rm.id, onClick: () => setRankMode(rm.id),
+        style: {
+          padding: '4px 11px', border: 'none', borderLeft: i ? '.5px solid var(--bdr)' : 'none', borderRadius: 0,
+          background: rankMode === rm.id ? 'var(--adim)' : 'transparent', color: rankMode === rm.id ? 'var(--amber)' : 'var(--text2)',
+          fontSize: 11, fontWeight: rankMode === rm.id ? 700 : 400, cursor: 'pointer',
+        },
+      }, RANK_LABEL[rm.id] || rm.label))),
+    span({ style: { fontSize: 10, color: 'var(--text3)' } }, 'ranked within ' + scopeLabel),
+  );
+}
+
+const combinedLabel = (scopeLabel) => (!scopeLabel || scopeLabel === 'All stores' ? 'All Locations' : scopeLabel);
+
+function PeriodSection({ period, metric, rankMode, priorPoints, scopeLabel }) {
   const { useState } = React;
   const [sort, setSort] = useState(null); // null = natural rank order
   const onSort = (col) => setSort(s => (s?.col === col ? { col, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { col, dir: 'asc' }));
@@ -118,7 +158,8 @@ function PeriodSection({ period, metric, rankMode, priorPoints }) {
       div({ style: { display: 'flex', alignItems: 'center', gap: 14 } },
         h(MiniTrend, { points: priorPoints, direction: metric.direction }),
         div({ style: { textAlign: 'right' } },
-          div({ style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } }, 'All Locations'),
+          // The combined figure is for the stores IN SCOPE -- it read "All Locations" even when the picker was narrowed to 3 stores.
+          div({ style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em' } }, combinedLabel(scopeLabel)),
           div({ style: { fontSize: 20, fontWeight: 800, color: 'var(--text)', fontVariantNumeric: 'tabular-nums' } }, fmtTrendValue(period.combined, metric.unit)),
         ),
       ),
@@ -149,7 +190,7 @@ function exportCSV(metric, sections, scopeLabel) {
   const lines = [`Performance Trends — ${metric.label} (${scopeLabel})`, ''];
   for (const period of sections) {
     lines.push(`${period.label} (${period.s} to ${period.e})`);
-    lines.push(`All Locations,${fmtTrendValue(period.combined, metric.unit)}`);
+    lines.push(`${combinedLabel(scopeLabel).replace(/,/g, ' ')},${fmtTrendValue(period.combined, metric.unit)}`);
     lines.push('Rank,Loc #,Location,Value,Percentile');
     for (const r of period.rows) lines.push(`${r.rank},${r.loc},${sNameC(r.loc)},${fmtTrendValue(r.value, metric.unit)},${r.pct ?? ''}`);
     lines.push('');
@@ -165,7 +206,7 @@ function exportCSV(metric, sections, scopeLabel) {
 function printReport(metric, sections, scopeLabel) {
   const rowsHtml = sections.map(period => `
     <h3>${escapeHtml(period.label)} <span style="font-weight:400;color:#888;font-size:12px">(${period.s} to ${period.e})</span></h3>
-    <div style="margin:4px 0 8px;font-size:14px"><b>All Locations:</b> ${fmtTrendValue(period.combined, metric.unit)}</div>
+    <div style="margin:4px 0 8px;font-size:14px"><b>${escapeHtml(combinedLabel(scopeLabel))}:</b> ${fmtTrendValue(period.combined, metric.unit)}</div>
     <table style="width:100%;border-collapse:collapse;font-size:12px;margin-bottom:18px">
       <thead><tr style="background:#f3f4f6"><th style="text-align:left;padding:5px 8px;border:1px solid #ddd">Rank</th><th style="text-align:left;padding:5px 8px;border:1px solid #ddd">Loc #</th><th style="text-align:left;padding:5px 8px;border:1px solid #ddd">Location</th><th style="text-align:right;padding:5px 8px;border:1px solid #ddd">${escapeHtml(metric.label)}</th></tr></thead>
       <tbody>${period.rows.map(r => `<tr><td style="padding:4px 8px;border:1px solid #ddd">#${r.rank}</td><td style="padding:4px 8px;border:1px solid #ddd">${escapeHtml(String(r.loc))}</td><td style="padding:4px 8px;border:1px solid #ddd">${escapeHtml(sNameC(r.loc))}</td><td style="text-align:right;padding:4px 8px;border:1px solid #ddd">${fmtTrendValue(r.value, metric.unit)}</td></tr>`).join('')}</tbody>
@@ -180,12 +221,21 @@ function printReport(metric, sections, scopeLabel) {
 // also send this out in the same email"). Fixed Combined/OK/FL scopes x [Sales/GC/Labor/FOB]
 // columns x [3 trailing complete months, current MTD] rows -- reproduces the reference exactly,
 // a compact scorecard rather than the per-store drill-down above.
+// `comp: true` columns are year-over-year comps: HEADLINE is the comparable-store comp (signed),
+// with `allLine` (engine's allStoresCompLine) as a labeled second line so the all-stores figure
+// still ties to the Operations Report. Labor/FOB are levels (true sum/sum), unsigned, unchanged.
 const SUMMARY_COLS = [
-  { key: 'salesPct', label: 'Sales' },
-  { key: 'gcPct', label: 'GC' },
+  { key: 'salesPct', label: 'Sales vs LY', comp: true, allLine: 'salesCompLine', allPct: 'salesComparablePct' },
+  { key: 'gcPct', label: 'GC vs LY', comp: true, allLine: 'gcCompLine', allPct: 'gcComparablePct' },
   { key: 'laborPct', label: 'Labor' },
   { key: 'fobPct', label: 'FOB' },
 ];
+const fmtSummaryCell = (c, r) => (c.comp ? fmtCompPct(r[c.key]) : fmtTrendValue(r[c.key], 'pct'));
+
+// Plain-words explanation shown under the table, in print, and in tooltips -- the number AND what it
+// means (project voice rule). Keep the wording in ONE place so screen/print/CSV agree.
+const COMP_NOTE = 'Sales and GC vs LY are every store in that month\'s store set (a store counts for the months it traded; a closed store is in the month it closed and out after), this period against the SAME CALENDAR DATES last year, ' +
+  'so they tie to the Operations Report. The small line under each is the same-store figure: only store-days with real sales both years.';
 
 function ScopeSummaryTable({ title, rows }) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 'var(--rl)', overflow: 'hidden' } },
@@ -194,50 +244,54 @@ function ScopeSummaryTable({ title, rows }) {
       h('table', { style: { width: '100%', minWidth: 420, borderCollapse: 'collapse', fontSize: 12 } },
         h('thead', null, h('tr', { style: { background: 'var(--surf2)' } },
           h('th', { style: { textAlign: 'left', padding: '6px 10px', color: 'var(--text2)' } }, 'Month'),
-          ...SUMMARY_COLS.map(c => h('th', { key: c.key, style: { textAlign: 'right', padding: '6px 10px', color: 'var(--text2)' } }, c.label)),
+          ...SUMMARY_COLS.map(c => h('th', { key: c.key, title: c.comp ? COMP_NOTE : undefined, style: { textAlign: 'right', padding: '6px 10px', color: 'var(--text2)' } }, c.label)),
         )),
         h('tbody', null, ...rows.map(r => h('tr', { key: r.key, style: { borderTop: '.5px solid var(--bdr)' } },
-          h('td', { style: { padding: '5px 10px', fontWeight: 700, color: 'var(--text)' } }, r.label),
-          ...SUMMARY_COLS.map(c => h('td', { key: c.key, style: { padding: '5px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text)' } }, fmtTrendValue(r[c.key], 'pct'))),
+          h('td', { 'data-store-count': r.storeCount || undefined, title: r.storeCount ? r.storeCount + ' stores in this period' : undefined, style: { padding: '5px 10px', fontWeight: 700, color: 'var(--text)' } }, r.label),
+          ...SUMMARY_COLS.map(c => h('td', { key: c.key, style: { padding: '5px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text)' } },
+            fmtSummaryCell(c, r),
+            c.comp && r[c.allLine] && div({ 'data-testid': 'all-stores-line', style: { fontSize: 9.5, fontWeight: 400, color: 'var(--text3)', whiteSpace: 'nowrap' } }, r[c.allLine]))),
         ))),
       ),
     ),
   );
 }
 
-function exportSummaryCSV(scopeTables) {
-  const lines = [`Performance Trends — Email Summary`, ''];
+function exportSummaryCSV(scopeTables, asOfISO) {
+  const lines = [`Performance Trends — Email Summary`, `As of ${asOfISO}`, ''];
   for (const { title, rows } of scopeTables) {
     lines.push(title);
-    lines.push('Month,' + SUMMARY_COLS.map(c => c.label).join(','));
-    for (const r of rows) lines.push([r.label, ...SUMMARY_COLS.map(c => fmtTrendValue(r[c.key], 'pct'))].join(','));
+    // Headline (all-stores) comps + the same-store comps as their own columns, so the export carries both.
+    const allCols = SUMMARY_COLS.filter(c => c.comp);
+    lines.push('Month,' + SUMMARY_COLS.map(c => c.label).join(',') + ',' + allCols.map(c => c.label.replace(' vs LY', ' same-store')).join(',') + ',Stores');
+    for (const r of rows) lines.push([r.label, ...SUMMARY_COLS.map(c => fmtSummaryCell(c, r)), ...allCols.map(c => fmtCompPct(r[c.allPct])), r.storeCount || ''].join(','));
     lines.push('');
   }
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = `performance-trends-email-summary-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.href = url; a.download = `performance-trends-email-summary-as-of-${asOfISO}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
-function printSummary(scopeTables) {
+function printSummary(scopeTables, asOfISO) {
   const tablesHtml = scopeTables.map(({ title, rows }) => `
     <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px">
       <thead><tr><th colspan="${SUMMARY_COLS.length + 1}" style="text-align:left;background:#4472c4;color:#fff;padding:6px 10px">${escapeHtml(title)}</th></tr>
       <tr style="background:#dbe5f1"><th style="text-align:left;padding:5px 8px;border:1px solid #ccc">Month</th>${SUMMARY_COLS.map(c => `<th style="text-align:right;padding:5px 8px;border:1px solid #ccc">${escapeHtml(c.label)}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map(r => `<tr><td style="padding:4px 8px;border:1px solid #ccc;font-weight:700">${escapeHtml(r.label)}</td>${SUMMARY_COLS.map(c => `<td style="text-align:right;padding:4px 8px;border:1px solid #ccc">${fmtTrendValue(r[c.key], 'pct')}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tbody>${rows.map(r => `<tr><td style="padding:4px 8px;border:1px solid #ccc;font-weight:700">${escapeHtml(r.label)}</td>${SUMMARY_COLS.map(c => `<td style="text-align:right;padding:4px 8px;border:1px solid #ccc">${fmtSummaryCell(c, r)}${c.comp && r[c.allLine] ? `<div style="font-size:10px;font-weight:400;color:#666">${escapeHtml(r[c.allLine])}</div>` : ''}</td>`).join('')}</tr>`).join('')}</tbody>
     </table>`).join('');
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Performance Trends — Email Summary</title>
     <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;padding:24px}</style>
-    </head><body><h1 style="font-size:18px;margin:0 0 12px">Performance Trends — Email Summary</h1>${tablesHtml}</body></html>`;
+    </head><body><h1 style="font-size:18px;margin:0 0 4px">Performance Trends — Email Summary</h1><div style="color:#666;font-size:12px;margin-bottom:12px">As of ${escapeHtml(asOfISO)}</div>${tablesHtml}<p style="font-size:11px;color:#666">${escapeHtml(COMP_NOTE)}</p></body></html>`;
   import('../utils/print-html.js').then(m => m.printHtml(html));
 }
 
-export function TrendReportPanel({ ds, stores, onClose }) {
+export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   const { useState, useMemo, useEffect } = React;
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_STORES used to be a
-  // module-level Object.keys(STORE_NAMES) constant regardless of the `stores` prop, so the
+  // module-level activeStoreLocs() constant regardless of the `stores` prop, so the
   // location picker (and the 'all'/summary rollups it defaults to) could reach any store in the
   // company even while an admin was simulating a lower role's narrower scope. Derive from the
   // `stores` prop instead -- identical to the full company list for a real, unscoped login.
@@ -257,17 +311,65 @@ export function TrendReportPanel({ ds, stores, onClose }) {
   // Real per-day {loc,date,sales,gc} rows for Email Summary's Sales/GC comps -- fetched fresh
   // on first entering that mode, NOT read from `ds` (whose default load is only 60 days back,
   // nowhere near the ~1 year of history a real calendar-YoY comp needs). null = not fetched yet.
-  const [actRows, setActRows] = useState(null);
+  const [sumData, setSumData] = useState(null);   // {act, labor, fob} fetched for Email Summary; null = not fetched yet
+  const actRows = sumData ? sumData.act : null;
+  const settled = sumData ? sumData.settled : null;
+  // loadSettledSalesRows rejected (null), named a failed table, or came back with nothing at all.
+  const settledMissing = !!sumData && (!settled || (settled.failed && settled.failed.length > 0)
+    || ((settled.ops || []).length + (settled.mix || []).length === 0));
   const [actLoading, setActLoading] = useState(false);
+  // How many days back `sumData` was fetched for. The window depends on the As-of date (an older As-of needs a
+  // deeper one), so a fetch is redone only when the current As-of needs more than we hold.
+  const [actDays, setActDays] = useState(0);
+
+  // Email Summary "As of" (owner ask 2026-12-16: "lost date selector here" -- the panel never had a control of its
+  // own; periods were hard-anchored to the last closed business day). Default = that day, i.e. exactly the old
+  // behaviour. `lcbd` (mount time) only anchors the default and the fetch span; every VALIDATION re-reads the
+  // last closed day, so a panel left open across the 4am cutover does not reject the picks that resolve to the
+  // newer day.
+  const lcbd = useMemo(() => lastClosedBusinessDay(), []);
+  const asOfBounds = summaryAsOfBounds(lastClosedBusinessDay());
+  // {id,s,e}: only `e` is used (see SUMMARY_DATE_PRESETS); id drives which quick pick shows as active.
+  const [range, setRange] = useState(() => resolveDatePreset('mtd', SUMMARY_DATE_PRESETS));
+  const [asOfNote, setAsOfNote] = useState(null);
+  const asOfISO = range.e;
+  // Only a real, closed, in-range date is accepted -- an in-progress/future/too-old/garbage one is ignored, the table
+  // stays on the date in effect, and a note says why.
+  const pickRange = (v) => {
+    const bounds = summaryAsOfBounds(lastClosedBusinessDay());
+    const ok = validSummaryAsOf(v && v.e, lastClosedBusinessDay());
+    if (!ok) { setAsOfNote(`As-of must be a closed day from ${bounds.min} to ${bounds.max}; kept ${asOfISO}.`); return; }
+    setAsOfNote(null);
+    setRange({ id: v.id, s: v.s, e: ok });
+  };
+  const pickDate = (iso) => pickRange({ id: 'custom', s: String(iso || '').replace(/\d{2}$/, '01'), e: iso });
+  const needDays = useMemo(() => scopeSummaryFetchDaysBack(asOfISO, lcbd), [asOfISO, lcbd]);
 
   useEffect(() => {
-    if (viewMode !== 'summary' || actRows != null || actLoading) return;
+    if (viewMode !== 'summary' || actLoading || (sumData != null && actDays >= needDays)) return;
     setActLoading(true);
-    loadQsrActSummary(scopeSummaryFetchDaysBack())
-      .then(rows => setActRows(rows || []))
-      .catch(() => setActRows([]))
+    const req = needDays;
+    // Sales/GC comps AND the Labor/FOB legs are fetched at the same depth. Labor % is a true sum/sum only when ds
+    // holds BOTH the labor $ and the sales rows for every day of the period; ds carries ~60 days, so Sep/Oct (and any
+    // older as-of) silently fell back to a flat mean of store-day percentages (an average of averages: measured 20.098%
+    // vs 20.025% on the same Nov window). opsCashRows is not fetched: no Email Summary column reads it.
+    Promise.all([
+      loadQsrActSummary(req).catch(() => []),
+      loadOpsLaborSummary(req).catch(() => []),
+      loadQsrFob({ daysBack: req }).catch(() => []),
+      // Settled store-days (Operations Report Sales sheet + QSRSoft API sales mix, each with its own last-year columns) --
+      // the Sales/GC comps overlay these on the DAR stream; see engine applySettledRows.
+      (() => { const ps = scopeSummaryPeriods(asOfISO); return loadSettledSalesRows({ start: ps[0].s, end: lcbd }).catch(() => null); })(),
+    ]).then(([act, labor, fob, settled]) => { setSumData({ act: act || [], labor: labor || [], fob: fob || [], settled }); setActDays(req); })
       .finally(() => setActLoading(false));
-  }, [viewMode, actRows, actLoading]);
+  }, [viewMode, sumData, actLoading, actDays, needDays]);
+  // Overlay (never a merge into the global `ds`, same as Store Detail's `detailDs`): a stream is replaced only when
+  // the fetch actually returned rows, so a failed/empty fetch falls back to what `ds` already holds.
+  const summaryDs = useMemo(() => {
+    if (!sumData) return ds;
+    const pick = (fresh, key) => (fresh && fresh.length ? fresh : (ds || {})[key]);
+    return { ...ds, qsrActSummaryRows: pick(sumData.act, 'qsrActSummaryRows'), opsLaborRows: pick(sumData.labor, 'opsLaborRows'), qsrFobRows: pick(sumData.fob, 'qsrFobRows') };
+  }, [ds, sumData]);
 
   const metric = findTrendMetric(metricKey) || TREND_REPORT_METRICS[0];
 
@@ -320,25 +422,28 @@ export function TrendReportPanel({ ds, stores, onClose }) {
   // (Sales, Guest Count) and identical to combined for 'rate' metrics, which were never affected.
   const combinedTrendPoints = [...sections].reverse().map(p => ({ value: p.pace }));
 
-  const scopeLabel = scopeValue.level === 'all' ? 'All Locations' : scopeValue.level === 'state' ? scopeValue.id + ' Locations' : scopeValue.level === 'patch' ? 'Patch ' + scopeValue.id : sName(scopeValue.id);
+  // One description of the scope for the picker's closed button, the "ranked within" caption, the
+// combined-figure label, and the CSV/print headers. The old inline ternary had no 'multi' branch
+// (the shape the picker has emitted since 2026-11-10) and fell through to sName(undefined).
+const scopeLabel = locationScopeLabel(scopeValue, tree);
 
   // ── Email Summary data (Combined/OK/FL, fixed) ──────────────────────────────────────────
   const allLocs = tree.locs;
   const okLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK'), [allLocs]);
   const flLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), [allLocs]);
-  const summaryPeriods = useMemo(() => scopeSummaryPeriods(), []);
+  const summaryPeriods = useMemo(() => scopeSummaryPeriods(asOfISO), [asOfISO]);
   const scopeTables = useMemo(() => ([
-    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods) },
-    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods) },
-    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods) },
-  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods]);
+    { title: 'Combined (OK/FL)', rows: computeScopeSummary(summaryDs, actRows || [], allLocs, summaryPeriods, { closedLocs, settled }) },
+    { title: 'Oklahoma', rows: computeScopeSummary(summaryDs, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK'), settled }) },
+    { title: 'Florida', rows: computeScopeSummary(summaryDs, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), settled }) },
+  ]), [summaryDs, actRows, settled, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
 
   return h(RoutePanelShell, {
     icon: '📈',
     title: 'Performance Trends',
     subtitle: div({ style: { display: 'flex', alignItems: 'center' } },
       span(null, viewMode === 'summary'
-        ? 'Email Summary — 3 trailing complete months + current MTD, Combined/OK/FL'
+        ? `Email Summary as of ${asOfISO} — 3 trailing complete months + ${summaryPeriods[summaryPeriods.length - 1].complete ? 'the completed month' : 'current MTD'}, Combined/OK/FL`
         : 'Current MTD, last complete month, two months back — one table for all locations plus OK/FL breakouts'),
       h(InfoIcon, { articleKey: 'trend_report_guide' })),
     onBack: onClose,
@@ -347,44 +452,62 @@ export function TrendReportPanel({ ds, stores, onClose }) {
         btn({ style: _pillStyle(viewMode === 'detail'), onClick: () => setViewMode('detail') }, 'Store Detail'),
         btn({ style: _pillStyle(viewMode === 'summary'), onClick: () => setViewMode('summary') }, '📧 Email Summary'),
       ),
+      // Email Summary's date control (2026-12-16): shared quick picks + one single-date input (see SUMMARY_DATE_PRESETS).
+      // Panel-contract date mode: period-anchored.
+      viewMode === 'summary' && div({ 'data-asof-control': '', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        h('label', { htmlFor: 'trend-asof-date', style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', fontWeight: 700 } }, 'As of'),
+        h('input', {
+          id: 'trend-asof-date', type: 'date', 'data-asof-input': '', value: asOfISO, min: asOfBounds.min, max: asOfBounds.max,
+          onChange: e => pickDate(e.target.value),
+          style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 11, padding: '4px 8px' },
+        }),
+        h(DateRangeControl, { presets: SUMMARY_DATE_PRESETS, value: range, onChange: pickRange, allowCustom: false }),
+        asOfNote && span({ 'data-asof-note': '', role: 'status', style: { fontSize: 10, color: 'var(--amber)' } }, asOfNote),
+      ),
       viewMode === 'detail' && h('select', {
         value: metric.key, onChange: e => setMetricKey(e.target.value),
         style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 11, padding: '5px 8px' },
       }, ...TREND_REPORT_METRICS.map(m => h('option', { key: m.key, value: m.key }, m.label))),
+      // collapsed:true (2026-12-15, owner: "the location picker should definitely not be fully
+      // visible. needs to be a dropdown"): ONE button stating the scope, the checklist lives in its popover.
       // multi:true (sweep:panel-contract, 2026-11-10) -- scopedLocs already routes through
       // locationSelectorLocs(scopeValue, tree), which has handled the 'multi' level since
       // 2026-11-02 (see panel-contract.md); no other change needed, same as pricing-engine.js's
       // own Cross-Store Compare conversion.
-      viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true }),
-      viewMode === 'detail' && div({ style: { display: 'flex', gap: 4 } },
-        ...RANK_MODES.map(rm => btn({ key: rm.id, style: _pillStyle(rankMode === rm.id), onClick: () => setRankMode(rm.id) }, rm.label))),
+      viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true, collapsed: true }),
       btn({
         className: 'btn btn-sm', disabled: viewMode === 'detail' && (detailLoading || detailRows == null),
-        onClick: () => (viewMode === 'summary' ? exportSummaryCSV(scopeTables) : exportCSV(metric, sections, scopeLabel)),
+        onClick: () => (viewMode === 'summary' ? exportSummaryCSV(scopeTables, asOfISO) : exportCSV(metric, sections, scopeLabel)),
       }, '⬇ CSV'),
       btn({
         className: 'btn btn-sm', disabled: viewMode === 'detail' && (detailLoading || detailRows == null),
-        onClick: () => (viewMode === 'summary' ? printSummary(scopeTables) : printReport(metric, sections, scopeLabel)),
+        onClick: () => (viewMode === 'summary' ? printSummary(scopeTables, asOfISO) : printReport(metric, sections, scopeLabel)),
       }, '🖨 Print'),
     ),
   },
     viewMode === 'summary'
-      ? (actLoading || actRows == null)
+      ? (actLoading || sumData == null || actDays < needDays)
         ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
-          'Loading ~' + Math.round(scopeSummaryFetchDaysBack() / 30) + ' months of sales history for accurate year-over-year comps…')
+          'Loading ~' + Math.round(needDays / 30) + ' months of sales history for accurate year-over-year comps…')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
+          // The settled overlay is best-effort by design (a failed read must not blank the table); when it did not load the numbers are
+          // the daily feed's, which can differ from the Operations Report, so say so instead of degrading silently.
+          settledMissing && div({ 'data-testid': 'settled-missing', style: { fontSize: 10.5, color: 'var(--text3)', padding: '0 4px' } },
+            'Operations Report numbers not loaded; showing the daily feed.'),
           ...scopeTables.map(t => h(ScopeSummaryTable, { key: t.title, ...t })),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
-            'Sales and GC are a genuine calendar-year-over-year comp — this period\'s real total vs. the exact same date range ' +
-            'one year earlier, both summed independently (never a matched-weekday/364-day-shifted shadow field). ' +
+            COMP_NOTE + ' ' +
+            'Both compare against the exact same calendar dates one year earlier (7/14/21/28-day and month reporting; any other date mix would use trading-day comps), ' +
+            'built from the Operations Report where it has the day, and the DAR stream otherwise. ' +
             'Labor % and FOB % are a true Σnumerator ÷ Σdenominator across each period, not an average of daily percentages.')
         )
       : (detailLoading || detailRows == null)
         ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
           'Loading ~' + Math.round(detailDaysBack / 30) + ' months of history so Two Months Back reflects the full month…')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
+          h(RankFilter, { rankMode, setRankMode, scopeLabel }),
           ...sections.map((period, i) => h(PeriodSection, {
-            key: period.key, period, metric, rankMode,
+            key: period.key, period, metric, rankMode, scopeLabel,
             priorPoints: combinedTrendPoints.slice(0, sections.length - i),
           })),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },

@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs';
 import { FINDING_RULES, T_TO_SEVERITY, attachFindingMeta, splitFindingText } from '../engine/finding-rules.js';
 
 const PIPELINE = readFileSync(new URL('../engine/pipeline.js', import.meta.url), 'utf8');
+// Duet third-check card 2 (2026-12-15): the cashOS / cashOSUnverified findings are now BUILT in
+// cash-integrity.js (one sentence builder shared by every consumer) and pushed from buildBrief, so
+// the "is this rule really emitted" scan reads both files.
+const CASH_INTEGRITY = readFileSync(new URL('../engine/cash-integrity.js', import.meta.url), 'utf8');
 
 describe('rule coverage', () => {
   it('every rule id emitted by pipeline.js exists in FINDING_RULES', () => {
@@ -13,7 +17,7 @@ describe('rule coverage', () => {
   });
 
   it('every FINDING_RULES entry is actually emitted (no dead rules)', () => {
-    const emitted = new Set([...PIPELINE.matchAll(/\{rule:'([A-Za-z0-9]+)'/g)].map(m => m[1]));
+    const emitted = new Set([...(PIPELINE + CASH_INTEGRITY).matchAll(/\{?\s*rule:\s*'([A-Za-z0-9]+)'/g)].map(m => m[1]));
     // store-dash.js rebuilds the forecast finding, so it may be emitted there instead.
     const dead = Object.keys(FINDING_RULES).filter(r => !emitted.has(r));
     expect(dead, `defined but never emitted: ${dead.join(', ')}`).toEqual([]);

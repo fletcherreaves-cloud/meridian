@@ -74,6 +74,7 @@ import { loadLifeLenzShiftAssignments } from '../lib/supabase.js';
 import { INV_ORG_COORDS, STORE_NAMES } from '../constants.js';
 import { TimePunchesTab } from './time-punches-panel.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { PanelHoldContext, HoldTabScope, HoldPill, tabHiddenByHold, isHeldForViewer } from '../components/PanelHold.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -286,7 +287,12 @@ function ScheduleTab({ locs, query, onSummaryChange }) {
 // session (e.g. above-store's `initialView`). Falls back to 'schedule' for anything else,
 // including a plain nav click on 'crew-schedule' itself.
 export function CrewSchedulePanel({ onClose, stores, initialTab }) {
-  const [tab, setTab] = React.useState(CREW_TAB_IDS.includes(initialTab) ? initialTab : 'schedule');
+  const [rawTab, setTab] = React.useState(CREW_TAB_IDS.includes(initialTab) ? initialTab : 'schedule');
+  // Time Punches is a registry panel that can be ON HOLD (card 4) but is only a tab here, so this tab bar is its gate:
+  // hidden from everyone but admin/owner, and a deep link / stale state that lands on it falls back to Schedule.
+  const holdCtx = React.useContext(PanelHoldContext);
+  const punchesHidden = tabHiddenByHold(holdCtx, 'time-punches');
+  const tab = punchesHidden && rawTab === 'punches' ? 'schedule' : rawTab;
   const [scope, setScope] = React.useState({ level: 'all', id: null });
   const [query, setQuery] = React.useState('');
   const [summary, setSummary] = React.useState('');
@@ -299,7 +305,7 @@ export function CrewSchedulePanel({ onClose, stores, initialTab }) {
     div({ style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 14px', borderBottom: '.5px solid var(--bdr)' } },
       div({ style: { display: 'flex', gap: 8 } },
         h('button', { onClick: () => setTab('schedule'), style: TAB_STYLE(tab === 'schedule') }, '🗓 Schedule'),
-        h('button', { onClick: () => setTab('punches'), style: TAB_STYLE(tab === 'punches') }, '🕐 Punches'),
+        !punchesHidden && h('button', { onClick: () => setTab('punches'), style: TAB_STYLE(tab === 'punches') }, '🕐 Punches', isHeldForViewer(holdCtx, 'time-punches') ? h(HoldPill, { inline: true }) : null),
       ),
       h(LocationSelector, { stores: treeStores, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, value: scope, onChange: setScope, mode: 'progressive' }),
       inp({
@@ -313,11 +319,12 @@ export function CrewSchedulePanel({ onClose, stores, initialTab }) {
       : h(TimePunchesTab, { locs, query, onSummaryChange: setSummary }),
   );
 
-  return h(RoutePanelShell, {
+  // The on-hold banner follows the tab actually shown (state is local to this host, so a click is followed at once).
+  return h(HoldTabScope, { panelId: tab === 'punches' ? 'time-punches' : null }, h(RoutePanelShell, {
     title: 'Crew Schedule', icon: '🗓',
     subtitle: div({ style: { display: 'flex', alignItems: 'center', gap: 6 } },
       span(null, summary),
       h(InfoIcon, { articleKey: 'crew_schedule_guide' })),
     onBack: onClose,
-  }, body);
+  }, body));
 }

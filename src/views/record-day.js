@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { sName, STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
+import { sName, STORE_NAMES, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
 import { dKey, businessDate, weekStartOf } from '../utils/date.js';
 import { fN, fmtMoney } from '../utils/fmt.js';
 import { metricSeries, dailyDataFreshness, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError, ensureLazyFill, isLazyFillPending, isLazyFillError } from '../engine/metric-source.js';
@@ -219,7 +219,7 @@ function computeRecords(ds, windowDays) {
   // Exclude period-summary rows from the laborRows leg only — metric-source.js's other
   // legs (qsrActSummaryRows etc.) never carry period-summary totals in the first place.
   const dsClean = { ...ds, laborRows: (ds.laborRows||[]).filter(r=>!r.isPeriodSummary) };
-  const LOCS = ds.storeIds?.length ? ds.storeIds : Object.keys(STORE_NAMES);
+  const LOCS = activeStoreLocs(ds.storeIds?.length ? ds.storeIds : Object.keys(STORE_NAMES));
   const range = { s:new Date('2000-01-01'), e:dataEnd };
 
   const days = [];

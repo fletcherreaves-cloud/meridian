@@ -36,12 +36,13 @@ import {
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
-  saveFeatureRequest, stagePendingInvite, loadPendingInvites, loadQsrPayPeriods,
+  saveFeatureRequest, stagePendingInvite, loadPendingInvites, deletePendingInvites, loadQsrPayPeriods,
   loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
   mergeProfiles,
 } from '../lib/supabase.js';
+import { sendInviteLink } from '../lib/invite-send.js';
 import { findDuplicateProfiles, describeDuplicateReason, validateMergePair } from '../engine/profile-dedup.js';
 import { pushBlob, hydrateBlob } from '../lib/blob-sync.js';
 import { ChangeEmailBtn } from '../components/AuthGate.js';
@@ -58,7 +59,7 @@ import {
   timeOffAuditEntrySummary, auditActionLabel, distinctAuditActions, auditEntrySubjectPersonId, timeOffAuditCompactChange, timeOffAuditFieldDiff,
   isManagerCandidate, rosterTierOf, groupRosterByTier, buildDirectReports, suggestApprovalRouting,
   fmtDaysAmount, fmtDaysCount, displayUnitLabel, toDisplayAmount, viewAsSimState, inSimScope,
-  buildPatchByLoc, rankLabelForStep, approverAccessGap, isTempCoverageActive, computeCoverageGaps,
+  buildPatchByLoc, rankLabelForStep, approverAccessGap, previewApprovalChain, isTempCoverageActive, computeCoverageGaps,
   holidayMonthInfo, holidayMonthAlreadyUsed, holidayAdjacencyConflict, callerOverseesForTarget, rosterUnderHierarchy,
 } from '../engine/time-off.js';
 import {
@@ -70,7 +71,9 @@ import { buildDemoTimeOffData } from '../engine/time-off-demo.js';
 import { resolveAnnouncementAudience, canReceiveAnnouncement } from '../engine/time-off-announcements.js';
 import { resolveJobTitleByCode, JOB_TIER } from '../engine/lifelenz-shift-jobs.js';
 import { whoOversees } from '../engine/assignment-graph.js';
-import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { sName, sNameC, unpadLoc, STORE_NAMES, INV_ORG_COORDS, operatorGroups, doGroups, omGroups, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
+import { realLocs, isNoStoresScope, singleRealLoc, NO_STORES_LOC } from '../engine/accessible-locs.js';
+import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle, DateChip, IconButton, UnderlineTabs, CapsuleToggle } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
@@ -86,7 +89,7 @@ import { InfoIcon } from '../engine/forecast.js';
 // Stores" filter, Reports' scope selector) -- same buildLocationHierarchy() every other
 // LocationSelector consumer in this app uses (composite-indices.js, above-store-onepager.js),
 // built once over every store the app knows about, not re-derived per render.
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 // Teams' patch scope (2026-12-07) resolves through this SAME tree -- never a second patch
 // definition -- so it can't silently disagree with the Patch tier every other LocationSelector
@@ -331,7 +334,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   const [requestOpen, setRequestOpen] = useState(false);
   const saveTimer = useRef(null);
 
-  const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
+  const loc = singleRealLoc(me?.accessible_locs) ? unpadLoc(singleRealLoc(me.accessible_locs)) : null;
   const myYear = YEAR();
   // Every real bucket this person actually has a balance row for -- never a hardcoded
   // vacation+PTO pair. `unpaid` is excluded: per this app's own documented design (schema-time-
@@ -433,11 +436,7 @@ export function RequestTab({ me, balances, policies, requests, blackouts, routin
   // the dates themselves (loc/person only), so this is stable while the user is still picking dates.
   const previewChain = useMemo(() => {
     const rawChain = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return rawChain.map(step => {
-      const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
-        : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
-      return { name: row?.name || step.approverPersonKey || 'Unassigned', role: row?.role || null };
-    });
+    return previewApprovalChain(rawChain, roster);
   }, [me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   // Draft resume -- owner decision 2026-12-05: a session timing out mid-form must neither
@@ -1266,7 +1265,7 @@ export function TeamCalendarTab({ me, requests, blackouts, profilesById, onOpenP
   const month = useMemo(() => teamCalendarMonth({ year: viewY, month: viewM, requests, blackouts }), [viewY, viewM, requests, blackouts]);
   const todayDk = dKey(today);
   const monthLabel = new Date(viewY, viewM - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const scopeLabel = me?.accessible_locs?.length === 1 ? sName(unpadLoc(me.accessible_locs[0])) : 'All locations you can see';
+  const scopeLabel = singleRealLoc(me?.accessible_locs) ? sName(unpadLoc(singleRealLoc(me.accessible_locs))) : (isNoStoresScope(me?.accessible_locs) ? 'No stores assigned yet' : 'All locations you can see');
 
   // Leading/trailing overflow days from the adjacent months -- the engine (teamCalendarMonth)
   // only returns real cells for the viewed month; the mockup wants the grayed, non-interactive
@@ -1640,6 +1639,12 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // not collapse an omitted field to a default before that point. RosterInviteModal/the Sync
 // Exceptions modal are unaffected -- both always pass every one of these explicitly, from real UI
 // state, never omitted.
+// Surfaces what grantTimeOffAdmin/revokeTimeOffAdmin report: a failed write, or a grant that landed but left the person with no tenant
+// (so they still cannot read their own admin rows). Both used to be dropped silently by the toggle buttons.
+function _alertGrantResult(res) {
+  const msg = res?.error ? 'Time Off admin change failed: ' + res.error : (res?.tenantError ? tenantNote(res).trim() : '');
+  if (msg && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(msg);
+}
 export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly, grantAdmin, superAdmin, createdBy, stagedGrant } = {}) {
   const email = manualEmail || row?.preferredEmail || row?.email;
   if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
@@ -1647,7 +1652,10 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
     const saveRes = await saveOrgEmailDirectoryEntry({ name: row.name, email: manualEmail });
     if (saveRes?.error) console.warn('[org_email_directory] could not persist manually-supplied email:', saveRes.error);
   }
-  const stageRes = await stagePendingInvite({
+  // Existing account: apply directly (a staged invite is only ever read when an account is first created).
+  const existing = await applyInviteToExistingProfile(supabase, email, { role, accessibleLocs, positionTag });
+  if (existing.existing && existing.error) return { ok: false, msg: `Could not apply role/stores to their existing account (${existing.error.message}) -- nothing was changed and no sign-in link was sent.` };
+  const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
     email, role, accessibleLocs, positionTag,
     accessType: timeOffOnly === undefined ? undefined : (timeOffOnly ? 'timeoff_only' : 'full'),
     grantAdmin, superAdmin, createdBy, stagedGrant,
@@ -1658,22 +1666,24 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   });
   if (stageRes?.error) return { ok: false, msg: `Could not stage role/store (${stageRes.error}) -- invite NOT sent, to avoid them landing unrestricted.` };
 
-  const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
+  const { error } = await sendInviteLink(supabase, email, { redirectTo: _inviteRedirectTo(), name: row.name });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: `Sign-in link sent to ${email}. Role/store locked in.` };
+  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: existing.existing ? `Sign-in link sent to ${email}. ${existing.note}${tenantNote(existing)}` : `Sign-in link sent to ${email}. ${existing.limitedViewNote || 'Role/store locked in.'}` };
 
-  await new Promise(r => setTimeout(r, 1500));
+  if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
   const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
   if (findErr || !prof?.id) {
     return { ok: true, msg: `Sign-in link sent to ${email}. Their account hasn't shown up here yet -- apply ` +
       (timeOffOnly ? '"Time Off only" ' : '') + (timeOffOnly && grantAdmin ? 'and Time Off Admin ' : grantAdmin ? 'Time Off Admin ' : '') +
       'from their Users row once it appears.' };
   }
-  let note = `Sign-in link sent to ${email}.`;
+  let note = `Sign-in link sent to ${email}.` + (existing.existing ? ' ' + existing.note + tenantNote(existing) : (existing.limitedViewNote ? ' ' + existing.limitedViewNote : ''));
   if (timeOffOnly) {
     const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited from Employee Roster, Time Off only' });
-    const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+    const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
+    const overrideErr = ovRes.error;
+    note += tenantNote(ovRes);
     note += overrideErr
       // "🧩 Panel Access" is now is_developer-gated (2026-12-10) and may not be visible to
       // whoever is reading this message -- naming a specific button they might not have access
@@ -1682,7 +1692,9 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
       : ' Time Off only lockdown applied.';
   }
   if (grantAdmin) {
-    const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+    const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+    const grantErr = grRes.error;
+    note += tenantNote(grRes);
     note += grantErr
       ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
       : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
@@ -1851,7 +1863,7 @@ export function RosterInviteModal({ roster, onChanged, onClose, hireDateByKey, p
             // (sendRosterInvite's own manualEmail handling) so this prompt never shows for this
             // person again once answered.
             !hasAccount && !pref && emailPromptKey === row.key && div({ style: { display: 'flex', gap: 6, padding: '0 10px' } },
-              h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@mcdok.com', autoFocus: true,
+              h('input', { type: 'email', value: emailDraft, onChange: e => setEmailDraft(e.target.value), placeholder: 'their.name@company.com', autoFocus: true,
                 style: { flex: 1, padding: '6px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 11.5 } }),
               btn({ onClick: () => invite(row, emailDraft.trim()), disabled: busyKey === row.key || !emailDraft.trim(), type: 'button',
                 style: { fontSize: 11, padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--good)', color: '#fff', cursor: 'pointer', fontWeight: 700, opacity: (busyKey === row.key || !emailDraft.trim()) ? .6 : 1 } },
@@ -2202,7 +2214,14 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
     const emailTrim = email.trim();
     const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, _locTree);
 
-    const stageRes = await stagePendingInvite({
+    const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
+      role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
+    if (existing.existing && existing.error) {
+      setMsg(`Could not apply role/stores to their existing account (${existing.error.message}) -- nothing was changed and no invite was sent.`);
+      setSaving(false);
+      return;
+    }
+    const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
       email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
       accessType: access, grantAdmin, superAdmin, createdBy,
     });
@@ -2212,14 +2231,14 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
       return;
     }
 
-    const { error: inviteErr } = await supabase.auth.signInWithOtp({
-      email: emailTrim, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: name.trim() } },
-    });
+    const { error: inviteErr } = await sendInviteLink(supabase, emailTrim, { redirectTo: _inviteRedirectTo(), name: name.trim() });
     if (inviteErr) { setMsg('Could not send invite: ' + inviteErr.message); setSaving(false); return; }
 
-    let applyNote = 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.';
+    let applyNote = existing.existing
+      ? existing.note + tenantNote(existing)
+      : (existing.limitedViewNote || 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.');
     if (access === 'timeoff_only' || grantAdmin) {
-      await new Promise(r => setTimeout(r, 1500));
+      if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
       const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
       if (findErr || !prof?.id) {
         applyNote += ' Their account hasn’t shown up here yet -- apply ' +
@@ -2228,7 +2247,9 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
       } else {
         if (access === 'timeoff_only') {
           const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Time Off > Users, Time Off only' });
-          const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+          const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
+          const overrideErr = ovRes.error;
+          applyNote += tenantNote(ovRes);
           // "🧩 Panel Access" is now is_developer-gated (2026-12-10) -- naming a button whoever
           // is reading this may not have access to would be more misleading than naming none.
           applyNote += overrideErr
@@ -2236,7 +2257,9 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
             : ` Time Off only lockdown applied (${rows.length} panel rules).`;
         }
         if (grantAdmin) {
-          const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grantErr = grRes.error;
+          applyNote += tenantNote(grRes);
           applyNote += grantErr
             ? ` Time Off Admin could not be granted automatically (${grantErr}) -- grant it from their Users row.`
             : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
@@ -2432,17 +2455,13 @@ export function TimeOffProfileScreen({ me, onBack }) {
     });
   }
 
-  const loc = me?.accessible_locs?.length === 1 ? unpadLoc(me.accessible_locs[0]) : null;
-  const storeLabel = loc ? sName(loc) : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch');
+  const loc = singleRealLoc(me?.accessible_locs) ? unpadLoc(singleRealLoc(me.accessible_locs)) : null;
+  const storeLabel = loc ? sName(loc) : (isNoStoresScope(me?.accessible_locs) ? 'No stores assigned yet' : (me?.accessible_locs?.length > 1 ? 'Multiple stores' : 'District / patch'));
 
   const chain = useMemo(() => {
     if (loadError) return null;
     const raw = resolveApprovalChain({ personId: me?.id, loc, routingRows: routing, personKey: me?.person, staffAssignments, patchByLoc: _patchByLoc, tempCoverageRows: tempCoverage });
-    return raw.map(step => {
-      const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
-        : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
-      return { name: row?.name || step.approverPersonKey || 'Unassigned', role: row?.role || null, escalateAfterHours: step.escalateAfterHours };
-    });
+    return previewApprovalChain(raw, roster).map((p, i) => ({ ...p, escalateAfterHours: raw[i].escalateAfterHours }));
   }, [loadError, me?.id, me?.person, loc, routing, staffAssignments, roster, tempCoverage]);
 
   async function doSignOut() { await supabase.auth.signOut(); }
@@ -2853,8 +2872,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
 
   async function toggleAdmin(row) {
     const isAdmin = admins.some(a => a.personId === row.personId);
-    if (isAdmin) await revokeTimeOffAdmin(row.personId);
-    else await grantTimeOffAdmin({ personId: row.personId });
+    const res = isAdmin ? await revokeTimeOffAdmin(row.personId) : await grantTimeOffAdmin({ personId: row.personId });
+    _alertGrantResult(res);
     onChanged();
   }
 
@@ -3045,7 +3064,7 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
     div({ style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' } },
       h('input', { type: 'text', value: search, onChange: e => setSearch(e.target.value), placeholder: 'Search by name…',
         style: { flex: '1 1 220px', padding: '8px 12px', borderRadius: 999, border: '.5px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text)', fontSize: 12.5 } }),
-      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: locValue, onChange: setLocValue }),
+      h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: locValue, onChange: setLocValue }),
       div({ style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
         ['all', ...presentRoles, ...presentTierPills.map(tp => tp.id)].map(id => btn({
           key: id, onClick: () => setRoleFilter(id),
@@ -3303,8 +3322,10 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
   const current = profiles.find(p => p.id === row.personId);
   const [role, setRole] = useState(current?.role || row.role || 'manager');
   const currentLocs = current?.accessible_locs;
+  // A zero-store profile (['__none__']) seeds an EMPTY multi selection -- never the sentinel as a "store", and never 'all'.
   const [locValue, setLocValue] = useState(
-    currentLocs && currentLocs.length ? { level: 'multi', ids: currentLocs.map(unpadLoc) } : { level: 'all', id: null }
+    isNoStoresScope(currentLocs) ? { level: 'multi', ids: [] }
+      : currentLocs && currentLocs.length ? { level: 'multi', ids: currentLocs.map(unpadLoc) } : { level: 'all', id: null }
   );
   const customGroups = useCustomLocationGroups();
   // Position tag (owner ask, 2026-12-08) -- independent of `role` (which drives permission
@@ -3317,13 +3338,22 @@ export function RoleStoresEditModal({ row, profiles = [], onChanged, onClose }) 
 
   async function save() {
     setSaving(true); setMsg('');
-    const accessLocs = locValue.level === 'all' ? null
-      : locValue.level === 'multi' ? (locValue.ids.length ? locValue.ids : null)
+    // A person who is zero-store today and still has nothing selected stays zero-store (writing null would widen them to ALL
+    // stores). Giving them a real role while leaving them with no stores is allowed but must be an explicit, confirmed choice.
+    const staysZeroStore = isNoStoresScope(currentLocs) && locValue.level === 'multi' && realLocs(locValue.ids).length === 0;
+    if (staysZeroStore && role !== 'manager'
+        && !(typeof window !== 'undefined' && window.confirm('This person will have NO stores -- they will be able to sign in as ' + role + ' but see no store data. Save anyway?'))) {
+      setSaving(false); setMsg('Not saved -- pick at least one store, or confirm to save with no stores.'); return;
+    }
+    const accessLocs = staysZeroStore ? [NO_STORES_LOC]
+      : locValue.level === 'all' ? null
+      : locValue.level === 'multi' ? (realLocs(locValue.ids).length ? realLocs(locValue.ids) : null)
       : locationSelectorLocs(locValue, _locTree);
-    const { error } = await supabase.from('profiles')
-      .update({ role, accessible_locs: accessLocs, position_tag: positionTag.trim() || null }).eq('id', row.personId);
+    const { error, tenantError } = await updateProfileAsAdmin(supabase, row.personId,
+      { role, accessible_locs: accessLocs, position_tag: positionTag.trim() || null });
     setSaving(false);
     if (error) { setMsg('Could not save -- ' + error.message); return; }
+    if (tenantError) { setMsg(TENANT_ADOPT_FAIL_NOTE + tenantError); onChanged?.(); return; }
     setMsg('Saved.');
     onChanged?.();
   }
@@ -3590,7 +3620,7 @@ export function AdminSyncTab({ roster, accountStatus, dismissals, identityLinks 
 // banner below says that plainly rather than letting an admin discover it by submitting a test
 // request.
 // ============================================================================
-const STORE_OPTIONS = Object.keys(STORE_NAMES).sort((a, b) => sNameC(a).localeCompare(sNameC(b)));
+const STORE_OPTIONS = lazyRoster(() => activeStoreLocs().sort((a, b) => sNameC(a).localeCompare(sNameC(b))));
 
 // ── Teams (2026-12-07 build, extends the original Routing tab) ───────────────────────────────
 // `prefill` / the "Suggested from org structure" card (2026-12-06): suggestApprovalRouting()
@@ -4656,7 +4686,8 @@ export function AdminAdminsListTab({ admins, roster, onChanged }) {
   // control at all anywhere in the app -- only a display pill and the invite-time checkbox this
   // same pass added to AddUserManuallyModal.
   async function toggleSuper(a) {
-    await grantTimeOffAdmin({ personId: a.personId, superAdmin: !a.superAdmin });
+    const res = await grantTimeOffAdmin({ personId: a.personId, superAdmin: !a.superAdmin });
+    _alertGrantResult(res);
     onChanged?.();
   }
   function adminRow(a) {
@@ -4849,7 +4880,7 @@ function _bestOverlapGroup(locs, groupsMap) {
 //   - A null/empty-loc profile (VP/owner/admin -- org-wide) resolves nothing; callers fall back to
 //     the tier's own first entry, same as the "no single natural default" case this was built for.
 export function viewerOwnLocationScope(me, tree) {
-  const locs = (me?.accessible_locs || []).map(unpadLoc).filter(Boolean);
+  const locs = (realLocs(me?.accessible_locs) || []).map(unpadLoc).filter(Boolean);
   if (!locs.length || !tree) return { state: null, patch: null, store: null, operator: null, do: null, om: null };
   const store = locs.length === 1 ? locs[0] : null;
   const state = INV_ORG_COORDS[locs[0]]?.state || null;
@@ -5593,7 +5624,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
-    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson }),
+    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged }),
     section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
     section === 'adminactions' && h(AdminActionAuditTab, {
@@ -6631,11 +6662,14 @@ const _INVITE_STATUS_LABEL = {
   accepted: 'Accepted', stale: 'Overdue', pending: 'Invited', not_sent: 'Not sent yet', no_record: 'No invite record',
 };
 const _INVITE_STATUS_TONE = { accepted: 'good', stale: 'crit', pending: 'warn', not_sent: 'muted', no_record: 'muted' };
-const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr';
+const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr 1fr';
 // One row, factored out of the main component below purely to keep the JSX-as-function-calls
 // nesting shallow enough to read (and to get its parens right) -- same reasoning AdminAuditLogTab's
 // own per-row rendering keeps a named local var for `expanded`/`fieldDiff` rather than inlining.
-function _inviteRow(r, idx, isLast, onOpenPerson) {
+// A staged invite = an un-accepted pending_invites record (never emailed, emailed-not-yet-accepted, or overdue). Accepted rows and
+// "no invite record" rows have nothing staged to remove.
+const _isStaged = (r) => !!r.hasInviteRecord && !r.acceptedAt;
+function _inviteRow(r, idx, isLast, onOpenPerson, removal = null) {
   const who = r.profileId
     ? btn({
         onClick: () => onOpenPerson && onOpenPerson(r.profileId), type: 'button',
@@ -6665,10 +6699,38 @@ function _inviteRow(r, idx, isLast, onOpenPerson) {
     span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, r.acceptedAt ? fmtDate(String(r.acceptedAt).slice(0, 10)) : '—'),
     span({ style: { fontSize: 11.5, color: 'var(--text2)' }, title: r.lastLogin ? new Date(r.lastLogin).toLocaleString() : undefined }, fmtLastLogin(r.lastLogin)),
     statusCell,
+    removal && _isStaged(r)
+      ? (removal.confirmEmail === r.email
+          ? div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap' } },
+              btn({ type: 'button', disabled: removal.busy, onClick: () => removal.onRemoveOne(r.email), 'aria-label': `Confirm remove staged invite for ${r.email}`,
+                style: { padding: '4px 8px', borderRadius: 6, border: '1px solid var(--crit)', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 11, cursor: removal.busy ? 'default' : 'pointer' } }, 'Remove'),
+              btn({ type: 'button', onClick: () => removal.setConfirmEmail(null),
+                style: { padding: '4px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Keep'))
+          : btn({ type: 'button', onClick: () => removal.setConfirmEmail(r.email), 'aria-label': `Remove staged invite for ${r.email}`,
+              style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Remove'))
+      : span(null, ''),
   );
 }
-function AdminInviteStatusTab({ report, onOpenPerson }) {
+function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChanged }) {
   const [statusFilter, setStatusFilter] = useState(null); // null = all
+  // Removing staged invites (owner ask, 2026-12-16): one at a time (inline Remove / Keep on the row) or every staged-not-sent invite at
+  // once (a confirm bar). Both confirm in the page, never a native dialog. Only un-accepted pending_invites rows are ever touched.
+  const [confirmEmail, setConfirmEmail] = useState(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeMsg, setRemoveMsg] = useState(null); // { ok, text }
+  async function runRemove(emails, label) {
+    setRemoveBusy(true); setRemoveMsg(null);
+    try {
+      const res = await deletePendingInvites(emails);
+      if (res.error) setRemoveMsg({ ok: false, text: `Could not remove ${label}: ${res.error}${res.removed ? ` (${res.removed} removed before the error)` : ''}` });
+      else setRemoveMsg({ ok: true, text: res.removed ? `Removed ${res.removed} staged invite${res.removed === 1 ? '' : 's'}.` : 'Nothing was removed: those invites are no longer staged.' });
+      setConfirmEmail(null); setConfirmAll(false);
+      if (onChanged) await onChanged();
+    } finally { setRemoveBusy(false); }
+  }
+  const notSentEmails = report.rows.filter(r => r.status === 'not_sent').map(r => r.email);
+  const removal = canRemove ? { confirmEmail, setConfirmEmail, busy: removeBusy, onRemoveOne: (email) => runRemove([email], email) } : null;
   const [search, setSearch] = useState('');
   // CSV/PDF export (item 1, Rowan's reports-scoping pass, owner-approved 2026-12-13: "Yes to the
   // csv and pdf. On all.") -- exports the FULL report (every status), same "export isn't bound to
@@ -6729,13 +6791,13 @@ function AdminInviteStatusTab({ report, onOpenPerson }) {
       display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 720,
       fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
     },
-  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'));
+  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'), span(null, ''));
   const listBody = !rows.length
     ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
         report.rows.length ? 'No invites match these filters.' : 'No invites staged yet.')
     : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
         headerRow,
-        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson)),
+        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson, removal)),
       ));
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -6746,9 +6808,21 @@ function AdminInviteStatusTab({ report, onOpenPerson }) {
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           '⬇ Export CSV'),
+        canRemove && notSentEmails.length ? btn({ type: 'button', onClick: () => setConfirmAll(true), disabled: removeBusy || confirmAll,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--crit)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } },
+          `Remove all staged, not sent (${notSentEmails.length})`) : null,
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
           pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    confirmAll ? card(div({ role: 'alert', style: { padding: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderLeft: '3px solid var(--crit)' } },
+      div({ style: { flex: 1, minWidth: 220, fontSize: 12.5, color: 'var(--text)' } },
+        `Remove ${notSentEmails.length} staged invite${notSentEmails.length === 1 ? '' : 's'}? Nobody has been emailed. This discards the role and store access staged for each address, and it cannot be undone (stage them again to restore).`),
+      btn({ type: 'button', disabled: removeBusy, onClick: () => runRemove(notSentEmails, 'the staged invites'),
+        style: { padding: '8px 14px', borderRadius: 8, border: '1px solid var(--crit)', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: removeBusy ? 'default' : 'pointer' } },
+        removeBusy ? 'Removing…' : `Yes, remove ${notSentEmails.length}`),
+      btn({ type: 'button', disabled: removeBusy, onClick: () => setConfirmAll(false),
+        style: { padding: '8px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } }, 'Keep them'))) : null,
+    removeMsg ? div({ role: 'status', style: { fontSize: 12.5, fontWeight: 600, color: removeMsg.ok ? 'var(--good, #2e7d32)' : 'var(--crit)' } }, removeMsg.text) : null,
     filterBar,
     listBody,
   );
@@ -7766,7 +7840,7 @@ function ComposeAnnouncementModal({ roster = [], onClose, onSent }) {
               }))),
           div(null,
             div({ style: { fontSize: 10.5, color: 'var(--text3)', marginBottom: 4 } }, 'Store(s) -- leave on "All Stores" to match every store'),
-            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, value: groupLocValue, onChange: setGroupLocValue })),
+            h(LocationSelector, { stores: ALL_LOCS.map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, mode: 'full', variant: 'checklist', multi: true, collapsed: true, value: groupLocValue, onChange: setGroupLocValue })),
           !groupRoles.size && groupLocValue.level === 'all' && div({ style: { fontSize: 10.5, color: 'var(--warn)' } },
             'Neither axis is set -- this will match nobody. Pick at least a role or a store, or switch to "Everyone".')),
         audienceType === 'individual' && div({ style: { display: 'flex', flexDirection: 'column', gap: 8 } },
@@ -8084,7 +8158,7 @@ export function TimeOffPanel({ onClose, initialApprovalRequestId = null, viewAsR
     if (prof) {
       setPersonModal({
         key: prof.id, personId: prof.id, personKey: prof.person || null, name: prof.name || prof.email || rowOrId,
-        role: prof.role || null, loc: prof.accessible_locs?.length === 1 ? unpadLoc(prof.accessible_locs[0]) : null,
+        role: prof.role || null, loc: singleRealLoc(prof.accessible_locs) ? unpadLoc(singleRealLoc(prof.accessible_locs)) : null,
         email: prof.email || null, lifelenzStatus: null,
       });
       return;

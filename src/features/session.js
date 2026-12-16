@@ -3,7 +3,7 @@ import * as React from 'react';
 import { dKey } from '../utils/date.js';
 import { bLocIdx } from '../engine/forecast.js';
 import { analyzeRegisterAudit } from '../utils/register-audit.js';
-import { DEF_SETTINGS } from '../constants.js';
+import { DEF_SETTINGS, activeStoreLocs } from '../constants.js';
 import { loadUserSetting, reportRuntimeError } from '../lib/supabase.js';
 import { normalizeDialedIn as _normalizeDialedIn } from '../lib/blob-sync.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
@@ -164,7 +164,7 @@ function mfExportSession(ds, onMsg) {
   a.href=url;a.download='McForecast_Session_'+dt+'.json';
   document.body.appendChild(a);a.click();
   setTimeout(function(){URL.revokeObjectURL(url);document.body.removeChild(a);},1000);
-  if(onMsg)onMsg('✓ Session saved · '+ds.storeIds.length+' stores · '+(ds.laborRows?ds.laborRows.length:0)+' labor rows');
+  if(onMsg)onMsg('✓ Session saved · '+activeStoreLocs(ds.storeIds).length+' stores · '+(ds.laborRows?ds.laborRows.length:0)+' labor rows');
 }
 
 function mfRestoreSession(file, setDs, saveSettings, onMsg) {
@@ -247,7 +247,7 @@ function mfRestoreSession(file, setDs, saveSettings, onMsg) {
         saveSettings(Object.assign({},_restoredSettings,{dialedIn:Object.assign({},_remote.data),dialedInEnabled:true}));
         if(onMsg)onMsg('✓ Session restored · newer Dialed-In calibration found in the cloud, applied');
       }).catch(function(){});
-      var stCnt=((data.ds&&data.ds.storeIds)||[]).length;
+      var stCnt=activeStoreLocs((data.ds&&data.ds.storeIds)||[]).length;
       var lrCnt=((data.ds&&data.ds.laborRows)||[]).length;
       if(onMsg)onMsg('✓ Session restored · '+stCnt+' stores · '+lrCnt+' labor rows');
     }catch(err){if(onMsg)onMsg('⚠ Restore failed: '+err.message);}
@@ -354,7 +354,7 @@ function _mfSessionMeta(ds) {
   const rows = ds.laborRows || [];
   const dates = rows.map(r => r.date).filter(d => d instanceof Date).sort((a,b) => a-b);
   return {
-    storeCount:  (ds.storeIds||[]).length,
+    storeCount:  activeStoreLocs(ds.storeIds||[]).length,
     laborRows:   rows.length,
     ctrlRows:    (ds.ctrlRows||[]).length,
     opsRows:     (ds.opsRows||[]).length,

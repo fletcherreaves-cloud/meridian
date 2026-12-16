@@ -26,19 +26,23 @@ describe('vs-ly shared helper', () => {
     expect(r.pct).toBeCloseTo(0, 5);
   });
 
-  it('auto-first: current sales fall back to the DAR when manual is missing that day', () => {
+  it('auto-first (reordered 2026-12-15): AUTO DAR wins a day both cover; manual only fills a day auto lacks', () => {
     const ds = {
-      laborRows: [{ loc: '1', date: d('2026-06-01'), sales: 100 }],           // manual: only day 1
+      laborRows: [
+        { loc: '1', date: d('2026-06-01'), sales: 100 },                       // stale manual, day 1 (auto covers it)
+        { loc: '1', date: d('2026-06-03'), sales: 77 },                        // manual, day 3 (auto has nothing)
+      ],
       qsrActSummaryRows: [
-        { loc: '1', date: d('2026-06-01'), sales: 999, lySales: 90 },          // manual wins for day 1
+        { loc: '1', date: d('2026-06-01'), sales: 999, lySales: 90 },          // auto wins for day 1
         { loc: '1', date: d('2026-06-02'), sales: 120, lySales: 100 },         // DAR fills day 2
       ],
     };
     const { curByDate, lyByDate } = autoFirstDaily(ds, '1', range, 'sales');
-    expect(curByDate['2026-06-01']).toBe(100);   // manual preferred over DAR 999
-    expect(curByDate['2026-06-02']).toBe(120);   // DAR fills the gap
+    expect(curByDate['2026-06-01']).toBe(999);   // auto preferred over stale manual 100
+    expect(curByDate['2026-06-02']).toBe(120);   // DAR covers its own day
+    expect(curByDate['2026-06-03']).toBe(77);    // manual still fills the day auto has no value for
     expect(lyByDate['2026-06-02']).toBe(100);    // DAR's own same-date LY
-    expect(autoFirstTotal(ds, '1', range, 'sales')).toBe(220);
+    expect(autoFirstTotal(ds, '1', range, 'sales')).toBe(999 + 120 + 77);
   });
 
   it('Sales Ledger leg (2026-12-02): fills current+LY gaps neither laborRows nor DAR cover -- the QSRSoft-DAR-pause case', () => {

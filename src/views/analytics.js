@@ -1,7 +1,8 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, MODEL_CODE_LABELS, STORE_COORDS, EVENT_TYPES, EVENT_TYPE_GROUPS, getKB, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, STORE_KB, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, supervisorOf, isStoreNotYetOpenOn } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, MODEL_CODE_LABELS, STORE_COORDS, EVENT_TYPES, EVENT_TYPE_GROUPS, getKB, INV_ORG_COORDS, DEFAULT_MODEL_ASSIGNMENTS, STORE_KB, VLH_DT_TYPES, VLH_IN_STORE, VLH_KITCHEN, VLH_GUIDE, VLH_COFFEE, supervisorOf, isStoreNotYetOpenOn, activeStoreLocs, activeStoreCount } from '../constants.js';
 import { dKey, addD, dowOf, dFmt, nDK, weekStartOf } from '../utils/date.js';
+import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 import { isHoliday } from '../utils/holidays.js';
 import { forecastDay, getWeatherNote, getDIRecommendation, fetchLY, getStoreOrg, getModelAssignment, InfoIcon, fetchRow } from '../engine/forecast.js';
 import { businessDate, lastClosedBusinessDay, acknowledge, pruneAcks, partitionAcked, ATTENTION_ACK_SETTING_KEY, buildAckHistory } from '../engine/swing-feed.js';
@@ -360,7 +361,8 @@ const corrPearson = (xs, ys) => {
 function computeAllCorrelations(ds) {
   if(!ds||!ds.loaded) return {};
   const range={s:new Date('2000-01-01'), e:lastClosedBusinessDay()};
-  const LOCS=Object.keys(STORE_NAMES);
+  // Active stores only (Duet card 5): the labels below say "across all N stores" -- N is the active fleet.
+  const LOCS=activeStoreLocs();
   const result={};
   LOCS.forEach(loc=>{
     result[loc]={};
@@ -389,7 +391,7 @@ function computeAllCorrelations(ds) {
 
 function computeMetricAverages(ds) {
   if(!ds||!ds.loaded) return {};
-  const LOCS=Object.keys(STORE_NAMES);
+  const LOCS=activeStoreLocs();
   // Ends on the last CLOSED business day, not literal "now" (signature #4) — low-risk on a
   // 90-day average (one partial day is diluted ~1%), but a known-contaminated window left in
   // place is how this recurs a sixth time.
@@ -599,7 +601,7 @@ Tone: practical, direct, written for a district manager presenting to a field co
       div({style:{fontSize:'10px',color:'var(--text3)',lineHeight:1.7,marginBottom:10,padding:'9px 12px',
         background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)'}},
         span({style:{fontWeight:600,color:'var(--text2)'}},'Metric Lens: '),
-        'Pick one ops metric to see how strongly it correlates with your selected outcome across all '+Object.keys(STORE_NAMES).length+' stores, ranked by relationship strength. The bar length shows relative strength — longer = matters more. Use this to identify which metric deserves a coaching focus district-wide.'
+        'Pick one ops metric to see how strongly it correlates with your selected outcome across all '+activeStoreCount()+' stores, ranked by relationship strength. The bar length shows relative strength — longer = matters more. Use this to identify which metric deserves a coaching focus district-wide.'
       ),
       div({style:{display:'flex',gap:6,flexWrap:'wrap',marginBottom:12}},
         ...CORR_PREDICTORS.map(p=>btn({key:p.id,
@@ -721,7 +723,7 @@ Tone: practical, direct, written for a district manager presenting to a field co
         div({style:{flex:1}},
           div({style:{fontSize:'13px',fontWeight:800,color:'var(--text)',display:'flex',alignItems:'center'}},'District Lens — What Works Where',h(InfoIcon,{articleKey:'district_lens_guide'})),
           div({style:{fontSize:'9px',color:'var(--text3)',marginTop:1}},
-            'Correlation patterns across all '+Object.keys(STORE_NAMES).length+' stores — heatmap, metric ranking, coaching opportunities & AI narrative')
+            'Correlation patterns across all '+activeStoreCount()+' stores — heatmap, metric ranking, coaching opportunities & AI narrative')
         ),
         btn({className:'btn btn-sm',style:{color:'var(--text3)'},onClick:onClose},'✕')
       ),
@@ -750,7 +752,7 @@ Tone: practical, direct, written for a district manager presenting to a field co
       !hasData&&div({style:{padding:'60px 20px',textAlign:'center',color:'var(--text3)'}},
         div({style:{fontSize:'36px',marginBottom:12}},'🌐'),
         div({style:{fontSize:'13px',fontWeight:600,color:'var(--text2)',marginBottom:6}},'No data loaded'),
-        div({style:{fontSize:'11px',lineHeight:1.7}},'Load an Operations Report to compute district-wide correlations across all '+Object.keys(STORE_NAMES).length+' stores.')
+        div({style:{fontSize:'11px',lineHeight:1.7}},'Load an Operations Report to compute district-wide correlations across all '+activeStoreCount()+' stores.')
       ),
 
       hasData&&div({style:{overflowY:'auto',padding:'16px'}},
@@ -1099,6 +1101,7 @@ function StoreOnePager({stores, ds, settings, onClose}) {
 // Allows selective clear or full reset.
 function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, onStreamSynced}) {
   const {useState:uSt, useEffect:uE, useRef:uRef} = React;
+  const [showVerify, setShowVerify] = uSt(false); // Verify against export (owner-approved 2026-12-16)
   const [tab,    setTab]   = uSt('overview');
   const [cov,    setCov]   = uSt(idbCoverage||{});
   const [status, setStatus]= uSt('');
@@ -2169,12 +2172,16 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 span({style:{display:'inline-block',width:6,height:6,borderRadius:'50%',background:c}}), l)
             )
           ),
+          showVerify&&h(React.Suspense,{fallback:div({style:{padding:12,fontSize:'10px',color:'var(--text3)'}},'Loading…')},h(ExportVerifyLazy)),
           // Actions
           div({style:{display:'flex',gap:8,justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}},
             div({style:{display:'flex',gap:8}},
               onOpenStoreConfig&&btn({className:'btn btn-sm',
                 style:{background:'rgba(245,188,0,.1)',border:'.5px solid rgba(245,188,0,.3)',color:'var(--gold)',fontSize:'9px'},
-                onClick:onOpenStoreConfig},'⚙ Store VLH Config')
+                onClick:onOpenStoreConfig},'⚙ Store VLH Config'),
+              btn({className:'btn btn-sm',id:'btn-verify-against-export',
+                style:{background:'rgba(16,185,129,.1)',border:'.5px solid rgba(16,185,129,.3)',color:'#10b981',fontSize:'9px'},
+                onClick:()=>setShowVerify(v=>!v)},showVerify?'✓ Hide verify':'✓ Verify against export')
             ),
             div({style:{display:'flex',gap:8,alignItems:'center'}},
             onLoad&&btn({className:'btn btn-sm',style:{background:'rgba(96,165,250,.12)',border:'.5px solid rgba(96,165,250,.3)',color:'#60a5fa',fontSize:'9px'},
@@ -2257,7 +2264,7 @@ function StoreVlhConfigPanel({onClose}) {
     setTimeout(() => setSavingAll(''), 2500);
   };
 
-  const allLocs = Object.keys(STORE_NAMES);
+  const allLocs = activeStoreLocs();
   const okLocs  = allLocs.filter(l => getStoreOrg(l) === 'mcdok').sort((a,b) => sName(a).localeCompare(sName(b)));
   const flLocs  = allLocs.filter(l => getStoreOrg(l) !== 'mcdok').sort((a,b) => sName(a).localeCompare(sName(b)));
 
@@ -3230,6 +3237,7 @@ function fobAudit(metrics){
 // switches to the EOM mode -- everyone who only opens Food Cost for the qsr_fob cloud analysis
 // (the common case) never pays for it, same discipline the panel already had as its own
 // lazyPanel() entry before this merge.
+const ExportVerifyLazy = React.lazy(() => import('./export-verify.js').then(m => ({ default: m.ExportVerifyPanel })));
 const FOBEOMPanelLazy = React.lazy(() => import('./fob-eom.js').then(m => ({ default: m.FOBEOMPanel })));
 const _fobEomFallback = () => div({style:{padding:24,fontSize:'11px',color:'var(--text3)'}},'Loading End of Month…');
 
@@ -6816,7 +6824,7 @@ const FILE_TYPE_LABELS={labor:'Labor Analysis',ops:'Service/Ops',ctrl:'Controls'
 // APP ROOT (SECTION 19)
 
 // DATE-RANGE COMPREHENSIVE REPORT
-function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore}) {
+function DateRangeReport({stores, closedStores, ds, settings, userEvents, onClose, onOpenStore}) {
   const today = new Date();
   const fmt = d => d.toISOString().slice(0,10);
   const [startDate, setStartDate] = React.useState(fmt(addD(today,-13)));
@@ -6887,7 +6895,10 @@ function DateRangeReport({stores, ds, settings, userEvents, onClose, onOpenStore
         laborPct: laborSeries[dk]||0,
         avgCheck: checkSeries[dk]||0,
       }));
-      const store = stores.find(st=>st.loc===loc);
+      // `stores` is the ACTIVE roster (the picker lists it); a CLOSED store that traded in this window is looked up
+      // in `closedStores` so its days still count (Duet card 5 review: a window reaching before the close must not
+      // drop that store's real sales). A closed store with no rows in the window already `continue`d above.
+      const store = stores.find(st=>st.loc===loc) || (closedStores||[]).find(st=>st.loc===loc);
       if(!store) continue;
       const {p,t} = store;
       const actualSales  = rows.reduce((a,r)=>a+r.sales,0);
@@ -7912,7 +7923,11 @@ function ProjectionVsActualsReport({stores, ds, settings, userEvents, onClose}) 
     ? (customStart&&customEnd?'the '+customStart+' to '+customEnd+' range':'the selected custom range')
     : 'the last '+weeksBack+' weeks';
 
+  // Closed-store note: the weeks picked (or custom range) may start on/before a since-closed store's last day, and
+  // this report totals over `stores` (the ACTIVE roster) -- say so rather than silently understate (card 5 review).
+  const _pvsaStart = (rangeMode==='custom'&&customStart) ? customStart : addD(new Date(),-(weeksBack*7+5)); // conservative (earliest possible) start of the oldest Wed-Tue week -- deliberately no raw week-day arithmetic here
   return h(React.Fragment,null,
+    h(ClosedStoreNote,{s:_pvsaStart,style:{padding:'4px 18px 0'}}),
     // Controls toolbar
     div({style:{padding:'10px 18px',borderBottom:'.5px solid var(--bdr)',
       display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',flexShrink:0}},

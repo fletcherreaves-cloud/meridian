@@ -1,10 +1,12 @@
 // @ts-nocheck
 import * as React from 'react';
 import { createPortal } from 'react-dom';
-import { sName, OPTIONAL_PANELS } from '../constants.js';
+import { sName, OPTIONAL_PANELS, activeStoreLocs } from '../constants.js';
+import { dataIncompleteMessage } from '../lib/data-source-names.js';
 import { PANEL_BY_ID, SECTIONS, panelsForSection, testKitchenPanels, nestedSearchPanels } from './panel-registry.js';
 import { addD, mwStart, nwStart, sodOf, eodOf, thisWeek, fmtDI, fmtRng, nDays, rngMode, weekStartOf } from '../utils/date.js';
 import { SignOutBtn, ChangePasswordBtn, ChangeEmailBtn } from '../components/AuthGate.js';
+import { PanelHoldContext, HoldPill, isHeldForViewer } from '../components/PanelHold.js';
 import { supabase, loadEomCountNotifications, countUnreadEomCountNotifications, markEomCountNotificationRead, dismissEomCountNotification, loadAppNotifications, countUnreadAppNotifications, markAppNotificationRead, dismissAppNotification, checkSupabaseConnectivity, loadTimeOffLastLogins } from '../lib/supabase.js';
 import { detectPushCapability, subscribeToPush, unsubscribeFromPush } from '../lib/push-subscribe.js';
 import { SEVERITY_COLOR } from '../engine/app-notifications.js';
@@ -357,7 +359,11 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
   const navLabel = (l) =>
     div({style:{padding:'4px 14px 2px',fontSize:'8px',fontWeight:700,
       textTransform:'uppercase',letterSpacing:'.7px',color:'var(--text3)',marginTop:8}},(l));
-  const navItem = (label, icon, onClick, active, badge, disabled) =>
+  // On-hold pill (owner ask 2026-12-15): admin/owner still see panels on the hold list, so their nav row says so --
+  // otherwise they cannot tell a working panel from one nobody else can reach. null for everyone else (they never
+  // get the row at all). `pill` is the 7th argument so every existing navItem call keeps its meaning.
+  const holdCtx = React.useContext(PanelHoldContext);
+  const navItem = (label, icon, onClick, active, badge, disabled, pill) =>
     div({style:{display:'flex',alignItems:'center',gap:navCollapsed?0:8,
       padding:navCollapsed?'8px 0':'6px 10px',borderRadius:'var(--r)',cursor:disabled?'not-allowed':'pointer',
       background:active?'var(--adim)':'transparent',
@@ -382,6 +388,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       onMouseLeave:disabled?undefined:e=>{e.currentTarget.style.background=active?'var(--adim)':'transparent';}},
       span({style:{fontSize:15,flexShrink:0}},icon),
       !navCollapsed&&span({style:{flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},label),
+      !navCollapsed&&pill&&h(HoldPill,null),
       !navCollapsed&&badge>0&&span({style:{marginLeft:'auto',background:'rgba(239,68,68,.15)',
         color:'#ef4444',border:'.5px solid rgba(239,68,68,.25)',borderRadius:10,
         fontSize:9,padding:'1px 5px',fontWeight:700}},badge)
@@ -443,13 +450,13 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p)) return null;
     const { onClick, active, badge, disabled } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id));
   };
   const navPBeta = (id, extra) => {
     const p = PANEL_BY_ID[id];
     if (!p || !sees(p) || betaMode) return null;
     const { onClick, active, badge, disabled } = extra || {};
-    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled);
+    return navItem(p.label, p.icon, onClick || (() => onOpenModal(id)), active, badge, disabled, isHeldForViewer(holdCtx, id));
   };
 
   // ── Section-driven rendering (dispatch #54 Job B) ────────────────────────
@@ -1429,13 +1436,17 @@ function useIsNarrow(maxPx = 768) {
 //
 // Deliberately does NOT block or retry — a short dataset still renders, because recent
 // days beat nothing. It just refuses to be quiet about it.
-function DataErrorBanner({ canSeeDevDetail = false }) {
+export function DataErrorBanner({ canSeeDevDetail = false }) {
   const [rawErrs, setErrs] = React.useState([]);
   const [dismissed, setDismissed] = React.useState(false);
   React.useEffect(() => {
     const onErr = e => { setErrs(prev => [...prev, e.detail]); setDismissed(false); };
+    // Duet third-check card 9: a source that later loads cleanly clears its own entries, so a
+    // transient failure stops showing a red bar once the data is actually whole.
+    const onClear = e => setErrs(prev => prev.filter(x => x.label !== (e.detail && e.detail.label)));
     window.addEventListener('mf:data-error', onErr);
-    return () => window.removeEventListener('mf:data-error', onErr);
+    window.addEventListener('mf:data-error-clear', onClear);
+    return () => { window.removeEventListener('mf:data-error', onErr); window.removeEventListener('mf:data-error-clear', onClear); };
   }, []);
   // Phone layout (card 11, 2026-12-15): on a narrow screen this banner collapses to ONE line
   // (label + ellipsized message + chevron) and expands to the full text on tap -- at 390px the
@@ -1453,7 +1464,6 @@ function DataErrorBanner({ canSeeDevDetail = false }) {
   // the role happened to be at that instant. See src/lib/dev-detail.js.
   const errs = rawErrs.map(x => redactDataError(x, canSeeDevDetail));
   const totalFailed = errs.reduce((a, x) => a + (x.failed || 0), 0);
-  const sources = [...new Set(errs.map(x => x.label))];
   const { fg } = alertTone('crit');
   // Daybreak alert-banner pass (2026-12-13) — solid-fill AlertBanner (PersonBadge.js) replacing
   // the old `rgba(239,68,68,.14)` pastel bar, same move across every banner in this file's
@@ -1461,6 +1471,8 @@ function DataErrorBanner({ canSeeDevDetail = false }) {
   // look... button up with the crisp and sharp").
   return h(AlertBanner, {
     tone: 'crit', label: '⚠ DATA INCOMPLETE',
+    // The hover text keeps the developer detail (table name + page counts) for whoever is debugging;
+    // the visible sentence below never shows a table name.
     title: errs.map(x => `${x.label}: ${x.failed}/${x.total} page(s) failed${x.detail ? ' — ' + x.detail : ''}`).join('\n'),
     onClick: narrow ? () => setExpanded(e => !e) : undefined,
   },
@@ -1472,8 +1484,7 @@ function DataErrorBanner({ canSeeDevDetail = false }) {
       style: collapsed
         ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
         : { flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' },
-    },
-      `${totalFailed} page(s) failed to load across ${sources.length} source(s): ${sources.join(', ')}. Figures from ${sources.length > 1 ? 'these sources' : 'this source'} are UNDERSTATED — reload before acting on them.`),
+    }, dataIncompleteMessage(errs)),
     narrow && span({ 'aria-hidden': true, style: { flexShrink: 0, fontSize: 10 } }, expanded ? '▴' : '▾'),
     h('button', {
       onClick: e => { e.stopPropagation(); setDismissed(true); },
@@ -1658,7 +1669,7 @@ function DeveloperStrip({ ds, sessionBanner, onClearSession }) {
   const sbColor = sb.status === 'ok' ? '#34d399' : sb.status === 'error' ? '#f87171' : '#94a3b8';
   const traceColor = classifyLoadHealth(trace ? trace.wall : null).color;
 
-  const manualStores = ds && ds.storeIds ? ds.storeIds.length : null;
+  const manualStores = ds && ds.storeIds ? activeStoreLocs(ds.storeIds).length : null;
   const manualRows = ds && ds.laborRows && ds.laborRows.length > 0 ? Math.floor(ds.laborRows.length / 1000) + 'K' : '0';
 
   const sessionTile = (() => {

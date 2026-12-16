@@ -13,6 +13,7 @@
 // invite"): the same Account Access Type / Time Off Admin / Super Admin options
 // RosterInviteModal has, set BEFORE clicking Invite, applied to whichever row gets invited.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -58,7 +59,7 @@ beforeEach(() => { vi.clearAllMocks(); });
 // and Hugh Bonner's real shape: assigned in the org roster, no Time Off account yet.
 const roster = [{
   key: 'ash1', name: 'Ashley Podraza', loc: '6972', personKey: 'org-ash1',
-  provenance: 'staff_assignment', preferredEmail: 'Ashley@mcdok.com',
+  provenance: 'staff_assignment', preferredEmail: 'u01@meridian.test',
 }];
 
 describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in link', () => {
@@ -70,9 +71,9 @@ describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in l
     expect(container.textContent).toContain('Ashley Podraza');
     await act(async () => { findButton(container, 'Invite').dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(signInWithOtp.mock.calls[0][0].email).toBe('Ashley@mcdok.com');
+    expect(signInWithOtp.mock.calls[0][0].email).toBe('u01@meridian.test');
     expect(dismissTimeOffException).toHaveBeenCalledWith({ loc: '6972', candidateKey: 'org-ash1', reason: 'invited' });
-    expect(container.textContent).toContain('Sign-in link sent to Ashley@mcdok.com');
+    expect(container.textContent).toContain('Sign-in link sent to u01@meridian.test');
     expect(onChanged).toHaveBeenCalled();
   });
 
@@ -88,8 +89,11 @@ describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in l
   it('"Time Off only" set BEFORE inviting applies the real lockdown once the new profile is found (owner: "will need to edit their permissions prior to sending the invite")', async () => {
     vi.useFakeTimers();
     try {
+      // v6.166: sendRosterInvite first asks whether the email ALREADY has an account (then it applies role/stores directly instead
+      // of staging). This person is brand new, so that first lookup finds nothing; the profile appears after the link is sent.
+      let lookups = 0;
       fromMock.mockImplementation((table) => {
-        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'ashley-id' }, error: null }) }) }) };
+        if (table === 'profiles') return { select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: (lookups++ === 0) ? null : { id: 'ashley-id' }, error: null }) }) }) };
         throw new Error('unexpected table ' + table);
       });
       const { container } = await mount(React.createElement(AdminSyncTab, {

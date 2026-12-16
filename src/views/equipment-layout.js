@@ -24,7 +24,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sNameC } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sNameC, activeStoreLocs } from '../constants.js';
 import {
   PLACEMENTS, SIDE_OPTIONS, RELATIVE_OPTIONS, placementLabel, sideLabel, relativeLabel,
   latestEntriesByInstance, describeEquipmentEntry,
@@ -367,7 +367,7 @@ export function EquipmentLayoutPanel({ stores, onClose }) {
   },
     div({ style: { marginBottom: 12 } },
       h(LocationSelector, {
-        stores: (stores && stores.length) ? stores : Object.keys(STORE_NAMES).map(l => ({ loc: l })),
+        stores: (stores && stores.length) ? stores : activeStoreLocs().map(l => ({ loc: l })),
         invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES,
         value: locValue, onChange: setLocValue, mode: 'store', variant: 'dropdown',
       }),

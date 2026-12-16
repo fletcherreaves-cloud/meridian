@@ -20,7 +20,12 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 import { PANELS, PANEL_BY_ID, nestedSearchPanels, navigationDirectory } from '../app/panel-registry.js';
-import { buildSystemPrompt } from '../views/sage.js';
+import { buildSystemPrompt as buildServerPrompt } from '../../supabase/functions/sage-chat/system-prompt.js';
+// 2026-12-15: SAGE's prompt is built on the server now (supabase/functions/sage-chat/system-prompt.js); this
+// shim keeps the original (ds, signals, defs, ctx, role) call shape these assertions were written against.
+const buildSystemPrompt = (_ds, _sig, _defs, _ctx, role) => buildServerPrompt({
+  mode: 'chat', today: '2026-12-15', scope: { role, restricted: false, allowed: null, name: '' },
+});
 
 global.performance = global.performance || { now: () => 0 };
 
@@ -53,9 +58,9 @@ function mountSidebar(props = {}) {
 describe('panel-registry: nestedSearchPanels (host field)', () => {
   const internalAndHubTab = PANELS.filter(p => p.kind === 'internal' || p.kind === 'hub-tab');
 
-  it('every kind:internal/hub-tab entry either carries a host, or is one of the two documented exclusions', () => {
+  it('every kind:internal/hub-tab entry either carries a host, or is one of the three documented exclusions (targets, scheduling, and the new-sign-up splash account-setup -- a landing page, not a findable destination)', () => {
     const noHost = internalAndHubTab.filter(p => !p.host).map(p => p.id);
-    expect(noHost.sort()).toEqual(['scheduling', 'targets']);
+    expect(noHost.sort()).toEqual(['account-setup', 'scheduling', 'targets']);
   });
 
   it('every host points at a real, findable panel (kind:nav or kind:test-kitchen -- e.g. forecast-reports -- never another internal/hub-tab id)', () => {

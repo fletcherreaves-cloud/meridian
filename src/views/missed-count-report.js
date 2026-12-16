@@ -19,7 +19,7 @@
 import * as React from 'react';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, getStoreOrg } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, getStoreOrg, activeStoreLocs } from '../constants.js';
 import { computeMissedCountItems, missedItemsFromSessions } from '../engine/eom-inventory.js';
 import { DIGEST_CLASS_ORDER, DIGEST_CLASS_LABELS } from '../engine/eom-digest.js';
 import { groupRowsByLocationThenKey } from './eom-report-grouping.js';
@@ -146,7 +146,7 @@ export function MissedCountReportModal({ stores, onHand, period, onClose }) {
     // encode it as.
     const raw = locValue.level === 'multi' ? (locValue.ids || []).map(l => unpad(l))
       : String(scope).startsWith('grp:') ? (groups[scope.slice(4)] || []).map(l => unpad(l))
-      : Object.keys(STORE_NAMES).filter(l =>
+      : activeStoreLocs().filter(l =>
           scope === 'all' ? true : scope === 'ok' ? (INV_ORG_COORDS[l] || {}).state === 'OK'
             : scope === 'fl' ? (INV_ORG_COORDS[l] || {}).state === 'FL' : l === scope);
     // View As Role scoping (owner-directed audit, 2026-11-11) -- every branch above enumerates
@@ -237,7 +237,7 @@ export function MissedCountReportModal({ stores, onHand, period, onClose }) {
 
   const headerRow = div({ style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 } },
     // View As Role scoping (owner-directed audit, 2026-11-11) -- this picker's own `stores` list
-    // was hardcoded to Object.keys(STORE_NAMES) (every company store), independent of the real
+    // was hardcoded to activeStoreLocs() (every company store), independent of the real
     // `stores` prop this modal receives -- a simulated lower role could still see every other
     // store's name listed as a selectable option. Derive it from the real `stores` prop instead.
     h(LocationSelector, { stores: (stores || []).filter(s => /^\d+$/.test(s.loc)), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locValue, onChange: setLocValue, mode: 'full', variant: 'checklist', multi: true }),

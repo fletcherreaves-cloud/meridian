@@ -78,7 +78,7 @@ anywhere in Meridian today. Flagging rather than guessing at an encoding:
 - **Page 11 (detailed Shoe Policy table, by POSITION not JTC):** Shift Manager = **$25**;
   Department Manager = **$50**; Assistant Manager / General Manager / Supervisor = "2 pair per
   year" (up to 3 pairs/year orderable, employee pays the difference for non-suggested shoes, order
-  via shoes@mcdok.com).
+  via <work-email>).
 
 Pages 2-3 say $75/$150; page 11 says $25/$50 for the exact same two roles. This is a real internal
 inconsistency in the single document, not a misread on this end -- **not encoding anything for

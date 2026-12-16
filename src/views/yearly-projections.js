@@ -18,7 +18,7 @@
 //     — this panel previously never displayed it at all (owner-reported gap).
 import * as React from 'react';
 import { InfoIcon } from '../engine/forecast.js';
-import { STORE_NAMES, INV_ORG_COORDS, getStoreOrg } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, getStoreOrg, activeStoreLocs, lazyRoster } from '../constants.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { loadDailySales, saveYearlyTargets, loadCustomMetricTargets, saveCustomMetricTarget } from '../lib/supabase.js';
 import { printHtml } from '../utils/print-html.js';
@@ -163,7 +163,7 @@ function targetsPrintHtml(data, year) {
     reportSection('Notes', '<p style="font-size:11px;color:#6b7280;line-height:1.6">Values are the per-store annual targets from the uploaded yearly targets workbook for ' + year + '. District subtotals sum headcount-style targets and average rate/time targets. Monthly targets, when set for the same store/field, supersede these in Performance Review and elsewhere.</p>'));
 }
 
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 const locNum = s => { const n = parseInt(s, 10); return Number.isNaN(n) ? String(s == null ? '' : s) : String(n); };
 const storeNm = l => STORE_NAMES[locNum(l)] || locNum(l);

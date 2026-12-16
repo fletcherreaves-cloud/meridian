@@ -22,7 +22,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, activeStoreLocs } from '../constants.js';
 import { loadQsrOnHand, loadWeeklyCountDayOverrides } from '../lib/supabase.js';
 import { cycleCompliance, diffNewWrins, detectWeeklyCountDay,
          mergeWeeklyCountDay, countDayDrift } from '../engine/count-cycle.js';
@@ -151,7 +151,7 @@ export function WeeklyCountStatusPanel({ stores, ds, settings, onClose, initialS
     // cross-patch combination has no single token to encode it as.
     const raw = locScope.level === 'multi' ? (locScope.ids || []).map(l => unpad(l))
       : String(scope).startsWith('grp:') ? (groups[scope.slice(4)] || []).map(l => unpad(l))
-      : Object.keys(STORE_NAMES).filter(l =>
+      : activeStoreLocs().filter(l =>
           scope === 'all' ? true : scope === 'ok' ? (INV_ORG_COORDS[l] || {}).state === 'OK'
             : scope === 'fl' ? (INV_ORG_COORDS[l] || {}).state === 'FL' : l === scope);
     // View As Role scoping (owner-directed audit, 2026-11-11) -- every branch above enumerates
@@ -288,7 +288,7 @@ export function WeeklyCountStatusPanel({ stores, ds, settings, onClose, initialS
 
   const headerRow = div({ style: { padding: '0 0 10px', borderBottom: '.5px solid var(--bdr)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
     // View As Role scoping (owner-directed audit, 2026-11-11) -- this picker's own `stores` list
-    // was hardcoded to Object.keys(STORE_NAMES) (every company store), independent of the real
+    // was hardcoded to activeStoreLocs() (every company store), independent of the real
     // `stores` prop and of the `locs` fix above -- a simulated lower role could still see every
     // other store's name listed as a selectable option, even though picking one would produce no
     // data once scoped. Derive it from the real `stores` prop instead.

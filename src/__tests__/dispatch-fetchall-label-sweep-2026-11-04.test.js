@@ -48,7 +48,9 @@ function findFetchAllCalls(src) {
       j++;
     }
     const text = src.slice(idx, j + 1);
-    const isDefinition = text.trim() === "fetchAll(builderFn, pageSize = 1000, label = '')";
+    // Duet third-check card 9 (review B2, 2026-12-15): fetchAll gained a 4th, OPT-IN `opts = {}` parameter
+    // (splitOnTimeout) — the definition line changed with it.
+    const isDefinition = text.trim() === "fetchAll(builderFn, pageSize = 1000, label = '')" || text.trim() === "fetchAll(builderFn, pageSize = 1000, label = '', opts = {})";
     const isLogTemplateRef = text.includes('${label');
     const isBareCommentMention = text.trim() === 'fetchAll()'; // no args at all -> not a real call
     if (!isDefinition && !isLogTemplateRef && !isBareCommentMention) calls.push({ start: idx, text });
@@ -92,7 +94,9 @@ describe('dispatch — every fetchAll() call site names a real label (no more "a
     const unlabeled = [];
     for (const { start, text } of calls) {
       const args = topLevelArgs(text);
-      const last = args[args.length - 1];
+      // A trailing `{ ... }` options object (fetchAll's opt-in 4th param) is not the label — the label is
+      // the argument right before it.
+      const last = /^\{.*\}$/.test(args[args.length - 1]) ? args[args.length - 2] : args[args.length - 1];
       const isQuotedLabel = /^['"].*['"]$/.test(last);
       // The two generic-helper call sites (loadQsrActSummary's shared paginator and
       // `_loadOpsTable`) correctly pass the table NAME VARIABLE as the label (not a literal,

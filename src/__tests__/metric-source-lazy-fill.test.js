@@ -15,8 +15,8 @@ const d = s => new Date(s + 'T00:00:00');
 describe('metric-source lazy-fill (#191)', () => {
   beforeEach(() => { _resetLazyFillForTests(); });
 
-  it('LAZY_FILL_SOURCES is scoped to auditRows + wasteRows + pmixRows + qsrSalesQtrHourRows + peaksSvcRows + peaksSalesRows + darManualDailyRows + pmixManualRows (#191, extended by #209, #292, Record Hour, egress audit 2026-11-20, manual-pull-folder expansion 2026-12-01, renamed from darManualRows 2026-12-02 once pre-aggregated to one row per day)', () => {
-    expect(LAZY_FILL_SOURCES).toEqual(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows']);
+  it('LAZY_FILL_SOURCES is scoped to auditRows + wasteRows + pmixRows + qsrSalesQtrHourRows + peaksSvcRows + peaksSalesRows + darManualDailyRows + pmixManualRows + qsrActLyRows (vs-ly 364-day-back DAR slice, 2026-12-15; #191, extended by #209, #292, Record Hour, egress audit 2026-11-20, manual-pull-folder expansion 2026-12-01, renamed from darManualRows 2026-12-02 once pre-aggregated to one row per day)', () => {
+    expect(LAZY_FILL_SOURCES).toEqual(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
   });
 
   it('triggers the loader once and updates ds via setDs when it resolves', async () => {

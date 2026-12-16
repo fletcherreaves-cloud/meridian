@@ -40,31 +40,31 @@ const HEADER = ['Location Name', 'Owner/Operator', 'OperatorEmail', 'OperatorEma
 const REAL_ROWS = [
   ['Location Profile'],
   HEADER,
-  [3708, 'Ryan Thorley', 'Ryan@mcdok.com', null, 'MCDOK', 'Robert Spencer', null, 'Robert@mcdok.com', 'Cinthya Armedariz', 'Cinthya@mcdok.com', 'mcdok.com'],
-  [5985, 'Rick/Kathy Thorley', 'rick@mcdok.com', 'kathy@mcdok.com', 'MCDOK', 'Ashley Podraza', null, 'Ashley@mcdok.com', 'Stacey Hyatt', 'Stacey@mcdok.com', 'mcdok.com'],
-  [6972, 'Ryan Thorley', 'Ryan@mcdok.com', null, 'MCDOK', 'Robert Spencer', null, 'Robert@mcdok.com', 'Nick Rice', 'Nick@mcdok.com', 'mcdok.com'], // Robert Spencer repeats -- same supervisor, 2nd store
-  ['Above Store', 'Hugh Bonner', 'Hugh@mcdok.com', null, 'MCDOK', null, null, null, null, null, 'mcdok.com'], // not a real store -- excluded (same STORE_NAMES gate as count-days/tax-rates)
-  [6178, 'Jacob Thorley', 'Jacob@emeraldarches.com', null, 'Emerald Arches', 'Mary Ratliff', null, 'Mary@emeraldarches.com', 'Janet Jeter', 'Janet@emeraldarches.com', 'emeraldarches.com'],
+  [3708, 'Ryan Thorley', 'u12@meridian.test', null, 'MCDOK', 'Robert Spencer', null, 'u11@meridian.test', 'Cinthya Armedariz', 'u02@meridian.test', 'meridian.test'],
+  [5985, 'Rick/Kathy Thorley', 'u10@meridian.test', 'u07@meridian.test', 'MCDOK', 'Ashley Podraza', null, 'u01@meridian.test', 'Stacey Hyatt', 'u13@meridian.test', 'meridian.test'],
+  [6972, 'Ryan Thorley', 'u12@meridian.test', null, 'MCDOK', 'Robert Spencer', null, 'u11@meridian.test', 'Nick Rice', 'u09@meridian.test', 'meridian.test'], // Robert Spencer repeats -- same supervisor, 2nd store
+  ['Above Store', 'Hugh Bonner', 'u04@meridian.test', null, 'MCDOK', null, null, null, null, null, 'meridian.test'], // not a real store -- excluded (same STORE_NAMES gate as count-days/tax-rates)
+  [6178, 'Jacob Thorley', 'u05@ea.meridian.test', null, 'Emerald Arches', 'Mary Ratliff', null, 'u08@ea.meridian.test', 'Janet Jeter', 'u06@ea.meridian.test', 'ea.meridian.test'],
 ];
 
 describe('parseOrgStructureEmails', () => {
   it('extracts operator/supervisor/gm {name,email,roleHint} rows per real store, OperatorEmail2 as a second row under the same name', () => {
     const rows = parseOrgStructureEmails(wbWithLocationsSheet(REAL_ROWS));
     const r3708 = rows.filter(r => r.loc === '3708');
-    expect(r3708).toContainEqual({ loc: '3708', name: 'Ryan Thorley', email: 'Ryan@mcdok.com', roleHint: 'operator' });
-    expect(r3708).toContainEqual({ loc: '3708', name: 'Robert Spencer', email: 'Robert@mcdok.com', roleHint: 'supervisor' });
-    expect(r3708).toContainEqual({ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' });
+    expect(r3708).toContainEqual({ loc: '3708', name: 'Ryan Thorley', email: 'u12@meridian.test', roleHint: 'operator' });
+    expect(r3708).toContainEqual({ loc: '3708', name: 'Robert Spencer', email: 'u11@meridian.test', roleHint: 'supervisor' });
+    expect(r3708).toContainEqual({ loc: '3708', name: 'Cinthya Armedariz', email: 'u02@meridian.test', roleHint: 'gm' });
 
     const r5985 = rows.filter(r => r.loc === '5985');
-    expect(r5985).toContainEqual({ loc: '5985', name: 'Rick/Kathy Thorley', email: 'rick@mcdok.com', roleHint: 'operator' });
-    expect(r5985).toContainEqual({ loc: '5985', name: 'Rick/Kathy Thorley', email: 'kathy@mcdok.com', roleHint: 'operator' });
+    expect(r5985).toContainEqual({ loc: '5985', name: 'Rick/Kathy Thorley', email: 'u10@meridian.test', roleHint: 'operator' });
+    expect(r5985).toContainEqual({ loc: '5985', name: 'Rick/Kathy Thorley', email: 'u07@meridian.test', roleHint: 'operator' });
   });
 
   it('a supervisor overseeing multiple stores emits one row per store (dedup is the caller\'s job, not the parser\'s)', () => {
     const rows = parseOrgStructureEmails(wbWithLocationsSheet(REAL_ROWS));
     const robertRows = rows.filter(r => r.name === 'Robert Spencer');
     expect(robertRows).toHaveLength(2);
-    expect(robertRows.every(r => r.email === 'Robert@mcdok.com')).toBe(true);
+    expect(robertRows.every(r => r.email === 'u11@meridian.test')).toBe(true);
   });
 
   it('skips the "Above Store" row (not a real store -- same STORE_NAMES gate as parseOrgStructureCountDays)', () => {
@@ -72,10 +72,10 @@ describe('parseOrgStructureEmails', () => {
     expect(rows.some(r => r.name === 'Hugh Bonner')).toBe(false);
   });
 
-  it('a Florida store (emeraldarches.com domain) parses the same way as an Oklahoma one', () => {
+  it('a Florida store (ea.meridian.test domain) parses the same way as an Oklahoma one', () => {
     const rows = parseOrgStructureEmails(wbWithLocationsSheet(REAL_ROWS));
-    expect(rows).toContainEqual({ loc: '6178', name: 'Jacob Thorley', email: 'Jacob@emeraldarches.com', roleHint: 'operator' });
-    expect(rows).toContainEqual({ loc: '6178', name: 'Janet Jeter', email: 'Janet@emeraldarches.com', roleHint: 'gm' });
+    expect(rows).toContainEqual({ loc: '6178', name: 'Jacob Thorley', email: 'u05@ea.meridian.test', roleHint: 'operator' });
+    expect(rows).toContainEqual({ loc: '6178', name: 'Janet Jeter', email: 'u06@ea.meridian.test', roleHint: 'gm' });
   });
 
   it('returns [] when the Locations sheet is missing, or none of the three email columns exist', () => {
@@ -88,7 +88,7 @@ describe('parseOrgStructureEmails', () => {
   it('a non-email-shaped cell value (typo, blank) is skipped, not emitted as a garbage row', () => {
     const rows = parseOrgStructureEmails(wbWithLocationsSheet([
       ['Location Profile'], HEADER,
-      [9999, 'Someone', 'not-an-email', null, 'MCDOK', 'Nobody', null, '', 'GM Name', 'gm@mcdok.com', 'mcdok.com'],
+      [9999, 'Someone', 'not-an-email', null, 'MCDOK', 'Nobody', null, '', 'GM Name', 'u03@meridian.test', 'meridian.test'],
     ]));
     // Real store? 9999 isn't a real NSN either, so this also exercises the STORE_NAMES gate --
     // swap in a real loc to isolate the email-shape check specifically.
@@ -98,9 +98,9 @@ describe('parseOrgStructureEmails', () => {
   it('a real store with a malformed operator/supervisor email is skipped for that role only, GM still extracted', () => {
     const rows = parseOrgStructureEmails(wbWithLocationsSheet([
       ['Location Profile'], HEADER,
-      [3708, 'Ryan Thorley', 'not-an-email', null, 'MCDOK', 'Robert Spencer', null, '', 'Cinthya Armedariz', 'Cinthya@mcdok.com', 'mcdok.com'],
+      [3708, 'Ryan Thorley', 'not-an-email', null, 'MCDOK', 'Robert Spencer', null, '', 'Cinthya Armedariz', 'u02@meridian.test', 'meridian.test'],
     ]));
-    expect(rows).toEqual([{ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' }]);
+    expect(rows).toEqual([{ loc: '3708', name: 'Cinthya Armedariz', email: 'u02@meridian.test', roleHint: 'gm' }]);
   });
 });
 
@@ -108,10 +108,10 @@ describe('buildEligibleRoster -- domain email preference (owner ask, 2026-12-06;
   it('a real LifeLenz contact email now wins as preferredEmail over the work-domain email, with both kept distinct', () => {
     const profiles = [{ id: 'u1', name: 'Cinthya Armedariz', role: 'gm', person: 'geid-1', accessible_locs: ['3708'] }];
     const lifelenzContact = [{ personKey: 'geid-1', email: 'cinthya.personal@gmail.com', cellPhone: '555-1111' }];
-    const orgEmails = [{ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' }];
+    const orgEmails = [{ loc: '3708', name: 'Cinthya Armedariz', email: 'u02@meridian.test', roleHint: 'gm' }];
     const roster = buildEligibleRoster({ profiles, lifelenzContact, orgEmails });
     const row = roster.find(r => r.name === 'Cinthya Armedariz');
-    expect(row.domainEmail).toBe('Cinthya@mcdok.com');
+    expect(row.domainEmail).toBe('u02@meridian.test');
     expect(row.email).toBe('cinthya.personal@gmail.com'); // never dropped -- "list both in user profile"
     expect(row.preferredEmail).toBe('cinthya.personal@gmail.com'); // LifeLenz wins now
   });
@@ -119,16 +119,16 @@ describe('buildEligibleRoster -- domain email preference (owner ask, 2026-12-06;
   it('a placeholder LifeLenz email (@noop.lifelenz.net) falls through to the work-domain email instead', () => {
     const profiles = [{ id: 'u1b', name: 'Cinthya Armedariz', role: 'gm', person: 'geid-1b', accessible_locs: ['3708'] }];
     const lifelenzContact = [{ personKey: 'geid-1b', email: 'geid-1b@noop.lifelenz.net', cellPhone: '555-1111' }];
-    const orgEmails = [{ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' }];
+    const orgEmails = [{ loc: '3708', name: 'Cinthya Armedariz', email: 'u02@meridian.test', roleHint: 'gm' }];
     const roster = buildEligibleRoster({ profiles, lifelenzContact, orgEmails });
     const row = roster.find(r => r.name === 'Cinthya Armedariz');
     expect(row.email).toBe('geid-1b@noop.lifelenz.net'); // still shown, never hidden
-    expect(row.preferredEmail).toBe('Cinthya@mcdok.com'); // but never picked as preferred
+    expect(row.preferredEmail).toBe('u02@meridian.test'); // but never picked as preferred
   });
 
   it('with no domain-email match, preferredEmail falls back to the ordinary contact/profile email', () => {
     const profiles = [{ id: 'u2', name: 'Someone Else', role: 'gm', accessible_locs: ['5183'], email: 'someone@example.com' }];
-    const roster = buildEligibleRoster({ profiles, orgEmails: [{ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' }] });
+    const roster = buildEligibleRoster({ profiles, orgEmails: [{ loc: '3708', name: 'Cinthya Armedariz', email: 'u02@meridian.test', roleHint: 'gm' }] });
     const row = roster.find(r => r.name === 'Someone Else');
     expect(row.domainEmail).toBe(null);
     expect(row.preferredEmail).toBe('someone@example.com');
@@ -136,8 +136,8 @@ describe('buildEligibleRoster -- domain email preference (owner ask, 2026-12-06;
 
   it('name matching is case/whitespace-insensitive, same normalization as the existing rosterByName match', () => {
     const profiles = [{ id: 'u3', name: '  cinthya ARMEDARIZ  ', role: 'gm', accessible_locs: ['3708'] }];
-    const roster = buildEligibleRoster({ profiles, orgEmails: [{ loc: '3708', name: 'Cinthya Armedariz', email: 'Cinthya@mcdok.com', roleHint: 'gm' }] });
-    expect(roster[0].domainEmail).toBe('Cinthya@mcdok.com');
+    const roster = buildEligibleRoster({ profiles, orgEmails: [{ loc: '3708', name: 'Cinthya Armedariz', email: 'u02@meridian.test', roleHint: 'gm' }] });
+    expect(roster[0].domainEmail).toBe('u02@meridian.test');
   });
 
   it('no orgEmails at all (the directory has never been uploaded) never breaks resolution -- preferredEmail is just the ordinary email', () => {

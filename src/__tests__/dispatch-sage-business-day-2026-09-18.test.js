@@ -11,28 +11,35 @@
 // against the old new Date().toISOString() code (which would print the calendar date, one day
 // ahead of the business date, for the 2am case below).
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { buildSystemPrompt } from '../views/sage.js';
+import { buildSystemPrompt as buildServerPrompt } from '../../supabase/functions/sage-chat/system-prompt.js';
+import { businessDateChicago } from '../../supabase/functions/sage-chat/scope.js';
+// 2026-12-15: the prompt (and its "Today:" line) is built on the server, in America/Chicago -- the
+// district's one timezone -- not from the browser's clock. Same assertions, now through the server path
+// exactly as index.ts calls it: buildSystemPrompt({ today: businessDateChicago(), ... }).
+const buildSystemPrompt = () => buildServerPrompt({
+  mode: 'chat', today: businessDateChicago(), scope: { role: 'owner', restricted: false, allowed: null, name: '' },
+});
 
 afterEach(() => { vi.useRealTimers(); });
 
 describe('SAGE system prompt -- business-day-aware "today" (4am ABC cutover)', () => {
   it('at 2am local, "Today:" reports the PREVIOUS calendar day (still the prior business day)', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-09-18T02:00:00'));
-    const prompt = buildSystemPrompt({ loaded: false }, [], []);
+    vi.setSystemTime(new Date('2026-09-18T07:00:00Z')); // 02:00 CDT
+    const prompt = buildSystemPrompt();
     expect(prompt).toContain('Today: 2026-09-17');
     expect(prompt).not.toContain('Today: 2026-09-18');
   });
 
   it('at 5am local (past the cutover), "Today:" reports the current calendar day', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-09-18T05:00:00'));
-    const prompt = buildSystemPrompt({ loaded: false }, [], []);
+    vi.setSystemTime(new Date('2026-09-18T10:00:00Z')); // 05:00 CDT
+    const prompt = buildSystemPrompt();
     expect(prompt).toContain('Today: 2026-09-18');
   });
 
   it('explains the 4am->4am business-day boundary so SAGE reasons about early-morning hours correctly', () => {
-    const prompt = buildSystemPrompt({ loaded: false }, [], []);
+    const prompt = buildSystemPrompt();
     expect(prompt).toMatch(/4:00am\s*->\s*4:00am|4:00am to 4:00am/);
     expect(prompt).toContain('BUSINESS DAY');
   });

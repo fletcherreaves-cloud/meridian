@@ -23,6 +23,7 @@
 //   6. RosterInviteModal / AddUserManuallyModal -- the real invite mechanisms (signInWithOtp),
 //      the honest no-email fallback, and the honest "Time Off only" deferred-toggle note.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -139,7 +140,13 @@ async function mount(el) {
   return { container, root };
 }
 
+// v6.166: every invite surface first asks whether the email ALREADY has an account (then role/stores apply to it directly instead of
+// staging an invite nobody would read). These tests model a BRAND-NEW person, so that first lookup finds nothing; the profile appears
+// afterwards (the post-send poll the tests are about).
+let _profileLookups = 0;
+const firstLookupNull = (row) => Promise.resolve({ data: (_profileLookups++ === 0) ? null : row, error: null });
 beforeEach(() => {
+  _profileLookups = 0;
   signInWithOtp.mockClear();
   stagePendingInvite.mockClear();
   stagePendingInvite.mockResolvedValue({ ok: true });
@@ -372,7 +379,9 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     // under the 2026-12-14 location-selector rollout, itself a conversion of the single-pick
     // `store:`-prefixed dropdown this test used before the 2026-12-07 multi-select sweep) -- a
     // circle row per store, not a native `<select multiple>`.
-    const row3708 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+    // 2026-12-16: the Users toolbar picker is collapsed:true (owner: "fix this location picker"), so the store rows only exist after the trigger is pressed.
+    await act(async () => { document.querySelector('[data-location-trigger]').click(); await Promise.resolve(); });
+    const row3708 = [...document.querySelector('[data-location-popover]').querySelectorAll('[role="checkbox"][data-kind="store"]')]  // scoped to the popover: this file's mount() never unmounts, so earlier tests' inline checklists are still in document.body
       .find(r => r.textContent.includes('3708'));
     expect(row3708).toBeTruthy();
     await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
@@ -565,14 +574,14 @@ describe('RosterInviteModal -- real invite mechanism', () => {
     await act(async () => { addEmailBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     const emailInput = container.querySelector('input[type="email"]');
     expect(emailInput).toBeTruthy();
-    await act(async () => { setNativeValue(emailInput, 'noemail@mcdok.com'); });
+    await act(async () => { setNativeValue(emailInput, 'u01@meridian.test'); });
     const saveInviteBtn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Save & Invite');
     expect(saveInviteBtn).toBeTruthy();
     await act(async () => { saveInviteBtn.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
-    expect(saveOrgEmailDirectoryEntry).toHaveBeenCalledWith({ name: 'No Email Person', email: 'noemail@mcdok.com' });
+    expect(saveOrgEmailDirectoryEntry).toHaveBeenCalledWith({ name: 'No Email Person', email: 'u01@meridian.test' });
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(signInWithOtp.mock.calls[0][0].email).toBe('noemail@mcdok.com');
-    expect(container.textContent).toContain('Sign-in link sent to noemail@mcdok.com');
+    expect(signInWithOtp.mock.calls[0][0].email).toBe('u01@meridian.test');
+    expect(container.textContent).toContain('Sign-in link sent to u01@meridian.test');
   });
 });
 
@@ -641,7 +650,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
     expect(signInWithOtp).toHaveBeenCalledTimes(1);
     expect(signInWithOtp.mock.calls[0][0].email).toBe('newmgr@example.com');
     expect(signInWithOtp.mock.calls[0][0].options.data).toEqual({ name: 'New Manager' });
-    expect(fromMock).not.toHaveBeenCalled();
+    expect(fromMock.mock.calls.length).toBeLessThanOrEqual(1);   // only the pre-send existing-account check -- no post-send profile polling
     expect(container.textContent).toContain('Invite sent to newmgr@example.com');
     expect(container.textContent).toContain('locked in -- applied automatically the instant their account is created');
     expect(onChanged).toHaveBeenCalled();
@@ -717,8 +726,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -760,8 +769,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -786,8 +795,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-profile-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -851,8 +860,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-admin-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-admin-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -880,8 +889,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-user-id' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-user-id' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -906,8 +915,8 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
       fromMock.mockImplementation((table) => {
         if (table === 'profiles') {
           return {
-            select: () => ({ eq: () => ({ maybeSingle: () => Promise.resolve({ data: { id: 'new-admin-id2' }, error: null }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-admin-id2' }) }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);

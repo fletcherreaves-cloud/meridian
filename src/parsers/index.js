@@ -435,6 +435,54 @@ function parseLaborData(wb,sheet,defaultDateOverride){
   return rows;
 }
 
+
+// ── Operations Report SALES sheet -> ops_sales_daily (2026-12-15, owner: "lots of great data there to be
+// saved and used"). parseLaborData also reads this sheet but (a) with the single-row header, so on the
+// real two-row-header sheet (group labels on row 1, field names on row 2) every named column resolved to
+// -1 and its sales/GC read 0, and (b) it feeds the MANUAL-only laborRows stream, which nothing persisted
+// for post-Nov-17 days. This parser keeps the sheet's own numbers exactly, nulls (never 0) what is absent,
+// and is DAILY-ONLY: a period-summary sheet (no Date column) returns [] -- the same guard
+// opsReportIsDaily applies, so a period total can never be stored as one day.
+// Fields: Product Sales + All Net Sales + STW GC with their LY columns (the report's own LY basis), and
+// per channel (breakfast / drive-thru / McDelivery / eat-in / kiosk / in-store / front counter / MOP /
+// takeout) sales, sales LY, GC, GC LY. +/- columns are derivable and not stored. Header matching is EXACT
+// (normalised), never substring, so 'DT Sales' cannot land on 'DT Sales LY'.
+const OPS_SALES_CHANNELS=[
+  ['bf','Breakfast All Net Sales','Breakfast GC'],['dt','DT Sales','DT GC'],['deliv','McDelivery Net Sales','McDelivery GC'],
+  ['eatIn','Eat in Sales','Eat in GC'],['kiosk','Kiosk All Net Sales','Kiosk GC'],['inStore','In-Store All Net Sales','In-Store GC'],
+  ['fc','FC All Net Sales','FC GC'],['mop','MOP Sales','MOP GC'],['takeout','Takeout Sales','Takeout GC']];
+function parseOpsSalesData(wb,sheet,defaultDateOverride){
+  const names=(wb&&wb.SheetNames)||[];
+  sheet=sheet||names.find(s=>/^sales(\s|$)/i.test(String(s)));
+  if(!sheet||!wb.Sheets[sheet])return [];
+  const raw=parseRaw(wb,sheet),hi=autoHdrRow(raw),h=mergeSubHeaderRow(raw,hi);
+  const norm=x=>String(x==null?'':x).replace(/[\u00a0\u2009\u202f\u2060]/g,' ').replace(/\s+/g,' ').trim().toLowerCase();
+  const col=name=>{const t=norm(name);for(let i=0;i<h.length;i++)if(norm(h[i])===t)return i;return -1;};
+  const cLoc=col('Loc'),cDate=Math.max(col('Business Date'),col('Date'));
+  if(cLoc<0||cDate<0)return [];                                   // no per-day Date column = period summary: refuse
+  const n=v=>{if(v==null||v==='')return null;const x=typeof v==='number'?v:parseFloat(String(v).replace(/[$,]/g,''));return Number.isFinite(x)?x:null;};
+  const C={ans:col('All Net Sales'),ansLY:col('All Net Sales LY'),prod:col('Product Sales'),prodLY:col('Product Sales LY'),
+    gc:col('STW GC'),gcLY:col('STW GC LY'),chk:col('Average Check'),chkLY:col('Average Check LY')};
+  const ch=OPS_SALES_CHANNELS.map(([k,sName,gName])=>({k,s:col(sName),sLY:col(sName+' LY'),g:col(gName),gLY:col(gName+' LY')}));
+  const rows=[];
+  for(let i=hi+1;i<raw.length;i++){
+    const r=raw[i];if(!r)continue;
+    // A CLOSED store's Loc cell is decorated -- measured on the owner's real Nov export: "18213 (Closed) (18213)" --
+    // so accept "<digits>" optionally followed by a parenthesised label. Skips the sub-header row and the "Total" row.
+    const lm=String(r[cLoc]==null?'':r[cLoc]).trim().match(/^(\d+)(?:\s*\(.*)?$/);if(!lm)continue;
+    const loc=lm[1];
+    const dt=parseXLDate(r[cDate]);if(!dt)continue;
+    const o={loc:String(+loc),date:dt,
+      allNetSales:n(r[C.ans]),allNetSalesLY:n(r[C.ansLY]),productSales:n(r[C.prod]),productSalesLY:n(r[C.prodLY]),
+      stwGc:n(r[C.gc]),stwGcLY:n(r[C.gcLY]),avgCheck:n(r[C.chk]),avgCheckLY:n(r[C.chkLY])};
+    o.sales=o.productSales;o.gc=o.stwGc;       // metric-source aliases (the field names its sales/gc chains read)
+    for(const c of ch){o[c.k+'Sales']=n(r[c.s]);o[c.k+'SalesLY']=n(r[c.sLY]);o[c.k+'Gc']=n(r[c.g]);o[c.k+'GcLY']=n(r[c.gLY]);}
+    if(o.productSales==null&&o.allNetSales==null&&o.stwGc==null)continue;
+    rows.push(o);
+  }
+  return rows;
+}
+
 function parseOpsData(wb,sheet,defaultDateOverride){
   // Accept 'Service' (new Operations Report format) OR 'OpsData' (legacy)
   if(!sheet){
@@ -557,7 +605,7 @@ function parseCtrlData(wb,sheet,defaultDateOverride){
   const rows=[];
   for(let i=hi+1;i<raw.length;i++){
     const r=raw[i];if(!r)continue;
-    const loc=String(r[C.loc]||'').trim();if(!loc||!/^\d+$/.test(loc))continue;
+    const loc=opsLocCell(r[C.loc]);if(!loc)continue;
     const dt=C.date>=0?parseXLDate(r[C.date]):_summaryDate;if(!dt)continue;
     const pettyAmt=parseFloat(r[C.petty])||0;
     // Prefer Punched Labor % (2026-08-03 — was backwards; see the owner-verified C.actLabor
@@ -992,13 +1040,27 @@ function parse3PeaksSales(wb, sheet) {
 // Per-employee, per-register, per-date
 // FOB (Food Over Base) Parser
 // Sheet name: 'FOB' in Operations Report
+// A store cell on an Operations Report sheet is a bare number ("3708") -- except a CLOSED store, which QSRSoft prints decorated, measured on
+// the owner's real November export: "18213 (Closed) (18213)". Returns the digits of the store number or null. Added 2026-12-16: the
+// Controls and FOB parsers dropped (Controls) or MANGLED (FOB: every non-digit stripped -> "1821318213") that row, so a closed store's final
+// month never reached ctrl_rows / fob_rows even though the owner's workbook carries it (the Sales sheet parser already handled it).
+function opsLocCell(v) {
+  const m = String(v == null ? '' : v).trim().match(/^(\d+)(?:\s*\(.*)?$/);
+  return m ? m[1] : null;
+}
+
 function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   sheet = sheet || (wb.SheetNames||[]).find(s=>s.toLowerCase()==='fob'||s.toLowerCase().startsWith('fob '))||
           (wb.SheetNames||[]).find(s=>s.toLowerCase().includes('fob'))||'FOB';
   const raw = parseRaw(wb, sheet);
   if(!raw||!raw.length) return [];
   const hi  = autoHdrRow(raw);
-  const h   = raw[hi] || [];
+  // 2026-12-16: the Operations Report FOB sheet is a TWO-ROW header -- "Waste" is a merged group label over the two real columns
+  // "Comp Waste %" / "Raw Waste %" on the row below (measured on the owner's real Dec 1-14 export: Durant comp 0.0019 / raw 0.0012).
+  // Reading only the group row resolved both to -1, so every stored fob_rows.comp_waste / raw_waste is 0 and Targets vs Actual showed
+  // "No data" for them (fob-reference.js's district-wide-zero guard was a symptom patch for exactly this). mergeSubHeaderRow is the
+  // same merge the Sales/Controls/Service parsers already use; a legacy single-row FOB sheet (a store number on the next row) is untouched.
+  const h   = mergeSubHeaderRow(raw, hi);
   const fc  = (...args) => findCol(h, ...args);
 
   // Detect period-summary format: Operations Report summary has no Business Date column.
@@ -1067,7 +1129,7 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   const rows=[];
   for(let ri=hi+1;ri<raw.length;ri++){
     const row=raw[ri];if(!row||row.every(v=>v==null||v===''))continue;
-    const locRaw=String(row[C.loc]||'').trim().split('-')[0].trim().replace(/[^0-9]/g,'');
+    const locRaw=opsLocCell(row[C.loc])||String(row[C.loc]||'').trim().split('-')[0].trim().replace(/[^0-9]/g,'');
     if(!locRaw||isNaN(+locRaw))continue;
     const loc=String(+locRaw);
     const _rawDt=C.date>=0?parseXLDate(row[C.date]):_summaryDate;
@@ -2652,7 +2714,7 @@ function parseOrgStructureEmails(wb) {
 // benefit") ──────────────────────────────────────────────────────────────────────────────────
 // A second, much broader sheet the owner added to the SAME Organization Structure workbook (the
 // pre-existing "Locations" sheet above only carries the 3 named Operator/Supervisor/GM roles per
-// store). This one is a deduplicated directory of every @mcdok.com/@emeraldarches.com contact
+// store). This one is a deduplicated directory of every mcdok.com/emeraldarches.com work-domain contact
 // across several source distribution-list exports ("Batches Seen"), most of them staff who are
 // NOT one of those 3 roles -- office/maintenance/IT/supervisory people with no per-store column
 // of their own. Feeds the SAME org_email_directory table as parseOrgStructureEmails, with a
@@ -3362,6 +3424,6 @@ function parsePeopleSkillsWb(wb){
   return parsePeopleSkills(parseRaw(wb, wb.SheetNames[0]));
 }
 
-export { parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
+export { opsLocCell, parseXLDate, findCol, fc, fcx, parseNum, autoHdrRow, parseRaw, parsePct, parseProjectionsFile, applyProjectionsToTargets, sniffSheetType, detectType, parseLaborData, parseOpsData, parseOpsSalesData, parseCtrlData, parseWeatherData, parseTargets, parseMonthlyTargets, parseYearlyTargets, parse3PeaksService, parse3PeaksSales, parseFOBData, parseRegisterAudit, parseShiftMgr, parseTrends, parseRecords, parseDARData, parsePMixData, validateTrend, autoDetectSheets, parseSalesLedger, parseDailyGlimpse, parseCashSheet, parseLaborExceptions, parseLaborExceptionsDetail, parseLifeLenzLabor, parseSMGVoicePDF, parseVoiceDaypartPDF, parseSMGFullScale, opsReportIsDaily, parseMbiLaborAnalysis, parseMbiLaborAnalysisWb, parsePeopleSkills, parsePeopleSkillsWb, parseSkillJobs, parseOrgStructure, classifyOrgStructureImport, parseOrgStructureCountDays, parseOrgStructureTaxRates, parseOrgStructureEmails, parseOrgStructureContacts, detectUberEatsPayoutSummaryWorkbook, detectUberEatsOrderDetailWorkbook, parseUberEatsPayoutSummary, parseUberEatsOrderDetail, detectTaxDetailsWorkbook, parseTaxDetails, detectDeliveryTransactionsWorkbook, parseDeliveryTransactions, detectDoorDashDetailedTransactionsWorkbook, detectDoorDashPayoutSummaryWorkbook, detectDoorDashSimplifiedTransactionsWorkbook, detectDoorDashErrorChargesWorkbook, parseDoorDashDetailedTransactions, parseDoorDashPayoutSummary, detectLifelenzEmployeeRosterManual, parseLifelenzEmployeeRosterManual, ROSTER_MANUAL_ALLOWED_HEADERS };
 export { parseConversionEfficiencyPDF } from './conversion-efficiency.js';
 export { parseOilEfficiencyPDF } from './oil-efficiency.js';

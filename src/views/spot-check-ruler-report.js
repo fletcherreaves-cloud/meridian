@@ -13,7 +13,7 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, activeStoreLocs, lazyRoster } from '../constants.js';
 import { cycleCompliance, diffNewWrins } from '../engine/count-cycle.js';
 import { defaultPeriod, lastPeriods } from './eom-dashboard.js';
 import { loadQsrOnHand } from '../lib/supabase.js';
@@ -22,7 +22,7 @@ import { SpotCheckRulerModal } from './spot-check-ruler-view.js';
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 
-const _allStores = Object.keys(STORE_NAMES).map(l => ({ loc: l }));
+const _allStores = lazyRoster(() => activeStoreLocs().map(l => ({ loc: l })));
 
 export function SpotCheckRulerReportPanel({ stores, onClose }) {
   const { useState, useEffect } = React;

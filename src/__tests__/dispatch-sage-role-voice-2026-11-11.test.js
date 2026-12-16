@@ -11,7 +11,14 @@
 // argument entirely before this change (and had none at all), so every assertion below fails
 // against the pre-fix 4-arg signature -- a real regression test, not a tautology.
 import { describe, it, expect } from 'vitest';
-import { buildSystemPrompt } from '../views/sage.js';
+import { buildSystemPrompt as buildServerPrompt, altitudeForRole as serverAltitude } from '../../supabase/functions/sage-chat/system-prompt.js';
+import { altitudeForRole } from '../engine/curated-home.js';
+import { KNOWN_ROLES } from '../../supabase/functions/sage-chat/scope.js';
+// 2026-12-15: server-built prompt. The role comes from the VERIFIED profile (index.ts -> deriveScope), never
+// from the request; this shim keeps the original call shape.
+const buildSystemPrompt = (_ds, _s, _d, _c, role) => buildServerPrompt({
+  mode: 'chat', today: '2026-12-15', scope: { role, restricted: false, allowed: null, name: '' },
+});
 
 const ds = { loaded: false };
 
@@ -35,6 +42,10 @@ describe('SAGE system prompt — role-voice addendum (task #132 Phase 1)', () =>
       expect(prompt).toContain('VP, Owner, or Admin thinking district-wide');
       expect(prompt).toContain('leading through supervisors');
     }
+  });
+
+  it('the server altitude map is the SAME mapping curated-home.js uses, for every role id (drift guard)', () => {
+    for (const r of [...KNOWN_ROLES, 'unknown', undefined]) expect(serverAltitude(r)).toBe(altitudeForRole(r));
   });
 
   it('falls back to the store (most conservative) voice for an unknown/missing role', () => {

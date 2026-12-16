@@ -1,6 +1,10 @@
 // @ts-nocheck
 import * as React from 'react';
+import { sendInviteLink } from '../lib/invite-send.js';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
+import { realLocs, isNoStoresScope, locsToPersist } from '../engine/accessible-locs.js';
+import { ADMIN_USER_PROFILE_COLUMNS } from '../lib/profile-columns.js';
+import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { LocationSelector, locationSelectorLocs, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
 import {
@@ -12,12 +16,15 @@ import {
   resolvePanelOverride, canSeePanel,
   savePresetSnapshot, getPresetSnapshot, clearPresetSnapshot,
   pushPresetSnapshotToSupabase, syncPresetSnapshotFromSupabase,
+  usesBundles,
 } from '../engine/permissions.js';
-import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
+import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, ROLE_PENDING_BUNDLES, BUNDLE_GATES } from '../engine/panel-bundles.js';
+import { withAlpha } from '../utils/fmt.js';
+import { PANELS, SECTIONS, PANEL_BY_ID, UNASSIGNED_SIGNUP_ROLE } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle } from '../components/PersonBadge.js';
-import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
 import {
   loadStaffAssignments, saveStaffAssignment, deleteStaffAssignment, setPrimaryStaffAssignment,
@@ -52,7 +59,7 @@ const inputStyle = {
 
 // Module-level, computed once -- same convention time-off.js's own ALL_LOCS/_locTree use, for the
 // same LocationSelector/locationSelectorLocs pairing (Invite form's Store scope field below).
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const ALL_LOCS_TREE = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 
 // Panels a per-user/per-role override list can cover -- same filter RolesTab's own panel-access
@@ -128,11 +135,12 @@ function UserPanelAccessModal({ user, orgRoles, onClose }) {
     setApplyingLockdown(true); setLockdownMsg('');
     try {
       const rows = buildTimeOffOnlyOverrideRows(user.id, { note: 'Applied via Admin > Users > 🧩 Panel Access' });
-      const { error } = await savePanelAccessOverridesBatch(supabase, rows);
+      const res = await savePanelAccessOverridesBatch(supabase, rows);
+      const { error } = res;
       if (error) { setLockdownMsg(`Could not apply lockdown: ${error}`); return; }
       setPending({}); // any unsaved per-panel edits are superseded by the real written state
       reload();
-      setLockdownMsg(`Applied — ${rows.length} panel rules written.`);
+      setLockdownMsg(`Applied — ${rows.length} panel rules written.` + tenantNote(res));
     } finally {
       setApplyingLockdown(false);
     }
@@ -187,10 +195,11 @@ function UserPanelAccessModal({ user, orgRoles, onClose }) {
             if (error) throw new Error(error);
           }
         } else {
-          const { error } = await savePanelAccessOverride(supabase, {
+          const res = await savePanelAccessOverride(supabase, {
             scope_type: 'user', scope_id: user.id, panel_id: panelId, mode, note: null,
           });
-          if (error) throw new Error(error);
+          if (res.error) throw new Error(res.error);
+          if (res.tenantError) throw new Error(TENANT_ADOPT_FAIL_NOTE + res.tenantError);
         }
       }
       setPending({});
@@ -234,7 +243,7 @@ function UserPanelAccessModal({ user, orgRoles, onClose }) {
     div({ style: { fontSize: 11, color: TEXT3, lineHeight: 1.6, marginBottom: 14, padding: 10,
       background: S2, borderRadius: R, border: `1px solid ${BDR}` } },
       'Click a panel to cycle Inherit → Deny → Allow → Inherit. "Inherit" means this person sees ',
-      'exactly what their role (', user.role || 'manager', ') normally shows; "Deny"/"Allow" ',
+      'exactly what their role (', user.role || 'none assigned yet', ') normally shows; "Deny"/"Allow" ',
       'overrides that for this person specifically, regardless of role.'),
     // "🔒 Apply Time Off only lockdown" -- see the state/handler comment above for the full
     // reasoning. Shown for every user (not just ones created via the Time Off "App access"
@@ -356,12 +365,13 @@ export function UserProfileReportModal({ user, orgRoles, userRole, onClose }) {
   const locs = Array.isArray(user.accessible_locs) ? user.accessible_locs : null;
   let scopeLabel;
   if (user.role === 'admin' || user.role === 'owner') scopeLabel = 'All stores (role bypasses accessible_locs)';
+  else if (isNoStoresScope(locs)) scopeLabel = 'No stores assigned yet (zero-store sign-up)';
   else if (!locs || !locs.length) scopeLabel = 'All stores (no accessible_locs restriction set)';
   else {
-    const locSet = new Set(locs.map(String));
+    const locSet = new Set(realLocs(locs).map(String));
     const patchMatch = Object.entries(supervisorGroups()).find(([, patchLocs]) =>
       patchLocs.length === locSet.size && patchLocs.every(l => locSet.has(String(l))));
-    const names = locs.map(l => STORE_NAMES[l] || l);
+    const names = realLocs(locs).map(l => STORE_NAMES[l] || l);
     scopeLabel = (patchMatch ? `${patchMatch[0]}'s patch — ` : '') + names.join(', ');
   }
 
@@ -499,15 +509,14 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
   const [editingPerson, setEditingPerson] = useState({});
   const [savingPerson,  setSavingPerson]  = useState({});
   // Bulk Import (owner ask, live, 2026-12-08) -- see src/views/bulk-import.js's own header
-  // comment for the full design. `users` (this component's own state, already a raw `profiles.*`
-  // read) is reused directly for duplicate detection -- no second query.
+  // comment for the full design. `users` (this component's own state, the explicit ADMIN_USER_PROFILE_COLUMNS read -- never `profiles.*`, see profile-columns.js) is reused directly for duplicate detection -- no second query.
   const [bulkImportOpen, setBulkImportOpen] = useState(false);
 
   const loadUsers = useCallback(async () => {
     if (!supabase) { setLoading(false); return; }
     setLoading(true); setError('');
     const { data, error: err } = await supabase
-      .from('profiles').select('*').order('created_at', { ascending: false });
+      .from('profiles').select(ADMIN_USER_PROFILE_COLUMNS).order('created_at', { ascending: false });
     if (err) setError('Could not load users: ' + err.message);
     else setUsers(data || []);
     setLoading(false);
@@ -516,19 +525,31 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
   useEffect(() => { loadUsers(); }, [loadUsers]);
 
   const updateRole = async (userId, newRole) => {
-    const { error: err } = await supabase.from('profiles').update({ role: newRole }).eq('id', userId);
+    // A sign-up promoted out of the sign-up role keeps their zero-store marker (['__none__']) -- a real role with NO stores. Time Off's
+    // Role & Stores editor confirms that; this inline dropdown must too, instead of doing it silently.
+    const target = users.find(u => u.id === userId);
+    if (target && isNoStoresScope(target.accessible_locs) && newRole !== UNASSIGNED_SIGNUP_ROLE
+        && !(typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm('This person will have NO stores -- they will be able to sign in as ' + newRole + ' but see no store data until you assign stores. Change the role anyway?'))) {
+      return;
+    }
+    const { error: err, tenantError } = await updateProfileAsAdmin(supabase, userId, { role: newRole });
     if (err) { alert('Role update failed: ' + err.message); return; }
+    if (tenantError) alert(TENANT_ADOPT_FAIL_NOTE + tenantError);
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, role: newRole } : u));
   };
 
   const saveLocs = async (userId, locs) => {
     setSavingLocsFor(userId);
-    const { error: err } = await supabase.from('profiles')
-      .update({ accessible_locs: locs.length ? locs : null }).eq('id', userId);
+    // locsToPersist: never writes the zero-store sentinel next to real stores, and an EMPTY save for a zero-store person stays
+    // zero-store instead of silently becoming null (= ALL stores).
+    const persist = locsToPersist(locs, users.find(u => u.id === userId)?.accessible_locs);
+    const { error: err, tenantError } = await updateProfileAsAdmin(supabase, userId,
+      { accessible_locs: persist });
     setSavingLocsFor(null);
     if (err) { alert('Location update failed: ' + err.message); return; }
+    if (tenantError) alert(TENANT_ADOPT_FAIL_NOTE + tenantError);
     setUsers(prev => prev.map(u => u.id === userId
-      ? { ...u, accessible_locs: locs.length ? locs : null } : u));
+      ? { ...u, accessible_locs: persist } : u));
     setLocsModalUser(null);
   };
 
@@ -601,8 +622,10 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
           'No users yet. Send an invite above to get started.'),
       !loading&&!error&&users.map((user,idx) => {
         const roleObj   = sortedRoles.find(r=>r.id===user.role);
-        const locCount  = (user.accessible_locs||[]).length;
-        const locsDisplay = locCount === 1 ? STORE_NAMES[user.accessible_locs[0]] || user.accessible_locs[0]
+        const _realLocs = realLocs(user.accessible_locs) || [];
+        const locCount  = _realLocs.length;
+        const locsDisplay = isNoStoresScope(user.accessible_locs) ? '0 stores — none assigned yet'
+          : locCount === 1 ? STORE_NAMES[_realLocs[0]] || _realLocs[0]
           : locCount > 1 ? locCount + ' stores' : '';
         const isEditingPerson = editingPerson[user.id] !== undefined;
         const isSavingPerson  = savingPerson[user.id];
@@ -621,7 +644,7 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
               div({style:{minWidth:0}},
                 div({style:{fontWeight:600,fontSize:12,color:TEXT,
                   overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},
-                  user.name||user.email.split('@')[0]),
+                  user.name||String(user.email||'').split('@')[0]||'(unnamed)'),
                 div({style:{fontSize:10,color:TEXT3,
                   overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},user.email),
                 user.created_at&&div({style:{fontSize:9,color:TEXT3,marginTop:1}},
@@ -630,10 +653,14 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
               )
             )
           ),
-          sel({value:user.role||'manager',
-            onChange:e=>updateRole(user.id,e.target.value),
-            style:{padding:'5px 6px',background:SURF,border:`1px solid ${BDR}`,
+          // A NULL role is an uninvited sign-up nobody has assigned yet (RLS hardening D, 2026-12-16: profiles.role no longer defaults to
+          // 'manager'). It is shown as its own "No role yet" entry -- NOT as Manager, or picking Manager would never fire onChange --
+          // and picking any real role (Manager included) assigns it, adopting the tenant through updateProfileAsAdmin like every role write.
+          sel({value:user.role||'',
+            onChange:e=>{ if (e.target.value) updateRole(user.id,e.target.value); },
+            style:{padding:'5px 6px',background:SURF,border:`1px solid ${user.role?BDR:AMBER}`,
               borderRadius:R,color:TEXT,fontSize:11,cursor:'pointer',width:'100%'}},
+            !user.role && opt({value:'',key:'__no_role__'},'No role yet - assign one'),
             ...sortedRoles.map(r=>opt({value:r.id,key:r.id},r.label))
           ),
           user.role==='admin'
@@ -885,7 +912,16 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
     const emailTrim = email.trim();
     const accessLocs = locValue.level === 'all' ? null : locationSelectorLocs(locValue, ALL_LOCS_TREE);
 
-    const stageRes = await stagePendingInvite({
+    // An email that ALREADY has an account never reads a staged invite (handle_new_user() only runs on account creation), so
+    // the role/stores go straight onto that profile instead of into a pending_invites row nobody will ever consume.
+    const existing = await applyInviteToExistingProfile(supabase, emailTrim, {
+      role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null });
+    if (existing.existing && existing.error) {
+      setSaving(false);
+      setSendError(`Could not apply role/stores to their existing account (${existing.error.message}) — nothing was changed and no invite was sent.`);
+      return;
+    }
+    const stageRes = existing.existing ? { error: null } : await stagePendingInvite({
       email: emailTrim, role, accessibleLocs: accessLocs, positionTag: positionTag.trim() || null,
       accessType, grantAdmin, superAdmin,
     });
@@ -897,18 +933,18 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
 
     const redirectTo = window.location.origin +
       (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
-    const { error: err } = await supabase.auth.signInWithOtp({
-      email: emailTrim, options: { emailRedirectTo: redirectTo, data: name.trim() ? { name: name.trim() } : undefined },
-    });
+    const { error: err } = await sendInviteLink(supabase, emailTrim, { redirectTo, name: name.trim() });
     if (err) { setSaving(false); setSendError('Could not send invite: ' + err.message); return; }
 
     // Role/store/tag are already locked in atomically (handle_new_user()'s trigger). Time Off
     // only / Time Off Admin / Super Admin are NOT trigger-applied (panel-id/table knowledge lives
     // in JS, not SQL -- see buildTimeOffOnlyOverrideRows' own header comment) -- same short
     // post-send poll-then-write Time Off's own AddUserManuallyModal already uses.
-    let note = 'Role, store and position tag are locked in — no further action needed.';
+    let note = existing.existing
+      ? existing.note + tenantNote(existing)
+      : (existing.limitedViewNote || 'Role, store and position tag are locked in — no further action needed.');
     if (accessType === 'timeoff_only' || grantAdmin) {
-      await new Promise(r => setTimeout(r, 1500));
+      if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
       const { data: prof } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
       if (!prof?.id) {
         note += ' Their account hasn’t shown up here yet — apply ' +
@@ -917,16 +953,18 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
       } else {
         if (accessType === 'timeoff_only') {
           const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Added via Admin > Users invite wizard, Time Off only' });
-          const { error: overrideErr } = await savePanelAccessOverridesBatch(supabase, rows);
+          const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
+          const overrideErr = ovRes.error;
           note += overrideErr
             ? ` Time Off only lockdown could not be saved (${overrideErr}) — apply it from their Users row (🧩 Panel Access).`
-            : ` Time Off only lockdown applied (${rows.length} panel rules).`;
+            : ` Time Off only lockdown applied (${rows.length} panel rules).` + tenantNote(ovRes);
         }
         if (grantAdmin) {
-          const { error: grantErr } = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grRes = await grantTimeOffAdmin({ personId: prof.id, superAdmin });
+          const grantErr = grRes.error;
           note += grantErr
             ? ` Time Off Admin could not be granted automatically (${grantErr}).`
-            : superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.';
+            : (superAdmin ? ' Time Off Super Admin granted.' : ' Time Off Admin granted.') + tenantNote(grRes);
         }
       }
     }
@@ -1047,7 +1085,7 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
       step === 5 && div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
         h(Eyebrow, null, 'Step 5 of 5'),
         h(PageTitle, null, 'Review & confirm'),
-        div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Nothing is sent until you click Send Invite below. Everything here is locked in before their sign-in link goes out.'),
+        div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Nothing is sent until you click Send Invite below. The role, stores and tag are staged before the link goes out, and take effect when their account is first created (an existing account is updated directly, after a confirmation).'),
         div({ style: { background: S2, border: `1px solid ${BDR}`, borderRadius: R, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
           div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
             h(Avatar, { name: name || email, color: roleObj?.color, size: 34 }),
@@ -1080,12 +1118,14 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
 // stacking a patch add onto an existing single-store grant is additive, matching "not just
 // access to other stores but access to a whole patch."
 export function LocationsEditorModal({ user, saving, onClose, onSave }) {
-  const [selected, setSelected] = useState(() => new Set(user.accessible_locs || []));
+  // The zero-store sentinel is never a checkbox: it seeds an EMPTY selection (and saving empty keeps the person at zero stores).
+  const zeroStore = isNoStoresScope(user.accessible_locs);
+  const [selected, setSelected] = useState(() => new Set(realLocs(user.accessible_locs) || []));
   const [patchPick, setPatchPick] = useState('');
 
   const byState = React.useMemo(() => {
     const groups = {};
-    for (const loc of Object.keys(STORE_NAMES)) {
+    for (const loc of activeStoreLocs()) {
       const state = INV_ORG_COORDS[loc]?.state || 'Other';
       (groups[state] = groups[state] || []).push(loc);
     }
@@ -1112,7 +1152,7 @@ export function LocationsEditorModal({ user, saving, onClose, onSave }) {
     onClose, maxWidth: 560, scroll: true,
     footer: div({ style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' } },
       span({ style: { fontSize: 11, color: TEXT3 } },
-        selected.size ? selected.size + ' store' + (selected.size === 1 ? '' : 's') + ' selected' : 'No stores selected — blank means ALL stores'),
+        selected.size ? selected.size + ' store' + (selected.size === 1 ? '' : 's') + ' selected' : (zeroStore ? '0 stores selected — this person keeps no store access' : 'No stores selected — blank means ALL stores')),
       div({ style: { display: 'flex', gap: 8 } },
         btn({ onClick: onClose, style: { padding: '7px 14px', background: 'none', color: TEXT3, border: `1px solid ${BDR}`, borderRadius: R, fontSize: 12, cursor: 'pointer' } }, 'Cancel'),
         btn({ onClick: () => onSave([...selected]), disabled: saving,
@@ -1215,6 +1255,28 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
       return { ...r, disabledPanels };
     });
     persist(next);
+  };
+
+  // Panel bundles (card 2, 2026-12-15): a role on the bundle model has `enabledBundles`; a panel is
+  // visible only if one of them holds it. Toggling writes ONLY enabledBundles -- the role's old
+  // disabledPanels list is never touched, so "Back to the old per-panel list" is always one click.
+  const toggleBundle = (roleId, bundleId) => {
+    persist(orgRoles.map(r => {
+      if (r.id !== roleId) return r;
+      const cur = r.enabledBundles || [];
+      return { ...r, enabledBundles: cur.includes(bundleId) ? cur.filter(b => b !== bundleId) : [...cur, bundleId] };
+    }));
+  };
+  const switchRoleToBundles = (role) => {
+    const start = ROLE_DEFAULT_BUNDLES[role.id] || [];
+    if (!confirm('Switch "' + role.label + '" to panel bundles? Panels are then OFF until a bundle turns them on' +
+      (ROLE_DEFAULT_BUNDLES[role.id] ? ' (starting from the approved defaults for this role).' : ' (this custom role starts with no bundles, so it will see nothing until you pick some).') +
+      ' The old per-panel list is kept untouched, and you can switch back.')) return;
+    persist(orgRoles.map(r => r.id !== role.id ? r : { ...r, enabledBundles: [...start] }));
+  };
+  const switchRoleToLegacy = (role) => {
+    if (!confirm('Switch "' + role.label + '" back to the old per-panel list? Every panel not named in its old off-list becomes visible again.')) return;
+    persist(orgRoles.map(r => { if (r.id !== role.id) return r; const { enabledBundles, ...rest } = r; return rest; }));
   };
 
   // 5-tier RBAC preset (task #88 Stage 2, owner-approved 2026-12-06). This org's persisted role
@@ -1404,7 +1466,13 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
                   'Cancel')
               )
             : h(React.Fragment,null,
-                span({style:{fontWeight:600,fontSize:13,color:TEXT,flex:1}}, role.label),
+                div({style:{flex:1,minWidth:0}},
+                  span({style:{display:'block',fontWeight:600,fontSize:13,color:TEXT}}, role.label),
+                  // One-line role description (card 5(5), 2026-12-15). descriptionDraft = Claude's reading.
+                  role.description && div({style:{fontSize:10.5,color:TEXT3,marginTop:1,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'},
+                    title:role.description},
+                    role.description,
+                    role.descriptionDraft && span({style:{marginLeft:6,fontStyle:'italic',color:AMBER}}, '(Claude\u2019s reading \u2014 Fletcher to confirm)'))),
                 h(LevelBadge,{level:role.level}),
                 role.system && span({style:{fontSize:9,color:TEXT3,padding:'1px 5px',
                   borderRadius:4,border:`1px solid ${BDR}`,marginLeft:4}},'system'),
@@ -1473,10 +1541,38 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
           // toggles") -- a SEPARATE, finer-grained gate than the permission groups above: most
           // panels share a perm key with several siblings, so this can turn off one specific
           // panel for a role without touching the rest of that permission group.
-          role.level>1 && div({style:{marginTop:16,paddingTop:14,borderTop:`1px solid ${BDR}`}},
+          role.level>1 && usesBundles(role) && div({style:{marginTop:16,paddingTop:14,borderTop:`1px solid ${BDR}`}},
+            div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10,gap:8}},
+              div({style:{fontSize:11,color:TEXT3,lineHeight:1.5}},
+                '🧩 Panel access — panels are off until a bundle turns them on. This role sees a panel only if one of the bundles ticked below holds it; a panel in no bundle is admin/owner only. Per-person Allow/Deny overrides still apply on top.'),
+              fullAccess && btn({onClick:()=>switchRoleToLegacy(role),
+                style:{background:'none',border:`1px solid ${BDR}`,color:TEXT3,borderRadius:R,padding:'3px 8px',fontSize:10,cursor:'pointer',flexShrink:0}},
+                'Back to the old per-panel list')),
+            div({style:{display:'flex',flexDirection:'column',gap:6}},
+              ...PANEL_BUNDLES.map(b => {
+                const on = (role.enabledBundles||[]).includes(b.id);
+                return div({key:b.id, onClick:()=>toggleBundle(role.id,b.id),
+                  style:{display:'flex',alignItems:'flex-start',gap:8,padding:'6px 8px',borderRadius:R,cursor:'pointer',
+                    background:on?withAlpha(role.color,'11'):'transparent',border:`1px solid ${on?withAlpha(role.color,'33'):BDR}`}},
+                  div({style:{width:16,height:16,borderRadius:4,flexShrink:0,marginTop:1,background:on?role.color:'transparent',
+                    border:`1.5px solid ${on?role.color:BDR}`,display:'flex',alignItems:'center',justifyContent:'center',color:'#000',fontSize:10,fontWeight:700}}, on?'✓':''),
+                  div({style:{minWidth:0}},
+                    div({style:{fontSize:11.5,color:on?TEXT:TEXT2,fontWeight:600}}, b.id+' · '+b.label+' ('+b.panels.length+')'),
+                    div({style:{fontSize:10,color:TEXT3,lineHeight:1.4}}, b.panels.map(id=>PANEL_BY_ID[id]?.label||id).join(', '))));
+              })),
+            (ROLE_PENDING_BUNDLES[role.id]||[]).length>0 && div({style:{marginTop:10,fontSize:10.5,color:TEXT3,lineHeight:1.5}},
+              'Waiting on a gate (not turned on yet): ',
+              (ROLE_PENDING_BUNDLES[role.id]).map(x=>x.bundle+(x.only?' ('+x.only.join(', ')+' only)':'')+' ['+x.gate+']').join(' · '))),
+          role.level>1 && !usesBundles(role) && div({style:{marginTop:16,paddingTop:14,borderTop:`1px solid ${BDR}`}},
+            div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10,gap:8}},
+              div({style:{fontSize:11,color:TEXT3,lineHeight:1.5}},
+                '🧩 Panel access — this role is still on the old per-panel list (a panel is visible unless switched off here).'),
+              fullAccess && btn({onClick:()=>switchRoleToBundles(role),
+                style:{background:AMBER,border:'none',color:'#000',borderRadius:R,padding:'3px 8px',fontSize:10,fontWeight:700,cursor:'pointer',flexShrink:0}},
+                'Switch to panel bundles')),
             div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}},
               div({style:{fontSize:11,color:TEXT3}},
-                '🧩 Panel access — turn specific panels off for this role. Off by default means visible; nothing is hidden until toggled here.'),
+                'Turn specific panels off for this role.'),
               (role.disabledPanels||[]).length>0 && btn({
                 onClick:()=>persist(orgRoles.map(r=>r.id!==role.id?r:{...r,disabledPanels:[]})),
                 style:{background:'none',border:`1px solid ${BDR}`,color:TEXT3,
@@ -1585,7 +1681,7 @@ function OwnersTab({ onAction } = {}) {
     ? div({ style: { fontSize: 12, color: TEXT3 } }, 'No named grants — only the Admin/Owner/VP/DO role baseline currently applies.')
     : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, ...grantRows);
 
-  const pickerOptions = pickable.map(u => opt({ key: u.id, value: u.id }, nameFor(u) + ' (' + u.role + ')'));
+  const pickerOptions = pickable.map(u => opt({ key: u.id, value: u.id }, nameFor(u) + ' (' + (u.role || 'no role yet') + ')'));
 
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.5 } },
@@ -1905,7 +2001,7 @@ export function AssignmentsTab() {
       ? sel({value:newTarget,onChange:e=>setNewTarget(e.target.value),
           style:{...inputStyle,padding:'5px 6px',minWidth:160}},
           opt({value:''},'Select a store…'),
-          ...Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))
+          ...activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))
             .map(loc=>opt({value:loc,key:loc},STORE_NAMES[loc])))
       // A dropdown of knownPeople, not free text (owner report 2026-11-15: typed "supervisor
       // zukaar" into the old free-text box, following this field's own placeholder literally —

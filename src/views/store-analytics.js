@@ -17,6 +17,7 @@ import { TH, f$, fPct, fP, grade, fmtMoney, fmtCompact$ } from '../utils/fmt.js'
 import { supabase, withDarAutoFallback } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { AlertBanner } from '../components/PersonBadge.js';
+import { evaluateCashIntegrity } from '../engine/cash-integrity.js';
 import { metricSeries, metricDaily, metricAvg, metricRate, ensureLazyFill, isLazyFillPending, ensureLazyFillWide, isLazyFillWideLoaded, isLazyFillWideError } from '../engine/metric-source.js';
 import { matchedVsLY } from '../engine/vs-ly.js';
 import { computeVisitReadiness } from '../engine/visit-readiness.js';
@@ -2081,8 +2082,17 @@ function TabDigestRow({store, ds, settings, setTab}) {
           : 'Execution-driven, not the schedule';
       }
     }
-    return {target, actualPct, gapPP, shortVerdict};
-  }, [ds, loc, locS, t]);
+    // Duet third-check card 13(g), 2026-12-15 (Pauls Valley): this tile read '—' + "needs a complete pay
+    // week" while the Overview's own Labor % tile (the same `store.p.laborPct`, "6-wk avg") read 21.09% --
+    // two windows, only one of them labeled. When no complete pay week exists the tile now falls back to
+    // that SAME 6-week figure and says so; when one does exist it states which week it is. Either way the
+    // window is visible text, never implied.
+    const wkLabel = weekRange ? 'wk of ' + weekRange.s.toLocaleDateString('en-US', {month:'short', day:'numeric'}) : null;
+    let windowLabel = wkLabel, shown = actualPct;
+    if (shown == null && store.p && store.p.laborPct > 0) { shown = store.p.laborPct; windowLabel = '6-wk avg (no complete pay week yet)'; }
+    const shownGapPP = (shown!=null && target!=null) ? (shown-target)*100 : null;
+    return {target, actualPct: shown, gapPP: shownGapPP, shortVerdict, windowLabel};
+  }, [ds, loc, locS, t, store.p]);
 
   // 2b. Cash Controls -> cashcontrols. Cash O/S % vs target + gap, plus the worst of the 5
   // Controls drivers (CTRL_DRIVERS, imported from store-cockpit.js rather than re-listed here —
@@ -2092,7 +2102,12 @@ function TabDigestRow({store, ds, settings, setTab}) {
     if (!ds) return { cashOSPct: null, target: null, gapPP: null, worstLabel: null };
     const end = lastClosedBusinessDay();
     const range = { s: addD(end, -41), e: end };
-    const cashOSPct = metricRate(ds, loc, range, 'cashOSPct');
+    // Duet third-check card 2: the headline figure is the ONE shared cash-integrity verdict (30 days,
+    // dollar-weighted, Operations-Report-confirmed days first) — the same number every alert card and
+    // the cockpit tab read. It used to be metricRate over 6 weeks whose denominator leg was the
+    // paused qsr_cash_sheet only (Pauls Valley read -0.744% here while its own page said -0.040%).
+    const ci = evaluateCashIntegrity(ds, loc);
+    const cashOSPct = ci.pct;
     const target = t.tCashOSPct != null ? Number(t.tCashOSPct) : null;
     const gapPP = (cashOSPct != null && target != null) ? (cashOSPct - target) * 100 : null;
     const drivers = CTRL_DRIVERS.map(d => {
@@ -2102,7 +2117,7 @@ function TabDigestRow({store, ds, settings, setTab}) {
       return { label: d.label, deltaPP };
     }).sort((a, b) => (b.deltaPP ?? -999) - (a.deltaPP ?? -999));
     const worstLabel = (drivers[0] && drivers[0].deltaPP > 0) ? drivers[0].label : null;
-    return { cashOSPct, target, gapPP, worstLabel };
+    return { cashOSPct, target, gapPP, worstLabel, ci };
   }, [ds, loc, t]);
 
   // 3. Location Intelligence -> intelligence. Total Opp/Year — sum of the roadmap's dollarOpp.
@@ -2154,7 +2169,8 @@ function TabDigestRow({store, ds, settings, setTab}) {
       value: laborInfo.actualPct!=null ? fP(laborInfo.actualPct) : '—',
       detail: (laborInfo.target!=null ? 'target '+fP(laborInfo.target) : 'no target set')
         + (laborInfo.gapPP!=null ? ' · '+(laborInfo.gapPP>=0?'+':'')+laborInfo.gapPP.toFixed(2)+'pp' : '')
-        + (laborInfo.shortVerdict ? ' · '+laborInfo.shortVerdict : ' · needs a complete pay week'),
+        + (laborInfo.windowLabel ? ' · '+laborInfo.windowLabel : '')
+        + (laborInfo.shortVerdict ? ' · '+laborInfo.shortVerdict : (laborInfo.actualPct==null ? ' · needs a complete pay week' : '')),
       ok: laborInfo.actualPct!=null && laborInfo.target!=null && laborInfo.actualPct<=laborInfo.target*1.01,
       bad: laborInfo.actualPct!=null && laborInfo.target!=null && laborInfo.actualPct>laborInfo.target*1.03,
       onClick: () => setTab('laborsched'),
@@ -2162,11 +2178,12 @@ function TabDigestRow({store, ds, settings, setTab}) {
     digestTile({
       key:'cashcontrols', icon:'💵', label:'CASH CONTROLS',
       value: cashInfo.cashOSPct!=null ? fP(cashInfo.cashOSPct,3) : '—',
-      detail: (cashInfo.target!=null ? 'target '+fP(cashInfo.target,3) : 'no target set')
+      detail: 'last '+cashInfo.ci.windowDays+' days · '+(cashInfo.target!=null ? 'target '+fP(cashInfo.target,3) : 'no target set')+' · alert line 0.500%'
+        + (cashInfo.ci.level==='crit' ? ' · CRITICAL' : cashInfo.ci.level==='unconfirmed'||cashInfo.ci.level==='unverified' ? ' · unconfirmed' : '')
         + (cashInfo.gapPP!=null ? ' · '+(cashInfo.gapPP>=0?'+':'')+cashInfo.gapPP.toFixed(3)+'pp' : '')
         + (cashInfo.worstLabel ? ' · driver: '+cashInfo.worstLabel : ''),
-      ok: cashInfo.cashOSPct!=null && cashInfo.target!=null && Math.abs(cashInfo.cashOSPct - cashInfo.target) <= 0.001,
-      bad: cashInfo.cashOSPct!=null && cashInfo.target!=null && Math.abs(cashInfo.cashOSPct - cashInfo.target) > 0.005,
+      ok: cashInfo.cashOSPct!=null && cashInfo.ci.level==='ok' && (cashInfo.target==null || Math.abs(cashInfo.cashOSPct - cashInfo.target) <= 0.001),
+      bad: cashInfo.ci.level==='crit',
       onClick: () => setTab('cashcontrols'),
     }),
     digestTile({
@@ -2346,7 +2363,11 @@ function StoreDash({store, ds, settings, allStores, onBack, onNav, dateRange, us
     {l:'TPPH',          v:p.tpph>0?p.tpph.toFixed(2):'—',         s:'Target '+(t.tTpph||'—')+' · 6-wk avg',       c:p.tpph>0&&t.tTpph>0?(p.tpph>=t.tTpph?'#10b981':'#ef4444'):'#94a3b8', tag:kpiSpanTags.tpph},
     {l:'Labor %',       v:p.laborPct>0?fP(p.laborPct,2):'—',      s:'Target '+(resolveLaborTarget(t)?(resolveLaborTarget(t)*100).toFixed(2)+'%':'—')+' · 6-wk avg', c:laborColor(p.laborPct,resolveLaborTarget(t),settings).color, tag:kpiSpanTags.laborPct},
     {l:'T2W Trend',     v:p.t2w!=null?fPct(p.t2w,2):'—',            s:p.t2w!=null?'2-wk vs prior 2-wk avg (rolling)':'Insufficient data (need 3+ days each period)',              c:p.t2w!=null?(p.t2w>=0?'#10b981':'#ef4444'):'#94a3b8', tag:null},
-    {l:'Cash O/S',      v:(ds?.ctrlRows||[]).some(r=>r.loc===store.loc)?((p.cashOSPct||0)>=0?'+':'')+((p.cashOSPct||0)*100).toFixed(3)+'%':'—', s:'Target <0.10% · 6-wk avg · +over −short', c:Math.abs(p.cashOSPct||0)<.001?'#10b981':Math.abs(p.cashOSPct||0)<.003?'#f59e0b':'#ef4444', tag:kpiSpanTags.cashOSPct},
+    // Duet third-check card 2: same shared verdict as the Cash Controls tile/tab and every alert card
+    // (30 days, dollar-weighted, confirmed days first, 0.50% alert line). The old card read a 6-week
+    // mean of daily %s, graded green <0.10%/amber <0.30%, and only rendered when a MANUAL ctrlRows upload
+    // existed for the store — three different rules on one number.
+    {l:'Cash O/S',      v:(p._cashIntegrity&&p._cashIntegrity.pct!=null)?((p._cashIntegrity.pct>=0?'+':'')+(p._cashIntegrity.pct*100).toFixed(3)+'%'):'—', s:'Last 30 days · alert line 0.50% · +over −short'+((t.tCashOSPct!=null)?' · target '+(t.tCashOSPct*100).toFixed(3)+'%':''), c:!p._cashIntegrity||p._cashIntegrity.pct==null?'#94a3b8':p._cashIntegrity.level==='crit'?'#ef4444':p._cashIntegrity.level==='ok'?'#10b981':'#f59e0b', tag:kpiSpanTags.cashOSPct},
   ];
 
   // Model Health Score computation
@@ -2526,11 +2547,11 @@ function StoreDash({store, ds, settings, allStores, onBack, onNav, dateRange, us
            bad:p.tpph>0&&t.tTpph>0&&p.tpph<t.tTpph*.97,
            detail:'target '+(t.tTpph||'—')+' · 6-wk avg'},
           {icon:'💵',l:'Cash O/S',
-           v:(p.cashOSPct||0)===0?'—':(p.cashOSPct>=0?'+':'')+((p.cashOSPct||0)*100).toFixed(3)+'%',
-           ok:Math.abs(p.cashOSPct||0)<.001,
-           warn:Math.abs(p.cashOSPct||0)<.003,
-           bad:Math.abs(p.cashOSPct||0)>=.003,
-           detail:'target <0.10% · 6-wk avg'},
+           v:(!p._cashIntegrity||p._cashIntegrity.pct==null)?'—':(p._cashIntegrity.pct>=0?'+':'')+(p._cashIntegrity.pct*100).toFixed(3)+'%',
+           ok:!!p._cashIntegrity&&p._cashIntegrity.level==='ok',
+           warn:!!p._cashIntegrity&&(p._cashIntegrity.level==='unconfirmed'||p._cashIntegrity.level==='unverified'),
+           bad:!!p._cashIntegrity&&p._cashIntegrity.level==='crit',
+           detail:'alert line 0.50% · last 30 days'},
           {icon:'📊',l:'Ops Score',
            v:store.opsScore+'/100',
            ok:store.opsScore>=80,
@@ -3135,5 +3156,5 @@ function MultiStoreComparison({stores, ds, settings, onSelectStore, onClose}) {
   );
 }
 
-export { ShiftAnalysisTab, ModelComparisonPanel, RevenueIntelligence, RegisterAuditTab, StoreDash, StoreRecordsTab, MultiStoreComparison, RevealName, DaypartPaceCard };
+export { TabDigestRow, ShiftAnalysisTab, ModelComparisonPanel, RevenueIntelligence, RegisterAuditTab, StoreDash, StoreRecordsTab, MultiStoreComparison, RevealName, DaypartPaceCard };
 

@@ -27,6 +27,7 @@
 // same reasoning: these are still person names, and the tuning rationale (typo-tolerant, not
 // distinct-short-name-tolerant) applies identically to "duplicate human, two accounts" as it
 // does to "admin typed a name that's almost in the org chart."
+import { realLocs } from './accessible-locs.js';
 import { nameSimilarity, normalizePersonName, FUZZY_THRESHOLD } from './org-structure-match.js';
 
 export { nameSimilarity, normalizePersonName, FUZZY_THRESHOLD };
@@ -44,10 +45,12 @@ export function pairKey(idA, idB) {
 // nothing about whether they're the same person, and treating it as a match would make every
 // admin/owner/DO-tier pair of similarly-named people look corroborated.
 function sameStore(accessibleLocsA, accessibleLocsB) {
-  if (!Array.isArray(accessibleLocsA) || !accessibleLocsA.length) return false;
-  if (!Array.isArray(accessibleLocsB) || !accessibleLocsB.length) return false;
-  const setB = new Set(accessibleLocsB);
-  return accessibleLocsA.some(l => setB.has(l));
+  // The zero-store sentinel is not a store: two unassigned sign-ups do not "share" one.
+  const a = realLocs(accessibleLocsA), b = realLocs(accessibleLocsB);
+  if (!a || !a.length) return false;
+  if (!b || !b.length) return false;
+  const setB = new Set(b);
+  return a.some(l => setB.has(l));
 }
 
 // Second corroborating signal: "same LifeLenz person_key." profiles carry no person_key of

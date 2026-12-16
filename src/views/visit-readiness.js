@@ -7,7 +7,7 @@
 import * as React from 'react';
 import { computeVisitReadiness, analyzeGradedVisits, srcMeta, daysSince, activeVisitSuspension } from '../engine/visit-readiness.js';
 import { readinessReportHTML, readinessAuditCSV, reportFileBase, fmtMetric } from './visit-readiness-report.js';
-import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, sName, supervisorGroups, activeStoreLocs } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
@@ -740,7 +740,7 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
     // cross-state/cross-patch combination has no single token to encode it as.
     if (locScope.level === 'multi') return (locScope.ids || []).map(l => String(l).replace(/^0+/, ''));
     if (String(scope).startsWith('grp:')) return (groups[scope.slice(4)] || []).map(l => String(l).replace(/^0+/, ''));
-    return Object.keys(STORE_NAMES).filter(l =>
+    return activeStoreLocs().filter(l =>
       scope === 'all' ? true : scope === 'ok' ? (INV_ORG_COORDS[l] || {}).state === 'OK'
         : scope === 'fl' ? (INV_ORG_COORDS[l] || {}).state === 'FL' : l === scope);
   }, [scope, groups, locScope]);
@@ -781,7 +781,7 @@ export function VisitReadinessPanel({ ds, onClose, initialScope }) {
   },
     // ── Scope + report options ──
     h('div', { style: { padding: '0 0 10px', borderBottom: '.5px solid var(--bdr)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-      h(LocationSelector, { stores: Object.keys(STORE_NAMES).map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locScope, onChange: setLocScope, mode: 'full', variant: 'checklist', multi: true }),
+      h(LocationSelector, { stores: activeStoreLocs().map(l => ({ loc: l })), invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: locScope, onChange: setLocScope, mode: 'full', variant: 'checklist', multi: true }),
       h('span', { style: { fontSize: 9.5, color: 'var(--text3)' } }, scopeLabel + ' · ' + (res.stores || []).length + ' with data'),
       h('span', { style: { flex: 1 } })),
 

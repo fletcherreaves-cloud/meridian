@@ -333,7 +333,7 @@ export function BullseyeTile({ stores, onOpenStore }) {
     div({ style: { display: 'flex', alignItems: 'center', gap: 6, padding: '8px 12px', background: 'var(--surf2)', borderBottom: '.5px solid var(--bdr)' } },
       span(null, '🎯'),
       span({ style: { fontSize: '11px', fontWeight: 700, color: 'var(--text)', flex: 1 } }, 'Bullseye'),
-      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'distribution vs target, not a lookup — see Leaderboard for that'),
+      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'distribution vs target, not a lookup — values are each store\'s trailing ~6-wk average (a single day can differ a lot) — see Leaderboard for that'),
     ),
     div({ style: { padding: '10px 12px' } },
       // Metric tabs — same visual convention as the Leaderboard's own metric pills.
@@ -445,7 +445,7 @@ export function BullseyeTile({ stores, onOpenStore }) {
           div({ style: { fontWeight: 700, color: 'var(--text)', marginBottom: 2 } }, hovered.name + ' (' + hovered.loc + ')'),
           div({ style: { color: bandColor(hovered.band) } }, bandLabel(hovered.band)),
           div({ style: { color: 'var(--text2)' } },
-            metric.label + ': ' + (hovered.value != null ? metric.fmt(hovered.value) : '—') +
+            metric.label + ' (6-wk avg): ' + (hovered.value != null ? metric.fmt(hovered.value) : '—') +
             '  ·  Target: ' + (hovered.target != null ? metric.fmt(hovered.target) : '—')),
           hovered.pct != null && div({ style: { color: 'var(--text2)' } },
             'Δ ' + (hovered.pct >= 0 ? '+' : '') + (hovered.pct * 100).toFixed(1) + '%' +

@@ -38,6 +38,8 @@ import {
   supabase, stagePendingInvite, loadPendingInvites, loadOrgEmailDirectory, savePanelAccessOverridesBatch,
   markPendingInviteSent,
 } from '../lib/supabase.js';
+import { sendInviteLink } from '../lib/invite-send.js';
+import { updateProfileAsAdmin, applyInviteToExistingProfile, tenantNote, TENANT_ADOPT_FAIL_NOTE } from '../lib/profile-tenant.js';
 import { DEFAULT_ROLES, buildTimeOffOnlyOverrideRows } from '../engine/permissions.js';
 import {
   parseInviteCsv, classifySeedRow, buildProfileEmailMap, buildPendingEmailMap,
@@ -46,7 +48,7 @@ import {
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills } from '../components/PersonBadge.js';
 import { ModalShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, useCustomLocationGroups } from '../components/PanelControls.js';
-import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { exportReportCSV } from '../utils/report-export.js';
 
 const h = React.createElement;
@@ -81,7 +83,7 @@ function clearDraft() {
   try { localStorage.removeItem(DRAFT_KEY); } catch {}
 }
 
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const _locTree = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 
 // row.key is usually a raw email address ("new@example.com") -- fine as a React `key` or an HTML
@@ -331,12 +333,23 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       if (status === 'noop') { next[i] = { ...row, stageStatus: 'skipped', stageError: null }; skipped++; continue; }
       const accessibleLocs = desiredLocsFor(row.storeScope, row.locs);
       if (row.matchType === 'profile') {
-        const { error } = await supabase.from('profiles').update({
+        const { error: upErr, tenantError } = await updateProfileAsAdmin(supabase, row.existing.id, {
           role: row.role, accessible_locs: accessibleLocs, position_tag: row.positionTag || null,
-        }).eq('id', row.existing.id);
+        });
+        const error = upErr || (tenantError ? { message: TENANT_ADOPT_FAIL_NOTE + tenantError } : null);
         next[i] = error ? { ...row, stageStatus: 'error', stageError: error.message } : { ...row, stageStatus: 'updated', stageError: null };
         error ? failed++ : updated++;
       } else {
+        // The profile map the row was classified against can be stale or miss an email-case variant: ask the database. An
+        // email that already has an account never reads a staged invite, so it is updated directly instead.
+        const ex = await applyInviteToExistingProfile(supabase, row.email, {
+          role: row.role, accessibleLocs, positionTag: row.positionTag || null });
+        if (ex.existing) {
+          const err = ex.error ? ex.error.message : (ex.tenantError ? TENANT_ADOPT_FAIL_NOTE + ex.tenantError : null);
+          next[i] = err ? { ...row, stageStatus: 'error', stageError: err } : { ...row, stageStatus: 'updated', stageError: null };
+          err ? failed++ : updated++;
+          continue;
+        }
         const res = await stagePendingInvite({
           email: row.email, role: row.role, accessibleLocs, positionTag: row.positionTag || null,
           accessType: row.accessType, createdBy,
@@ -353,8 +366,12 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
   }
 
   // ── Send in waves ──────────────────────────────────────────────────────────
-  const readyToSend = useMemo(() => pendingInvites.filter(p => !p.consumedAt), [pendingInvites]);
-  const alreadySent = useMemo(() => pendingInvites.filter(p => p.consumedAt), [pendingInvites]);
+  // The server-side account creation (invite-ensure-user) consumes the staged row BEFORE the sign-in link is emailed. If the link send then
+  // fails (mail error, rate limit) the row is already consumed and would drop into "Already sent" with no link ever sent -- so an email whose
+  // send failed in this session stays in the staged list until a send succeeds (review of #2491, 2026-12-16).
+  const [retryEmails, setRetryEmails] = useState(() => new Set());
+  const readyToSend = useMemo(() => pendingInvites.filter(p => !p.consumedAt || retryEmails.has(p.email)), [pendingInvites, retryEmails]);
+  const alreadySent = useMemo(() => pendingInvites.filter(p => p.consumedAt && !retryEmails.has(p.email)), [pendingInvites, retryEmails]);
 
   function toggleSend(email) {
     setSelectedSend(prev => { const n = new Set(prev); n.has(email) ? n.delete(email) : n.add(email); return n; });
@@ -367,10 +384,13 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
     for (const email of selectedSend) {
       const pend = readyToSend.find(p => p.email === email);
       const nameMatch = rows.find(r => r.email === email)?.name;
-      const { error } = await supabase.auth.signInWithOtp({
-        email, options: { emailRedirectTo: _redirectTo(), data: nameMatch ? { name: nameMatch } : undefined },
-      });
-      if (error) { msgs[email] = 'Could not send: ' + error.message; continue; }
+      const { error } = await sendInviteLink(supabase, email, { redirectTo: _redirectTo(), name: nameMatch });
+      if (error) {
+        msgs[email] = 'Could not send: ' + error.message + ' (the account may already exist -- it stays in this list so you can send the link again)';
+        setRetryEmails(prev => new Set(prev).add(email));
+        continue;
+      }
+      setRetryEmails(prev => { if (!prev.has(email)) return prev; const n = new Set(prev); n.delete(email); return n; });
       msgs[email] = 'Sign-in link sent.';
       await markPendingInviteSent(email); // so a reload mid-batch can't make this look un-sent
       if (pend?.accessType === 'timeoff_only') {
@@ -378,8 +398,9 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
         const { data: prof } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
         if (prof?.id) {
           const overrideRows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited via Bulk Import, Time Off only' });
-          const { error: ovErr } = await savePanelAccessOverridesBatch(supabase, overrideRows);
-          msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.';
+          const ovRes = await savePanelAccessOverridesBatch(supabase, overrideRows);
+          const ovErr = ovRes.error;
+          msgs[email] += ovErr ? ` Time Off only lockdown could not be saved (${ovErr}).` : ' Time Off only lockdown applied.' + tenantNote(ovRes);
         } else {
           msgs[email] += ' Their account hasn’t shown up here yet — apply “Time Off only” from their Users row once it appears.';
         }

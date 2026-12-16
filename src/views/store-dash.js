@@ -3,7 +3,7 @@ import * as React from 'react';
 import { Chart } from 'chart.js/auto';
 import { addD, addDR, dKey, fmtDI, sodOf } from '../utils/date.js';
 import { businessDate } from '../engine/swing-feed.js';
-import { DEFAULT_TARGETS, DOW_BASE, STORE_COORDS, STORE_NAMES, sName, sNameC, EVENT_TYPES, INV_ORG_COORDS, supervisorOf, supervisorGroups, getStoreOrg, operatorOf } from '../constants.js';
+import { DEFAULT_TARGETS, DOW_BASE, STORE_COORDS, STORE_NAMES, sName, sNameC, EVENT_TYPES, INV_ORG_COORDS, supervisorOf, supervisorGroups, getStoreOrg, operatorOf, activeStoreLocs } from '../constants.js';
 import { buildGroupSections, summarizeGroup, addLocationGroup, updateLocationGroup, removeLocationGroup } from '../engine/location-groups.js';
 import { LocationGroupPicker } from '../components/LocationGroupPicker.js';
 import { InfoIcon, fetchWx, getForecastWeather, gcCrossCheck, locRows, _wxCache } from '../engine/forecast.js';
@@ -14,12 +14,12 @@ import { metricAvg, metricRate, metricSeries as _msSeries, ensureLazyFill, ensur
 import { diagnoseMiss, lookupMissEvent, CauseLinks } from '../engine/why.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
-import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc, truncateAtWord, fmtCompact$ } from '../utils/fmt.js';
+import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc, fmtCompact$ } from '../utils/fmt.js';
 import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { lastPriceChangeByStore } from '../engine/price-events.js';
 import { TOL_METRICS, TOL_SPEC, tolValuesForLoc, tolFobMonthly, tolMergedTarget, tolStatus, TOL_STATUS_COLOR, TOL_STATUS_ICON } from '../engine/tolerance-status.js';
 import { aggregateAutoPeaks } from '../engine/daypart-peaks.js';
-import { worstStream, staleAgeText, STREAMS } from '../engine/stream-freshness.js';
+import { worstStream, staleSentence, STREAMS } from '../engine/stream-freshness.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { DateRangeControl, DATE_RANGE_PRESETS, isValidCustomRange, LocationSelector, buildLocationHierarchy, locationSelectorLocs } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
@@ -593,7 +593,7 @@ function ForecastRow({r, di, wi, tgt, ds, loc, settings, userEvents}) {
           // Multi-store picker
           div({style:{fontSize:'9px',color:'var(--text3)',marginBottom:3,fontWeight:600}},'Apply to stores:'),
           div({style:{display:'flex',flexWrap:'wrap',gap:2,maxHeight:60,overflowY:'auto',marginBottom:7}},
-            Object.keys(DEFAULT_TARGETS).map(l=>{
+            activeStoreLocs(Object.keys(DEFAULT_TARGETS)).map(l=>{
               const selected = tagLocs.includes(l);
               return btn({key:l,
                 style:{fontSize:'8px',padding:'1px 5px',borderRadius:3,cursor:'pointer',
@@ -1376,7 +1376,7 @@ function CtrlScorecard({store}) {
   // Ctrl rows: [label, 6wk_val, 2wk_val, 4wk_val, target, pass_fn, note]
   const groups = [
     {l:'CASH INTEGRITY', col:'rgba(239,68,68,.08)', bc:'rgba(239,68,68,.25)', tc:'var(--crit)', rows:[
-      ['Cash Over/Short %',  p.cashOSPct,  q2.cashOSPct,  q4.cashOSPct,  t.tCashOSPct||-.001, v=>Math.abs(v||0)<=.005, 'pct3', '>0.5% = immediate review'],
+      ['Cash Over/Short % (daily avg)',  p.cashOSPct,  q2.cashOSPct,  q4.cashOSPct,  t.tCashOSPct||-.001, v=>Math.abs(v||0)<=.005, 'pct3', (p._cashIntegrity&&p._cashIntegrity.pct!=null)?('Alert line 0.50% — last '+p._cashIntegrity.windowDays+' days read '+((p._cashIntegrity.pct>=0?'+':'')+(p._cashIntegrity.pct*100).toFixed(3))+'%'+(p._cashIntegrity.level==='crit'?' (CRITICAL)':p._cashIntegrity.level==='ok'?' (within line)':' (unconfirmed)')):'>0.5% = immediate review'],
       ['Drawer Opens/Day',   p.drawerOpens,q2.drawerOpens,q4.drawerOpens, t.tDrawer||50,      v=>v<=(t.tDrawer||50),   'num1', 'Excess opens = cash gap risk'],
     ]},
     {l:'POS INTEGRITY', col:'rgba(249,115,22,.08)', bc:'rgba(249,115,22,.25)', tc:'#fb923c', rows:[
@@ -1413,7 +1413,7 @@ function CtrlScorecard({store}) {
   // The row tuples carry values rather than field names, so this maps label → field once
   // instead of restructuring twenty tuples.
   const COV_FIELD = {
-    'Cash Over/Short %':'cashOSPct', 'Drawer Opens/Day':'drawerOpens',
+    'Cash Over/Short % (daily avg)':'cashOSPct', 'Drawer Opens/Day':'drawerOpens',
     'T-Red After %':'tRedAPct', 'T-Red Before %':'tRedBPct',
     'POS Overrings/Day':'posOverCnt', 'Manual Refund/Day':'manualRefAmt',
     'Cash Refund/Day':'cashRefCnt', 'Discount % Sales':'discPct',
@@ -1683,13 +1683,20 @@ function generatePlan(store, settings) {
   }
 
   // Cash O/S if elevated
-  if(Math.abs(p.cashOSPct||0)>.003) {
+  // Duet third-check card 2: graded off the SAME 30-day, dollar-weighted, Operations-Report-confirmed
+  // verdict (cash-integrity.js) every alert card uses — not a second copy of the 0.5% line on a 42-day
+  // mean. 'crit' → CRITICAL, 'unconfirmed'/'unverified' → HIGH (needs confirming), 'ok' → nothing; a
+  // hand-built `p` with no evaluator result keeps the old field.
+  const _cashCi=p._cashIntegrity;
+  const _cashPct=_cashCi&&_cashCi.pct!=null?_cashCi.pct:(p.cashOSPct||0);
+  const _cashRaise=_cashCi?(_cashCi.level==='crit'||_cashCi.level==='unconfirmed'||_cashCi.level==='unverified'):Math.abs(p.cashOSPct||0)>.003;
+  if(_cashRaise) {
     actions.push({
-      priority:Math.abs(p.cashOSPct||0)>.005?'CRITICAL':'HIGH', category:'Cash Integrity', icon:'🔒',
-      issue:`Cash Over/Short at ${((p.cashOSPct||0)*100).toFixed(2)}% of sales`,
-      target:'< 0.10% average',
-      gap:`${(Math.abs(p.cashOSPct||0)*100-.1).toFixed(2)}% above threshold`,
-      cost:`~$${Math.round(Math.abs(p.cashOSPct||0)*(p.laborPct>0?120000:80000))}/yr estimated exposure`,
+      priority:(_cashCi?_cashCi.level==='crit':Math.abs(p.cashOSPct||0)>.005)?'CRITICAL':'HIGH', category:'Cash Integrity', icon:'🔒',
+      issue:`Cash Over/Short at ${(_cashPct*100).toFixed(2)}% of sales${_cashCi&&_cashCi.windowDays?` over the last ${_cashCi.windowDays} days`:''}`,
+      target:'Within the 0.50% alert line',
+      gap:`${Math.max(0,Math.abs(_cashPct)*100-.5).toFixed(2)}% over the alert line`,
+      cost:`~$${Math.round(Math.abs(_cashPct)*(p.laborPct>0?120000:80000))}/yr estimated exposure`,
       steps:[
         'Pull register-level report for last 30 days — identify which drawers/shifts are driving variance',
         'Compare deposit slips to POS daily summary for each day in the period',
@@ -1700,7 +1707,7 @@ function generatePlan(store, settings) {
       week1:'Complete register audit review. Flag top 3 high-risk employees to supervisor.',
       week2:'Double-count protocol live on all shifts. Review first week results.',
       week3:'Compare O/S trend week-over-week. Hold individual coaching if still elevated.',
-      week4:'Target: < 0.10%. If not achieved, escalate to full video audit.'
+      week4:'Target: back inside the 0.50% alert line. If not achieved, escalate to full video audit.'
     });
   }
 
@@ -1712,7 +1719,9 @@ function generatePlan(store, settings) {
       issue:`OEPE at ${Math.round(p.oepe||0)}s vs ${t.tOepe}s target (+${gapSec}s)`,
       target:`≤ ${t.tOepe}s OEPE`,
       gap:`${gapSec} seconds above target`,
-      cost:`Est. ${Math.round(gapSec/30*4)} additional abandoned cars/peak hour`,
+      // Duet card 13(d): the invented "gap/30s x 4 abandoned cars per peak hour" estimate had no source; lost-car
+      // impact isn't measured (no line-abandonment feed), so say that instead of a made-up number.
+      cost:`Lost-car impact not measured yet (no line-abandonment data connected)`,
       steps:[
         'Time-study the window sequence: order → cashier → expo → delivery. Identify the longest dwell point.',
         'Review beverage staging — pre-positioned vs made-to-order at window is the single biggest OEPE lever',
@@ -2029,6 +2038,7 @@ function StoreCard({store, onSelect, priceChange}) {
   const crits = store.findings.filter(f=>f.t==='crit');
   const warns  = store.findings.filter(f=>f.t==='warn'||f.t==='watch');
   const topIssue = crits.length?crits[0]:warns[0];
+  const _issueTxt = topIssue?(topIssue.m||'').replace(/^(CRITICAL|WATCH|INTEGRITY ALERT)\s*—\s*/,''):'';
 
   const tileBdr = crits.length?'rgba(239,68,68,.25)':warns.length?'rgba(245,158,11,.2)':'var(--bdr)';
 
@@ -2089,7 +2099,7 @@ function StoreCard({store, onSelect, priceChange}) {
         // OEPE row
         div({style:{display:'flex',justifyContent:'space-between',alignItems:'baseline',
           fontSize:'9.5px',borderBottom:'.5px solid var(--bdr)',paddingBottom:3}},
-          span({style:{color:'var(--text3)'}},'OEPE'),
+          span({style:{color:'var(--text3)'},title:'Trailing ~6-week average (same figure as the store page and the Bullseye). A single day, like Today\'s Movers, can differ a lot.'},'OEPE · 6wk'),
           span({style:{fontFamily:'var(--mono)',fontWeight:700,
             color:metCol(p.oepe,t.tOepe,true)}},
             p.oepe>0?Math.round(p.oepe)+'s':'—')
@@ -2131,18 +2141,22 @@ function StoreCard({store, onSelect, priceChange}) {
           +(priceChange.meanStepPct!=null?', '+(priceChange.meanStepPct>=0?'+':'')+priceChange.meanStepPct.toFixed(1)+'%':'')+')')
       ),
 
-      // Critical/Watch flag (top issue, truncated)
+      // Critical/Watch flag (top issue -- full text wraps, see below)
       topIssue&&div({style:{
         fontSize:'7.5px',borderTop:'.5px solid var(--bdr)',paddingTop:4,marginTop:1,
         color:crits.length?'var(--crit)':'var(--warn)',
-        display:'flex',alignItems:'center',gap:3,overflow:'hidden'}},
+        display:'flex',alignItems:'flex-start',gap:3,overflow:'hidden'}},
         span(null,crits.length?'⚠':'●'),
         span({style:{fontWeight:600,flexShrink:0}},crits.length?'Critical':'Watch'),
-        // Item 9, UI/UX review 2026-12-15: was a bare `.slice(0,35)+'...'` — a hard character
-        // cut with no regard for word boundaries, so the alert text routinely ended mid-word.
-        // truncateAtWord (src/utils/fmt.js) cuts at the last space before the limit instead.
-        span({style:{color:'var(--text3)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},
-          ': '+truncateAtWord((topIssue.m||'').replace(/^(CRITICAL|WATCH|INTEGRITY ALERT)\s*—\s*/,''), 35))
+        // Item 9, UI/UX review 2026-12-15: was a bare `.slice(0,35)+'...'` (mid-word cut), then
+        // truncateAtWord at 35 -- still only ~35 chars, so "CASH INTEGRITY: Cash Over/Short..."
+        // never reached the actual finding (Duet third-check card 13(e)). Now the FULL text wraps on
+        // the card (clamped to 3 lines so one verbose alert can't stretch the grid) and the whole
+        // sentence is always in the hover/long-press tooltip. Text CONTENT is owned by the alert
+        // evaluators (pipeline.js buildBrief) -- this only changes how it is shown.
+        span({title:_issueTxt,style:{color:'var(--text3)',whiteSpace:'normal',overflow:'hidden',display:'-webkit-box',
+          WebkitLineClamp:3,WebkitBoxOrient:'vertical',lineHeight:1.35,minWidth:0}},
+          ': '+_issueTxt)
       )
     )
   );
@@ -2437,7 +2451,7 @@ function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
   // own key set can grow across a session as lazy-loaded fields land, which would change this
   // array's LENGTH and break React's hook-dependency contract.
   const worstAutoStream = React.useMemo(()=>ds&&ds.loaded?worstStream(ds):null,
-    [ds&&ds.loaded, ...STREAMS.map(s=>ds?.[s.dsField])]);
+    [ds&&ds.loaded, ds&&ds.streamsLoading, ...STREAMS.map(s=>ds?.[s.dsField])]);
   const dataStatusLabel = !ds||!ds.loaded ? 'Mock'
     : worstAutoStream?.severity==='crit' ? `Stale (${worstAutoStream.label})`
     : worstAutoStream?.severity==='warn' ? `Delayed (${worstAutoStream.label})`
@@ -2447,23 +2461,45 @@ function DistrictGrid({stores, ds, settings, userEvents, onSelectStore}) {
     : worstAutoStream?.severity==='warn' ? '#f59e0b'
     : '#10b981';
   const dataStatusTitle = worstAutoStream
-    ? `${worstAutoStream.label} is ${staleAgeText(worstAutoStream)} old — the worst of every auto-pulled/emailed stream this session has loaded. A deliberately paused stream (QSRSoft compliance pause) never counts as the worst here.`
+    ? `${worstAutoStream.label} ${staleSentence(worstAutoStream,'old')} — the worst of every auto-pulled/emailed stream this session has loaded. A deliberately paused stream (QSRSoft compliance pause) never counts as the worst here.`
     : (ds&&ds.loaded ? 'Every auto-pulled/emailed stream loaded this session is current (or deliberately paused, never a false "Live").' : '');
+
+  const _activeRegistry = activeStoreLocs(null,null,settings&&settings.storeLifecycle,settings&&settings.storeOpenDates);
+  const _loadedActive = activeStoreLocs((ds&&ds.storeIds)||[],null,settings&&settings.storeLifecycle,settings&&settings.storeOpenDates).filter(l=>_activeRegistry.includes(l));
+  const _notLoaded = _activeRegistry.filter(l=>!_loadedActive.includes(l));
 
   return div(null,
     // District summary bar
     div({style:{display:'flex',gap:8,padding:'8px 0 14px',flexWrap:'wrap',alignItems:'center'}},
-      [{l:'District Score',v:distScore+'/100',c:distScore>=80?'#10b981':distScore>=65?'#f59e0b':'#ef4444'},
-       {l:'Stores Loaded',v:(ds&&ds.storeIds?ds.storeIds.length:0)+'/'+Object.keys(STORE_NAMES).length,c:ds&&ds.loaded?'#10b981':'#94a3b8'},
-       {l:'Critical Findings',v:critCount,c:critCount>0?'#ef4444':'#10b981'},
-       {l:'Watch Flags',v:stores.reduce((a,s)=>a+s.findings.filter(f=>f.t==='warn'||f.t==='watch').length,0),c:'#f59e0b'},
+      // Card 4 (Duet third-check, 2026-12-15): this bar disagreed with Home -- District Score 51 vs "Overall
+      // District Health" 68/76, Critical 38 / Watch 61 vs the Patch Heatmap's 13/15. Diffed, they are
+      // DIFFERENT computations, not one wrong number: District Score = mean over stores of 0.6xOps +
+      // 0.4xControls (pipeline.js buildStore, trailing ~4-6wk); Home's Overall Health = the 5-metric
+      // District Pulse composite for the toolbar's date range; Critical/Watch here count FINDINGS (a store
+      // can carry several), the heatmap counts STORES by worst dimension. Same word, different unit and
+      // window -- so each tile now says which it is (sub-line + tooltip) rather than being forced equal.
+      [{l:'District Score',v:distScore+'/100',c:distScore>=80?'#10b981':distScore>=65?'#f59e0b':'#ef4444',
+       sub:'avg store score · Ops 60% + Controls 40% · trailing ~4-6 wk',
+       title:'Average of each store\'s Ops (60%) + Controls (40%) score over the trailing ~4-6 week rule window. Home\'s "Overall District Health" is a different measure: the 5-metric District Pulse vs target for the date range selected up top.'},
+       // Active-roster basis (Duet card 5): numerator = ACTIVE stores that have data (a closed store's
+       // history in ds.storeIds no longer counts), denominator = the active registry (27), and the
+       // tooltip names any active store with no data so "26/27" is never an unexplained gap.
+       {l:'Stores Loaded',v:_loadedActive.length+'/'+_activeRegistry.length,c:ds&&ds.loaded?'#10b981':'#94a3b8',
+        title:_notLoaded.length?('No data loaded yet for: '+_notLoaded.map(l=>sNameC(l)).join(', ')):'Every active store has data loaded.'},
+       {l:'Critical Findings',v:critCount,c:critCount>0?'#ef4444':'#10b981',
+        sub:'findings in '+stores.filter(s=>s.findings.some(f=>f.t==='crit')).length+' stores · trailing ~4-6 wk',
+        title:'Counts individual findings (one store can have several). The Patch Heatmap on Home counts STORES by their single worst dimension, so its numbers are smaller by design.'},
+       {l:'Watch Flags',v:stores.reduce((a,s)=>a+s.findings.filter(f=>f.t==='warn'||f.t==='watch').length,0),c:'#f59e0b',
+        sub:'flags in '+stores.filter(s=>s.findings.some(f=>f.t==='warn'||f.t==='watch')).length+' stores · trailing ~4-6 wk',
+        title:'Counts individual watch flags (one store can have several). The Patch Heatmap on Home counts STORES by their single worst dimension.'},
        {l:'Data Status',v:dataStatusLabel,c:dataStatusColor,title:dataStatusTitle,/* click removed — showDataStatus not implemented */},
       ].map((k,i)=>div({key:i,className:'kpi-card',
         style:{flex:1,minWidth:100,cursor:k.click?'pointer':'default',
           outline:k.click?'.5px solid var(--bdr)':'none'},
         onClick:k.click||undefined,title:k.click?'Click for details':(k.title||'')},
         div({className:'kpi-l'},k.l),
-        div({className:'kpi-v',style:{color:k.c,fontSize:'18px'}},k.v)
+        div({className:'kpi-v',style:{color:k.c,fontSize:'18px'}},k.v),
+        k.sub&&div({style:{fontSize:'8px',color:'var(--text3)',marginTop:2,lineHeight:1.3}},k.sub)
       ))
     ),
 
@@ -2753,7 +2789,7 @@ function RankingTab({stores, ds, settings, defaultMetric, onSelectStore}) {
       qual[loc]=lyQuality(ds,loc,DR);
     });
     return {gcVsLYMap:pct,gcLyQualityMap:qual};
-  },[stores,ds.laborRows,ds.qsrActSummaryRows,DR.s,DR.e]);
+  },[stores,ds.laborRows,ds.qsrActSummaryRows,ds.qsrActLyRows,DR.s,DR.e]);
 
   // Quick date presets for Rankings
   const DR_PRESETS=[
@@ -3113,7 +3149,7 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
   const mergedT = loc => tolMergedTarget(ds, loc, settings);
   const officialT = uM(()=>{
     if(selLoc==='all'){
-      const locs=Object.keys(DEFAULT_TARGETS);
+      const locs=activeStoreLocs(Object.keys(DEFAULT_TARGETS));
       const agg={};
       for(const key of ['tOepe','tPark','tKvst','tR2p','tTpph','tLabor','tCrewLabor','tFOBBase','tFOBTarget','tFOBTotal','tCompWaste','tRawWaste','tCondiment','tEmpFood','tStatLoss']){
         const vals=locs.map(l=>mergedT(l)[key]).filter(v=>v!=null&&v>0);
@@ -3127,7 +3163,7 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
   // ── Per-metric Smart + Current, computed through the tested v2 model ─────────
   const computed = uM(() => {
     if (!ds) return {};
-    const allLocs = Object.keys(DEFAULT_TARGETS);
+    const allLocs = activeStoreLocs(Object.keys(DEFAULT_TARGETS));
     const scopeLocs = selLoc === 'all' ? allLocs : [selLoc];
     const histMs = addDR(new Date(), -365).getTime();
     const l4wMs = addDR(new Date(), -28).getTime();
@@ -3216,7 +3252,7 @@ function UnifiedTargetsPanel({stores, ds, settings, onClose, embedded}) {
           style:{background:'var(--surf)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',
             color:'var(--text)',fontSize:'9.5px',padding:'3px 7px'}},
           h('option',{value:'all'},'All Stores (Avg)'),
-          Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l=>
+          activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l=>
             h('option',{key:l,value:l},sName(l))
           )
         ),
@@ -3336,7 +3372,7 @@ function MonthlyTargetManager({userTargets, mergedTargets, onUpdate, onClose, ds
     return months.reverse(); // newest first
   },[v2]);
 
-  const locs = ds ? ds.storeIds.filter(l=>/^\d+$/.test(l)) : Object.keys(DEFAULT_TARGETS);
+  const locs = ds ? activeStoreLocs(ds.storeIds.filter(l=>/^\d+$/.test(l))) : activeStoreLocs(Object.keys(DEFAULT_TARGETS));
   // Narrow-to-one-store/state/patch (dispatch 2026-12-06): this was a flat district-wide grid
   // with no search/filter at all -- same shared LocationSelector every other panel uses. Only
   // the rendered rows below are scoped; bulk actions (Export, Apply to Forecasts, coverage

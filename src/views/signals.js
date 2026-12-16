@@ -10,7 +10,7 @@ import { metricAvg, metricRate, metricSeries, ensureLazyFillWide } from '../engi
 import { lastClosedBusinessDay, businessDate } from '../engine/swing-feed.js';
 import { intradayPace } from '../engine/tracking-to-plan.js';
 import { oepeSeconds } from '../utils/oepe.js';
-import { STORE_NAMES, sName, getKB, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, sName, getKB, DEFAULT_TARGETS, INV_ORG_COORDS, activeStoreLocs } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { dKey } from '../utils/date.js';
 import { f$ } from '../utils/fmt.js';
@@ -461,7 +461,7 @@ export function SignalBuilder({ ds, onSave, existingDefs }) {
   // was cloud-pulled (qsrActSummaryRows/glimpseRows/ctrlRows/etc, all of which Signal Lab metrics
   // can read via metric-source.js's auto-first resolver). Same fix, same STORE_NAMES-based
   // pattern already used by this file's own `LOCS` (ParkOepeTab, ~line 2028).
-  const availLocs = uM(() => Object.keys(STORE_NAMES).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])), []);
+  const availLocs = uM(() => activeStoreLocs().sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])), []);
 
   const xMeta = xMetric ? findMetric(xMetric) : null;
   const yMeta = yMetric ? findMetric(yMetric) : null;
@@ -1605,7 +1605,7 @@ export function ParkOepeTab({ ds }) {
     if (!ds || !ds.storeIds?.length) return null;
     const e = new Date(); const s = new Date(e.getTime() - QUADRANT_WINDOW_DAYS * 86400000);
     const range = { s, e };
-    const rows = ds.storeIds.filter(loc => /^\d+$/.test(loc)).map(loc => ({
+    const rows = activeStoreLocs(ds.storeIds.filter(loc => /^\d+$/.test(loc))).map(loc => ({
       loc,
       park: metricAvg(ds, loc, range, 'park'),
       // oepe via metricRate, not metricAvg (dispatch #155) — `e` above is literally
@@ -2136,7 +2136,7 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
 
   // All known stores (2026-09-07, backlog `labor_rows` sweep) -- see SignalBuilder's identical
   // fix above for why a data-presence union under-covers Scanner's own auto-first metric reads.
-  const availLocs = uM(() => Object.keys(STORE_NAMES).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])), []);
+  const availLocs = uM(() => activeStoreLocs().sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])), []);
 
   // Dispatch #170 -- same reasoning as ItemPicker above: the Scanner's item-correlation sweep
   // needs real historical breadth, so it opts into the WIDE tier directly rather than the
@@ -2400,7 +2400,7 @@ function ScannerTab({ ds, onTrack, onExportReady }) {
 // Exported for direct testability, same reasoning as ParkOepeTab's own export comment: was
 // previously only reachable through SignalsPanel's internal tab-navigation state.
 export function CorrelationsTab({ ds }) {
-  const LOCS = uM(() => Object.keys(STORE_NAMES).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])), []);
+  const LOCS = uM(() => activeStoreLocs().sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])), []);
   const [selLoc, setSelLoc] = uSt(LOCS[0]);
   const [target, setTarget] = uSt('sales');
   const [showRaw, setShowRaw] = uSt(false);
@@ -3054,7 +3054,7 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
   // cloud-only store didn't even appear in its own tab's filter dropdown. Same fix as
   // SignalBuilder/ScannerTab above.
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- this used to always enumerate
-  // Object.keys(STORE_NAMES) regardless of a `stores` prop (SignalsPanel didn't even accept
+  // activeStoreLocs() regardless of a `stores` prop (SignalsPanel didn't even accept
   // one), so this panel-wide location filter -- and the Projection Accuracy tab it's also passed
   // into as `stores` below -- could reach any store in the company even while an admin was
   // simulating a lower role's narrower scope. Derive from the new `stores` prop instead,
@@ -3065,7 +3065,7 @@ export function SignalsPanel({ ds, stores, signals, customSignalDefs, customSign
   // STORE_NAMES and are not wired to this prop -- a separate, deeper fix (those tabs don't
   // accept a `stores` prop at all today), flagged but out of scope here.
   const availLocs = uM(
-    () => (stores === undefined ? Object.keys(STORE_NAMES).map(l => ({ loc: l })) : (stores || []))
+    () => (stores === undefined ? activeStoreLocs().map(l => ({ loc: l })) : (stores || []))
       .filter(s => /^\d+$/.test(s.loc)).map(s => s.loc)
       .sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])),
     [stores]

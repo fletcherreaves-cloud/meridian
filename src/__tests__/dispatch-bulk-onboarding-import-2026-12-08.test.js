@@ -7,6 +7,7 @@
 // parse/match/diff logic, and views/bulk-import.js's BulkImportTool component (mocked
 // '../lib/supabase.js', same convention as the pending-invites test file).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+vi.mock('../lib/invite-send.js', async () => await import('./helpers/invite-send-passthrough.js'));
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react';
@@ -278,7 +279,8 @@ const profilesMaybeSingleMock = vi.fn().mockResolvedValue({ data: null });
 const fromMock = vi.fn((table) => {
   if (table === 'profiles') {
     return {
-      update: (patch) => ({ eq: (col, val) => profilesUpdateMock(patch, col, val) }),
+      // v6.166: updateProfileAsAdmin selects the written row, so the chain is update().eq().select().
+      update: (patch) => ({ eq: (col, val) => { const r = profilesUpdateMock(patch, col, val); return { select: () => Promise.resolve(r).then(x => (x && x.error) ? x : { data: [{ id: val }], error: null }) }; } }),
       select: () => ({ eq: () => ({ maybeSingle: () => profilesMaybeSingleMock() }) }),
     };
   }
@@ -412,6 +414,24 @@ describe('BulkImportTool', () => {
     expect(signInWithOtp.mock.calls[0][0].email).toBe('ready@example.com');
     expect(savePanelAccessOverridesBatch).toHaveBeenCalledTimes(1);
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  // Review of #2491 (2026-12-16): invite-ensure-user creates the account (consuming the staged row) BEFORE the link is emailed, so a failed
+  // link send must not drop the person into "Already sent" with no link ever sent.
+  it('a failed link send keeps the person in the staged list (their row is already consumed server-side) so the send can be retried', async () => {
+    loadPendingInvites
+      .mockResolvedValueOnce([{ email: 'flaky@example.com', role: 'manager', accessibleLocs: null, positionTag: '', accessType: 'full', consumedAt: null, invitedAt: null }])
+      .mockResolvedValue([{ email: 'flaky@example.com', role: 'manager', accessibleLocs: null, positionTag: '', accessType: 'full', consumedAt: '2026-12-16', invitedAt: null }]);
+    signInWithOtp.mockResolvedValueOnce({ error: { message: 'email rate limit exceeded' } });
+    const { container } = await mount(React.createElement(BulkImportTool, { profiles: [], onChanged: vi.fn(), onClose: () => {} }));
+    const checkbox = container.querySelector('input[type="checkbox"]');
+    await act(async () => { checkbox.click(); });
+    const sendBtn = [...container.querySelectorAll('button')].find(b => b.textContent?.startsWith('Send Selected'));
+    await act(async () => { click(sendBtn); });
+    expect(markPendingInviteSent).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('1 staged, not sent');
+    expect(container.textContent).not.toContain('Already sent (1)');
+    expect(container.textContent).toContain('email rate limit exceeded');
   });
 
   // Bulk Import scale audit, 2026-12-08: consumed_at alone (set only by a REAL first sign-in)

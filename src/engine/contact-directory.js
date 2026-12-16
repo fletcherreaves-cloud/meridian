@@ -15,39 +15,56 @@
 //
 // Behavior is byte-for-byte unchanged from what lived in morning-brief.js — this is a move, not
 // a rewrite.
+//
+// ⚠️ 2026-12-15 (owner-approved security change — this repo is PUBLIC): the real GM / supervisor /
+// operator / above-store EMAIL ADDRESSES no longer live in this file. The roster of NAMES and the
+// routing logic stay (names are the join keys the rest of the app already uses: supervisorGroups,
+// operators, GM assignments), but every email field below ships EMPTY and is filled at runtime
+// from the admin-only Supabase table `org_contact_directory`
+// (supabase/schema-org-contact-directory-2026-12-15.sql, seeded by
+// scripts/seed-org-contact-directory.mjs from a local git-ignored JSON file):
+//   * Node scripts (EOM digest etc.): service role, via loadContactDirectory(supabase) — called
+//     from scripts/lib/eom-digest-notify.mjs's recipientsFor().
+//   * Browser: the signed-in user's own session, ONLY for the admin/owner roles RLS lets read the
+//     table (App.js, after the profile role resolves). Every other role keeps working exactly as
+//     before except that addresses are absent (tooltips, the digest-recipients preview).
+// EMPTY IS NEVER SILENT: an unseeded / unreachable / role-restricted directory leaves emails blank,
+// getReportRecipients()/resolveDigestRecipients() drop blank entries (never return ['']), and
+// contactDirectoryHealth() reports exactly why so every consumer can surface it (the digest
+// scripts log it as an ::error:: and exit non-zero; the EOM digest modal shows a banner).
+// There is deliberately NO fallback list of addresses in code or in org_email_directory (that table
+// is world-readable by policy and its contents are not guaranteed to hold these people).
 import { latestEffective } from '../constants.js';
 import { businessDate } from '../utils/date.js';
 
 export const CONTACTS = {
   aboveStore: [
-    { name: 'Molly Mcgill', email: 'Molly@mcdok.com', role: 'Above Store' },
-    { name: 'Hugh Bonner', email: 'Hugh@mcdok.com', role: 'Above Store' },
-    // fletcher.reaves@mcreaves.com, NOT fletcher@mcdok.com -- confirmed 2026-10-29 as the
-    // address actually registered on the Resend account. Resend's sandbox sender
-    // (onboarding@resend.dev) can only deliver to that exact address, so this one entry has to
-    // match it byte-for-byte or the EOM digest's one working delivery -- the copy the owner's
-    // own copy/paste stopgap depends on -- silently 403s like every other recipient already
-    // does. Matches resend-notify.mjs's EMAIL_TO, which every other automated alert in this app
-    // already sends to successfully.
-    { name: 'Fletcher Reaves', email: 'fletcher.reaves@mcreaves.com', role: 'Above Store' },
+    { name: 'Molly Mcgill', email: '', role: 'Above Store' },
+    { name: 'Hugh Bonner', email: '', role: 'Above Store' },
+    // The owner's own entry must be the address actually registered on the Resend account
+    // (resend-notify.mjs's EMAIL_TO), NOT a work-domain address -- confirmed 2026-10-29. Resend's
+    // shared sandbox sender can only deliver to that exact address, so the seeded
+    // value has to match it byte-for-byte or the EOM digest's one working delivery -- the copy the
+    // owner's own copy/paste stopgap depends on -- silently 403s like every other recipient did.
+    { name: 'Fletcher Reaves', email: '', role: 'Above Store' },
   ],
   operators: {
-    'Ryan Thorley': { emails: ['Ryan@mcdok.com', 'Ryan@emeraldarches.com'], org: 'MCDOK/EA' },
-    'Gary Mornhinweg': { emails: ['Gary@mcdok.com'], org: 'MCDOK' },
-    'Rick/Kathy Thorley': { emails: ['rick@mcdok.com', 'kathy@mcdok.com'], org: 'MCDOK' },
-    'Jacob Thorley': { emails: ['Jacob@emeraldarches.com'], org: 'Emerald Arches' },
+    'Ryan Thorley': { emails: [], org: 'MCDOK/EA' },
+    'Gary Mornhinweg': { emails: [], org: 'MCDOK' },
+    'Rick/Kathy Thorley': { emails: [], org: 'MCDOK' },
+    'Jacob Thorley': { emails: [], org: 'Emerald Arches' },
   },
   supervisors: {
-    'Robert Spencer': { email: 'Robert@mcdok.com' },
-    'Krystiana Langford': { email: 'Krystiana@mcdok.com' },
-    'Ashley Podraza': { email: 'Ashley@mcdok.com' },
-    'Steven Vaughn': { email: 'Steven@mcdok.com' },
-    'Amanda Estrada': { email: 'Amanda@mcdok.com' },
-    'Brad Denley': { email: 'Brad@emeraldarches.com' },
+    'Robert Spencer': { email: '' },
+    'Krystiana Langford': { email: '' },
+    'Ashley Podraza': { email: '' },
+    'Steven Vaughn': { email: '' },
+    'Amanda Estrada': { email: '' },
+    'Brad Denley': { email: '' },
     // FL patch supervisor (Chipley/Defuniak/Bonifay/Mossy Head) -- confirmed by the owner
     // 2026-10-29, closing the gap PR #1571 flagged (her patch's digests previously had no
     // supervisor to resolve at all).
-    'Mary Ratliff': { email: 'mary@emeraldarches.com' },
+    'Mary Ratliff': { email: '' },
   },
 };
 
@@ -67,18 +84,134 @@ export function setLiveContacts(contacts) {
   if (contacts.supervisors && typeof contacts.supervisors === 'object') Object.assign(CONTACTS.supervisors, contacts.supervisors);
 }
 
+// ── Directory loader: org_contact_directory -> the in-memory CONTACTS / STORE_STAFF above ───────
+// Row shape (one row per (kind, key); see supabase/schema-org-contact-directory-2026-12-15.sql):
+//   { kind: 'above_store'|'operator'|'supervisor'|'gm', key, name, org, role, emails: string[] }
+//   above_store/operator/supervisor: key = the person's name (the SAME key CONTACTS already uses);
+//   gm: key = the store's unpadded loc (the SAME key STORE_STAFF already uses), name = the GM.
+// applyContactDirectoryRows() is pure + synchronous (no DB), so tests and both runtimes share it.
+const _isEmail = (e) => typeof e === 'string' && /^[^\s@]+@[^\s@]+$/.test(e.trim());
+const _cleanEmails = (v) => (Array.isArray(v) ? v : (v ? [v] : [])).map(e => String(e).trim()).filter(_isEmail);
+const _sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+const _uniq = (list) => [...new Set(list.filter(e => typeof e === 'string' && e.trim()))];
+
+const _dirStatus = { state: 'unloaded', rows: 0, error: null, loadedAt: null };
+const _dirListeners = new Set();
+const _notifyDir = () => { for (const fn of [..._dirListeners]) { try { fn(); } catch { /* a bad listener must not break loading */ } } };
+// useEffect-friendly subscription (eom-dashboard.js re-resolves its recipients preview when the
+// directory finishes loading AFTER the panel first rendered). Returns the unsubscribe function.
+export function subscribeContactDirectory(fn) { _dirListeners.add(fn); return () => _dirListeners.delete(fn); }
+
+export function applyContactDirectoryRows(rows) {
+  let applied = 0, skipped = 0;
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const emails = _cleanEmails(r?.emails);
+    if (!r || !r.kind || !r.key || !emails.length) { skipped++; continue; }
+    if (r.kind === 'above_store') {
+      const hit = CONTACTS.aboveStore.find(c => _sameName(c.name, r.key));
+      if (hit) hit.email = emails[0];
+      else CONTACTS.aboveStore.push({ name: r.name || r.key, email: emails[0], role: r.role || 'Above Store' });
+    } else if (r.kind === 'operator') {
+      const hit = CONTACTS.operators[r.key];
+      if (hit) hit.emails = emails;
+      else CONTACTS.operators[r.key] = { emails, org: r.org || '' };
+    } else if (r.kind === 'supervisor') {
+      CONTACTS.supervisors[r.key] = { ...(CONTACTS.supervisors[r.key] || {}), email: emails[0] };
+    } else if (r.kind === 'gm') {
+      // FILL-ONLY and only for the SAME person: a live GM-assignments timeline (setLiveGmAssignments)
+      // may already have put a different GM in this store, and that person must never inherit the
+      // previous GM's address from a flat table.
+      const loc = String(parseInt(r.key, 10));
+      const cur = STORE_STAFF[loc];
+      if (!cur) STORE_STAFF[loc] = { gm: r.name || '', gmEmail: emails[0] };
+      else if (!cur.gmEmail && (!cur.gm || _sameName(cur.gm, r.name))) STORE_STAFF[loc] = { ...cur, gmEmail: emails[0] };
+      else { skipped++; continue; }
+    } else { skipped++; continue; }
+    applied++;
+  }
+  return { applied, skipped };
+}
+
+// What is actually in memory right now (counts only -- never the addresses themselves), whichever
+// path put it there (the table, the legacy org_config 'contact_registry' overlay, a live GM timeline).
+export function contactDirectoryCoverage() {
+  const missing = [];
+  let have = 0, expected = 0;
+  const check = (label, v) => { expected++; (typeof v === 'string' ? v.trim() : v) ? have++ : missing.push(label); };
+  for (const c of CONTACTS.aboveStore) check(`above_store:${c.name}`, c.email);
+  for (const [n, o] of Object.entries(CONTACTS.operators)) check(`operator:${n}`, (o.emails || []).find(Boolean));
+  for (const [n, o] of Object.entries(CONTACTS.supervisors)) check(`supervisor:${n}`, o.email);
+  for (const [loc, st] of Object.entries(STORE_STAFF)) if (st?.gm) check(`gm:${loc}`, st.gmEmail);
+  return { have, expected, missing };
+}
+
+export function contactDirectoryStatus() { return { ..._dirStatus }; }
+
+// The one answer every consumer asks. ok = at least one above-store (owner/leadership) address is
+// present; complete = no roster entry is missing an address. state explains an unhealthy answer:
+//   'unloaded'   -- nothing tried to load the table (and nothing else filled emails)
+//   'no-client'  -- no Supabase client/credentials in this runtime
+//   'restricted' -- browser role that RLS does not let read the table (by design, not a fault)
+//   'empty'      -- table readable but 0 rows: it has not been seeded
+//   'error'      -- the read failed (DB down, table missing, RLS misconfigured)
+//   'loaded'     -- rows applied
+export function contactDirectoryHealth() {
+  const cov = contactDirectoryCoverage();
+  const aboveHave = CONTACTS.aboveStore.some(c => c.email);
+  const ok = aboveHave && cov.have > 0;
+  const complete = ok && cov.missing.length === 0;
+  let message;
+  if (complete) message = `Contact directory complete (${cov.have}/${cov.expected} roster entries have an address).`;
+  else if (ok) message = `Contact directory INCOMPLETE: ${cov.missing.length}/${cov.expected} roster entries have no address (${cov.missing.slice(0, 8).join(', ')}${cov.missing.length > 8 ? ', ...' : ''}).`;
+  else {
+    const why = {
+      unloaded: 'nothing loaded it', 'no-client': 'no Supabase credentials in this runtime',
+      restricted: 'this role is not allowed to read it (Admin/Owner only)',
+      empty: 'the table is empty -- run scripts/seed-org-contact-directory.mjs',
+      error: `the read failed (${_dirStatus.error || 'unknown error'})`, loaded: 'rows loaded but none carried a usable address',
+    }[_dirStatus.state] || _dirStatus.state;
+    message = `Contact directory UNAVAILABLE: ${why}. Digest recipient lists will be EMPTY.`;
+  }
+  return { ok, complete, state: _dirStatus.state, have: cov.have, expected: cov.expected, missing: cov.missing, message };
+}
+
+// Never throws. `client` = a supabase-js client (service role in scripts, the user's session in the
+// browser). `role`, when given, short-circuits to 'restricted' for any role RLS will not serve
+// (saves a pointless request and tells the UI WHY the list is blank instead of looking empty).
+export async function loadContactDirectory(client, { role } = {}) {
+  const set = (patch) => { Object.assign(_dirStatus, patch, { loadedAt: new Date().toISOString() }); _notifyDir(); return contactDirectoryStatus(); };
+  if (role && role !== 'admin' && role !== 'owner') return set({ state: 'restricted', rows: 0, error: null });
+  if (!client) return set({ state: 'no-client', rows: 0, error: null });
+  try {
+    const { data, error } = await client.from('org_contact_directory').select('kind,key,name,org,role,emails');
+    if (error) return set({ state: 'error', rows: 0, error: String(error.message || error.code || 'read failed') });
+    if (!data || !data.length) return set({ state: 'empty', rows: 0, error: null });
+    applyContactDirectoryRows(data);
+    return set({ state: 'loaded', rows: data.length, error: null });
+  } catch (e) {
+    return set({ state: 'error', rows: 0, error: String(e?.message || e) });
+  }
+}
+
+// Script-side convenience: a no-op when emails are already in memory (a test or an earlier call
+// applied them), otherwise one load. Callers then check contactDirectoryHealth().
+export async function ensureContactDirectory(client) {
+  if (contactDirectoryHealth().ok) return contactDirectoryStatus();
+  return loadContactDirectory(client);
+}
+
 // Email routing for reports
 export function getReportRecipients(scope, stores, settings) {
   const above = CONTACTS.aboveStore.map(c => c.email);
   const allOps = Object.values(CONTACTS.operators).flatMap(o => o.emails);
-  if (scope === 'all') return [...new Set([...above, ...allOps])];
+  if (scope === 'all') return _uniq([...above, ...allOps]);
   if (scope === 'MCDOK') {
     const ops = Object.values(CONTACTS.operators).filter(o => o.org === 'MCDOK').flatMap(o => o.emails);
-    return [...new Set([...above, ...ops])];
+    return _uniq([...above, ...ops]);
   }
   if (scope === 'Emerald Arches') {
     const ops = Object.values(CONTACTS.operators).filter(o => o.org === 'Emerald Arches').flatMap(o => o.emails);
-    return [...new Set([...above, ...ops])];
+    return _uniq([...above, ...ops]);
   }
   if (scope === 'patch' && stores.length) {
     const supName = stores[0].sup;
@@ -87,15 +220,15 @@ export function getReportRecipients(scope, stores, settings) {
       const op = Object.entries(CONTACTS.operators).find(([k]) => k === s.operator || k.replace(' (EA)', '') === s.operator);
       return op ? op[1].emails : [];
     });
-    return [...new Set([...above, ...(supEmail ? [supEmail] : []), ...opEmails])];
+    return _uniq([...above, ...(supEmail ? [supEmail] : []), ...opEmails]);
   }
   if (scope === 'store' && stores.length) {
     const s = stores[0];
     const gmEmail = s.gmEmail ? [s.gmEmail] : [];
     const supEmail = s.supEmail ? [s.supEmail] : [];
-    return [...new Set([...gmEmail, ...supEmail, ...above])];
+    return _uniq([...gmEmail, ...supEmail, ...above]);
   }
-  return above;
+  return _uniq(above);
 }
 
 // resolveDigestRecipients(level, groupKey, stores) — the EOM digest's own per-(level,group)
@@ -120,7 +253,7 @@ export function resolveDigestRecipients(level, groupKey, stores = []) {
     roleBased = scope ? getReportRecipients(scope, [], {}) : getReportRecipients('all', [], {});
   } else if (level === 'operator') {
     const opEmails = CONTACTS.operators[groupKey]?.emails || [];
-    roleBased = [...new Set([...opEmails, ...CONTACTS.aboveStore.map(c => c.email)])];
+    roleBased = _uniq([...opEmails, ...CONTACTS.aboveStore.map(c => c.email)]);
   } else {
     // 'district' (one group, everyone) and any unrecognized level -- district-wide leadership.
     roleBased = getReportRecipients('all', [], {});
@@ -137,38 +270,38 @@ export function resolveDigestRecipients(level, groupKey, stores = []) {
 // via whoRan + CONTACTS.supervisors now, so gm/gmEmail (person data that doesn't move with
 // org reassignments) is all this table carries.
 export const STORE_STAFF = {
-  '3708': { gm: 'Cinthya Armedariz', gmEmail: 'Cinthya@mcdok.com' },
-  '5183': { gm: 'Mukarram Norman', gmEmail: 'Mukarram@mcdok.com' },
-  '5985': { gm: 'Stacey Hyatt', gmEmail: 'Stacey@mcdok.com' },
-  '6972': { gm: 'Nick Rice', gmEmail: 'Nick@mcdok.com' },
-  '10422': { gm: 'Ashleyh Hegwer', gmEmail: 'Ashleyh@mcdok.com' },
-  '10915': { gm: 'Caleb Nunnelley', gmEmail: 'Caleb@mcdok.com' },
-  '11657': { gm: 'Jessie Hiatt', gmEmail: 'Jessie@mcdok.com' },
-  '13113': { gm: 'Chris Abbey', gmEmail: 'Chris@mcdok.com' },
-  '18213': { gm: 'Cora Bahling', gmEmail: 'Cora@mcdok.com' },
-  '20475': { gm: 'Derek McGirt', gmEmail: 'Derek@mcdok.com' },
-  '24471': { gm: 'Mystykal Abbey', gmEmail: 'Mystykal@mcdok.com' },
-  '29760': { gm: 'Heather Danforth', gmEmail: 'Heather@mcdok.com' },
-  '31357': { gm: 'Brady Giambaresi', gmEmail: 'Brady@mcdok.com' },
-  '32525': { gm: 'Aliyah Richardson', gmEmail: 'Aliyah@mcdok.com' },
-  '33109': { gm: 'Rey Araiz', gmEmail: 'Rey@mcdok.com' },
-  '33222': { gm: 'Carol Escusa', gmEmail: 'Carol@mcdok.com' },
-  '33704': { gm: 'Candy Barksdale', gmEmail: 'Candy@mcdok.com' },
-  '34222': { gm: 'Hunter McKee', gmEmail: 'Hunter@mcdok.com' },
-  '35064': { gm: 'Lynsey Yahola', gmEmail: 'Lynsey@mcdok.com' },
+  '3708': { gm: 'Cinthya Armedariz', gmEmail: '' },
+  '5183': { gm: 'Mukarram Norman', gmEmail: '' },
+  '5985': { gm: 'Stacey Hyatt', gmEmail: '' },
+  '6972': { gm: 'Nick Rice', gmEmail: '' },
+  '10422': { gm: 'Ashleyh Hegwer', gmEmail: '' },
+  '10915': { gm: 'Caleb Nunnelley', gmEmail: '' },
+  '11657': { gm: 'Jessie Hiatt', gmEmail: '' },
+  '13113': { gm: 'Chris Abbey', gmEmail: '' },
+  '18213': { gm: 'Cora Bahling', gmEmail: '' },
+  '20475': { gm: 'Derek McGirt', gmEmail: '' },
+  '24471': { gm: 'Mystykal Abbey', gmEmail: '' },
+  '29760': { gm: 'Heather Danforth', gmEmail: '' },
+  '31357': { gm: 'Brady Giambaresi', gmEmail: '' },
+  '32525': { gm: 'Aliyah Richardson', gmEmail: '' },
+  '33109': { gm: 'Rey Araiz', gmEmail: '' },
+  '33222': { gm: 'Carol Escusa', gmEmail: '' },
+  '33704': { gm: 'Candy Barksdale', gmEmail: '' },
+  '34222': { gm: 'Hunter McKee', gmEmail: '' },
+  '35064': { gm: 'Lynsey Yahola', gmEmail: '' },
   // ZüKarr Eaves promoted to Supervisor (Ardmore-Broadway/NEC Cooper/Tishomingo patch),
   // effective 2026-10-05 -- see src/constants.js DEF_SETTINGS.supervisorGroups and the live
   // orgAssignments reassignment of the same date. Sabrina Turner is the new GM here.
-  '43380': { gm: 'Sabrina Turner', gmEmail: 'Sabrina@mcdok.com' },
-  '6178': { gm: 'Janet Jeter', gmEmail: 'Janet@emeraldarches.com' },
-  '6838': { gm: 'Stephanie Harris', gmEmail: 'Stephanie@emeraldarches.com' },
+  '43380': { gm: 'Sabrina Turner', gmEmail: '' },
+  '6178': { gm: 'Janet Jeter', gmEmail: '' },
+  '6838': { gm: 'Stephanie Harris', gmEmail: '' },
   // Melissa Hagerman is the real, current GM as of the owner's 2026-10-14 org-chart correction
   // (confirmed against a re-uploaded, corrected workbook) -- Harlee Yates moved on/transferred.
-  '10034': { gm: 'Melissa Hagerman', gmEmail: 'Melissa@emeraldarches.com' },
-  '35242': { gm: 'Michele Nixon', gmEmail: 'Michele@emeraldarches.com' },
-  '37566': { gm: 'Debra Herndon', gmEmail: 'Debra@emeraldarches.com' },
-  '38609': { gm: 'Christina Bencokzy', gmEmail: 'Christina@emeraldarches.com' },
-  '43701': { gm: 'Shannon Hardin', gmEmail: 'Shannon@emeraldarches.com' },
+  '10034': { gm: 'Melissa Hagerman', gmEmail: '' },
+  '35242': { gm: 'Michele Nixon', gmEmail: '' },
+  '37566': { gm: 'Debra Herndon', gmEmail: '' },
+  '38609': { gm: 'Christina Bencokzy', gmEmail: '' },
+  '43701': { gm: 'Shannon Hardin', gmEmail: '' },
 };
 
 // ── GM assignments: effective-dated timeline (2026-10-06 follow-up to the Supervisor one) ────
@@ -209,7 +342,15 @@ export function setLiveGmAssignments(list) {
   const current = {};
   for (const loc of [...new Set(list.map(a => String(parseInt(a.loc, 10))))]) {
     const rec = whoIsGM(loc, today, list);
-    if (rec) current[loc] = { ...(STORE_STAFF[loc] || {}), gm: rec.gm, gmEmail: rec.gmEmail || '' };
+    if (rec) {
+      // A live row with no email of its own used to blank the flat table's address. Addresses now
+      // arrive from org_contact_directory (fill-only, same-person -- applyContactDirectoryRows), so
+      // keep an address already on file for the SAME GM rather than erasing it just because the
+      // timeline row never carried one; a DIFFERENT GM never inherits it.
+      const prev = STORE_STAFF[loc] || {};
+      const kept = (!rec.gmEmail && prev.gmEmail && _sameName(prev.gm, rec.gm)) ? prev.gmEmail : '';
+      current[loc] = { ...prev, gm: rec.gm, gmEmail: rec.gmEmail || kept };
+    }
   }
   if (Object.keys(current).length) Object.assign(STORE_STAFF, current);
 }

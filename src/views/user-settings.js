@@ -20,12 +20,13 @@
 // App.js already uses for ae_params/model_assignments/dialed_in/recurring_rules) -- that's the
 // right next step once a second real operator is actually sharing an org (today it's Fletcher
 // alone), flagged here rather than left undiscoverable.
+import { describeStoreScope } from '../engine/accessible-locs.js';
 import * as React from 'react';
 import { logAppAccess } from '../lib/supabase.js';
 import { usePanelViewSession } from '../lib/panel-tracking.js';
 import { DEFAULT_ROLES, getRoleById } from '../engine/permissions.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
-import { STORE_NAMES, sName } from '../constants.js';
+import { STORE_NAMES, sName, activeStoreCount } from '../constants.js';
 import { PANELS } from '../app/panel-registry.js';
 
 const h=React.createElement;
@@ -38,6 +39,7 @@ const opt=(p,...c)=>h('option',p,...c);
 const { useState, useEffect } = React;
 
 function UserSettingsPanel({settings, onUpdate, onClose, userRole, accessibleLocs, onOpenRoleExplainer, onOpenLegal}) {
+  const storeScope = describeStoreScope(accessibleLocs,{total:activeStoreCount(),nameOf:sName});
   const S=settings;
   const [activeSection, setActiveSection] = useState('identity');
 
@@ -81,13 +83,8 @@ function UserSettingsPanel({settings, onUpdate, onClose, userRole, accessibleLoc
           div({className:'set-row'},div({className:'set-lbl'},'Role'),
             div({style:{fontSize:12,color:'var(--text)',fontWeight:700}},getRoleById(userRole,DEFAULT_ROLES)?.label||userRole)),
           div({className:'set-row'},div({className:'set-lbl'},'Stores'),
-            div({style:{fontSize:12,color:'var(--text)'}},
-              Array.isArray(accessibleLocs)&&accessibleLocs.length
-                ? `${accessibleLocs.length} of ${Object.keys(STORE_NAMES).length}: `+accessibleLocs.map(l=>sName(l)||l).join(', ')
-                : `All ${Object.keys(STORE_NAMES).length} stores`)),
-          div({className:'set-note'},Array.isArray(accessibleLocs)&&accessibleLocs.length
-            ? 'This is intentional, set by an admin for your account — not every store is hidden by accident. Contact an admin if this looks wrong.'
-            : 'No store restriction is set on your account — you see every store this role’s permissions allow.'),
+            div({style:{fontSize:12,color:'var(--text)'}},storeScope.line)),
+          div({className:'set-note'},storeScope.note),
           onOpenRoleExplainer&&div({style:{marginTop:10}},
             btn({className:'btn btn-sm',style:{fontWeight:600,padding:'6px 14px'},
               onClick:()=>{ onClose&&onClose(); onOpenRoleExplainer(); }

@@ -26,7 +26,7 @@
 // Admin/Owner) or a manager/gm/sm_am_dm whose accessible_locs has been widened past one store in
 // Settings sees this tab exactly as before; nothing here changed for them.
 import * as React from 'react';
-import { STORE_NAMES, sNameC, DEF_SETTINGS } from '../constants.js';
+import { STORE_NAMES, sNameC, DEF_SETTINGS, activeStoreLocs } from '../constants.js';
 import { loadEbosMonthlyByStore } from '../lib/supabase.js';
 import { metricAvg, metricSeries } from '../engine/metric-source.js';
 import { fobSnapshotByStore } from '../engine/eom-inventory.js';
@@ -896,7 +896,7 @@ export function formatSupervisorHtml(rollup, storeData, { groupLabel, monthLabel
 // Control tab now reads — src/views/eom-dashboard.js) and `scopedLocs` (the resolved loc list
 // from the SAME shared LocationSelector every other tab now reads) replace this panel's former
 // own independent selYear/selMonth state + internal month/year picker and its own unscoped
-// `Object.keys(STORE_NAMES)` universe. Translated to {selYear, selMonth} at this boundary
+// `activeStoreLocs()` universe. Translated to {selYear, selMonth} at this boundary
 // (parsePeriod below) rather than rewriting computeStoreEOM/computeRollup's own selYear/selMonth-
 // keyed internals. groupType/selGroup (which rollup grouping) stays independent — a different
 // axis from scopedLocs (which stores are in scope at all); the two compose (see targetLocs).
@@ -950,10 +950,10 @@ export function EOMSupervisorPanel({ ds, settings, supabase, period, scopedLocs 
     return Object.entries(og).map(([name, locs]) => ({ name, locs: locs.map(String) }));
   }, [settings]);
   // dispatch #225 Task 3 — the shared LocationSelector's resolved scope (`scopedLocs`, from
-  // EOMDashboardPanel) replaces the old unconditional `Object.keys(STORE_NAMES)` universe. Falls
+  // EOMDashboardPanel) replaces the old unconditional `activeStoreLocs()` universe. Falls
   // back to every store when the prop is absent/empty (defensive default; in practice the parent
   // always resolves at least 'all' → every store).
-  const allLocs = uM(() => (scopedLocs && scopedLocs.length ? scopedLocs.map(String) : Object.keys(STORE_NAMES).map(String)), [scopedLocs]);
+  const allLocs = uM(() => (scopedLocs && scopedLocs.length ? scopedLocs.map(String) : activeStoreLocs().map(String)), [scopedLocs]);
 
   // Determine which stores to include: groupType/selGroup (which rollup grouping) composes WITH
   // the location scope above (which stores are in scope at all) — a location narrower must still

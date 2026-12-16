@@ -1,8 +1,10 @@
 // @ts-nocheck
 import { createClient } from '@supabase/supabase-js';
+import { adoptNullTenant } from './profile-tenant.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
+import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
@@ -17,6 +19,7 @@ import { resolveAnnouncementAudience } from '../engine/time-off-announcements.js
 // the full design. Hooked ONLY into _fetchPageWithRetry below (one centralized spot shared by
 // fetchAll + _pagedParallel), never at individual loader call sites.
 import { isConnectivityFailure, recordConnectivityFailure, recordConnectivitySuccess } from './connectivity.js';
+import { plainSourceName } from './data-source-names.js';
 
 const URL  = import.meta.env.VITE_SUPABASE_URL;
 const KEY  = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -158,8 +161,19 @@ export async function checkSupabaseConnectivity() {
 const _dataErrors = [];
 export function dataLoadErrors() { return _dataErrors.slice(); }
 export function clearDataLoadErrors() { _dataErrors.length = 0; }
+// Duet third-check card 9: a label that failed on an earlier load and then loads cleanly has
+// recovered — drop its entries and tell the banner, so a transient failure doesn't keep a red bar
+// on screen (and in dataLoadErrors()) for the rest of the session.
+function _clearDataError(label) {
+  let removed = false;
+  for (let i = _dataErrors.length - 1; i >= 0; i--) {
+    if (_dataErrors[i].label === label) { _dataErrors.splice(i, 1); removed = true; }
+  }
+  if (!removed) return;
+  try { window.dispatchEvent(new CustomEvent('mf:data-error-clear', { detail: { label } })); } catch { /* non-browser context */ }
+}
 function _recordDataError(label, failed, total, detail) {
-  const entry = { label, failed, total, detail: detail || null, at: new Date().toISOString() };
+  const entry = { label, plain: plainSourceName(label), failed, total, detail: detail || null, at: new Date().toISOString() };
   _dataErrors.push(entry);
   console.error(
     `%c[Meridian] DATA INCOMPLETE — ${label}: ${failed}/${total} page(s) failed. Values from this source are UNDERSTATED.`,
@@ -434,7 +448,36 @@ async function _fetchPageWithRetry(pageFn) {
 // never attempted. MAX_CONSECUTIVE_FAILURES bounds the "keep going" behavior so a table that is
 // genuinely unreachable (not just one unlucky page) still gives up instead of hammering forever.
 const MAX_CONSECUTIVE_PAGE_FAILURES = 3;
-async function fetchAll(builderFn, pageSize = 1000, label = '') {
+// Duet third-check card 9 (2026-12-15): OPT-IN (fetchAll's opts.splitOnTimeout). A page that fails every retry for a SIZE reason (statement
+// timeout, 57014 — the heavy-row tables like squadle_checklist_records, whose 30-day window is ~255 MB
+// of JSON, 18 s to serialise 1,000 rows against the authenticated role's 8 s statement_timeout) will
+// fail identically on every identical retry, which is exactly what produced a red banner on every
+// load. Re-asking for the SAME rows in two half-size requests, recursively down to MIN_SPLIT_ROWS,
+// makes the retry different in the one way that matters. Only runs after the normal retries are
+// already exhausted, so a healthy fetch never takes this path.
+const MIN_SPLIT_ROWS = 25;
+async function _fetchRangeResilient(builderFn, from, to) {
+  const res = await _fetchPageWithRetry(() => builderFn(from, to));
+  if (!res.error) return res;
+  const size = to - from + 1;
+  // Only a SIZE failure is worth splitting (a statement timeout / canceled statement); any other error
+  // would fail identically at half the size and just multiply requests against a dead table.
+  const isTimeout = res.error.code === '57014' || /statement timeout|canceling statement/i.test(res.error.message || '');
+  if (!isTimeout || size <= MIN_SPLIT_ROWS) return res;
+  const mid = from + Math.floor(size / 2);
+  const a = await _fetchRangeResilient(builderFn, from, mid - 1);
+  if (a.error) return a;
+  // The first half came back short: the table ended inside it, nothing left to ask the second half for.
+  if ((a.data?.length || 0) < mid - from) return a;
+  const b = await _fetchRangeResilient(builderFn, mid, to);
+  if (b.error) return b;
+  return { data: [...(a.data || []), ...(b.data || [])], error: null };
+}
+// `opts.splitOnTimeout` (default false) opts a caller INTO the halving fallback above. It is off for
+// every table by default — the halving multiplies requests (~6x for one bad page) exactly when the DB
+// is already timing out, so only a loader whose rows are individually heavy and whose full-size page
+// is known to time out (the Squadle full-body fetch) asks for it. Default fetchAll is unchanged.
+async function fetchAll(builderFn, pageSize = 1000, label = '', opts = {}) {
   let all = [], from = 0, pageAttempts = 0, failedPages = 0, consecutiveFailures = 0;
   while (true) {
     pageAttempts++;
@@ -444,7 +487,9 @@ async function fetchAll(builderFn, pageSize = 1000, label = '') {
     // moments later succeeds. _fetchPageWithRetry (shared with _pagedParallel above) retries
     // before falling through to the skip-and-continue behavior below, which only applies once
     // a page's own retries are exhausted.
-    let { data, error } = await _fetchPageWithRetry(() => builderFn(from, from + pageSize - 1));
+    let { data, error } = opts.splitOnTimeout
+      ? await _fetchRangeResilient(builderFn, from, from + pageSize - 1)
+      : await _fetchPageWithRetry(() => builderFn(from, from + pageSize - 1));
     // A mid-pagination error (e.g. a free-tier egress/throttle cutoff, or one page's worth of
     // rows that genuinely times out on a big table) SKIPS this one page's row range and keeps
     // going, instead of abandoning everything from here on — a bounded, known-size hole (at most
@@ -478,6 +523,7 @@ async function fetchAll(builderFn, pageSize = 1000, label = '') {
   // the array — now with REAL counts (failedPages of pageAttempts), not the old hardcoded `1, 0`
   // that read as "1 of 0 pages failed" no matter how much was actually attempted or lost.
   if (failedPages) _recordDataError(label || 'a data table', failedPages, pageAttempts, 'one or more pages failed after retries (statement timeout or transient error) — the rest of the table was still attempted, but some rows may be missing');
+  else if (label) _clearDataError(label);
   return all;
 }
 
@@ -1917,12 +1963,20 @@ export async function loadLifelenzDarFreshness() {
 // America/Chicago -- constants.js's INV_ORG_COORDS, no per-store variance to handle) rather than
 // a fixed UTC offset, and hourCycle is pinned per this repo's own standing Node-ICU-version
 // warning (CLAUDE.md Dev Rules -- an unpinned hour12:false already broke main once, same trap).
+//
+// The formatter is built ONCE and reused (lazy module singleton). This runs once per LifeLenz hourly
+// row -- ~19.5k rows per loadLifeLenzDar() tail call, and that tail runs at app start, again on
+// Store Detail and again on Email Summary -- and constructing an Intl.DateTimeFormat is the
+// expensive part (ICU locale + timezone resolution), so a per-row `new` was ~40k constructions of
+// the same formatter per panel open: multi-second long tasks and a ~1.2 GB peak that crashed the
+// tab ("Aw, Snap" error 5) on Performance Trends from v6.146 on. Output is byte-identical.
+let _CHICAGO_HOUR_FMT = null;
 function _lifelenzDarHourSlot(startTimeIso) {
   const d = new Date(startTimeIso);
-  const centralHour = parseInt(
-    new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: '2-digit', hourCycle: 'h23' }).format(d),
-    10
-  );
+  if (!_CHICAGO_HOUR_FMT) {
+    _CHICAGO_HOUR_FMT = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hour: '2-digit', hourCycle: 'h23' });
+  }
+  const centralHour = parseInt(_CHICAGO_HOUR_FMT.format(d), 10);
   const slot = centralHour < 4 ? centralHour + 1 + 24 : centralHour + 1;
   return String(slot).padStart(2, '0') + ':00';
 }
@@ -2165,23 +2219,209 @@ function _darManualDaysBack(startDt) {
 // only wants specific dayparts/hours (loadDaypartActivity, loadOepeHourlyActivity) must still
 // narrow the fallback tiers the same way it narrows tier 1, or it would silently widen its own
 // payload promise once a fallback tier is actually in use.
-export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hourSlots } = {}) {
+export async function withDarAutoFallback(tier1Rows, { startDt, endDt, locs, hourSlots, qsrBasis } = {}) {
   if (tier1Rows && tier1Rows.length) return tier1Rows;
   if (!supabase) return tier1Rows || [];
   const locSet = locs && locs.length ? new Set(locs.map(_unpadLocStr)) : null;
   const slotSet = hourSlots && hourSlots.length ? new Set(hourSlots) : null;
+  const slotOk = (hr) => !slotSet || slotSet.has(hr);
+  // `qsrBasis` (2026-12-15, Performance Trends vs Operations Report) -- Sales/GC SUMMARY readers
+  // only (loadQsrActSummary's tail). See _pickQsrBasisByStoreDay's own comment for the measured
+  // reasons; every other caller leaves this unset and gets the per-DATE completeness behaviour
+  // below, byte-for-byte unchanged.
+  if (qsrBasis) return _qsrBasisFallback({ startDt, endDt, locs, locSet, slotOk });
 
-  const llRows = lifelenzDarToDailyActivityShape(await loadLifeLenzDar({ start: startDt, end: endDt, locs }))
-    .filter(r => !slotSet || slotSet.has(r.hour_slot));
-  if (llRows.length) return llRows;
+  // Tier 2 vs tier 3 is chosen PER DATE on COMPLETENESS, not "tier 2 wins whenever it is
+  // non-empty" (v6.147, owner-reported 2026-12-15: Performance Trends Nov -7.47% / Dec -12.51%
+  // against the owner's own Operations Report, which says Nov +2.42% / Dec MTD +4.22%).
+  // Measured live that day: lifelenz_dar is a partial stream on most days -- e.g. 336 of 672
+  // expected (28 stores x 24 hours) rows on 2026-12-07, $132K of a true $297K -- yet it matches
+  // the Operations Report to within $50 on every day it IS complete (672 rows), while dar_rows
+  // (the owner's own daily manual upload) matched the Operations Report to <0.1% on every day
+  // it was checked. The old whole-window rule returned the partial LifeLenz rows for the entire
+  // window the moment ONE row existed, silently discarding the complete manual data.
+  const llAll = lifelenzDarToDailyActivityShape(await loadLifeLenzDar({ start: startDt, end: endDt, locs }));
+  const llByDate = new Map();
+  for (const r of llAll) { const a = llByDate.get(r.dt); if (a) a.push(r); else llByDate.set(r.dt, [r]); }
+  const llLocCount = new Set(llAll.map(r => r.loc)).size;
+  // A date is COMPLETE when LifeLenz carries (almost) every store-hour of the window's stores.
+  const llComplete = (dt) => (llByDate.get(dt) || []).length >= Math.floor(llLocCount * 24 * 0.98);
+  const completeDates = new Set([...llByDate.keys()].filter(llComplete));
 
-  const manualRaw = await loadDarRows({ daysBack: _darManualDaysBack(startDt) });
-  const filtered = manualRaw.filter(r =>
-    _inDarDateWindow(r.date, startDt, endDt)
-    && (!locSet || locSet.has(_unpadLocStr(r.loc)))
-    && (!slotSet || slotSet.has(r.hour))
-  );
-  return darRowsToDailyActivityShape(filtered);
+  // Nothing missing from LifeLenz for the window -> no need to read the (much larger) manual table.
+  const spanCovered = !!(startDt && endDt && llByDate.size
+    && [...llByDate.keys()].sort()[0] <= startDt && [...llByDate.keys()].sort().slice(-1)[0] >= endDt);
+  if (llByDate.size && completeDates.size === llByDate.size && spanCovered) {
+    return llAll.filter(r => slotOk(r.hour_slot));
+  }
+
+  // Manual tier: only dates LifeLenz does NOT fully cover (bounded read; dar_rows carries up to 96
+  // quarter-hour rows per store-day). When LifeLenz has no rows at all this is the old tier-3 read.
+  const manualShaped = await _loadManualDarShaped({
+    startDt, endDt, locSet, skipDates: completeDates,
+  });
+  const manualByDate = new Map();
+  for (const r of manualShaped) { const a = manualByDate.get(r.dt); if (a) a.push(r); else manualByDate.set(r.dt, [r]); }
+
+  const out = [];
+  for (const [dt, rows] of llByDate) {
+    if (completeDates.has(dt) || !manualByDate.has(dt)) out.push(...rows);   // complete, or nothing better exists
+  }
+  for (const [dt, rows] of manualByDate) {
+    if (!completeDates.has(dt)) out.push(...rows);
+  }
+  return out.filter(r => slotOk(r.hour_slot));
+}
+
+// ── QSRSoft-basis Sales/GC for the post-pause tail (2026-12-15) ─────────────────────────────────
+// Used ONLY by loadQsrActSummary's tail gap-fill (the loader behind ds.qsrActSummaryRows and the
+// Performance Trends Email Summary's actRows). Picks, PER STORE-DAY, between the repaired dar_rows
+// upload (the owner's daily upload of QSRSoft's own DAR -- the same report, same definitions, as
+// the paused pull, the Operations Report and the LY rollup rows) and LifeLenz DAR (the vendor
+// stand-in), instead of per DATE on LifeLenz's row count alone. Two measured LifeLenz defects the
+// per-date rule cannot see (memory/finding-trends-vs-ops-report-wiring-2026-12-15.md):
+//  1. Row COUNT is not completeness. 2026-11-21 had all 672 store-hour rows (so LifeLenz "won" the
+//     whole date) but store 37566 had 13 of its 24 hours zero-filled (missing_actuals): LifeLenz
+//     $5,453 vs the Operations Report's $12,386. District day $328,358 vs $335,623 (-$7,265) --
+//     exactly the Nov Sales residual.
+//  2. LifeLenz `transactions` is NOT QSRSoft's guest count. On every store-day LifeLenz is complete
+//     it runs +1.9% over the Operations Report's STW GC while its sales tie to the dollar
+//     (Dec 11-14: 33,248 vs 32,640, 29,203 vs 28,647, 23,849 vs 23,297, 27,698 vs 27,148). Mixed
+//     into a total whose LY leg is QSRSoft's count, that is +0.66 pt of false GC growth in Dec.
+// dar_rows matched the Operations Report to the dollar and to the guest on every store-day checked.
+// So manual wins a store-day when it has a full day's slots AND is not materially SHORTER than
+// LifeLenz's (a short manual day is a partial upload; LifeLenz then fills). LifeLenz fills every
+// store-day dar_rows lacks. Cost: the manual read no longer skips LifeLenz-complete dates.
+async function _qsrBasisFallback({ startDt, endDt, locs, locSet, slotOk }) {
+  const llAll = lifelenzDarToDailyActivityShape(await loadLifeLenzDar({ start: startDt, end: endDt, locs }));
+  const manual = await _loadManualDarShaped({ startDt, endDt, locSet, skipDates: null });
+  return _pickQsrBasisByStoreDay(manual, llAll).filter(r => slotOk(r.hour_slot));
+}
+
+export const QSR_BASIS_MIN_MANUAL_SLOTS = 20;      // of 24 hourly slots (rows are collapsed to hourly before this runs)
+export const QSR_BASIS_MANUAL_SHORT_TOLERANCE = 0.98; // manual sales must be >= 98% of LifeLenz's to win
+
+export function _pickQsrBasisByStoreDay(manualRows, lifelenzRows) {
+  const group = (rows) => {
+    const m = new Map();
+    for (const r of rows || []) {
+      const k = _unpadLocStr(r.loc) + '|' + r.dt;
+      const g = m.get(k); if (g) g.push(r); else m.set(k, [r]);
+    }
+    return m;
+  };
+  const man = group(manualRows), ll = group(lifelenzRows);
+  const sales = (rows) => rows.reduce((a, r) => a + (Number(r.product_sales) || 0), 0);
+  const out = [];
+  for (const k of new Set([...man.keys(), ...ll.keys()])) {
+    const m = man.get(k), l = ll.get(k);
+    if (m && !l) { out.push(...m); continue; }
+    if (l && !m) { out.push(...l); continue; }
+    const manualFull = m.length >= QSR_BASIS_MIN_MANUAL_SLOTS;
+    const manualNotShort = sales(m) >= sales(l) * QSR_BASIS_MANUAL_SHORT_TOLERANCE;
+    out.push(...(manualFull && manualNotShort ? m : l));
+  }
+  return out;
+}
+
+// dar_rows' PRIMARY KEY is (loc, date, hour), and the owner has uploaded BOTH an hourly file and a
+// 15-minute file for the same days. Measured 2026-12-15 on store 5985, Dec 12-14: every hour-end
+// key ("08:00", "09:00" ...) holds the HOURLY TOTAL (it overwrote that quarter's row) while the
+// :15/:30/:45 rows still hold their own quarters, so summing all four double-counts the hour --
+// Dec 12 $41,789 / 3,138 GC against the Operations Report's $23,868 / 1,792 (1.75x); Dec 13 1.76x;
+// Dec 14 1.36x. Keeping ONLY the :00 row of each hour recovers the Operations Report to the dollar
+// and the guest (23,868/1,792; 20,431/1,471; 20,004/1,710). Detected per store-day: in an overlaid
+// day nearly EVERY non-empty hour has its :00 value >= the sum of its other three quarters (1.00 of
+// hours on Dec 12-14), in a genuine 15-minute day almost none do (0.00-0.05 on Dec 1-11) -- a
+// bimodal split, so the 0.5 cut is far from both modes. Hourly-grain days have no quarter rows and
+// are never touched. Exported for tests.
+export function repairDarHourlyOverlay(rows) {
+  const byDay = new Map();
+  for (const r of rows || []) {
+    const dk = (r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10));
+    const k = r.loc + '|' + dk;
+    const g = byDay.get(k); if (g) g.push(r); else byDay.set(k, [r]);
+  }
+  const drop = new Set();
+  for (const g of byDay.values()) {
+    const buckets = new Map();
+    let hasQuarter = false;
+    for (const r of g) {
+      const m = /^(\d{1,2}):(\d{2})/.exec(String(r.hour || ''));
+      if (!m) continue;
+      const isZ = m[2] === '00';
+      if (!isZ) hasQuarter = true;
+      const key = _hourEndSlot(r.hour);
+      let b = buckets.get(key); if (!b) { b = { q: 0, z: 0, qRows: [] }; buckets.set(key, b); }
+      if (isZ) b.z += Number(r.sales) || 0; else { b.q += Number(r.sales) || 0; b.qRows.push(r); }
+    }
+    if (!hasQuarter) continue;
+    let nonEmpty = 0, overlaid = 0;
+    for (const b of buckets.values()) {
+      if (b.q + b.z <= 0) continue;
+      nonEmpty++;
+      if (b.z >= b.q) overlaid++;
+    }
+    if (nonEmpty >= 4 && overlaid / nonEmpty > 0.5) {
+      for (const b of buckets.values()) for (const r of b.qRows) drop.add(r);
+    }
+  }
+  return drop.size ? (rows || []).filter(r => !drop.has(r)) : (rows || []);
+}
+
+// dar_rows, windowed and normalized to hourly end-time slots. Two real shapes live in the table
+// (measured 2026-12-15): hourly uploads (24 slots/day, Nov) and 15-minute uploads (96 slots/day,
+// Dec 1+). Every consumer of this shape expects hourly slots, so quarter-hour rows are collapsed
+// into the hour they end in ("05:15"/"05:30"/"05:45"/"06:00" -> "06:00", the same end-of-interval
+// convention qsr_daily_activity.hour_slot uses). Sales/GC are summed; OEPE/R2P/CTP, which are
+// already-finished per-slot averages, are guest-count-weighted.
+async function _loadManualDarShaped({ startDt, endDt, locSet, skipDates }) {
+  const data = await fetchAll((from, to) => {
+    let q = supabase.from('dar_rows').select('*').order('date', { ascending: false }).range(from, to);
+    q = q.gte('date', startDt || new Date(Date.now() - _darManualDaysBack(startDt) * 86400000).toISOString().slice(0, 10));
+    if (endDt) q = q.lte('date', endDt);
+    return q;
+  }, 1000, 'dar_rows (fallback window)');
+  const raw = (data || []).map(r => ({
+    loc: r.loc, date: new Date(r.date + 'T00:00:00'), hour: r.hour,
+    oepe: r.oepe, oepePk: r.oepe_pk, r2p: r.r2p, ctp: r.ctp, sales: r.sales, gc: r.gc, check: r.check_avg,
+  }));
+  const filtered = repairDarHourlyOverlay(raw.filter(r => _inDarDateWindow(r.date, startDt, endDt)
+    && (!locSet || locSet.has(_unpadLocStr(r.loc)))));
+  const shaped = darRowsToDailyActivityShape(filtered).filter(r => !(skipDates && skipDates.has(r.dt)));
+  return _collapseManualToHourly(shaped);
+}
+
+function _hourEndSlot(slot) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(slot || ''));
+  if (!m) return slot;
+  const hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+  return String(mm === 0 ? hh : hh + 1).padStart(2, '0') + ':00';
+}
+
+export function _collapseManualToHourly(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = r.loc + '|' + r.dt + '|' + _hourEndSlot(r.hour_slot);
+    const g = groups.get(key); if (g) g.push(r); else groups.set(key, [r]);
+  }
+  const out = [];
+  for (const [key, g] of groups) {
+    const slot = _hourEndSlot(g[0].hour_slot);
+    if (g.length === 1 && g[0].hour_slot === slot) { out.push(g[0]); continue; }
+    const sum = (f) => g.reduce((a, r) => a + (Number(r[f]) || 0), 0);
+    const wavg = (f) => {
+      const w = g.filter(r => r[f] != null && Number(r.trans_scrubbed) > 0);
+      if (w.length) return w.reduce((a, r) => a + r[f] * r.trans_scrubbed, 0) / w.reduce((a, r) => a + r.trans_scrubbed, 0);
+      const v = g.filter(r => r[f] != null); return v.length ? v.reduce((a, r) => a + r[f], 0) / v.length : undefined;
+    };
+    out.push({
+      _src: 'manual', loc: g[0].loc, dt: g[0].dt, hour_slot: slot,
+      product_sales: sum('product_sales'), prod_sales_scrubbed: sum('prod_sales_scrubbed'), trans_scrubbed: sum('trans_scrubbed'),
+      _mdOepeSec: wavg('_mdOepeSec'), _mdR2pSec: wavg('_mdR2pSec'), _mdCtpSec: wavg('_mdCtpSec'),
+    });
+  }
+  return out;
 }
 
 // ── Pay-rate history (owner request 2026-10-15) ───────────────────────────────────────────────
@@ -3011,6 +3251,59 @@ export async function loadOpsRows(daysBack = 400) {
 }
 
 // ── Controls rows ─────────────────────────────────────────────────────────────
+// ── ops_sales_daily: the Operations Report SALES sheet (Product Sales / All Net Sales / STW GC + LY +
+// channels), one row per (loc, date). supabase/schema-ops-sales-daily.sql; mapping shared with the
+// email-parse handler and the backfill script (src/lib/ops-sales-map.js). Manual Operations Report
+// uploads save here from the client (same shape ctrl_rows/fob_rows use).
+export async function saveOpsSalesRows(rows) {
+  if (!supabase || !rows?.length) return { saved: 0, errors: [] };
+  const upsert = rows.map(r => opsSalesRowToDb(r, 'manual_upload')).filter(r => r.loc && r.date);
+  const CHUNK = 500;
+  let saved = 0; const errors = [];
+  for (let i = 0; i < upsert.length; i += CHUNK) {
+    const { error } = await supabase.from('ops_sales_daily').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'tenant_id,loc,date' });
+    if (error) { console.warn('[ops_sales_daily] save error:', error); errors.push(error.message); }
+    else saved += Math.min(CHUNK, upsert.length - i);
+  }
+  console.log(`[ops_sales_daily] saved ${saved} rows`);
+  return { saved, errors };
+}
+// Quiet by design (no data-error banner): the table is additive, and until its DDL has run the read just
+// returns []. Rows come back in the camel shape ds.opsSalesRows carries (opsSalesRowFromDb).
+export async function loadOpsSalesDaily(daysBack = 120) {
+  if (!supabase) return [];
+  const cut = new Date(); cut.setDate(cut.getDate() - daysBack);
+  const data = await _bestEffortPages('ops_sales_daily', '*', 'date', cut.toISOString().slice(0, 10));
+  return (data || []).map(opsSalesRowFromDb);
+}
+
+// ── Settled store-day sales/GC for the Performance Trends Email Summary (owner ask 2026-12-16, "make it match") ──
+// Two narrow, quiet (best-effort, no data-error banner) reads, normalized to {loc (unpadded), date ISO, sales,
+// salesLy, gc, gcLy} -- the report's own figures, including its own last-year columns:
+//   ops  ops_sales_daily -- the Operations Report Sales sheet (Product Sales / STW GC + LY)
+//   mix  qsr_sales_mix   -- the QSRSoft API pull: product_sales_amt, gross_sales_qty (= STW GC: equals the ledger's gc
+//                           on 1,647 of 1,647 Sep-Oct store-days), ly_product_sales_amt, ly_gross_sales_qty. Read through
+//                           the JSON-path aliases so only these four numbers travel, not the ~50-key metrics blob.
+// Consumed by engine/trend-report.js applySettledRows. `failed` names any table whose read errored (a missing table reads as failed), so the panel can say so.
+export async function loadSettledSalesRows({ start, end } = {}) {
+  if (!supabase || !start) return { ops: [], mix: [], failed: ['client'] };
+  const d10 = (v) => String(v).slice(0, 10);
+  const num = (v) => (v == null || v === '' ? null : Number(v));
+  const opsRaw = await _bestEffortPages('ops_sales_daily', 'loc,date,product_sales,product_sales_ly,stw_gc,stw_gc_ly', 'date', start, end);
+  const mixRaw = await _bestEffortPages('qsr_sales_mix', SETTLED_MIX_SELECT, 'dt', start, end);
+  const failed = [];
+  if (opsRaw == null) failed.push('ops_sales_daily');   // a null page read = the read FAILED (an empty table is [])
+  if (mixRaw == null) failed.push('qsr_sales_mix');
+  return {
+    failed,
+    ops: (opsRaw || []).map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.date), sales: r.product_sales, salesLy: r.product_sales_ly, gc: r.stw_gc, gcLy: r.stw_gc_ly })),
+    mix: (mixRaw || []).map(r => ({ loc: _unpadLocStr(r.loc), date: d10(r.dt), sales: num(r.ps), salesLy: num(r.lps), gc: num(r.gq), gcLy: num(r.lgq) })),
+  };
+}
+// PostgREST JSON-path aliases (`alias:column->>key`): only these four numbers of the ~50-key metrics blob travel. Measured live
+// 2026-12-16 (one narrow GET): each alias comes back as a STRING ("10135.51"), so the loader Number()s them.
+export const SETTLED_MIX_SELECT = 'loc,dt,ps:metrics->>product_sales_amt,lps:metrics->>ly_product_sales_amt,gq:metrics->>gross_sales_qty,lgq:metrics->>ly_gross_sales_qty';
+
 export async function saveCtrlRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
@@ -3205,17 +3498,28 @@ export async function loadHmeDtRows({ daysBack = 90, since } = {}) {
 // `updated_at: new Date().toISOString()` unconditionally on every row, and the table has no
 // client-side `.delete(` anywhere — upsert only, onConflict 'squadle_location_id,dt' matching
 // the table's real PK.
-export async function loadSquadleChecklistRecords({ daysBack = 30, since } = {}) {
+// Two shapes, on purpose (Duet third-check card 9, review B1):
+//   default            LIGHT — no `data` jsonb. This is the startup (T2) load that feeds stream-freshness's
+//                      "is Squadle current" check and the OPFS cache. The `data` body is ~88 KB compressed /
+//                      ~400 KB as JSON PER ROW (MEASURED 2026-12-15, Management API, role authenticated:
+//                      639 rows in 30 days = 54 MB compressed, ~255 MB JSON), so pulling it for every user
+//                      at every startup was both what timed out (1,000-row page > the 8 s statement_timeout)
+//                      and, once made to succeed, a 255 MB cold load. The light columns are ~200 bytes a row.
+//   { withData:true }  FULL — includes `data`. Only the lazy Food Safety Checklists panel asks for this, for
+//                      the window it is showing. 50-row pages (25 rows 0.28 s, 100 rows 0.94 s, 1,000 rows
+//                      over 8 s) and the opt-in halving fallback, since each row is individually heavy.
+const SQUADLE_LIGHT_COLS = 'loc,squadle_location_id,dt,shard,created_on,updated_at';
+export async function loadSquadleChecklistRecords({ daysBack = 30, since, withData = false } = {}) {
   if (!supabase) return [];
   const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
   const cutoffStr = cutoff.toISOString().slice(0, 10);
   const data = await fetchAll((from, to) => {
     let q = supabase
-      .from('squadle_checklist_records').select('*')
+      .from('squadle_checklist_records').select(withData ? '*' : SQUADLE_LIGHT_COLS)
       .gte('dt', cutoffStr);
     if (since) q = q.gt('updated_at', since);
     return q.order('dt', { ascending: false }).range(from, to);
-  }, 1000, 'squadle_checklist_records');
+  }, withData ? 50 : 1000, 'squadle_checklist_records', { splitOnTimeout: withData });
   if (!data.length) return [];
   return data.map(r => ({
     // Strip zero-padding — same reasoning as loadHmeDtRows above and
@@ -3226,7 +3530,7 @@ export async function loadSquadleChecklistRecords({ daysBack = 30, since } = {})
     date:              new Date(r.dt + 'T00:00:00'),
     shard:             r.shard,
     createdOn:         r.created_on,
-    data:              r.data,
+    data:              r.data,          // undefined on the light shape
     updatedAt:         r.updated_at,
   }));
 }
@@ -4081,7 +4385,11 @@ function _finalizeQsrAct(rows) {
     // massively understated TPPH, e.g. 0.1 vs a ~5 target). Matches the Shift Manager
     // Summary's transPerPunchedHour. Both come from the auto-pulled DAR (cloud-fresh);
     // manual Ops/Controls TPPH still wins first via metric-source ordering.
-    tpph: r.actHrs > 0 && r.txns > 0 ? r.txns / r.actHrs : null,
+    // A reconciled day (see reconcileActDaysWithLedger) carries the LEDGER's GC over the DAR's hours -- and
+    // the days that get reconciled are exactly the ones where the DAR is missing hours, so GC / actHrs
+    // would overstate. null = "no value from this source": metric-source's tpph chain then falls to
+    // ctrlRows' tpph (the Operations Report's own), the same way every other absent-source day resolves.
+    tpph: !r.reconciled && r.actHrs > 0 && r.txns > 0 ? r.txns / r.actHrs : null,
     // R2P (Receipt to Print, sec) = (fc_untilserve − fc_untilclosedrawer) ÷ fc_trans_cnt ÷ 1000.
     // Reconciled EXACTLY to the QSRSoft Daily Activity report's R2P column across every
     // active hour (store 3708, 2026-07-28). fc_untilserve alone = "Avg Win TTL" (window
@@ -4189,6 +4497,129 @@ function _accumulateQsrActHourlyRows(data) {
     map[key]._mfyCnt      += (r.mfy1_trans_cnt  || 0) + (r.mfy2_trans_cnt  || 0);
   }
   return Object.values(map);
+}
+
+// ── Store-day Sales/GC reconciliation against the Sales Ledger (2026-12-15, owner-requested) ──────
+// loadQsrActSummary's day totals come from the DAR (rollup table, or the post-pause dar_rows /
+// LifeLenz tail). On a handful of store-days the DAR ITSELF disagrees with the Operations Report --
+// not a pipeline defect, the QSRSoft DAR report is the outlier (the owner re-uploaded the DAR for
+// them and got the same numbers): store 5985 Nov 11/12/13 GC 1,786/1,945/1,929 against the report's
+// 2,066/1,655/2,202, new store 44689's opening day Nov 16 308 against 442 (hours of the day land on
+// the neighbouring day). Measured over the 454 Nov 1-17 rollup store-days that have an Operations
+// Report row: 450 are within 0.19% on sales and EXACT on GC; the 4 outliers are 11.2-24.1% on sales
+// and 12.4-30.3% on GC -- a clean bimodal split, so GC deviation > 2% against a settled source is
+// the trigger (no normal day is anywhere near it).
+// WHICH settled source. The Operations Report's Sales sheet is NOT ingested anywhere (ops_rows holds
+// only the Service sheet: OEPE/park/KVS/R2P; ctrl_rows only Controls). The emailed Sales Ledger
+// (sales_ledger_daily) is: measured against the owner's Operations Reports for Nov 1-Dec 14, ALL 1,201
+// store-days carry `all_net_sales` equal to the report's "All Net Sales" within $1 and `gc` equal to
+// the report's STW GC with ZERO mismatches (no store-day missing, Dec 14 included) -- so unlike cash
+// over/short the ledger is not an early snapshot for these two fields. So:
+//  - GC: replaced outright by the ledger's gc (exact).
+//  - Sales: the ledger carries All Net Sales, the app's `sales` is PRODUCT sales (1.0-4.8% lower, not
+//    a stable per-store ratio: leave-one-out error of a store-median ratio over 1,183 store-days is
+//    0.6% mean / 2.3% p95 / 3.9% max). So sales = ledger net x that store's median product/net ratio
+//    taken ONLY from its own healthy days in the same window (DAR GC within tolerance of the ledger),
+//    >= 3 healthy days else the district median. Measured on the four outlier days: -0.26%/+0.50%/
+//    -0.09% (5985) and -0.64% (44689) vs the DAR's 11-24% -- an ESTIMATE of a day total, never hourly
+//    data, flagged on the row (`reconciled`). An exact Product Sales needs the Operations Report Sales
+//    sheet ingested (proposal in memory/finding-act-day-reconcile-ledger-2026-12-15.md).
+// Only DAY totals change (sales, allNetSales, gc, txns); hourly-grain readers use other loaders and
+// stay on the DAR. Closed days only (dates before yesterday-UTC), best-effort (a failed ledger read
+// leaves the DAR rows untouched).
+export const ACT_LEDGER_GC_TOLERANCE = 0.02;
+export const ACT_LEDGER_MIN_HEALTHY_DAYS = 3;
+
+function _median(a) { const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+// Pure: `rows` = un-finalized {loc,date:Date,sales,allNetSales,gc,txns,...} (mutated copies returned),
+// `ledger` = [{loc,date:'YYYY-MM-DD',all_net_sales,gc}]. Exported for tests.
+export function reconcileActDaysWithLedger(rows, ledger, { closedBefore, opsSales } = {}) {
+  // Reference per store-day: the Operations Report's own Sales sheet (ops_sales_daily: EXACT Product Sales,
+  // All Net Sales and STW GC) wins where present; the Sales Ledger (net + GC only) fills the rest.
+  // Both matched the report on every store-day measured (ledger 1,201/1,201); only ops_sales_daily has
+  // Product Sales, which is why it leads: no estimate needed on a store-day it covers.
+  const L = new Map();
+  for (const r of ledger || []) {
+    if (!r || r.loc == null || !r.date || !(r.gc > 0) || !(r.all_net_sales > 0)) continue;
+    L.set(_unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10), { gc: r.gc, net: r.all_net_sales, prod: null, src: 'sales_ledger_daily' });
+  }
+  for (const r of opsSales || []) {
+    if (!r || r.loc == null || !r.date || !(r.stw_gc > 0) || !(r.product_sales > 0)) continue;
+    const key = _unpadLocStr(r.loc) + '|' + String(r.date).slice(0, 10);
+    // An ops row with no All Net Sales never borrows Product Sales for it (different measure): net stays the
+    // ledger's for that day if there is one, else null.
+    const net = r.all_net_sales > 0 ? r.all_net_sales : (L.get(key)?.net ?? null);
+    L.set(key, { gc: r.stw_gc, net, prod: r.product_sales, src: 'ops_sales_daily' });
+  }
+  if (!L.size) return rows;
+  const dk = r => (r.date instanceof Date ? r.date.toISOString().slice(0, 10) : String(r.date).slice(0, 10));
+  const dev = (r, l) => Math.abs((r.gc || 0) - l.gc) / l.gc;
+  const healthy = new Map(), all = [];
+  for (const r of rows) {
+    const l = L.get(r.loc + '|' + dk(r));
+    if (!l || !l.net || !(r.sales > 0) || dev(r, l) > ACT_LEDGER_GC_TOLERANCE) continue;
+    const ratio = r.sales / l.net;
+    if (!(ratio > 0.9 && ratio <= 1.0)) continue;
+    (healthy.get(r.loc) || healthy.set(r.loc, []).get(r.loc)).push(ratio);
+    all.push(ratio);
+  }
+  const districtRatio = all.length ? _median(all) : null;
+  return rows.map(r => {
+    const day = dk(r);
+    if (closedBefore && day >= closedBefore) return r;
+    const l = L.get(r.loc + '|' + day);
+    if (!l || dev(r, l) <= ACT_LEDGER_GC_TOLERANCE) return r;
+    if (l.prod != null) {            // exact Product Sales from the report itself -- no estimate
+      return { ...r, sales: l.prod, allNetSales: l.net, gc: l.gc, txns: l.gc,
+        reconciled: { src: l.src, darSales: r.sales, darGc: r.gc, ledgerNet: l.net, ratio: l.net ? l.prod / l.net : null, ratioBasis: 'exact' } };
+    }
+    const h = healthy.get(r.loc);
+    const ratio = h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? _median(h) : districtRatio;
+    if (!ratio) return r;
+    if (!l.net) return r;                      // no net to scale from -> leave the DAR row alone
+    const sales = l.net * ratio;
+    return {
+      ...r, sales, allNetSales: l.net, gc: l.gc, txns: l.gc,
+      reconciled: { src: l.src, darSales: r.sales, darGc: r.gc, ledgerNet: l.net, ratio, ratioBasis: h && h.length >= ACT_LEDGER_MIN_HEALTHY_DAYS ? 'store' : 'district' },
+    };
+  });
+}
+
+// Best-effort paged read for the reconcile (see _reconcileQsrActRows): null on any page error, never a banner.
+async function _bestEffortPages(table, select, gteCol, minD, maxD) {
+  const out = [];
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data, error } = await _fetchPageWithRetry(() => {
+      let q = supabase.from(table).select(select).gte(gteCol, minD);
+      if (maxD) q = q.lte(gteCol, maxD);
+      return q.order(gteCol).order('loc').range(from, from + 999);
+    });
+    if (error) { console.warn(`[Meridian] day-total reconcile: ${table} read failed:`, error.message || error); return null; }
+    out.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+
+async function _reconcileQsrActRows(rows) {
+  try {
+    if (!supabase || !rows.length) return rows;
+    let minD = null;
+    for (const r of rows) { const d = r.date.toISOString().slice(0, 10); if (!minD || d < minD) minD = d; }
+    // Best-effort enhancement: deliberately NOT fetchAll/_pagedParallel -- those record a user-visible
+    // DATA INCOMPLETE banner on a failed page, and a missing reference only means the DAR rows stay as
+    // they were. Own paging through the shared retry helper; any final page error -> console.warn and that
+    // reference is dropped (all-or-nothing PER table, never a half-read one). ops_sales_daily may not exist
+    // yet (DDL pending) -> its read fails quietly and the ledger path behaves exactly as before.
+    const [ledger, opsSales] = [
+      await _bestEffortPages('sales_ledger_daily', 'loc,date,all_net_sales,gc', 'date', minD),
+      await _bestEffortPages('ops_sales_daily', 'loc,date,product_sales,all_net_sales,stw_gc', 'date', minD),
+    ];
+    if (!ledger && !opsSales) return rows;
+    const closedBefore = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    return reconcileActDaysWithLedger(rows, ledger || [], { closedBefore, opsSales: opsSales || [] });
+  } catch { return rows; }
 }
 
 const _QSR_ACT_HOURLY_SELECT = 'loc,dt,product_sales,transactions,healthy_count,unhealthy_count,dt_untilserve,dt_untilstore,dt_trans_cnt,dt_carsheld,dt_heldtime,fc_untilserve,fc_untilclosedrawer,fc_trans_cnt,mfy1_untilserve,mfy1_trans_cnt,mfy2_untilserve,mfy2_trans_cnt,proj_total_transactions,proj_sales_dollars,ly_product_sales,ly_transactions,actual_punched_hours,total_needed_hours,total_scheduled_hours';
@@ -4320,11 +4751,11 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
           .from('qsr_daily_activity').select(_QSR_ACT_HOURLY_SELECT).gte('dt', tailStart)
           .order('dt').order('loc').order('hour_slot')
           .range(from, to), 1000, 'qsr act summary (tail fallback)');
-        const tailRows = await withDarAutoFallback(tailRaw, { startDt: tailStart });
+        const tailRows = await withDarAutoFallback(tailRaw, { startDt: tailStart, qsrBasis: true });
         out.push(..._accumulateQsrActHourlyRows(tailRows));
       }
       console.log(`[Meridian] qsr act summary via rollup TABLE — ${out.length} rows, ${Math.ceil(rows.length / PAGE)} request(s)`);
-      return _finalizeQsrAct(out);
+      return _finalizeQsrAct(await _reconcileQsrActRows(out));
     }
     // Zero rows after a DELTA fetch (`since` set) is the normal, expected shape of "nothing
     // has refreshed since last sync" — the probe above already proved the table has real data
@@ -4399,8 +4830,32 @@ export async function loadQsrActSummary(daysBack = 35, { since } = {}) {
   // uploading real data into dar_rows (Data Manager's manual DAR Excel upload) every single day
   // this whole time (confirmed live: dar_rows max date = today, every day since the pause). Wired
   // in the same way every other reader already is.
-  data = await withDarAutoFallback(data, { startDt: cutoffStr });
-  return _finalizeQsrAct(_accumulateQsrActHourlyRows(data));
+  data = await withDarAutoFallback(data, { startDt: cutoffStr, qsrBasis: true });
+  return _finalizeQsrAct(await _reconcileQsrActRows(_accumulateQsrActHourlyRows(data)));
+}
+
+// Last-year "shadow" slice of the DAR rollup, for vs-ly.js's guest-count (and sales) LY leg.
+// (2026-12-15, owner: "make the fix and then turn back on" the At-A-Glance vs-LY comp.)
+// WHY: ds.qsrActSummaryRows is a 60-day window, so the same loc's row exactly 364 days back --
+// the only LY source for any day whose own ly_* fields are empty (every post-2026-11-17 day: the
+// LifeLenz/dar_rows fallback tiers carry no LY) -- is never loaded. Sales has labor_rows'
+// 364-day shadow; labor_rows has NO guest-count column at all, so GC vs LY was blank or garbage.
+// This is a lazy ds field (`qsrActLyRows`, metric-source.js LAZY_FILL_SOURCES; fetched once the
+// first time vs-ly.js runs), NOT part of the startup waterfall. It reads qsr_daily_activity_rollup
+// only: those are 2025 rows, finalized history, so no withDarAutoFallback (and the pause is
+// irrelevant) -- 4 narrow columns, ~60 days x 28 stores ≈ 1,700 rows = 2 pages. Window =
+// [today-364-daysBack, today-364+2], i.e. exactly the LY days of the app's 60-day current window.
+export async function loadQsrActLyShadow(daysBack = 60) {
+  if (!supabase) return [];
+  const iso = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+  const from = iso(364 + daysBack), to = iso(364 - 2);
+  const data = await fetchAll((a, b) => supabase.from('qsr_daily_activity_rollup')
+    .select('loc,dt,product_sales,transactions').gte('dt', from).lte('dt', to)
+    .order('dt').order('loc').range(a, b), 1000, 'qsr act LY shadow');
+  return (data || []).map(r => ({
+    loc: String(parseInt(r.loc, 10)), date: new Date(r.dt + 'T00:00:00'),
+    sales: r.product_sales || 0, allNetSales: r.product_sales || 0, gc: r.transactions || 0, _isLyShadow: true,
+  }));
 }
 
 // Daily product-sales per (loc,date) for a window. Used by Smart Targets.
@@ -5383,7 +5838,10 @@ export async function savePanelAccessOverride(sb, row) {
     .upsert(payload, { onConflict: 'scope_type,scope_id,panel_id' })
     .select().maybeSingle();
   if (error) { console.warn('[panel_access_overrides] save error:', error.message); return { error: error.message }; }
-  return { error: null, row: data || null };
+  // A person-scoped override is an admin granting/restricting THAT person: a tenant-less sign-up cannot read their own
+  // overrides (panel_access_overrides is tenant-scoped), so the grant must also give them the admin's tenant.
+  const adopt = row.scope_type === 'user' ? await adoptNullTenant(sb, row.scope_id) : null;
+  return { error: null, row: data || null, tenantError: adopt?.error || null };
 }
 
 export async function deletePanelAccessOverride(sb, id) {
@@ -5414,7 +5872,13 @@ export async function savePanelAccessOverridesBatch(sb, rows) {
     .upsert(payload, { onConflict: 'scope_type,scope_id,panel_id' })
     .select();
   if (error) { console.warn('[panel_access_overrides] batch save error:', error.message); return { error: error.message, rows: [] }; }
-  return { error: null, rows: data || [] };
+  // Same reason as savePanelAccessOverride: every person this batch restricts/grants must be able to read their own rows.
+  let tenantError = null;
+  for (const uid of new Set(payload.filter(r => r.scope_type === 'user').map(r => r.scope_id))) {
+    const a = await adoptNullTenant(sb, uid);
+    if (a.error) tenantError = a.error;
+  }
+  return { error: null, rows: data || [], tenantError };
 }
 
 // ── Org assignment audit (owner, 2026-10-06) ──────────────────────────────────
@@ -9690,7 +10154,9 @@ export async function grantTimeOffAdmin({ personId, superAdmin = false }) {
     { onConflict: 'person_id' });
   if (error) return { error: error.message };
   await writeTimeOffAuditLog({ action: 'admin.grant', targetType: 'time_off_admins', targetId: personId, after: { superAdmin } });
-  return { error: null };
+  // A Time Off admin who still has no tenant cannot read time_off_admins/requests at all -- adopt it (see profile-tenant.js).
+  const adopt = await adoptNullTenant(supabase, personId);
+  return { error: null, tenantError: adopt.error || null };
 }
 
 export async function revokeTimeOffAdmin(personId) {
@@ -10036,6 +10502,24 @@ export async function loadPendingInvites() {
     accessType: r.access_type, grantAdmin: r.grant_admin, superAdmin: r.super_admin,
     createdBy: r.created_by, createdAt: r.created_at, consumedAt: r.consumed_at, invitedAt: r.invited_at,
   }));
+}
+
+// Removes STAGED invites by email -- individually or in bulk (owner ask, 2026-12-16, Time Off > Invite Status). Only ever deletes
+// rows that are still un-consumed (consumed_at IS NULL): a consumed row is the record that an account was created from it, and
+// stays. Removing a staged row discards the role / store access / grant staged for that email; the person is NOT emailed or
+// notified, and if they later sign in they get the default (no-access) profile. RLS ("pending_invites: admin all") limits this to
+// admin/owner -- anyone else gets {removed:0, error}. Returns {removed, error}.
+export async function deletePendingInvites(emails) {
+  if (!supabase) return { removed: 0, error: 'Not connected' };
+  const list = [...new Set((emails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+  if (!list.length) return { removed: 0, error: null };
+  let removed = 0;
+  for (let i = 0; i < list.length; i += 100) {
+    const { data, error } = await supabase.from('pending_invites').delete().in('email', list.slice(i, i + 100)).is('consumed_at', null).select('email');
+    if (error) return { removed, error: error.message };
+    removed += (data || []).length;
+  }
+  return { removed, error: null };
 }
 
 // Marks a pending_invites row as actually emailed -- see schema-pending-invites-invited-at-
