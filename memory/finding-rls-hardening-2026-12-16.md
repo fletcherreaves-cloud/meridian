@@ -15,3 +15,15 @@ verify -> access token; no password changed on the test accounts). Probes use ca
 
 Notes: `count=exact` on qsr_product_mix/qsr_daily_activity for a restricted user takes 4-8 s (per-row current_tenant_id() in the old tenant policy); plain reads are ~100 ms.
 `reviews_write_allowed()` no longer treats NULL accessible_locs as all stores for non-admin roles.
+
+## Migration D APPLIED LIVE (2026-12-16, owner approved the Supabase prompt) -- items 2 and 5 now PASS
+
+Applied as migration `rls_hardening_d_profiles_pin_signup_role_2026_12_16` (the exact SQL of `supabase/schema-rls-hardening-d-2026-12-16.sql`), after the code half (v6.172) was live on production.
+Measured through real RLS (anon key + signed-in test-user JWTs minted by admin `generate_link`; service role only for setup and cleanup):
+
+- Maria Chen (GM, store 3708) and Priya Nandy (OM, store 3708): `profiles` returns exactly 3 rows each (Maria, Priya, the area supervisor who shares store 3708) -- down from all 6.
+- `select=timeoff_pin_hash` and `select=*` from both logins: HTTP 403, code 42501. An explicit column list (the one the app uses) still reads: 206.
+- Uninvited sign-up probe (throwaway auth user created through the admin API, deleted afterwards, profile gone): `role` NULL, `tenant_id` NULL, `accessible_locs` `{__none__}`.
+- Regression: `verify_a` (reviews, cash_sheet_daily, dar_rows) ALL PASS; `verify_c` (PIN functions, `my_locs`, `get_my_role`, store settings) unchanged.
+- No `from('profiles').select('*')` remains anywhere in `src/` on main.
+- Not tested: the admin Users tab with a real admin session (it uses the explicit column list, which the restricted logins prove works); a future column added to `public.profiles` is NOT readable by `authenticated` until granted explicitly.
