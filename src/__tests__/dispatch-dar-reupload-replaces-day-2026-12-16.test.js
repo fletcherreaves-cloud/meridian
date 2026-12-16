@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+// @vitest-environment happy-dom
 // @ts-nocheck
 // Card req-1797374900001 (2026-12-16): a re-uploaded fuller DAR for an already-saved day was
 // silently skipped (App.js key-diff filter), and a quarter-hour file + an hourly file for the
