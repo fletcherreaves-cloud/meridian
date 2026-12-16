@@ -12,7 +12,7 @@ describe('emailChannelKey (squadle-pull.mjs)', () => {
   it('matches the exact transform confirmed live against hq.squadle.com\'s own compiled bundle', () => {
     // encodeURIComponent(email).replace(/\./g,'%2E') -- confirmed live 2026-11-12 to resolve
     // the real /channels/email/<key> lookup to the real userId (-P5m_zSDuPJHXVGrcz4y).
-    expect(emailChannelKey('fletcher@mcdok.com')).toBe('fletcher%40mcdok%2Ecom');
+    expect(emailChannelKey('user@meridian.test')).toBe('user%40meridian%2Etest');
   });
   it('substitutes every literal period, not just the first', () => {
     expect(emailChannelKey('a.b.c@d.com')).toBe('a%2Eb%2Ec%40d%2Ecom');

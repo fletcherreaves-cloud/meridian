@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { addD, dKey, dowOf } from '../utils/date.js';
 import { isHoliday, getHolidayAdj } from '../utils/holidays.js';
-import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, DEF_SETTINGS, MODEL_ASSIGNMENT_KEY, STORE_NAMES } from '../constants.js';
+import { DEFAULT_TARGETS, DEFAULT_MODEL_ASSIGNMENTS, DEF_SETTINGS, MODEL_ASSIGNMENT_KEY, STORE_NAMES, activeStoreLocs } from '../constants.js';
 import { forecastDay, getModelAssignment, saveModelOverride, compute6wk, calcOpsF, getDOWTrend,
   effectivePlusUp, fetchLY, getStoreOrg, getDOWSpecificTrend, getWxAdj, _masgnInvalidate } from '../engine/forecast.js';
 import { TH } from '../utils/fmt.js';
@@ -165,7 +165,7 @@ function detectCleanDataStart(rows, opts={}){
 async function runModelAssignmentBacktest(ds, settings, userEvents, onProgress, locs) {
   if (!ds || !ds.laborRows || !ds.laborRows.length) return null;
 
-  const LOCS = (locs && locs.length ? locs : Object.keys(STORE_NAMES))
+  const LOCS = (locs && locs.length ? locs : activeStoreLocs())
     .sort((a,b)=>(STORE_NAMES[a]||a).localeCompare(STORE_NAMES[b]||b));
   const HORIZONS = [
     {id:'weekly',  lookbackWeeks:12,  minN:14,  label:'Weekly'},
@@ -860,7 +860,7 @@ async function runPeriodTotalBacktest(ds, settings, userEvents, onProgress, opts
   if (!ds || !ds.laborRows || !ds.laborRows.length) return null;
   const { periodDays = 28, folds = 6, minCoverageFrac = 0.6, cancelRef = null, locs = null } = opts;
 
-  const LOCS = (locs && locs.length ? locs : Object.keys(STORE_NAMES)).sort((a,b)=>(STORE_NAMES[a]||a).localeCompare(STORE_NAMES[b]||b));
+  const LOCS = (locs && locs.length ? locs : activeStoreLocs()).sort((a,b)=>(STORE_NAMES[a]||a).localeCompare(STORE_NAMES[b]||b));
   // Same competitor set as the daily backtest — simple first for display order.
   const MODELS_TO_TEST = ['simple','dow','ae','ewma','di'];
   // _aeStrictParams: grade AE on its STATIC default blend params, not the

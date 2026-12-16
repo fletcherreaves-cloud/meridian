@@ -3,7 +3,7 @@ import * as React from 'react';
 import { dKey, nDK } from '../utils/date.js';
 import { isHoliday, HOLIDAY_MAP } from '../utils/holidays.js';
 import { lookupMissEvent } from '../engine/why.js';
-import { EVENT_TYPES, EVENT_TYPE_GROUPS, STORE_NAMES, STORE_COORDS, INV_ORG_COORDS, sName, sNameC } from '../constants.js';
+import { EVENT_TYPES, EVENT_TYPE_GROUPS, STORE_NAMES, STORE_COORDS, INV_ORG_COORDS, sName, sNameC, activeStoreLocs } from '../constants.js';
 import { TH } from '../utils/fmt.js';
 import { parseStaffingEvents, parseSchoolDistricts, orgEventsToDayMap, collapseScopedEvents } from '../engine/events-import.js';
 import { expandRetailEvents, defaultRetailYears, RETAIL_EVENT_RULES, findFloatingDateMismatches } from '../engine/retail-events.js';
@@ -108,7 +108,10 @@ function CalendarManagerPanel({stores, ds, settings, userEvents, onUpdate, onClo
   const [bulkError, setBulkError] = uSt('');
   const bulkFileRef = uR(null);
 
-  const LOCS = Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
+  // ACTIVE stores only (Duet card 5): a closed store has no future events to tag or search for, and
+  // collapseScopedEvents' 'all' scope is 'exactly every store in allLocs' -- with a closed loc in here a
+  // district-wide tag could never collapse to scope 'all'/'state'. Same list App.js's event sync uses.
+  const LOCS = activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
   const okLocs = LOCS.filter(l=>(INV_ORG_COORDS[l]||{}).state!=='FL');
   const flLocs = LOCS.filter(l=>(INV_ORG_COORDS[l]||{}).state==='FL');
   const scopeLocs = scope==='all'?LOCS:scope==='ok'?okLocs:scope==='fl'?flLocs:[scope];
@@ -904,7 +907,7 @@ function CalendarManagerPanel({stores, ds, settings, userEvents, onUpdate, onClo
                 runSearch(loc);
               }},searching&&!searchProg?'⏳ Searching…':'🔍 Search This Store'),
             btn({className:'btn btn-sm',style:{fontSize:'9px',color:'var(--amber)'},disabled:searching,
-              onClick:runBatchSearch},'🔍 Search All '+Object.keys(STORE_NAMES).length)
+              onClick:runBatchSearch},'🔍 Search All '+LOCS.length)
           )
         ),
         searchProg&&div({style:{padding:'8px 16px',borderBottom:'.5px solid var(--bdr)',flexShrink:0}},

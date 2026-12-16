@@ -12,12 +12,15 @@ import {
   resolvePanelOverride, canSeePanel,
   savePresetSnapshot, getPresetSnapshot, clearPresetSnapshot,
   pushPresetSnapshotToSupabase, syncPresetSnapshotFromSupabase,
+  usesBundles,
 } from '../engine/permissions.js';
+import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, ROLE_PENDING_BUNDLES, BUNDLE_GATES } from '../engine/panel-bundles.js';
+import { withAlpha } from '../utils/fmt.js';
 import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle } from '../components/PersonBadge.js';
-import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { InfoIcon } from '../engine/forecast.js';
 import {
   loadStaffAssignments, saveStaffAssignment, deleteStaffAssignment, setPrimaryStaffAssignment,
@@ -52,7 +55,7 @@ const inputStyle = {
 
 // Module-level, computed once -- same convention time-off.js's own ALL_LOCS/_locTree use, for the
 // same LocationSelector/locationSelectorLocs pairing (Invite form's Store scope field below).
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const ALL_LOCS_TREE = buildLocationHierarchy(ALL_LOCS.map(l => ({ loc: l })), INV_ORG_COORDS, STORE_NAMES);
 
 // Panels a per-user/per-role override list can cover -- same filter RolesTab's own panel-access
@@ -1085,7 +1088,7 @@ export function LocationsEditorModal({ user, saving, onClose, onSave }) {
 
   const byState = React.useMemo(() => {
     const groups = {};
-    for (const loc of Object.keys(STORE_NAMES)) {
+    for (const loc of activeStoreLocs()) {
       const state = INV_ORG_COORDS[loc]?.state || 'Other';
       (groups[state] = groups[state] || []).push(loc);
     }
@@ -1215,6 +1218,28 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
       return { ...r, disabledPanels };
     });
     persist(next);
+  };
+
+  // Panel bundles (card 2, 2026-12-15): a role on the bundle model has `enabledBundles`; a panel is
+  // visible only if one of them holds it. Toggling writes ONLY enabledBundles -- the role's old
+  // disabledPanels list is never touched, so "Back to the old per-panel list" is always one click.
+  const toggleBundle = (roleId, bundleId) => {
+    persist(orgRoles.map(r => {
+      if (r.id !== roleId) return r;
+      const cur = r.enabledBundles || [];
+      return { ...r, enabledBundles: cur.includes(bundleId) ? cur.filter(b => b !== bundleId) : [...cur, bundleId] };
+    }));
+  };
+  const switchRoleToBundles = (role) => {
+    const start = ROLE_DEFAULT_BUNDLES[role.id] || [];
+    if (!confirm('Switch "' + role.label + '" to panel bundles? Panels are then OFF until a bundle turns them on' +
+      (ROLE_DEFAULT_BUNDLES[role.id] ? ' (starting from the approved defaults for this role).' : ' (this custom role starts with no bundles, so it will see nothing until you pick some).') +
+      ' The old per-panel list is kept untouched, and you can switch back.')) return;
+    persist(orgRoles.map(r => r.id !== role.id ? r : { ...r, enabledBundles: [...start] }));
+  };
+  const switchRoleToLegacy = (role) => {
+    if (!confirm('Switch "' + role.label + '" back to the old per-panel list? Every panel not named in its old off-list becomes visible again.')) return;
+    persist(orgRoles.map(r => { if (r.id !== role.id) return r; const { enabledBundles, ...rest } = r; return rest; }));
   };
 
   // 5-tier RBAC preset (task #88 Stage 2, owner-approved 2026-12-06). This org's persisted role
@@ -1404,7 +1429,13 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
                   'Cancel')
               )
             : h(React.Fragment,null,
-                span({style:{fontWeight:600,fontSize:13,color:TEXT,flex:1}}, role.label),
+                div({style:{flex:1,minWidth:0}},
+                  span({style:{display:'block',fontWeight:600,fontSize:13,color:TEXT}}, role.label),
+                  // One-line role description (card 5(5), 2026-12-15). descriptionDraft = Claude's reading.
+                  role.description && div({style:{fontSize:10.5,color:TEXT3,marginTop:1,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'},
+                    title:role.description},
+                    role.description,
+                    role.descriptionDraft && span({style:{marginLeft:6,fontStyle:'italic',color:AMBER}}, '(Claude\u2019s reading \u2014 Fletcher to confirm)'))),
                 h(LevelBadge,{level:role.level}),
                 role.system && span({style:{fontSize:9,color:TEXT3,padding:'1px 5px',
                   borderRadius:4,border:`1px solid ${BDR}`,marginLeft:4}},'system'),
@@ -1473,10 +1504,38 @@ function RolesTab({ orgRoles, setOrgRoles, userRole, fullAccess }) {
           // toggles") -- a SEPARATE, finer-grained gate than the permission groups above: most
           // panels share a perm key with several siblings, so this can turn off one specific
           // panel for a role without touching the rest of that permission group.
-          role.level>1 && div({style:{marginTop:16,paddingTop:14,borderTop:`1px solid ${BDR}`}},
+          role.level>1 && usesBundles(role) && div({style:{marginTop:16,paddingTop:14,borderTop:`1px solid ${BDR}`}},
+            div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10,gap:8}},
+              div({style:{fontSize:11,color:TEXT3,lineHeight:1.5}},
+                '🧩 Panel access — panels are off until a bundle turns them on. This role sees a panel only if one of the bundles ticked below holds it; a panel in no bundle is admin/owner only. Per-person Allow/Deny overrides still apply on top.'),
+              fullAccess && btn({onClick:()=>switchRoleToLegacy(role),
+                style:{background:'none',border:`1px solid ${BDR}`,color:TEXT3,borderRadius:R,padding:'3px 8px',fontSize:10,cursor:'pointer',flexShrink:0}},
+                'Back to the old per-panel list')),
+            div({style:{display:'flex',flexDirection:'column',gap:6}},
+              ...PANEL_BUNDLES.map(b => {
+                const on = (role.enabledBundles||[]).includes(b.id);
+                return div({key:b.id, onClick:()=>toggleBundle(role.id,b.id),
+                  style:{display:'flex',alignItems:'flex-start',gap:8,padding:'6px 8px',borderRadius:R,cursor:'pointer',
+                    background:on?withAlpha(role.color,'11'):'transparent',border:`1px solid ${on?withAlpha(role.color,'33'):BDR}`}},
+                  div({style:{width:16,height:16,borderRadius:4,flexShrink:0,marginTop:1,background:on?role.color:'transparent',
+                    border:`1.5px solid ${on?role.color:BDR}`,display:'flex',alignItems:'center',justifyContent:'center',color:'#000',fontSize:10,fontWeight:700}}, on?'✓':''),
+                  div({style:{minWidth:0}},
+                    div({style:{fontSize:11.5,color:on?TEXT:TEXT2,fontWeight:600}}, b.id+' · '+b.label+' ('+b.panels.length+')'),
+                    div({style:{fontSize:10,color:TEXT3,lineHeight:1.4}}, b.panels.map(id=>PANEL_BY_ID[id]?.label||id).join(', '))));
+              })),
+            (ROLE_PENDING_BUNDLES[role.id]||[]).length>0 && div({style:{marginTop:10,fontSize:10.5,color:TEXT3,lineHeight:1.5}},
+              'Waiting on a gate (not turned on yet): ',
+              (ROLE_PENDING_BUNDLES[role.id]).map(x=>x.bundle+(x.only?' ('+x.only.join(', ')+' only)':'')+' ['+x.gate+']').join(' · '))),
+          role.level>1 && !usesBundles(role) && div({style:{marginTop:16,paddingTop:14,borderTop:`1px solid ${BDR}`}},
+            div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10,gap:8}},
+              div({style:{fontSize:11,color:TEXT3,lineHeight:1.5}},
+                '🧩 Panel access — this role is still on the old per-panel list (a panel is visible unless switched off here).'),
+              fullAccess && btn({onClick:()=>switchRoleToBundles(role),
+                style:{background:AMBER,border:'none',color:'#000',borderRadius:R,padding:'3px 8px',fontSize:10,fontWeight:700,cursor:'pointer',flexShrink:0}},
+                'Switch to panel bundles')),
             div({style:{display:'flex',alignItems:'center',justifyContent:'space-between',marginBottom:10}},
               div({style:{fontSize:11,color:TEXT3}},
-                '🧩 Panel access — turn specific panels off for this role. Off by default means visible; nothing is hidden until toggled here.'),
+                'Turn specific panels off for this role.'),
               (role.disabledPanels||[]).length>0 && btn({
                 onClick:()=>persist(orgRoles.map(r=>r.id!==role.id?r:{...r,disabledPanels:[]})),
                 style:{background:'none',border:`1px solid ${BDR}`,color:TEXT3,
@@ -1905,7 +1964,7 @@ export function AssignmentsTab() {
       ? sel({value:newTarget,onChange:e=>setNewTarget(e.target.value),
           style:{...inputStyle,padding:'5px 6px',minWidth:160}},
           opt({value:''},'Select a store…'),
-          ...Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))
+          ...activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))
             .map(loc=>opt({value:loc,key:loc},STORE_NAMES[loc])))
       // A dropdown of knownPeople, not free text (owner report 2026-11-15: typed "supervisor
       // zukaar" into the old free-text box, following this field's own placeholder literally —

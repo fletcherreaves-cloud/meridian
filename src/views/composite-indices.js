@@ -10,7 +10,7 @@ import {
   computeProfitLeakIndex, leakVerdict,
   computeOperationalCoherence, coherenceVerdict,
 } from '../engine/composite-indices.js';
-import { STORE_NAMES, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { LocationSelector, buildLocationHierarchy, useCustomLocationGroups } from '../components/PanelControls.js';
 import { Bar } from './visit-readiness.js';
@@ -23,7 +23,7 @@ const btn = (p, ...c) => h('button', p, ...c);
 const sName = loc => STORE_NAMES?.[String(loc)] || ('Store ' + loc);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
-const _FULL_STORES_FALLBACK = Object.keys(STORE_NAMES).map(loc => ({ loc }));
+const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
 const scoreColor = s => s == null ? '#6b7280' : s >= 85 ? '#10b981' : s >= 70 ? '#f59e0b' : '#ef4444';
 const BAND_LABEL = {
@@ -148,7 +148,7 @@ export function CompositeIndicesPanel({ ds, stores, onClose }) {
   const [openRow, setOpenRow] = useState(null);
 
   // View As Role scoping (2026-12-06, dispatch #88 follow-up) -- ALL_LOCS/the hierarchy used to
-  // be built from Object.keys(STORE_NAMES) at module scope regardless of the `stores` prop, so
+  // be built from activeStoreLocs() at module scope regardless of the `stores` prop, so
   // the location picker (and the 'all' selection it defaults to) could reach any store in the
   // company even while an admin was simulating a lower role's narrower scope. Derive from the
   // `stores` prop instead -- identical to the full company list for a real, unscoped login.

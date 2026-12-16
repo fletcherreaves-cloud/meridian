@@ -6,7 +6,8 @@
 // labor-analysis engine (dollar-weighted OK/FL/grand subtotals), and prints.
 // Config tab edits the "gathered" fixed-hours inputs (maintenance/prep/lobby/24hr).
 import * as React from 'react';
-import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
+import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGETS, INV_ORG_COORDS, activeStoreLocs, lazyRoster } from '../constants.js';
+import { ClosedStoreNote } from '../components/ClosedStoreNote.js';
 import { LocationSelector, useCustomLocationGroups } from '../components/PanelControls.js';
 import { analyzeSheet, aggregateGroup, analyzeStore, fracToTime, deriveBand1FromSchedule, mergeAutoManualWeek } from '../engine/labor-analysis.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
@@ -19,7 +20,7 @@ const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 
-const ALL_LOCS = Object.keys(STORE_NAMES);
+const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 const locNum = s => { const n = parseInt(s, 10); return Number.isNaN(n) ? String(s == null ? '' : s) : String(n); };
 
@@ -368,6 +369,9 @@ export function LaborAnalysisPanel({ ds, settings, onClose, embedded }) {
   return div({ style: OUTER },
     !embedded && div({ style: { flex: '0 0 20px', cursor: 'pointer' }, onClick: onClose }),
     div({ style: CARD },
+      // Closed-store note: this view lists the ACTIVE roster only; a week that starts on/before a closed store's last
+      // day omits that store's real hours (Duet card 5 review, round 4).
+      h(ClosedStoreNote, { s: (week && week.weekStart) || weekStart || new Date(), style: { padding: '4px 16px 0' } }),
       div({ style: { padding: '10px 16px', borderBottom: '.5px solid var(--bdr)', flexShrink: 0, background: 'var(--surf2)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' } },
         span({ style: { fontSize: 18 } }, '🧮'),
         div({ style: { flex: 1, minWidth: 180 } },

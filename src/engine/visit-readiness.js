@@ -20,7 +20,7 @@
 // zero overlap with stat variance % or raw waste %, which is what this flag reads.
 // Cleanliness is an acknowledged data gap.
 
-import { DEFAULT_TARGETS } from '../constants.js';
+import { DEFAULT_TARGETS, activeStoreLocs } from '../constants.js';
 import { metricSeriesWithSource, METRIC_SOURCES } from './metric-source.js';
 
 const _normLoc = l => String(parseInt(String(l ?? '').replace(/\D/g, ''), 10) || '');
@@ -957,7 +957,7 @@ const _emptyProcessToCure = () => ({ qualifyingVisits: [], count: 0, mandatorySu
 // ── Public: per-store + district readiness ────────────────────────────────────
 export function computeVisitReadiness(ds, opts = {}) {
   const weights = opts.weights || READINESS_WEIGHTS;
-  let locs = Object.keys(DEFAULT_TARGETS).filter(l => /^\d+$/.test(l));
+  let locs = activeStoreLocs(Object.keys(DEFAULT_TARGETS)).filter(l => /^\d+$/.test(l));
   // Optional scope filter (All / state / patch / single store) — the report and the
   // panel share it so the district rollup and the model check are scope-correct.
   if (Array.isArray(opts.locs) && opts.locs.length) {

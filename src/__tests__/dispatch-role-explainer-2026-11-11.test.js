@@ -93,3 +93,32 @@ describe('RoleExplainerPanel — "What You Can Do"', () => {
     expect(closed).toBe(true);
   });
 });
+
+// ── On hold (owner 2026-12-15: a pause, not a kill) ────────────────────────────────────────────────
+describe('RoleExplainerPanel — panels on hold', () => {
+  let container, root;
+  afterEach(() => { act(() => { root?.unmount(); }); container?.remove(); });
+  const roles = DEFAULT_ROLES.map(r => r.id === 'area_supervisor' ? { ...r, enabledBundles: ['B23', 'B16'] } : r);
+
+  it('a role that WOULD have a held panel is told it is on hold and what turns it back on', async () => {
+    ({ container, root } = await mount({ userRole: 'area_supervisor', orgRoles: roles, accessibleLocs: null, heldIds: ['priority-brief', 'perf-reviews'], onClose: () => {} }));
+    const t = container.querySelector('[data-testid="on-hold"]').textContent;
+    expect(t).toContain('On Hold For Now');
+    expect(t).toContain('Priority Actions');
+    expect(t).toContain('Turns back on when card 7 passes');
+    expect(t).toContain('not removed');
+    expect(t).not.toContain('Performance Reviews'); // AS's bundles never held it: nothing to pause
+    expect(t).not.toMatch(/kill|disabled/i);
+  });
+  it('nothing on hold for this role -> no section', async () => {
+    ({ container, root } = await mount({ userRole: 'area_supervisor', orgRoles: roles, accessibleLocs: null, heldIds: [], onClose: () => {} }));
+    expect(container.querySelector('[data-testid="on-hold"]')).toBeNull();
+    ({ container, root } = await mount({ userRole: 'manager', orgRoles: DEFAULT_ROLES, accessibleLocs: null, heldIds: ['not-a-panel'], onClose: () => {} }));
+  });
+  it('admin/owner are told they still see held panels', async () => {
+    ({ container, root } = await mount({ userRole: 'admin', accessibleLocs: null, heldIds: ['morning-brief'], onClose: () => {} }));
+    const t = container.querySelector('[data-testid="on-hold"]').textContent;
+    expect(t).toContain('Admin and owner still see held panels');
+    expect(t).toContain('Daily Brief');
+  });
+});

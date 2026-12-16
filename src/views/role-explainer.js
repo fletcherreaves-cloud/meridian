@@ -18,9 +18,10 @@
 import * as React from 'react';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { PANELS, SECTIONS } from '../app/panel-registry.js';
-import { PERMISSION_GROUPS, getRoleById, hasPermission, isPanelEnabledForRole } from '../engine/permissions.js';
+import { PERMISSION_GROUPS, getRoleById, hasPermission, canSeePanel } from '../engine/permissions.js';
+import { holdInfoFor, HOLD_ADMIN_NOTE } from '../engine/panel-bundles.js';
 import { altitudeForRole } from '../engine/curated-home.js';
-import { STORE_NAMES, sName } from '../constants.js';
+import { STORE_NAMES, sName, activeStoreCount } from '../constants.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -32,7 +33,7 @@ const ALTITUDE_BLURB = {
   district: 'You have district-wide visibility — every store, every patch, rolled up together.',
 };
 
-export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPanel, onClose }) {
+export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPanel, heldIds, onClose }) {
   const role = getRoleById(userRole, orgRoles);
   const altitude = altitudeForRole(userRole);
 
@@ -49,8 +50,7 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
   // the pre-override formula when no `seesPanel` prop is passed, so a caller/test that predates
   // this change (or a future render site that doesn't have the full App.js override state in
   // scope) still gets a sane, non-crashing answer.
-  const sees = seesPanel || ((p) =>
-    (!p.perm || hasPermission(userRole, p.perm, orgRoles)) && isPanelEnabledForRole(p.id, userRole, orgRoles));
+  const sees = seesPanel || ((p) => canSeePanel(p, { roleId: userRole, roles: orgRoles }));
 
   const grantedGroups = React.useMemo(() => PERMISSION_GROUPS
     .map(g => ({ group: g.group, items: g.items.filter(it => hasPermission(userRole, it.key, orgRoles)) }))
@@ -65,9 +65,18 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
     .filter(s => s.panels.length),
     [userRole, orgRoles, sees]);
 
+  // Panels this role WOULD have but that are on hold right now (org_config 'globally_disabled_panels' -- identifier
+  // kept; the product wording is "on hold"), each with the condition that turns it back on. Admin/owner are never
+  // held: they see these panels, and are told so.
+  const heldForYou = React.useMemo(() => (Array.isArray(heldIds) ? heldIds : [])
+    .map(id => PANELS.find(p => p.id === id))
+    .filter(p => p && canSeePanel(p, { roleId: userRole, roles: orgRoles, globalList: [] })),
+    [heldIds, userRole, orgRoles]);
+  const isTopTier = (role?.level ?? 99) <= 1;
+
   const storesLine = Array.isArray(accessibleLocs) && accessibleLocs.length
-    ? accessibleLocs.length + ' of ' + Object.keys(STORE_NAMES).length + ' stores: ' + accessibleLocs.map(l => sName(l) || l).join(', ')
-    : 'All ' + Object.keys(STORE_NAMES).length + ' stores';
+    ? accessibleLocs.length + ' of ' + activeStoreCount() + ' stores: ' + accessibleLocs.map(l => sName(l) || l).join(', ')
+    : 'All ' + activeStoreCount() + ' stores';
 
   return h(RoutePanelShell, {
     title: 'What You Can Do', icon: '🧭', onBack: onClose,
@@ -108,6 +117,15 @@ export function RoleExplainerPanel({ userRole, orgRoles, accessibleLocs, seesPan
           )),
         ),
       ),
+
+      // On hold: paused for your role until the stated condition is met (not removed, not a permission change).
+      heldForYou.length > 0 && div({ 'data-testid': 'on-hold' },
+        div({ style: { fontSize: '10px', fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: 'var(--text3)', marginBottom: 8 } }, 'On Hold For Now'),
+        div({ style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 8, padding: '10px 14px', display: 'flex', flexDirection: 'column', gap: 8 } },
+          div({ style: { fontSize: 11, color: 'var(--text3)' } }, isTopTier ? HOLD_ADMIN_NOTE : 'These are paused for your role until the condition below is met. They are not removed, and your access has not changed.'),
+          heldForYou.map(p => div({ key: p.id, style: { fontSize: 12, color: 'var(--text)' } },
+            span(null, (p.icon || '•') + ' ' + p.label),
+            holdInfoFor(p.id) && div({ style: { fontSize: 11, color: 'var(--text3)', marginTop: 2 } }, 'Turns back on when ' + holdInfoFor(p.id).on))))),
 
       div({ style: { fontSize: 11, color: 'var(--text3)', fontStyle: 'italic', textAlign: 'center' } },
         'If something here looks wrong for your job, contact an admin — this screen shows what your account is set up for today, it doesn\'t change anything.'),

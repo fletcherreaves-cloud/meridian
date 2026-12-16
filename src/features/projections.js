@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, DOW_BASE, DEFAULT_TARGETS, DEF_SETTINGS, activeStoreCount } from '../constants.js';
 import { dKey, sodOf, addD, eodOf, thisWeek, lastClosedBusinessDay } from '../utils/date.js';
 import { isHoliday } from '../utils/holidays.js';
 import { forecastDay, fetchLY, getStoreOrg, fetchLYDate, gcCrossCheck } from '../engine/forecast.js';
@@ -1986,7 +1986,7 @@ function ProjectionWorkflow({stores, ds, settings, userEvents, lockedProjections
           groupView: groupBy==='operator' ? 'operator' : groupBy==='patch' ? 'supervisor' : 'flat' }),
 
         loading&&!Object.keys(weekData).length
-          ? div({style:{padding:40,textAlign:'center',color:'var(--text3)'}},'⏳ Computing projections for all '+Object.keys(STORE_NAMES).length+' stores…')
+          ? div({style:{padding:40,textAlign:'center',color:'var(--text3)'}},'⏳ Computing projections for all '+activeStoreCount()+' stores…')
           // #dispatch11 — width:'100%' with no minWidth locks the table to its
           // overflowX:'auto' wrapper's width, so there's nothing to scroll TO;
           // the browser compresses/cuts columns instead (same #192-class defect

@@ -78,7 +78,11 @@
 //
 // This is the single source of truth for the ordering rule, and metric-source-order.test.js
 // asserts against it: no chain may place a manual stream ahead of an auto one.
-export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualDailyRows']);
+// opsSalesRows (ops_sales_daily, 2026-12-15) is the Operations Report's Sales sheet -- the same owner-uploaded
+// workbook as opsRows/ctrlRows (email handler or manual upload), so it is classified with them.
+export const MANUAL_FED_SOURCES = Object.freeze(['laborRows', 'opsRows', 'opsSalesRows', 'ctrlRows', 'auditRows', 'fobRows', 'darManualDailyRows']);
+
+import { lifelenzDayComplete } from './lifelenz-dar-daily.js';
 
 const _dk = d => (d instanceof Date ? d : new Date(d)).toISOString().slice(0, 10);
 
@@ -94,12 +98,17 @@ export const METRIC_SOURCES = {
   // memory/finding-lifelenz-dar-schema-2026-11-17.md's Phase 3 section for the full table).
   // Ordered after qsrActSummaryRows (the longer-standing, richer auto source) and before
   // laborRows (manual, last-resort) per the standing auto-before-manual rule.
-  sales:     { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'sales'], ['qsrActSummaryRows', 'allNetSales'], ['lifelenzDarDailyRows', 'netSales'], ['laborRows', 'sales'], ['darManualDailyRows', 'sales']] },
+  // opsSalesRows (ops_sales_daily, 2026-12-15) is the LAST leg of `sales` and `gc`: fill-only, behind every auto
+  // stream AND the other manual ones, so a day that already has auto data resolves exactly as before and no
+  // settled-first exception is needed (it is classified manual in MANUAL_FED_SOURCES). Its exactness is used where it
+  // matters instead: loadQsrActSummary's store-day reconcile prefers its Product Sales/STW GC over the ledger estimate.
+  sales:     { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'sales'], ['qsrActSummaryRows', 'allNetSales'], ['lifelenzDarDailyRows', 'netSales'], ['laborRows', 'sales'], ['darManualDailyRows', 'sales'], ['opsSalesRows', 'sales']] },
   // lifelenzDarDailyRows.transactions added 2026-11-18 — owner decision: use LifeLenz DAR for
   // the metrics it covers as-is (practicality over a full per-field reconciliation project,
   // unlike `sales` above which got the real measurement first). A UI disclaimer covers the
   // resulting small variance against QSRSoft. See memory/finding-lifelenz-dar-schema-2026-11-17.md.
-  gc:        { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'gc'], ['glimpseRows', 'gc'], ['lifelenzDarDailyRows', 'transactions'], ['laborRows', 'gc'], ['darManualDailyRows', 'gc']] },
+  // (opsSalesRows: STW GC from the Operations Report -- last leg, same reasoning as `sales` above.)
+  gc:        { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'gc'], ['glimpseRows', 'gc'], ['lifelenzDarDailyRows', 'transactions'], ['laborRows', 'gc'], ['darManualDailyRows', 'gc'], ['opsSalesRows', 'gc']] },
   // Projected (plan) guests / sales per day — QSRSoft's own forecast (DAR proj_total_transactions
   // / proj_sales_dollars). The "what the store should deliver" baseline. projSales drives the
   // One-Pager GC/sales-to-plan opportunity ($ shortfall vs plan — bounded + sane).
@@ -330,8 +339,28 @@ export const METRIC_SOURCES = {
   // — see the `gc` comment above). This one is an exact sales-weighted daily ratio, not an
   // approximation (lifelenz-dar-daily.js), and is already converted from LifeLenz's wire
   // percent to this app's fraction convention at the source.
-  laborPct:  { mode: 'pos', direction: 'lower', srcs: [['glimpseRows', 'laborPct'], ['lifelenzDarDailyRows', 'labourPercentageOfSales'], ['ctrlRows', 'laborPct'], ['laborRows', 'laborPct']],
-               derive: { inputs: ['laborDollar', 'sales'], fn: (d, s) => (s > 0 && d > 0 ? d / s : null), kind: 'ratio' } },
+  // ✅ OWNER-APPROVED PER-METRIC EXCEPTION, 2026-12-15 -- laborPct is SETTLED-FIRST: ctrlRows (the
+  // Operations Report Controls sheet's "Punched Labor %", fed daily by the ops_report email-parse
+  // HANDLER or uploaded by hand) now LEADS, ahead of the emailed Glimpse and the LifeLenz DAR. Same
+  // ruling and same reasoning as cashOSPct/cashOSAmt below, and like them NOT a repeal of auto-first.
+  // MEASURED against the owner's Operations Report exports (Nov 1-Dec 14): ctrl_rows matches the
+  // report's Punched Labor % at 0.002 pt mean abs diff over 1,171 store-days (793 Nov + 378 Dec, zero
+  // store-days more than 0.5 pt off) while Glimpse is 0.08 pt in Dec with 22 of 378 store-days over
+  // 0.5 pt (Nov 62 of 810) -- the email is an early snapshot. Caveat as for cash: the code cannot
+  // tell an auto-fed ctrlRows row from a stale manual upload, so if the ops_report handler stops,
+  // this chain silently falls back to Glimpse/LifeLenz per day (still correct, just less settled).
+  // Allowlisted in metric-source-order.test.js's SETTLED_FIRST_EXCEPTIONS with this evidence.
+  laborPct:  { mode: 'pos', direction: 'lower', srcs: [['ctrlRows', 'laborPct'], ['glimpseRows', 'laborPct'], ['lifelenzDarDailyRows', 'labourPercentageOfSales'], ['laborRows', 'laborPct']],
+               // numFromRate (2026-12-15, Performance Trends vs Operations Report): metricSumRatio's
+               // numerator leg (laborDollar = qsr_labor_summary crew $) is a paused stream -- it is
+               // frozen at 2026-11-17 and its Nov 17 row is a partial-day stub. Without this, a window
+               // after the pause had NO day with both legs, metricRate fell back to metricAvg -- a flat
+               // mean of store-day percentages (an average of averages): Dec 1-14 read 21.50% against
+               // the Operations Report's Σ punched $ ÷ Σ product sales of 21.00%. With it, a day whose
+               // $ numerator is absent contributes (that day's resolved precomputed laborPct) x (that
+               // day's sales) -- the dollar amount that percentage stands for -- so the period is still
+               // a true Σ$/Σsales (sales-weighted): 20.97%. A real $ numerator always wins its day.
+               derive: { inputs: ['laborDollar', 'sales'], fn: (d, s) => (s > 0 && d > 0 ? d / s : null), kind: 'ratio', numFromRate: true } },
   tpph:      { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'tpph'], ['ctrlRows', 'tpph'], ['laborRows', 'tpph']],
                     derive: { inputs: ['gc', 'actHrs'], fn: (gc, hrs) => (hrs > 0 && gc > 0 ? gc / hrs : null), kind: 'ratio' } },
   // TPPH = transactions ÷ actual hours. TRANSACTIONS AND GUEST COUNTS ARE THE SAME THING
@@ -397,12 +426,39 @@ export const METRIC_SOURCES = {
   // the pct but not a dollar amount for this specific upload, so no manual fallback exists yet.
   tRedAAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedAAmt']] },
   tRedBAmt:  { mode: 'any', srcs: [['opsCashRows', 'tRedBAmt']] },
-  cashOSPct: { mode: 'any', direction: 'lower', srcs: [['glimpseRows', 'cashOSPct'], ['cashRows', 'cashOSPct'], ['ctrlRows', 'cashOSPct']],
-               derive: { inputs: ['cashOSAmt', 'netSalesAmt'], fn: (a, s) => (s > 0 ? a / s : null), kind: 'ratio' } },
+  // 2026-12-15 (Duet third-check card 2, memory/finding-cash-os-settled-vs-snapshot-2026-12-15.md):
+  // ctrlRows (the Operations Report's Controls sheet -- the ops_report email-parse HANDLER's daily
+  // feed, or the same file uploaded by hand) now LEADS this chain, and opsCashRows (the API pull,
+  // paused since 2026-11-17) sits ahead of the two emailed snapshots. MEASURED against the owner's
+  // own Operations Report exports (Nov 1-Dec 14, 1,183 store-days): ctrl_rows matched them on all
+  // 1,183; cash_sheet_daily/daily_glimpse_daily (the emailed Cash Sheet / Daily Glimpse) were off by
+  // more than $100 on 72/84 store-days -- and every one of those misses equals that store's own bank
+  // deposit for the day (3708 on Nov 4: email -$3,571.88, Ops Report +$1.12, deposit $3,573). The
+  // emailed reports are an early snapshot taken BEFORE the day's deposit is keyed into QSRSoft, so a
+  // full day's deposit reads as a full day's cash short, and an email is forward-only so it is never
+  // corrected afterwards. qsr_cash_sheet's own Nov 16/17 pause-transition partial days (28 rows) are
+  // the same class of bad row, which is why ctrlRows outranks it too.
+  cashOSPct: { mode: 'any', direction: 'lower', srcs: [['ctrlRows', 'cashOSPct'], ['opsCashRows', 'cashOSPct'], ['glimpseRows', 'cashOSPct'], ['cashRows', 'cashOSPct']],
+               // cashSalesBase (not netSalesAmt): metricSumRatio/metricRate sums these two legs across a
+               // window, and netSalesAmt is opsCashRows-only -- paused since 2026-11-17 -- so the Cash
+               // Controls cockpit's "6 weeks" rate was really Nov 3-17 only, including the Nov 17
+               // partial day (31357: -$1,272 against $3,320 of sales = the card's -0.744%).
+               derive: { inputs: ['cashOSAmt', 'cashSalesBase'], fn: (a, s) => (s > 0 ? a / s : null), kind: 'ratio' } },
   // Cash Over/Short $ (dollar, not %) — auto-first (dispatch #175): the auto-pulled Operations
   // Report cash-sheet leads, then emailed Glimpse/Cash Sheet (kept as a fallback for any (loc,
   // date) the ops-pull hasn't reached yet — correct since #172's fix), then manual Controls last.
-  cashOSAmt: { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'cashOSAmt'], ['glimpseRows', 'cashOS'], ['cashRows', 'cashOS'], ['ctrlRows', 'cashOSAmt']] },
+  // Same ordering as cashOSPct above, for the same measured reason: settled Operations Report first,
+  // then the API pull, then the two early-snapshot emails. (dispatch #175 put the API first because
+  // email was backwards from the auto-first rule; that is still true of opsCashRows vs the emails --
+  // what this adds is the settled Controls sheet ahead of both, since the API is paused.)
+  cashOSAmt: { mode: 'any', direction: 'lower', srcs: [['ctrlRows', 'cashOSAmt'], ['opsCashRows', 'cashOSAmt'], ['glimpseRows', 'cashOS'], ['cashRows', 'cashOS']] },
+  // Net sales $ for the cash O/S % denominator -- cash_os_pct is cash_os / all_net_sales (verified
+  // exact on 5985/2026-12-13: -4030.37 / 21085.35 = -19.11%), so the window rate must divide by the
+  // same quantity. opsCashRows.netSalesAmt matches cash_sheet_daily.all_net_sales on 428 of 432 days
+  // where both exist, so the emailed all_net_sales is a sound fill for the post-pause days. Kept as
+  // its OWN key (not widened onto netSalesAmt) so discPct/tRed* Sum/Sum math is not silently
+  // extended onto days whose numerator has a different source.
+  cashSalesBase: { mode: 'pos', srcs: [['opsCashRows', 'netSalesAmt'], ['cashRows', 'allNetSales'], ['glimpseRows', 'allNetSales']] },
   // T-Reds Before/After % — manual Controls, then the cloud-fresh Operations Report cash-sheet
   // (treds $ ÷ net sales, same net-sales-weighted math as discPct). Closes #37 for T-Reds.
   tRedAPct:  { mode: 'any', direction: 'lower', srcs: [['opsCashRows', 'tRedAPct'], ['ctrlRows', 'tRedAPct']],
@@ -939,7 +995,7 @@ export const MANUAL_ONLY_METRICS = {
 // name change is deliberate, not cosmetic: nothing should re-add a 'darManualRows' (raw hourly)
 // entry to any of these chains without the same daily rollup in front of it. See
 // memory/finding-dar-manual-daily-aggregation-2026-12-02.md.
-export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows']);
+export const LAZY_FILL_SOURCES = Object.freeze(['auditRows', 'wasteRows', 'pmixRows', 'qsrSalesQtrHourRows', 'peaksSvcRows', 'peaksSalesRows', 'darManualDailyRows', 'pmixManualRows', 'qsrActLyRows']);
 
 let _lazyFillHook = null;                 // { setDs, loaders: { [src]: () => Promise<rows> } }
 const _lazyState = {};                    // src -> 'pending' | 'loaded' | 'error'
@@ -1125,6 +1181,7 @@ function _srcDates(ds, src) {
     const byLoc = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
+      if (src === 'lifelenzDarDailyRows' && !lifelenzDayComplete(r)) continue;   // partial LifeLenz day yields to the next leg
       const l = _srcLocKey(src, r.loc);
       (byLoc[l] || (byLoc[l] = new Set())).add(_dk(r.date));
     }
@@ -1142,6 +1199,7 @@ function _srcIdx(ds, src) {
     const idx = {};
     for (const r of (ds?.[src] || [])) {
       if (!r || r.loc == null || !r.date) continue;
+      if (src === 'lifelenzDarDailyRows' && !lifelenzDayComplete(r)) continue;   // partial LifeLenz day yields to the next leg
       const k = _srcLocKey(src, r.loc) + '_' + _dk(r.date);
       (idx[k] || (idx[k] = [])).push(r);
     }
@@ -1483,9 +1541,20 @@ export function metricSumRatio(ds, locs, range, key) {
   for (const loc of list) {
     const numSeries = metricSeries(ds, loc, range, numKey);
     const denSeries = metricSeries(ds, loc, range, denKey);
-    for (const dk in numSeries) {
-      if (denSeries[dk] == null) continue;
-      numSum += numSeries[dk];
+    // Opt-in (derive.numFromRate, laborPct only): a day with a resolved denominator but NO numerator
+    // takes numerator = (the metric's own precomputed per-day rate) x denominator. `derived` entries
+    // are skipped -- they are num/den by construction, so they add nothing and would be circular.
+    let rateSeries = null;
+    if (spec.derive.numFromRate) {
+      const full = metricSeriesWithSource(ds, loc, range, key);
+      rateSeries = {};
+      for (const dk in full) if (full[dk].source !== 'derived') rateSeries[dk] = full[dk].value;
+    }
+    for (const dk in denSeries) {
+      let num = numSeries[dk];
+      if (num == null && rateSeries && rateSeries[dk] != null) num = rateSeries[dk] * denSeries[dk];
+      if (num == null) continue;
+      numSum += num;
       denSum += denSeries[dk];
       n++;
     }

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, EVENT_TYPES, whoRan, getStoreOrg } from '../constants.js';
+import { STORE_NAMES, sName, sNameC, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, EVENT_TYPES, whoRan, getStoreOrg, activeStoreLocs, activeStoreCount } from '../constants.js';
 import { CONTACTS, STORE_STAFF, setLiveStoreStaff, setLiveContacts, getReportRecipients, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM } from '../engine/contact-directory.js';
 import { dKey, addD } from '../utils/date.js';
 import { supabase, loadLifeLenzShiftAssignments, withDarAutoFallback } from '../lib/supabase.js';
@@ -106,7 +106,12 @@ const MORNING_RULES = [
       return null;
     }},
 
-  { id:'GC_SALES_DIVERGE', name:'Sales/GC Divergence — Theft Signal', category:'controls', icon:'📉',
+  // Renamed 2026-12-15 (card 4, owner-approved plan): was "Sales/GC Divergence — Theft Signal". A label that
+  // reads as an accusation must not sit in front of a GM or SM/AM/DM, so it now describes the pattern,
+  // and `onlyRoles` (area_supervisor and up) keeps the flag itself off their screens -- see
+  // visibleToViewer(). An explicit role-id list, NOT a level comparison: the `manager` role (the default
+  // for every new sign-up) has level 3 in DEFAULT_ROLES, i.e. it would pass any "level <= 5" test.
+  { id:'GC_SALES_DIVERGE', name:'Sales and guest count moving apart', onlyRoles:['area_supervisor','om','do','vp','owner','admin'], category:'controls', icon:'📉',
     evaluate(d){
       const {salesVsExp, gcVsExp} = d;
       if(salesVsExp==null||gcVsExp==null) return null;
@@ -520,15 +525,23 @@ function assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc){
 }
 
 // ── Run correlation rules against one store's assembled data ─────────────────
-function evaluateStoreCorrelations(data){
-  return MORNING_RULES.map(rule=>{
+// A rule may carry `onlyRoles` (e.g. GC_SALES_DIVERGE: area_supervisor and up). `viewerRoleId`
+// undefined means "no viewer given" (tests, headless callers) and keeps every rule; a viewer who IS
+// given but whose role is unknown or sits below the level is denied -- fail closed, same direction as
+// hasPermission().
+function visibleToViewer(rule, viewerRoleId){
+  if(!rule.onlyRoles || viewerRoleId===undefined) return true;
+  return rule.onlyRoles.includes(viewerRoleId);
+}
+function evaluateStoreCorrelations(data, viewerRoleId){
+  return MORNING_RULES.filter(rule=>visibleToViewer(rule, viewerRoleId)).map(rule=>{
     try{ return rule.evaluate(data) ? {...rule.evaluate(data), id:rule.id, name:rule.name, icon:rule.icon, category:rule.category} : null; }
     catch(e){ return null; }
   }).filter(Boolean);
 }
 
 // ── Compute full district morning brief ──────────────────────────────────────
-function computeMorningBrief(ds, targetDate, darByLoc, managersByLoc, scopeLocs){
+function computeMorningBrief(ds, targetDate, darByLoc, managersByLoc, scopeLocs, viewerRoleId){
   // ds is null for one render on fresh app load (App.js's useState(null), before IDB/cloud
   // hydration resolves) -- every read below assumes ds ITSELF is truthy (ds.laborRows||[]),
   // so a caller that renders before hydration (e.g. Curated Home set as the default landing
@@ -543,10 +556,10 @@ function computeMorningBrief(ds, targetDate, darByLoc, managersByLoc, scopeLocs)
   // undefined means "no scope given", an explicit [] means "zero stores in scope", which stays
   // zero rather than silently falling back to everything (a real, valid state: a role whose
   // accessible_locs or current patch selection matches no store).
-  const baseLocs = scopeLocs ? scopeLocs.map(String) : Object.keys(STORE_NAMES);
+  const baseLocs = scopeLocs ? scopeLocs.map(String) : activeStoreLocs();
   const stores = baseLocs.filter(loc=>STORE_NAMES[loc]).map(loc=>{
     const data = assembleBriefStoreData(loc, targetDate, ds, darByLoc, managersByLoc);
-    const flags = evaluateStoreCorrelations(data);
+    const flags = evaluateStoreCorrelations(data, viewerRoleId);
     const severity = flags.some(f=>f.severity==='RED') ? 'RED'
                    : flags.some(f=>f.severity==='AMBER') ? 'AMBER'
                    : data.hasData ? 'GREEN' : 'NODATA';
@@ -868,7 +881,7 @@ function TodayPaceCard({date, darRows}) {
       h('div',null,
         h('div',{style:{fontSize:'9px',fontWeight:800,textTransform:'uppercase',letterSpacing:'.07em',
           color:'#10b981',marginBottom:3}},'⚡ Today\'s District Pace'),
-        h('div',{style:{fontSize:'9px',color:'#4a6080'}},'All '+Object.keys(STORE_NAMES).length+' stores · hours '+slotLabel+' · '+completedSlots.length+' hr'+(completedSlots.length!==1?'s':'')+' of data')
+        h('div',{style:{fontSize:'9px',color:'#4a6080'}},'All '+activeStoreCount()+' stores · hours '+slotLabel+' · '+completedSlots.length+' hr'+(completedSlots.length!==1?'s':'')+' of data')
       ),
       h('div',{style:{display:'flex',gap:16,flexWrap:'wrap'}},
         h('div',{style:{textAlign:'right'}},
@@ -1086,7 +1099,7 @@ function MorningBriefPanel({ds, settings, customSignalDefs, darRows, refreshDar,
   const darByLoc = useBriefDarByLoc(briefDate, darRows);
   const managersByLoc = useBriefManagersByLoc(briefDate);
 
-  const brief = uM(()=>computeMorningBrief(ds, briefDate, darByLoc, managersByLoc, activeLocs),[ds, briefDate, darByLoc, managersByLoc, activeLocs]);
+  const brief = uM(()=>computeMorningBrief(ds, briefDate, darByLoc, managersByLoc, activeLocs, effectiveRole),[ds, briefDate, darByLoc, managersByLoc, activeLocs, effectiveRole]);
   const filtered = uM(()=>{
     if(filter==='ALL') return brief.stores;
     return brief.stores.filter(st=>st.severity===filter);
@@ -1420,7 +1433,7 @@ function storeDistance(locA, locB) {
 // Fixed 2026-09-03.
 function regionalRadius(loc){return getStoreOrg(loc)==='emerald'?80:150;}
 
-export { computeMorningBrief, getLatestBriefDate, MorningBriefPanel, StoreBriefCard, buildBriefHTML, getReportRecipients, storeDistance, regionalRadius, STORE_STAFF, CONTACTS, setLiveStoreStaff, setLiveContacts, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM, TodayPaceCard };
+export { MORNING_RULES, visibleToViewer as ruleVisibleToViewer, computeMorningBrief, getLatestBriefDate, MorningBriefPanel, StoreBriefCard, buildBriefHTML, getReportRecipients, storeDistance, regionalRadius, STORE_STAFF, CONTACTS, setLiveStoreStaff, setLiveContacts, seedGmAssignmentsFromStaff, setLiveGmAssignments, gmAssignments, whoIsGM, TodayPaceCard };
 // useBriefDarByLoc is already exported inline (export function, above) -- re-exported here isn't
 // needed, but noted for discoverability: it's the shared DAR-aggregation hook both MorningBriefPanel
 // and CuratedHomePanel (views/curated-home.js) call.

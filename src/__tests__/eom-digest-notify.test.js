@@ -20,6 +20,7 @@ const { recipientsFor, buildDigestEmailContent, sendDigestEmail } = await import
 import { EMAIL_TO } from '../../scripts/lib/resend-notify.mjs';
 import { buildEomDigest } from '../engine/eom-digest.js';
 import { CONTACTS, STORE_STAFF } from '../engine/contact-directory.js';
+import { applyFakeContactDirectory } from './fixtures/fake-contact-directory.js';
 
 const GROUP = {
   key: 'Mary Ratliff', label: 'Mary Ratliff', storeCount: 4,
@@ -48,6 +49,9 @@ const GROUP = {
 // configured (safeCreateClient degrades to null), so loadDigestSubscriberEmails() always returns
 // [] here — these tests exercise the role-based routing path; email-digest-subscriptions.test.js
 // covers the subscriber-loading function itself against a mocked client.
+// Addresses come from the admin-only org_contact_directory table in prod (2026-12-15); tests apply a
+// FAKE one (reserved .test domain) through the same applyContactDirectoryRows() path.
+applyFakeContactDirectory();
 const ABOVE = CONTACTS.aboveStore.map(c => c.email); // Molly, Hugh, Fletcher — every level includes these
 
 describe('recipientsFor', () => {
@@ -65,14 +69,14 @@ describe('recipientsFor', () => {
 
   it("org level resolves to leadership + that org's own operators", async () => {
     const mcdok = await recipientsFor('org', 'mcdok');
-    expect(mcdok).toEqual(expect.arrayContaining([...ABOVE, 'Gary@mcdok.com']));
+    expect(mcdok).toEqual(expect.arrayContaining([...ABOVE, 'op2@meridian.test']));
     const emerald = await recipientsFor('org', 'emerald');
-    expect(emerald).toEqual(expect.arrayContaining([...ABOVE, 'Jacob@emeraldarches.com']));
+    expect(emerald).toEqual(expect.arrayContaining([...ABOVE, 'op4@ea.meridian.test']));
   });
 
   it("operator level resolves to that operator's own email(s) + leadership", async () => {
     const got = await recipientsFor('operator', 'Ryan Thorley');
-    expect(got).toEqual(expect.arrayContaining([...ABOVE, 'Ryan@mcdok.com', 'Ryan@emeraldarches.com']));
+    expect(got).toEqual(expect.arrayContaining([...ABOVE, 'op1a@meridian.test', 'op1b@ea.meridian.test']));
   });
 
   it("patch level with no stores passed falls back to leadership only (can't resolve a supervisor with nothing to look up)", async () => {
@@ -174,11 +178,11 @@ describe('buildDigestEmailContent', () => {
   });
 
   it('renders a copyable recipients list when recipients are given (the copy/paste stopgap, owner req 2026-10-29)', () => {
-    const recipients = ['a@mcdok.com', 'b@emeraldarches.com'];
+    const recipients = ['a@meridian.test', 'b@ea.meridian.test'];
     const { html } = buildDigestEmailContent(GROUP, 'patch', recipients);
     expect(html).toContain('Intended recipients (2)');
-    expect(html).toContain('a@mcdok.com');
-    expect(html).toContain('b@emeraldarches.com');
+    expect(html).toContain('a@meridian.test');
+    expect(html).toContain('b@ea.meridian.test');
   });
 
   it('renders per-class completion counts for all four classes', () => {

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
-import { STORE_NAMES, sName, getKB } from '../constants.js';
+import { STORE_NAMES, sName, getKB, activeStoreLocs } from '../constants.js';
 import { runWhyEngineScan } from '../engine/why.js';
 import { compute6wk, InfoIcon } from '../engine/forecast.js';
 import { buildBrief, buildStore } from '../engine/pipeline.js';
@@ -50,7 +50,7 @@ const btn  = (props, ...c) => h('button', props, ...c);
 function GMCoachingBrief({stores, ds, settings, userEvents, onClose}) {
   const [mode,      setMode]      = React.useState('single'); // 'single' | 'batch'
   const [selLoc,    setSelLoc]    = React.useState(
-    Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))[0]
+    activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]))[0]
   );
   // Single-mode state
   const [loading,   setLoading]   = React.useState(false);
@@ -67,7 +67,7 @@ function GMCoachingBrief({stores, ds, settings, userEvents, onClose}) {
   const [expandedLoc,  setExpandedLoc]  = React.useState(null);
   const cancelRef = React.useRef(false);
 
-  const LOCS = Object.keys(STORE_NAMES).sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
+  const LOCS = activeStoreLocs().sort((a,b)=>STORE_NAMES[a].localeCompare(STORE_NAMES[b]));
 
   // ── Count Cycle near-miss context (task #126/#125, memory/plan-count-cycle-surfaces-and-
   // spotcheck-ruler-2026-11-08.md Section A item 1) — owner-approved starting point, 2026-11-08.

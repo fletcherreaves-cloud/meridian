@@ -19,7 +19,9 @@ describe('Stream Health — route-panel render site is no longer perm-blind (dir
   });
 
   it('a generic routePanel permission-guard effect exists, keyed on seesPanel/PANEL_BY_ID[routePanel]', () => {
-    expect(APP_SRC).toMatch(/if\s*\(routePanel\s*&&\s*!seesPanel\(PANEL_BY_ID\[routePanel\]\)\)\s*goRoute\(null\)/);
+    // 2026-12-15: the guard is the pure routeStillAllowed(routePanel, seesPanel) (permissions.js) -- its 'legal'
+    // exemption is tested behaviorally in dispatch-panel-bundles-2026-12-15.test.js.
+    expect(APP_SRC).toMatch(/if\s*\(!routeStillAllowed\(routePanel,\s*seesPanel\)\)\s*goRoute\(null\)/);
   });
 });
 

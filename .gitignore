@@ -42,3 +42,7 @@ supabase/.temp/
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# Local-only contact seed for scripts/seed-org-contact-directory.mjs -- real addresses, NEVER commit
+contact-directory-seed*.json
+*-seed.local.json

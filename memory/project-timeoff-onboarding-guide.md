@@ -97,7 +97,7 @@ app built for that:
 
 ## Work-domain emails (a separate, optional nicety)
 
-If someone's work email (an `@mcdok.com`/`@emeraldarches.com` address) is in the Organization
+If someone's work email (an `mcdok.com`/`emeraldarches.com` work-domain address) is in the Organization
 Structure workbook's Operator/Supervisor/GM columns or its broader contact-list sheet, it's
 matched by **normalized full name** against the roster and shown as their preferred email for
 invites. This has no bearing on whether Apply Auto Grants can run for them -- it only affects

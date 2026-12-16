@@ -246,6 +246,34 @@ export function patchDimensions(members) { // members: [{store, fobRow}]
   return dims;
 }
 
+const _bandWord = b => (b >= 80 ? 'healthy' : b >= 50 ? 'watch' : 'critical');
+
+// Hover text for a store / patch tile (Duet third check, card 6, 2026-12-15). The old title was the
+// one-word verdict ("Worst: Sales" / "All dimensions healthy" / "No data available") with none of the
+// tile's own figures -- and "No data available" is only ever correct for a tile with ZERO real
+// dimensions, never for one that has data. Now the tooltip IS the tile's figures: every real
+// dimension worst-first with its own number and verdict, plus (for a patch) how its member stores
+// split. Pure + exported so the test drives the real strings.
+export function tileTooltip(name, status, extraLines) {
+  if (!status || status.key === 'unknown') {
+    return `${name}: no Sales / FOB / Labor / Speed / Controls figure has landed for this window yet`
+      + (extraLines && extraLines.length ? '\n' + extraLines.join('\n') : '');
+  }
+  const head = status.key === 'clean' ? `${name} — healthy on every dimension`
+    : `${name} — ${status.key === 'crit' ? 'critical' : 'watch'}: worst is ${status.label}`;
+  const lines = (status.dims || []).slice().sort((a, b) => a.band - b.band)
+    .map(d => `${d.label}: ${d.detail} (${_bandWord(d.band)})`);
+  return [head, ...lines, ...(extraLines || [])].join('\n');
+}
+
+// critical/watch/clean/unknown tally over a list of {status} cells -- the header counter and each
+// patch tile's member split both come from this one function so they can never disagree.
+export function tallyStatuses(cells) {
+  const acc = { crit: 0, warn: 0, clean: 0, unknown: 0 };
+  for (const c of (cells || [])) acc[c.status.key] = (acc[c.status.key] || 0) + 1;
+  return acc;
+}
+
 export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEventSaved }) {
   const { useMemo, useState } = React;
   const [selected, setSelected] = useState(null); // loc of the expanded detail cell
@@ -256,6 +284,8 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
   const fobByLoc = useMemo(() => fobByStoreLatest(ds?.qsrFobRows || []), [ds]);
 
   const cells = useMemo(() => {
+    // `stores` is already the ACTIVE roster (App.js's aagStores -- PR #2451's single isStoreActive filter), so a
+    // closed store (e.g. 18213) never reaches this list; no local closure filtering here.
     const all = (stores || []).filter(s => /^\d+$/.test(String(s.loc)));
     return all.map(store => {
       const loc = unpad(store.loc);
@@ -293,7 +323,12 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
     return Object.keys(byPatch).sort().map(patch => {
       const members = byPatch[patch];
       const status = statusFromDims(patchDimensions(members));
-      return { patch, storeCount: members.length, status };
+      // How this patch's own stores split -- the patch tile is a dollar-weighted AGGREGATE that
+      // (by design, see patchDimensions) leaves Controls out, so it can read healthy while stores
+      // inside it are individually flagged. Showing the split next to it is what keeps the two
+      // from contradicting each other.
+      const memberCells = cells.filter(c => patchByLoc[c.loc] === patch);
+      return { patch, storeCount: members.length, status, counts: tallyStatuses(memberCells) };
     });
   }, [cells, patchByLoc, fobByLoc]);
 
@@ -301,12 +336,12 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
 
   const selectedCell = selected ? cells.find(c => c.loc === selected) : null;
   const selectedPatchRow = selectedPatch ? patches.find(p => p.patch === selectedPatch) : null;
-  const countsByStatus = cells.reduce((acc, c) => { acc[c.status.key] = (acc[c.status.key] || 0) + 1; return acc; }, {});
+  const countsByStatus = tallyStatuses(cells);
 
   return div({ style: { background: 'var(--surf)', borderBottom: '.5px solid var(--bdr)', padding: '10px 24px 12px', flexShrink: 0 } },
     div({ style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8, flexWrap: 'wrap' } },
       span({ style: { fontSize: '11px', fontWeight: 800, color: 'var(--text)' } }, '🗺 Patch Heatmap'),
-      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'worst dimension vs each store\'s own targets, rolling ~4-6wk window (not the date range above) · click a store or patch for why'),
+      span({ style: { fontSize: '8.5px', color: 'var(--text3)' } }, 'counts STORES (each by its single worst dimension) vs its own targets, rolling ~4-6wk window (not the date range above) · District View counts findings, so its totals run higher · click a store or patch for why'),
       div({ style: { display: 'flex', gap: 8, marginLeft: 'auto', fontSize: '8.5px', color: 'var(--text3)' } },
         countsByStatus.crit ? span({ style: { color: CRIT_COLOR } }, '! ' + countsByStatus.crit + ' critical') : null,
         countsByStatus.warn ? span({ style: { color: WATCH_COLOR } }, '• ' + countsByStatus.warn + ' watch') : null,
@@ -323,7 +358,9 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
         return div({
           key: p.patch,
           onClick: () => setSelectedPatch(sel => sel === p.patch ? null : p.patch),
-          title: p.status.key === 'unknown' ? 'No data available' : p.status.label ? `Worst: ${p.status.label}` : 'All dimensions healthy',
+          title: tileTooltip(p.patch + ' patch (totals, excludes Controls)', p.status, [
+            `Stores: ${p.counts.crit} critical · ${p.counts.warn} watch · ${p.counts.clean} clean` + (p.counts.unknown ? ` · ${p.counts.unknown} no data` : ''),
+          ]),
           style: {
             cursor: 'pointer', borderRadius: 6, padding: '7px 10px', fontSize: '9.5px', minWidth: 130,
             background: bg, outline: selectedPatch === p.patch ? '2px solid var(--text)' : 'none',
@@ -335,7 +372,8 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
             span({ style: { color: fg, fontWeight: 700, fontSize: '9.5px' } }, p.patch),
             p.status.label ? span({ style: { color: fg, fontWeight: 700, fontSize: '8px', marginLeft: 'auto', opacity: .85 } }, p.status.label) : null,
           ),
-          span({ style: { color: fg, opacity: .85, fontSize: '8px' } }, p.storeCount + ' store' + (p.storeCount !== 1 ? 's' : ''))
+          span({ style: { color: fg, opacity: .85, fontSize: '8px' } }, p.storeCount + ' store' + (p.storeCount !== 1 ? 's' : '')
+            + ' · ' + p.counts.crit + '! ' + p.counts.warn + '• ' + p.counts.clean + '✓')
         );
       }),
     ),
@@ -364,7 +402,7 @@ export function PatchHeatmap({ ds, stores, onOpenStore, onCoachingSaved, onPayEv
         return div({
           key: c.loc,
           onClick: () => setSelected(sel => sel === c.loc ? null : c.loc),
-          title: c.status.key === 'unknown' ? 'No data available' : c.status.label ? `Worst: ${c.status.label}` : 'All dimensions healthy',
+          title: tileTooltip(sName(c.loc), c.status),
           style: {
             cursor: 'pointer', borderRadius: 5, padding: '6px 7px', fontSize: '9.5px',
             background: bg, outline: selected === c.loc ? '2px solid var(--text)' : 'none',

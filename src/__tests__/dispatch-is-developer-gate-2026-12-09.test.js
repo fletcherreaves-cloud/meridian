@@ -73,24 +73,24 @@ async function flush() {
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
 }
 
-describe('is_developer gate -- PanelManagerPanel systemwide kill switch', () => {
+describe('is_developer gate -- PanelManagerPanel systemwide hold', () => {
   let container, root;
   afterEach(() => { act(() => { root.unmount(); }); container.remove(); logAppAccessMock.mockClear(); });
 
-  it('(a) role:owner, is_developer:false -- no "Everyone" kill-switch control at all', async () => {
+  it('(a) role:owner, is_developer:false -- no "On hold" control at all', async () => {
     ({ container, root } = mount(h(PanelManagerPanel, {
       vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true,
       onClose: () => {}, isDeveloper: false, globalDisabled: [], onToggleGlobal: () => {},
     })));
-    expect(container.textContent).not.toContain('Everyone');
+    expect(container.textContent).not.toContain('On hold');
   });
 
-  it('(b) role:admin, is_developer:true -- the "Everyone" kill-switch control renders', async () => {
+  it('(b) role:admin, is_developer:true -- the "On hold" control renders', async () => {
     ({ container, root } = mount(h(PanelManagerPanel, {
       vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true,
       onClose: () => {}, isDeveloper: true, globalDisabled: [], onToggleGlobal: () => {},
     })));
-    expect(container.textContent).toContain('Everyone');
+    expect(container.textContent).toContain('On hold');
   });
 
   it('(c) role:owner, is_developer:true -- still renders (not secretly keyed off role:owner specifically)', async () => {
@@ -98,7 +98,7 @@ describe('is_developer gate -- PanelManagerPanel systemwide kill switch', () => 
       vis: {}, onToggle: () => {}, onShowAll: () => {}, onHideAll: () => {}, perm: () => true,
       onClose: () => {}, isDeveloper: true, globalDisabled: [], onToggleGlobal: () => {},
     })));
-    expect(container.textContent).toContain('Everyone');
+    expect(container.textContent).toContain('On hold');
   });
 });
 
