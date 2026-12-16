@@ -118,7 +118,7 @@ const TARGETS_AOA = [
 describe('mergeDS — exposes the real save promise instead of pure fire-and-forget (2026-12-13)', () => {
   it('sets ds._monthlyTargetsSavePromise to a promise that resolves to the real saveMonthlyTargets outcome', async () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     expect(ds._monthlyTargetsSavePromise).toBeTruthy();
     const result = await ds._monthlyTargetsSavePromise;
     expect(result.saved).toBe(1);
@@ -128,7 +128,7 @@ describe('mergeDS — exposes the real save promise instead of pure fire-and-for
   it('a genuine Supabase failure surfaces through that same promise (never just a console.error) -- App.js awaits this to fold into the visible saveErr', async () => {
     _errorQueue = [{ message: 'permission denied for table monthly_targets' }];
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx');
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'December 2026 - Restaurant Projections.xlsx', { canEditTargets: true });
     const result = await ds._monthlyTargetsSavePromise;
     expect(result.saved).toBe(0);
     expect(result.errors[0]).toMatch(/permission denied/);
@@ -136,7 +136,7 @@ describe('mergeDS — exposes the real save promise instead of pure fire-and-for
 
   it('no save promise is set when the period could not be detected at all (the _monthlyTargetsUndetected path, unchanged)', () => {
     const wb = wbFromAOA([['Sheet1', TARGETS_AOA]]);
-    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx'); // no date anywhere
+    const ds = mergeDS(buildDS([]), wb, 'projections', 'Projections.xlsx', { canEditTargets: true }); // no date anywhere
     expect(ds._monthlyTargetsSavePromise).toBeUndefined();
     expect(ds._monthlyTargetsUndetected).toBeTruthy();
   });

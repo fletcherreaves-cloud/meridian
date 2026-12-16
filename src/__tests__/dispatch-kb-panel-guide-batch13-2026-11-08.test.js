@@ -108,7 +108,7 @@ describe('InfoIcon rollout batch 13 (2026-11-08)', () => {
       loadQsrActSummary: vi.fn().mockResolvedValue([]),
       loadSmartTargetAdjustments: vi.fn().mockResolvedValue({}),
       saveSmartTargetAdjustment: vi.fn(),
-      applyOfficialTargets: vi.fn(),
+      applyOfficialTargets: vi.fn(), loadMonthlyTargets: vi.fn().mockResolvedValue({}), loadProfileNames: vi.fn().mockResolvedValue({}),
     }));
     const { SmartTargetsPanel } = await import('../views/smart-targets.js');
     await act(async () => {
@@ -193,7 +193,7 @@ describe('InfoIcon rollout batch 13 (2026-11-08)', () => {
     });
     const { MonthlyProjectionsPanel } = await import('../views/analytics.js');
     await act(async () => {
-      mountEl(h(MonthlyProjectionsPanel, { ds: {}, stores: [], settings: {}, onClose: () => {}, canOwnProjections: true }));
+      mountEl(h(MonthlyProjectionsPanel, { ds: {}, stores: [], settings: {}, onClose: () => {}, canEditTargets: true }));
       await Promise.resolve();
     });
     clickInfoIcon();
@@ -204,7 +204,7 @@ describe('InfoIcon rollout batch 13 (2026-11-08)', () => {
     vi.doMock('../lib/supabase.js', () => ({ loadDailySales: () => Promise.resolve([]), loadCustomMetricTargets: () => Promise.resolve({}) }));
     const { YearlyProjectionsPanel } = await import('../views/yearly-projections.js');
     await act(async () => {
-      mountEl(h(YearlyProjectionsPanel, { ds: {}, stores: [], settings: {}, onClose: () => {}, embedded: true, canOwnProjections: true }));
+      mountEl(h(YearlyProjectionsPanel, { ds: {}, stores: [], settings: {}, onClose: () => {}, embedded: true, canEditTargets: true }));
     });
     // Sales Pace is the default view -- no icon yet (that tab has its own, already-covered content).
     expect(container.querySelector('span[title^="Click for details"]')).toBeFalsy();

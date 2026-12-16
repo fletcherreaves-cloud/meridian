@@ -422,7 +422,7 @@ import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pus
 import { holdGroupsFor, holdInfoFor, HOLD_ADMIN_NOTE } from '../engine/panel-bundles.js';
 import { PanelHoldContext, HoldTabScope, HoldPill, holdContextForApp, tabHiddenByHold, isHeldForViewer } from '../components/PanelHold.js';
 import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
-import { canOwnPanel } from '../engine/panel-ownership.js';
+import { canOwnPanel, canEditOfficialTargets, OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
 // RecordDayPanel -- RETIRED as a standalone import (dispatch #203, 2026-08-28): merged into
@@ -538,13 +538,13 @@ const PLANNING_TABS = [
   { id: 'smart',   label: 'Smart',       icon: '🧭' },
 ];
 export function PlanningHubPanel({ ds, stores, settings, customSignalDefs, initialTab, onUpdateSettings, onClose,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const [tab, setTab] = useState(initialTab && PLANNING_TABS.some(t => t.id === initialTab) ? initialTab : 'targets');
   // Projection/Targets ownership (owner request 2026-11-07) — Targets/Monthly/Yearly/Smart all
   // share the SAME ownership zone as Projections lock ("the same zone" per the owner), so one
   // prop set spreads into every tab via `common` rather than threading each separately.
   const common = { ds, stores, settings, onUpdateSettings, onClose, embedded: true,
-    canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners };
+    canOwnProjections, canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners };
   const active =
     tab === 'targets' ? h(UnifiedTargetsPanel, common) :
     tab === 'monthly' ? h(MonthlyProjectionsPanel, { ...common, customSignalDefs }) :
@@ -2074,6 +2074,9 @@ function App() {
     return () => { stopped = true; };
   }, [userId]);
   const [projOwnerGrants,      setProjOwnerGrants]      = useState([]);
+  // Official-targets assignees (owner decision 2026-12-16) -- panel_owner_grants rows in their OWN
+  // zone, never the 'projections' one. See canEditOfficialTargets() in src/engine/panel-ownership.js.
+  const [targetEditGrants,     setTargetEditGrants]     = useState([]);
   const [betaMode,            setBetaMode]            = useState(()=>{try{return JSON.parse(localStorage.getItem('mf_beta_mode')||'false');}catch{return false;}});
   const toggleBetaMode = React.useCallback(()=>setBetaMode(v=>{const nv=!v;try{localStorage.setItem('mf_beta_mode',JSON.stringify(nv));}catch{}return nv;}),[]);
   // Developer Strip toggle (topbar/status-strip audit, 2026-12-08) -- same per-device,
@@ -2722,6 +2725,7 @@ function App() {
       if (!user) { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); return; }
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
+      loadPanelOwnerGrants(OFFICIAL_TARGETS_PANEL).then(setTargetEditGrants).catch(()=>{});
       supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
         .then(({ data, error: profErr }) => {
           setUserName(data?.name || data?.email || user.email || '');
@@ -4819,6 +4823,8 @@ function App() {
   const critCount = stores.reduce((a,s)=>a+s.findings.filter(f=>f.t==='crit').length,0);
 
   const dsRef = useRef(ds);
+  // Latest official-targets gate answer for handleFiles' stable (empty-deps) callback.
+  const canEditTargetsRef = useRef(false);
   useEffect(()=>{dsRef.current=ds;},[ds]);
 
   // Track which pending_reports IDs this device has already processed
@@ -5245,7 +5251,15 @@ function App() {
               continue;
             }
             const _bL=currentDS.laborRows.length,_bF=(currentDS.fobRows||[]).length,_bO=currentDS.opsRows.length,_bC=currentDS.ctrlRows.length,_bOS=(currentDS.opsSalesRows||[]).length,_bPS=(currentDS.peaksSvcRows||[]).length,_bPA=(currentDS.peaksSalesRows||[]).length,_bA=(currentDS.auditRows||[]).length,_bOH=(currentDS.onHandRows||[]).length,_bVR=(currentDS.varianceRows||[]).length;
-            currentDS=mergeDS(currentDS,wb,type,file.name);
+            currentDS=mergeDS(currentDS,wb,type,file.name,{canEditTargets:canEditTargetsRef.current===true});
+            // Official-targets gate (owner decision 2026-12-16): a yearly/monthly targets workbook
+            // from someone who may not change official targets is refused whole -- nothing applied,
+            // nothing saved, and not synced to the cloud for another device to auto-ingest.
+            if(currentDS._targetsUploadRefused){
+              delete currentDS._targetsUploadRefused;
+              loaded.push({name:file.name,type,saveErr:OFFICIAL_TARGETS_REFUSAL+' — this file was not loaded.'});
+              continue;
+            }
             // #236: exclude Sales Ledger's sales-only supplement rows (parseSalesLedger tags them
             // _salesLedgerSupplement) from what gets pushed to the labor_rows table. They stay in
             // the in-memory ds.laborRows above (still usable there for DI-calibration sales
@@ -5560,6 +5574,11 @@ function App() {
   // panel_owner_grants holder. Same effectiveRole convention as perm() above: previewing as a
   // lower role (view-as-role sandbox) correctly previews that role's own lock/apply/save access.
   const canOwnProjections = canOwnPanel('projections', effectiveRole, projOwnerGrants, userId, orgRoles);
+  // Official targets (Smart Targets Apply, monthly + yearly upload and edit) -- Admin/Owner or an
+  // explicit assignee only. VP/DO keep canOwnProjections above but NOT this. Same effectiveRole
+  // convention, so view-as previews the real answer for that role.
+  const canEditTargets = canEditOfficialTargets(effectiveRole, targetEditGrants, userId);
+  canEditTargetsRef.current = canEditTargets;
   // Owner request 2026-11-02: "role-based panel active/inactive toggles" — finer-grained than
   // perm() above (several panels share one perm key; this is one specific panel id per role).
   // isPanelGloballyEnabled checked FIRST and with no bypass -- a systemwide-disabled panel stays
@@ -6420,7 +6439,7 @@ function App() {
       // planning — Dispatch #207: moved to the routePanel gate in the main content area
       // (RoutePanelShell now lives inside PlanningHubPanel itself; see routePanel==='planning').
       routePanel==='planning'&&h(PlanningHubPanel,{ds,stores:scopedStores,settings,customSignalDefs,initialTab:planningTab,onUpdateSettings:saveSettings,onClose:()=>goBack(),
-        canOwnProjections,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
+        canOwnProjections,canEditTargets,userId,userName,projOwnerGrants,onNotifyOwners:notifyPanelOwners}),
       routePanel==='perf-reviews'&&h(PerformanceReviewsPanel,{stores:scopedStores,ds,settings,userRole:effectiveRole,orgRoles,
         initialTab:perfReviewsEntry?.tab, initialCustomizeSection:perfReviewsEntry?.section,
         dataReady:cloudStreamsReady, userId,
