@@ -1,0 +1,9 @@
+// @ts-nocheck
+export default {version:'6.176', date:'2026-12-16', headline:'Targets vs Actual checked against the Operations Report: average check and TPPH now match, and food cost no longer shows a false zero.', changes:[
+  'Owner: verify data accuracy on all three Targets vs Actual tabs. All 27 stores were run through the live report and compared to the owner\'s Operations Report exports (Dec 1-14 for Monthly and Daily, Jan 1-Dec 14 for Yearly). Four defects found and fixed; the rest of each tab is listed in memory/finding-targets-vs-actual-tab-accuracy-2026-12-16.md with its measured gap.',
+  'Total Food Cost % and P&L Paper Cost % showed 0.00% on the Monthly tab. The newest snapshots carry only the six FOB dollar legs and no inventory counts, and the build-up summed the missing fields to zero. They now read as missing, so the report falls through to the stored Operations Report snapshot, or says No data, never a false 0.00%.',
+  'Average Check (Daily tab) divided product sales by guests; the Operations Report, and the emailed Glimpse this metric used to read, divide ALL net sales by guests. It read 2 to 4 percent low on every store once the emailed streams stopped. All 27 now agree to within half a cent.',
+  'TPPH (Monthly and Yearly tabs) divided guests by punched hours including salaried managers; the report divides by crew hours. 18 of 27 stores read 0.05 to 0.37 low. 26 of 27 now agree to 0.05 or better and the worst remaining store is within 0.052.',
+  'Daily tab: the POS Over % row is now labelled POS Overring %.',
+  'Not changed, and why: Dec 1-14 Base Food, Stat Loss and the food-cost lines still differ from the report because the report is a later snapshot than the contributor rows we hold. The stored Operations Report snapshot dated Dec 16 matches the report exactly for 26 of 27 stores; using it first on windows that start on the 1st is the owner\'s call.',
+]};

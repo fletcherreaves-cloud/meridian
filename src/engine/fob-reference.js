@@ -57,6 +57,9 @@ function _relativeTrendSlope(vals) {
 // pLFoodPct/pLPaperPct legs reuse eom-inventory.js's own pLFoodCostFromRow/pLPaperCostFromRow
 // (the ONE place this Begin+Purchases+Adjustments+Transfers-Promotions-End build-up is defined,
 // per that file's own #222 extraction comment) rather than re-deriving the formula here.
+const PNL_FOOD_FIELDS = ['pnlFoodCostBegin', 'pnlFoodCostPurchases', 'pnlFoodCostAdjustments', 'pnlFoodCostTransfers', 'pnlFoodCostPromotions', 'pnlFoodCostEnd'];
+const PNL_PAPER_FIELDS = ['pnlPaperCostBegin', 'pnlPaperCostPurchases', 'pnlPaperCostAdjustments', 'pnlPaperCostTransfers', 'pnlPaperCostPromotions', 'pnlPaperCostEnd'];
+const _hasAny = (r, fields) => fields.some(f => r[f] != null);
 const FOB_LEGS = {
   fobPct:      r => (r.rawWasteAmt||0)+(r.compWasteAmt||0)+(r.condimentsAmt||0)+(r.empMgrMealsAmt||0)+(r.statVarianceAmt||0)+(r.unexplainedAmt||0),
   baseFoodPct: r => r.totalBaseFood||0,
@@ -67,8 +70,11 @@ const FOB_LEGS = {
   statVar:     r => r.statVarianceAmt||0,
   unexplained: r => r.unexplainedAmt||0,
   discCoupon:  r => r.discountCouponsAmt||0,
-  pLFoodPct:   r => pLFoodCostFromRow(r, 0).pLFoodCost,
-  pLPaperPct:  r => pLPaperCostFromRow(r, 0).pLPaperCost,
+  // null (not 0) when the snapshot row carries none of the P&L inventory fields -- the FOB Contributors rows (Nov 29/30, Dec 14)
+  // hold only the six FOB $ legs, and a build-up over absent fields summed to a literal 0, so Targets vs Actual showed
+  // "Total Food Cost 0.00%" / "P&L Paper 0.00%" as if measured (found 2026-12-16 comparing all 27 stores to the Operations Report).
+  pLFoodPct:   r => (_hasAny(r, PNL_FOOD_FIELDS) ? pLFoodCostFromRow(r, 0).pLFoodCost : null),
+  pLPaperPct:  r => (_hasAny(r, PNL_PAPER_FIELDS) ? pLPaperCostFromRow(r, 0).pLPaperCost : null),
 };
 const FOB_LEG_KEYS = Object.keys(FOB_LEGS);
 
@@ -128,7 +134,8 @@ function _computeFobDailyDeltas(ds) {
     const cumLegs = {};
     for (const k of FOB_LEG_KEYS) {
       cumLegs[k] = FOB_LEGS[k](r);
-      entry.legs[k] = sameMonth ? cumLegs[k] - (prev.cumLegs[k] || 0) : cumLegs[k];
+      entry.legs[k] = cumLegs[k] == null ? null
+        : sameMonth ? (prev.cumLegs[k] == null ? null : cumLegs[k] - prev.cumLegs[k]) : cumLegs[k];
     }
     bucket.list.push(entry);
     bucket.prev = { d: r._d, cumSales: curSales, cumLegs };
@@ -143,7 +150,9 @@ function _computeFobDailyDeltas(ds) {
 function _fobWindowRatio(deltas, legKey, start, end) {
   let legSum = 0, salesSum = 0;
   for (const e of deltas) {
-    if (e.date >= start && e.date <= end) { legSum += e.legs[legKey] || 0; salesSum += e.sales || 0; }
+    // A null leg means the snapshot never carried this field (see FOB_LEGS' pLFoodPct) -- leave its day out of BOTH sums so
+    // it can't drag a real ratio toward 0, and so a window with no real leg at all returns null (falls to the manual tier).
+    if (e.date >= start && e.date <= end && e.legs[legKey] != null) { legSum += e.legs[legKey]; salesSum += e.sales || 0; }
   }
   return salesSum > 0 ? legSum / salesSum : null;
 }
