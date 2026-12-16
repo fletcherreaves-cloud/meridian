@@ -139,7 +139,7 @@ async function mount(el) {
   return { container, root };
 }
 
-// v6.162: every invite surface first asks whether the email ALREADY has an account (then role/stores apply to it directly instead of
+// v6.166: every invite surface first asks whether the email ALREADY has an account (then role/stores apply to it directly instead of
 // staging an invite nobody would read). These tests model a BRAND-NEW person, so that first lookup finds nothing; the profile appears
 // afterwards (the post-send poll the tests are about).
 let _profileLookups = 0;
@@ -724,7 +724,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -767,7 +767,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -793,7 +793,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-profile-id' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -858,7 +858,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-admin-id' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -887,7 +887,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-user-id' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -913,7 +913,7 @@ describe('AddUserManuallyModal -- real invite + the real "Time Off only" wiring'
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'new-admin-id2' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);

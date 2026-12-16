@@ -662,7 +662,7 @@ describe('identity links: "match to existing user" / "move to user" (Task 2)', (
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════
 describe('Time-Off-only restricted user (panel_access_overrides -> canSeePanel)', () => {
-  // v6.162: DEFAULT_ROLES.manager now carries enabledBundles:['B24'] (fail-closed sign-up role); this fixture models the LEGACY template.
+  // v6.166: DEFAULT_ROLES.manager now carries enabledBundles:['B24'] (fail-closed sign-up role); this fixture models the LEGACY template.
   const LEGACY_ROLES = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
   const ctx = (userId, roleId, overrides, globalList = []) => ({ roleId, userId, roles: LEGACY_ROLES, overrides, globalList });
 

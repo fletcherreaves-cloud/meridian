@@ -401,7 +401,7 @@ export const PANELS = [
   // No `host` (so it is deliberately absent from nested search too: it is a landing page, not a destination anyone looks for).
   // perm:null (visible in the legacy model to every role, like role-explainer) -- the BUNDLE model is what narrows a
   // role down to it: bundle B24 is the only thing `manager` holds. No data, no loads.
-  { id:'account-setup', label:'Account Setup', icon:'⏳', perm:null, kind:'internal', section:'help', route:true },
+  { id:'account-setup', label:'Account Setup', icon:'', perm:null, kind:'internal', section:'help', route:true },
   // 'legal' -- bl-8 (2026-12-09): no Terms of Use / Privacy Policy surface existed anywhere in
   // the app before this (checked: no 'privacy'/'terms' panel or route, per
   // memory/plan-legal-ip-protection-2026-11-04.md §4). Static reference content, same shape as
@@ -1152,20 +1152,29 @@ export function isRestrictedToAccountSetupOnly(sees) {
   return PANELS.every(p => p.id === ACCOUNT_SETUP_PANEL_ID || !sees(p));
 }
 
+/** The role of every uninvited sign-up -- the only role the Account Setup splash is ever for. */
+export const UNASSIGNED_SIGNUP_ROLE = 'manager';
+
 /** App.js's whole Account Setup decision as one pure function, so the call site is testable with real inputs instead of string
  *  checks. `viewAsActive` = an admin/owner is previewing a role ("View as Manager"): the standalone splash has no top bar and
- *  therefore no exit control, so it must NEVER take over a preview -- the normal shell (which carries the view-as exit) renders. */
-export function shouldRenderAccountSetupSplash({ sees, viewAsActive = false, timeOffOnly = false } = {}) {
+ *  therefore no exit control, so it must NEVER take over a preview -- the normal shell (which carries the view-as exit) renders.
+ *  Backstop for the unassigned sign-up role: when `roleId` is that role and it sees NO panel other than the splash -- including
+ *  seeing nothing at all (a hand-edited/blank bundle list, a DENY or hold on the splash itself) -- it still gets the splash,
+ *  because the normal shell's Home renders regardless of panel visibility and would show an unvetted person the dashboard. */
+export function shouldRenderAccountSetupSplash({ sees, viewAsActive = false, timeOffOnly = false, roleId = null } = {}) {
   if (viewAsActive || timeOffOnly) return false;
-  return isRestrictedToAccountSetupOnly(sees);
+  if (isRestrictedToAccountSetupOnly(sees)) return true;
+  if (roleId !== UNASSIGNED_SIGNUP_ROLE || typeof sees !== 'function') return false;
+  return PANELS.every(p => p.id === ACCOUNT_SETUP_PANEL_ID || !sees(p));
 }
 
-/** The role App.js runs under once the signed-in user's own profile read has settled. A real profile row wins. A read that
- *  SUCCEEDED but found no row (no profile for this auth user) fails CLOSED to the new-sign-up role instead of staying on the
- *  local-dev 'admin' convenience default, which would paint the full admin shell for someone nobody has vetted. A read that
- *  ERRORED (outage, 522) keeps `current`: never lock a real admin onto a splash because the database blinked. */
-export function roleAfterProfileRead({ data, error, current }) {
+/** The role App.js runs under once the signed-in user's own profile read has settled. A real profile row wins. Anything else --
+ *  no row, an error, an outage -- fails CLOSED to the new-sign-up role for a real signed-in user on a real host, instead of
+ *  staying on the local-dev 'admin' convenience default (which paints the full admin shell for someone nobody has vetted).
+ *  `localhost` keeps the dev behavior (AuthGate bypasses auth there). A signed-in admin whose read blinks sees the splash until
+ *  a reload: that is the price of never defaulting an unreadable identity to admin. */
+export function roleAfterProfileRead({ data, error, current, localhost = false }) {
   if (data?.role) return data.role;
-  if (error) return current;
-  return 'manager';
+  if (localhost) return current;
+  return UNASSIGNED_SIGNUP_ROLE;
 }

@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Tenant adoption for admin-approved sign-ups (v6.162, security finding -- see
+// Tenant adoption for admin-approved sign-ups (v6.166, security finding -- see
 // memory/plan-panel-bundles-2026-12-15.md "Owner-facing security finding").
 //
 // An UNINVITED sign-up is meant to land with profiles.tenant_id NULL (DB trigger change applied by
@@ -20,6 +20,7 @@
 //    otherwise look like success -- `error` is null for a zero-row update).
 // The client is injected so the helper is testable without the Supabase bundle.
 
+const UNASSIGNED_ROLE = 'manager';   // the role of every uninvited sign-up (permissions.js / panel-registry.js UNASSIGNED_SIGNUP_ROLE)
 export const TENANT_ADOPT_FAIL_NOTE =
   'Saved, but this person still has no tenant, so they stay locked out until it is set: ';
 export const tenantNote = (res) => (res && res.tenantError ? ' ' + TENANT_ADOPT_FAIL_NOTE + res.tenantError : '');
@@ -72,10 +73,16 @@ async function _adopt(client, personId) {
 // -> { error, tenantError, adopted }  `error` = the real update failed OR matched no row (same shape callers already read);
 //    `tenantError` = the update landed but the person still has no tenant (they stay locked out).
 export async function updateProfileAsAdmin(client, personId, patch) {
-  const { data, error } = await client.from('profiles').update(patch).eq('id', personId).select('id');
-  if (error) return { error, tenantError: null };
-  if (!Array.isArray(data) || data.length === 0) {
-    return { error: { message: 'No profile row was updated (the person was not found, or you are not allowed to change them).' }, tenantError: null };
+  // Never rejects: every caller is an onClick/async handler with no catch of its own, and a thrown error there is an unhandled
+  // rejection (which fails CI and, in the app, silently drops the "Could not save" message the admin needs to see).
+  try {
+    const { data, error } = await client.from('profiles').update(patch).eq('id', personId).select('id');
+    if (error) return { error, tenantError: null };
+    if (!Array.isArray(data) || data.length === 0) {
+      return { error: { message: 'No profile row was updated (the person was not found, or you are not allowed to change them).' }, tenantError: null };
+    }
+  } catch (e) {
+    return { error: { message: 'Could not save: ' + (e?.message || e) }, tenantError: null };
   }
   const t = await adoptNullTenant(client, personId);
   return { error: null, tenantError: t.error || null, adopted: !!t.adopted };
@@ -85,25 +92,72 @@ export async function updateProfileAsAdmin(client, personId, patch) {
 // handle_new_user() consumes pending_invites only when the auth user is CREATED. For an existing account the staged row would
 // sit there forever while the UI said "locked in". So every invite surface asks this first and, when the person already
 // exists, applies role/stores/position tag to the real profile (and adopts the tenant) instead of staging.
-export async function findProfileIdByEmail(client, email) {
+// -> { id, role, accessible_locs } of the profile with this email, or null. A lookup that cannot run (offline, test double) is
+// "no known profile": the invite then stages exactly as it always did.
+export async function findProfileByEmail(client, email) {
   const e = String(email || '').trim().toLowerCase();
   if (!e) return null;
-  // A lookup that cannot run (offline, test double) is "no known profile": the invite then stages exactly as it always did.
   try {
-    const { data, error } = await client.from('profiles').select('id').eq('email', e).maybeSingle();
-    if (error) return null;
-    return data?.id || null;
+    const { data, error } = await client.from('profiles').select('id, role, accessible_locs').eq('email', e).maybeSingle();
+    if (error || !data?.id) return null;
+    return { id: data.id, role: data.role ?? null, accessible_locs: data.accessible_locs ?? null };
   } catch { return null; }
 }
+export async function findProfileIdByEmail(client, email) {
+  return (await findProfileByEmail(client, email))?.id || null;
+}
 
-// -> { existing:false } | { existing:true, id, error, tenantError, note }
-export async function applyInviteToExistingProfile(client, email, { role, accessibleLocs, positionTag } = {}) {
-  const id = await findProfileIdByEmail(client, email);
-  if (!id) return { existing: false };
+// The acting login's own profile role, or null when it cannot be read. Only `admin` can read a tenant-less profile
+// (profiles_select_own = own row OR get_my_role()='admin'; the profiles write policy is admin-only too), so for any other
+// role "no profile found" can simply mean "a profile exists that you cannot see".
+export async function loadActingRole(client) {
+  try {
+    const { data: auth } = await client.auth.getUser();
+    const uid = auth?.user?.id;
+    if (!uid) return { uid: null, role: null };
+    const { data } = await client.from('profiles').select('role').eq('id', uid).maybeSingle();
+    return { uid, role: data?.role ?? null };
+  } catch { return { uid: null, role: null }; }
+}
+
+export const LIMITED_VIEW_NOTE =
+  'Staged for their first sign-in. If this person already has an account, your login cannot see or change it -- a full admin has to apply their role and stores.';
+
+const sameLocList = (a, b) => {
+  const na = (a && a.length) ? [...a].map(String).sort() : null, nb = (b && b.length) ? [...b].map(String).sort() : null;
+  if (!na || !nb) return !na && !nb;
+  return na.length === nb.length && na.every((v, i) => v === nb[i]);
+};
+
+// -> { existing:false, limitedViewNote? } | { existing:true, id, error, tenantError, note }
+// An already-ASSIGNED person (role other than the sign-up role) is never silently overwritten: a change to their role or stores
+// needs `confirmOverwrite(summary)` to return true (default: window.confirm; no confirm available = declined), and an admin can
+// never change their OWN role this way (re-adding yourself with the wizard's default role would demote you).
+export async function applyInviteToExistingProfile(client, email, { role, accessibleLocs, positionTag, confirmOverwrite } = {}) {
+  const found = await findProfileByEmail(client, email);
+  if (!found) {
+    const me = await loadActingRole(client);
+    return { existing: false, limitedViewNote: (me.role && me.role !== 'admin') ? LIMITED_VIEW_NOTE : null };
+  }
+  const id = found.id;
   const patch = {};
   if (role !== undefined) patch.role = role;
   if (accessibleLocs !== undefined) patch.accessible_locs = (accessibleLocs && accessibleLocs.length) ? accessibleLocs : null;
   if (positionTag !== undefined) patch.position_tag = positionTag || null;
+  const roleChanges = patch.role !== undefined && patch.role !== found.role;
+  const locsChange = patch.accessible_locs !== undefined && !sameLocList(patch.accessible_locs, found.accessible_locs);
+  if (found.role && found.role !== UNASSIGNED_ROLE && (roleChanges || locsChange)) {
+    const me = await loadActingRole(client);
+    if (me.uid && me.uid === id && roleChanges) {
+      return { existing: true, id, error: { message: 'You cannot change your own role from an invite. Ask another admin.' }, tenantError: null };
+    }
+    const summary = `${email} already has an account (role: ${found.role}). Applying this will change ` +
+      [roleChanges ? `their role to ${patch.role}` : null, locsChange ? 'their stores' : null].filter(Boolean).join(' and ') + '. Continue?';
+    const ask = confirmOverwrite || ((m) => (typeof window !== 'undefined' && typeof window.confirm === 'function') ? window.confirm(m) : false);
+    if (!ask(summary)) {
+      return { existing: true, id, error: { message: 'Cancelled -- this person already has an account and you did not confirm changing it' }, tenantError: null, declined: true };
+    }
+  }
   let res;
   if (Object.keys(patch).length) res = await updateProfileAsAdmin(client, id, patch);
   else { const t = await adoptNullTenant(client, id); res = { error: null, tenantError: t.error || null }; }

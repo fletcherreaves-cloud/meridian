@@ -61,7 +61,7 @@ function findButton(container, text) {
   return [...container.querySelectorAll('button')].find(b => b.textContent.trim() === text);
 }
 
-// v6.162: every invite surface first asks whether the email ALREADY has an account (then role/stores apply to it directly instead of
+// v6.166: every invite surface first asks whether the email ALREADY has an account (then role/stores apply to it directly instead of
 // staging an invite nobody would read). These tests model a BRAND-NEW person, so that first lookup finds nothing; the profile appears
 // afterwards (the post-send poll the tests are about).
 let _profileLookups = 0;
@@ -83,7 +83,7 @@ describe('AddUserManuallyModal: Super Admin', () => {
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'molly-id' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);
@@ -110,7 +110,7 @@ describe('AddUserManuallyModal: Super Admin', () => {
         if (table === 'profiles') {
           return {
             select: () => ({ eq: () => ({ maybeSingle: () => firstLookupNull({ id: 'x' }) }) }),
-            update: () => ({ eq: () => Promise.resolve({ error: null }) }),
+            update: () => ({ eq: () => ({ select: () => Promise.resolve({ data: [{ id: 'x' }], error: null }) }) }),
           };
         }
         throw new Error('unexpected table ' + table);

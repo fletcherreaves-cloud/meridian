@@ -13,6 +13,7 @@
 //      disagree" caution).
 import { unpadLoc } from '../constants.js';
 import { DEFAULT_ROLES } from './permissions.js';
+import { singleRealLoc } from './accessible-locs.js';
 import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
 import { tierForJobCode, JOB_TIER } from './lifelenz-shift-jobs.js';
@@ -187,7 +188,8 @@ export function buildEligibleRoster({
     upsert(key, {
       personId: p.id, personKey: p.person || null, name: p.name || p.email || '(unnamed)',
       email: matchedContact?.email || p.email || null, phone: matchedContact?.cellPhone || null,
-      role: p.role, loc: p.accessible_locs && p.accessible_locs.length === 1 ? unpadLoc(p.accessible_locs[0]) : null,
+      role: p.role, // singleRealLoc: the ['__none__'] zero-store marker is not a store (unpadLoc('__none__') rendered "NaN").
+      loc: singleRealLoc(p.accessible_locs) ? unpadLoc(singleRealLoc(p.accessible_locs)) : null,
       lifelenzStatus: matchedRoster?.status || null, lifelenzPersonKey: matchedRoster?.personKey || null,
       jobTitleCode: matchedRoster?.jobTitleCode || null, lifelenzMatchedBy: matchedRoster?.matchedBy || null,
       __source: 'profile',

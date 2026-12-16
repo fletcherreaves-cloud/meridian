@@ -20,7 +20,12 @@ vi.mock('../lib/app-changelog.js', async (importOriginal) => {
 import { loadAppChangelog } from '../lib/app-changelog.js';
 import { ChangelogPanel, safeHeadline } from '../app/changelog-panel.js';
 import { LATEST_CHANGELOG_ENTRY } from '../app/changelog-latest.js';
-import latestEntryFile from '../app/changelog/6.164.js';
+// The newest changelog file by version (picked by glob so a new release never needs this test edited).
+const _verKey = (f) => f.match(/(\d+)\.(\d+)\.js$/).slice(1).map(Number);
+const _changelogFiles = import.meta.glob('../app/changelog/*.js', { eager: true });
+const latestEntryFile = Object.entries(_changelogFiles)
+  .filter(([f]) => /\/\d+\.\d+\.js$/.test(f))
+  .sort(([a], [b]) => { const [a1, a2] = _verKey(a), [b1, b2] = _verKey(b); return b1 - a1 || b2 - a2; })[0][1].default;
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 

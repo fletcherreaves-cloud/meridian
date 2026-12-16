@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Client-side reading of profiles.accessible_locs, including the zero-store sentinel (v6.162).
+// Client-side reading of profiles.accessible_locs, including the zero-store sentinel (v6.166).
 //
 // Contract with the DB (public.my_locs()): NULL = unrestricted, a list = exactly those stores. An
 // uninvited sign-up is given ['__none__'] -- a one-element list that matches no real store -- so

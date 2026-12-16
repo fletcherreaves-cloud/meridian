@@ -1642,6 +1642,12 @@ export function PersonDrilldownModal({ person, me, isAdmin, balances, requests, 
 // not collapse an omitted field to a default before that point. RosterInviteModal/the Sync
 // Exceptions modal are unaffected -- both always pass every one of these explicitly, from real UI
 // state, never omitted.
+// Surfaces what grantTimeOffAdmin/revokeTimeOffAdmin report: a failed write, or a grant that landed but left the person with no tenant
+// (so they still cannot read their own admin rows). Both used to be dropped silently by the toggle buttons.
+function _alertGrantResult(res) {
+  const msg = res?.error ? 'Time Off admin change failed: ' + res.error : (res?.tenantError ? tenantNote(res).trim() : '');
+  if (msg && typeof window !== 'undefined' && typeof window.alert === 'function') window.alert(msg);
+}
 export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs, positionTag, timeOffOnly, grantAdmin, superAdmin, createdBy, stagedGrant } = {}) {
   const email = manualEmail || row?.preferredEmail || row?.email;
   if (!row || !email) return { ok: false, msg: 'No email on file -- cannot send a sign-in link. Use "+ Add User Manually" instead.' };
@@ -1666,7 +1672,7 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
   const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: _inviteRedirectTo(), data: { name: row.name } } });
   if (error) return { ok: false, msg: 'Could not send: ' + error.message };
   await dismissTimeOffException({ loc: row.loc, candidateKey: row.personKey, reason: 'invited' });
-  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: existing.existing ? `Sign-in link sent to ${email}. ${existing.note}${tenantNote(existing)}` : `Sign-in link sent to ${email}. Role/store locked in.` };
+  if (!timeOffOnly && !grantAdmin) return { ok: true, msg: existing.existing ? `Sign-in link sent to ${email}. ${existing.note}${tenantNote(existing)}` : `Sign-in link sent to ${email}. ${existing.limitedViewNote || 'Role/store locked in.'}` };
 
   if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
   const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
@@ -1675,7 +1681,7 @@ export async function sendRosterInvite(row, manualEmail, { role, accessibleLocs,
       (timeOffOnly ? '"Time Off only" ' : '') + (timeOffOnly && grantAdmin ? 'and Time Off Admin ' : grantAdmin ? 'Time Off Admin ' : '') +
       'from their Users row once it appears.' };
   }
-  let note = `Sign-in link sent to ${email}.` + (existing.existing ? ' ' + existing.note + tenantNote(existing) : '');
+  let note = `Sign-in link sent to ${email}.` + (existing.existing ? ' ' + existing.note + tenantNote(existing) : (existing.limitedViewNote ? ' ' + existing.limitedViewNote : ''));
   if (timeOffOnly) {
     const rows = buildTimeOffOnlyOverrideRows(prof.id, { note: 'Invited from Employee Roster, Time Off only' });
     const ovRes = await savePanelAccessOverridesBatch(supabase, rows);
@@ -2235,7 +2241,7 @@ export function AddUserManuallyModal({ onChanged, onClose, roster = [], createdB
 
     let applyNote = existing.existing
       ? existing.note + tenantNote(existing)
-      : 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.';
+      : (existing.limitedViewNote || 'Role, store and position tag are locked in -- applied automatically the instant their account is created, no further action needed.');
     if (access === 'timeoff_only' || grantAdmin) {
       if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
       const { data: prof, error: findErr } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();
@@ -2875,8 +2881,8 @@ export function AdminUsersTab({ roster, balances, admins, onChanged, onGoToSync,
 
   async function toggleAdmin(row) {
     const isAdmin = admins.some(a => a.personId === row.personId);
-    if (isAdmin) await revokeTimeOffAdmin(row.personId);
-    else await grantTimeOffAdmin({ personId: row.personId });
+    const res = isAdmin ? await revokeTimeOffAdmin(row.personId) : await grantTimeOffAdmin({ personId: row.personId });
+    _alertGrantResult(res);
     onChanged();
   }
 
@@ -4689,7 +4695,8 @@ export function AdminAdminsListTab({ admins, roster, onChanged }) {
   // control at all anywhere in the app -- only a display pill and the invite-time checkbox this
   // same pass added to AddUserManuallyModal.
   async function toggleSuper(a) {
-    await grantTimeOffAdmin({ personId: a.personId, superAdmin: !a.superAdmin });
+    const res = await grantTimeOffAdmin({ personId: a.personId, superAdmin: !a.superAdmin });
+    _alertGrantResult(res);
     onChanged?.();
   }
   function adminRow(a) {

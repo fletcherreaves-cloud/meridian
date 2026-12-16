@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @ts-nocheck
-// Security finding (v6.162): an uninvited sign-up is to land with profiles.tenant_id NULL so every tenant policy fails
+// Security finding (v6.166): an uninvited sign-up is to land with profiles.tenant_id NULL so every tenant policy fails
 // closed; the tenant is set only when an admin assigns the person a role/stores. This file drives the REAL Admin > Users
 // handler (AdminPanel -> UsersTab.updateRole) against an in-memory profiles table that honours .eq/.is/.select the way
 // PostgREST does, so "does not touch a person who already has a tenant" is measured, not assumed. It also covers the
@@ -54,15 +54,20 @@ function makeClient() {
   };
 }
 let client;
+const grantMock = vi.fn();
 vi.mock('../lib/supabase.js', async (importOriginal) => ({
   ...(await importOriginal()),
   get supabase() { return client; },
   logAppAccess: async () => ({ error: null }),
+  grantTimeOffAdmin: (...a) => grantMock(...a),
+  revokeTimeOffAdmin: async () => ({ error: null }),
 }));
 const { AdminPanel } = await import('../views/admin.js');
 const { updateProfileAsAdmin, adoptNullTenant } = await import('../lib/profile-tenant.js');
 const { DEFAULT_ROLES, normalizeOrgRoles, canSeePanel, getOrgRoles, buildBundleMigration } = await import('../engine/permissions.js');
-const { sendRosterInvite, RoleStoresEditModal } = await import('../views/time-off.js');
+const { sendRosterInvite, RoleStoresEditModal, AdminUsersTab } = await import('../views/time-off.js');
+const { applyInviteToExistingProfile } = await import('../lib/profile-tenant.js');
+const { buildEligibleRoster } = await import('../engine/time-off.js');
 const { LocationsEditorModal } = await import('../views/admin.js');
 const { savePanelAccessOverridesBatch, savePanelAccessOverride } = await import('../lib/supabase.js');
 const { buildTimeOffOnlyOverrideRows } = await import('../engine/permissions.js');
@@ -242,7 +247,7 @@ describe('a profile whose accessible_locs is [\'__none__\'] (uninvited sign-up) 
 });
 
 
-// ── v6.162 review rework ─────────────────────────────────────────────────────────────────────────────
+// ── v6.166 review rework ─────────────────────────────────────────────────────────────────────────────
 describe('item 1: success is never claimed while the person is still tenant-less', () => {
   it('a first write that matches NO row is an error (PostgREST reports a zero-row update as success)', async () => {
     const r = await updateProfileAsAdmin(client, 'nobody', { role: 'gm' });
@@ -295,10 +300,24 @@ describe('item 2: the sign-up role fails CLOSED when org_config is unreadable (t
     try { expect(getOrgRoles().find(r => r.id === 'manager').enabledBundles).toEqual(['B24']); }
     finally { localStorage.removeItem('mf_org_roles'); }
   });
-  it('a signed-in user whose profile read SUCCEEDED but has no row fails closed to the sign-up role; an errored read keeps the current role', () => {
+  it('an unreadable identity fails closed on a real host: no row, an ERROR or a throw all become the sign-up role; localhost keeps the dev default', () => {
     expect(roleAfterProfileRead({ data: { role: 'gm' }, error: null, current: 'admin' })).toBe('gm');
     expect(roleAfterProfileRead({ data: null, error: null, current: 'admin' })).toBe('manager');
-    expect(roleAfterProfileRead({ data: null, error: { message: '522' }, current: 'admin' })).toBe('admin');
+    expect(roleAfterProfileRead({ data: null, error: { message: '522' }, current: 'admin' })).toBe('manager');
+    expect(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: false })).toBe('manager');
+    expect(roleAfterProfileRead({ data: null, error: { message: '522' }, current: 'admin', localhost: true })).toBe('admin');   // AuthGate dev bypass
+  });
+  it('App.js wires all three failure paths (errored read, thrown read, thrown getUser) to it, and a thrown read never demotes a role already resolved', () => {
+    const app = fs.readFileSync('src/app/App.js', 'utf8');
+    expect(app).toMatch(/if \(!data\?\.role\) setUserRole\(roleAfterProfileRead\(\{ data, error: profErr, current: 'admin', localhost: _isLocalhost \}\)\)/);
+    expect(app).toMatch(/\.catch\(\(\) => \{ if \(!_roleResolved\) setUserRole\(roleAfterProfileRead/);
+    expect(app).toMatch(/\}\)\.catch\(\(\) => \{ setUserRole\(roleAfterProfileRead\(\{ data: null, error: true, current: 'admin', localhost: _isLocalhost \}\)\); setIdentityResolved\(true\); \}\);/);
+  });
+  it('null / [] / non-array enabledBundles on a persisted manager are "missing" too (they grant nothing and would leave the normal shell up)', () => {
+    for (const bad of [null, [], 'B24', undefined]) {
+      const roles = DEFAULT_ROLES.map(r => r.id === 'manager' ? { ...r, enabledBundles: bad } : r);
+      expect(normalizeOrgRoles(roles).find(r => r.id === 'manager').enabledBundles, String(bad)).toEqual(['B24']);
+    }
   });
 });
 
@@ -450,7 +469,135 @@ describe('items 5 + 6: the splash decision is one exported pure function; "View 
   });
   it('App.js calls the exported function with the real viewAs flag (not a re-implemented condition)', () => {
     const app = fs.readFileSync('src/app/App.js', 'utf8');
-    expect(app).toMatch(/shouldRenderAccountSetupSplash\(\{ sees: seesPanel, viewAsActive: !!\(canViewAsRole && viewAsRole\) \}\)/);
+    expect(app).toMatch(/shouldRenderAccountSetupSplash\(\{ sees: seesPanel, viewAsActive: !!\(canViewAsRole && viewAsRole\)/);
     expect(app).toMatch(/roleAfterProfileRead\(\{ data, error: profErr/);
+  });
+});
+
+
+// ── v6.166 second review rework ──────────────────────────────────────────────────────────────────────
+describe('splash backstop: the sign-up role that sees NOTHING (or only the splash) still gets the splash, never the dashboard', () => {
+  const sees = (roles, extra = {}) => (p) => canSeePanel(p, { roleId: 'manager', roles, ...extra });
+  const withBundles = (b) => DEFAULT_ROLES.map(r => r.id === 'manager' ? { ...r, enabledBundles: b } : r);
+  it('blank / null / hand-edited bundles on the manager role: sees no panel, yet the splash decision is true for role manager', () => {
+    for (const b of [[], null]) {
+      const f = sees(withBundles(b));
+      expect(PANELS.filter(f).length).toBe(0);
+      expect(isRestrictedToAccountSetupOnly(f)).toBe(false);                       // the old predicate alone would have let the shell render
+      expect(shouldRenderAccountSetupSplash({ sees: f, roleId: 'manager' })).toBe(true);
+    }
+  });
+  it('a DENY override or a hold on account-setup itself still gets the splash', () => {
+    const deny = [{ scope_type: 'user', scope_id: 'u1', panel_id: 'account-setup', mode: 'deny' }];
+    expect(shouldRenderAccountSetupSplash({ sees: sees(DEFAULT_ROLES, { userId: 'u1', overrides: deny }), roleId: 'manager' })).toBe(true);
+    expect(shouldRenderAccountSetupSplash({ sees: sees(DEFAULT_ROLES, { globalList: ['account-setup'] }), roleId: 'manager' })).toBe(true);
+  });
+  it('...but not for any other role that sees nothing, not while previewing, and not for a manager who sees a real panel', () => {
+    expect(shouldRenderAccountSetupSplash({ sees: () => false, roleId: 'gm' })).toBe(false);
+    expect(shouldRenderAccountSetupSplash({ sees: () => false, roleId: 'manager', viewAsActive: true })).toBe(false);
+    const ts = sees(DEFAULT_ROLES, { userId: 'u1', overrides: [{ scope_type: 'user', scope_id: 'u1', panel_id: 'time-off', mode: 'allow' }] });
+    expect(shouldRenderAccountSetupSplash({ sees: ts, roleId: 'manager' })).toBe(false);            // a per-person Time Off ALLOW keeps the Time Off shell
+  });
+  it('App.js hands the real effective role to it', () => {
+    expect(fs.readFileSync('src/app/App.js', 'utf8')).toMatch(/viewAsActive: !!\(canViewAsRole && viewAsRole\), roleId: effectiveRole/);
+  });
+});
+
+describe('?quickupload=1 cannot be used to reach the upload screen before the identity gate / splash / Time-Off-only shell', () => {
+  it('the quickUploadMode early return sits AFTER all three (and nothing returns QuickUploadView earlier)', () => {
+    const app = fs.readFileSync('src/app/App.js', 'utf8');
+    const q = app.indexOf('if (quickUploadMode) {');
+    for (const marker of ['if (!identityResolved) {', 'if (timeOffOnlyRestricted) {', 'if (accountSetupOnly) {']) expect(app.indexOf(marker), marker).toBeLessThan(q);
+    expect(app.split('h(QuickUploadView').length - 1).toBe(1);
+  });
+});
+
+describe('Time Off roster: the zero-store marker is not a store ("NaN")', () => {
+  it('a profile with accessible_locs [\'__none__\'] gets loc null; a single real store still resolves', () => {
+    const rows = buildEligibleRoster({ profiles: [
+      { id: 'p1', name: 'No Stores', email: 'a@x.test', role: 'manager', accessible_locs: ['__none__'] },
+      { id: 'p2', name: 'One Store', email: 'b@x.test', role: 'gm', accessible_locs: ['0003708'] },
+    ] });
+    const byId = Object.fromEntries(rows.map(r => [r.personId, r]));
+    expect(byId.p1.loc).toBeNull();
+    expect(byId.p2.loc).toBe('3708');
+    expect(JSON.stringify(rows)).not.toMatch(/NaN|__none__/);
+  });
+});
+
+describe('Time Off admin toggles surface what grantTimeOffAdmin reports (they used to drop it)', () => {
+  const roster = [{ key: 'r1', personId: 'hugh-id', name: 'Hugh Bonner', role: null, loc: null, personKey: 'pk1' }];
+  const clickMakeAdmin = async () => {
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    await act(async () => { root.render(h(AdminUsersTab, { roster, balances: [], admins: [], onChanged() {}, me: { id: ADMIN_ID, role: 'admin' }, profiles: table })); });
+    const btn = [...container.querySelectorAll('button')].find(b => b.textContent === 'Make admin');
+    expect(btn).toBeTruthy();
+    await act(async () => { btn.click(); await new Promise(r => setTimeout(r, 20)); });
+  };
+  it('a grant that fails is shown; a grant that landed but left the person tenant-less is shown; a clean grant is silent', async () => {
+    grantMock.mockResolvedValueOnce({ error: 'nope', tenantError: null });
+    await clickMakeAdmin();
+    expect(alerts.join(' ')).toMatch(/Time Off admin change failed: nope/);
+    act(() => root.unmount()); container.remove(); alerts.length = 0;
+    grantMock.mockResolvedValueOnce({ error: null, tenantError: 'still empty' });
+    await clickMakeAdmin();
+    expect(alerts.join(' ')).toMatch(/no tenant.*still empty/);
+    act(() => root.unmount()); container.remove(); alerts.length = 0;
+    grantMock.mockResolvedValueOnce({ error: null, tenantError: null });
+    await clickMakeAdmin();
+    expect(alerts).toEqual([]);
+  });
+});
+
+describe('an invite for an EXISTING, already-assigned person never silently overwrites them', () => {
+  const GM = { id: 'gm-1', role: 'gm', tenant_id: ADMIN_TENANT, email: 'gm1@x.test', accessible_locs: ['0003708'] };
+  beforeEach(() => { table.push({ ...GM }); });
+  it('re-adding an existing GM with the wizard\'s default role asks first; declined = nothing changes; accepted = applied', async () => {
+    const ask = vi.fn().mockReturnValue(false);
+    const r1 = await applyInviteToExistingProfile(client, 'gm1@x.test', { role: 'manager', accessibleLocs: null, confirmOverwrite: ask });
+    expect(ask).toHaveBeenCalled(); expect(ask.mock.calls[0][0]).toMatch(/already has an account \(role: gm\)/);
+    expect(r1.declined).toBe(true); expect(r1.error.message).toMatch(/Cancelled/);
+    expect(table.find(x => x.id === 'gm-1')).toMatchObject({ role: 'gm', accessible_locs: ['0003708'] });
+    ask.mockReturnValue(true);
+    const r2 = await applyInviteToExistingProfile(client, 'gm1@x.test', { role: 'do', accessibleLocs: null, confirmOverwrite: ask });
+    expect(r2.error).toBeNull();
+    expect(table.find(x => x.id === 'gm-1').role).toBe('do');
+  });
+  it('an unchanged role+stores needs no confirm; a sign-up (manager) is applied without one', async () => {
+    const ask = vi.fn().mockReturnValue(false);
+    expect((await applyInviteToExistingProfile(client, 'gm1@x.test', { role: 'gm', accessibleLocs: ['0003708'], confirmOverwrite: ask })).error).toBeNull();
+    expect((await applyInviteToExistingProfile(client, 'new@x.test', { role: 'gm', accessibleLocs: ['0003708'], confirmOverwrite: ask })).error).toBeNull();
+    expect(ask).not.toHaveBeenCalled();
+  });
+  it('an admin can never change their OWN role this way (re-adding yourself would demote you)', async () => {
+    const ask = vi.fn().mockReturnValue(true);
+    const r = await applyInviteToExistingProfile(client, 'admin@x.test', { role: 'manager', accessibleLocs: null, confirmOverwrite: ask });
+    expect(r.error.message).toMatch(/own role/);
+    expect(ask).not.toHaveBeenCalled();
+    expect(table.find(x => x.id === ADMIN_ID).role).toBe('admin');
+  });
+  it('a non-admin acting login (cannot read a tenant-less profile) is told the staged invite may be dead -- never "locked in"', async () => {
+    table.find(x => x.id === ADMIN_ID).role = 'owner';
+    const r = await applyInviteToExistingProfile(client, 'nobody-visible@x.test', { role: 'gm' });
+    expect(r.existing).toBe(false);
+    expect(r.limitedViewNote).toMatch(/full admin/);
+    table.find(x => x.id === ADMIN_ID).role = 'admin';
+    expect((await applyInviteToExistingProfile(client, 'nobody-visible@x.test', { role: 'gm' })).limitedViewNote).toBeNull();
+  });
+});
+
+describe('the staged-invite surfaces never claim "locked in" for a login that cannot see tenant-less profiles', () => {
+  it('Admin wizard, Add User Manually and sendRosterInvite all prefer limitedViewNote over the "locked in" text', () => {
+    expect(fs.readFileSync('src/views/admin.js', 'utf8')).toMatch(/existing\.limitedViewNote \|\| 'Role, store and position tag are locked in/);
+    const t = fs.readFileSync('src/views/time-off.js', 'utf8');
+    expect(t).toMatch(/existing\.limitedViewNote \|\| 'Role, store and position tag are locked in/);
+    expect(t).toMatch(/existing\.limitedViewNote \|\| 'Role\/store locked in\.'/);
+  });
+});
+
+describe('the registry icon is the existing no-emoji convention', () => {
+  it('account-setup uses icon \'\' (like the hub tabs), and the splash shell does too', () => {
+    expect(PANEL_BY_ID['account-setup'].icon).toBe('');
+    expect(fs.readFileSync('src/views/account-setup.js', 'utf8')).toMatch(/title: 'Account Setup', icon: ''/);
   });
 });

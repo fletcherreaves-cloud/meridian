@@ -932,7 +932,7 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
     // post-send poll-then-write Time Off's own AddUserManuallyModal already uses.
     let note = existing.existing
       ? existing.note + tenantNote(existing)
-      : 'Role, store and position tag are locked in — no further action needed.';
+      : (existing.limitedViewNote || 'Role, store and position tag are locked in — no further action needed.');
     if (accessType === 'timeoff_only' || grantAdmin) {
       if (!existing.existing) await new Promise(r => setTimeout(r, 1500));
       const { data: prof } = await supabase.from('profiles').select('id').eq('email', emailTrim).maybeSingle();

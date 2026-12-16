@@ -2710,6 +2710,10 @@ function App() {
         });
       }).catch(()=>{});
     // Fetch the logged-in user's role from their Supabase profile
+    // Fail closed (v6.166): the local-dev 'admin' default of userRole only survives on localhost (AuthGate bypasses auth there). On a
+    // real host, a signed-in user whose profile read errors or throws must not be left on it.
+    const _isLocalhost = typeof window !== 'undefined' && window.location.hostname === 'localhost';
+    let _roleResolved = false;
     supabase.auth.getUser().then(({ data: { user } }) => {
       if (!user) { setIdentityResolved(true); return; }
       setUserId(user.id);
@@ -2740,8 +2744,9 @@ function App() {
             .then(setPanelAccessOverrides).catch(()=>{});
           // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
           // local-dev 'admin' default; an errored read (outage) keeps the current role. See roleAfterProfileRead.
-          if (!data?.role && !profErr) setUserRole(roleAfterProfileRead({ data, error: profErr, current: 'admin' }));
+          if (!data?.role) setUserRole(roleAfterProfileRead({ data, error: profErr, current: 'admin', localhost: _isLocalhost }));
           if (data?.role) {
+            _roleResolved = true;
             setUserRole(data.role);
             // Contact directory (2026-12-15) -- the real GM/supervisor/operator addresses live in the
             // admin-only org_contact_directory table, not in the repo. Loaded with THIS user's own
@@ -2778,9 +2783,9 @@ function App() {
           }
           return overridesLoaded;
         })
-        .catch(() => {})
+        .catch(() => { if (!_roleResolved) setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); })
         .finally(() => setIdentityResolved(true));
-    }).catch(() => setIdentityResolved(true));
+    }).catch(() => { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); });
     // ── Auto-ingest pending QSRSoft reports ───────────────────────────────────
     // Check for files uploaded by the Gmail poller (pending_reports table).
     // Per-device tracking via localStorage: the global 'processed' flag is only
@@ -5594,7 +5599,7 @@ function App() {
   // A brand-new sign-up (role `manager`, bundle B24 only) can see exactly the Account Setup splash and nothing else. Computed
   // here beside timeOffOnlyRestricted, checked just AFTER it below (a per-person Time Off ALLOW keeps that person on the Time
   // Off shell, as today).
-  const accountSetupOnly = shouldRenderAccountSetupSplash({ sees: seesPanel, viewAsActive: !!(canViewAsRole && viewAsRole) });
+  const accountSetupOnly = shouldRenderAccountSetupSplash({ sees: seesPanel, viewAsActive: !!(canViewAsRole && viewAsRole), roleId: effectiveRole });
 
   // Route-panel permission guard (Panel Readiness triage, 2026-12-13) — every routePanel===
   // render site below is gated at the CLICK path (onOpenModal's perm(...)&&goRoute(...)), but
@@ -5742,30 +5747,6 @@ function App() {
     routePanelLabel: routePanel ? (PANEL_BY_ID[routePanel]?.label||null) : null,
   };
 
-  // ?quickupload=1 — see the QuickUploadView import's comment + the early-return block below.
-  const quickUploadMode = new URLSearchParams(typeof location!=='undefined'?location.search:'').get('quickupload')==='1';
-
-  // Quick Upload (?quickupload=1) — a dedicated, low-chrome screen meant to be pinned to an
-  // iPhone home screen (Share → Add to Home Screen) for one-tap-after-launch uploads, since iOS
-  // Safari has no Web Share Target API to hook into (v5.816's finding). Still goes through the
-  // normal AuthGate login above — this is the SAME handleFiles pipeline and SAME
-  // UploadSummaryModal confirmation the full dashboard's sidebar "Load" button uses, just
-  // without the rest of the dashboard mounted. Checked after every hook above is declared, so
-  // this early return never skips a hook.
-  if (quickUploadMode) {
-    return React.createElement(React.Fragment, null,
-      h(QuickUploadView, {
-        loadMsg,
-        onFiles: handleFiles,
-        onExitToFullApp: () => {
-          const u = new URL(location.href);
-          u.searchParams.delete('quickupload');
-          location.href = u.toString();
-        },
-      }),
-      uploadReport && h(UploadSummaryModal, { report: uploadReport, onClose: () => setUploadReport(null) }),
-    );
-  }
 
   // Identity gate (owner-reported 2026-12-06, "flashed entire site before rendering") — renders
   // neither real shell below until identityResolved (declared alongside userRole above) is true.
@@ -5807,7 +5788,7 @@ function App() {
   // Off panel directly, with no RoutePanelShell chrome (there is nothing else to "go back" to —
   // Time Off's own internal tabs are this person's whole navigation by definition) and no
   // sidebar at all. Checked after every hook above is declared, same hook-safety reasoning as
-  // the quickUploadMode early return just above, so this never skips a hook either.
+  // the identity gate above, so this never skips a hook either.
   // timeOffOnlyRestricted is false for every real existing user today (see its own definition,
   // above, and panel-registry.js's isRestrictedToTimeOffOnly) — this branch is inert until a
   // real restriction row exists; src/__tests__/dispatch-minimal-timeoff-shell-2026-12-06.test.js
@@ -5838,6 +5819,34 @@ function App() {
   if (accountSetupOnly) {
     const _setupRole = getRoleById(effectiveRole, orgRoles);
     return h(AccountSetupPanel, { standalone: true, name: userName, email: userEmail, roleLabel: _setupRole?.label, roleColor: _setupRole?.color });
+  }
+
+  // Moved here (v6.166 review): ?quickupload=1 used to return BEFORE the identity gate and the Account Setup / Time-Off-only branches,
+  // so an uninvited sign-up or a Time-Off-only login could open the upload screen by URL. It is now reachable only by someone who
+  // already reached the real shell. Still after every hook, so it never skips one.
+  // ?quickupload=1 — see the QuickUploadView import's comment + the early-return block below.
+  const quickUploadMode = new URLSearchParams(typeof location!=='undefined'?location.search:'').get('quickupload')==='1';
+
+  // Quick Upload (?quickupload=1) — a dedicated, low-chrome screen meant to be pinned to an
+  // iPhone home screen (Share → Add to Home Screen) for one-tap-after-launch uploads, since iOS
+  // Safari has no Web Share Target API to hook into (v5.816's finding). Still goes through the
+  // normal AuthGate login above — this is the SAME handleFiles pipeline and SAME
+  // UploadSummaryModal confirmation the full dashboard's sidebar "Load" button uses, just
+  // without the rest of the dashboard mounted. Checked after every hook above is declared, so
+  // this early return never skips a hook.
+  if (quickUploadMode) {
+    return React.createElement(React.Fragment, null,
+      h(QuickUploadView, {
+        loadMsg,
+        onFiles: handleFiles,
+        onExitToFullApp: () => {
+          const u = new URL(location.href);
+          u.searchParams.delete('quickupload');
+          location.href = u.toString();
+        },
+      }),
+      uploadReport && h(UploadSummaryModal, { report: uploadReport, onClose: () => setUploadReport(null) }),
+    );
   }
 
   // On-hold context for the shared banner/pill (src/components/PanelHold.js): which panel is open, which are held,

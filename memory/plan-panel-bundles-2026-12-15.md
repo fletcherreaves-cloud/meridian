@@ -139,7 +139,7 @@ live list (not read — DB was down) will now show to admin/owner again. The old
    Before -> after registry panels: gm 81->38, om 125->60, area_supervisor 115->56, do 128->61, vp 125->50,
    sm_am_dm 82->18, manager 82->5, office_staff 102->12, maintenance 102->7, it_tech 102->6, people_training 102->12,
    store_support 102->6. (priority-brief for OM/DO/VP, who had it legacy, is still in no bundle: only AS was asked to keep it.)
-4. **SUPERSEDED by v6.162 (manager = the Account Setup splash only, B24)** — **manager (new sign-up default)** = Time Off + Help only (B3 + B16) and level 3 -> 7 (`DEFAULT_ROLES`,
+4. **SUPERSEDED by v6.166 (manager = the Account Setup splash only, B24)** — **manager (new sign-up default)** = Time Off + Help only (B3 + B16) and level 3 -> 7 (`DEFAULT_ROLES`,
    `KNOWN_STALE_VALUES` reconcile, `role_level()` in schema.sql + schema-panel-bundles-roles-2026-12-15.sql — NOT run).
    Nothing else keyed off level 3 except: review_overrides RLS (role_level(GM) - role_level(caller) >= 2 passed for a
    brand-new account at 3) and Time Off's blackout-override picker (roleLevel) — both now correct. B16 includes
@@ -236,7 +236,7 @@ disabledPanels): no labels, names, emails or other org config. It is FROZEN — 
 live roles materially, re-run the dry run against the new live list rather than editing this file.
 
 ---
-# Follow-up (v6.162, 2026-12-16) — manager = the Account Setup splash, nothing else
+# Follow-up (v6.166, 2026-12-16) — manager = the Account Setup splash, nothing else
 
 **Owner:** the new-sign-up role (`manager`, the DB default) gets *no Time Off until officially granted and no data panels* —
 "just a splash page informing them their account is being set up". No live profile has role `manager` today (live: 2 admin,
@@ -301,7 +301,7 @@ for a new sign-up is the database. Measured under real RLS (anon key + a signed-
    Tests: `src/__tests__/dispatch-null-tenant-adoption-2026-12-16.test.js` (drives the REAL Admin > Users handler against an in-memory table that
    honours `.eq/.is/.select`; four mutations -- guard removed, adoption removed, sentinel ignored, raw update restored -- each fail it).
 
-**Review rework (v6.162, independent review of #2466 = REWORK; all addressed in the same PR).**
+**Review rework (v6.166, independent review of #2466 = REWORK; all addressed in the same PR).**
 - **Live fact (coordinator, measured):** profiles policies are `admin_write_profiles` (ALL, authenticated, `get_my_role()='admin'`, NO tenant
   condition), `profiles_select_own` (`id = auth.uid() OR get_my_role()='admin'`) and `profiles: tenant read`. So a role=`admin` CAN read and update a
   NULL-tenant profile and adoption needs no DB change. **Role `owner` has NO write policy on profiles (admin only)**: an owner-role account cannot
@@ -330,3 +330,27 @@ for a new sign-up is the database. Measured under real RLS (anon key + a signed-
   real inputs; an admin/owner previewing "View as Manager" gets the normal shell (with its exit), never the exit-less splash.
 - **Known limits:** `grantTimeOffAdmin` is pinned structurally (it uses the module-private client, so not injectable). The migration script still
   keeps a raw-persisted manager that carries B3+B16 "as is" when run; the load-time normalization covers the app side without a DB write.
+
+**Second review rework (v6.166, after CI red + re-review).**
+- **CI was red from unhandled rejections, not failing tests.** `updateProfileAsAdmin` now selects the written row, and two older test mocks still
+  modelled `update().eq()` resolving directly (bulk-onboarding-import, pending-invites; plus the ia-reports and super-admin-roster-lockdown ones):
+  the TypeError escaped the click handlers as an unhandled rejection, which fails vitest (exit 1) even with every test green. `updateProfileAsAdmin`
+  now NEVER rejects (a thrown error becomes `{error}`), the stale mocks use `update().eq().select()`, and the full suite (1229 files, 5 chunks, blank
+  Supabase env, one process at a time) reports zero `Errors`/`Unhandled` lines.
+- **Fail closed, completely.** `reconcileSignupRoleBundles` treats null / [] / non-array `enabledBundles` as missing (they grant nothing and leave
+  the normal shell, whose Home renders regardless of panel visibility, in front of an unvetted sign-up). `shouldRenderAccountSetupSplash` takes the
+  `roleId` and, for the sign-up role (`UNASSIGNED_SIGNUP_ROLE='manager'`), returns true whenever it sees no panel other than the splash -- including
+  none at all, or a DENY/hold on the splash itself. `roleAfterProfileRead` now fails closed on an ERRORED or THROWN profile read (and a thrown
+  `getUser`) for a real host; `localhost` (AuthGate bypass) keeps the dev 'admin' default. Trade-off, deliberate: a real admin whose profile read
+  blinks during an outage sees the splash until a reload, rather than the full admin shell on an unreadable identity.
+- **Quick Upload (`?quickupload=1`)** used to return before the identity gate and the splash / Time-Off-only branches, so any sign-up could open the
+  upload screen; it now sits after all three.
+- **`buildEligibleRoster`** used `unpadLoc(accessible_locs[0])` for a one-element list: `['__none__']` rendered "NaN". It uses `singleRealLoc` now.
+- **Time Off admin toggles** (`toggleAdmin`/`toggleSuper`) surfaced nothing from `grantTimeOffAdmin`; a failed write and a grant that left the person
+  tenant-less are both shown now.
+- **Existing-account invites no longer overwrite silently.** `applyInviteToExistingProfile` asks for confirmation (default `window.confirm`; no confirm
+  available = declined) before changing the role or stores of an already-assigned person (role other than `manager`), and refuses to change the acting
+  admin's OWN role. Only `admin` can read a tenant-less profile (`profiles_select_own`), so for any other acting role "no profile found" can mean "exists
+  but you cannot see it": the staged-invite surfaces then say a full admin has to apply it instead of "locked in" (`LIMITED_VIEW_NOTE`).
+- **Cosmetics:** the stale "DEFAULT_ROLES deliberately do NOT carry enabledBundles" comment is corrected; the splash registry icon is `''` (the
+  hub-tab convention) instead of an emoji.

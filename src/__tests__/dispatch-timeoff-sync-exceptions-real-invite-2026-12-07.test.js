@@ -88,7 +88,7 @@ describe('AdminSyncTab "New or possibly eligible": Invite sends a real sign-in l
   it('"Time Off only" set BEFORE inviting applies the real lockdown once the new profile is found (owner: "will need to edit their permissions prior to sending the invite")', async () => {
     vi.useFakeTimers();
     try {
-      // v6.162: sendRosterInvite first asks whether the email ALREADY has an account (then it applies role/stores directly instead
+      // v6.166: sendRosterInvite first asks whether the email ALREADY has an account (then it applies role/stores directly instead
       // of staging). This person is brand new, so that first lookup finds nothing; the profile appears after the link is sent.
       let lookups = 0;
       fromMock.mockImplementation((table) => {

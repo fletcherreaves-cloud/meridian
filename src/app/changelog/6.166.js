@@ -1,5 +1,5 @@
 // @ts-nocheck
-export default {version:'6.162', date:'2026-12-15', changes:[
+export default {version:'6.166', date:'2026-12-16', headline:'New sign-ups now see a short account setup page until an administrator assigns their role.', changes:[
   'New sign-ups (role "manager", the default) now see only an Account Setup page: "Your account is being set up. An administrator is '
   + 'assigning your role and stores. You will get access to your panels as soon as that is done." with their name, email and current role, '
   + 'who to ask (their supervisor or the app owner) and a Sign out button. No Time Off until it is granted, no Help, no data tile, no store list. '

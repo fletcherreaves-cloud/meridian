@@ -48,5 +48,5 @@ export function AccountSetupPanel({ name, email, roleLabel, roleColor, standalon
       div({ style: { display: 'flex', justifyContent: 'flex-end', padding: '12px 16px' } }, h(SignOutBtn, null)),
       div({ style: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 16px 48px' } }, card));
   }
-  return h(RoutePanelShell, { title: 'Account Setup', icon: '⏳', onBack: onClose }, div({ style: { padding: '8px 0 24px' } }, card));
+  return h(RoutePanelShell, { title: 'Account Setup', icon: '', onBack: onClose }, div({ style: { padding: '8px 0 24px' } }, card));
 }
