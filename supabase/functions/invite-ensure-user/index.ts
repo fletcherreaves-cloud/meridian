@@ -64,14 +64,14 @@ Deno.serve(async (req: Request) => {
     svc.from('profiles').select('id, role').eq('id', callerId).maybeSingle(),
     svc.from('time_off_admins').select('person_id'),
     svc.from('pending_invites').select('email, consumed_at').ilike('email', likeEscape(email)),
-    svc.from('profiles').select('id').ilike('email', likeEscape(email)).limit(1),
+    svc.from('profiles').select('id, email').ilike('email', likeEscape(email)),
   ]);
   if (e1 || e2 || e3 || e4) {
     console.error('[invite-ensure-user] lookup error:', e1?.message || e2?.message || e3?.message || e4?.message);
     return json({ error: 'Lookup failed' }, 502);
   }
 
-  const plan = planInvite({ email, caller, adminRows, existingUser: !!(existing && existing.length), stagedRows });
+  const plan = planInvite({ email, caller, adminRows, existingUser: (existing || []).some((p: any) => String(p?.email || '').trim().toLowerCase() === email), stagedRows });
   if (plan.action === 'forbidden') return json({ error: 'Forbidden' }, 403);
   if (plan.action === 'exists') return json({ ok: true, created: false, existed: true });
   if (plan.action === 'no_staged_invite') return json({ error: 'No staged invite for that email -- stage the role and stores first' }, 409);

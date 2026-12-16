@@ -366,8 +366,12 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
   }
 
   // ── Send in waves ──────────────────────────────────────────────────────────
-  const readyToSend = useMemo(() => pendingInvites.filter(p => !p.consumedAt), [pendingInvites]);
-  const alreadySent = useMemo(() => pendingInvites.filter(p => p.consumedAt), [pendingInvites]);
+  // The server-side account creation (invite-ensure-user) consumes the staged row BEFORE the sign-in link is emailed. If the link send then
+  // fails (mail error, rate limit) the row is already consumed and would drop into "Already sent" with no link ever sent -- so an email whose
+  // send failed in this session stays in the staged list until a send succeeds (review of #2491, 2026-12-16).
+  const [retryEmails, setRetryEmails] = useState(() => new Set());
+  const readyToSend = useMemo(() => pendingInvites.filter(p => !p.consumedAt || retryEmails.has(p.email)), [pendingInvites, retryEmails]);
+  const alreadySent = useMemo(() => pendingInvites.filter(p => p.consumedAt && !retryEmails.has(p.email)), [pendingInvites, retryEmails]);
 
   function toggleSend(email) {
     setSelectedSend(prev => { const n = new Set(prev); n.has(email) ? n.delete(email) : n.add(email); return n; });
@@ -381,7 +385,12 @@ export function BulkImportTool({ profiles = [], onChanged, onClose, createdBy = 
       const pend = readyToSend.find(p => p.email === email);
       const nameMatch = rows.find(r => r.email === email)?.name;
       const { error } = await sendInviteLink(supabase, email, { redirectTo: _redirectTo(), name: nameMatch });
-      if (error) { msgs[email] = 'Could not send: ' + error.message; continue; }
+      if (error) {
+        msgs[email] = 'Could not send: ' + error.message + ' (the account may already exist -- it stays in this list so you can send the link again)';
+        setRetryEmails(prev => new Set(prev).add(email));
+        continue;
+      }
+      setRetryEmails(prev => { if (!prev.has(email)) return prev; const n = new Set(prev); n.delete(email); return n; });
       msgs[email] = 'Sign-in link sent.';
       await markPendingInviteSent(email); // so a reload mid-batch can't make this look un-sent
       if (pend?.accessType === 'timeoff_only') {
