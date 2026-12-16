@@ -35,25 +35,22 @@ export function ownerNotificationTargets(panelId, grants, actorUserId) {
   };
 }
 
-// ── Official targets gate (owner decision 2026-12-16, card req-1797474900010) ───────────────────
-// Who may change OFFICIAL targets: Smart Targets "Apply as Official", the Monthly Targets upload
-// (+ inline edits) and the Yearly Targets upload (+ inline edits). Deliberately NARROWER than
-// canOwnPanel('projections', ...) above, which still lets VP/DO lock/approve Projections:
-//   - role `admin` or `owner` (the owner/operator tier), plus
-//   - anyone an admin/owner has explicitly assigned -- a panel_owner_grants row in this OWN zone
-//     ('official-targets'), reusing the existing grant table, never the 'projections' zone (a
-//     'projections' grantee must not silently gain target-editing).
-// Never one named account, never `is_developer`: a future onboarded org's own admin/owner holds it
-// for their org. Fails closed -- an unknown/missing role, or no grant, is refused.
-// ONE gate: Smart Targets Apply, the monthly upload, the yearly upload, both in-app editors and
-// the upload funnel in App.js all call this; a future editor (the color-band editor) should too.
+// ── Official targets gate (owner decision 2026-12-16, card req-1797474900010) ──────────────────
+// Who may change OFFICIAL targets: Smart Targets "Apply as Official", the monthly and yearly
+// upload, and the in-app grid editors. Owner's rule: one designated person is in charge; Admin's
+// power is to DESIGNATE, not to edit. So NO role passes by itself (not owner, not admin) -- the
+// only way through is an active, unrevoked panel_owner_grants row in the 'official-targets' zone
+// for that user. Mirrors the DB function can_edit_official_targets(). Only role admin may assign
+// or revoke (OFFICIAL_TARGETS_ASSIGNER_ROLES; RLS enforces the same on the grants table).
+// Never tied to is_developer or a named account: a future org's admin designates their own person.
+// Fails closed. ONE gate: every target write calls this; the color-band editor should too.
 export const OFFICIAL_TARGETS_PANEL = 'official-targets';
-export const OFFICIAL_TARGETS_ROLES = ['admin', 'owner'];
+export const OFFICIAL_TARGETS_ASSIGNER_ROLES = ['admin'];
 export const OFFICIAL_TARGETS_REFUSAL =
-  'Only an Admin/Owner, or a person an Admin/Owner has assigned, can change official targets';
+  'Only the person an Admin has put in charge of targets can change official targets';
 
+// roleId is accepted for call-site symmetry and deliberately unused: role never grants this.
 export function canEditOfficialTargets(roleId, grants, userId) {
-  if (OFFICIAL_TARGETS_ROLES.includes(roleId)) return true;
   if (!userId) return false;
   return (grants || []).some(g => g && g.panel_id === OFFICIAL_TARGETS_PANEL && g.user_id === userId && !g.revoked_at);
 }

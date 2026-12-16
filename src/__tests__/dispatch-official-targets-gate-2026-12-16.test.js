@@ -39,7 +39,7 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 
 import { loadDailySales, loadQsrFob, loadSmartTargetAdjustments, applyOfficialTargets, APPLY_OFFICIAL_COLS, saveMonthlyTargets } from '../lib/supabase.js';
 import { SmartTargetsPanel, METRICS } from '../views/smart-targets.js';
-import { canEditOfficialTargets, OFFICIAL_TARGETS_PANEL } from '../engine/panel-ownership.js';
+import { canEditOfficialTargets, OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_ASSIGNER_ROLES } from '../engine/panel-ownership.js';
 import { ensureParsersXLSXReady } from '../parsers/index.js';
 import { mergeDS, buildDS } from '../engine/pipeline.js';
 import { readFileSync } from 'node:fs';
@@ -50,21 +50,21 @@ await ensureParsersXLSXReady();
 
 const grant = (user_id, over = {}) => ({ panel_id: OFFICIAL_TARGETS_PANEL, user_id, revoked_at: null, ...over });
 
-describe('canEditOfficialTargets -- the one shared gate', () => {
-  it('admin and owner pass with no grant; never tied to is_developer or a named account', () => {
-    expect(canEditOfficialTargets('admin', [], 'u1')).toBe(true);
-    expect(canEditOfficialTargets('owner', null, null)).toBe(true);
-  });
-  it('VP, DO and every other role are refused without an assignment', () => {
-    for (const r of ['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'developer', '', undefined, null, 'nonsense'])
+describe('canEditOfficialTargets -- the one shared gate (designated person only)', () => {
+  it('NO role passes by itself: not owner, not admin, not anyone', () => {
+    for (const r of ['admin', 'owner', 'vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'developer', '', undefined, null, 'nonsense'])
       expect(canEditOfficialTargets(r, [], 'u1')).toBe(false);
+    expect(canEditOfficialTargets('owner', null, null)).toBe(false);
   });
-  it('an explicit assignment lets a DO through; revoked, other-user and other-zone grants do not', () => {
-    expect(canEditOfficialTargets('do', [grant('u1')], 'u1')).toBe(true);
+  it('a designated user passes whatever their role; revoked, other-user and other-zone grants do not', () => {
+    for (const r of ['do', 'gm', 'owner', 'admin', 'vp']) expect(canEditOfficialTargets(r, [grant('u1')], 'u1')).toBe(true);
     expect(canEditOfficialTargets('do', [grant('u1', { revoked_at: '2026-12-01T00:00:00Z' })], 'u1')).toBe(false);
     expect(canEditOfficialTargets('do', [grant('u2')], 'u1')).toBe(false);
     expect(canEditOfficialTargets('do', [{ panel_id: 'projections', user_id: 'u1', revoked_at: null }], 'u1')).toBe(false);
     expect(canEditOfficialTargets('do', [grant('u1')], null)).toBe(false);
+  });
+  it('only role admin may assign (the tab and RLS use this list)', () => {
+    expect(OFFICIAL_TARGETS_ASSIGNER_ROLES).toEqual(['admin']);
   });
 });
 
@@ -114,17 +114,26 @@ describe('SmartTargetsPanel + applyOfficialTargets (real code, fake Supabase cli
     expect(container.querySelectorAll('tbody tr').length).toBe(2);
     expect(bulkBtn()).toBeFalsy(); expect(rowBtns().length).toBe(0);
   });
+  it('an owner and an admin with no designation see no Apply either', async () => {
+    await mount('owner', [], 'u-owner');
+    expect(bulkBtn()).toBeFalsy(); expect(rowBtns().length).toBe(0);
+    act(() => { root.unmount(); }); container.remove();
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+    await mount('admin', [], 'u-admin');
+    expect(container.querySelectorAll('tbody tr').length).toBe(2);
+    expect(bulkBtn()).toBeFalsy(); expect(rowBtns().length).toBe(0);
+  });
   it('DONE-1: the action is refused if called anyway (no actor, canEdit:false) and nothing is written', async () => {
     const entries = [{ loc: '3708', val: 123 }];
     for (const actor of [undefined, null, {}, { canEdit: false }, { canEdit: 'true' }]) {
       const res = await applyOfficialTargets(entries, 2027, 1, 'sales_proj', actor);
-      expect(res.saved).toBe(0); expect(res.errors[0]).toMatch(/Admin\/Owner/);
+      expect(res.saved).toBe(0); expect(res.errors[0]).toMatch(/in charge of targets/);
     }
     expect(_upserts.length).toBe(0);
   });
 
-  it('DONE-2: an owner sees Apply, and DONE-3: applying January sales writes only January sales + provenance, and the screen shows the source', async () => {
-    await mount('owner', [], 'u-owner');
+  it('DONE-2: the designated person sees Apply, and DONE-3: applying January sales writes only January sales + provenance, and the screen shows the source', async () => {
+    await mount('owner', [grant('u-owner')], 'u-owner');
     expect(bulkBtn()).toBeTruthy(); expect(applyTh()).toBeTruthy();
     const btns = rowBtns(); expect(btns.length).toBe(2);
     await act(async () => { btns[0].click(); await flush(); await flush(); });
@@ -151,7 +160,7 @@ describe('SmartTargetsPanel + applyOfficialTargets (real code, fake Supabase cli
   });
   it('a stored provenance renders on a fresh mount (already official from Smart Targets)', async () => {
     _mtRows = [{ loc: '3708', year: 2027, month: 1, sales_proj: 99, source: 'smart_targets', updated_by: 'u', updated_at: '2026-12-15T12:00:00Z' }];
-    await mount('owner', [], 'u-owner');
+    await mount('owner', [grant('u-owner')], 'u-owner');
     const tag = container.querySelector('[data-smart-source]');
     expect(tag && tag.textContent).toMatch(/Fletcher Reaves/);
   });
@@ -220,7 +229,7 @@ describe('monthly + yearly uploads (real mergeDS)', () => {
     await tick();
     expect(_upserts.length).toBe(0);
   });
-  it('DONE-2: an allowed user (admin/owner/assignee) uploads both and they save', async () => {
+  it('DONE-2: an allowed (designated) user uploads both and they save', async () => {
     const m = mergeDS(buildDS([]), wbFromAOA('S', MONTHLY_AOA), 'projections', 'January 2027 - Restaurant Projections.xlsx', { canEditTargets: true });
     expect(m._targetsUploadRefused).toBeUndefined();
     const y = mergeDS(buildDS([]), wbFromAOA('Table 1', YEARLY_AOA), 'targets', 'Yearly Targets 2027.xlsx', { canEditTargets: true });
@@ -229,11 +238,11 @@ describe('monthly + yearly uploads (real mergeDS)', () => {
     expect(_upserts.some(u => u.table === 'monthly_targets' && u.rows[0].month === 1 && u.rows[0].year === 2027)).toBe(true);
     expect(_upserts.some(u => u.table === 'yearly_targets')).toBe(true);
   });
-  it('the real gate decides it: a VP passes false, an admin passes true', () => {
+  it('the real gate decides it: an admin with no designation is refused, a designated user is not', () => {
     const wb = () => wbFromAOA('S', MONTHLY_AOA);
     const f = 'January 2027 - Restaurant Projections.xlsx';
-    expect(mergeDS(buildDS([]), wb(), 'projections', f, { canEditTargets: canEditOfficialTargets('vp', [], 'u') })._targetsUploadRefused).toBeTruthy();
-    expect(mergeDS(buildDS([]), wb(), 'projections', f, { canEditTargets: canEditOfficialTargets('admin', [], 'u') })._targetsUploadRefused).toBeUndefined();
+    expect(mergeDS(buildDS([]), wb(), 'projections', f, { canEditTargets: canEditOfficialTargets('admin', [], 'u') })._targetsUploadRefused).toBeTruthy();
+    expect(mergeDS(buildDS([]), wb(), 'projections', f, { canEditTargets: canEditOfficialTargets('do', [grant('u')], 'u') })._targetsUploadRefused).toBeUndefined();
   });
   it('an upload or in-app edit rewrites the row as source upload (never keeps claiming Smart Targets)', async () => {
     await saveMonthlyTargets({ '3708': { tProdSales: 100 } }, 2027, 1);

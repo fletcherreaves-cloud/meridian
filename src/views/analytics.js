@@ -9607,7 +9607,7 @@ function MonthlyProjectionsPanel({ds, stores, settings, onClose, customSignalDef
         tdStyle:{...tdS,textAlign:'right',fontFamily:'var(--mono)',color:v==null?'var(--text3)':'var(--text)'},
         onSave:handleSaveProjField,
         disabled: !canEditTargets,
-        disabledTitle: 'Only an Admin/Owner, or a person an Admin/Owner has assigned, can edit official targets',
+        disabledTitle: 'Only the person an Admin has put in charge of targets can edit official targets',
         suggestion: suggestionFor(loc, f.key)});
     });
     return h('tr',{key:loc},

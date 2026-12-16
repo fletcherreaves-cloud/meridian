@@ -481,8 +481,8 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const toggleSort = key => { if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc'); else { setSortKey(key); setSortDir('asc'); } };
   // The (year, month) this target is FOR — the upcoming month.
   const targetYM = useMemo(() => { const d = new Date(); const t = new Date(d.getFullYear(), d.getMonth() + 1, 1); return { ty: t.getFullYear(), tm: t.getMonth() + 1 }; }, []);
-  // Official-targets gate (owner decision 2026-12-16): Apply is shown ONLY to Admin/Owner or an
-  // assigned person (src/engine/panel-ownership.js's canEditOfficialTargets, decided in App.js).
+  // Official-targets gate (owner decision 2026-12-16): Apply is shown ONLY to the person an Admin put in charge
+  // (canEditOfficialTargets in src/engine/panel-ownership.js, decided in App.js).
   // Hidden, not just disabled -- and applyOfficial() below + applyOfficialTargets() refuse again.
   const showApply = !!metric.officialCol && canEditTargets === true;
   // Audit of what is already official for the planned month: monthly_targets.source / updated_by /
@@ -657,8 +657,8 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   };
 
   // Push Smart → Official (monthly_targets) for the upcoming month. entries = rows.
-  // Official-targets gate (owner decision 2026-12-16): Apply-as-Official is for Admin/Owner or a
-  // person they assigned (canEditTargets, from canEditOfficialTargets in src/engine/panel-ownership.js).
+  // Official-targets gate (owner decision 2026-12-16): Apply-as-Official is for the person an Admin put in charge
+  // (canEditTargets, from canEditOfficialTargets in src/engine/panel-ownership.js).
   // It is NOT the Projections lock/edit zone any more -- VP/DO no longer pass unless assigned.
   const applyOfficial = async (entries) => {
     if (!metric.officialCol || applyBusy) return;

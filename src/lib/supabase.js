@@ -579,7 +579,7 @@ export const APPLY_OFFICIAL_SOURCE = 'smart_targets';
 // without it, so a UI bug that forgets to hide the button still cannot write. RLS is the real
 // boundary (supabase/schema-official-targets-gate-2026-12-16.sql).
 export async function applyOfficialTargets(entries, year, month, col = 'sales_proj', actor = null) {
-  if (!actor || actor.canEdit !== true) return { saved: 0, errors: ['Only an Admin/Owner, or a person an Admin/Owner has assigned, can change official targets'] };
+  if (!actor || actor.canEdit !== true) return { saved: 0, errors: ['Only the person an Admin has put in charge of targets can change official targets'] };
   if (!APPLY_OFFICIAL_COLS.includes(col) || /bonus/i.test(String(col))) return { saved: 0, errors: ['Apply as Official cannot write ' + col] };
   if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return { saved: 0, errors: ['Apply as Official needs one specific year and month'] };
   if (!supabase) return { saved: 0, errors: ['Supabase not configured'] };

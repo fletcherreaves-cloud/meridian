@@ -492,7 +492,7 @@ function TargetCategoriesView({ ds, year, thisYear, onExportReady, settings, onU
             h('td', { style: { ...td, textAlign: 'left', fontWeight: 600, fontFamily: 'inherit' } }, storeNm(loc) + ' ', span({ style: { color: 'var(--text3)', fontWeight: 400, fontSize: 9 } }, '#' + loc)),
             ...active.fields.map(f => h(EditableTargetCell, { key: f.k, loc, field: f, value: (effectiveByLoc[loc] || {})[f.k], onSave: handleSaveField,
               disabled: !canEditTargets,
-              disabledTitle: 'Only an Admin/Owner, or a person an Admin/Owner has assigned, can edit official targets' })))),
+              disabledTitle: 'Only the person an Admin has put in charge of targets can edit official targets' })))),
           [['Oklahoma', ok], ['Florida', fl], ['Grand Total', rows]].map(([label, locs]) => locs.length ? h('tr', { key: label, style: { background: 'rgba(245,188,0,.06)' } },
             h('td', { style: { ...td, textAlign: 'left', fontWeight: 800, fontFamily: 'inherit', color: 'var(--amber)' } }, label + ' ', span({ style: { color: 'var(--text3)', fontWeight: 400, fontSize: 9 } }, '(' + locs.length + ')')),
             ...active.fields.map(f => h('td', { key: f.k, style: { ...td, fontWeight: 800 } }, f.fmt(catAgg(locs, f))))) : null)))),

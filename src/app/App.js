@@ -5574,8 +5574,8 @@ function App() {
   // panel_owner_grants holder. Same effectiveRole convention as perm() above: previewing as a
   // lower role (view-as-role sandbox) correctly previews that role's own lock/apply/save access.
   const canOwnProjections = canOwnPanel('projections', effectiveRole, projOwnerGrants, userId, orgRoles);
-  // Official targets (Smart Targets Apply, monthly + yearly upload and edit) -- Admin/Owner or an
-  // explicit assignee only. VP/DO keep canOwnProjections above but NOT this. Same effectiveRole
+  // Official targets (Smart Targets Apply, monthly + yearly upload and edit) -- ONLY the person an Admin
+  // designated (no role passes by itself). VP/DO keep canOwnProjections above but NOT this. Same effectiveRole
   // convention, so view-as previews the real answer for that role.
   const canEditTargets = canEditOfficialTargets(effectiveRole, targetEditGrants, userId);
   canEditTargetsRef.current = canEditTargets;

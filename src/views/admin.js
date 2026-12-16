@@ -22,7 +22,7 @@ import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, ROLE_PENDING_BUNDLES
 import { withAlpha } from '../utils/fmt.js';
 import { PANELS, SECTIONS, PANEL_BY_ID, UNASSIGNED_SIGNUP_ROLE } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
-import { OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_ROLES } from '../engine/panel-ownership.js';
+import { OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_ASSIGNER_ROLES } from '../engine/panel-ownership.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle } from '../components/PersonBadge.js';
 import { STORE_NAMES, INV_ORG_COORDS, supervisorGroups, doGroups, omGroups, operatorGroups, DEF_SETTINGS, POSITION_TAG_SUGGESTIONS, activeStoreLocs, lazyRoster } from '../constants.js';
@@ -1683,7 +1683,7 @@ function OwnersTab({ onAction, zone = 'projections' } = {}) {
     btn({ className: 'btn btn-sm', style: { color: '#ef4444' }, onClick: () => removeGrant(g.id), disabled: busy }, 'Revoke')));
 
   const grantList = !grants.length
-    ? div({ style: { fontSize: 12, color: TEXT3 } }, isTargetsZone ? 'No one assigned — only Admin and Owner roles can change official targets.' : 'No named grants — only the Admin/Owner/VP/DO role baseline currently applies.')
+    ? div({ style: { fontSize: 12, color: TEXT3 } }, isTargetsZone ? 'No one is in charge of targets yet — nobody can change official targets until you name someone.' : 'No named grants — only the Admin/Owner/VP/DO role baseline currently applies.')
     : div({ style: { display: 'flex', flexDirection: 'column', gap: 6 } }, ...grantRows);
 
   const pickerOptions = pickable.map(u => opt({ key: u.id, value: u.id }, nameFor(u) + ' (' + (u.role || 'no role yet') + ')'));
@@ -1691,19 +1691,20 @@ function OwnersTab({ onAction, zone = 'projections' } = {}) {
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
     div({ style: { fontSize: 12, color: TEXT2, lineHeight: 1.5 } },
       isTargetsZone
-        ? 'Only Admin and Owner roles can apply Smart Targets as Official and upload or edit Monthly and ' +
-          'Yearly Targets. VP and DO cannot, unless you assign them here. Add a specific person to give them ' +
-          'that same standing; revoke to take it away.'
+        ? 'This names the person in charge of official targets: the only one who can apply Smart Targets as ' +
+          'Official and upload or edit Monthly and Yearly Targets. It is meant to be ONE person, though more ' +
+          'can be listed. No role, Owner and Admin included, can change targets without being named here. ' +
+          'Revoke to take it away.'
         : 'Admin/Owner/VP/DO roles can always lock/edit Projections — that baseline never needs a grant ' +
           'below. Add a specific person here only to extend that same standing to someone outside those ' +
           'roles (e.g. a trusted operator at a different organization). Changing official targets is a ' +
-          'separate, narrower assignment (Official Targets tab).'),
+          'separate, narrower assignment (Targets: Person in Charge tab).'),
     error && div({ style: { color: '#ef4444', fontSize: 12 } }, error),
     div({ style: { display: 'flex', gap: 8, alignItems: 'center' } },
       sel({ value: pickUserId, onChange: e => setPickUserId(e.target.value), style: { ...inputStyle, flex: 1 }, disabled: loading || busy },
         opt({ value: '' }, loading ? 'Loading users…' : 'Select a user to grant…'),
         ...pickerOptions),
-      btn({ className: 'btn btn-sm btn-a', onClick: addGrant, disabled: !pickUserId || busy }, isTargetsZone ? '+ Assign' : '+ Grant Ownership')),
+      btn({ className: 'btn btn-sm btn-a', onClick: addGrant, disabled: !pickUserId || busy }, isTargetsZone ? '+ Name person in charge' : '+ Grant Ownership')),
     div(null,
       div({ style: { fontSize: 10, fontWeight: 700, color: TEXT3, textTransform: 'uppercase', letterSpacing: '.4px', marginBottom: 6 } },
         'Named Owners (' + grants.length + ')'),
@@ -2134,9 +2135,9 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
     // to Users, not behind a bespoke new permission.
     ...(fullAccess ? [{ key:'assignments', label:'Roles & Assignments' }] : []),
     ...(canOwnProjections ? [{ key:'owners', label:'Projections & Targets Owners' }] : []),
-    // Who may change OFFICIAL targets (owner decision 2026-12-16) -- Admin/Owner only manage this
-    // (RLS on panel_owner_grants enforces the same for this zone), never VP/DO.
-    ...(userRole && OFFICIAL_TARGETS_ROLES.includes(userRole) ? [{ key:'targetowners', label:'Official Targets' }] : []),
+    // Who is in charge of OFFICIAL targets (owner decision 2026-12-16) -- role admin ONLY designates
+    // (not owner; RLS on panel_owner_grants enforces the same for this zone).
+    ...(userRole && OFFICIAL_TARGETS_ASSIGNER_ROLES.includes(userRole) ? [{ key:'targetowners', label:'Targets: Person in Charge' }] : []),
     // Admin-authored bulletin announcements (owner ask 2026-12-10) -- fullAccess-gated, same tier
     // as Users above: a systemwide broadcast tool is not something a lower-access admin-panel
     // holder (e.g. a 'users.manage.lower' DO) should reach.
@@ -2161,7 +2162,7 @@ export function AdminPanel({ onClose, orgRoles: initRoles, setOrgRoles: setAppRo
     tab==='roles' && h(RolesTab,{orgRoles,setOrgRoles:handleSetRoles,userRole,fullAccess}),
     tab==='assignments' && fullAccess && h(AssignmentsTab),
     tab==='owners' && canOwnProjections && h(OwnersTab, { onAction: markAdminAction }),
-    tab==='targetowners' && userRole && OFFICIAL_TARGETS_ROLES.includes(userRole) && h(OwnersTab, { onAction: markAdminAction, zone: OFFICIAL_TARGETS_PANEL }),
+    tab==='targetowners' && userRole && OFFICIAL_TARGETS_ASSIGNER_ROLES.includes(userRole) && h(OwnersTab, { onAction: markAdminAction, zone: OFFICIAL_TARGETS_PANEL }),
     tab==='announcements' && fullAccess && h(AnnouncementsTab, { orgRoles }),
   );
 }
