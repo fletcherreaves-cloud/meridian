@@ -85,6 +85,7 @@ beforeEach(() => {
   ];
   client = makeClient();
   window.alert = (m) => alerts.push(m);
+  window.confirm = () => true;   // the zero-store promotion prompt: accepted by default; its own describe overrides it
 });
 afterEach(() => { try { act(() => root.unmount()); } catch {} container?.remove(); });
 
@@ -583,6 +584,24 @@ describe('an invite for an EXISTING, already-assigned person never silently over
     expect(r.limitedViewNote).toMatch(/full admin/);
     table.find(x => x.id === ADMIN_ID).role = 'admin';
     expect((await applyInviteToExistingProfile(client, 'nobody-visible@x.test', { role: 'gm' })).limitedViewNote).toBeNull();
+  });
+});
+
+describe('Admin > Users role dropdown: promoting a zero-store sign-up asks first (same as Time Off Role & Stores)', () => {
+  it('declined = nothing written; accepted = role changes and the zero-store marker is kept; promoting a store-holder or re-picking manager never asks', async () => {
+    window.confirm = vi.fn().mockReturnValue(false);
+    await mountAdminUsers();
+    await chooseRole('new@x.test', 'gm');
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(String(window.confirm.mock.calls[0][0])).toMatch(/NO stores/);
+    expect(table.find(r => r.id === 'new-1')).toMatchObject({ role: 'manager', tenant_id: null });
+    expect(calls).toEqual([]);                                             // nothing was written at all
+    window.confirm.mockReturnValue(true);
+    await chooseRole('new@x.test', 'gm');
+    expect(table.find(r => r.id === 'new-1')).toMatchObject({ role: 'gm', accessible_locs: ['__none__'], tenant_id: ADMIN_TENANT });
+    window.confirm.mockClear();
+    await chooseRole('gm@x.test', 'om');                                   // has a real store: no prompt
+    expect(window.confirm).not.toHaveBeenCalled();
   });
 });
 

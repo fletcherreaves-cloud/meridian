@@ -18,7 +18,7 @@ import {
 } from '../engine/permissions.js';
 import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, ROLE_PENDING_BUNDLES, BUNDLE_GATES } from '../engine/panel-bundles.js';
 import { withAlpha } from '../utils/fmt.js';
-import { PANELS, SECTIONS, PANEL_BY_ID } from '../app/panel-registry.js';
+import { PANELS, SECTIONS, PANEL_BY_ID, UNASSIGNED_SIGNUP_ROLE } from '../app/panel-registry.js';
 import { applyTierPreset, tierPresetDiff } from '../engine/rbac-tier-preset.js';
 import { ModalShell, Z } from '../components/ModalShell.js';
 import { Avatar, StatusPill, Eyebrow, PageTitle, SegmentedPills, StepCircle } from '../components/PersonBadge.js';
@@ -524,6 +524,13 @@ function UsersTab({ orgRoles, userRole, isDeveloper }) {
   useEffect(() => { loadUsers(); }, [loadUsers]);
 
   const updateRole = async (userId, newRole) => {
+    // A sign-up promoted out of the sign-up role keeps their zero-store marker (['__none__']) -- a real role with NO stores. Time Off's
+    // Role & Stores editor confirms that; this inline dropdown must too, instead of doing it silently.
+    const target = users.find(u => u.id === userId);
+    if (target && isNoStoresScope(target.accessible_locs) && newRole !== UNASSIGNED_SIGNUP_ROLE
+        && !(typeof window !== 'undefined' && typeof window.confirm === 'function' && window.confirm('This person will have NO stores -- they will be able to sign in as ' + newRole + ' but see no store data until you assign stores. Change the role anyway?'))) {
+      return;
+    }
     const { error: err, tenantError } = await updateProfileAsAdmin(supabase, userId, { role: newRole });
     if (err) { alert('Role update failed: ' + err.message); return; }
     if (tenantError) alert(TENANT_ADOPT_FAIL_NOTE + tenantError);
@@ -1075,7 +1082,7 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
       step === 5 && div({ style: { display: 'flex', flexDirection: 'column', gap: 14 } },
         h(Eyebrow, null, 'Step 5 of 5'),
         h(PageTitle, null, 'Review & confirm'),
-        div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Nothing is sent until you click Send Invite below. Everything here is locked in before their sign-in link goes out.'),
+        div({ style: { fontSize: 11.5, color: TEXT3 } }, 'Nothing is sent until you click Send Invite below. The role, stores and tag are staged before the link goes out, and take effect when their account is first created (an existing account is updated directly, after a confirmation).'),
         div({ style: { background: S2, border: `1px solid ${BDR}`, borderRadius: R, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 } },
           div({ style: { display: 'flex', alignItems: 'center', gap: 10 } },
             h(Avatar, { name: name || email, color: roleObj?.color, size: 34 }),

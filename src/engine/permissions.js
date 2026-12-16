@@ -21,7 +21,7 @@
 // PANELS is imported here (not the other way around — panel-registry.js itself imports nothing)
 // strictly for timeOffLockdownPanelIds()/buildTimeOffOnlyOverrideRows() below, so the "deny every
 // OTHER registered panel" list is derived from the real registry rather than hand-maintained.
-import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
+import { PANELS, PANEL_BY_ID, UNASSIGNED_SIGNUP_ROLE } from '../app/panel-registry.js';
 // The 5-tier default-nav preset (task #88 Stage 2) -- DEFAULT_ROLES below is run through it so the
 // code defaults and an org's persisted Settings -> Roles list (admin.js's "Apply 5-tier preset")
 // resolve through the exact same formula. That module imports only panel-registry.js, never this
@@ -470,7 +470,6 @@ export const DEFAULT_ROLES = applyTierPreset([
   // anyone still on that default, not a cosmetic choice; it now can't be deleted from the UI,
   // same protection every other system role already has.
   { id: 'manager',         label: 'Manager',          level: 7, color: '#22c55e', system: true, permissions: MANAGER_PERMS, enabledBundles: ['B24'],  // FAIL CLOSED: a tenant-less sign-up cannot read org_config, so it runs on THIS list -- it must see only the Account Setup splash, never the legacy 83-panel template
-    
     description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data).' },
   // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
   // judgment-call flag on its permission template). level:7 -- outside the store/district
@@ -877,7 +876,9 @@ export function canManageRole(myRoleId, targetRoleId, roles) {
   if (target.id === UNASSIGNED_SIGNUP_ROLE) return mine.level <= UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL;
   return mine.level < target.level;
 }
-export const UNASSIGNED_SIGNUP_ROLE = 'manager';
+// UNASSIGNED_SIGNUP_ROLE is defined ONCE, in the dependency-free panel-registry.js (this file imports it above); re-exported so
+// existing importers keep working.
+export { UNASSIGNED_SIGNUP_ROLE };
 export const UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL = 2;
 
 // ── Per-role panel visibility (owner request 2026-11-02 — "role-based panel active/inactive

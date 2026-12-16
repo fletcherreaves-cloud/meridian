@@ -354,3 +354,18 @@ for a new sign-up is the database. Measured under real RLS (anon key + a signed-
   but you cannot see it": the staged-invite surfaces then say a full admin has to apply it instead of "locked in" (`LIMITED_VIEW_NOTE`).
 - **Cosmetics:** the stale "DEFAULT_ROLES deliberately do NOT carry enabledBundles" comment is corrected; the splash registry icon is `''` (the
   hub-tab convention) instead of an emoji.
+
+**Third review rework (v6.166, independent verification of 4087f516).**
+- **Fail-open fixed (HIGH).** supabase-js `getUser()` does NOT throw for an AuthError (session missing, revoked/invalid JWT, retryable network error): it resolves
+  `{ data: { user: null }, error }`. App.js's mount effect's `!user` branch left `userRole` on its local-dev 'admin' default and flipped `identityResolved`,
+  painting the full admin shell + Home for a signed-in session (an uninvited sign-up on a network blip included). It now fails closed through
+  `roleAfterProfileRead` on a real host; AuthGate still keeps a genuinely signed-out visitor out and `localhost` keeps the dev bypass. Pinned by REAL
+  `<App/>` mount tests (`dispatch-identity-fail-closed-2026-12-16.test.js`: getUser `{user:null,error}`, no error, thrown getUser, errored profile read,
+  all on a non-localhost URL; localhost control) -- not source regexes; reverting the wiring fails them.
+- **Announcement gate vs splash.** The Time Off forced-announcement gate rendered before the splash, and `manager` is in `buildEligibleRoster`'s eligible
+  roles, so an adopted-but-unassigned sign-up with a pending announcement saw the Time Off modal. The gate now has `&& !accountSetupOnly`.
+- **Inline role dropdown (Admin > Users) now confirms** before promoting a zero-store person (the marker is kept, so a real role with no stores is a
+  deliberate choice), matching Time Off's Role & Stores editor.
+- **Single definition of the sign-up role id:** `UNASSIGNED_SIGNUP_ROLE` lives only in the dependency-free `panel-registry.js`; `permissions.js` re-exports it,
+  `admin.js` / `profile-tenant.js` import it. Honest wording: a tenant-less account is not "locked out" -- it can sign in, runs on the built-in roles
+  (DEFAULT_ROLES) and every tenant-scoped read returns nothing, i.e. an empty, unusable account; `TENANT_ADOPT_FAIL_NOTE` and the helper's comments say that.

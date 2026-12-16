@@ -2715,7 +2715,11 @@ function App() {
     const _isLocalhost = typeof window !== 'undefined' && window.location.hostname === 'localhost';
     let _roleResolved = false;
     supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!user) { setIdentityResolved(true); return; }
+      // supabase-js getUser() does NOT throw for an AuthError (session missing, revoked/invalid JWT, a retryable network error): it
+      // resolves { user: null, error }. Leaving userRole on its local-dev 'admin' default here painted the full admin shell + Home
+      // for a signed-in session (an uninvited sign-up included) on a network blip. A real host fails closed to the sign-up role;
+      // AuthGate already keeps a genuinely signed-out visitor out, and localhost keeps its dev bypass.
+      if (!user) { setUserRole(roleAfterProfileRead({ data: null, error: true, current: 'admin', localhost: _isLocalhost })); setIdentityResolved(true); return; }
       setUserId(user.id);
       loadPanelOwnerGrants('projections').then(setProjOwnerGrants).catch(()=>{});
       supabase.from('profiles').select('role,name,email,accessible_locs,is_developer').eq('id', user.id).maybeSingle()
@@ -2743,7 +2747,7 @@ function App() {
           const overridesLoaded = loadPanelAccessOverrides(supabase, { userId: user.id, roleIds: getOrgRoles().map(r => r.id) })
             .then(setPanelAccessOverrides).catch(()=>{});
           // A signed-in user whose profile read succeeded but found NO row fails closed to the sign-up role (splash), not the
-          // local-dev 'admin' default; an errored read (outage) keeps the current role. See roleAfterProfileRead.
+          // local-dev 'admin' default; an errored read (outage) fails closed to the sign-up role too, except on localhost. See roleAfterProfileRead.
           if (!data?.role) setUserRole(roleAfterProfileRead({ data, error: profErr, current: 'admin', localhost: _isLocalhost }));
           if (data?.role) {
             _roleResolved = true;
@@ -5774,7 +5778,9 @@ function App() {
   // (resolveAnnouncementAudience), so by construction only an eligible person's userId can ever
   // have a pending row here at all; an admin/owner (excluded from that roster) simply never gets
   // one unless also individually targeted.
-  if (pendingTimeOffAnnouncements.length) {
+  // `!accountSetupOnly`: a sign-up who has been adopted into the tenant but not yet assigned a role is in the Time Off eligible roster
+  // (manager is an eligible role), so a pending announcement would otherwise put the Time Off modal in front of the splash.
+  if (pendingTimeOffAnnouncements.length && !accountSetupOnly) {
     return h(TimeOffAnnouncementGate, {
       announcements: pendingTimeOffAnnouncements,
       onAcknowledged: (readId) => setPendingTimeOffAnnouncements(prev => prev.filter(a => a.readId !== readId)),
