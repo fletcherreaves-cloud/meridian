@@ -361,8 +361,13 @@ export const METRIC_SOURCES = {
                // day's sales) -- the dollar amount that percentage stands for -- so the period is still
                // a true Σ$/Σsales (sales-weighted): 20.97%. A real $ numerator always wins its day.
                derive: { inputs: ['laborDollar', 'sales'], fn: (d, s) => (s > 0 && d > 0 ? d / s : null), kind: 'ratio', numFromRate: true } },
+  // 2026-12-16: tpph's Sum/Sum denominator is CREW labor hours (tpphHrs), not actHrs. actHrs is punched hours INCLUDING salaried
+  // managers (ctrl_rows 38609 Dec 1: act 204.85 = crew 185.85 + salaried 19), so a store with a salaried manager read 0.05-0.37 TPPH
+  // low against the Operations Report, whose TPPH is GC / Crew Labor Hours (18 of 27 stores off, 0 after). Stored per-day tpph
+  // (ctrl_rows.tpph) was already crew-based. tpphHrs = crew hours first, then actHrs for any day no crew-hours source covers.
+  tpphHrs:   { mode: 'pos', srcs: [['opsLaborRows', 'crewHrs'], ['ctrlRows', 'crewHrs'], ['qsrActSummaryRows', 'actHrs'], ['lifelenzDarDailyRows', 'actualPunchHours'], ['ctrlRows', 'actHrs']] },
   tpph:      { mode: 'pos', direction: 'higher', srcs: [['qsrActSummaryRows', 'tpph'], ['ctrlRows', 'tpph'], ['laborRows', 'tpph']],
-                    derive: { inputs: ['gc', 'actHrs'], fn: (gc, hrs) => (hrs > 0 && gc > 0 ? gc / hrs : null), kind: 'ratio' } },
+                    derive: { inputs: ['gc', 'tpphHrs'], fn: (gc, hrs) => (hrs > 0 && gc > 0 ? gc / hrs : null), kind: 'ratio' } },
   // TPPH = transactions ÷ actual hours. TRANSACTIONS AND GUEST COUNTS ARE THE SAME THING
   // here (owner-confirmed 2026-08-08) — the DAR calls it `transactions`, Glimpse and the
   // labor report call it `gc`, and metric-source resolves both under the `gc` key. Stated
@@ -552,8 +557,14 @@ export const METRIC_SOURCES = {
   // last-resort (runs only after ALL of srcs, laborRows included, has been checked), which
   // would leave a stale manual value ranked ahead of an always-fresh DAR-backed number for any
   // day laborRows happens to cover. That shared mechanism is untouched for every other metric.
+  // 2026-12-16: avgCheck's derive numerator is ALL net sales (checkSalesBase), not `sales` (product sales). Glimpse/Cash Sheet
+  // avgCheck -- this chain's own first sources -- and the Operations Report's Average Check are all All Net Sales / GC; the old
+  // derive silently switched to Product Sales / GC once those emailed streams stopped, reading 2-4% low on all 27 stores compared.
+  // checkSalesBase = cashSalesBase's all-net-sales legs, then the product-sales legs `sales` uses so a day with only DAR/manual
+  // sales still resolves (understated by the product/all-net gap, exactly as before) instead of going blank.
+  checkSalesBase: { mode: 'pos', srcs: [['opsCashRows', 'netSalesAmt'], ['cashRows', 'allNetSales'], ['glimpseRows', 'allNetSales'], ['opsSalesRows', 'allNetSales'], ['qsrActSummaryRows', 'allNetSales'], ['qsrActSummaryRows', 'sales'], ['lifelenzDarDailyRows', 'netSales'], ['laborRows', 'sales'], ['darManualDailyRows', 'sales']] },
   avgCheck:       { mode: 'pos', direction: 'higher', srcs: [['glimpseRows', 'avgCheck'], ['cashRows', 'avgCheck'], ['salesLedgerRows', 'avgCheck'], ['laborRows', 'avgCheck'], ['darManualDailyRows', 'check']],
-                    derive: { inputs: ['sales', 'gc'], fn: (s, g) => (g > 0 ? s / g : null), kind: 'ratio' } },
+                    derive: { inputs: ['checkSalesBase', 'gc'], fn: (s, g) => (g > 0 ? s / g : null), kind: 'ratio' } },
 
   // DT mix % of sales — manual Labor, then the emailed Sales Ledger (same field name), then
   // derived from the auto-pulled qsr_sales_mix (dispatch #165 — this chain had NO auto/API
