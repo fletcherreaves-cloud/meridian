@@ -379,7 +379,9 @@ describe('AdminUsersTab render -- location filter + new buttons', () => {
     // under the 2026-12-14 location-selector rollout, itself a conversion of the single-pick
     // `store:`-prefixed dropdown this test used before the 2026-12-07 multi-select sweep) -- a
     // circle row per store, not a native `<select multiple>`.
-    const row3708 = [...container.querySelectorAll('[role="checkbox"][data-kind="store"]')]
+    // 2026-12-16: the Users toolbar picker is collapsed:true (owner: "fix this location picker"), so the store rows only exist after the trigger is pressed.
+    await act(async () => { document.querySelector('[data-location-trigger]').click(); await Promise.resolve(); });
+    const row3708 = [...document.querySelector('[data-location-popover]').querySelectorAll('[role="checkbox"][data-kind="store"]')]  // scoped to the popover: this file's mount() never unmounts, so earlier tests' inline checklists are still in document.body
       .find(r => r.textContent.includes('3708'));
     expect(row3708).toBeTruthy();
     await act(async () => { row3708.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
