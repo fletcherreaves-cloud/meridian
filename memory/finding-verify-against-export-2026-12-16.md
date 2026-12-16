@@ -35,3 +35,18 @@ idempotent upserts. Each emailed file is a frozen snapshot, so re-reading it can
 corrects when a LATER file covers it. For the Operations Report that means a later cumulative upload. Real
 self-settling needs a source the app can re-request (an API or scheduled email of the Operations Report); neither
 exists today, and the Native MCP server exposes only two report types.
+
+## Decision recorded 2026-12-16 (owner): `ctrl_rows.laborPct` is PUNCHED Labor %
+Owner: "Punched labor % is the correct answer." The parser already reads Punched first, so only rows written by an
+older parse were wrong. Patched 1,113 store-days (Jan-Jul and Dec) from the owner's Jan 1-Dec 15 export; old/new values in
+the session scratchpad `out/labor-pct-rollback-2026-12-16.json` (not committed: rollback data). Re-measured through the
+same loaders: laborPct mismatches 0.
+
+## Why a direct repair of recent store-days does not last (measured)
+`qsrsoft-email-parse.yml` is dispatched every 30 minutes by the pg_cron heartbeat and re-reads every `pending_reports`
+file uploaded in the last `DAYS=4`, upserting in `uploaded_at` order. The newest Operations Report on file for Dec 1-15
+(uploaded 2026-12-16 14:12 UTC) carries early-snapshot values, so a repair to those store-days is overwritten at the next
+tick: 5985's Dec 13 `cash_os_amt` was repaired earlier today and read -$4,030.37 again with `updated_at` 21:03:20 UTC.
+Older months are outside every 4-day window and stay repaired. An in-app upload avoids this because `uploadReportFile`
+also files the report as the newest one. v6.182 makes Verify's Apply do the same. A direct database patch to a store-day
+inside the last 4 days of any filed report needs the corrected export filed too, or it reverts within the hour.

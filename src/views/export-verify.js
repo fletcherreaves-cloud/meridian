@@ -5,7 +5,7 @@
 import * as React from 'react';
 import * as XLSX from 'xlsx';
 import { parseOpsData, parseCtrlData, parseOpsSalesData, opsReportIsDaily, ensureParsersXLSXReady } from '../parsers/index.js';
-import { loadCtrlRows, loadOpsRows, loadOpsSalesDaily, saveCtrlRows, saveOpsRows, saveOpsSalesRows } from '../lib/supabase.js';
+import { loadCtrlRows, loadOpsRows, loadOpsSalesDaily, saveCtrlRows, saveOpsRows, saveOpsSalesRows, uploadReportFile } from '../lib/supabase.js';
 import { diffExportAgainstStored, exportSpan, withinSpan, verdictLine, rowsToApply, dateKey } from '../engine/export-verify.js';
 import { sName } from '../constants.js';
 
@@ -64,7 +64,7 @@ export function ExportVerifyPanel() {
         storedByTable[t.table] = stored;
         results.push({ ...diffExportAgainstStored(t.table, exportRows[t.table], stored), label: t.label });
       }
-      setRes({ fileName: file.name, span, results, exportRows, storedByTable });
+      setRes({ fileName: file.name, file, span, results, exportRows, storedByTable });
     } catch (e) { setErr('Could not verify: ' + (e?.message || e)); }
     setBusy('');
   };
@@ -84,6 +84,12 @@ export function ExportVerifyPanel() {
         const out = await t.save(rows);
         report.push(`${t.label}: ${out?.saved ?? 0} store-day(s) written${out?.errors?.length ? `, ${out.errors.length} error(s)` : ''}`);
       }
+      // The server-side email parser re-reads every Operations Report filed in the last 4 days, every 30 minutes, and
+      // re-saves them in upload order. A correction written to the rows alone is overwritten by the newest OLDER file
+      // within the hour (measured 2026-12-16: 5985's Dec 13 cash over/short went back to -$4,030 at 21:03 after a repair).
+      // Filing this export as the newest Operations Report is what makes the correction stay, exactly as a normal upload does.
+      const filed = res.file ? await uploadReportFile(res.file, 'ops_report') : null;
+      report.push(filed ? 'Filed this export as the newest Operations Report, so the 30-minute re-read keeps these values.' : 'WARNING: could not file this export. The values may be overwritten by the next re-read of an older report. Upload the file through Upload Files to make them stay.');
       setApplied(report.length ? report : ['Nothing needed writing.']);
       setConfirm(false);
     } catch (e) { setErr('Apply failed: ' + (e?.message || e)); }
@@ -121,7 +127,7 @@ export function ExportVerifyPanel() {
         !confirm
           ? btn({ className: 'btn btn-sm btn-a', disabled: !!busy, onClick: () => setConfirm(true) }, 'Apply export to the app')
           : [
-            span({ key: 'q', style: { fontSize: '10px', color: 'var(--text2)' } }, 'This overwrites those store-days with the export. A before-values file downloads first.'),
+            span({ key: 'q', style: { fontSize: '10px', color: 'var(--text2)' } }, 'This overwrites those store-days with the export and files it as the newest Operations Report. A before-values file downloads first.'),
             btn({ key: 'y', className: 'btn btn-sm btn-a', disabled: !!busy, onClick: apply }, 'Yes, apply'),
             btn({ key: 'n', className: 'btn btn-sm', onClick: () => setConfirm(false) }, 'Cancel'),
           ]),
