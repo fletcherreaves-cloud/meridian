@@ -7,6 +7,27 @@
 > before 2026-12-09 in this file as reconstructed from CLAUDE.md / `PersonBadge.js`'s own header
 > comment, not as a record of a prior planning session.
 
+## Owner decisions, 2026-12-16 (The Pass card req-1797366000001, answers to a/b/c)
+
+- **(a) DayBreak everywhere:** not commissioned yet. *"since we are so backlogged continue as we
+  touch them. Once backlog is clear or more manageable let's set up a dedicated pass."* The
+  opportunistic rule below stays in force. Plan cards 3 to 6 (token completion, swapping the most
+  common typed-in colors, shared Card/KPI/table pieces, the 11 px text floor) are therefore done
+  panel by panel as panels are touched, not as a sweep. Re-raise the dedicated pass once the
+  backlog is manageable.
+- **(b) Golden, Command, Dual Brand, Refined:** kept for everyone. *"if you think they will be
+  fine after all our changes you can allow them to remain."* They will be, on one condition: every
+  family defines the full token ladder, so a panel that uses tokens renders in all five. The
+  safeguard is that `theme-contrast.test.js` keeps covering all 5 families in both modes. Never
+  narrow it to DayBreak only. DayBreak stays the default for new accounts. Plan card 2 (force
+  every saved account to DayBreak, picker limited to DayBreak) is dropped.
+- **(c) The 17-report Reports hub:** approved, with a condition: *"I don't want to totally lose any
+  reports that may be unique or used in the future... Can always hide things."* So merges
+  (plan cards 7 to 9) never delete a screen. An old report becomes a tab of its new home, or a
+  hidden panel (`kind:'internal'`) that its old link still opens. Its unique views (print
+  layouts, subscription email formats, drill-downs) carry over as tabs or options. The full
+  old-to-new mapping sent to the owner is recorded in `memory/plan-reports-hub-mapping-2026-12-16.md`.
+
 ## What Daybreak is
 
 Two separate things, often conflated:
