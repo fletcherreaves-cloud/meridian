@@ -17,13 +17,15 @@ summed ~1.75x. Those stacked rows are still in dar_rows; cleanup needs the owner
 cadence gate (`shouldSkipRun`) then skipped, so Dec 15 was missing until a hand-run (run
 49820647435).
 
-**Fix (branch claude/project-thread-24mba6, v6.189):** `src/utils/dar-replace.js` -- a DAR file
-replaces each store-day it covers as a set. mergeDS uses `replaceDarStoreDays`; App.js saves
-`freshDarRows` (rows parsed in this batch, by identity); `saveDarRows` and the email parse's
-`pruneAfterFullWrite` upsert first, then `pruneDarStaleHours`. MCP pull runs when the last
-closed Central business day is missing (`yesterdayMissingPure`), pause still wins, dates via
-`centralLastClosedBusinessDateISO` (scripts/lib/count-window.mjs). pg_cron backstop SQL written,
-NOT applied: `supabase/schema-external-heartbeat-qsrsoft-mcp-pull-2026-12-16.sql`.
+**Fix:** the DAR re-upload and stacking half shipped as v6.187 (#2509, Briggs): App.js saves every row
+each file parsed, and both DB writers replace each store-day (upsert, then prune). A parallel draft
+(#2508) built the same thing; once #2509 merged, #2508 was cut down to the speed pull only (v6.189):
+MCP pull runs when the last closed Central business day is missing (`yesterdayMissingPure`), pause
+still wins, dates via `centralLastClosedBusinessDateISO` (scripts/lib/count-window.mjs). pg_cron
+backstop SQL written, NOT applied: `supabase/schema-external-heartbeat-qsrsoft-mcp-pull-2026-12-16.sql`.
 
-**Left alone on purpose:** buildDS's 'dar' branch still appends (file order there is not upload
-order, and it is only called with `[]` today).
+**Still open after #2509:** pipeline.js mergeDS still appends darRows in memory, so in one session a
+re-upload can show stacked rows until the next reload from the database (#2508 had a fix, dropped
+with the trim). Dec 12-14 stacked rows in dar_rows wait on a re-parse (Mise said he runs it).
+
+

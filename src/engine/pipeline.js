@@ -2,7 +2,6 @@
 import { attachFindingMeta } from './finding-rules.js';
 import { STORE_NAMES, DEFAULT_TARGETS, STORE_COORDS, INV_ORG_COORDS, DEF_SETTINGS, whoRan, activeStoreLocs } from '../constants.js';
 import { dKey, addD } from '../utils/date.js';
-import { replaceDarStoreDays } from '../utils/dar-replace.js';
 import { bLocIdx, compute6wk } from '../engine/forecast.js';
 import { matchedVsLY } from './vs-ly.js';
 import { lastClosedBusinessDay } from './swing-feed.js';
@@ -885,11 +884,8 @@ function mergeDS(existing, wb, type, filename) {
       const dh=iso?new Date(iso+'T12:00:00')
         :dm?new Date(dm[1].slice(0,4)+'-'+dm[1].slice(4,6)+'-'+dm[1].slice(6,8)+'T12:00:00')
         :new Date();
-      // A DAR file replaces each store-day it covers as a set (2026-12-16): a fuller re-upload
-      // of a day already loaded must win, and a quarter-hour file must not stack on top of an
-      // hourly one for the same store-day. Assigns a NEW array (the old push mutated the
-      // caller's existing.darRows, which mergeDS never cloned). See src/utils/dar-replace.js.
-      ds.darRows=replaceDarStoreDays(existing.darRows||[],parseDARData(wb,dh));
+      if(!ds.darRows)ds.darRows=[];
+      ds.darRows.push(...parseDARData(wb,dh));
     }
     else if(type==='pmix'){
       if(!ds.pmixData)ds.pmixData={};

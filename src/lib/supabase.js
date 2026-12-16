@@ -4,12 +4,12 @@ import { adoptNullTenant } from './profile-tenant.js';
 import { oepeSeconds, oepeWithParkSeconds } from '../utils/oepe.js';
 import { tokenizeRows } from '../engine/identity-vault.js';
 import { defaultVisibilityFor } from '../constants.js';
+import { replaceDarStoreDays, darRowsToManualPayload, isRealStoreLoc } from './dar-replace.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
 import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
 import { ownerNotificationTargets } from '../engine/panel-ownership.js';
-import { pruneDarStaleHours } from '../utils/dar-replace.js';
 import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 // Shared cross-loc roster-duplicate decision (dispatch, 2026-12-06, Bobbie Marshall finding) --
 // zero-import pure logic, also used by scripts/lifelenz-pull.mjs's own post-pull cleanup. See
@@ -3424,7 +3424,7 @@ export async function loadCtrlRows(daysBack = 400) {
 export async function saveDarRows(rows) {
   if (!supabase || !rows?.length) return { saved: 0, errors: [] };
   const toDate = r => r.date instanceof Date ? r.date.toISOString().slice(0,10) : String(r.date).slice(0,10);
-  const upsert = rows.map(r => ({
+  const upsert = rows.filter(r => isRealStoreLoc(r.loc)).map(r => ({
     loc:       String(r.loc),
     date:      toDate(r),
     hour:      String(r.hour || ''),
@@ -3436,25 +3436,22 @@ export async function saveDarRows(rows) {
     gc:        r.gc      ?? null,
     check_avg: r.check   ?? null,
   }));
-  const CHUNK = 500;
-  let saved = 0; const errors = [];
-  for (let i = 0; i < upsert.length; i += CHUNK) {
-    const { error } = await supabase.from('dar_rows').upsert(upsert.slice(i, i + CHUNK), { onConflict: 'loc,date,hour' });
-    if (error) { console.warn('[dar_rows] save error:', error); errors.push(error.message); }
-    else saved += Math.min(CHUNK, upsert.length - i);
-  }
-  // The uploaded file replaces each store-day it covers as a set (2026-12-16): remove hour
-  // slots this upload doesn't carry for those store-days, so a quarter-hour export and an
-  // hourly export of the same day never stack (Dec 12-14 read ~1.75x). Only after every chunk
-  // wrote cleanly, so a failed save never leaves a store-day emptier than before.
-  let pruned = 0;
+  // A file replaces every (loc,date) it contains as a SET (see src/lib/dar-replace.js) -- never a
+  // per-key upsert that leaves another file's quarter-hour/extra slots behind. dar_rows keeps its
+  // own UNPADDED loc convention; qsr_dar_manual (the DAR fallback table metric-source.js reads)
+  // gets the same store-days replaced in ITS padded convention, best-effort so a policy refusal
+  // there can never fail the dar_rows save.
+  const res = await replaceDarStoreDays(supabase, 'dar_rows', upsert);
+  const errors = [...res.errors];
+  let manualErrors = [];
   if (!errors.length) {
-    const pr = await pruneDarStaleHours(supabase, 'dar_rows', upsert);
-    pruned = pr.deleted;
-    if (pr.errors.length) { console.warn('[dar_rows] prune error:', pr.errors); errors.push(...pr.errors); }
+    const m = await replaceDarStoreDays(supabase, 'qsr_dar_manual', darRowsToManualPayload(upsert));
+    manualErrors = m.errors;
+    if (manualErrors.length) console.warn('[qsr_dar_manual] replace error:', manualErrors);
   }
-  console.log(`[dar_rows] saved ${saved} rows, removed ${pruned} stale hour slot(s)`);
-  return { saved, pruned, errors };
+  if (errors.length) console.warn('[dar_rows] save error:', errors);
+  console.log(`[dar_rows] saved ${res.saved} rows (replaced ${res.pruned} stale)`);
+  return { saved: res.saved, errors, manualErrors };
 }
 
 // ── HME Cloud (DT timer) + Squadle (food-safety checklist) — task #105 Phase 2 (2026-11-13) ──
