@@ -31,6 +31,12 @@ describe('verify against export: wiring', () => {
     expect(body.indexOf('downloadJson(')).toBeLessThan(body.indexOf('t.save('));
   });
 
+  it('apply() files the export as the newest Operations Report so the 30-minute re-read keeps the correction', () => {
+    const body = view.slice(view.indexOf('const apply = async'));
+    expect(body).toContain("uploadReportFile(res.file, 'ops_report')");
+    expect(body.indexOf('t.save(')).toBeLessThan(body.indexOf('uploadReportFile('));
+  });
+
   it('Data Manager lazy-loads the panel and has the button', () => {
     expect(dm).toContain("import('./export-verify.js')");
     expect(dm).toContain('btn-verify-against-export');
