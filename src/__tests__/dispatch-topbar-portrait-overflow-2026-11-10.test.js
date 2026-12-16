@@ -50,7 +50,11 @@ describe('AppTopbar right-actions group scrolls instead of overflowing (dispatch
     // same verification.
     const sageBtn = container.querySelector('button[title="Open SAGE — AI analytics advisor"]');
     expect(sageBtn, 'top bar SAGE button not found').toBeTruthy();
-    const group = sageBtn.parentElement;
+    // Card 11 (2026-12-15): SAGE now sits in an inner 'controls' group (display:contents off a
+    // phone, a real wrapping row on one); the scrollable wrapper is that group's parent. The
+    // phone behaviour (<768px: wrapper dissolves, two rows, account pinned) is covered in
+    // dispatch-third-check-card11-phone-layout-2026-12-15.test.js.
+    const group = sageBtn.closest('[data-topbar-group]').parentElement;
     expect(group.style.overflowX).toBe('auto');
     expect(group.style.overflowY).toBe('visible');
     expect(group.style.minWidth).toBe('0');
@@ -62,7 +66,7 @@ describe('AppTopbar right-actions group scrolls instead of overflowing (dispatch
     const accountBtn = container.querySelector('button[title="Account"]');
     expect(accountBtn, 'Account button not found').toBeTruthy();
     const sageBtn = container.querySelector('button[title="Open SAGE — AI analytics advisor"]');
-    const group = sageBtn.parentElement;
+    const group = sageBtn.closest('[data-topbar-group]').parentElement;
     expect(group.contains(accountBtn), 'Account button is not inside the scrollable right-actions group').toBe(true);
   });
 });

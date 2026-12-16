@@ -260,7 +260,7 @@ describe('formatting -- 2 decimals on percents, 0 decimals on service-timing sec
   });
 
   it('dollars-formatted Cash +/- still renders with its existing 2-decimal dollar format', () => {
-    expect(byId.cash_minus.fmt(-2.994)).toBe('$-2.99');
+    expect(byId.cash_minus.fmt(-2.994)).toBe('-$2.99'); // card 12 (2026-12-15): minus sign in front of the $ -- the 2-decimal format itself is unchanged
     expect(byId.cash_minus.fmt(null)).toBe('—');
   });
 });

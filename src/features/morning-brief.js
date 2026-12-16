@@ -14,6 +14,7 @@ import { managersOnDuty, canRevealAttributedName } from '../engine/shift-roster.
 import { classifyObviousPair } from '../engine/signal-registry.js';
 import { buildLocationHierarchy, LocationSelector, locationSelectorLocs } from '../components/PanelControls.js';
 import { printHtml } from '../utils/print-html.js';
+import { fmtMoney, fmtCompact$ } from '../utils/fmt.js';
 
 // Lazy, same established pattern as at-a-glance.js/record-day.js/dt-speedofservice.js (dispatch
 // #130/#136) -- the ExportDropdown + its own small module graph only loads once a caller
@@ -73,11 +74,11 @@ const MORNING_RULES = [
       const cnt = isRef ? d.refundCnt : d.posOverCnt;
       const cntNote = cnt!=null ? ` across ${cnt} transaction${cnt===1?'':'s'}` : '';
       if(maxV>=100) return {severity:'RED',
-        headline:`$${maxV.toFixed(2)} ${isRef?'refund':'overring'}${cntNote} — immediate investigation required`,
+        headline:`${fmtMoney(maxV)} ${isRef?'refund':'overring'}${cntNote} — immediate investigation required`,
         detail:`Transactions of this size are almost never legitimate without manager authorization and documentation. This is a significant red flag for POS manipulation.`,
         action:`Pull the specific transaction record(s). Identify employee and MOD. Obtain explanation and documentation. Review video surveillance if available.`};
       if(maxV>=50) return {severity:'AMBER',
-        headline:`$${maxV.toFixed(2)} ${isRef?'refund':'overring'}${cntNote} — verify authorization`,
+        headline:`${fmtMoney(maxV)} ${isRef?'refund':'overring'}${cntNote} — verify authorization`,
         detail:`Above the normal $50 threshold. Requires confirmation of proper manager authorization and a legitimate business reason.`,
         action:`Confirm transaction(s) were manager-approved and documented with reason.`};
       return null;
@@ -227,7 +228,7 @@ const MORNING_RULES = [
       // standing caution elsewhere (CLAUDE.md's business-day-boundary section).
       const eodCheck = `First, confirm End of Business Day has been completed in QSRSoft for this date — an unclosed register session can show a variance that isn't final yet. `;
       if(abs >= 20) return {severity: abs>=50?'RED':'AMBER',
-        headline:`Cash O/S ${v<0?'short':'over'} by $${abs.toFixed(2)}`,
+        headline:`Cash O/S ${v<0?'short':'over'} by ${fmtMoney(abs)}`,
         detail:`${eodCheck}${abs>=50?'Significant cash variance warrants immediate investigation.':'Cash variance above normal threshold.'} ${v<0?'Cash shorts are more concerning than overs and should always be traced.':'Cash overs can indicate pricing errors or transaction manipulation.'}`,
         action:`${eodCheck}Then: reconcile drawer counts and identify the shift(s) with variance. Cross-reference with drawer opens and T-Red activity.`};
       return null;
@@ -672,7 +673,7 @@ function StoreBriefCard({store, expanded, setExpanded, effectiveRole}){
         sales!=null&&h('div',{style:{textAlign:'right'}},
           h('div',{style:{fontFamily:'monospace',fontSize:'11px',fontWeight:700,
                           color:projSales&&sales<projSales*0.95?'#ef4444':projSales&&sales<projSales?'#f59e0b':'#10b981'}},
-            '$'+(sales/1000).toFixed(1)+'K'),
+            fmtCompact$(sales)),
           h('div',{style:{fontSize:'9px',color:'#4a6080'}},'sales')),
         oepe!=null&&h('div',{style:{textAlign:'right'}},
           h('div',{style:{fontFamily:'monospace',fontSize:'11px',fontWeight:700,
@@ -729,8 +730,8 @@ function StoreBriefCard({store, expanded, setExpanded, effectiveRole}){
       // Key metrics detail grid
       h('div',{style:{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(100px,1fr))',gap:'7px'}},
         [
-          ['Sales',  sales!=null?'$'+(sales/1000).toFixed(1)+'K':'—'],
-          ['Projected',projSales!=null?'$'+(projSales/1000).toFixed(1)+'K':'—'],
+          ['Sales',  sales!=null?fmtCompact$(sales):'—'],
+          ['Projected',projSales!=null?fmtCompact$(projSales):'—'],
           ['vs Proj', store.salesVsExp!=null?(store.salesVsExp>0?'+':'')+store.salesVsExp.toFixed(2)+'%':'—',
             store.salesVsExp!=null?(store.salesVsExp>-3?'#10b981':store.salesVsExp>-8?'#f59e0b':'#ef4444'):null],
           ['GC',     gc!=null?gc.toFixed(0):'—'],
@@ -801,7 +802,7 @@ const DAR_DAYPARTS = [
   {id:'din',  label:'Dinner',    slots:DAYPART_SLOTS['Dinner']},
   {id:'late', label:'Late Night',slots:DAYPART_SLOTS['Late Night'].filter(s => s !== '05:00')},
 ];
-const fK = v => v >= 1000 ? '$'+(v/1000).toFixed(1)+'K' : '$'+Math.round(v);
+const fK = v => fmtCompact$(v);
 const pctClr = v => v == null ? '#6b7280' : v >= 0 ? '#10b981' : '#ef4444';
 
 function TodayPaceCard({date, darRows}) {
@@ -1272,8 +1273,8 @@ function buildBriefHTML(brief){
         <div class="flag-action">→ ${f.action}</div>
       </div>`).join('');
     const metricsHTML = [
-      ['Sales',      s.sales!=null?'$'+(s.sales/1000).toFixed(1)+'K':'—'],
-      ['Projected',  s.projSales!=null?'$'+(s.projSales/1000).toFixed(1)+'K':'—'],
+      ['Sales',      s.sales!=null?fmtCompact$(s.sales):'—'],
+      ['Projected',  s.projSales!=null?fmtCompact$(s.projSales):'—'],
       ['vs Proj',    s.salesVsExp!=null?(s.salesVsExp>0?'+':'')+s.salesVsExp.toFixed(2)+'%':'—'],
       ['OEPE',       s.oepe!=null?s.oepe.toFixed(0)+'s':'—'],
       ['KVS',        s.kvst!=null?s.kvst.toFixed(0)+'s':'—'],

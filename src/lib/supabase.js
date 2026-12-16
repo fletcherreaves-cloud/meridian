@@ -7,7 +7,7 @@ import { defaultVisibilityFor } from '../constants.js';
 import { opsSalesRowToDb, opsSalesRowFromDb } from './ops-sales-map.js';
 import { DEFAULT_EOM_DIGEST_CONFIG } from '../engine/eom-digest.js';
 import { computeErrorFingerprint } from '../engine/error-telemetry.js';
-import { buildAppNotification, isNotificationForUser } from '../engine/app-notifications.js';
+import { buildAppNotification, isNotificationForUser, countVisibleUnread } from '../engine/app-notifications.js';
 import { ownerNotificationTargets } from '../engine/panel-ownership.js';
 import { ALL_DAYPART_HOUR_SLOTS } from '../engine/daypart-peaks.js';
 // Shared cross-loc roster-duplicate decision (dispatch, 2026-12-06, Bobbie Marshall finding) --
@@ -8110,9 +8110,9 @@ export async function loadAppNotifications({ limit = 20, forUserId = null } = {}
   return forUserId ? rows.filter(r => isNotificationForUser(r, forUserId)) : rows;
 }
 
-export async function countUnreadAppNotifications(forUserId = null) {
+export async function countUnreadAppNotifications(forUserId = null, { isVisible = null } = {}) {
   if (!supabase) return 0;
-  if (!forUserId) {
+  if (!forUserId && !isVisible) {
     const { count, error } = await supabase.from('app_notifications')
       .select('id', { count: 'exact', head: true })
       .is('read_at', null).is('dismissed_at', null).is('cleared_at', null);
@@ -8121,12 +8121,17 @@ export async function countUnreadAppNotifications(forUserId = null) {
   }
   // target_user_ids isn't known until the rows are read, so a per-user count can't use the
   // head:true exact-count fast path above -- reads the (small-scale) unread set and filters
-  // client-side, same isNotificationForUser() the bell's own load uses.
+  // client-side, same isNotificationForUser() the bell's own load uses. `isVisible` (card 10,
+  // 2026-12-15) is the bell's per-row panel-visibility predicate -- the SAME one that filters its
+  // open dropdown -- so the badge counts what the viewer can actually open, not every unread row
+  // in the tenant (a blind head-count read "99+" over a nearly-empty list). Only the columns the
+  // two filters read are selected, so this stays a light 60s poll.
   const { data, error } = await supabase.from('app_notifications')
-    .select('target_user_ids')
-    .is('read_at', null).is('dismissed_at', null).is('cleared_at', null);
+    .select('id,type,link,target_user_ids')
+    .is('read_at', null).is('dismissed_at', null).is('cleared_at', null)
+    .limit(1000);
   if (error) { console.warn('[app_notifications] unread-count error:', error.message); return 0; }
-  return (data || []).filter(r => isNotificationForUser(r, forUserId)).length;
+  return countVisibleUnread(data || [], { forUserId, isVisible });
 }
 
 // Plain insert, not upsert — each row is a distinct fired event, matching

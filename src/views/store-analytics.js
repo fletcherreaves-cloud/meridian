@@ -13,7 +13,7 @@ import { AIInsightsTab } from './analytics.js';
 import { ModelHealthBadge } from './model-health-badge.js';
 import { LocationIntelligence, liComputeAll, liBuildRoadmap } from '../features/location-intel.js';
 import { FoodCostCockpitTab, LaborCockpitTab, CashControlsCockpitTab, useFobRowsWithFallback, computeFoodCostHeadline, CTRL_DRIVERS } from './store-cockpit.js';
-import { TH, f$, fPct, fP, grade } from '../utils/fmt.js';
+import { TH, f$, fPct, fP, grade, fmtMoney, fmtCompact$ } from '../utils/fmt.js';
 import { supabase, withDarAutoFallback } from '../lib/supabase.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { AlertBanner } from '../components/PersonBadge.js';
@@ -1257,7 +1257,7 @@ function RegisterAuditNarrative({auditData, store, ds}) {
       text: [
         'The most significant cash variance belongs to ',
         empName(worst),
-        `, running ${worst.cashOS>=0?'+':'-'}$${Math.abs(worst.cashOS||0).toFixed(2)} over/short across their shifts. ${Math.abs(worst.cashOS||0)>10?'At this level, the variance is too large and consistent to attribute to counting error alone — this warrants a video review of their drawer interactions.':'This is at the upper edge of acceptable variance but not yet in the territory that demands escalation.'} ${patternNote}`,
+        `, running ${worst.cashOS>=0?'+':'-'}${fmtMoney(Math.abs(worst.cashOS||0))} over/short across their shifts. ${Math.abs(worst.cashOS||0)>10?'At this level, the variance is too large and consistent to attribute to counting error alone — this warrants a video review of their drawer interactions.':'This is at the upper edge of acceptable variance but not yet in the territory that demands escalation.'} ${patternNote}`,
       ],
     });
   }
@@ -1572,11 +1572,11 @@ function RegisterAuditTab({ds, loc, dateRange}) {
        {l:'High Risk',v:employees.filter(e=>riskScoreOf(e)>=70).length,c:'var(--crit)'},
        {l:'Watch',v:employees.filter(e=>riskScoreOf(e)>=40&&riskScoreOf(e)<70).length,c:'#f59e0b'},
        {l:'T-Red After (total)',v:employees.reduce((a,e)=>a+e.tRedACnt,0),c:'var(--crit)'},
-       {l:'T-Red $ (total)',v:'$'+employees.reduce((a,e)=>a+e.tRedADollar,0).toFixed(2),c:'var(--crit)'},
+       {l:'T-Red $ (total)',v:fmtMoney(employees.reduce((a,e)=>a+e.tRedADollar,0)),c:'var(--crit)'},
        {l:'Refunds (count)',v:employees.reduce((a,e)=>a+e.refundCnt,0),c:'#f59e0b'},
-       {l:'Refunds $ (total)',v:'$'+(employees.reduce((a,e)=>a+(e.refundCash||0)+(e.refundCashless||0),0)).toFixed(2),c:'#f59e0b'},
+       {l:'Refunds $ (total)',v:fmtMoney(employees.reduce((a,e)=>a+(e.refundCash||0)+(e.refundCashless||0),0)),c:'#f59e0b'},
        {l:'POS Overrings',v:employees.reduce((a,e)=>a+e.posOver,0),c:'#fb923c'},
-       {l:'Avg O/S',v:(()=>{ const known=employees.filter(e=>e.cashOS!=null); return known.length===0?'—':'$'+(Math.round(known.reduce((a,e)=>a+Math.abs(e.cashOS),0)/known.length*100)/100).toFixed(2); })(),c:'var(--text)'},
+       {l:'Avg O/S',v:(()=>{ const known=employees.filter(e=>e.cashOS!=null); return known.length===0?'—':fmtMoney(known.reduce((a,e)=>a+Math.abs(e.cashOS),0)/known.length); })(),c:'var(--text)'},
       ].map((k,i)=>div({key:i,style:{background:'var(--surf2)',border:'.5px solid var(--bdr)',borderRadius:'var(--r)',padding:'6px 10px',textAlign:'center',flex:1,minWidth:70}},
         div({style:{fontSize:'8px',color:'var(--text3)',marginBottom:2}},k.l),
         div({style:{fontFamily:'var(--mono)',fontSize:'13px',fontWeight:700,color:k.c}},k.v)
@@ -1611,13 +1611,13 @@ function RegisterAuditTab({ds, loc, dateRange}) {
             background:riskColor(score)+'22',color:riskColor(score),border:`.5px solid ${riskColor(score)}44`}},riskLabel(score))),
           td({style:{padding:'5px 8px'}},registerCell(e)),
           Cell(e.txCount||'—','var(--text3)','right'),
-          Cell((e.tRedBDollar||0)===0?'—':'$'+e.tRedBDollar.toFixed(2)+' ('+fP(e.tRedBPctSelf,2)+')',
+          Cell((e.tRedBDollar||0)===0?'—':fmtMoney(e.tRedBDollar)+' ('+fP(e.tRedBPctSelf,2)+')',
             flagsFor(e)?.metrics?.tRedB?.isEgregious?'var(--crit)':flagsFor(e)?.metrics?.tRedB?.isRepetitive?'var(--warn)':'var(--text)','right'),
-          Cell((e.tRedADollar||0)===0?'—':'$'+e.tRedADollar.toFixed(2)+' ('+fP(e.tRedAPctSelf,2)+')',
+          Cell((e.tRedADollar||0)===0?'—':fmtMoney(e.tRedADollar)+' ('+fP(e.tRedAPctSelf,2)+')',
             flagsFor(e)?.metrics?.tRedA?.isEgregious?'var(--crit)':flagsFor(e)?.metrics?.tRedA?.isRepetitive?'var(--warn)':'var(--text)','right'),
-          Cell(((e.refundCash||0)+(e.refundCashless||0))===0?'—':'$'+((e.refundCash||0)+(e.refundCashless||0)).toFixed(2)+' ('+fP(e.refundPctSelf,2)+')',
+          Cell(((e.refundCash||0)+(e.refundCashless||0))===0?'—':fmtMoney((e.refundCash||0)+(e.refundCashless||0))+' ('+fP(e.refundPctSelf,2)+')',
             flagsFor(e)?.metrics?.refund?.isEgregious?'var(--crit)':flagsFor(e)?.metrics?.refund?.isRepetitive?'var(--warn)':'var(--text)','right'),
-          Cell((e.posOverAmt||0)===0?'—':'$'+e.posOverAmt.toFixed(2)+' ('+fP(e.posOverPctSelf,2)+')',
+          Cell((e.posOverAmt||0)===0?'—':fmtMoney(e.posOverAmt)+' ('+fP(e.posOverPctSelf,2)+')',
             flagsFor(e)?.metrics?.posOver?.isEgregious?'var(--crit)':flagsFor(e)?.metrics?.posOver?.isRepetitive?'var(--warn)':'var(--text)','right'),
           Cell(e.cashOS==null?'—':(((e.cashOSTotal||0)>=0?'+$':'-$')+Math.abs(e.cashOSTotal||0).toFixed(2)+' ('+fPct(e.cashOSPctSelf||0,2)+')'),
             flagsFor(e)?.metrics?.cashOS?.isEgregious?'var(--crit)':flagsFor(e)?.metrics?.cashOS?.isRepetitive?'var(--warn)':'var(--text)','right'),
@@ -1639,10 +1639,10 @@ function RegisterAuditTab({ds, loc, dateRange}) {
           style:{borderBottom:'.5px solid var(--bdr)',background:i%2?'var(--surf2)':'transparent'}},
           td({style:{padding:'5px 8px',fontWeight:600,maxWidth:160,overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'}},empName(e)),
           Cell(e.tRedACnt, e.tRedACnt>5?'var(--crit)':e.tRedACnt>2?'var(--warn)':'var(--text)','right'),
-          Cell('$'+(e.tRedADollar||0).toFixed(2), e.tRedADollar>20?'var(--crit)':e.tRedADollar>5?'var(--warn)':'var(--text)','right'),
-          Cell('$'+(e.avgTRedADollar||0).toFixed(2), e.avgTRedADollar>3?'var(--crit)':e.avgTRedADollar>1?'var(--warn)':'var(--text)','right'),
+          Cell(fmtMoney(e.tRedADollar||0), e.tRedADollar>20?'var(--crit)':e.tRedADollar>5?'var(--warn)':'var(--text)','right'),
+          Cell(fmtMoney(e.avgTRedADollar||0), e.avgTRedADollar>3?'var(--crit)':e.avgTRedADollar>1?'var(--warn)':'var(--text)','right'),
           Cell(e.tRedBCnt, e.tRedBCnt>8?'#f59e0b':'var(--text)','right'),
-          Cell('$'+(e.tRedBDollar||0).toFixed(2),'var(--text3)','right'),
+          Cell(fmtMoney(e.tRedBDollar||0),'var(--text3)','right'),
           // Notes 61 item #10 (owner, 2026-11-14) -- target-relative, not a flat magic number.
           // Pulls whichever of this employee's T-Red A/B metric results carries a flag, egregious
           // taking priority over repetitive (same priority the risk score itself weights by).
@@ -1669,11 +1669,11 @@ function RegisterAuditTab({ds, loc, dateRange}) {
           style:{borderBottom:'.5px solid var(--bdr)',background:i%2?'var(--surf2)':'transparent'}},
           td({style:{padding:'5px 8px',fontWeight:600,maxWidth:160,overflow:'hidden',whiteSpace:'nowrap',textOverflow:'ellipsis'}},empName(e)),
           Cell(e.refundCnt||0, e.refundCnt>5?'#f59e0b':'var(--text)','right'),
-          Cell('$'+(e.refundCash||0).toFixed(2),'var(--text)','right'),
-          Cell('$'+(e.refundCashless||0).toFixed(2),'var(--text3)','right'),
+          Cell(fmtMoney(e.refundCash||0),'var(--text)','right'),
+          Cell(fmtMoney(e.refundCashless||0),'var(--text3)','right'),
           Cell(e.posOver||0, e.posOver>5?'#f59e0b':'var(--text)','right'),
-          Cell('$'+(e.posOverAmt||0).toFixed(2), e.posOverAmt>50?'#f59e0b':'var(--text)','right'),
-          Cell('$'+(e.manualRef||0).toFixed(2), e.manualRef>25?'var(--crit)':e.manualRef>10?'var(--warn)':'var(--text)','right')
+          Cell(fmtMoney(e.posOverAmt||0), e.posOverAmt>50?'#f59e0b':'var(--text)','right'),
+          Cell(fmtMoney(e.manualRef||0), e.manualRef>25?'var(--crit)':e.manualRef>10?'var(--warn)':'var(--text)','right')
         )))
       )
     ),
@@ -1694,7 +1694,7 @@ function RegisterAuditTab({ds, loc, dateRange}) {
           Cell(e.drawerOpens||0,'var(--text3)','right'),
           Cell(e.avgDrawerOpens>0?e.avgDrawerOpens.toFixed(1):'—', e.avgDrawerOpens>8?'#f59e0b':'var(--text)','right'),
           Cell((e.discPct||0)>0?fP(e.discPct,2):'—', (e.discPct||0)>.2?'var(--crit)':(e.discPct||0)>.1?'var(--warn)':'var(--text)','right'),
-          Cell(e.promoAmt>0?'$'+e.promoAmt.toFixed(2):'—','var(--text3)','right')
+          Cell(e.promoAmt>0?fmtMoney(e.promoAmt):'—','var(--text3)','right')
         )))
       )
     ),
@@ -1707,7 +1707,7 @@ function RegisterAuditTab({ds, loc, dateRange}) {
         // per dispatch #38 §5's original "deliberately not wired to reveal" note.
         if(!auditData||!auditData.employees||!auditData.employees.length) return 'No audit data.';
         const top3=(auditData.employees||[]).slice(0,3).map(e=>
-          empName(e)+' risk:'+Math.round(e.riskScore||0)+' voids:'+e.tRedACnt+' OS:'+(e.cashOS==null?'no data':'$'+e.cashOS.toFixed(2))).join('; ');
+          empName(e)+' risk:'+Math.round(e.riskScore||0)+' voids:'+e.tRedACnt+' OS:'+(e.cashOS==null?'no data':fmtMoney(e.cashOS))).join('; ');
         const s=auditData.summary||{};
         return 'McDonald\'s register audit for '+loc+'. Top risk: '+top3+'. District: '+(s.totalVoids||0)+' voids, '+(s.highRisk||0)+' high-risk. Provide coaching talking points for high-risk employees and 2-3 process improvements to reduce cash handling errors.';
       }})
@@ -1833,7 +1833,7 @@ function DaypartPaceCard({loc}) {
   if(!supabase) return null;
 
   const pctClr = v => v == null ? '#6b7280' : v >= 0.01 ? '#10b981' : v <= -0.01 ? '#ef4444' : '#f59e0b';
-  const fK = v => v >= 1000 ? '$'+(v/1000).toFixed(1)+'K' : '$'+Math.round(v);
+  const fK = v => fmtCompact$(v);
 
   const completedSlots = (rows||[]).filter(r => (r.product_sales || 0) > 0).map(r => r.hour_slot).sort();
   const hasData = completedSlots.length > 0;
@@ -2490,7 +2490,11 @@ function StoreDash({store, ds, settings, allStores, onBack, onNav, dateRange, us
                 background:'rgba(251,191,36,.12)',border:'.5px solid rgba(251,191,36,.3)',color:'var(--amber)'}},tg))
             )
           ),
-          recentEvs.length>0&&div({style:{flex:'1 1 180px',background:'rgba(165,180,252,.05)',
+          // minWidth:0 + a wrapping label (card 11, 2026-12-15): this box used to be sized by its
+          // longest event label (whiteSpace:nowrap -> min-content width), so a long calendar
+          // entry pushed it past a 390px viewport and the whole page scrolled sideways. The full
+          // label wraps inside the box now; the long sourcing note stays on hover as before.
+          recentEvs.length>0&&div({style:{flex:'1 1 180px',minWidth:0,background:'rgba(165,180,252,.05)',
             border:'.5px solid rgba(165,180,252,.2)',borderRadius:'var(--r)',padding:'8px 12px'}},
             div({style:{fontSize:'8.5px',color:'#a5b4fc',fontWeight:700,letterSpacing:'.5px',marginBottom:6}},'📅 RECENT EVENTS'),
             recentEvs.map((ev,i)=>{
@@ -2508,7 +2512,7 @@ function StoreDash({store, ds, settings, allStores, onBack, onNav, dateRange, us
                 div({style:{fontSize:'12px',flexShrink:0}},ev.icon||evDef.icon),
                 div({style:{flex:1,minWidth:0}},
                   div({style:{color:'var(--text3)',fontSize:'8px'}},dateLabel),
-                  div({style:{color:'var(--text2)',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}},ev.label||evDef.label)
+                  div({style:{color:'var(--text2)',overflowWrap:'anywhere'}},ev.label||evDef.label)
                 )
               );
             })
@@ -2517,7 +2521,12 @@ function StoreDash({store, ds, settings, allStores, onBack, onNav, dateRange, us
       })(),
 
       // ── Metric Vitals: 5 traffic-light KPI tiles ────────────────
-      div({style:{display:'grid',gridTemplateColumns:'repeat(5,1fr)',gap:6,marginBottom:10}},
+      // auto-fit instead of a fixed repeat(5,1fr) (card 11, 2026-12-15): five fixed columns left
+      // each tile ~70px on a 390px phone, narrower than its own "71.4/100" figure, so the grid
+      // pushed the whole page 85px sideways. auto-fit keeps one row of 5 on any wide screen
+      // (empty tracks collapse, so the tiles still stretch to fill) and wraps to 3 / 2 per row on
+      // a tablet / phone instead of overflowing.
+      div({style:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(120px,1fr))',gap:6,marginBottom:10}},
         [
           {icon:'⚡',l:'OEPE',
            v:p.oepe>0?Math.round(p.oepe)+'s':'—',
@@ -2555,7 +2564,7 @@ function StoreDash({store, ds, settings, allStores, onBack, onNav, dateRange, us
           const bdr = m.ok?'rgba(16,185,129,.2)':m.bad?'rgba(239,68,68,.2)':'rgba(245,158,11,.2)';
           const dot = m.ok?'●':m.bad?'●':'◑';
           return div({key:i,style:{background:bg,border:'.5px solid '+bdr,borderRadius:'var(--r)',
-            padding:'10px 12px',display:'flex',flexDirection:'column',gap:3}},
+            padding:'10px 12px',display:'flex',flexDirection:'column',gap:3,minWidth:0}},
             div({style:{display:'flex',alignItems:'center',gap:4,marginBottom:2}},
               span({style:{fontSize:'13px'}},m.icon),
               div({style:{fontSize:'8px',color:'var(--text3)',fontWeight:600,letterSpacing:'.4px',flex:1}},m.l),

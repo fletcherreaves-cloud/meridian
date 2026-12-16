@@ -16,6 +16,7 @@ import { useActiveAnnouncements } from '../lib/announcements.js';
 import { useSupabaseConnectivity } from '../lib/connectivity.js';
 import { isLoadTraceEnabled, getQuietSummary, onQuietTrace, classifyLoadHealth } from '../utils/load-trace.js';
 import { CapsuleToggle, AlertBanner, alertTone } from '../components/PersonBadge.js';
+import { redactDataError } from '../lib/dev-detail.js';
 
 const h=React.createElement;
 const div=(p,...c)=>h('div',p,...c);
@@ -194,7 +195,7 @@ function _boundedLevenshtein(a, b, max) {
   return prev[b.length];
 }
 
-function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, initialCollapsed=false}) {
+function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selStore, setSelStore, stores, ds, settings, onOpenModal, onLoadFiles, loadMsg, perm, betaMode, panelVis, panelEnabled, seesPanel, canSeeDevDetail=false, initialCollapsed=false}) {
   // Diagnostic (2026-08-09, ?clicktrace=1): tapping the mobile hamburger (mf:toggleNav) shows
   // up as a ~480ms "App tree" render on every single capture, but mobileOpen is AppSidebar's
   // OWN local state — a child's local update should not force the App() parent to re-render at
@@ -864,13 +865,23 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
       // rather than the helper's 'unknown' gray -- that gray is reserved for "no data at all", and
       // showing it for a split second right after a successful login reads as a false alarm.
       const dataLoaded = !!(ds && ds.loaded);
+      // Card 10 (2026-12-15 "third check"): the red/yellow/green STARTUP-SPEED read, its
+      // "Very slow load" / "Slow load" labels, the build version and the "Startup load 105.6s ·
+      // thresholds ..." tooltip are developer diagnostics -- a store manager seeing "Very slow
+      // load v6.146" has nothing to act on and read it as the app being broken. Admin/developer
+      // only (canSeeDevDetail, src/lib/dev-detail.js -> permissions.js canSeePipelineDetail);
+      // everyone else keeps the plain loaded / not-loaded dot and label, nothing numeric. This
+      // narrows the 2026-12-09 "red/yellow/green for every role" owner ask on purpose: the card
+      // names this exact footer as the leak.
       const health = dataLoaded ? classifyLoadHealth(healthTrace ? healthTrace.wall : 0) : null;
       const label = !dataLoaded ? 'No data'
+        : !canSeeDevDetail ? 'Data loaded'
         : health.state === 'bad' ? 'Very slow load'
         : health.state === 'slow' ? 'Slow load'
         : 'Data loaded';
-      const dotColor = dataLoaded ? health.color : '#64748b';
+      const dotColor = !dataLoaded ? '#64748b' : canSeeDevDetail ? health.color : classifyLoadHealth(0).color;
       const title = !dataLoaded ? 'No data loaded yet'
+        : !canSeeDevDetail ? 'Data loaded'
         : healthTrace
         ? 'Startup load ' + (healthTrace.wall >= 1000 ? (healthTrace.wall / 1000).toFixed(1) + 's' : healthTrace.wall + 'ms') + ' · thresholds: ≤5s green / ≤15s yellow / >15s red'
         : 'Data loaded · measuring startup speed…';
@@ -891,7 +902,7 @@ function AppSidebar({view, setView, routePanel, goRoute, pushDestination, selSto
         !navCollapsed&&div({style:{fontSize:'9px',color:'var(--text3)',overflow:'hidden'}},
           div({style:{color:'var(--text2)',fontWeight:600,fontSize:'10px',whiteSpace:'nowrap'}},
             label),
-          div({style:{whiteSpace:'nowrap',opacity:.75}},
+          canSeeDevDetail&&div({style:{whiteSpace:'nowrap',opacity:.75}},
             'v'+(typeof window!=='undefined'&&window.__MERIDIAN_VERSION__||'—'))
         )
       );
@@ -916,6 +927,7 @@ const NOTIF_STATUS_LABEL = { complete: 'Complete', in_progress: 'In progress', n
 const NOTIF_STATUS_COLOR = { complete: '#34d399', in_progress: 'var(--gold)', not_started: 'var(--text3)', not_applicable: 'var(--text3)' };
 const NOTIF_TRIGGER_LABEL = { food_condiment: 'Food + Condiment', paper: 'Paper' };
 const NOTIF_POLL_MS = 60000; // "current within a minute" — dispatch's own bar, not a real-time push system
+const NOTIF_LIST_LIMIT = 100; // rows per source the open dropdown loads (was 20 -- see NotificationBell's badge comment)
 
 export function timeAgoShort(iso) {
   if (!iso) return '';
@@ -1120,15 +1132,27 @@ function NotificationBell({ onOpenModal, seesPanel }) {
     return panel ? seesPanel(panel) : true;
   };
 
+  // The badge's generic-source count must use the SAME row filter as the open dropdown (card 10,
+  // 2026-12-15: it read "99+" over a near-empty list because the count never applied
+  // canSeeGeneric). Held in a ref so the 60s poll always calls the latest closure (seesPanel can
+  // change after a role/override fetch) without re-arming the interval on every render.
+  const canSeeGenericRef = useRef(canSeeGeneric);
+  canSeeGenericRef.current = canSeeGeneric;
   useEffect(() => {
     let live = true;
     const refresh = () => Promise.all([
       canSeeEom ? countUnreadEomCountNotifications() : Promise.resolve(0),
-      countUnreadAppNotifications(myId),
+      countUnreadAppNotifications(myId, { isVisible: r => canSeeGenericRef.current(r) }),
     ]).then(([a, b]) => { if (live) setUnread(a + b); }).catch(() => {});
     refresh();
     const id = setInterval(refresh, NOTIF_POLL_MS);
     return () => { live = false; clearInterval(id); };
+    // NOT keyed on `open` (tried, rejected): re-polling when the dropdown closes races the
+    // fire-and-forget mark-read write of the row that was just clicked and overwrites the correct,
+    // already-decremented badge with the pre-write count. The cost of leaving it out: if seesPanel
+    // changes after mount (panel_access_overrides arriving, the View-as sandbox switching role) the
+    // badge keeps the old number until the next 60s poll or the next time the dropdown is opened
+    // (opening re-derives it from the rows on screen).
   }, [myId, canSeeEom]);
 
   useEffect(() => {
@@ -1139,16 +1163,24 @@ function NotificationBell({ onOpenModal, seesPanel }) {
     // eom_count_notifications table (untouched, own rich rendering) alongside the new general
     // app_notifications table (src/engine/app-notifications.js) any future feature can post into.
     // `_source` tags each row so onRowClick/onDismiss below route to the right backing table.
+    let rawEomLen = 0, rawGenericLen = 0; // pre-filter lengths -- whether a source hit its row cap
     Promise.all([
       canSeeEom
-        ? loadEomCountNotifications({ limit: 20 }).then(rows => rows.map(r => ({ ...r, _source: 'eom' })))
+        ? loadEomCountNotifications({ limit: NOTIF_LIST_LIMIT }).then(rows => { rawEomLen = rows.length; return rows.map(r => ({ ...r, _source: 'eom' })); })
         : Promise.resolve([]),
-      loadAppNotifications({ limit: 20, forUserId: myId })
-        .then(rows => rows.filter(canSeeGeneric).map(r => ({ ...r, _source: 'generic' }))),
+      loadAppNotifications({ limit: NOTIF_LIST_LIMIT, forUserId: myId })
+        .then(rows => { rawGenericLen = rows.length; return rows.filter(canSeeGeneric).map(r => ({ ...r, _source: 'generic' })); }),
     ]).then(([eom, generic]) => {
       if (!live) return;
       const merged = [...eom, ...generic].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       setItems(merged); setLoading(false); setLoadedOnce(true);
+      // Card 10 (2026-12-15): the list was capped at 20 rows per source while the badge counted
+      // every unread row, so "99+" sat over a 20-row list. The list now reaches NOTIF_LIST_LIMIT
+      // rows per source; whenever neither source hit that cap the loaded set IS the complete
+      // set, so the badge is re-derived from exactly the unread rows on screen (number == unread
+      // items by construction). If a source did hit the cap the list is only a prefix, so the
+      // poll's own (filtered) count stays authoritative.
+      if (rawEomLen < NOTIF_LIST_LIMIT && rawGenericLen < NOTIF_LIST_LIMIT) setUnread(merged.filter(r => !r.read_at).length);
     }).catch(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [open, myId, canSeeEom]);
@@ -1381,6 +1413,18 @@ function SupabaseDownBanner() {
   );
 }
 
+// True below the phone/tablet breakpoint AppTopbar already uses (768px, its own `isMb`), live on
+// resize/rotation. Shared by the banners that collapse on a phone.
+function useIsNarrow(maxPx = 768) {
+  const [narrow, setNarrow] = React.useState(() => typeof window !== 'undefined' && window.innerWidth < maxPx);
+  React.useEffect(() => {
+    const check = () => setNarrow(window.innerWidth < maxPx);
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
+  }, [maxPx]);
+  return narrow;
+}
+
 // ── Data-load failure banner ─────────────────────────────────────────────────
 // Systemic bug class 4 (silent emptiness), the visible half. src/lib/supabase.js records
 // every partial page-load failure and dispatches `mf:data-error`; this makes that visible
@@ -1392,8 +1436,8 @@ function SupabaseDownBanner() {
 //
 // Deliberately does NOT block or retry — a short dataset still renders, because recent
 // days beat nothing. It just refuses to be quiet about it.
-export function DataErrorBanner() {
-  const [errs, setErrs] = React.useState([]);
+export function DataErrorBanner({ canSeeDevDetail = false }) {
+  const [rawErrs, setErrs] = React.useState([]);
   const [dismissed, setDismissed] = React.useState(false);
   React.useEffect(() => {
     const onErr = e => { setErrs(prev => [...prev, e.detail]); setDismissed(false); };
@@ -1404,8 +1448,25 @@ export function DataErrorBanner() {
     window.addEventListener('mf:data-error-clear', onClear);
     return () => { window.removeEventListener('mf:data-error', onErr); window.removeEventListener('mf:data-error-clear', onClear); };
   }, []);
-  if (!errs.length || dismissed) return null;
-  const totalFailed = errs.reduce((a, x) => a + (x.failed || 0), 0);
+  // Phone layout (card 11, 2026-12-15): on a narrow screen this banner collapses to ONE line
+  // (label + ellipsized message + chevron) and expands to the full text on tap -- at 390px the
+  // full sentence wrapped to four lines and pushed the whole app down a quarter-screen. Wider
+  // than a phone it renders in full, unchanged. Hooks sit above the early return on purpose.
+  const narrow = useIsNarrow();
+  const [expanded, setExpanded] = React.useState(false);
+  if (!rawErrs.length || dismissed) return null;
+  const collapsed = narrow && !expanded;
+  // Card 10 (2026-12-15): a non-admin never sees the raw table/loader name ("squadle_checklist_
+  // records") or the technical `detail` -- redactDataError strips both, in the text AND the hover
+  // title. Applied at RENDER time, not when the event arrives: errors fire during startup, possibly
+  // before the profile/role has resolved (userRole defaults to 'admin' until it does), and the
+  // View-as sandbox can change the role afterwards -- redacting on arrival would bake in whatever
+  // the role happened to be at that instant. See src/lib/dev-detail.js.
+  // Merged with main's card-9 wording (2026-12-16): the VISIBLE sentence is built from plain-language
+  // source names ("checklist", "drive-thru timer") for everyone -- never a table name -- so it
+  // reads from rawErrs. Redaction now guards the hover title, the only place the raw table name
+  // and technical `detail` still appear.
+  const errs = rawErrs.map(x => redactDataError(x, canSeeDevDetail));
   const { fg } = alertTone('crit');
   // Daybreak alert-banner pass (2026-12-13) — solid-fill AlertBanner (PersonBadge.js) replacing
   // the old `rgba(239,68,68,.14)` pastel bar, same move across every banner in this file's
@@ -1416,13 +1477,20 @@ export function DataErrorBanner() {
     // The hover text keeps the developer detail (table name + page counts) for whoever is debugging;
     // the visible sentence below never shows a table name.
     title: errs.map(x => `${x.label}: ${x.failed}/${x.total} page(s) failed${x.detail ? ' — ' + x.detail : ''}`).join('\n'),
+    onClick: narrow ? () => setExpanded(e => !e) : undefined,
   },
     // flex:'1 1 240px'+minWidth:0 — a long source list wraps onto its own line instead of
     // forcing the row (and, before the html/body overflow-x:hidden fix above, the whole page)
     // wider than the viewport (owner-reported 2026-11-15).
-    span({ style: { flex: '1 1 240px', minWidth: 0 } }, dataIncompleteMessage(errs)),
+    span({
+      'data-banner-msg': collapsed ? 'collapsed' : 'full',
+      style: collapsed
+        ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
+        : { flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' },
+    }, dataIncompleteMessage(rawErrs)),
+    narrow && span({ 'aria-hidden': true, style: { flexShrink: 0, fontSize: 10 } }, expanded ? '▴' : '▾'),
     h('button', {
-      onClick: () => setDismissed(true),
+      onClick: e => { e.stopPropagation(); setDismissed(true); },
       style: { marginLeft: 'auto', background: 'none', border: 'none', color: fg, cursor: 'pointer', fontSize: 13, lineHeight: 1 },
       title: 'Dismiss (the failures stay in mfDataErrors())',
     }, '✕')
@@ -1663,7 +1731,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
                     sessionBanner, onClearSession, userRole, onOpenAdmin, perm, seesPanel,
                     betaMode, onToggleBeta, devStripOn, onToggleDevStrip, accessibleLocs,
                     realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
-                    viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel}) {
+                    viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel, canSeeDevDetail=false}) {
   const today = new Date();
   const [isMb, setIsMb] = React.useState(()=>window.innerWidth<768);
   React.useEffect(()=>{
@@ -1712,7 +1780,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
 
   return h(React.Fragment, null,
     h(SupabaseDownBanner),
-    h(DataErrorBanner),
+    h(DataErrorBanner, { canSeeDevDetail }),
     h(AnnouncementBanner, { userRole, accessibleLocs }),
     h(UpdateAvailableBanner),
     canViewAsRole && h(ViewAsBanner, { viewAsRole, viewAsRoleOptions, viewAsScope, viewAsScopeOptions, onExit: () => onChangeViewAsRole && onChangeViewAsRole(null) }),
@@ -1721,8 +1789,17 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
     // already uses) and the per-device toggle, never the toggle alone -- a stale localStorage
     // value from a prior admin session on a shared device must never show this to a lesser role.
     canViewAsRole && devStripOn && h(DeveloperStrip, { ds, sessionBanner, onClearSession }),
-    div({style:{height:44,background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
-    display:'flex',alignItems:'center',padding:'0 8px',gap:isMb?4:12,flexShrink:0}},
+    // Phone layout (card 11, 2026-12-15): at <768px the bar WRAPS to two rows instead of running
+    // one 44px row past the screen edge. Measured at 390px: hamburger + SAGE + Log + All/OK/FL +
+    // date picker + bell + settings + account = ~520px of buttons, so the account circle ("F")
+    // sat at x=487-513 inside the right group's own horizontal scroll -- present in the DOM, off
+    // the screen, and the one control every user needs to sign out. Row 1 is identity/navigation
+    // (hamburger, title, bell, settings, account -- always pinned, always fully visible); row 2 is
+    // the working controls (SAGE, Log, scope pills, date range), which wrap further rather than
+    // scroll. Desktop/tablet (>=768px) is byte-identical to before: one 44px row.
+    div({'data-app-topbar':true,style:{...(isMb?{minHeight:44,flexWrap:'wrap',rowGap:2,padding:'3px 8px'}:{height:44,padding:'0 8px'}),
+    background:'var(--surf)',borderBottom:'.5px solid var(--bdr)',
+    display:'flex',alignItems:'center',gap:isMb?4:12,flexShrink:0}},
 
     // Hamburger (mobile only)
     isMb&&btn({className:'btn btn-sm',style:{fontSize:'16px',padding:'3px 9px',flexShrink:0},
@@ -1736,7 +1813,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
     // bar's height (room none of its siblings have) or force the title down to illegibly small to
     // stay one line, for a label that already reads clearly as-is. Same reasoning the AAG 2nd
     // pass recorded for not forcing PageTitle onto a shape that doesn't fit it.
-    div({style:{display:'flex',alignItems:'center',gap:10,flex:1,minWidth:0}},
+    div({'data-topbar-title':true,style:{display:'flex',alignItems:'center',gap:10,flex:1,minWidth:0,...(isMb?{order:1}:{})}},
       div({style:{fontSize:'13px',fontWeight:700,color:'var(--amber)',
         whiteSpace:'nowrap',letterSpacing:'-.2px',overflow:'hidden',textOverflow:'ellipsis'}},viewTitle),
       !isMb&&div({style:{display:'flex',alignItems:'center',gap:4,fontSize:'10px',color:'var(--text3)'}},'·'),
@@ -1763,7 +1840,12 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
     // and setting only overflowX without it would silently compute the Y axis as 'auto' too (the
     // same regression #1596 fixed for PanelChrome's band 3), clipping those dropdowns into a tiny
     // box instead of letting them overlay the page below the bar.
-    div({style:{display:'flex',alignItems:'center',gap:2,minWidth:0,overflowX:'auto',overflowY:'visible',WebkitOverflowScrolling:'touch'}},
+    // On a phone this wrapper dissolves (display:contents) and its two child groups become flex
+    // items of the wrapping bar above -- the account group on row 1 (order 2), the working
+    // controls on row 2 (order 3, full width). Off a phone it is the same scrollable flex row it
+    // always was and both groups dissolve into it, so every existing selector/ordering holds.
+    div({style:isMb?{display:'contents'}:{display:'flex',alignItems:'center',gap:2,minWidth:0,overflowX:'auto',overflowY:'visible',WebkitOverflowScrolling:'touch'}},
+    div({'data-topbar-group':'controls',style:isMb?{order:3,flex:'1 1 100%',display:'flex',alignItems:'center',flexWrap:'wrap',gap:4,minWidth:0}:{display:'contents'}},
       // Standalone "🔍 Search" topbar button RETIRED (topbar/status-strip audit, 2026-12-08) --
       // Ctrl/⌘K (AppSidebar's own global keydown listener, unaffected by this removal) is now
       // the SOLE remaining trigger for the command palette. The one real gap this creates: with
@@ -1846,6 +1928,8 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
           zIndex:90}},loadMsg),
         document.body,
       ),
+    ),
+    div({'data-topbar-group':'account',style:isMb?{order:2,display:'flex',alignItems:'center',gap:2,flexShrink:0}:{display:'contents'}},
       // Count-completion notification bell (dispatch #209) — glanceable from anywhere, same
       // "persistent, always one tap away" placement as SAGE above (Pre-Brief, formerly
       // mentioned here too, was retired in the 2026-12-08 topbar audit).
@@ -1872,6 +1956,7 @@ function AppTopbar({view, routePanel, selStore, stores, ds, settings, dateRange,
         realUserRole, canViewAsRole, viewAsRole, onChangeViewAsRole, viewAsRoleOptions,
         viewAsScope, onChangeViewAsScope, viewAsScopeOptions, viewAsScopeLabel,
         devStripOn, onToggleDevStrip})
+    )
     )
   ));
 }

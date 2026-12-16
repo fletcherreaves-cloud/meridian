@@ -7,7 +7,39 @@ export const escapeHtml = s => (s == null ? '' : String(s))
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-export const f$   = n => '$' + Math.round(n || 0).toLocaleString();
+// f$ -- whole dollars, null/undefined -> $0. Card 12 (2026-12-15 "third check"): a negative used
+// to render "$-1,234" (the minus AFTER the dollar sign, a reading no accountant writes); it now
+// renders "-$1,234" like every other money format here. Positive values are byte-identical to
+// before. `en-US` pinned so the thousands separator can never vary with the runtime's locale.
+export const f$   = n => {
+  const v = n || 0;
+  const r = Math.round(Math.abs(v)); // round the magnitude: -1234.5 -> -$1,235, same as +1234.5 -> $1,235
+  return (v < 0 && r !== 0 ? '-$' : '$') + r.toLocaleString('en-US');
+};
+
+// fmtMoney -- THE shared dollar formatter (card 12, 2026-12-15 "third check"). The owner saw one
+// screen print "($14480.73)" (brackets, no thousands separator, cents) beside "$1,966,602"
+// (commas, whole dollars). One rule for every dollar figure:
+//   - thousands separators always, never "$14480.73"
+//   - a real minus sign in front of the "$" ("-$14,481"), never parentheses
+//   - whole dollars once the figure reaches $1,000; BELOW $1,000 the cents are kept, because at
+//     that size they are information (a $8.55 over/short is not "$9") -- cents:'auto', the default
+//   - cents:'never' = always whole dollars (what f$ does, plus '—' for a missing value);
+//     cents:'always' = always 2 decimals (a unit price or hourly rate where cents ARE the number)
+//   - null / undefined / NaN -> '—' (a missing figure is not "$0"); `blank` overrides the glyph
+//   - a value that ROUNDS to zero never prints "-$0" / "-$0.00"
+// Percent formatting is deliberately NOT folded in here: a panel's % precision (1 vs 2 dp, the
+// signed fPct delta) is a per-metric decision, so fP/fPct stay as the percent helpers.
+export const fmtMoney = (n, { cents = 'auto', blank = '—' } = {}) => {
+  if (n == null || n === '' || !Number.isFinite(Number(n))) return blank;
+  const v = Number(n);
+  const abs = Math.abs(v);
+  // 'auto' decides on the ROUNDED magnitude, so $999.996 (which prints as 1,000) is whole dollars, not "$1,000.00"
+  const dp = cents === 'always' ? 2 : cents === 'never' ? 0 : (Math.round(abs * 100) / 100 >= 1000 ? 0 : 2);
+  const body = abs.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  const rounded = Number(abs.toFixed(dp));
+  return (v < 0 && rounded !== 0 ? '-$' : '$') + body;
+};
 
 // Item 5, UI/UX review 2026-12-15: one shared compact-$ abbreviation rule, so a K/M figure
 // reads consistently wherever it's used instead of each call site rolling its own

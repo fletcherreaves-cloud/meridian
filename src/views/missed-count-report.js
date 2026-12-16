@@ -25,6 +25,7 @@ import { DIGEST_CLASS_ORDER, DIGEST_CLASS_LABELS } from '../engine/eom-digest.js
 import { groupRowsByLocationThenKey } from './eom-report-grouping.js';
 import { openPrintWindow } from './eom-supervisor.js';
 import { loadInvCountSessions } from '../lib/supabase.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const { useState, useMemo, useCallback, useEffect, useRef } = React;
 const h = React.createElement;
@@ -33,7 +34,7 @@ const span = (p, ...c) => h('span', p, ...c);
 const btn = (p, ...c) => h('button', p, ...c);
 const CLASS_FILTER_KEY = 'mf_missed_count_classes';
 const unpad = l => String(l || '').replace(/^0+/, '') || String(l || '');
-const money = v => (v == null || isNaN(v)) ? '—' : '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
+const money = v => fmtMoney(v, { cents: 'never' });
 const fmtD = iso => { if (!iso) return '—'; const d = new Date(iso + 'T00:00:00'); return isNaN(d) ? iso : d.toLocaleDateString([], { month: 'short', day: 'numeric' }); };
 
 function groupByLoc(onHandRows) {

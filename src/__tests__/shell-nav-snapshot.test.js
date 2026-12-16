@@ -40,6 +40,10 @@ function renderNavTexts(permFn) {
     settings: { districtName: 'Test', navStyle: 'classic' }, onOpenModal: () => {}, onLoadFiles: () => {},
     onSaveSession: () => {}, onRestoreSession: () => {}, loadMsg: '', perm: permFn || (() => true),
     betaMode: false, panelVis: {}, initialCollapsed: false,
+    // Card 10 (2026-12-15): the footer's 'v<version>' line is admin/developer-only now. This file
+    // snapshots the admin/developer chrome (it ends in 'v—'); a non-admin's footer has no version
+    // line and is asserted in dispatch-third-check-card10-dev-detail-2026-12-15.test.js.
+    canSeeDevDetail: true,
   };
   const html = ReactDOMServer.renderToStaticMarkup(h(AppSidebar, props));
   return html.replace(/<[^>]+>/g, '|').split('|')

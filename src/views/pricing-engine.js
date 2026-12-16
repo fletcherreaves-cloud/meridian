@@ -38,6 +38,7 @@ import {
   ensureLazyFillWide, isLazyFillWidePending, isLazyFillWideError, isLazyFillWideLoaded,
 } from '../engine/metric-source.js';
 import { streamByKey, severityColor } from '../engine/stream-freshness.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -50,8 +51,8 @@ const tr = (p, ...c) => h('tr', p, ...c);
 const th = (p, ...c) => h('th', p, ...c);
 const td = (p, ...c) => h('td', p, ...c);
 
-const f$2  = n => (n == null ? '—' : (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(2));
-const f$0  = n => (n == null ? '—' : '$' + Math.round(n).toLocaleString());
+const f$2  = n => fmtMoney(n, { cents: 'always' });
+const f$0  = n => fmtMoney(n, { cents: 'never' });
 const fPc  = n => (n == null ? '—' : (n * 100).toFixed(1) + '%');
 const fN0  = n => (n == null ? '—' : Math.round(n).toLocaleString());
 const TH_CELL = { textAlign: 'left', padding: '4px 8px', color: 'var(--text3)', fontWeight: 700, fontSize: 9 };

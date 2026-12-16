@@ -47,6 +47,10 @@ function mountSidebar(overrides = {}) {
       settings: { districtName: 'Test' }, onOpenModal: () => {}, onLoadFiles: () => {},
       onSaveSession: () => {}, onRestoreSession: () => {}, loadMsg: '', perm: () => true,
       betaMode: false, panelVis: {}, initialCollapsed: false,
+      // Card 10 (2026-12-15): the red/yellow/green startup read + "Slow load" labels are now
+      // admin/developer-only, so this file (which tests THAT read) mounts as one. What a non-admin
+      // sees instead is asserted in dispatch-third-check-card10-dev-detail-2026-12-15.test.js.
+      canSeeDevDetail: true,
       ...overrides,
     }));
   });
@@ -59,7 +63,7 @@ function footerDot() {
   return footer.firstElementChild;
 }
 
-describe('Sidebar footer health dot — red/yellow/green for every role (2026-12-09)', () => {
+describe('Sidebar footer health dot — red/yellow/green (2026-12-09; admin/developer-only since 2026-12-15, card 10)', () => {
   it('shows green and "Data loaded" when no measurement has settled yet but data IS loaded', () => {
     mockState.summary = null;
     mountSidebar({ ds: { loaded: true } });

@@ -17,6 +17,7 @@ import { loadDailySalesForStore, loadHourlySalesForStore, loadQuarterHourSalesFo
 import { projectLaunchPlan, blendHourlyShapes, splitDayAcrossHours, blendQuarterHourShapes, splitDayAcrossQuarterHours, DEEP_OVERNIGHT_QTR_SLOTS, dowShapeFor } from '../engine/new-store-ramp.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
 import { InfoIcon } from '../engine/forecast.js';
+import { fmtMoney as sharedFmtMoney } from '../utils/fmt.js';
 
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
@@ -51,7 +52,7 @@ const DOW_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 function dowOf(dateStr) {
   return DOW_LABELS[new Date(dateStr + 'T12:00:00Z').getUTCDay()];
 }
-const fmtMoney = (n) => (n == null ? '—' : '$' + Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 }));
+const fmtMoney = (n) => sharedFmtMoney(n, { cents: 'never' });
 
 // hour_slot is the END of the hour block ('06:00' = the 5am-6am block), running '05:00'->'28:00'
 // across the 4am business day -- same convention CLAUDE.md/metric-source.js document elsewhere.
