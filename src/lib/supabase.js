@@ -10499,6 +10499,24 @@ export async function loadPendingInvites() {
   }));
 }
 
+// Removes STAGED invites by email -- individually or in bulk (owner ask, 2026-12-16, Time Off > Invite Status). Only ever deletes
+// rows that are still un-consumed (consumed_at IS NULL): a consumed row is the record that an account was created from it, and
+// stays. Removing a staged row discards the role / store access / grant staged for that email; the person is NOT emailed or
+// notified, and if they later sign in they get the default (no-access) profile. RLS ("pending_invites: admin all") limits this to
+// admin/owner -- anyone else gets {removed:0, error}. Returns {removed, error}.
+export async function deletePendingInvites(emails) {
+  if (!supabase) return { removed: 0, error: 'Not connected' };
+  const list = [...new Set((emails || []).map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+  if (!list.length) return { removed: 0, error: null };
+  let removed = 0;
+  for (let i = 0; i < list.length; i += 100) {
+    const { data, error } = await supabase.from('pending_invites').delete().in('email', list.slice(i, i + 100)).is('consumed_at', null).select('email');
+    if (error) return { removed, error: error.message };
+    removed += (data || []).length;
+  }
+  return { removed, error: null };
+}
+
 // Marks a pending_invites row as actually emailed -- see schema-pending-invites-invited-at-
 // 2026-12-08.sql's header for why this can't be a trigger (no server-side signal exists for "an
 // invite email was sent," only the client's own signInWithOtp() response). Best-effort: never

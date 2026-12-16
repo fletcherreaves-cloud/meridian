@@ -36,7 +36,7 @@ import {
   loadTimeOffAuditLog, undoTimeOffDenial, loadOrgEmailDirectory, saveOrgEmailDirectoryEntry,
   loadTimeOffIdentityLinks, linkTimeOffIdentity, undoTimeOffIdentityLink, loadTimeOffLastLogins,
   loadTimeOffBenefitTiers, saveTimeOffBenefitTier, deleteTimeOffBenefitTier,
-  saveFeatureRequest, stagePendingInvite, loadPendingInvites, loadQsrPayPeriods,
+  saveFeatureRequest, stagePendingInvite, loadPendingInvites, deletePendingInvites, loadQsrPayPeriods,
   loadQsrGeidLinks, loadQsrPayPeriodHistoryForGeids,
   hasTimeOffPin, setTimeOffPin, verifyTimeOffPin, adminForceRelogin,
   loadTimeOffAnnouncements, createTimeOffAnnouncement, setTimeOffAnnouncementActive, loadTimeOffAnnouncementReadStats,
@@ -5624,7 +5624,7 @@ export function AdminReportsTab({ balances, policies, roster, me, requests = [],
     }),
     section === 'denials' && h(AdminDenialsTab, { requests, roster, nameOf, policies, onChanged, onOpenPerson }),
     section === 'sync' && h(AdminSyncTab, { roster, accountStatus, dismissals, identityLinks, statusChanges, onChanged, onOpenPerson }),
-    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson }),
+    section === 'invites' && h(AdminInviteStatusTab, { report: inviteReport, onOpenPerson, canRemove: ['admin', 'owner'].includes(me?.role), onChanged }),
     section === 'payroll' && h(AdminPayrollEntryTab, { requests, nameOf, storeLabelOf, policies, profileRosterDates, benefitTiers, roster }),
     section === 'audit' && h(AdminAuditLogTab, { roster, nameOf, storeLabelOf, onOpenPerson }),
     section === 'adminactions' && h(AdminActionAuditTab, {
@@ -6662,11 +6662,14 @@ const _INVITE_STATUS_LABEL = {
   accepted: 'Accepted', stale: 'Overdue', pending: 'Invited', not_sent: 'Not sent yet', no_record: 'No invite record',
 };
 const _INVITE_STATUS_TONE = { accepted: 'good', stale: 'crit', pending: 'warn', not_sent: 'muted', no_record: 'muted' };
-const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr';
+const _INVITE_COLS = '2fr 1.1fr 1.1fr 1.1fr .9fr 1fr';
 // One row, factored out of the main component below purely to keep the JSX-as-function-calls
 // nesting shallow enough to read (and to get its parens right) -- same reasoning AdminAuditLogTab's
 // own per-row rendering keeps a named local var for `expanded`/`fieldDiff` rather than inlining.
-function _inviteRow(r, idx, isLast, onOpenPerson) {
+// A staged invite = an un-accepted pending_invites record (never emailed, emailed-not-yet-accepted, or overdue). Accepted rows and
+// "no invite record" rows have nothing staged to remove.
+const _isStaged = (r) => !!r.hasInviteRecord && !r.acceptedAt;
+function _inviteRow(r, idx, isLast, onOpenPerson, removal = null) {
   const who = r.profileId
     ? btn({
         onClick: () => onOpenPerson && onOpenPerson(r.profileId), type: 'button',
@@ -6696,10 +6699,38 @@ function _inviteRow(r, idx, isLast, onOpenPerson) {
     span({ style: { fontSize: 11.5, color: 'var(--text2)' } }, r.acceptedAt ? fmtDate(String(r.acceptedAt).slice(0, 10)) : '—'),
     span({ style: { fontSize: 11.5, color: 'var(--text2)' }, title: r.lastLogin ? new Date(r.lastLogin).toLocaleString() : undefined }, fmtLastLogin(r.lastLogin)),
     statusCell,
+    removal && _isStaged(r)
+      ? (removal.confirmEmail === r.email
+          ? div({ style: { display: 'flex', gap: 4, flexWrap: 'wrap' } },
+              btn({ type: 'button', disabled: removal.busy, onClick: () => removal.onRemoveOne(r.email), 'aria-label': `Confirm remove staged invite for ${r.email}`,
+                style: { padding: '4px 8px', borderRadius: 6, border: '1px solid var(--crit)', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 11, cursor: removal.busy ? 'default' : 'pointer' } }, 'Remove'),
+              btn({ type: 'button', onClick: () => removal.setConfirmEmail(null),
+                style: { padding: '4px 8px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Keep'))
+          : btn({ type: 'button', onClick: () => removal.setConfirmEmail(r.email), 'aria-label': `Remove staged invite for ${r.email}`,
+              style: { padding: '4px 10px', borderRadius: 6, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--crit)', fontWeight: 700, fontSize: 11, cursor: 'pointer' } }, 'Remove'))
+      : span(null, ''),
   );
 }
-function AdminInviteStatusTab({ report, onOpenPerson }) {
+function AdminInviteStatusTab({ report, onOpenPerson, canRemove = false, onChanged }) {
   const [statusFilter, setStatusFilter] = useState(null); // null = all
+  // Removing staged invites (owner ask, 2026-12-16): one at a time (inline Remove / Keep on the row) or every staged-not-sent invite at
+  // once (a confirm bar). Both confirm in the page, never a native dialog. Only un-accepted pending_invites rows are ever touched.
+  const [confirmEmail, setConfirmEmail] = useState(null);
+  const [confirmAll, setConfirmAll] = useState(false);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const [removeMsg, setRemoveMsg] = useState(null); // { ok, text }
+  async function runRemove(emails, label) {
+    setRemoveBusy(true); setRemoveMsg(null);
+    try {
+      const res = await deletePendingInvites(emails);
+      if (res.error) setRemoveMsg({ ok: false, text: `Could not remove ${label}: ${res.error}${res.removed ? ` (${res.removed} removed before the error)` : ''}` });
+      else setRemoveMsg({ ok: true, text: res.removed ? `Removed ${res.removed} staged invite${res.removed === 1 ? '' : 's'}.` : 'Nothing was removed: those invites are no longer staged.' });
+      setConfirmEmail(null); setConfirmAll(false);
+      if (onChanged) await onChanged();
+    } finally { setRemoveBusy(false); }
+  }
+  const notSentEmails = report.rows.filter(r => r.status === 'not_sent').map(r => r.email);
+  const removal = canRemove ? { confirmEmail, setConfirmEmail, busy: removeBusy, onRemoveOne: (email) => runRemove([email], email) } : null;
   const [search, setSearch] = useState('');
   // CSV/PDF export (item 1, Rowan's reports-scoping pass, owner-approved 2026-12-13: "Yes to the
   // csv and pdf. On all.") -- exports the FULL report (every status), same "export isn't bound to
@@ -6760,13 +6791,13 @@ function AdminInviteStatusTab({ report, onOpenPerson }) {
       display: 'grid', gridTemplateColumns: _INVITE_COLS, gap: 12, padding: '8px 14px', borderBottom: '.5px solid var(--bdr)', minWidth: 720,
       fontSize: 10, fontWeight: 700, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em',
     },
-  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'));
+  }, span(null, 'Name / email'), span(null, 'Invited'), span(null, 'Accepted'), span(null, 'Last login'), span(null, 'Status'), span(null, ''));
   const listBody = !rows.length
     ? div({ style: { padding: '24px 14px', textAlign: 'center', fontSize: 12, color: 'var(--text3)' } },
         report.rows.length ? 'No invites match these filters.' : 'No invites staged yet.')
     : card(div({ style: { overflowX: 'auto', overflowY: 'hidden' } },
         headerRow,
-        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson)),
+        rows.map((r, idx) => _inviteRow(r, idx, idx === rows.length - 1, onOpenPerson, removal)),
       ));
   return div({ style: { display: 'flex', flexDirection: 'column', gap: 16 } },
     div({ style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
@@ -6777,9 +6808,21 @@ function AdminInviteStatusTab({ report, onOpenPerson }) {
         btn({ onClick: doExportCsv,
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap' } },
           '⬇ Export CSV'),
+        canRemove && notSentEmails.length ? btn({ type: 'button', onClick: () => setConfirmAll(true), disabled: removeBusy || confirmAll,
+          style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--crit)', background: 'transparent', color: 'var(--crit)', cursor: 'pointer', fontWeight: 700, fontSize: 12.5 } },
+          `Remove all staged, not sent (${notSentEmails.length})`) : null,
         btn({ onClick: doExportPdf, disabled: pdfStatus === 'busy',
           style: { padding: '9px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text)', cursor: pdfStatus === 'busy' ? 'default' : 'pointer', fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', opacity: pdfStatus === 'busy' ? .6 : 1 } },
           pdfStatus === 'busy' ? 'Generating PDF…' : '⬇ PDF'))),
+    confirmAll ? card(div({ role: 'alert', style: { padding: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderLeft: '3px solid var(--crit)' } },
+      div({ style: { flex: 1, minWidth: 220, fontSize: 12.5, color: 'var(--text)' } },
+        `Remove ${notSentEmails.length} staged invite${notSentEmails.length === 1 ? '' : 's'}? Nobody has been emailed. This discards the role and store access staged for each address, and it cannot be undone (stage them again to restore).`),
+      btn({ type: 'button', disabled: removeBusy, onClick: () => runRemove(notSentEmails, 'the staged invites'),
+        style: { padding: '8px 14px', borderRadius: 8, border: '1px solid var(--crit)', background: 'var(--crit)', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: removeBusy ? 'default' : 'pointer' } },
+        removeBusy ? 'Removing…' : `Yes, remove ${notSentEmails.length}`),
+      btn({ type: 'button', disabled: removeBusy, onClick: () => setConfirmAll(false),
+        style: { padding: '8px 14px', borderRadius: 8, border: '.5px solid var(--bdr)', background: 'transparent', color: 'var(--text2)', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' } }, 'Keep them'))) : null,
+    removeMsg ? div({ role: 'status', style: { fontSize: 12.5, fontWeight: 600, color: removeMsg.ok ? 'var(--good, #2e7d32)' : 'var(--crit)' } }, removeMsg.text) : null,
     filterBar,
     listBody,
   );
