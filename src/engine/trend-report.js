@@ -152,7 +152,7 @@ export function fobSnapshotPeriod(ds, locs, range) {
   for (const loc of list) {
     // Freshest as-of first; ties prefer a snapshot carrying its own base. If the freshest fails its
     // base check, the next-freshest valid one is used (a bad newest row must not hide a good older one).
-    // A store that CLOSED inside the period (18213, closed 2026-11-10) has no month-end count of its own in the files we hold: the
+    // A store that CLOSED inside the period (18213, closed 2026-11-10) has no month-end count of its own in the database yet (a November re-export or a one-store FOB backfill would load it): the
     // mid-month snapshot (qsr_fob Nov 17: -$4,380 unexplained, -7.0%) is superseded by a final count the owner's report shows as about
     // +5%, and the one stored Operations Report export that lists it (Dec 1) still carries the pre-final -2.7%. Using either drags
     // Nov Combined to 3.93 against the owner's 3.99. So such a store contributes only a snapshot dated on/after the period's end, and

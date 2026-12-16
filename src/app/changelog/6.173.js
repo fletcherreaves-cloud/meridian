@@ -11,7 +11,6 @@ export default {version:'6.173', date:'2026-12-16', headline:'Performance Trends
   + 'A store that closed mid-month contributes only a snapshot dated on or after the month end, because its mid-month snapshot (-7%) is not its final count.',
   'Parser fix: the Controls and FOB parsers mishandled the closed store\'s decorated Loc cell ("18213 (Closed) (18213)"): Controls dropped it and FOB turned it into '
   + 'a made-up store number. Both now read it as the store. The stored December 1 export carries 30 daily Controls rows and one FOB row for that store.',
-  'What still differs from the owner\'s table: November FOB Combined by 0.01 (the closed store\'s final count; its November end count was never keyed, so no '
-  + 'file we hold has it) and five Labor cells by 0.01 point each. See memory/finding-trends-labor-fob-sources-2026-12-16.md for the source inventory and the exact '
+  'What still differs from the owner\'s table: November FOB Combined by 0.01 (the closed store\'s final count; its November end count is not in our database yet; a November re-export or a one-store FOB backfill loads it) and five Labor cells by 0.01 point each. See memory/finding-trends-labor-fob-sources-2026-12-16.md for the source inventory and the exact '
   + 'refresh that would close them.',
 ]};

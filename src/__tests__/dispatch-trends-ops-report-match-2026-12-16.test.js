@@ -91,7 +91,7 @@ describe('Labor % and FOB % against the owner\'s table', () => {
       expect(Math.abs(p2(r.laborPct) - OWNER_RATES[title][i][0]), `${title} ${r.label} labor ${p2(r.laborPct)}`).toBeLessThanOrEqual(0.011);
     });
   });
-  it('FOB: 11 of 12 exact -- every month except Nov Combined (3.98 vs 3.99: the closed store\'s final count is not in any file we hold)', () => {
+  it('FOB: 11 of 12 exact -- every month except Nov Combined (3.98 vs 3.99: the closed store\'s final count is not in our database yet; a November re-export or a one-store FOB backfill loads it, see the memory file)', () => {
     for (const title of Object.keys(OWNER_RATES)) rateRows(title).forEach((r, i) => {
       if (title === 'Combined' && i === 2) { expect(p2(r.fobPct)).toBe(3.98); return; }
       expect(p2(r.fobPct), `${title} ${r.label} FOB`).toBe(OWNER_RATES[title][i][1]);
@@ -102,6 +102,27 @@ describe('Labor % and FOB % against the owner\'s table', () => {
     expect(p2(rows[3].fobPct)).not.toBe(3.66);
     expect(p2(rateRows('Combined')[3].fobPct)).toBe(3.66);
     expect(p2(rateRows('Combined')[3].laborPct)).toBe(21.03);
+  });
+});
+
+describe('store set (owner: "November 18213 closed, so 28 stores org wide and 21 for OK ... December, drop 18213 ... Sep and Oct make sure 44689 not showing")', () => {
+  it('Combined 27 / 27 / 28 / 27 and Oklahoma 20 / 20 / 21 / 20 stores trading in Sep / Oct / Nov / Dec', () => {
+    expect(scopeRows('Combined').map(r => r.storeCount)).toEqual([27, 27, 28, 27]);
+    expect(scopeRows('Oklahoma').map(r => r.storeCount)).toEqual([20, 20, 21, 20]);
+  });
+  it('44689 (Lindsay, opened 2026-11-16) is not part of Sep or Oct; 18213 is in Nov (traded Nov 1-10) and out of Dec', () => {
+    const comb = scopeRows('Combined');
+    expect(comb[0].salesComp.noLyLocs).not.toContain('44689');
+    expect(comb[1].salesComp.noLyLocs).not.toContain('44689');
+    expect(comb[2].salesComp.noLyLocs).toContain('44689');
+    // 18213 trades Nov 1-10 (in the November all-stores total) and has no December row of any kind.
+    expect(comb[2].salesComp.all).toBeTruthy();
+    expect(comb[3].salesComp.noCurLocs).not.toContain('18213');
+  });
+  it('18213 IN November moves the Combined comp (3.80% without it) -- so "included" is verified, not assumed', () => {
+    const without = computeScopeSummary({}, DAR, ACTIVE, PERIODS, { closedLocs: [], settled: SETTLED });
+    expect(strip(without[2].salesPct)).toBe('3.80%');
+    expect(strip(scopeRows('Combined')[2].salesPct)).toBe('2.42%');
   });
 });
 
