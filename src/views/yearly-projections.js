@@ -25,6 +25,7 @@ import { printHtml } from '../utils/print-html.js';
 import { applyCategoryConfig } from '../engine/target-field-config.js';
 import { TargetFieldConfigEditor } from '../components/TargetFieldConfigEditor.js';
 import { PERFORMER_METRICS } from '../engine/top-bottom-performers.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 // Dispatch #147 -- ExportDropdown lives in store-dash.js, a 145 KB module this panel would
 // otherwise drag into its own chunk on every open. React.lazy defers the actual import() to
@@ -166,7 +167,7 @@ const ALL_LOCS = lazyRoster(() => activeStoreLocs());
 const FL_LOCS = new Set(ALL_LOCS.filter(l => getStoreOrg(l) === 'emerald'));
 const locNum = s => { const n = parseInt(s, 10); return Number.isNaN(n) ? String(s == null ? '' : s) : String(n); };
 const storeNm = l => STORE_NAMES[locNum(l)] || locNum(l);
-const money = v => v == null || Number.isNaN(v) ? '—' : '$' + Math.round(v).toLocaleString();
+const money = v => fmtMoney(v, { cents: 'never' });
 const pctFmt = v => v == null || Number.isNaN(v) ? '—' : (v >= 0 ? '' : '') + v.toFixed(2) + '%';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 

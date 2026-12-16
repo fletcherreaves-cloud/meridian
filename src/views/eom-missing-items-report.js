@@ -28,12 +28,13 @@ import * as React from 'react';
 import { DIGEST_CLASS_LABELS } from '../engine/eom-digest.js';
 import { openPrintWindow } from './eom-supervisor.js';
 import { groupRowsByLocationThenKey } from './eom-report-grouping.js';
+import { fmtMoney } from '../utils/fmt.js';
 
 const { useState, useCallback } = React;
 const h = React.createElement;
 const div = (p, ...c) => h('div', p, ...c);
 const span = (p, ...c) => h('span', p, ...c);
-const money = v => (v == null || isNaN(v)) ? '—' : '$' + Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
+const money = v => fmtMoney(v, { cents: 'never' });
 const fmtDate = d => {
   const dt = d instanceof Date ? d : new Date(d);
   return isNaN(dt) ? '—' : dt.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });

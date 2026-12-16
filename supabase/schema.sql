@@ -902,6 +902,7 @@ create table if not exists public.monthly_targets (
   op_supply_target  float,                   -- Op Supply Target ($)
   fob_bonus_base_pct float,                  -- Bonus Food Over Base Target
   data_source       text,                    -- null = real upload; else a reconstruction tag (see schema-monthly-targets-data-source-flag.sql)
+  source            text not null default 'upload' check (source in ('upload','smart_targets')), -- who wrote the row (see schema-targets-source-audit-2026-12-16.sql)
   -- Audit
   updated_at        timestamptz default now(),
   updated_by        uuid references public.profiles(id),

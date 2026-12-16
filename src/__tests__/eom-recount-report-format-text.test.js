@@ -31,7 +31,7 @@ describe('formatRecountImpactText', () => {
     expect(text).toContain('Rest. #5985 (OK)');
     expect(text).toContain('Rest. #3708 (FL)');
     expect((text.match(/Hurt: moved further from expected usage/g) || []).length).toBe(2); // once per group, covering 2 items total
-    expect(text).toContain('Beef Patty (Food, $-50 → $5)');
+    expect(text).toContain('Beef Patty (Food, -$50 → $5)');
   });
 
   it('includes an optional Cross-Store Inconsistency section when crossStore rows are provided', () => {
@@ -41,8 +41,8 @@ describe('formatRecountImpactText', () => {
     }];
     const text = formatRecountImpactText(ROWS, crossStore, { period: '2026-08', scopeLabel: 'MCDOK' });
     expect(text).toContain('⚠ Cross-Store Inconsistency — 1 item');
-    expect(text).toContain('Beef Patty — 2 stores, 1 helped ($50), 1 hurt ($-30)');
-    expect(text).toContain('Rest. #5985: $-50 → $5 (helping)');
+    expect(text).toContain('Beef Patty — 2 stores, 1 helped ($50), 1 hurt (-$30)');
+    expect(text).toContain('Rest. #5985: -$50 → $5 (helping)');
   });
 
   it('omits the cross-store section when none is provided', () => {

@@ -4,6 +4,7 @@ import { Chart } from 'chart.js/auto';
 import { addD, addDR, dKey, fmtDI, sodOf } from '../utils/date.js';
 import { businessDate } from '../engine/swing-feed.js';
 import { DEFAULT_TARGETS, DOW_BASE, STORE_COORDS, STORE_NAMES, sName, sNameC, EVENT_TYPES, INV_ORG_COORDS, supervisorOf, supervisorGroups, getStoreOrg, operatorOf, activeStoreLocs } from '../constants.js';
+import { storeTownState } from '../engine/locality.js';
 import { buildGroupSections, summarizeGroup, addLocationGroup, updateLocationGroup, removeLocationGroup } from '../engine/location-groups.js';
 import { LocationGroupPicker } from '../components/LocationGroupPicker.js';
 import { InfoIcon, fetchWx, getForecastWeather, gcCrossCheck, locRows, _wxCache } from '../engine/forecast.js';
@@ -14,7 +15,7 @@ import { metricAvg, metricRate, metricSeries as _msSeries, ensureLazyFill, ensur
 import { diagnoseMiss, lookupMissEvent, CauseLinks } from '../engine/why.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { reportRender as _traceRender } from '../utils/click-trace.js';
-import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc } from '../utils/fmt.js';
+import { TH, f$, fPct, fP, fN, grade, gLbl, gCol, escapeHtml as esc, fmtCompact$ } from '../utils/fmt.js';
 import { targetBasisLabel } from '../engine/targets-by-date.js';
 import { ymKey, loadTargetsV2, saveTargetsV2, migrateTargetsToV2 } from '../engine/monthly-targets-v2.js';
 import { lastPriceChangeByStore } from '../engine/price-events.js';
@@ -946,7 +947,7 @@ function ForecastTable({weekDays, tgt, ds, loc, settings, store, userEvents}) {
               },'🤖 AI Lookup — What happened on this date?'),
               aiResult.loading&&div({style:{display:'flex',alignItems:'center',gap:6,fontSize:'10px',color:'#a5b4fc'}},
                 span({className:'spinner'}),
-                'Searching for events near '+(STORE_COORDS[loc]?STORE_COORDS[loc].city+', OK':'this area')+' on '+(backtest.worst.date instanceof Date?backtest.worst.date:new Date(backtest.worst.date)).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'…'
+                'Searching for events near '+((storeTownState(loc)||{}).label||'this area')+' on '+(backtest.worst.date instanceof Date?backtest.worst.date:new Date(backtest.worst.date)).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'…'
               ),
               aiResult.text&&div({style:{marginTop:6}},
                 div({style:{display:'flex',alignItems:'center',gap:6,marginBottom:5}},
@@ -2033,7 +2034,7 @@ function StoreCard({store, onSelect, priceChange}) {
     return val>=tgt?'#10b981':val>=tgt*0.95?'#f59e0b':'#ef4444';
   };
 
-  const fmtSales = v => !v ? '—' : v>=1e6?'$'+(v/1e6).toFixed(1)+'M':'$'+(v/1e3).toFixed(1)+'K';
+  const fmtSales = v => !v ? '—' : fmtCompact$(v);
   const vsLY = pSales>0&&pLY>0 ? (pSales-pLY)/pLY : null;
 
   const crits = store.findings.filter(f=>f.t==='crit');
