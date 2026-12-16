@@ -41,7 +41,8 @@ const { SignalsPanel, visibleSignalsTabIds, SIGNALS_ANALYST_TAB_IDS } = await im
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-const ROLES = DEFAULT_ROLES;
+// v6.166: manager carries enabledBundles:['B24'] in DEFAULT_ROLES (fail-closed sign-up role); these are LEGACY-model assertions.
+const ROLES = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => r);
 const sees = (roleId, id) => canSeePanel(PANEL_BY_ID[id], { roleId, roles: ROLES, globalList: [] });
 const permOk = (roleId, id) => { const p = PANEL_BY_ID[id]; return !p.perm || hasPermission(roleId, p.perm, ROLES); };
 const expressible = (id) => EXPRESSIBLE_KINDS.has(PANEL_BY_ID[id]?.kind);

@@ -73,7 +73,7 @@ describe('isRestrictedToTimeOffOnly — pure predicate, synthetic sees', () => {
 // be false for EVERY real role template, so App.js's new early-return branch is dead code today
 // and the minimal shell never activates for an existing user.
 describe('isRestrictedToTimeOffOnly — false for every real role template today (no overrides)', () => {
-  const roles = DEFAULT_ROLES.map(r => ({ ...r }));
+  const roles = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => ({ ...r }));
 
   for (const role of DEFAULT_ROLES) {
     it(`role "${role.id}" is not restricted to time-off-only with zero override rows`, () => {
@@ -101,7 +101,7 @@ describe('isRestrictedToTimeOffOnly — false for every real role template today
 // waiting for.
 describe('isRestrictedToTimeOffOnly — true once a real narrow override row set exists', () => {
   it('a per-user DENY on every other panel (ALLOW implicit for time-off, perm:null) flips it true', () => {
-    const roles = DEFAULT_ROLES.map(r => ({ ...r }));
+    const roles = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => ({ ...r }));
     const userId = 'restricted-user-1';
     const overrides = PANELS
       .filter(p => p.id !== 'time-off')

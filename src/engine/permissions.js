@@ -21,7 +21,7 @@
 // PANELS is imported here (not the other way around — panel-registry.js itself imports nothing)
 // strictly for timeOffLockdownPanelIds()/buildTimeOffOnlyOverrideRows() below, so the "deny every
 // OTHER registered panel" list is derived from the real registry rather than hand-maintained.
-import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
+import { PANELS, PANEL_BY_ID, UNASSIGNED_SIGNUP_ROLE } from '../app/panel-registry.js';
 // The 5-tier default-nav preset (task #88 Stage 2) -- DEFAULT_ROLES below is run through it so the
 // code defaults and an org's persisted Settings -> Roles list (admin.js's "Apply 5-tier preset")
 // resolve through the exact same formula. That module imports only panel-registry.js, never this
@@ -29,10 +29,13 @@ import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { applyTierPreset } from './rbac-tier-preset.js';
 // Panel bundles (Claude role and panel plan, 2026-12-15, cards 2-4): panels are OFF by default; a role
 // sees a panel only when one of its `enabledBundles` holds it. Imports nothing -- no cycle.
-// NOTE: DEFAULT_ROLES deliberately do NOT carry `enabledBundles` -- a role is on the bundle model only
-// when a PERSISTED role says so (the migration script or the "Switch to panel bundles" button write it,
-// from ROLE_DEFAULT_BUNDLES). Otherwise a role appended by mergeMissingDefaultRoles, or the defaults used
-// on a failed org_config fetch, would flip to bundle mode at deploy and break "inert until migrated".
+// NOTE: DEFAULT_ROLES carry NO `enabledBundles` EXCEPT `manager` (['B24'], the Account Setup splash only). A role is on the
+// bundle model only when a PERSISTED role says so (the migration script or the "Switch to panel bundles" button write it, from
+// ROLE_DEFAULT_BUNDLES); otherwise a role appended by mergeMissingDefaultRoles, or the defaults used on a failed org_config
+// fetch, would flip to bundle mode at deploy and break "inert until migrated". `manager` is the one deliberate exception: it is
+// the role of every uninvited sign-up, whose tenant-less profile cannot read org_config at all and therefore runs on exactly
+// these defaults -- it must fail CLOSED (splash only), never onto the legacy ~83-panel manager template. No live profile holds
+// the role today, so nobody loses anything; reconcileSignupRoleBundles (below) applies the same rule to a persisted list.
 import { ROLE_DEFAULT_BUNDLES, isPanelInBundles } from './panel-bundles.js';
 
 const ORG_ROLES_KEY = 'mf_org_roles_v1';
@@ -466,8 +469,8 @@ export const DEFAULT_ROLES = applyTierPreset([
   // signup gets (`profiles.role default 'manager'`), so deleting it is a real lockout risk for
   // anyone still on that default, not a cosmetic choice; it now can't be deleted from the UI,
   // same protection every other system role already has.
-  { id: 'manager',         label: 'Manager',          level: 7, color: '#22c55e', system: true, permissions: MANAGER_PERMS, 
-    description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
+  { id: 'manager',         label: 'Manager',          level: 7, color: '#22c55e', system: true, permissions: MANAGER_PERMS, enabledBundles: ['B24'],  // FAIL CLOSED: a tenant-less sign-up cannot read org_config, so it runs on THIS list -- it must see only the Account Setup splash, never the legacy 83-panel template
+    description: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data).' },
   // office_staff -- owner ask, live, 2026-12-06 (see OFFICE_STAFF_PERMS' own comment above for the
   // judgment-call flag on its permission template). level:7 -- outside the store/district
   // operational ladder entirely (never a staff_assignments target, never a buildDirectReports
@@ -661,10 +664,33 @@ const KNOWN_STALE_VALUES = [
   // review_overrides' RLS rule (role_level(GM) - role_level(caller) >= 2 passed for a brand-new account) and in
   // Time Off's blackout-override picker. Chained after the 6 -> 3 line above so a list still carrying 6 lands on 7.
   { id: 'manager', field: 'level',       from: 3,                   to: 7 },
+  // The description gained the Account Setup sentence (2026-12-15): a saved list still carrying the previous exact text is brought forward.
+  { id: 'manager', field: 'description', from: "Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.",
+    to: "Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data)." },
   { id: 'manager', field: 'system',      from: false,               to: true },
   { id: 'manager', field: 'description', from: undefined,
-    to: 'Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed.' },
+    to: "Default role for new signups -- every account that signs up without being assigned a role lands here automatically. Deleting it would leave those accounts with no valid role, so it can’t be removed. Until an admin assigns a real role and stores, this role sees only the Account Setup page (no Time Off, no data)." },
 ];
+// The new-sign-up role fails CLOSED (v6.166 review). `manager` is the role of every uninvited sign-up, and a sign-up with a NULL
+// tenant cannot read org_config at all, so its role list is whatever the client falls back to. Two persisted shapes would
+// otherwise hand that person real panels, so both are normalized to the Account Setup bundle on every load:
+//   - no `enabledBundles` at all (a list saved before the bundle model): the legacy manager template shows ~83 panels, Time Off
+//     included, and the splash would never render;
+//   - the superseded owner decision "manager = Time Off + Help" (B3 + B16, in either order).
+// A manager an admin DELIBERATELY gave some other bundle list is left alone (this only catches those two exact shapes).
+const SIGNUP_ROLE_ID = 'manager';
+const SIGNUP_BUNDLES = ['B24'];
+export function reconcileSignupRoleBundles(roles) {
+  return roles.map(r => {
+    if (!r || r.id !== SIGNUP_ROLE_ID) return r;
+    const have = r.enabledBundles;
+    // absent, undefined, null, non-array or EMPTY: all grant nothing, which leaves the normal shell (whose Home renders regardless of
+    // panel visibility) in front of an unvetted sign-up -- so they all mean "missing".
+    const missing = !('enabledBundles' in r) || !Array.isArray(have) || have.length === 0;
+    const superseded = Array.isArray(have) && have.length === 2 && have.includes('B3') && have.includes('B16');
+    return (missing || superseded) ? { ...r, enabledBundles: [...SIGNUP_BUNDLES] } : r;
+  });
+}
 export function reconcileKnownStaleValues(roles) {
   return roles.map(r => {
     let next = r;
@@ -717,7 +743,7 @@ export function buildBundleMigration(persisted, { force = false } = {}) {
 // The load-time normalization every persisted role list goes through (getOrgRoles / syncOrgRolesFromSupabase), as
 // one function so the migration script can see a live list exactly the way the app will.
 export function normalizeOrgRoles(list) {
-  return mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(list)))));
+  return reconcileSignupRoleBundles(mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(list))))));
 }
 
 export function getOrgRoles() {
@@ -725,7 +751,7 @@ export function getOrgRoles() {
     const raw = localStorage.getItem(ORG_ROLES_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length) return mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(parsed)))));
+      if (Array.isArray(parsed) && parsed.length) return normalizeOrgRoles(parsed);
     }
   } catch {}
   return DEFAULT_ROLES.map(r => ({ ...r, permissions: { ...r.permissions } }));
@@ -740,7 +766,7 @@ export async function syncOrgRolesFromSupabase(sb) {
   try {
     const { data } = await sb.from('org_config').select('data').eq('key', 'org_roles').maybeSingle();
     if (data?.data && Array.isArray(data.data) && data.data.length) {
-      const merged = mergeMissingRoleDescriptions(mergeMissingPermissionKeys(reconcileKnownStaleValues(reconcileLadderLevels(mergeMissingDefaultRoles(data.data)))));
+      const merged = normalizeOrgRoles(data.data);
       saveOrgRoles(merged);
       return merged;
     }
@@ -850,7 +876,9 @@ export function canManageRole(myRoleId, targetRoleId, roles) {
   if (target.id === UNASSIGNED_SIGNUP_ROLE) return mine.level <= UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL;
   return mine.level < target.level;
 }
-export const UNASSIGNED_SIGNUP_ROLE = 'manager';
+// UNASSIGNED_SIGNUP_ROLE is defined ONCE, in the dependency-free panel-registry.js (this file imports it above); re-exported so
+// existing importers keep working.
+export { UNASSIGNED_SIGNUP_ROLE };
 export const UNASSIGNED_SIGNUP_MANAGER_MAX_LEVEL = 2;
 
 // ── Per-role panel visibility (owner request 2026-11-02 — "role-based panel active/inactive

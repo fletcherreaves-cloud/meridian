@@ -6,6 +6,7 @@
 // qsr_onhand stream (last_counted/last_submitted inside the last-3-days window);
 // FOB comes from the qsr_fob stream (dollar-weighted, MTD). Diagnosis + comms state
 // persist to eom_count_status so the owner can track who was told what.
+import { realLocs } from '../engine/accessible-locs.js';
 import * as React from 'react';
 import { STORE_NAMES, getStoreOrg, supervisorGroups, operatorGroups, DEFAULT_TARGETS, INV_ORG_COORDS } from '../constants.js';
 import { RoutePanelShell, ModalShell } from '../components/ModalShell.js';
@@ -1717,8 +1718,8 @@ export function EOMDashboardPanel({ stores, ds, settings, onClose, initialMode, 
   // location — a multi-store accessible_locs list, or accessibleLocs===null (unrestricted, every
   // profile that has ever existed in production), correctly falls through to the existing
   // multi-store landing so Supervisor/DO/Admin/Owner behavior is unchanged.
-  const singleStoreLoc = (userRole && SINGLE_STORE_ROLES.has(userRole) && Array.isArray(accessibleLocs) && accessibleLocs.length === 1)
-    ? accessibleLocs[0] : null;
+  const singleStoreLoc = (userRole && SINGLE_STORE_ROLES.has(userRole) && Array.isArray(realLocs(accessibleLocs)) && realLocs(accessibleLocs).length === 1)
+    ? realLocs(accessibleLocs)[0] : null;
   const [period, setPeriod] = useState(defaultPeriod());   // early-month → prior month's EOM (still closing)
   // ALL monthly_targets overrides, every period -- `ds.allMonthlyTargets` is already loaded ONCE
   // at the App.js level (App.js:1523) and passed to every panel via `ds`, same source

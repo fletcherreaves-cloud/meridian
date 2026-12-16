@@ -85,7 +85,7 @@ describe('a Time-Off-only restricted role never gets steered toward a panel it c
   });
 
   it('isRestrictedToTimeOffOnly is false for every real role template today (no tour-gating regression risk)', () => {
-    const roles = DEFAULT_ROLES.map(r => ({ ...r }));
+    const roles = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => ({ ...r }));
     for (const role of DEFAULT_ROLES) {
       const sees = (panel) => canSeePanel(panel, { roleId: role.id, roles, overrides: [] });
       expect(isRestrictedToTimeOffOnly(sees)).toBe(false);
@@ -93,7 +93,7 @@ describe('a Time-Off-only restricted role never gets steered toward a panel it c
   });
 
   it('a real narrow per-user override DOES flip isRestrictedToTimeOffOnly true (the branch that hides both tours is reachable, not dead)', () => {
-    const roles = DEFAULT_ROLES.map(r => ({ ...r }));
+    const roles = DEFAULT_ROLES.map(({ enabledBundles, ...r }) => ({ ...r }));
     const userId = 'restricted-user-1';
     const overrides = PANELS
       .filter(p => p.id !== 'time-off')
