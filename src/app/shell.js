@@ -1462,8 +1462,11 @@ export function DataErrorBanner({ canSeeDevDetail = false }) {
   // before the profile/role has resolved (userRole defaults to 'admin' until it does), and the
   // View-as sandbox can change the role afterwards -- redacting on arrival would bake in whatever
   // the role happened to be at that instant. See src/lib/dev-detail.js.
+  // Merged with main's card-9 wording (2026-12-16): the VISIBLE sentence is built from plain-language
+  // source names ("checklist", "drive-thru timer") for everyone -- never a table name -- so it
+  // reads from rawErrs. Redaction now guards the hover title, the only place the raw table name
+  // and technical `detail` still appear.
   const errs = rawErrs.map(x => redactDataError(x, canSeeDevDetail));
-  const totalFailed = errs.reduce((a, x) => a + (x.failed || 0), 0);
   const { fg } = alertTone('crit');
   // Daybreak alert-banner pass (2026-12-13) — solid-fill AlertBanner (PersonBadge.js) replacing
   // the old `rgba(239,68,68,.14)` pastel bar, same move across every banner in this file's
@@ -1484,7 +1487,7 @@ export function DataErrorBanner({ canSeeDevDetail = false }) {
       style: collapsed
         ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
         : { flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' },
-    }, dataIncompleteMessage(errs)),
+    }, dataIncompleteMessage(rawErrs)),
     narrow && span({ 'aria-hidden': true, style: { flexShrink: 0, fontSize: 10 } }, expanded ? '▴' : '▾'),
     h('button', {
       onClick: e => { e.stopPropagation(); setDismissed(true); },

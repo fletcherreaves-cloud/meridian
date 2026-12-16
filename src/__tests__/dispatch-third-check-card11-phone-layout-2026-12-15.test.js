@@ -112,8 +112,8 @@ describe('DATA INCOMPLETE banner -- one line on a phone, expands on tap', () => 
     expect(msg().style.textOverflow).toBe('ellipsis');
     expect(msg().style.overflow).toBe('hidden');
     // the full sentence is still in the DOM (screen readers / expand) -- just visually clipped
-    expect(msg().textContent).toContain('page(s) failed to load');
-    expect(msg().textContent).toContain('UNDERSTATED');
+    expect(msg().textContent).toContain("didn't load");
+    expect(msg().textContent).toContain('numbers may be low');
   });
 
   it('tapping the banner expands the full text; tapping again collapses it', () => {

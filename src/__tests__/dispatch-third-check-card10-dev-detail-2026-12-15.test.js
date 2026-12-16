@@ -148,15 +148,17 @@ describe('DATA INCOMPLETE banner -- raw table names', () => {
     topbar({ userRole: 'gm', canSeeDevDetail: false });
     fire();
     expect(container.textContent).toContain('DATA INCOMPLETE');
-    expect(container.textContent).toContain('3 page(s) failed to load');
+    // Merged with main's card-9 wording (2026-12-16): the sentence is plain-language for everyone;
+    // the raw table name + detail live only in the hover title, which is what redaction guards.
+    expect(container.textContent).toContain("didn't load");
     expect(container.innerHTML).not.toContain('squadle_checklist_records');
     expect(container.innerHTML).not.toContain('statement timeout');
   });
 
-  it('admin: the table name is shown, as before', () => {
+  it('admin: the table name is shown (hover title), as before', () => {
     topbar({ userRole: 'admin', canSeeDevDetail: true });
     fire();
-    expect(container.textContent).toContain('squadle_checklist_records');
+    expect(container.innerHTML).toContain('squadle_checklist_records');
   });
 
   // Errors fire during startup, possibly before the profile/role resolves (userRole defaults to
@@ -166,7 +168,7 @@ describe('DATA INCOMPLETE banner -- raw table names', () => {
     const props = { userRole: 'admin', canSeeDevDetail: true };
     topbar(props);
     fire();
-    expect(container.textContent).toContain('squadle_checklist_records');
+    expect(container.innerHTML).toContain('squadle_checklist_records');
     act(() => root.render(React.createElement(AppTopbar, {
       view: 'command', selStore: null, stores: [], ds: {}, settings: {}, dateRange: null,
       onDateChange: () => {}, locScope: 'all', onScopeChange: () => {}, onOpenModal: () => {},
@@ -176,7 +178,7 @@ describe('DATA INCOMPLETE banner -- raw table names', () => {
       canSeeDevDetail: false,
     })));
     expect(container.innerHTML).not.toContain('squadle_checklist_records');
-    expect(container.textContent).toContain('3 page(s) failed to load');
+    expect(container.textContent).toContain("didn't load");
   });
 
   it('redactDataError: pure pass-through for admin, label+detail stripped for everyone else', () => {
