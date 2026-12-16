@@ -1368,11 +1368,17 @@ function parseEmployeeRosterCSV(text) {
   const I = Object.fromEntries(Object.keys(ROSTER_ALLOWED_HEADERS).map(k => [k, idx(k)]));
 
   const rows = [];
+  let crossStoreSkipped = 0;
   for (let i = 2; i < lines.length; i++) {
     const r = parseCsvLine(lines[i]);
     const firstName = I.firstName >= 0 ? r[I.firstName] : '';
     const lastName  = I.lastName  >= 0 ? r[I.lastName]  : '';
     if (!firstName && !lastName) continue;
+    // Above-store / cross-store people (IT, tech, district staff) show up in OTHER stores' roster reports with their OWN home store in
+    // "Home Store NSN" (a 0044689-homed person inside store 0033704's report, 2026-12-16). They belong to their home store's roster, not
+    // this one: keep them out so they can neither be filed under the wrong store nor collide with a real person's key here.
+    const homeRaw = I.loc >= 0 ? String(r[I.loc] || '').trim() : '';
+    if (homeRaw && homeRaw.padStart(7, '0') !== loc) { crossStoreSkipped++; continue; }
     const payRateRaw = I.payRate >= 0 ? r[I.payRate] : '';
     rows.push({
       loc,
@@ -1389,6 +1395,7 @@ function parseEmployeeRosterCSV(text) {
       cellPhone: I.cellPhone >= 0 ? (r[I.cellPhone] || null) : null,
     });
   }
+  if (crossStoreSkipped) console.log(`  [employee-roster] ${loc}: skipped ${crossStoreSkipped} row(s) homed at a different store (above-store / cross-store staff belong to their own store's roster)`);
   return rows;
 }
 

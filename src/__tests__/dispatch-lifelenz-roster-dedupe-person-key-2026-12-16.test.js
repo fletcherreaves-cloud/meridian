@@ -46,3 +46,24 @@ describe('upsertEmployeeRoster (call site)', () => {
     warn.mockRestore();
   });
 });
+
+describe('parseEmployeeRosterCSV: above-store people stay out of another store\'s roster', () => {
+  // synthetic rows only (no real people): store report 0033704 containing one person homed at 0044689
+  const csv = [
+    '"","","","",Store,0033704',
+    'Home Store NSN,First Name,Last Name,Hire Date,Restaurant Start Date,Primary JTC,Pay Rate,Status,Termination Date,Termination Reason',
+    '0033704,Alex,Local,2024-01-01,2024-01-01,00650,10.0,Active,,',
+    '0044689,Casey,Aboveshop,2026-01-08,2026-01-20,00846,0.0,Active,,',
+    '33704,Sam,Unpadded,2023-05-05,2023-05-05,00648,11.0,Active,,',
+    ',Pat,Nohome,2022-02-02,2022-02-02,00647,12.0,Active,,',
+  ].join('\n');
+  it('drops a row whose Home Store NSN is a different store, keeps same-store (padded or not) and blank-home rows', async () => {
+    const { parseEmployeeRosterCSV } = await import('../../scripts/lifelenz-pull.mjs');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const rows = parseEmployeeRosterCSV(csv);
+    expect(rows.map(r => r.firstName).sort()).toEqual(['Alex', 'Pat', 'Sam']);
+    expect(rows.every(r => r.loc === '0033704')).toBe(true);
+    expect(log.mock.calls.some(c => String(c[0]).includes('skipped 1 row(s) homed at a different store'))).toBe(true);
+    log.mockRestore();
+  });
+});
