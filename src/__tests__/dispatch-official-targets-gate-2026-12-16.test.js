@@ -13,7 +13,8 @@ import { createRoot } from 'react-dom/client';
 import { act } from 'react';
 
 const _upserts = []; // every monthly_targets / yearly_targets upsert payload (table, rows)
-let _mtRows = [];    // what monthly_targets selects return
+let _mtRows = [];
+let _upsertErrors = []; // queued errors, one per upsert call    // what monthly_targets selects return
 
 vi.hoisted(() => { vi.stubEnv('VITE_SUPABASE_URL', 'http://fake.test'); vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'fake-key'); });
 vi.mock('@supabase/supabase-js', () => ({
@@ -23,7 +24,7 @@ vi.mock('@supabase/supabase-js', () => ({
         const chain = { eq: () => chain, in: () => chain, order: () => chain, then: (res) => res({ data: table === 'monthly_targets' ? _mtRows : table === 'profiles' ? [{ id: 'u', name: 'Fletcher Reaves', email: null }] : [], error: null }) };
         return chain;
       },
-      upsert: (rows) => { _upserts.push({ table, rows }); return Promise.resolve({ error: null }); },
+      upsert: (rows) => { _upserts.push({ table, rows }); return Promise.resolve({ error: _upsertErrors.shift() || null }); },
     }),
   }),
 }));
@@ -153,6 +154,24 @@ describe('SmartTargetsPanel + applyOfficialTargets (real code, fake Supabase cli
     await mount('owner', [], 'u-owner');
     const tag = container.querySelector('[data-smart-source]');
     expect(tag && tag.textContent).toMatch(/Fletcher Reaves/);
+  });
+});
+
+describe('applyOfficialTargets retry on source', () => {
+  const actor = { canEdit: true, userId: 'u', label: 'L' };
+  beforeEach(() => { _upserts.length = 0; _upsertErrors = []; });
+  it('retries without source ONLY on the missing-column error (PGRST204 or its message)', async () => {
+    _upsertErrors = [{ code: 'PGRST204', message: 'x' }];
+    let r = await applyOfficialTargets([{ loc: '3708', val: 1 }], 2027, 1, 'sales_proj', actor);
+    expect(r.saved).toBe(1); expect(_upserts.length).toBe(2); expect('source' in _upserts[1].rows[0]).toBe(false);
+    _upserts.length = 0; _upsertErrors = [{ message: "Could not find the 'source' column of 'monthly_targets' in the schema cache" }];
+    r = await applyOfficialTargets([{ loc: '3708', val: 1 }], 2027, 1, 'sales_proj', actor);
+    expect(r.saved).toBe(1); expect(_upserts.length).toBe(2);
+  });
+  it('any other error (even one mentioning "source") surfaces with no retry', async () => {
+    _upsertErrors = [{ message: 'new row violates row-level security policy; source=smart_targets' }];
+    const r = await applyOfficialTargets([{ loc: '3708', val: 1 }], 2027, 1, 'sales_proj', actor);
+    expect(r.saved).toBe(0); expect(r.errors[0]).toMatch(/row-level security/); expect(_upserts.length).toBe(1);
   });
 });
 

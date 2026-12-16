@@ -593,7 +593,8 @@ export async function applyOfficialTargets(entries, year, month, col = 'sales_pr
   // Apply sends source:'smart_targets'; if the column is not there yet, retry without it so the
   // value still lands.
   let { error } = await supabase.from('monthly_targets').upsert(rows, { onConflict: 'loc,year,month' });
-  if (error && /\bsource\b/i.test(error.message || '')) {
+  // Retry ONLY on the missing-column error; any other failure (RLS, network) must surface.
+  if (error && (error.code === 'PGRST204' || /Could not find the 'source' column/i.test(error.message || ''))) {
     ({ error } = await supabase.from('monthly_targets').upsert(rows.map(({ source, ...rest }) => rest), { onConflict: 'loc,year,month' }));
   }
   if (error) { console.error('[monthly_targets] applyOfficial error:', error.message); return { saved: 0, errors: [error.message] }; }
