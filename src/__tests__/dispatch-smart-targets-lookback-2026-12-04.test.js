@@ -24,7 +24,7 @@ vi.mock('../lib/supabase.js', () => ({
   loadQsrActSummary: vi.fn(),
   loadSmartTargetAdjustments: vi.fn(),
   saveSmartTargetAdjustment: vi.fn(),
-  applyOfficialTargets: vi.fn(),
+  applyOfficialTargets: vi.fn(), loadMonthlyTargets: vi.fn().mockResolvedValue({}), loadProfileNames: vi.fn().mockResolvedValue({}),
 }));
 
 import { loadDailySales, loadQsrFob, loadSmartTargetAdjustments } from '../lib/supabase.js';

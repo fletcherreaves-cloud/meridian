@@ -575,13 +575,35 @@ export async function uploadReportFile(file, reportType) {
 // 'crew_labor_pct', 'fob_target_pct'). Partial upsert — ON CONFLICT updates ONLY
 // this column (+updated_at), preserving every other target already set for that
 // store/month. Feeds Monthly Projections.
-export async function applyOfficialTargets(entries, year, month, col = 'sales_proj') {
+// Columns Smart Targets "Apply as Official" is allowed to write -- one per Smart metric
+// (smart-targets.js METRICS[].officialCol). A BONUS field (bonus_crew_pct, fob_bonus_base_pct) is
+// never in this list and is refused by name as well (owner card req-1797474900010, item 2).
+export const APPLY_OFFICIAL_COLS = ['sales_proj', 'crew_labor_pct', 'fob_target_pct', 'base_food_pct', 'paper_cost_pct', 'disc_coup_pct'];
+export const APPLY_OFFICIAL_SOURCE = 'smart_targets';
+
+// actor = { canEdit: true, userId, label } -- REQUIRED. The caller decides canEdit from the one
+// shared gate (src/engine/panel-ownership.js's canEditOfficialTargets); this function refuses
+// without it, so a UI bug that forgets to hide the button still cannot write. RLS is the real
+// boundary (supabase/schema-official-targets-gate-2026-12-16.sql).
+export async function applyOfficialTargets(entries, year, month, col = 'sales_proj', actor = null) {
+  if (!actor || actor.canEdit !== true) return { saved: 0, errors: ['Only the person an Admin has put in charge of targets can change official targets'] };
+  if (!APPLY_OFFICIAL_COLS.includes(col) || /bonus/i.test(String(col))) return { saved: 0, errors: ['Apply as Official cannot write ' + col] };
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return { saved: 0, errors: ['Apply as Official needs one specific year and month'] };
   if (!supabase) return { saved: 0, errors: ['Supabase not configured'] };
+  const at = new Date().toISOString();
   const rows = (entries || []).filter(e => e && e.loc != null && e.val != null).map(e => ({
-    loc: String(e.loc), year, month, [col]: e.val, updated_at: new Date().toISOString(),
+    loc: String(e.loc), year, month, [col]: e.val, source: APPLY_OFFICIAL_SOURCE, updated_at: at,
   }));
   if (!rows.length) return { saved: 0, errors: [] };
-  const { error } = await supabase.from('monthly_targets').upsert(rows, { onConflict: 'loc,year,month' });
+  // Row-level audit lives in monthly_targets.source ('upload' | 'smart_targets', default 'upload'),
+  // updated_by and updated_at (the last two stamped by the DB trigger stamp_target_write_trg).
+  // Apply sends source:'smart_targets'; if the column is not there yet, retry without it so the
+  // value still lands.
+  let { error } = await supabase.from('monthly_targets').upsert(rows, { onConflict: 'loc,year,month' });
+  // Retry ONLY on the missing-column error; any other failure (RLS, network) must surface.
+  if (error && (error.code === 'PGRST204' || /Could not find the 'source' column/i.test(error.message || ''))) {
+    ({ error } = await supabase.from('monthly_targets').upsert(rows.map(({ source, ...rest }) => rest), { onConflict: 'loc,year,month' }));
+  }
   if (error) { console.error('[monthly_targets] applyOfficial error:', error.message); return { saved: 0, errors: [error.message] }; }
   return { saved: rows.length, errors: [] };
 }
@@ -613,6 +635,8 @@ export async function saveMonthlyTargets(targets, year, month) {
     // upload overwriting a previously-reconstructed month un-flags it, rather than leaving a
     // stale "reconstructed" badge on data that's since become real.
     data_source: null,
+    // An upload / in-app edit rewrites the whole row, so it is no longer a Smart Targets row.
+    source: 'upload',
     updated_at: new Date().toISOString(),
   }));
   // Resilient to a not-yet-migrated table: dispatch #164's labor_pct/fob_bonus_base_pct
@@ -664,6 +688,17 @@ const _stripNullTargets = (obj) => {
   return out;
 };
 
+// id -> display name for the people named in updated_by (profiles read is tenant-visible).
+export async function loadProfileNames(ids) {
+  const uniq = [...new Set((ids || []).filter(Boolean))];
+  if (!supabase || !uniq.length) return {};
+  try {
+    const { data } = await supabase.from('profiles').select('id,name,email').in('id', uniq);
+    const out = {}; for (const p of (data || [])) out[p.id] = p.name || p.email || null;
+    return out;
+  } catch (e) { return {}; }
+}
+
 // Load monthly targets for a given year/month. Returns { loc: {tCrewLabor, ...} }
 export async function loadMonthlyTargets(year, month) {
   if (!supabase || !year || !month) return {};
@@ -694,6 +729,9 @@ export async function loadMonthlyTargets(year, month) {
       _year: r.year,
       _month: r.month,
       _dataSource: r.data_source,
+      _source: r.source,
+      _updatedBy: r.updated_by,
+      _updatedAt: r.updated_at,
     });
   }
   return result;

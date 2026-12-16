@@ -10,7 +10,8 @@ import { STORE_NAMES, getStoreOrg, DEF_SETTINGS, supervisorGroups, DEFAULT_TARGE
 import { computeSmartTarget, robustBaseline, weightedRecencyProjection, weightedRecencyLevel, weightedLevel, windowRate, backtestProjectors, peerAnchor, blend, confidence, median, _isNum, allocateShares, periodTotal } from '../engine/smart-targets.js';
 import { forecastModels, InfoIcon } from '../engine/forecast.js';
 import { businessDate } from '../engine/swing-feed.js';
-import { loadDailySales, loadGlimpse, loadQsrFob, loadQsrActSummary, loadSmartTargetAdjustments, saveSmartTargetAdjustment, applyOfficialTargets } from '../lib/supabase.js';
+import { loadDailySales, loadGlimpse, loadQsrFob, loadQsrActSummary, loadSmartTargetAdjustments, saveSmartTargetAdjustment, applyOfficialTargets, loadMonthlyTargets, loadProfileNames } from '../lib/supabase.js';
+import { OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
 import { resolveLaborTarget } from '../engine/labor-basis.js';
 import { mergedTargetsForLocMonth } from '../engine/review-engine.js';
 import { printHtml } from '../utils/print-html.js';
@@ -451,7 +452,7 @@ export function runMonthlyBacktest(ds, metric, seriesByLoc, months, opts = {}) {
 }
 
 export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
-  canOwnProjections, userId, userName, projOwnerGrants, onNotifyOwners }) {
+  canEditTargets, userId, userName, projOwnerGrants, onNotifyOwners }) {
   const { useState, useMemo, useEffect, useRef } = React;
   const [metricKey, setMetricKey] = useState('sales');
   const [scope, setScope] = useState('all');
@@ -480,7 +481,29 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   const toggleSort = key => { if (sortKey === key) setSortDir(d => d === 'asc' ? 'desc' : 'asc'); else { setSortKey(key); setSortDir('asc'); } };
   // The (year, month) this target is FOR — the upcoming month.
   const targetYM = useMemo(() => { const d = new Date(); const t = new Date(d.getFullYear(), d.getMonth() + 1, 1); return { ty: t.getFullYear(), tm: t.getMonth() + 1 }; }, []);
-
+  // Official-targets gate (owner decision 2026-12-16): Apply is shown ONLY to the person an Admin put in charge
+  // (canEditOfficialTargets in src/engine/panel-ownership.js, decided in App.js).
+  // Hidden, not just disabled -- and applyOfficial() below + applyOfficialTargets() refuse again.
+  const showApply = !!metric.officialCol && canEditTargets === true;
+  // Audit of what is already official for the planned month: monthly_targets.source / updated_by /
+  // updated_at ({locNum: {source, by, at}}), names joined from profiles. This session's own applies
+  // are merged in immediately after Apply.
+  const [provByLoc, setProvByLoc] = useState({});
+  useEffect(() => {
+    let live = true;
+    Promise.resolve(loadMonthlyTargets(targetYM.ty, targetYM.tm)).then(async mt => {
+      if (!live || !mt) return;
+      const raw = {};
+      for (const loc of Object.keys(mt)) if (mt[loc] && mt[loc]._source === 'smart_targets') raw[locNum(loc)] = { source: 'smart_targets', byId: mt[loc]._updatedBy || null, at: mt[loc]._updatedAt || null };
+      const names = await loadProfileNames(Object.values(raw).map(r => r.byId));
+      if (!live) return;
+      const out = {}; for (const k of Object.keys(raw)) out[k] = { source: 'smart_targets', by_label: names[raw[k].byId] || null, at: raw[k].at };
+      setProvByLoc(out);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [targetYM.ty, targetYM.tm]);
+  const provFor = loc => provByLoc[locNum(loc)] || null;
+  const provText = p => 'from Smart Targets' + (p.by_label ? ' · applied by ' + p.by_label : '') + (p.at ? ' · ' + new Date(p.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
   // Per-store known-event adjustments (excluded one-off days + event delta), per metric.
   useEffect(() => {
     let live = true;
@@ -634,18 +657,21 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
   };
 
   // Push Smart → Official (monthly_targets) for the upcoming month. entries = rows.
-  // Projection/Targets ownership (owner request 2026-11-07) -- Apply-as-Official is "the same
-  // zone" as Projections lock/edit per the owner, so it's gated by the same canOwnProjections
-  // (DO/VP+ by default, or a named panel_owner_grants holder -- see src/engine/panel-ownership.js).
+  // Official-targets gate (owner decision 2026-12-16): Apply-as-Official is for the person an Admin put in charge
+  // (canEditTargets, from canEditOfficialTargets in src/engine/panel-ownership.js).
+  // It is NOT the Projections lock/edit zone any more -- VP/DO no longer pass unless assigned.
   const applyOfficial = async (entries) => {
     if (!metric.officialCol || applyBusy) return;
-    if (!canOwnProjections) { setApplyMsg('⚠ Only a Projections & Targets owner (DO/VP and above, or a granted user) can apply official targets'); return; }
+    if (canEditTargets !== true) { setApplyMsg('⚠ ' + OFFICIAL_TARGETS_REFUSAL); return; }
     const rows = (entries || []).filter(r => r && r.smart != null);
     if (!rows.length) return;
     setApplyBusy(true); setApplyMsg('Applying ' + rows.length + '…');
-    const res = await applyOfficialTargets(rows.map(r => ({ loc: r.loc, val: r.smart })), targetYM.ty, targetYM.tm, metric.officialCol);
+    const res = await applyOfficialTargets(rows.map(r => ({ loc: r.loc, val: r.smart })), targetYM.ty, targetYM.tm, metric.officialCol,
+      { canEdit: true, userId, label: userName || null });
     setApplyBusy(false);
     if (res && res.errors && res.errors.length) { setApplyMsg('⚠ ' + res.errors[0]); return; }
+    const _appliedAt = new Date().toISOString();
+    setProvByLoc(p => { const n = { ...p }; rows.forEach(r => { n[locNum(r.loc)] = { source: 'smart_targets', by_label: userName || null, at: _appliedAt }; }); return n; });
     setAppliedOff(p => { const n = { ...p }; rows.forEach(r => { n[locNum(r.loc)] = r.smart; }); return n; });
     setApplyMsg('✓ Applied ' + rows.length + ' to ' + targetLabel);
     setTimeout(() => setApplyMsg(''), 3000);
@@ -950,13 +976,15 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
         ? span({ style: { fontSize: 8.5, fontWeight: 800, padding: '1px 6px', borderRadius: 99, background: 'rgba(245,188,0,.16)', color: 'var(--amber)' } },
             (r.eventDelta ? eventFmt(r.eventDelta) : '') + (r.eventDelta && r.excludedManual ? ' · ' : '') + (r.excludedManual ? r.excludedManual + 'd' : ''))
         : span({ style: { fontSize: 12, color: 'var(--text3)', fontWeight: 700 } }, '＋')),
-    // Apply-as-Official (per store)
-    metric.officialCol ? h('td', { style: { ...td, textAlign: 'center', fontFamily: 'inherit' } },
-      appliedOff[locNum(r.loc)] != null
-        ? span({ style: { fontSize: 8.5, fontWeight: 800, color: '#10b981' }, title: 'Applied to ' + targetLabel + ' official' }, '✓ Applied')
-        : btn({ onClick: () => applyOfficial([r]), disabled: r.smart == null || applyBusy || !canOwnProjections,
-            title: !canOwnProjections ? 'Only a Projections & Targets owner (DO/VP and above, or a granted user) can apply official targets' : 'Set this store’s Smart number as the official target for ' + targetLabel,
-            style: { padding: '1px 8px', borderRadius: 5, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--amber)', fontSize: 9, fontWeight: 700, cursor: r.smart != null && !applyBusy && canOwnProjections ? 'pointer' : 'default', opacity: canOwnProjections ? 1 : .5 } }, '→ Official')) : null);
+    // Apply-as-Official (per store) -- the column exists only for someone who may apply. The
+    // source/who/when line (data-smart-source) shows for what is already official from Smart Targets.
+    showApply ? h('td', { style: { ...td, textAlign: 'center', fontFamily: 'inherit' } },
+      (appliedOff[locNum(r.loc)] != null || provFor(r.loc))
+        ? span({ 'data-smart-source': '1', style: { fontSize: 8.5, fontWeight: 800, color: '#10b981', whiteSpace: 'nowrap' }, title: 'Applied to ' + targetLabel + ' official' + (provFor(r.loc) ? ' ' + provText(provFor(r.loc)) : '') },
+            '✓ ' + (provFor(r.loc) ? provText(provFor(r.loc)) : 'Applied'))
+        : btn({ onClick: () => applyOfficial([r]), disabled: r.smart == null || applyBusy,
+            title: 'Set this store’s Smart number as the official target for ' + targetLabel,
+            style: { padding: '1px 8px', borderRadius: 5, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--amber)', fontSize: 9, fontWeight: 700, cursor: r.smart != null && !applyBusy ? 'pointer' : 'default' } }, '→ Official')) : null);
 
   const csvCell = c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"';
   // CSV numeric formatter — ratio metrics keep precision (labor % as decimal, OEPE
@@ -1023,9 +1051,9 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
           h('optgroup', { label: '— Patches —' }, ...Object.entries(supervisorGroups() || {}).map(([n, l]) => h('option', { key: n, value: '__patch__' + n }, n.split(' ')[0] + ' Patch (' + l.length + ')'))),
           h('optgroup', { label: '— Florida —' }, ...ALL_LOCS.filter(l => FL_LOCS.has(l)).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l => h('option', { key: l, value: l }, STORE_NAMES[l]))),
           h('optgroup', { label: '— Oklahoma —' }, ...ALL_LOCS.filter(l => !FL_LOCS.has(l)).sort((a, b) => STORE_NAMES[a].localeCompare(STORE_NAMES[b])).map(l => h('option', { key: l, value: l }, STORE_NAMES[l])))),
-        (!showBacktest && metric.officialCol) ? btn({ onClick: () => { if (window.confirm('Apply the Smart ' + metric.label.split(' ')[0] + ' target as the OFFICIAL target for ' + targetLabel + ' across ' + shown.length + ' shown store(s)? This writes monthly_targets and feeds Projections.')) applyOfficial(shown); }, disabled: !shown.length || applyBusy || !canOwnProjections,
-            title: !canOwnProjections ? 'Only a Projections & Targets owner (DO/VP and above, or a granted user) can apply official targets' : 'Write the Smart number to the official monthly_targets for ' + targetLabel + ' (all shown stores)',
-            style: { padding: '3px 10px', borderRadius: 6, border: '1px solid var(--amber)', background: applyBusy ? 'var(--surf)' : 'rgba(245,188,0,.14)', color: 'var(--amber)', fontSize: 11, fontWeight: 700, cursor: shown.length && !applyBusy && canOwnProjections ? 'pointer' : 'default', opacity: canOwnProjections ? 1 : .5 } }, '✓ Apply as Official') : null,
+        (!showBacktest && showApply) ? btn({ onClick: () => { if (window.confirm('Apply the Smart ' + metric.label.split(' ')[0] + ' target as the OFFICIAL target for ' + targetLabel + ' across ' + shown.length + ' shown store(s)? This writes monthly_targets and feeds Projections.')) applyOfficial(shown); }, disabled: !shown.length || applyBusy,
+            title: 'Write the Smart number to the official monthly_targets for ' + targetLabel + ' (all shown stores)',
+            style: { padding: '3px 10px', borderRadius: 6, border: '1px solid var(--amber)', background: applyBusy ? 'var(--surf)' : 'rgba(245,188,0,.14)', color: 'var(--amber)', fontSize: 11, fontWeight: 700, cursor: shown.length && !applyBusy ? 'pointer' : 'default' } }, '✓ Apply as Official') : null,
         applyMsg ? span({ style: { fontSize: 10, fontWeight: 600, color: applyMsg.startsWith('⚠') ? '#ef4444' : '#10b981' } }, applyMsg) : null,
         btn({ onClick: showBacktest ? exportBacktestCSV : exportCSV, disabled: showBacktest ? !backtestShown.length : !shown.length, title: 'Download CSV', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: (showBacktest ? backtestShown.length : shown.length) ? 'pointer' : 'default' } }, '⬇ CSV'),
         !showBacktest && btn({ onClick: printReport, disabled: !shown.length, title: 'Print / PDF', style: { padding: '3px 9px', borderRadius: 6, border: '1px solid var(--bdr)', background: 'var(--surf)', color: 'var(--text2)', fontSize: 11, fontWeight: 600, cursor: shown.length ? 'pointer' : 'default' } }, '🖨 Print'),
@@ -1101,7 +1129,7 @@ export function SmartTargetsPanel({ ds, stores, settings, onClose, embedded,
                   // Apply is an action button, not a data value -- no natural sort key, so it
                   // stays a plain (non-clickable) header, matching every other action column
                   // in this app's dense tables.
-                  metric.officialCol ? h('th', { style: { ...th, textAlign: 'center' }, title: 'Apply the Smart number as the official monthly target for ' + targetLabel }, 'Apply') : null)),
+                  showApply ? h('th', { style: { ...th, textAlign: 'center' }, title: 'Apply the Smart number as the official monthly target for ' + targetLabel }, 'Apply') : null)),
                 h('tbody', null, ...shown.map(row))))),
         showBacktest
           ? div({ style: { fontSize: 8, color: 'var(--text3)', marginTop: 8, lineHeight: 1.5 } },

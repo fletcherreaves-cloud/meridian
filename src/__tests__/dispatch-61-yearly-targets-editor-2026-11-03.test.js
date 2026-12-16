@@ -62,7 +62,7 @@ describe('Yearly Targets in-app editor (task #61, 2026-11-03)', () => {
 
   async function openTargetCategories(ds) {
     await act(async () => {
-      root.render(React.createElement(YearlyProjectionsPanel, { ds, stores: [], settings: {}, onClose: () => {}, embedded: true, canOwnProjections: true }));
+      root.render(React.createElement(YearlyProjectionsPanel, { ds, stores: [], settings: {}, onClose: () => {}, embedded: true, canEditTargets: true }));
     });
     const tabBtn = [...container.querySelectorAll('button')].find(b => /Target Categories/.test(b.textContent));
     await act(async () => { tabBtn.click(); });
@@ -155,7 +155,7 @@ describe('Yearly Targets in-app editor (task #61, 2026-11-03)', () => {
 
   it('a non-owner sees no Start button and an explicit access message instead', async () => {
     await act(async () => {
-      root.render(React.createElement(YearlyProjectionsPanel, { ds: { targets: {}, allYearlyTargets: {} }, stores: [], settings: {}, onClose: () => {}, embedded: true, canOwnProjections: false }));
+      root.render(React.createElement(YearlyProjectionsPanel, { ds: { targets: {}, allYearlyTargets: {} }, stores: [], settings: {}, onClose: () => {}, embedded: true, canEditTargets: false }));
     });
     const tabBtn = [...container.querySelectorAll('button')].find(b => /Target Categories/.test(b.textContent));
     await act(async () => { tabBtn.click(); });
