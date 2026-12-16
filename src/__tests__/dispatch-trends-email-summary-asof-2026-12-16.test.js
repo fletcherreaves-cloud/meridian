@@ -31,17 +31,20 @@ const ALL_LOCS = [...new Set(fixture.rows.map(r => r[0]))];
 const ACTIVE_STORES = ALL_LOCS.filter(l => l !== '18213').map(loc => ({ loc }));
 
 const printed = vi.hoisted(() => ({ html: [] }));
+// What the mocked loaders return. Defaults reproduce the original fixture (Operations-Report ground truth for Sales/GC, nothing
+// for Labor/FOB); the Labor/FOB describe below overrides them.
+const st = vi.hoisted(() => ({ act: null, labor: [], fob: [] }));
 vi.mock('../utils/print-html.js', () => ({ printHtml: (h) => { printed.html.push(h); } }));
 vi.mock('../lib/supabase.js', () => ({
   loadCustomLocationGroups: async () => [],
-  loadQsrActSummary: vi.fn().mockImplementation(() => Promise.resolve(ACT_ROWS)),
-  loadOpsLaborSummary: vi.fn().mockResolvedValue([]),
-  loadQsrFob: vi.fn().mockResolvedValue([]),
+  loadQsrActSummary: vi.fn().mockImplementation(() => Promise.resolve(st.act || ACT_ROWS)),
+  loadOpsLaborSummary: vi.fn().mockImplementation(() => Promise.resolve(st.labor)),
+  loadQsrFob: vi.fn().mockImplementation(() => Promise.resolve(st.fob)),
   loadOpsCashSheet: vi.fn().mockResolvedValue([]),
 }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { TrendReportPanel } = await import('../views/trend-report.js');
-const { loadQsrActSummary } = await import('../lib/supabase.js');
+const { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob } = await import('../lib/supabase.js');
 
 // ── engine: the decisions, in isolation ───────────────────────────────────────────────────────
 describe('As-of engine rules', () => {
@@ -113,7 +116,8 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date(2026, 11, 15, 10, 0, 0)); // last closed business day = Dec 14 (matches the owner's screenshot)
-    loadQsrActSummary.mockClear();
+    loadQsrActSummary.mockClear(); loadOpsLaborSummary.mockClear(); loadQsrFob.mockClear();
+    st.act = null; st.labor = []; st.fob = [];
     printed.html.length = 0;
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   });
@@ -130,8 +134,8 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
   }
   // Store Detail also calls loadQsrActSummary on mount (its own ~100-day window); Email Summary's window is always >200.
   const summaryFetches = () => loadQsrActSummary.mock.calls.map(c => c[0]).filter(d => d > 200);
-  const dateInputs = () => [...container.querySelectorAll('[data-asof-control] input[type="date"]')];
-  const effective = () => container.querySelector('[data-asof-effective]').textContent;
+  const dateInput = () => container.querySelector('[data-asof-input]');
+  const effective = () => dateInput().value;
   const labelsOfFirstTable = () => [...container.querySelectorAll('table')[0].querySelectorAll('tbody tr')].map(tr => tr.querySelector('td').textContent);
   const rowCells = (label) => {
     const tr = [...container.querySelectorAll('tbody tr')].find(t => t.querySelector('td')?.textContent === label);
@@ -142,15 +146,8 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     await act(async () => { setter.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
   };
-  // Shared DateRangeControl "Custom..." flow: open it, enter start + end, Apply. Only the END is the as-of date.
-  async function applyCustom(s, e) {
-    if (!dateInputs().length) { await act(async () => { ctlBtn('Custom…').click(); }); }
-    await setVal(dateInputs()[0], s);
-    await setVal(dateInputs()[1], e);
-    await act(async () => { ctlBtn('Apply').click(); });
-    await settle();
-  }
-  const typeDate = (e) => applyCustom(e.slice(0, 8) + '01', e);
+  // Edit ONLY the as-of date input -- nothing else (no start date, no Apply button).
+  async function typeDate(iso) { await setVal(dateInput(), iso); await settle(); }
   const pressPreset = async (label) => { await act(async () => { ctlBtn(label).click(); }); await settle(); };
 
   it('the control exists ONLY in Email Summary mode (detail mode is untouched)', async () => {
@@ -170,8 +167,11 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
   it('DEFAULT is today\'s behaviour exactly: asOf = last closed business day, same periods, same fetch window, same numbers', async () => {
     await openSummary();
     expect(effective()).toBe('2026-12-14');
-    // the shared control: MTD (active, default), Last month-end, Custom...  -- no bespoke date input in the header
-    expect([...container.querySelectorAll('[data-asof-control] button')].map(b => b.textContent.trim())).toEqual(['MTD', 'Last month-end', 'Custom…']);
+    // the shared quick picks (resolved through resolveDatePreset) + ONE single-date input; no start/end Custom range
+    expect([...container.querySelectorAll('[data-asof-control] button')].map(b => b.textContent.trim())).toEqual(['MTD', 'Last month-end']);
+    expect(dateInput().getAttribute('max')).toBe('2026-12-14');   // never an in-progress day
+    expect(dateInput().getAttribute('min')).toBe('2025-12-01');
+    expect(container.querySelector('label[for="trend-asof-date"]').textContent).toBe('As of');
     expect(labelsOfFirstTable()).toEqual(['Sep 2026', 'Oct 2026', 'Nov 2026', 'Dec (MTD - 14 Days)']);
     // fetch window identical to what scopeSummaryFetchDaysBack() always returned for this day (469 + 7)
     expect(summaryFetches()).toEqual([476]);
@@ -192,6 +192,9 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
     expect(container.textContent).toContain('Email Summary as of 2026-10-20');
     // second fetch, deeper: Jul 2026's LY leg starts 2025-07-01 = 531 days before Dec 14, +7
     expect(summaryFetches()).toEqual([476, 538]);
+    // Labor and FOB legs are fetched at the same depth (they used to ride on ds's ~60 days)
+    expect(loadOpsLaborSummary.mock.calls.map(c => c[0]).filter(d => d > 200)).toEqual([476, 538]);
+    expect(loadQsrFob.mock.calls.map(c => c[0] && c[0].daysBack).filter(d => d > 200)).toEqual([476, 538]);
   });
 
   it('going back to MTD (latest closed day) needs no refetch (deeper rows already held) and restores the default table', async () => {
@@ -220,7 +223,7 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
 
   it('cannot pick an in-progress/future/too-old/garbage day: the value is ignored and the table does not move', async () => {
     await openSummary();
-    for (const bad of ['2026-12-15', '2027-03-01', '2024-01-01', '2025-11-30']) {
+    for (const bad of ['2026-12-15', '2027-03-01', '2024-01-01', '2025-11-30', '']) {
       await typeDate(bad);
       expect(effective()).toBe('2026-12-14');
       expect(container.querySelector('[data-asof-note]').textContent).toContain('closed day from 2025-12-01 to 2026-12-14');
@@ -229,17 +232,27 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
     expect(summaryFetches()).toEqual([476]);
   });
 
-  it('Custom range: only its END is the as-of date (the start is required by the shared control but unused); a later valid pick clears the note', async () => {
+  it('editing ONLY the as-of date (no start date, no Apply) re-runs the table for it; a rejected pick keeps the old date and says why; a later valid pick clears the note', async () => {
     await openSummary();
-    await applyCustom('2026-01-03', '2026-10-20');   // start nowhere near the month
-    expect(effective()).toBe('2026-10-20');
-    expect(labelsOfFirstTable()).toEqual(['Jul 2026', 'Aug 2026', 'Sep 2026', 'Oct (MTD - 20 Days)']);
-    await applyCustom('2026-11-01', '2026-12-15');   // in-progress end -> rejected, note shown
-    expect(container.querySelector('[data-asof-note]')).toBeTruthy();
-    expect(effective()).toBe('2026-10-20');
-    await applyCustom('2026-11-01', '2026-11-30');
-    expect(container.querySelector('[data-asof-note]')).toBeNull();
+    await typeDate('2026-11-30');                    // the field a user actually edits; the blocker was a disabled Apply here
+    expect(effective()).toBe('2026-11-30');
     expect(labelsOfFirstTable()).toEqual(['Aug 2026', 'Sep 2026', 'Oct 2026', 'Nov (Full Month - 30 Days)']);
+    expect(rowCells('Nov (Full Month - 30 Days)')[1]).toContain('+0.20%');
+    await typeDate('2026-12-15');                    // in-progress -> rejected, note shown
+    expect(container.querySelector('[data-asof-note]')).toBeTruthy();
+    expect(effective()).toBe('2026-11-30');
+    await typeDate('2026-10-20');
+    expect(container.querySelector('[data-asof-note]')).toBeNull();
+    expect(labelsOfFirstTable()).toEqual(['Jul 2026', 'Aug 2026', 'Sep 2026', 'Oct (MTD - 20 Days)']);
+  });
+
+  it('a panel left open across the 4am cutover accepts the quick pick that now resolves to the NEWER closed day (validated against the live max, not the mount-time one)', async () => {
+    await openSummary();                              // mounted Dec 15 10:00 -> max Dec 14
+    vi.setSystemTime(new Date(2026, 11, 16, 5, 0, 0)); // after 4am Dec 16 the last closed day is Dec 15
+    await pressPreset('MTD');
+    expect(container.querySelector('[data-asof-note]')).toBeNull();
+    expect(effective()).toBe('2026-12-15');
+    expect(labelsOfFirstTable()[3]).toBe('Dec (MTD - 15 Days)');
   });
 
   it('there is deliberately no 14D/28D/60D/90D here: they would all end on the same day and change nothing', async () => {
@@ -283,5 +296,93 @@ describe('TrendReportPanel Email Summary -- "As of" control (real render)', () =
     await act(async () => { btn('CSV').click(); });
     expect(captured.parts.join('')).toContain('As of 2026-12-14');
     expect(captured.name).toBe('performance-trends-email-summary-as-of-2026-12-14.csv');
+  });
+});
+
+// ── Labor % and FOB % under an as-of: the Σ/Σ basis comes from the fetched overlay, not from `ds`'s ~60 days ──────
+// Two stores with very different sizes so a flat mean of store-day percentages (an average of averages) and the true
+// dollar-weighted figure DIFFER:  3708: 30% labor on $1,000/day;  5183: 10% on $3,000/day.
+//   Σ$/Σsales = (300+300)/(1000+3000) = 15.00%        flat mean of the two stores' daily pcts = 20.00%
+// FOB: 3708 $1,500 on $30,000 (5.00%), 5183 $3,375 on $90,000 (3.75%) for November -> Σ/Σ = 4,875/120,000 = 4.06%
+//      (a flat mean of the two stores would read 4.38%). October 1-20 is the same shape: 1,000/20,000 + 2,250/60,000 -> 4.06%.
+describe('Email Summary Labor % / FOB % use the fetched Σ/Σ basis (non-empty ds, default view and an older as-of)', () => {
+  const A = '3708', B = '5183';
+  const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const days = [];
+  for (let d = new Date(2025, 5, 1); d <= new Date(2026, 11, 14); d.setDate(d.getDate() + 1)) days.push(iso(d));
+  const SALES = { [A]: 1000, [B]: 3000 }, PCT = { [A]: 0.30, [B]: 0.10 };
+  const actRows = days.flatMap(date => [A, B].map(loc => ({ loc, date, sales: SALES[loc], gc: 100 })));
+  const laborRows = days.filter(d => d >= '2026-07-01').flatMap(date => [A, B].map(loc => ({ loc, date, laborDollar: SALES[loc] * PCT[loc] })));
+  const fobLegs = (num) => ({ compWasteAmt: num, rawWasteAmt: 0, condimentsAmt: 0, empMgrMealsAmt: 0, statVarianceAmt: 0, unexplainedAmt: 0 });
+  const fobRows = [
+    { loc: A, date: '2026-11-30', ...fobLegs(1500), prodSalesAmt: 30000 }, { loc: B, date: '2026-11-30', ...fobLegs(3375), prodSalesAmt: 90000 },
+    { loc: A, date: '2026-10-20', ...fobLegs(1000), prodSalesAmt: 20000 }, { loc: B, date: '2026-10-20', ...fobLegs(2250), prodSalesAmt: 60000 },
+  ];
+  const STORES = [{ loc: A }, { loc: B }];
+
+  let container, root;
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 15, 10, 0, 0));
+    st.act = actRows; st.labor = []; st.fob = [];
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
+  });
+  afterEach(() => { act(() => { root.unmount(); }); container.remove(); vi.useRealTimers(); vi.restoreAllMocks(); });
+  const settle = async (n = 8) => { await act(async () => { for (let i = 0; i < n; i++) await Promise.resolve(); }); };
+  async function open(ds) {
+    await act(async () => { root.render(React.createElement(TrendReportPanel, { ds, stores: STORES, closedLocs: [], onClose: () => {} })); for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    const pill = [...container.querySelectorAll('button')].find(b => b.textContent.includes('Email Summary'));
+    await act(async () => { pill.click(); for (let i = 0; i < 6; i++) await Promise.resolve(); });
+  }
+  const cells = (label) => {
+    const tr = [...container.querySelectorAll('tbody tr')].find(t => t.querySelector('td')?.textContent === label);
+    return tr ? [...tr.querySelectorAll('td')].map(td => td.textContent) : null;
+  };
+  const typeDate = async (v) => {
+    const el = container.querySelector('[data-asof-input]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    await act(async () => { setter.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await settle();
+  };
+  // ds as App.js really holds it: the emailed/settled per-day pct for every day, but NO labor $ and NO sales rows for these months.
+  const dsPctOnly = () => ({ glimpseRows: days.filter(d => d >= '2026-07-01').flatMap(date => [A, B].map(loc => ({ loc, date, laborPct: PCT[loc] }))), qsrActSummaryRows: [] });
+
+  it('default view: Nov Labor % is the dollar-weighted 15.00% (sales from the fetched overlay), not the 20.00% flat mean ds alone would give', async () => {
+    await open(dsPctOnly());
+    expect(cells('Nov 2026')[3]).toBe('15.00%');
+    expect(cells('Oct 2026')[3]).toBe('15.00%');
+  });
+
+  it('default view: Labor % from fetched labor $ rows (Σ$/Σsales) when ds carries neither labor $ nor a pct', async () => {
+    st.labor = laborRows;
+    await open({ qsrActSummaryRows: [] });
+    expect(cells('Nov 2026')[3]).toBe('15.00%');
+    expect(cells('Sep 2026')[3]).toBe('15.00%');
+  });
+
+  it('default view: FOB % is the Σ/Σ 4.06% from the fetched snapshots (needs the fetched sales base), not a dash or the 4.38% flat mean', async () => {
+    st.fob = fobRows;
+    await open({ qsrActSummaryRows: [] });
+    expect(cells('Nov 2026')[4]).toBe('4.06%');
+  });
+
+  it('older as-of (Oct 20): the Oct MTD row carries the same Σ/Σ Labor and FOB numbers', async () => {
+    st.fob = fobRows; st.labor = laborRows;
+    await open({ qsrActSummaryRows: [] });
+    await typeDate('2026-10-20');
+    expect(cells('Oct (MTD - 20 Days)')[3]).toBe('15.00%');
+    expect(cells('Oct (MTD - 20 Days)')[4]).toBe('4.06%');
+    expect(cells('Sep 2026')[3]).toBe('15.00%');
+  });
+
+  it('as-of Nov 30 (month-end): the Full Month row Labor/FOB equal what Nov showed as a trailing row', async () => {
+    st.fob = fobRows; st.labor = laborRows;
+    await open({ qsrActSummaryRows: [] });
+    const trailing = cells('Nov 2026');
+    await typeDate('2026-11-30');
+    const full = cells('Nov (Full Month - 30 Days)');
+    expect(full[3]).toBe(trailing[3]);
+    expect(full[4]).toBe(trailing[4]);
+    expect(full[4]).toBe('4.06%');
   });
 });

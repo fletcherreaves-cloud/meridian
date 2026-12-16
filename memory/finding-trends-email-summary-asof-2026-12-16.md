@@ -27,20 +27,36 @@ pass could not see the panel's September birth).
   LY legs by the gap and understated every YoY comp, silently). `scopeSummaryFetchDaysBack(asOf, ref = asOf)` keeps its
   one-argument contract; the panel passes `ref` = last closed day.
 
-## What shipped
-- Email Summary only: the SHARED `DateRangeControl` (pills) with presets `[MTD_PRESET, MONTH_END_PRESET]` + Custom.
-  `MONTH_END_PRESET` is a new additive export in PanelControls.js (`resolveDatePreset` returns the whole most-recent
-  completed month). Semantics: ONLY the range END is the as-of date.
+## What shipped (revised after review, same PR)
+- Email Summary only: shared `DateRangeControl` quick picks `[MTD_PRESET, MONTH_END_PRESET]` (`allowCustom:false`, resolved through
+  `resolveDatePreset`) + ONE single-date `<input type="date" id="trend-asof-date">` labelled "As of". Only an END date exists.
   - MTD -> as-of = last closed business day (default; today's output exactly)
-  - Last month-end -> as-of = last day of the most recent completed month
-  - Custom -> as-of = END entered; the START is required by the shared control but unused
-  - NO 14D/28D/60D/90D on purpose: trailing windows all end on the last closed day, so every one would give the identical
-    table, a control that looks live and is not (the v6.118 confusion). Trivial to add if the owner wants them anyway.
-- Invalid/in-progress/future/too-old end -> ignored (`validSummaryAsOf`), a visible note says why.
-- asOf flows to: periods + MTD label, fetch window (refetches only when the new asOf needs a deeper window than held),
-  subtitle, on-screen tables, CSV (second line "As of <date>", file name `...-as-of-<date>.csv`), Print (line under title).
-- Engine helpers (`src/engine/trend-report.js`): `summaryAsOfBounds`, `validSummaryAsOf`; the period functions now accept a
-  YYYY-MM-DD string (read as LOCAL midnight; a bare `new Date('2026-12-14')` is UTC and lands on Dec 13 in US zones).
+  - Last month-end -> as-of = last day of the most recent completed month (`MONTH_END_PRESET`, new additive export in PanelControls.js)
+  - date field -> as-of = that day
+  - Why not the shared Custom range: Email Summary uses only an end date, and the shared Apply is disabled while start > end, so
+    editing only the end date left Apply dead with no message (reviewer measured `apply.disabled === true`; my first tests always set the
+    start first and hid it). Why no 14D/28D/60D/90D presets: they are trailing windows that all end on the same closed day, so each would
+    give the identical table, a control that looks live and is not (the v6.118 confusion). Say yes and they are trivial to add.
+- Validation re-reads `lastClosedBusinessDay()` at pick time (a panel left open across 4am still accepts the quick pick that resolves
+  to the newer day); the mount-time value only anchors the default and the fetch span. Rejected -> ignored + visible note.
+- asOf flows to: periods + MTD label, fetch window (refetch only when deeper than held), subtitle, tables, CSV (second line
+  "As of <date>", file `...-as-of-<date>.csv`), Print (line under title).
+- **Labor/FOB basis fix (review finding, correctness).** `computeScopeSummary(ds, ...)` read Labor/FOB from the global `ds` (~60 days).
+  `laborPct` is a true sum/sum only when ds holds BOTH the labor $ (or settled pct) and the sales rows for every day; otherwise
+  `metricRate` falls back to `metricAvg`, a flat mean of store-day pcts (metric-source's own note: 21.50% vs 21.00%; reproduced
+  20.098% vs 20.025% on the same Nov). It hit the DEFAULT view (Sep/Oct rows) and got worse for an older as-of. Now the Email Summary
+  builds `summaryDs = {...ds, qsrActSummaryRows, opsLaborRows, qsrFobRows}` from fetches at `needDays` (same lazy/once/refetch-only-
+  when-deeper rule as Sales/GC); a stream is overlaid only when the fetch returned rows, else `ds` stands. `opsCashRows` is NOT
+  fetched: no Email Summary column reads it (labor/fob/sales chains do not use it).
+- Engine helpers (`src/engine/trend-report.js`): `summaryAsOfBounds`, `validSummaryAsOf`; period functions accept a YYYY-MM-DD string
+  (LOCAL midnight; a bare `new Date('2026-12-14')` is UTC and lands on Dec 13 in US zones).
+
+## Unverified / for the owner
+- The 12-month-back minimum needs LY legs from about Sep 2024. Whether `qsr_daily_activity_rollup` reaches 2024 is UNVERIFIED (no live
+  access here; CLAUDE.md says its start is a backfill artifact, 2025-01-01 as last measured). A gap shows an honest "—" in the comps,
+  not a wrong number. Owner to verify live.
+- FOB "—" for Sep/Oct/Dec-MTD in the screenshot: part of that was the ~60-day `ds` window (now fixed by the fetch above). Whatever
+  still shows "—" after this is a source gap (no snapshot in qsr_fob / fob_rows / Contributors for that month), not a render bug.
 
 ## The min bound (why 12 months)
 Deepest allowed asOf = first of the month 12 months back: 3 trailing months + 1 year LY = ~840 days from today, ~27 stores
@@ -55,14 +71,7 @@ ground truth Nov already showed as a trailing row (+0.20% sales / -3.26% GC). Si
 business day is itself a month-end (e.g. 2027-01-01 at 10am), the default label reads "Dec (Full Month - 31 Days)" instead
 of "Dec (MTD - 31 Days)".
 
-## Known, deliberately NOT changed
-- Labor and FOB columns come from the global `ds`, not from the Email Summary's own fetch (only Sales/GC comps are fetched
-  deep). `ds.opsLaborRows` is loaded 60 days back in App.js, so months older than that resolve Labor only through the other
-  tiers, and a very old asOf can show "—" in Labor/FOB. The owner's FOB "—" for Sep/Oct/Dec-MTD: from code, FOB resolves via
-  `fobSnapshotPeriod` (qsr_fob legs + prod sales, fob_rows, Contributors) and is null only when none of those has a valid
-  snapshot in range, so it reads as a source gap (e.g. no FOB sheet uploaded for those months), not a render bug. Not verified
-  against live rows (no DB access in this task); verify before acting.
-- Comp math (`periodComparableComp`), Store Detail, location pickers: untouched.
+## Not changed
+Comp math (`periodComparableComp`), Store Detail, location pickers.
 
-Tests: `src/__tests__/dispatch-trends-email-summary-asof-2026-12-16.test.js` (16; render the real panel; 9 of them fail if the
-view is reverted to base).
+Tests: `src/__tests__/dispatch-trends-email-summary-asof-2026-12-16.test.js` (22; render the real panel; 12 fail if the view is reverted to base, 5 fail if only the Labor/FOB overlay is removed).

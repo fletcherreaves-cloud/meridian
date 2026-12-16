@@ -27,16 +27,15 @@ const btn = (p, ...c) => h('button', p, ...c);
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
 const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
 
-// Email Summary's date control is the SHARED DateRangeControl (the same control Trend Explorer and ~15 other
-// panels use), with the presets that mean something for month rows. DELIBERATE: no 14D/28D/60D/90D here.
-// Those are trailing-N-day windows that ALL end on the last closed business day, and Email Summary uses only the
-// range's END (as-of) -- the month rows are fixed (3 trailing complete months + the as-of month through the as-of
-// day). Every one of them would produce the identical table, a control that looks like it changes the report and
-// doesn't: the exact confusion the owner had removed from the top bar (v6.118, "no confusion... selecting from a
-// date selector in panel"). What each pick sets:
-//   MTD             -> as-of = last closed business day (the default; today's output exactly)
+// Email Summary's "As of" control = the shared DateRangeControl's two quick picks (resolved through the shared
+// resolveDatePreset, so the 4am business-day cutover lives in one place) + ONE single-date input. Email Summary uses
+// only an END date -- the month rows are fixed (3 trailing complete months + the as-of month through the as-of day) --
+// so a start/end Custom range is the wrong shape (and the shared control's Apply stays disabled when only the end is
+// edited, s<=e). There are deliberately NO 14D/28D/60D/90D presets: trailing windows all end on the same last closed
+// day, so each would give the identical table, a control that looks live and is not (the v6.118 confusion). Picks:
+//   MTD             -> as-of = last closed business day (the default; the old output exactly)
 //   Last month-end  -> as-of = last day of the most recent completed month (that month is the final row, complete)
-//   Custom...       -> as-of = the END date entered; the START is required by the shared control but not used
+//   date input      -> as-of = that day (must be a closed day, validSummaryAsOf)
 const SUMMARY_DATE_PRESETS = [MTD_PRESET, MONTH_END_PRESET];
 
 const _pillStyle = (active) => ({
@@ -313,41 +312,58 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   // Real per-day {loc,date,sales,gc} rows for Email Summary's Sales/GC comps -- fetched fresh
   // on first entering that mode, NOT read from `ds` (whose default load is only 60 days back,
   // nowhere near the ~1 year of history a real calendar-YoY comp needs). null = not fetched yet.
-  const [actRows, setActRows] = useState(null);
+  const [sumData, setSumData] = useState(null);   // {act, labor, fob} fetched for Email Summary; null = not fetched yet
+  const actRows = sumData ? sumData.act : null;
   const [actLoading, setActLoading] = useState(false);
-  // How many days back the rows in `actRows` were fetched for. The window depends on the As-of date (an older
-  // As-of needs a deeper one), so a fetch is redone only when the current As-of needs more than we hold.
+  // How many days back `sumData` was fetched for. The window depends on the As-of date (an older As-of needs a
+  // deeper one), so a fetch is redone only when the current As-of needs more than we hold.
   const [actDays, setActDays] = useState(0);
 
-  // Email Summary "As of" (owner ask 2026-12-16: "lost date selector here" -- the panel never had one; periods were
-  // hard-anchored to the last closed business day). Default = that day, i.e. exactly the old behaviour. Resolved
-  // once per mount, like the periods always were, so the 4am business-day cutover can't shift a table mid-read.
+  // Email Summary "As of" (owner ask 2026-12-16: "lost date selector here" -- the panel never had a control of its
+  // own; periods were hard-anchored to the last closed business day). Default = that day, i.e. exactly the old
+  // behaviour. `lcbd` (mount time) only anchors the default and the fetch span; every VALIDATION re-reads the
+  // last closed day, so a panel left open across the 4am cutover does not reject the picks that resolve to the
+  // newer day.
   const lcbd = useMemo(() => lastClosedBusinessDay(), []);
-  const asOfBounds = useMemo(() => summaryAsOfBounds(lcbd), [lcbd]);
-  // `range` is the shared DateRangeControl's {id,s,e}; ONLY `e` is used (see SUMMARY_DATE_PRESETS).
+  const asOfBounds = summaryAsOfBounds(lastClosedBusinessDay());
+  // {id,s,e}: only `e` is used (see SUMMARY_DATE_PRESETS); id drives which quick pick shows as active.
   const [range, setRange] = useState(() => resolveDatePreset('mtd', SUMMARY_DATE_PRESETS));
   const [asOfNote, setAsOfNote] = useState(null);
   const asOfISO = range.e;
-  // Only a real, closed, in-range END date is accepted -- an in-progress/future/too-old/garbage one is ignored,
-  // the table stays on the date in effect, and a note says why.
+  // Only a real, closed, in-range date is accepted -- an in-progress/future/too-old/garbage one is ignored, the table
+  // stays on the date in effect, and a note says why.
   const pickRange = (v) => {
-    const ok = validSummaryAsOf(v && v.e, lcbd);
-    if (!ok) { setAsOfNote(`As-of must be a closed day from ${asOfBounds.min} to ${asOfBounds.max}; kept ${asOfISO}.`); return; }
+    const bounds = summaryAsOfBounds(lastClosedBusinessDay());
+    const ok = validSummaryAsOf(v && v.e, lastClosedBusinessDay());
+    if (!ok) { setAsOfNote(`As-of must be a closed day from ${bounds.min} to ${bounds.max}; kept ${asOfISO}.`); return; }
     setAsOfNote(null);
-    setRange({ ...v, e: ok });
+    setRange({ id: v.id, s: v.s, e: ok });
   };
-  const asOfDate = asOfISO === asOfBounds.max ? lcbd : asOfISO;
-  const needDays = useMemo(() => scopeSummaryFetchDaysBack(asOfDate, lcbd), [asOfDate, lcbd]);
+  const pickDate = (iso) => pickRange({ id: 'custom', s: String(iso || '').slice(0, 8) + '01', e: iso });
+  const needDays = useMemo(() => scopeSummaryFetchDaysBack(asOfISO, lcbd), [asOfISO, lcbd]);
 
   useEffect(() => {
-    if (viewMode !== 'summary' || actLoading || (actRows != null && actDays >= needDays)) return;
+    if (viewMode !== 'summary' || actLoading || (sumData != null && actDays >= needDays)) return;
     setActLoading(true);
     const req = needDays;
-    loadQsrActSummary(req)
-      .then(rows => { setActRows(rows || []); setActDays(req); })
-      .catch(() => { setActRows([]); setActDays(req); })
+    // Sales/GC comps AND the Labor/FOB legs are fetched at the same depth. Labor % is a true sum/sum only when ds
+    // holds BOTH the labor $ and the sales rows for every day of the period; ds carries ~60 days, so Sep/Oct (and any
+    // older as-of) silently fell back to a flat mean of store-day percentages (an average of averages: measured 20.098%
+    // vs 20.025% on the same Nov window). opsCashRows is not fetched: no Email Summary column reads it.
+    Promise.all([
+      loadQsrActSummary(req).catch(() => []),
+      loadOpsLaborSummary(req).catch(() => []),
+      loadQsrFob({ daysBack: req }).catch(() => []),
+    ]).then(([act, labor, fob]) => { setSumData({ act: act || [], labor: labor || [], fob: fob || [] }); setActDays(req); })
       .finally(() => setActLoading(false));
-  }, [viewMode, actRows, actLoading, actDays, needDays]);
+  }, [viewMode, sumData, actLoading, actDays, needDays]);
+  // Overlay (never a merge into the global `ds`, same as Store Detail's `detailDs`): a stream is replaced only when
+  // the fetch actually returned rows, so a failed/empty fetch falls back to what `ds` already holds.
+  const summaryDs = useMemo(() => {
+    if (!sumData) return ds;
+    const pick = (fresh, key) => (fresh && fresh.length ? fresh : (ds || {})[key]);
+    return { ...ds, qsrActSummaryRows: pick(sumData.act, 'qsrActSummaryRows'), opsLaborRows: pick(sumData.labor, 'opsLaborRows'), qsrFobRows: pick(sumData.fob, 'qsrFobRows') };
+  }, [ds, sumData]);
 
   const metric = findTrendMetric(metricKey) || TREND_REPORT_METRICS[0];
 
@@ -409,12 +425,12 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
   const allLocs = tree.locs;
   const okLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK'), [allLocs]);
   const flLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), [allLocs]);
-  const summaryPeriods = useMemo(() => scopeSummaryPeriods(asOfDate), [asOfDate]);
+  const summaryPeriods = useMemo(() => scopeSummaryPeriods(asOfISO), [asOfISO]);
   const scopeTables = useMemo(() => ([
-    { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods, { closedLocs }) },
-    { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK') }) },
-    { title: 'Florida', rows: computeScopeSummary(ds, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL') }) },
-  ]), [ds, actRows, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
+    { title: 'Combined (OK/FL)', rows: computeScopeSummary(summaryDs, actRows || [], allLocs, summaryPeriods, { closedLocs }) },
+    { title: 'Oklahoma', rows: computeScopeSummary(summaryDs, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK') }) },
+    { title: 'Florida', rows: computeScopeSummary(summaryDs, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL') }) },
+  ]), [summaryDs, actRows, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
 
   return h(RoutePanelShell, {
     icon: '📈',
@@ -430,12 +446,16 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
         btn({ style: _pillStyle(viewMode === 'detail'), onClick: () => setViewMode('detail') }, 'Store Detail'),
         btn({ style: _pillStyle(viewMode === 'summary'), onClick: () => setViewMode('summary') }, '📧 Email Summary'),
       ),
-      // Email Summary's date control (2026-12-16) = the shared DateRangeControl; its END is the as-of date (see
-      // SUMMARY_DATE_PRESETS for what each pick sets). Panel-contract date mode: period-anchored.
+      // Email Summary's date control (2026-12-16): shared quick picks + one single-date input (see SUMMARY_DATE_PRESETS).
+      // Panel-contract date mode: period-anchored.
       viewMode === 'summary' && div({ 'data-asof-control': '', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
-        span({ style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', fontWeight: 700 } }, 'As of'),
-        h(DateRangeControl, { presets: SUMMARY_DATE_PRESETS, value: range, onChange: pickRange, allowCustom: true }),
-        span({ 'data-asof-effective': '', style: { fontSize: 10, color: 'var(--text2)' } }, asOfISO),
+        h('label', { htmlFor: 'trend-asof-date', style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', fontWeight: 700 } }, 'As of'),
+        h('input', {
+          id: 'trend-asof-date', type: 'date', 'data-asof-input': '', value: asOfISO, min: asOfBounds.min, max: asOfBounds.max,
+          onChange: e => pickDate(e.target.value),
+          style: { background: 'var(--surf)', border: '.5px solid var(--bdr)', borderRadius: 'var(--r)', color: 'var(--text)', fontSize: 11, padding: '4px 8px' },
+        }),
+        h(DateRangeControl, { presets: SUMMARY_DATE_PRESETS, value: range, onChange: pickRange, allowCustom: false }),
         asOfNote && span({ 'data-asof-note': '', role: 'status', style: { fontSize: 10, color: 'var(--amber)' } }, asOfNote),
       ),
       viewMode === 'detail' && h('select', {
@@ -460,7 +480,7 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
     ),
   },
     viewMode === 'summary'
-      ? (actLoading || actRows == null || actDays < needDays)
+      ? (actLoading || sumData == null || actDays < needDays)
         ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
           'Loading ~' + Math.round(needDays / 30) + ' months of sales history for accurate year-over-year comps…')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
