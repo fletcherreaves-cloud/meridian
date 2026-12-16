@@ -422,7 +422,7 @@ import { setSupabaseClient, syncReviewsFromSupabase, syncConfigFromSupabase, pus
 import { holdGroupsFor, holdInfoFor, HOLD_ADMIN_NOTE } from '../engine/panel-bundles.js';
 import { PanelHoldContext, HoldTabScope, HoldPill, holdContextForApp, tabHiddenByHold, isHeldForViewer } from '../components/PanelHold.js';
 import { getOrgRoles, syncOrgRolesFromSupabase, hasPermission, isPanelEnabledForRole, getRoleById, getGloballyDisabledPanels, saveGloballyDisabledPanels, syncGloballyDisabledPanelsFromSupabase, pushGloballyDisabledPanelsToSupabase, isPanelGloballyEnabled, isPanelKilledForRole, panelGateFor, routeStillAllowed, canSeePanel } from '../engine/permissions.js';
-import { canOwnPanel, canEditOfficialTargets, OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_REFUSAL } from '../engine/panel-ownership.js';
+import { canOwnPanel, canEditOfficialTargets, OFFICIAL_TARGETS_PANEL, targetsUploadRefusalEntry } from '../engine/panel-ownership.js';
 import { SignOutBtn } from '../components/AuthGate.js';
 import { OnboardingTour } from '../components/OnboardingTour.js';
 // RecordDayPanel -- RETIRED as a standalone import (dispatch #203, 2026-08-28): merged into
@@ -5262,7 +5262,11 @@ function App() {
             // nothing saved, and not synced to the cloud for another device to auto-ingest.
             if(currentDS._targetsUploadRefused){
               delete currentDS._targetsUploadRefused;
-              loaded.push({name:file.name,type,saveErr:OFFICIAL_TARGETS_REFUSAL+' — this file was not loaded.'});
+              // Hand-picked upload: say so. Background auto-ingest (pending_reports / cross-device sync): skip
+              // silently -- that data already lives in monthly_targets/yearly_targets from whoever uploaded
+              // it, and the gate may not have finished loading its grants yet (no false refusal).
+              const _refusal=targetsUploadRefusalEntry({background:isBackground,name:file.name,type});
+              if(_refusal) loaded.push(_refusal);
               continue;
             }
             // #236: exclude Sales Ledger's sales-only supplement rows (parseSalesLedger tags them

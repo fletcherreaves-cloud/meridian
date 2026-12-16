@@ -39,7 +39,7 @@ vi.mock('../lib/supabase.js', async (importOriginal) => {
 
 import { loadDailySales, loadQsrFob, loadSmartTargetAdjustments, applyOfficialTargets, APPLY_OFFICIAL_COLS, saveMonthlyTargets } from '../lib/supabase.js';
 import { SmartTargetsPanel, METRICS } from '../views/smart-targets.js';
-import { canEditOfficialTargets, OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_ASSIGNER_ROLES } from '../engine/panel-ownership.js';
+import { canEditOfficialTargets, targetsUploadRefusalEntry, OFFICIAL_TARGETS_PANEL, OFFICIAL_TARGETS_ASSIGNER_ROLES } from '../engine/panel-ownership.js';
 import { ensureParsersXLSXReady } from '../parsers/index.js';
 import { mergeDS, buildDS } from '../engine/pipeline.js';
 import { readFileSync } from 'node:fs';
@@ -247,6 +247,25 @@ describe('monthly + yearly uploads (real mergeDS)', () => {
   it('an upload or in-app edit rewrites the row as source upload (never keeps claiming Smart Targets)', async () => {
     await saveMonthlyTargets({ '3708': { tProdSales: 100 } }, 2027, 1);
     expect(_upserts.at(-1).rows[0].source).toBe('upload');
+  });
+});
+
+describe('background vs manual targets upload by a non-editor', () => {
+  beforeEach(() => { _upserts.length = 0; });
+  it('background: nothing saved, nothing reported (no saveErr, no toast entry)', async () => {
+    const ds = mergeDS(buildDS([]), wbFromAOA('S', MONTHLY_AOA), 'projections', 'January 2027 - Restaurant Projections.xlsx', { canEditTargets: false });
+    expect(ds._targetsUploadRefused).toBeTruthy();
+    expect(targetsUploadRefusalEntry({ background: true, name: 'a.xlsx', type: { type: 'projections' } })).toBeNull();
+    await tick(); expect(_upserts.length).toBe(0);
+  });
+  it('manual: the refusal is still shown as a saveErr', () => {
+    const e = targetsUploadRefusalEntry({ background: false, name: 'a.xlsx', type: { type: 'targets' } });
+    expect(e.saveErr).toMatch(/in charge of targets/); expect(e.name).toBe('a.xlsx');
+    expect(targetsUploadRefusalEntry({ name: 'a.xlsx', type: {} }).saveErr).toBeTruthy();
+  });
+  it('App.js routes the refusal through it with the real background flag', () => {
+    const app = readFileSync(resolve(process.cwd(), 'src/app/App.js'), 'utf8');
+    expect(app).toMatch(/targetsUploadRefusalEntry\(\{background:isBackground/);
   });
 });
 

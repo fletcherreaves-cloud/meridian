@@ -54,3 +54,11 @@ export function canEditOfficialTargets(roleId, grants, userId) {
   if (!userId) return false;
   return (grants || []).some(g => g && g.panel_id === OFFICIAL_TARGETS_PANEL && g.user_id === userId && !g.revoked_at);
 }
+
+// What handleFiles reports for a targets/projections workbook the signed-in user may not apply.
+// A hand-picked upload gets the visible refusal; a background auto-ingest (opts.background) gets
+// null -- skipped silently (no saveErr, no toast), the data already lives in the tables.
+export function targetsUploadRefusalEntry({ background, name, type }) {
+  if (background === true) return null;
+  return { name, type, saveErr: OFFICIAL_TARGETS_REFUSAL + ' — this file was not loaded.' };
+}
