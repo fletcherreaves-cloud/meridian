@@ -8,7 +8,7 @@
 //   ... --apply --only=roles | --only=globals                   write just one. ORDER MATTERS: write `globals` only AFTER the
 //                                                               code in the PR is deployed -- the OLD code applies that list to
 //                                                               admin/owner too (it hid panels from them), the new code does not.
-//                                                               `roles` is inert under old code except OM's payroll.view (intended).
+//                                                               `roles` is inert under old code (it only adds enabledBundles + descriptions; permissions are never touched).
 //   ... --tenant <uuid>                                         required only if org_config holds these keys for >1 tenant (validated as a UUID)
 //   ... --allow-gains                                           apply even though some role would GAIN a panel it cannot see today (default: refuse)
 //   ... --force                                                 also RESET enabledBundles on roles that already carry them (default: leave them)
@@ -29,7 +29,8 @@
 // What it does (all from permissions.js buildBundleMigration, the same pure function the tests use):
 //   - org_roles: every built-in role gets `enabledBundles` from card 3 (NOT translated from its old
 //     disabledPanels); `disabledPanels` is left exactly as is (the rollback path); the missing built-in roles are
-//     appended so 14 are saved; OM's payroll.view -> false; absent descriptions filled.
+//     appended so 14 are saved; every role's `permissions` left exactly as saved (OM keeps payroll.view, owner decision
+//     2026-12-16); absent descriptions filled.
 //   - globally_disabled_panels: the card 4 list is UNIONED with whatever is already saved.
 // The FIRST backup (memory/backup-org-roles-before-bundles.json) is the clean pre-migration state and is never
 // overwritten: a later run writes a timestamped sibling instead.

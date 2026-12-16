@@ -17,8 +17,11 @@ migration), `supabase/schema-panel-bundles-roles-2026-12-15.sql` (role_level()).
   "none appear for DO" and every other DONE-WHEN here hold **for registry panels only** — the same tiles still show on
   Home to every role. Building tile gating is deliberately out of scope here (at-a-glance.js is another station's area).
 - **Perm keys no longer cap sensitive panels for a bundle-model role.** The bundle is the one decider. In particular
-  `pay-rate-history` has no internal `payroll.view` check, so "OM has no Payroll" now rests on B15 being absent from OM's
-  bundles (and on no per-person ALLOW override), not on the permission key.
+  `pay-rate-history` has no internal `payroll.view` check, so whether a bundle-model role sees that panel rests on B15 being in its
+  bundles (and on no per-person ALLOW override), not on the permission key. **Owner decision 2026-12-16: OM KEEPS `payroll.view`**
+  ("they can keep the view") -- `buildBundleMigration` no longer rewrites it, and `ROLE_DEFAULT_BUNDLES.om` now carries B15 so the Pay Rate
+  History panel stays visible (the live OM sees it today, so it is not a gain; OM 59 -> 60 visible after migration). Pay (B15) is therefore
+  DO and OM; VP stays without it. Still open, for the owner: the `DEFAULT_ROLES` OM template still says `payroll.view` false.
 - **Inert until migrated is real only because `DEFAULT_ROLES` carries NO `enabledBundles`.** A role is on the bundle
   model only when a PERSISTED role has the field (written by the migration script or the "Switch to panel bundles"
   button, both from `ROLE_DEFAULT_BUNDLES`). Roles appended by `mergeMissingDefaultRoles` and the defaults used when an
@@ -71,7 +74,7 @@ live list (not read — DB was down) will now show to admin/owner again. The old
 ## Live-write order (when the DB is healthy again)
 1. `role_level()` SQL (additive, safe any time).
 2. `node scripts/migrate-org-roles-bundles.mjs` (dry run, shows diff, writes the backup), then
-   `--apply --only=roles` (inert under old code except OM payroll.view=false, intended).
+   `--apply --only=roles` (inert under old code: it adds `enabledBundles`/descriptions only; every role's permissions are left as saved, OM keeps `payroll.view` -- owner decision 2026-12-16).
 3. Deploy this PR's code.
 4. `--apply --only=globals` — AFTER the deploy: old code applies that list to admin/owner too and would hide the
    card-4 panels from the owner until the new code is live. The script UNIONS the card-4 list with whatever is saved.

@@ -32,6 +32,11 @@ const PROFILES = {
   'u-owner': { role: 'owner', accessible_locs: null, name: 'Owner One', tenant_id: 't1' },
   'u-new':   { role: 'manager', accessible_locs: ['__none__'], name: 'New Hire', tenant_id: 't1' },
   'u-off':   { role: 'admin', accessible_locs: null, name: 'Gone', tenant_id: 't1', disabled_at: '2026-12-01T00:00:00Z' },
+  // RLS hardening D (2026-12-16): NULL / [] accessible_locs = zero stores for every role but admin/owner; role NULL = an unassigned new sign-up.
+  'u-gm-null':    { role: 'gm', accessible_locs: null, name: 'Null Locs GM', tenant_id: 't1' },
+  'u-gm-empty':   { role: 'gm', accessible_locs: [], name: 'Empty Locs GM', tenant_id: 't1' },
+  'u-role-null':  { role: null, accessible_locs: ['__none__'], name: 'No Role Yet', tenant_id: null },
+  'u-admin-null': { role: 'admin', accessible_locs: null, name: 'Admin One', tenant_id: 't1' },
 };
 const deps = (extra = {}) => ({
   tools: TOOLS, runnerToken: undefined,
@@ -176,10 +181,53 @@ describe('scope is derived from the profile, and fails CLOSED', () => {
     expect(r.systemPrompt).toContain('RESTRICTED');
   });
 
-  it('sentinel mixed with real stores keeps only the real ones; NULL and empty array stay unrestricted (parity with my_locs())', () => {
+  it('sentinel mixed with real stores keeps only the real ones; NULL and empty array stay unrestricted ONLY for admin/owner (parity with my_locs())', () => {
     expect([...deriveScope({ role: 'gm', accessible_locs: ['__none__', '0003708', 'junk'] }).allowed]).toEqual(['3708']);
     expect(deriveScope({ role: 'owner', accessible_locs: null }).allowed).toBeNull();
     expect(deriveScope({ role: 'owner', accessible_locs: [] }).allowed).toBeNull();
+    expect(deriveScope({ role: 'admin', accessible_locs: null }).allowed).toBeNull();
+    expect(deriveScope({ role: 'admin', accessible_locs: [] }).allowed).toBeNull();
+  });
+
+  // RLS hardening D (owner decision 2026-12-16): public.my_locs() now returns NO stores for a non-admin/owner whose accessible_locs is
+  // NULL or empty, so SAGE's tool scoping must agree -- it used to treat that as "all stores" for any known role, and would have answered
+  // with rows the same person's own login can no longer read.
+  it('NULL / [] accessible_locs means ZERO stores for every role except admin/owner (SAGE matches my_locs())', () => {
+    for (const role of ['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support']) {
+      for (const al of [null, undefined, []]) {
+        const s = deriveScope({ role, accessible_locs: al });
+        expect(s.ok, role).toBe(true);
+        expect(s.restricted, role).toBe(true);
+        expect(s.allowed, role).not.toBeNull();
+        expect(s.allowed.size, role).toBe(0);
+        expect(applyScope([{ loc: '0003708' }, { loc: '0005183' }], s.allowed).stores, role).toEqual([]);
+        for (const l of ['3708', '0003708', '5183', '__none__', '']) expect(locInScope(l, s.allowed), role + ' ' + l).toBe(false);
+      }
+    }
+    // a NULL role (an unassigned new sign-up, RLS hardening D) is never unrestricted either
+    for (const al of [null, []]) {
+      const s = deriveScope({ role: null, accessible_locs: al });
+      expect(s.restricted).toBe(true);
+      expect(s.allowed.size).toBe(0);
+      expect(s.role).toBe('unknown');
+    }
+    // a real store list is unchanged for everyone, and a restricted admin/owner is still restricted
+    expect([...deriveScope({ role: 'vp', accessible_locs: ['0003708', '0005183'] }).allowed].sort()).toEqual(['3708', '5183']);
+    expect([...deriveScope({ role: 'owner', accessible_locs: ['0003708'] }).allowed]).toEqual(['3708']);
+  });
+
+  it('through the real request path: a NULL-locs GM / NULL-role sign-up gets a RESTRICTED prompt and zero stores; a NULL-locs admin stays unrestricted', async () => {
+    for (const id of ['u-gm-null', 'u-gm-empty', 'u-role-null']) {
+      const r = await req(id, { messages: [{ role: 'user', content: 'hi' }] });
+      expect(r.ok, id).toBe(true);
+      expect(r.scope.restricted, id).toBe(true);
+      expect(r.scope.allowed.size, id).toBe(0);
+      expect(r.systemPrompt, id).toContain('RESTRICTED');
+    }
+    const adm = await req('u-admin-null', { messages: [{ role: 'user', content: 'hi' }] });
+    expect(adm.ok).toBe(true);
+    expect(adm.scope.restricted).toBe(false);
+    expect(adm.scope.allowed).toBeNull();
   });
 
   it('an unrecognised role can never be unrestricted (NULL locs + unknown role => zero stores)', () => {

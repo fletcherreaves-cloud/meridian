@@ -324,6 +324,7 @@ vi.mock('../lib/supabase.js', () => ({
   loadCustomLocationGroups: async () => [],
   loadQsrActSummary: vi.fn().mockImplementation(daysBack => Promise.resolve(daysBack > 200 ? mockActRows : mockDetailActRows)),
   loadOpsLaborSummary: vi.fn().mockResolvedValue(mockDetailLaborRows),
+  loadSettledSalesRows: () => Promise.resolve({ ops: [], ledger: [], labor: [] }),
   loadQsrFob: vi.fn().mockResolvedValue([]),
   loadOpsCashSheet: vi.fn().mockResolvedValue([]),
 }));

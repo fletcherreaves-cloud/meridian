@@ -12,7 +12,7 @@ import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, locatio
 import { lastClosedBusinessDay } from '../utils/date.js';
 import { escapeHtml } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
-import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet } from '../lib/supabase.js';
+import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet, loadSettledSalesRows } from '../lib/supabase.js';
 import {
   TREND_REPORT_METRICS, findTrendMetric, fmtTrendValue, trendReportPeriods,
   computeTrendReport, rankFilterRows, RANK_MODES, scopeSummaryPeriods, computeScopeSummary,
@@ -225,8 +225,8 @@ function printReport(metric, sections, scopeLabel) {
 // with `allLine` (engine's allStoresCompLine) as a labeled second line so the all-stores figure
 // still ties to the Operations Report. Labor/FOB are levels (true sum/sum), unsigned, unchanged.
 const SUMMARY_COLS = [
-  { key: 'salesPct', label: 'Sales comp', comp: true, allLine: 'salesAllLine', allPct: 'salesAllPct' },
-  { key: 'gcPct', label: 'GC comp', comp: true, allLine: 'gcAllLine', allPct: 'gcAllPct' },
+  { key: 'salesPct', label: 'Sales vs LY', comp: true, allLine: 'salesCompLine', allPct: 'salesComparablePct' },
+  { key: 'gcPct', label: 'GC vs LY', comp: true, allLine: 'gcCompLine', allPct: 'gcComparablePct' },
   { key: 'laborPct', label: 'Labor' },
   { key: 'fobPct', label: 'FOB' },
 ];
@@ -234,9 +234,8 @@ const fmtSummaryCell = (c, r) => (c.comp ? fmtCompPct(r[c.key]) : fmtTrendValue(
 
 // Plain-words explanation shown under the table, in print, and in tooltips -- the number AND what it
 // means (project voice rule). Keep the wording in ONE place so screen/print/CSV agree.
-const COMP_NOTE = 'Sales comp and GC comp are same-store: only store-days with real sales both this year and on the same date last year count, ' +
-  'so a store with no last-year base, or no sales this year, is kept out of the headline (a closed store still counts for the days it traded). The small line under each is every store, including those ' +
-  'without a last-year base, and matches the Operations Report sales/guest-count totals when the same stores and days are included.';
+const COMP_NOTE = 'Sales and GC vs LY are every store in that month\'s store set (a store counts for the months it traded; a closed store is in the month it closed and out after), this period against the SAME CALENDAR DATES last year, ' +
+  'so they tie to the Operations Report. The small line under each is the same-store figure: only store-days with real sales both years.';
 
 function ScopeSummaryTable({ title, rows }) {
   return div({ style: { border: '.5px solid var(--bdr)', borderRadius: 'var(--rl)', overflow: 'hidden' } },
@@ -248,7 +247,7 @@ function ScopeSummaryTable({ title, rows }) {
           ...SUMMARY_COLS.map(c => h('th', { key: c.key, title: c.comp ? COMP_NOTE : undefined, style: { textAlign: 'right', padding: '6px 10px', color: 'var(--text2)' } }, c.label)),
         )),
         h('tbody', null, ...rows.map(r => h('tr', { key: r.key, style: { borderTop: '.5px solid var(--bdr)' } },
-          h('td', { style: { padding: '5px 10px', fontWeight: 700, color: 'var(--text)' } }, r.label),
+          h('td', { 'data-store-count': r.storeCount || undefined, title: r.storeCount ? r.storeCount + ' stores in this period' : undefined, style: { padding: '5px 10px', fontWeight: 700, color: 'var(--text)' } }, r.label),
           ...SUMMARY_COLS.map(c => h('td', { key: c.key, style: { padding: '5px 10px', textAlign: 'right', fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: 'var(--text)' } },
             fmtSummaryCell(c, r),
             c.comp && r[c.allLine] && div({ 'data-testid': 'all-stores-line', style: { fontSize: 9.5, fontWeight: 400, color: 'var(--text3)', whiteSpace: 'nowrap' } }, r[c.allLine]))),
@@ -262,10 +261,10 @@ function exportSummaryCSV(scopeTables, asOfISO) {
   const lines = [`Performance Trends — Email Summary`, `As of ${asOfISO}`, ''];
   for (const { title, rows } of scopeTables) {
     lines.push(title);
-    // Headline comps + the all-stores comps as their own columns, so the export carries both.
+    // Headline (all-stores) comps + the same-store comps as their own columns, so the export carries both.
     const allCols = SUMMARY_COLS.filter(c => c.comp);
-    lines.push('Month,' + SUMMARY_COLS.map(c => c.label).join(',') + ',' + allCols.map(c => c.label.replace(' comp', ' all stores')).join(','));
-    for (const r of rows) lines.push([r.label, ...SUMMARY_COLS.map(c => fmtSummaryCell(c, r)), ...allCols.map(c => fmtCompPct(r[c.allPct]))].join(','));
+    lines.push('Month,' + SUMMARY_COLS.map(c => c.label).join(',') + ',' + allCols.map(c => c.label.replace(' vs LY', ' same-store')).join(',') + ',Stores');
+    for (const r of rows) lines.push([r.label, ...SUMMARY_COLS.map(c => fmtSummaryCell(c, r)), ...allCols.map(c => fmtCompPct(r[c.allPct])), r.storeCount || ''].join(','));
     lines.push('');
   }
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
@@ -314,6 +313,10 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   // nowhere near the ~1 year of history a real calendar-YoY comp needs). null = not fetched yet.
   const [sumData, setSumData] = useState(null);   // {act, labor, fob} fetched for Email Summary; null = not fetched yet
   const actRows = sumData ? sumData.act : null;
+  const settled = sumData ? sumData.settled : null;
+  // loadSettledSalesRows rejected (null), named a failed table, or came back with nothing at all.
+  const settledMissing = !!sumData && (!settled || (settled.failed && settled.failed.length > 0)
+    || ((settled.ops || []).length + (settled.mix || []).length === 0));
   const [actLoading, setActLoading] = useState(false);
   // How many days back `sumData` was fetched for. The window depends on the As-of date (an older As-of needs a
   // deeper one), so a fetch is redone only when the current As-of needs more than we hold.
@@ -354,7 +357,10 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
       loadQsrActSummary(req).catch(() => []),
       loadOpsLaborSummary(req).catch(() => []),
       loadQsrFob({ daysBack: req }).catch(() => []),
-    ]).then(([act, labor, fob]) => { setSumData({ act: act || [], labor: labor || [], fob: fob || [] }); setActDays(req); })
+      // Settled store-days (Operations Report Sales sheet + QSRSoft API sales mix, each with its own last-year columns) --
+      // the Sales/GC comps overlay these on the DAR stream; see engine applySettledRows.
+      (() => { const ps = scopeSummaryPeriods(asOfISO); return loadSettledSalesRows({ start: ps[0].s, end: lcbd }).catch(() => null); })(),
+    ]).then(([act, labor, fob, settled]) => { setSumData({ act: act || [], labor: labor || [], fob: fob || [], settled }); setActDays(req); })
       .finally(() => setActLoading(false));
   }, [viewMode, sumData, actLoading, actDays, needDays]);
   // Overlay (never a merge into the global `ds`, same as Store Detail's `detailDs`): a stream is replaced only when
@@ -427,10 +433,10 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
   const flLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), [allLocs]);
   const summaryPeriods = useMemo(() => scopeSummaryPeriods(asOfISO), [asOfISO]);
   const scopeTables = useMemo(() => ([
-    { title: 'Combined (OK/FL)', rows: computeScopeSummary(summaryDs, actRows || [], allLocs, summaryPeriods, { closedLocs }) },
-    { title: 'Oklahoma', rows: computeScopeSummary(summaryDs, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK') }) },
-    { title: 'Florida', rows: computeScopeSummary(summaryDs, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL') }) },
-  ]), [summaryDs, actRows, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
+    { title: 'Combined (OK/FL)', rows: computeScopeSummary(summaryDs, actRows || [], allLocs, summaryPeriods, { closedLocs, settled }) },
+    { title: 'Oklahoma', rows: computeScopeSummary(summaryDs, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK'), settled }) },
+    { title: 'Florida', rows: computeScopeSummary(summaryDs, actRows || [], flLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), settled }) },
+  ]), [summaryDs, actRows, settled, allLocs, okLocs, flLocs, summaryPeriods, closedLocs]);
 
   return h(RoutePanelShell, {
     icon: '📈',
@@ -484,11 +490,15 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
         ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
           'Loading ~' + Math.round(needDays / 30) + ' months of sales history for accurate year-over-year comps…')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
+          // The settled overlay is best-effort by design (a failed read must not blank the table); when it did not load the numbers are
+          // the daily feed's, which can differ from the Operations Report, so say so instead of degrading silently.
+          settledMissing && div({ 'data-testid': 'settled-missing', style: { fontSize: 10.5, color: 'var(--text3)', padding: '0 4px' } },
+            'Operations Report numbers not loaded; showing the daily feed.'),
           ...scopeTables.map(t => h(ScopeSummaryTable, { key: t.title, ...t })),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },
             COMP_NOTE + ' ' +
-            'Both are a genuine calendar-year-over-year comp — this period vs. the exact same date range one year earlier, ' +
-            'summed from real per-day rows (never a matched-weekday/364-day-shifted shadow field). ' +
+            'Both compare against the exact same calendar dates one year earlier (7/14/21/28-day and month reporting; any other date mix would use trading-day comps), ' +
+            'built from the Operations Report where it has the day, and the DAR stream otherwise. ' +
             'Labor % and FOB % are a true Σnumerator ÷ Σdenominator across each period, not an average of daily percentages.')
         )
       : (detailLoading || detailRows == null)

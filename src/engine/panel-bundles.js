@@ -175,8 +175,9 @@ export const ROLE_DEFAULT_BUNDLES = {
   // revintel / proj / opportunity-dollars, which the live VP does not see either.
   vp:              ['B1', 'B2', 'B3', 'B5', 'B6c', 'B7a', 'B8c', 'B11', 'B12c', 'B16', 'B20', 'B21', 'B22'],
   do:              ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
-  // OM: B5b (no lfz-gap -- the live OM does not see it).
-  om:              ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B16', 'B20', 'B21', 'B22'],
+  // OM: B5b (no lfz-gap -- the live OM does not see it). B15 (Pay) KEPT -- owner decision 2026-12-16 ("they can keep the view"): the live OM
+  // holds payroll.view and sees pay-rate-history today, so the bundle model must not take the panel away.
+  om:              ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6', 'B7', 'B8', 'B10', 'B11', 'B12', 'B15', 'B16', 'B20', 'B21', 'B22'],
   // AS: B12b (compare only: no district-lens / above-store / operator-summary / opportunity-dollars), B23 keeps
   // priority-brief, no B20 (owner: OM/DO/VP). B5b/B6b/B8b/B11b close the remaining gains against the live saved AS.
   area_supervisor: ['B1', 'B2', 'B3', 'B4', 'B5b', 'B6b', 'B7', 'B8b', 'B10', 'B11b', 'B12b', 'B16', 'B21', 'B22', 'B23'],

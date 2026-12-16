@@ -7,7 +7,7 @@
 // no labels, names, emails or anything else), through the real migration code the script runs.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
-import { DEFAULT_ROLES, normalizeOrgRoles, canSeePanel, buildBundleMigration } from '../engine/permissions.js';
+import { DEFAULT_ROLES, normalizeOrgRoles, canSeePanel, buildBundleMigration, hasPermission } from '../engine/permissions.js';
 import { PANELS, PANEL_BY_ID } from '../app/panel-registry.js';
 import { PANEL_BUNDLES, BUNDLE_BY_ID, ROLE_DEFAULT_BUNDLES, KILL_SWITCH_IDS } from '../engine/panel-bundles.js';
 import { computeTargets, visibleGains, visibleCounts } from '../../scripts/migrate-org-roles-bundles.mjs';
@@ -40,16 +40,35 @@ describe('ZERO gained panels against the live saved roles (the migration script\
     expect(visibleCounts(LIVE, rolesNext)).toEqual({
       // +1 everywhere vs the 2026-12-16 numbers: the new perm:null Account Setup panel is visible in the legacy model to every role
       // (so it is never a "gain"); under bundles only admin/owner (bypass) and manager (bundle B24) see it.
-      admin: [136, 136], owner: [136, 136], area_supervisor: [88, 46], manager: [89, 1], vp: [114, 46], do: [130, 61], om: [123, 59],
+      admin: [136, 136], owner: [136, 136], area_supervisor: [88, 46], manager: [89, 1], vp: [114, 46], do: [130, 61], om: [123, 60],
       gm: [85, 38], sm_am_dm: [89, 18], office_staff: [103, 12], maintenance: [103, 7], it_tech: [103, 6], people_training: [103, 12], store_support: [103, 6],
     });
   });
-  it('payroll: VP never sees pay-rate-history (live VP does not today); OM loses it by the owner\'s payroll.view decision; DO keeps it', () => {
+  it('payroll: VP never sees pay-rate-history (live VP does not today); OM KEEPS it (B15 in its bundles, owner decision 2026-12-16 "they can keep the view"); DO keeps it', () => {
     expect(vis(legacy, 'vp').has('pay-rate-history')).toBe(false);
     expect(vis(next, 'vp').has('pay-rate-history')).toBe(false);
-    expect(vis(next, 'om').has('pay-rate-history')).toBe(false);
+    // OM: visible today (live OM holds payroll.view) AND after, through the real canSeePanel/bundle path on the migration's own output
+    expect(vis(legacy, 'om').has('pay-rate-history')).toBe(true);
+    expect(vis(next, 'om').has('pay-rate-history')).toBe(true);
+    expect(next.find(r => r.id === 'om').enabledBundles).toContain('B15');
     expect(vis(legacy, 'do').has('pay-rate-history')).toBe(true);
     expect(vis(next, 'do').has('pay-rate-history')).toBe(true);   // not dropped
+  });
+  // Owner decision 2026-12-16 ("the OM role loses payroll.view... Keep it? > they can keep the view"): the migration must not flip it.
+  // Through the real call site -- the script's own computeTargets (-> buildBundleMigration) over the frozen live shapes, then the app's
+  // load-time normalizeOrgRoles and hasPermission -- not a hand-built role list.
+  it('OM KEEPS payroll.view=true through the migration; every role\'s full permission map and payroll.view answer is unchanged', () => {
+    expect(LIVE.find(r => r.id === 'om').permissions['payroll.view']).toBe(true);     // premise: live OM has it today
+    expect(hasPermission('om', 'payroll.view', legacy)).toBe(true);
+    expect(hasPermission('om', 'payroll.view', next)).toBe(true);
+    for (const r of legacy) {
+      const after = next.find(n => n.id === r.id);
+      expect(after.permissions, `${r.id} permissions`).toEqual(r.permissions);
+      expect(hasPermission(r.id, 'payroll.view', next), `${r.id} payroll.view`).toBe(hasPermission(r.id, 'payroll.view', legacy));
+    }
+    // pin the expected shape too, so "unchanged" cannot hide an unchanged-but-wrong baseline
+    const pv = Object.fromEntries(next.filter(r => LIVE.some(l => l.id === r.id)).map(r => [r.id, hasPermission(r.id, 'payroll.view', next)]));
+    expect(pv).toEqual({ admin: true, owner: true, do: true, om: true, vp: false, area_supervisor: false, gm: false, sm_am_dm: false, manager: false, office_staff: false });
   });
   it('closing the gains removed ONLY the gained panels: after = (previous composition) minus exactly those', () => {
     // The role compositions #2462 shipped, before this change. Running them against the same live roles gave the gains below.
@@ -68,7 +87,11 @@ describe('ZERO gained panels against the live saved roles (the migration script\
       const previous = vis(prevRoles, role), now = vis(next, role), before = vis(legacy, role);
       expect([...previous].filter(id => !before.has(id)).sort(), `${role}: the previous composition's gains`).toEqual([...GAINED[role]].sort());
       expect([...previous].filter(id => !now.has(id)).sort(), `${role}: what the fix removed`).toEqual([...GAINED[role]].sort());
-      expect([...now].filter(id => !previous.has(id)), `${role}: the fix must add nothing`).toEqual([]);
+      // The fix adds nothing, except OM's pay-rate-history: B15 was put back on OM (owner, 2026-12-16) -- it sees that panel today, so it is not a gain.
+      const ADDED = { om: ['pay-rate-history'] };
+      const added = [...now].filter(id => !previous.has(id));
+      expect(added, `${role}: the fix must add nothing (beyond the named OM Pay exception)`).toEqual(ADDED[role] || []);
+      for (const id of added) expect(before.has(id), `${role}/${id} must already be visible today`).toBe(true);
       // nothing the role sees today AND the previous composition showed was dropped
       expect([...previous].filter(id => before.has(id) && !now.has(id)), `${role}: dropped a panel the role sees today`).toEqual([]);
     }
@@ -99,8 +122,10 @@ describe('the splits themselves', () => {
   });
   it('the subset-of-DEFAULT_ROLES guarantee still holds for every role and panel (the original #2462 test, re-run here)', () => {
     const def = buildBundleMigration(DEFAULT_ROLES);
+    // The baseline models the live OM, which holds payroll.view (owner decision 2026-12-16); the DEFAULT_ROLES template still says false.
+    const base = DEFAULT_ROLES.map(r => r.id === 'om' ? { ...r, permissions: { ...r.permissions, 'payroll.view': true } } : r);
     for (const r of DEFAULT_ROLES) {
-      const before = vis(DEFAULT_ROLES, r.id), after = vis(def, r.id);
+      const before = vis(base, r.id), after = vis(def, r.id);
       expect([...after].filter(id => !before.has(id)), `${r.id} gains vs defaults`).toEqual([]);
     }
   });
