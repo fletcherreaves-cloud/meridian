@@ -4,6 +4,7 @@ import { Chart } from 'chart.js/auto';
 import { addD, addDR, dKey, fmtDI, sodOf } from '../utils/date.js';
 import { businessDate } from '../engine/swing-feed.js';
 import { DEFAULT_TARGETS, DOW_BASE, STORE_COORDS, STORE_NAMES, sName, sNameC, EVENT_TYPES, INV_ORG_COORDS, supervisorOf, supervisorGroups, getStoreOrg, operatorOf, activeStoreLocs } from '../constants.js';
+import { storeTownState } from '../engine/locality.js';
 import { buildGroupSections, summarizeGroup, addLocationGroup, updateLocationGroup, removeLocationGroup } from '../engine/location-groups.js';
 import { LocationGroupPicker } from '../components/LocationGroupPicker.js';
 import { InfoIcon, fetchWx, getForecastWeather, gcCrossCheck, locRows, _wxCache } from '../engine/forecast.js';
@@ -946,7 +947,7 @@ function ForecastTable({weekDays, tgt, ds, loc, settings, store, userEvents}) {
               },'🤖 AI Lookup — What happened on this date?'),
               aiResult.loading&&div({style:{display:'flex',alignItems:'center',gap:6,fontSize:'10px',color:'#a5b4fc'}},
                 span({className:'spinner'}),
-                'Searching for events near '+(STORE_COORDS[loc]?STORE_COORDS[loc].city+', OK':'this area')+' on '+(backtest.worst.date instanceof Date?backtest.worst.date:new Date(backtest.worst.date)).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'…'
+                'Searching for events near '+((storeTownState(loc)||{}).label||'this area')+' on '+(backtest.worst.date instanceof Date?backtest.worst.date:new Date(backtest.worst.date)).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})+'…'
               ),
               aiResult.text&&div({style:{marginTop:6}},
                 div({style:{display:'flex',alignItems:'center',gap:6,marginBottom:5}},

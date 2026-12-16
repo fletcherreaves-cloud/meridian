@@ -21,6 +21,7 @@ import { EventEntryModal, EventRegistryModal, generateReviewPack } from '../feat
 import { TH, f$, fN, escapeHtml as esc, withAlpha } from '../utils/fmt.js';
 import { printHtml } from '../utils/print-html.js';
 import { storeDistance, regionalRadius } from '../features/morning-brief.js';
+import { storeTownState } from '../engine/locality.js';
 import { idbClearAll, opfsClear } from '../db/index.js';
 import { ExportDropdown, StoreCard, mdToNodes } from './store-dash.js';
 import { useAttentionFeed, unpad } from './attention-now.js';
@@ -4902,10 +4903,12 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
   const lookupAnomalyForBatch = async (row) => {
     if(cancelBatchRef.current) return null;
     const key=row.loc+'_'+(nDK(row.dKeyStr)||row.dateStr);
-    const coords=STORE_COORDS[row.loc];
-    const stateStr=coords&&coords.state==='FL'?'Florida':'Oklahoma';
+    // Town/state come from locality.js -- STORE_COORDS has no city/state (that read sent every
+    // Florida store to the AI as Oklahoma with city "undefined").
+    const place=storeTownState(row.loc);
+    const stateStr=place?place.stateName:((INV_ORG_COORDS[row.loc]||{}).state==='FL'?'Florida':'Oklahoma');
     const cityRaw=STORE_NAMES[row.loc]||row.loc;
-    const city=coords?coords.city:(cityRaw.replace(/[^a-zA-Z0-9\s,]/g,'').split('-').pop().trim());
+    const city=place?place.town:(cityRaw.replace(/[^a-zA-Z0-9\s,]/g,'').split('-').pop().trim());
     const dir=row.varPct<0?'UNDER':'OVER';
     const prompt='Investigate McDonald\'s sales anomaly.\n'+
       'Store: '+cityRaw+' ('+city+', '+stateStr+')\n'+
@@ -5770,7 +5773,7 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
             border:'none',color:'var(--text2)',fontSize:20,cursor:'pointer'}},'✕')),
         div({style:{overflowY:'auto',padding:'12px 18px',flex:1}},
           pendingRegional.map((event,ei)=>{
-            const coords=STORE_COORDS[event.primaryRow.loc];
+            const place=storeTownState(event.primaryRow.loc);
             // Daybreak crispening (2026-12-13) -- was a whole-card translucent-alpha wash; now
             // a neutral surface + solid left accent bar, same move as this pass's other cards.
             return div({key:ei,style:{marginBottom:16,background:'var(--surf2)',
@@ -5780,7 +5783,7 @@ function AIBacktestScanner({stores, ds, settings, userEvents, onTagEvent}) {
                   div({style:{fontSize:'11px',fontWeight:700,color:'var(--amber)'}},'⚠ '+event.tagLabel),
                   div({style:{fontSize:'9px',color:'var(--text3)',marginTop:2}},
                     'Detected at: '+(STORE_NAMES[event.primaryRow.loc]||event.primaryRow.loc)+
-                    ' · '+(coords?coords.city+', '+coords.state:'Unknown')+
+                    ' · '+(place?place.label:'Unknown location')+
                     ' · '+event.primaryRow.dateStr)),
                 btn({className:'btn btn-sm btn-red',onClick:()=>setPendingRegional(p=>p.filter((_,i)=>i!==ei))},'✕ Dismiss')),
               div({style:{fontSize:'9px',color:'var(--text2)',marginBottom:8,lineHeight:1.5}},event.event.summary||''),

@@ -99,6 +99,18 @@ export const LOCALITY_BY_LOC = Object.fromEntries(LOCALITIES.map(l => [l.loc, l]
 const unpad = (l) => String(l || '').replace(/^0+/, '') || String(l || '');
 export const localityOf = (loc) => LOCALITY_BY_LOC[unpad(loc)] || null;
 
+// Town + state for display and search prompts (2026-12-16). STORE_COORDS (constants.js) holds only
+// lat/lon/tz for the weather API -- it has no city or state, so code that read
+// STORE_COORDS[loc].city / .state rendered "undefined, undefined" and sent every Florida store to the
+// AI lookup as Oklahoma. This registry is the one that actually knows the town. Returns null when the
+// store isn't registered, so callers can fall back to the store name.
+const STATE_NAMES = { OK: 'Oklahoma', FL: 'Florida' };
+export function storeTownState(loc) {
+  const l = localityOf(loc);
+  if (!l) return null;
+  return { town: l.town, state: l.state, stateName: STATE_NAMES[l.state] || l.state, label: `${l.town}, ${l.state}` };
+}
+
 /** Every store that could match a given town name — including by address town. */
 export function locsForTown(town) {
   const t = String(town || '').toLowerCase();
