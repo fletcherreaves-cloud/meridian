@@ -104,7 +104,8 @@ describe('search_project_memory: a store-restricted caller sees only the generic
     expect(pol(owner)).toEqual({ excludeRestricted: false, productOnly: false });
     expect(pol(gm)).toEqual({ excludeRestricted: true, productOnly: true });
     expect(pol(sup)).toEqual({ excludeRestricted: true, productOnly: true });
-    expect(pol(deriveScope({ role: 'vp', accessible_locs: null }))).toEqual({ excludeRestricted: true, productOnly: false });
+    // RLS hardening D (2026-12-16): NULL accessible_locs is no longer "all stores" for a non-admin/owner, so a VP with NULL is store-restricted (zero stores) here.
+    expect(pol(deriveScope({ role: 'vp', accessible_locs: null }))).toEqual({ excludeRestricted: true, productOnly: true });
     expect(pol(newbie).productOnly).toBe(true);
   });
   it('an admin who is store-restricted does not get restricted rows either', () => {

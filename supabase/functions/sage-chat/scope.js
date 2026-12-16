@@ -70,10 +70,13 @@ export function deriveScope(profile, userId = null) {
   const role = roleKnown ? profile.role : 'unknown';
 
   const al = profile.accessible_locs;
-  // NULL (and, matching public.my_locs() in the RLS layer, an EMPTY array) = unrestricted.
+  // NULL / EMPTY accessible_locs: "no stores" for EVERY role except admin/owner (owner decision 2026-12-16, RLS hardening D --
+  // public.my_locs() in the RLS layer now returns no stores for a non-admin/owner caller in this case, and SAGE has to agree
+  // with the database or it would answer with data the caller's own login cannot read). Only admin/owner stay unrestricted
+  // (their level-1 role bypasses accessible_locs everywhere in the app). A missing/unknown/NULL role can never be unrestricted.
   if (al == null || (Array.isArray(al) && al.length === 0)) {
-    if (!roleKnown) return { ok: true, restricted: true, allowed: new Set(), role, roleKnown, name, tenantId, userId };
-    return { ok: true, restricted: false, allowed: null, role, roleKnown, name, tenantId, userId };
+    if (role === 'admin' || role === 'owner') return { ok: true, restricted: false, allowed: null, role, roleKnown, name, tenantId, userId };
+    return { ok: true, restricted: true, allowed: new Set(), role, roleKnown, name, tenantId, userId };
   }
   if (!Array.isArray(al)) return { ok: true, restricted: true, allowed: new Set(), role, roleKnown, name, tenantId, userId };
 

@@ -12,7 +12,7 @@
 //      logic rather than two copies that can drift (CLAUDE.md's standing "two files that
 //      disagree" caution).
 import { unpadLoc } from '../constants.js';
-import { DEFAULT_ROLES } from './permissions.js';
+import { DEFAULT_ROLES, UNASSIGNED_SIGNUP_ROLE } from './permissions.js';
 import { singleRealLoc } from './accessible-locs.js';
 import { currentHolderOfTarget, directTargetsOf, whoOversees, personOversees, personOverseesPerson, AssignmentCycleError } from './assignment-graph.js';
 import { normalizeLifelenzStatus } from './lifelenz-roster-status.js';
@@ -168,7 +168,10 @@ export function buildEligibleRoster({
   // one-role widening, not a reversal of the admin/owner bypass design.
   const ELIGIBLE_ROLES = new Set(['vp', 'do', 'om', 'area_supervisor', 'gm', 'sm_am_dm', 'manager', 'office_staff', 'maintenance', 'it_tech', 'people_training', 'store_support', 'owner']);
   for (const p of profiles) {
-    if (!ELIGIBLE_ROLES.has(p.role)) continue;
+    // A NULL role is an uninvited new sign-up nobody has assigned yet (RLS hardening D, 2026-12-16: profiles.role lost its 'manager'
+    // default). It was listed here as 'manager' until then, and an admin assigns their role from this very roster, so it keeps being
+    // listed -- as the sign-up role, with `role` left NULL on the row so nothing mistakes it for an assigned manager.
+    if (!ELIGIBLE_ROLES.has(p.role ?? UNASSIGNED_SIGNUP_ROLE)) continue;
     // Merged/disabled (profile-merge dedup, 2026-12-12): a duplicate profile that's been merged
     // into another stops appearing in the roster at all -- its real data (balances, requests,
     // etc.) now lives under the canonical profile's row, surfaced there instead; leaving the
@@ -757,6 +760,21 @@ export function rankLabelForStep(stepOrder) {
 // null (no gap -- nothing to show) or { missing: [loc,...] } (the stores that scope covers which
 // this person's accessible_locs does NOT) -- purely informational, per the dispatch: it decides
 // what warning badge to show, never whether a save is allowed.
+// The requester's read-only "who will see this" preview of a resolved approval chain: [{ name, role }] per step.
+// RLS hardening D (2026-12-16): a non-admin can now read only their OWN profile plus profiles at stores they oversee, so an approver
+// who has a real login but sits outside that set (a VP/owner with no store list) is NOT in the viewer's roster. That used to render
+// as 'Unassigned' -- wrong and alarming for a request that does have an approver. A step that names a person we cannot read now says
+// so; 'Unassigned' is kept only for a step with genuinely nobody wired up.
+export const APPROVER_NOT_VISIBLE_NAME = 'Assigned approver';
+export function previewApprovalChain(rawChain, roster = []) {
+  return (rawChain || []).map(step => {
+    const row = step.approverPersonId ? roster.find(r => r.personId === step.approverPersonId)
+      : step.approverPersonKey ? roster.find(r => r.personKey === step.approverPersonKey) : null;
+    const name = row?.name || step.approverPersonKey || (step.approverPersonId ? APPROVER_NOT_VISIBLE_NAME : 'Unassigned');
+    return { name, role: row?.role || null };
+  });
+}
+
 export function approverAccessGap({ approverPersonId, storesInScope = [], accessibleLocsById = {} }) {
   if (!approverPersonId || !storesInScope.length) return null;
   const accessible = accessibleLocsById[approverPersonId];
