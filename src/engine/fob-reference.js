@@ -32,7 +32,7 @@
 // Target) ARE genuinely per-day independent values in their source streams, so this module reuses
 // the existing, proven auto-first resolvers for them (vs-ly.js's autoFirstTotal/matchedVsLY,
 // metric-source.js's metricAvg/metricSumRatio) rather than reinventing per-day resolution.
-import { metricRate } from './metric-source.js';
+import { metricRate, metricSeries } from './metric-source.js';
 import { matchedVsLY, autoFirstTotal } from './vs-ly.js';
 import { pLFoodCostFromRow, pLPaperCostFromRow } from './eom-inventory.js';
 
@@ -57,6 +57,9 @@ function _relativeTrendSlope(vals) {
 // pLFoodPct/pLPaperPct legs reuse eom-inventory.js's own pLFoodCostFromRow/pLPaperCostFromRow
 // (the ONE place this Begin+Purchases+Adjustments+Transfers-Promotions-End build-up is defined,
 // per that file's own #222 extraction comment) rather than re-deriving the formula here.
+const PNL_FOOD_FIELDS = ['pnlFoodCostBegin', 'pnlFoodCostPurchases', 'pnlFoodCostAdjustments', 'pnlFoodCostTransfers', 'pnlFoodCostPromotions', 'pnlFoodCostEnd'];
+const PNL_PAPER_FIELDS = ['pnlPaperCostBegin', 'pnlPaperCostPurchases', 'pnlPaperCostAdjustments', 'pnlPaperCostTransfers', 'pnlPaperCostPromotions', 'pnlPaperCostEnd'];
+const _hasAny = (r, fields) => fields.some(f => r[f] != null);
 const FOB_LEGS = {
   fobPct:      r => (r.rawWasteAmt||0)+(r.compWasteAmt||0)+(r.condimentsAmt||0)+(r.empMgrMealsAmt||0)+(r.statVarianceAmt||0)+(r.unexplainedAmt||0),
   baseFoodPct: r => r.totalBaseFood||0,
@@ -67,8 +70,11 @@ const FOB_LEGS = {
   statVar:     r => r.statVarianceAmt||0,
   unexplained: r => r.unexplainedAmt||0,
   discCoupon:  r => r.discountCouponsAmt||0,
-  pLFoodPct:   r => pLFoodCostFromRow(r, 0).pLFoodCost,
-  pLPaperPct:  r => pLPaperCostFromRow(r, 0).pLPaperCost,
+  // null (not 0) when the snapshot row carries none of the P&L inventory fields -- the FOB Contributors rows (Nov 29/30, Dec 14)
+  // hold only the six FOB $ legs, and a build-up over absent fields summed to a literal 0, so Targets vs Actual showed
+  // "Total Food Cost 0.00%" / "P&L Paper 0.00%" as if measured (found 2026-12-16 comparing all 27 stores to the Operations Report).
+  pLFoodPct:   r => (_hasAny(r, PNL_FOOD_FIELDS) ? pLFoodCostFromRow(r, 0).pLFoodCost : null),
+  pLPaperPct:  r => (_hasAny(r, PNL_PAPER_FIELDS) ? pLPaperCostFromRow(r, 0).pLPaperCost : null),
 };
 const FOB_LEG_KEYS = Object.keys(FOB_LEGS);
 
@@ -109,12 +115,27 @@ function _computeFobDailyDeltas(ds) {
     const bucket = byLoc.get(loc);
     const prev = bucket.prev;
     const sameMonth = prev && prev.d.getFullYear() === r._d.getFullYear() && prev.d.getMonth() === r._d.getMonth();
-    const curSales = r.prodSalesAmt || 0;
+    // A snapshot row with NO product-sales base (the FOB Contributors uploads that fill Nov 29 / Nov 30 / Dec 14 in qsr_fob carry only the six
+    // $ legs -- measured 2026-12-16: prod_sales_amt is NULL on all 27 stores for those dates) used to contribute sales = 0, which (a) turned
+    // the next same-month delta's sales NEGATIVE and (b) left every window containing it with no denominator, so Targets vs Actual dropped to
+    // the manual-snapshot fallback and AVERAGED cumulative snapshots from different periods. Its base is month-to-date sales through the
+    // snapshot date from the same auto-first sales chain every other report uses (verified: a contributor row dated D carries the same
+    // month-to-date base as the Operations Report FOB row of that date -- Nov 30 condiment/emp/stat/unexplained $ over the Nov 30 base reproduce
+    // that report's 1.96% / 0.25% / 1.70% / -0.37% for store 5985).
+    let curSales = r.prodSalesAmt || 0;
+    if (!(curSales > 0)) {
+      // metricSeries (the per-day auto-first `sales` chain, last leg = the Operations Report's own sales sheet), NOT vs-ly.js's autoFirstTotal:
+      // measured 2026-12-16, autoFirstTotal returns 0 for a store whose only sales stream is opsSalesRows while metricSeries resolves every day.
+      const series = metricSeries(ds, _normLoc(r.loc), { s: new Date(r._d.getFullYear(), r._d.getMonth(), 1), e: r._d }, 'sales');
+      let est = 0; for (const k in series) est += series[k] || 0;
+      if (est > 0) curSales = est;
+    }
     const entry = { date: r._d, sales: sameMonth ? curSales - prev.cumSales : curSales, legs: {} };
     const cumLegs = {};
     for (const k of FOB_LEG_KEYS) {
       cumLegs[k] = FOB_LEGS[k](r);
-      entry.legs[k] = sameMonth ? cumLegs[k] - (prev.cumLegs[k] || 0) : cumLegs[k];
+      entry.legs[k] = cumLegs[k] == null ? null
+        : sameMonth ? (prev.cumLegs[k] == null ? null : cumLegs[k] - prev.cumLegs[k]) : cumLegs[k];
     }
     bucket.list.push(entry);
     bucket.prev = { d: r._d, cumSales: curSales, cumLegs };
@@ -129,7 +150,9 @@ function _computeFobDailyDeltas(ds) {
 function _fobWindowRatio(deltas, legKey, start, end) {
   let legSum = 0, salesSum = 0;
   for (const e of deltas) {
-    if (e.date >= start && e.date <= end) { legSum += e.legs[legKey] || 0; salesSum += e.sales || 0; }
+    // A null leg means the snapshot never carried this field (see FOB_LEGS' pLFoodPct) -- leave its day out of BOTH sums so
+    // it can't drag a real ratio toward 0, and so a window with no real leg at all returns null (falls to the manual tier).
+    if (e.date >= start && e.date <= end && e.legs[legKey] != null) { legSum += e.legs[legKey]; salesSum += e.sales || 0; }
   }
   return salesSum > 0 ? legSum / salesSum : null;
 }
@@ -255,6 +278,43 @@ function _fobManualWindowAvg(ds, loc, field, start, end) {
   return n ? sum / n : null;
 }
 
+
+// fob_rows dating is NOT uniform (measured 2026-12-16 against the owner's monthly Operations Report export, store 6972):
+//  - every historical monthly row is stamped the 1st of the month it DESCRIBES (2026-01-01 = January's closed numbers);
+//  - a month-end row is stamped the last day of its month and covers that day;
+//  - anything else is an upload-day snapshot that covers month-to-date through the day BEFORE.
+// Reading a 1st-stamped row as "covers the day before" made January answer with February's numbers. A snapshot "covers" a window ending
+// E when its coverage date is E..E+2 (older understates the window; more than two days newer is a different period); a 1st-stamped
+// row answers only the FULL month it names.
+const _SETTLED_MAX_OVERSHOOT_DAYS = 2;
+function _settledSnapshotValue(ds, loc, field, range) {
+  const s = range?.s, e = range?.e;
+  if (!(s instanceof Date) || !(e instanceof Date)) return null;
+  if (s.getDate() !== 1 || s.getFullYear() !== e.getFullYear() || s.getMonth() !== e.getMonth()) return null;
+  const L = _normLoc(loc);
+  const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+  const fullMonth = eDay.getDate() === new Date(eDay.getFullYear(), eDay.getMonth() + 1, 0).getDate();
+  let best = null; // closest coverage to E wins; ties go to the later upload
+  for (const r of (ds?.fobRows || [])) {
+    if (_normLoc(r.loc) !== L) continue;
+    const d = _asDate(r.date);
+    if (isNaN(d)) continue;
+    const lastOfMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    let cov;
+    if (d.getDate() === 1) { if (!fullMonth || d.getFullYear() !== s.getFullYear() || d.getMonth() !== s.getMonth()) continue; cov = eDay; }
+    else if (d.getDate() === lastOfMonth) cov = d;
+    else cov = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+    const gap = Math.round((cov - eDay) / 86400000);
+    if (gap < 0 || gap > _SETTLED_MAX_OVERSHOOT_DAYS) continue;
+    if (cov.getFullYear() !== s.getFullYear() || cov.getMonth() !== s.getMonth()) continue;
+    const v = r[field];
+    if (v == null || isNaN(v)) continue;
+    if (!v && _districtWideZeroGap(ds, field, d)) continue; // a template/column gap's 0, not a measured 0
+    if (!best || gap < best.gap || (gap === best.gap && d > best.d)) best = { gap, d, v };
+  }
+  return best ? best.v : null;
+}
+
 // ── Date window helpers ───────────────────────────────────────────────────────────────────────
 const _mStart = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const _mEnd   = d => new Date(d.getFullYear(), d.getMonth() + 1, 0);
@@ -307,6 +367,12 @@ function _resolveWindow(ds, loc, metric, range, deltasForLoc) {
   // can't answer (thin/absent, or present but with an unusable $0 sales leg) -- see
   // _fobManualWindowAvg's own comment for the 2026-12-15 finding that motivated this.
   if (metric.fobLeg) {
+    // Owner-approved per-metric exception, 2026-12-16 (an exception to auto-first, not a repeal of it): on a window that starts on the 1st of
+    // a month, the stored Operations Report FOB snapshot that COVERS the window end is the settled number the owner reads, so it leads.
+    // Measured against his Dec 1-14 export: the stored Dec 16 snapshot equals it on every FOB leg and both P&L lines for 26 of 27 stores,
+    // while the auto path (contributor snapshots one day older) was 0.75 point low on Base Food. Anything not covered falls through to auto.
+    const settled = _settledSnapshotValue(ds, loc, metric.fobLeg, range);
+    if (settled != null) return settled;
     const auto = _fobWindowRatio(deltasForLoc, metric.fobLeg, range.s, range.e);
     return auto != null ? auto : _fobManualWindowAvg(ds, loc, metric.fobLeg, range.s, range.e);
   }

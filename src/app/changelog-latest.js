@@ -11,4 +11,4 @@
 // `node scripts/gen-changelog-latest.mjs --write` after adding a new src/app/changelog/<version>.js
 // file; src/__tests__/changelog-latest-sync.test.js fails the suite if this drifts from the real
 // max version, so a forgotten regen is caught before it ships, not after (R6, dispatch16).
-export const LATEST_CHANGELOG_ENTRY = {version:'6.173', date:'2026-12-16', headline:'Performance Trends Email Summary Labor and FOB now follow the Operations Report first, and the closed store row is no longer dropped.'};
+export const LATEST_CHANGELOG_ENTRY = {version:'6.179', date:'2026-12-16', headline:'LifeLenz roster sync no longer reports a merged duplicate as an unsaved row.'};

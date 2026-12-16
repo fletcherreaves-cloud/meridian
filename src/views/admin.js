@@ -1,5 +1,6 @@
 // @ts-nocheck
 import * as React from 'react';
+import { sendInviteLink } from '../lib/invite-send.js';
 import { supabase, logAppAccess, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, loadPanelAccessOverrides, savePanelAccessOverride, savePanelAccessOverridesBatch, deletePanelAccessOverride, stagePendingInvite, grantTimeOffAdmin, loadProfileRosterDates, loadLifelenzEmployeeContact, loadOrgEmailDirectory, loadAllAnnouncements, saveAnnouncement, setAnnouncementActive, deleteAnnouncement } from '../lib/supabase.js';
 import { realLocs, isNoStoresScope, locsToPersist } from '../engine/accessible-locs.js';
 import { ADMIN_USER_PROFILE_COLUMNS } from '../lib/profile-columns.js';
@@ -932,9 +933,7 @@ export function InviteUserWizard({ orgRoles, onClose, onInvited }) {
 
     const redirectTo = window.location.origin +
       (window.location.pathname.startsWith('/meridian') ? '/meridian/' : '/');
-    const { error: err } = await supabase.auth.signInWithOtp({
-      email: emailTrim, options: { emailRedirectTo: redirectTo, data: name.trim() ? { name: name.trim() } : undefined },
-    });
+    const { error: err } = await sendInviteLink(supabase, emailTrim, { redirectTo, name: name.trim() });
     if (err) { setSaving(false); setSendError('Could not send invite: ' + err.message); return; }
 
     // Role/store/tag are already locked in atomically (handle_new_user()'s trigger). Time Off

@@ -548,7 +548,7 @@ export const DAILY_TARGET_METRICS = [
   { key: 'avgCheck',    label: 'Average Check',    targetField: 'tAvgCheck',   unit: 'dollar', better: 'higher' },
   { key: 'tRedAPct',    label: 'T-Red A %',        targetField: 'tRedAPct',    unit: 'pct',    better: 'lower' },
   { key: 'tRedBPct',    label: 'T-Red B %',        targetField: 'tRedBPct',    unit: 'pct',    better: 'lower' },
-  { key: 'posOverPct',  label: 'POS Over %',       targetField: 'tPosOverPct', unit: 'pct',    better: 'lower' },
+  { key: 'posOverPct',  label: 'POS Overring %',       targetField: 'tPosOverPct', unit: 'pct',    better: 'lower' },
   { key: 'cashOSPct',   label: 'Cash O/S %',       targetField: 'tCashOSPct',  unit: 'pct',    better: 'lower' },
   { key: 'drawerOpens', label: 'Drawer Opens',     targetField: 'tDrawer',     unit: 'count',  better: 'lower' },
   { key: 'promoPct',    label: 'Promo %',          targetField: 'tPromoPct',   unit: 'pct',    better: 'lower' },
