@@ -415,6 +415,7 @@ import { configureLazyFill, ensureLazyFill, onLazyFillSettled } from '../engine/
 import { computeAllCustomSignals } from '../engine/signal-registry.js';
 import { aggregateLifelenzDarDaily } from '../engine/lifelenz-dar-daily.js';
 import { aggregateDarManualDaily } from '../engine/dar-manual-daily.js';
+import { freshDarRows, persistFreshDarFiles } from '../lib/dar-replace.js';
 import { supabase, dataLoadErrors, loadMonthlyTargets, loadAllMonthlyTargets, loadAllYearlyTargets, saveSmgFullscale, loadSmgFullscale, saveVoicePerf, loadVoicePerf, saveLifeLenzSchedule, loadLifeLenzSchedule, loadLifeLenzJobHours, loadLifeLenzAttendance, loadLifeLenzScheduleVariance, loadLifeLenzComplianceAudit, loadLifeLenzEmployeePerformance, loadLifeLenzPayrollReadiness, loadLifeLenzDar, withDarAutoFallback, loadHmeDtRows, loadQsrMcpTimeSliceSummary, loadQsrMcpServiceTimeStats, loadSquadleChecklistRecords, saveLaborRows, loadLaborRows, loadLaborAnalysisDaily, loadLaborExceptionsDaily, mergeFreshRowsByLocDate, saveFobRows, loadFobRows, loadQsrFob, saveOpsRows, loadOpsRows, saveOpsSalesRows, loadOpsSalesDaily, saveCtrlRows, loadCtrlRows, saveDarRows, loadDarRows, savePeaksRows, loadPeaksRows, loadDaypartActivity, saveAuditRows, loadAuditRows, loadQsrWaste, loadPmixRows, loadQsrSalesQuarterHour, loadDarManual, loadPmixManual, saveOnHandManual, saveVarianceManual, saveProductMixManual, saveUberEatsPayoutSummary, saveUberEatsOrderDetail, saveStoreTaxRates, saveTaxDetailsMonthly, saveDeliveryTransactionsDaily, saveDoorDashTransactions, saveDoorDashPayoutSummary, saveLifelenzEmployeeRosterManual, uploadReportFile, loadCustomSignals, appendCustomSignalHistory, loadQsrFieldDefs, saveUserSetting, loadUserSetting, loadUserSettings, loadOrgConfigs, loadQsrActSummary, loadForecastWeekCache, loadNewsMentions, loadEbosDaily, loadRosterStatistics, loadRosterRoleCounts, loadTurnoverMonthly, loadDigitalAppMonthly, loadMcdeliveryMonthly, loadShiftManagerMonthly, loadGlimpse, loadCash, loadSalesLedger, loadOpsCashSheet, loadOpsLaborSummary, loadOpsServiceStats, loadOpsSalesMix, saveStoreLaborConfig, loadStoreLaborConfig, saveLifeLenzLaborWeek, loadLifeLenzLaborWeek, saveEmployeeSkills, loadEmployeeSkills, loadGradedVisits, loadCustomerComplaints, saveSmgComments, loadSmgComments, saveVoiceDaypart, loadVoiceDaypart, saveConversionEfficiency, saveOilEfficiency, loadOrgEvents, saveOrgEvents, deleteOrgEventsByLocDate, loadOrgSchoolConfig, loadEventImpact, loadCoachingCycles, loadCoachingCycleNotes, loadPayEvents, loadEmployeePayRateChanges, loadOrgEventExceptions, loadTargetOverrides, loadRetentionMarks, saveRetentionMark, loadStaffAssignments, loadEmployeeTenure, saveWeeklyCountDayOverrides, loadQsrInventorySummaryFreshness, loadQsrOnHandFreshness, loadQsrVarianceStatFreshness, loadQsrSecurityEventsFreshness, loadSupabaseHealthStatus, logAppAccess, saveOrgConfig, loadOrgConfig, loadPanelOwnerGrants, grantPanelOwnership, revokePanelOwnership, notifyPanelOwners, loadAllNewStoreLaunchPlans, loadAllCommits, loadPanelAccessOverrides, saveOrgEmailDirectory, loadPendingTimeOffAnnouncements, loadQsrActLyShadow } from '../lib/supabase.js';
 import { indexTargetOverrides } from '../engine/target-overrides.js';
 import { orgEventsToDayMap, diffUserEventsForCloudSync, collapseScopedEvents, mergeOrgEventsIntoLocalDayMap } from '../engine/events-import.js';
@@ -4883,8 +4884,10 @@ function App() {
     const _skipped=[]; // period-summary Operations Reports refused (no daily dates)
     const _errored=[]; // files that threw during parse (surfaced in the upload summary)
     let _retentionImport=null; // Organization Structure "1st Schedule Week" import summary (dispatch #146)
-    const _toDs=r=>r.date instanceof Date?r.date.toISOString().slice(0,10):String(r.date).slice(0,10);
-    const _prevDarKeys   =new Set((currentDS.darRows      ||[]).map(r=>r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
+    // DAR rows each file contributed to THIS upload (card req-1797374900001): saved as a whole, never a
+    // key diff against what is already loaded -- a fuller re-upload of an already-saved day has the SAME
+    // keys and a diff would save nothing. One entry per file so each file replaces its own store-days.
+    const _freshDarFiles=[];
     // Product Mix save-on-upload (task #52, 2026-12-03) — ds.pmixData is keyed by FILENAME
     // (holding {rows,byFamily} per file), not a flat accumulating array like onHandRows/
     // varianceRows, so it needs its own diff: track which filenames already existed before this
@@ -5249,6 +5252,7 @@ function App() {
               console.warn('[Meridian] Skipped period-summary Operations Report (no daily dates):',file.name);
               continue;
             }
+            const _bD=(currentDS.darRows||[]).length;
             const _bL=currentDS.laborRows.length,_bF=(currentDS.fobRows||[]).length,_bO=currentDS.opsRows.length,_bC=currentDS.ctrlRows.length,_bOS=(currentDS.opsSalesRows||[]).length,_bPS=(currentDS.peaksSvcRows||[]).length,_bPA=(currentDS.peaksSalesRows||[]).length,_bA=(currentDS.auditRows||[]).length,_bOH=(currentDS.onHandRows||[]).length,_bVR=(currentDS.varianceRows||[]).length;
             currentDS=mergeDS(currentDS,wb,type,file.name);
             // #236: exclude Sales Ledger's sales-only supplement rows (parseSalesLedger tags them
@@ -5263,6 +5267,7 @@ function App() {
             // nothing. Root-cause incident: 994 (store,day) rows across all 27 stores had
             // labor_pct=0 with sales>0 (2025-01-22..2026-07-23) before this + the parser fix
             // (labor fields defaulted 0 instead of null) — see memory/project-labor-pct-tail-236.md.
+            _freshDarFiles.push(freshDarRows(_bD,currentDS));
             _freshLaborRows.push(...currentDS.laborRows.slice(_bL).filter(r=>!r._salesLedgerSupplement));
             _freshFobRows.push(...(currentDS.fobRows||[]).slice(_bF));
             _freshOpsRows.push(...currentDS.opsRows.slice(_bO));
@@ -5376,7 +5381,6 @@ function App() {
     }
     // Persist new rows to Supabase for cross-device sync
     if(supabase){
-      const newDarRows=(currentDS.darRows||[]).filter(r=>!_prevDarKeys.has(r.loc+'|'+_toDs(r)+'|'+(r.hour||'')));
       const _freshPeaksAll=[..._freshPeakSvcRows,..._freshPeakSalesRows];
       // Product Mix: for each newly-uploaded file, derive loc/date from its FILENAME (parsePMixData's
       // own rows carry neither — same convention the Node local-watcher's 'pmix-manual' HANDLERS
@@ -5398,7 +5402,7 @@ function App() {
       if(_freshOpsRows   .length>0) saveOpsRows   (_freshOpsRows   ).catch(e=>console.warn('[ops_rows] save error:',e));
       if(_freshCtrlRows  .length>0) saveCtrlRows  (_freshCtrlRows  ).catch(e=>console.warn('[ctrl_rows] save error:',e));
       if(_freshOpsSalesRows.length>0) saveOpsSalesRows(_freshOpsSalesRows).catch(e=>console.warn('[ops_sales_daily] save error:',e));
-      if(newDarRows      .length>0) saveDarRows   (newDarRows      ).catch(e=>console.warn('[dar_rows] save error:',e));
+      if(_freshDarFiles.some(r=>r.length>0)) persistFreshDarFiles(_freshDarFiles,saveDarRows).catch(e=>console.warn('[dar_rows] save error:',e));
       if(_freshPeaksAll  .length>0) savePeaksRows (_freshPeaksAll  ).catch(e=>console.warn('[peaks_rows] save error:',e));
       if(_freshAuditRows .length>0) saveAuditRows (_freshAuditRows ).catch(e=>console.warn('[audit_rows] save error:',e));
       if(_freshOnHandRows.length>0) saveOnHandManual(_freshOnHandRows).catch(e=>console.warn('[qsr_onhand] manual save error:',e));
