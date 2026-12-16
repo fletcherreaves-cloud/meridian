@@ -12,7 +12,7 @@
 // primitives Trend Explorer, Signals and the At-A-Glance tiles already read for these fields.
 import { metricRate, metricSeries, metricDirection, metricSumRatio } from './metric-source.js';
 import { lastClosedBusinessDay } from '../utils/date.js';
-import { locsForWindow, unpadLoc, isStoreActiveInWindow, FALLBACK_STORE_OPEN_DATES } from '../constants.js';
+import { locsForWindow, unpadLoc, isStoreActiveInWindow, FALLBACK_STORE_OPEN_DATES, FALLBACK_STORE_LIFECYCLE, currentStoreLifecycle } from '../constants.js';
 import { lyBasisForRange, lyDateFor } from './trading-days.js';
 
 const _iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -109,6 +109,18 @@ function _salesBetween(ds, loc, s, e) {
   return { sum, n };
 }
 
+// A FOB snapshot is a cumulative month-to-date figure dated the day it was run. The as-of day is the last CLOSED business day, so the
+// newest snapshot is normally dated one or two days AFTER it (owner re-uploaded the Operations Report on 2026-12-16 -> fob_rows Dec 16,
+// MTD through Dec 15, while the table is as of Dec 14; that row reads 3.66 / 3.78 / 3.24 = the owner's December FOB, and the old
+// `d > range.e` cut dropped it). Accept a snapshot dated up to 2 days past range.e, but ONLY inside the range's own month (a Dec 1-2
+// snapshot is December's MTD, never November's final) -- the base check below still rejects one whose own sales base is off by > 10%.
+export const FOB_SNAPSHOT_GRACE_DAYS = 2;
+function _fobSnapshotInRange(d, range) {
+  if (d < range.s) return false;
+  if (d <= range.e) return true;
+  return d <= _addDaysISO(range.e, FOB_SNAPSHOT_GRACE_DAYS) && d.slice(0, 7) === String(range.s).slice(0, 7);
+}
+
 export function fobSnapshotPeriod(ds, locs, range) {
   if (!ds || !range || String(range.s).slice(8, 10) !== '01') return null;
   const list = (Array.isArray(locs) ? locs : [locs]).map(_locKey);
@@ -120,7 +132,7 @@ export function fobSnapshotPeriod(ds, locs, range) {
     const loc = _locKey(r.loc);
     if (!wanted.has(loc)) continue;
     const d = _dISO(r.date);
-    if (d < range.s || d > range.e) continue;
+    if (!_fobSnapshotInRange(d, range)) continue;
     if (_FOB_LEGS.some(k => r[k] == null || isNaN(r[k]))) continue;
     const num = _FOB_LEGS.reduce((a, k) => a + Number(r[k]), 0);
     if (r.prodSalesAmt > 0) consider(loc, { asOf: d, kind: 'qsr_fob', num, den: r.prodSalesAmt });
@@ -131,7 +143,7 @@ export function fobSnapshotPeriod(ds, locs, range) {
     const loc = _locKey(r.loc);
     if (!wanted.has(loc)) continue;
     const d = _dISO(r.date);
-    if (d < range.s || d > range.e) continue;
+    if (!_fobSnapshotInRange(d, range)) continue;
     if (!(r.sales > 0) || r.fobPct == null || isNaN(r.fobPct)) continue;
     consider(loc, { asOf: d, kind: 'fob_rows', num: r.sales * r.fobPct, den: r.sales });
   }
@@ -140,7 +152,14 @@ export function fobSnapshotPeriod(ds, locs, range) {
   for (const loc of list) {
     // Freshest as-of first; ties prefer a snapshot carrying its own base. If the freshest fails its
     // base check, the next-freshest valid one is used (a bad newest row must not hide a good older one).
-    const ordered = (cands[loc] || []).slice().sort((a, b) => (a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : _FOB_RANK[a.kind] - _FOB_RANK[b.kind]));
+    // A store that CLOSED inside the period (18213, closed 2026-11-10) has no month-end count of its own in the files we hold: the
+    // mid-month snapshot (qsr_fob Nov 17: -$4,380 unexplained, -7.0%) is superseded by a final count the owner's report shows as about
+    // +5%, and the one stored Operations Report export that lists it (Dec 1) still carries the pre-final -2.7%. Using either drags
+    // Nov Combined to 3.93 against the owner's 3.99. So such a store contributes only a snapshot dated on/after the period's end, and
+    // otherwise is left out of FOB (numerator AND base) -- Nov reads 3.98 / OK 4.08 (the owner's 3.99 / 4.08) until its final count is loaded.
+    const closedOn = ((currentStoreLifecycle() || {})[loc]) || FALLBACK_STORE_LIFECYCLE[loc];
+    const finalOnly = !!closedOn && closedOn < range.e;
+    const ordered = (cands[loc] || []).filter(c => !finalOnly || c.asOf >= range.e).slice().sort((a, b) => (a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : _FOB_RANK[a.kind] - _FOB_RANK[b.kind]));
     let used = null, c = null;
     for (const cand of ordered) {
       const base = _salesBetween(ds, loc, range.s, cand.asOf);
@@ -152,6 +171,7 @@ export function fobSnapshotPeriod(ds, locs, range) {
       if (used) { c = cand; break; }
     }
     if (used) { num += used.num; den += used.den; n++; kinds[c.kind] = (kinds[c.kind] || 0) + 1; continue; }
+    if (finalOnly) continue;
     const sr = metricSumRatio(ds, [loc], range, 'fobPct');
     if (sr) { num += sr.numSum; den += sr.denSum; n++; kinds.chain = (kinds.chain || 0) + 1; }
   }
@@ -608,6 +628,23 @@ export function scopeSummaryPeriods(asOf = lastClosedBusinessDay()) {
 // per PERIOD the locs are widened with any closed store that was open on some day of that period
 // (constants.js locsForWindow). The comparable headline is unaffected (a closed store has no this-year days in a
 // later window, and in an earlier one its same-store days count exactly as they always did).
+// Labor % for the Email Summary is Operations-Report-first: where the Controls sheet (ctrl_rows, the owner's own Operations Report upload,
+// refreshed whenever he re-uploads) carries a real Punched Labor % for a store-day, THAT day is Σ(pct x report sales) and the QSRSoft
+// labor-summary API dollars (qsr_labor_summary) are only the fill for days the Controls sheet lacks. Why (measured 2026-12-16): the API
+// pull is a point-in-time snapshot that stopped 2026-11-17, and on 23 of 416 store-days Nov 1-16 it sits below the Controls figure
+// (35242 Nov 10-12, 10034 Nov 10-11 ...) -- late punch corrections the pull never re-fetched; ctrl_rows were all re-written on
+// 2026-12-16 and read Dec 21.03 / 20.61 against the owner's 21.03 / 20.61. Sep/Oct have no Controls rows, so the API dollars carry them
+// (they reproduce Sep exactly). The chain itself (metric-source.js laborPct) is unchanged: this only hides superseded API days from this
+// panel's copy of ds. No Controls row (or a 0 pct, e.g. a store before it opened) -> the API day is kept.
+function ctrlFirstLabor(ds) {
+  const ctrl = ds && ds.ctrlRows, api = ds && ds.opsLaborRows;
+  if (!ctrl || !ctrl.length || !api || !api.length) return ds;
+  const have = new Set();
+  for (const r of ctrl) if (r && r.date && r.laborPct > 0) have.add(_lKey(r.loc) + '|' + _dKey(r));
+  if (!have.size) return ds;
+  return { ...ds, opsLaborRows: api.filter(r => !(r && r.date && have.has(_lKey(r.loc) + '|' + _dKey(r)))) };
+}
+
 export function computeScopeSummary(ds, actRows, activeLocs, periods, extra) {
   const laborMetric = findTrendMetric('laborPct');
   const fobMetric = findTrendMetric('fobPct');
@@ -617,7 +654,7 @@ export function computeScopeSummary(ds, actRows, activeLocs, periods, extra) {
   // Labor % / FOB % divide by the SAME sales the comps use. When the overlay changed the stream, hand the rate metrics the
   // overlaid rows too, so a labor-$ numerator is never divided by a DAR glitch-day denominator the report disagrees with
   // (Sep/Oct: crew labor $ / report product sales reproduces the owner's 21.78 / 21.37 / 23.02 exactly).
-  const rateDs = rows !== actRows ? { ...ds, qsrActSummaryRows: rows } : ds;
+  const rateDs = ctrlFirstLabor(rows !== actRows ? { ...ds, qsrActSummaryRows: rows } : ds);
   // A store that had not opened by a period's end is not part of that period (owner 2026-12-16: "for September and October, make
   // sure 44689 not showing"). Explicit open dates (constants FALLBACK_STORE_OPEN_DATES, overridden by settings.storeOpenDates), not a
   // guess from which rows exist: a stray early row must not smuggle a store into a month it had not opened.
