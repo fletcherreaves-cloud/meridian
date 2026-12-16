@@ -1101,6 +1101,7 @@ function StoreOnePager({stores, ds, settings, onClose}) {
 // Allows selective clear or full reset.
 function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, onStreamSynced}) {
   const {useState:uSt, useEffect:uE, useRef:uRef} = React;
+  const [showVerify, setShowVerify] = uSt(false); // Verify against export (owner-approved 2026-12-16)
   const [tab,    setTab]   = uSt('overview');
   const [cov,    setCov]   = uSt(idbCoverage||{});
   const [status, setStatus]= uSt('');
@@ -2171,12 +2172,16 @@ function DataManagerPanel({ds, idbCoverage, onClose, onLoad, onOpenStoreConfig, 
                 span({style:{display:'inline-block',width:6,height:6,borderRadius:'50%',background:c}}), l)
             )
           ),
+          showVerify&&h(React.Suspense,{fallback:div({style:{padding:12,fontSize:'10px',color:'var(--text3)'}},'Loading…')},h(ExportVerifyLazy)),
           // Actions
           div({style:{display:'flex',gap:8,justifyContent:'space-between',alignItems:'center',flexWrap:'wrap'}},
             div({style:{display:'flex',gap:8}},
               onOpenStoreConfig&&btn({className:'btn btn-sm',
                 style:{background:'rgba(245,188,0,.1)',border:'.5px solid rgba(245,188,0,.3)',color:'var(--gold)',fontSize:'9px'},
-                onClick:onOpenStoreConfig},'⚙ Store VLH Config')
+                onClick:onOpenStoreConfig},'⚙ Store VLH Config'),
+              btn({className:'btn btn-sm',id:'btn-verify-against-export',
+                style:{background:'rgba(16,185,129,.1)',border:'.5px solid rgba(16,185,129,.3)',color:'#10b981',fontSize:'9px'},
+                onClick:()=>setShowVerify(v=>!v)},showVerify?'✓ Hide verify':'✓ Verify against export')
             ),
             div({style:{display:'flex',gap:8,alignItems:'center'}},
             onLoad&&btn({className:'btn btn-sm',style:{background:'rgba(96,165,250,.12)',border:'.5px solid rgba(96,165,250,.3)',color:'#60a5fa',fontSize:'9px'},
@@ -3232,6 +3237,7 @@ function fobAudit(metrics){
 // switches to the EOM mode -- everyone who only opens Food Cost for the qsr_fob cloud analysis
 // (the common case) never pays for it, same discipline the panel already had as its own
 // lazyPanel() entry before this merge.
+const ExportVerifyLazy = React.lazy(() => import('./export-verify.js').then(m => ({ default: m.ExportVerifyPanel })));
 const FOBEOMPanelLazy = React.lazy(() => import('./fob-eom.js').then(m => ({ default: m.FOBEOMPanel })));
 const _fobEomFallback = () => div({style:{padding:24,fontSize:'11px',color:'var(--text3)'}},'Loading End of Month…');
 
