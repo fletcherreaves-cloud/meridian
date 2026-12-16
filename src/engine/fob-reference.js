@@ -32,7 +32,7 @@
 // Target) ARE genuinely per-day independent values in their source streams, so this module reuses
 // the existing, proven auto-first resolvers for them (vs-ly.js's autoFirstTotal/matchedVsLY,
 // metric-source.js's metricAvg/metricSumRatio) rather than reinventing per-day resolution.
-import { metricRate } from './metric-source.js';
+import { metricRate, metricSeries } from './metric-source.js';
 import { matchedVsLY, autoFirstTotal } from './vs-ly.js';
 import { pLFoodCostFromRow, pLPaperCostFromRow } from './eom-inventory.js';
 
@@ -109,7 +109,21 @@ function _computeFobDailyDeltas(ds) {
     const bucket = byLoc.get(loc);
     const prev = bucket.prev;
     const sameMonth = prev && prev.d.getFullYear() === r._d.getFullYear() && prev.d.getMonth() === r._d.getMonth();
-    const curSales = r.prodSalesAmt || 0;
+    // A snapshot row with NO product-sales base (the FOB Contributors uploads that fill Nov 29 / Nov 30 / Dec 14 in qsr_fob carry only the six
+    // $ legs -- measured 2026-12-16: prod_sales_amt is NULL on all 27 stores for those dates) used to contribute sales = 0, which (a) turned
+    // the next same-month delta's sales NEGATIVE and (b) left every window containing it with no denominator, so Targets vs Actual dropped to
+    // the manual-snapshot fallback and AVERAGED cumulative snapshots from different periods. Its base is month-to-date sales through the
+    // snapshot date from the same auto-first sales chain every other report uses (verified: a contributor row dated D carries the same
+    // month-to-date base as the Operations Report FOB row of that date -- Nov 30 condiment/emp/stat/unexplained $ over the Nov 30 base reproduce
+    // that report's 1.96% / 0.25% / 1.70% / -0.37% for store 5985).
+    let curSales = r.prodSalesAmt || 0;
+    if (!(curSales > 0)) {
+      // metricSeries (the per-day auto-first `sales` chain, last leg = the Operations Report's own sales sheet), NOT vs-ly.js's autoFirstTotal:
+      // measured 2026-12-16, autoFirstTotal returns 0 for a store whose only sales stream is opsSalesRows while metricSeries resolves every day.
+      const series = metricSeries(ds, _normLoc(r.loc), { s: new Date(r._d.getFullYear(), r._d.getMonth(), 1), e: r._d }, 'sales');
+      let est = 0; for (const k in series) est += series[k] || 0;
+      if (est > 0) curSales = est;
+    }
     const entry = { date: r._d, sales: sameMonth ? curSales - prev.cumSales : curSales, legs: {} };
     const cumLegs = {};
     for (const k of FOB_LEG_KEYS) {

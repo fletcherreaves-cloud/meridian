@@ -1055,7 +1055,12 @@ function parseFOBData(wb, sheet, defaultDateOverride, fromDate) {
   const raw = parseRaw(wb, sheet);
   if(!raw||!raw.length) return [];
   const hi  = autoHdrRow(raw);
-  const h   = raw[hi] || [];
+  // 2026-12-16: the Operations Report FOB sheet is a TWO-ROW header -- "Waste" is a merged group label over the two real columns
+  // "Comp Waste %" / "Raw Waste %" on the row below (measured on the owner's real Dec 1-14 export: Durant comp 0.0019 / raw 0.0012).
+  // Reading only the group row resolved both to -1, so every stored fob_rows.comp_waste / raw_waste is 0 and Targets vs Actual showed
+  // "No data" for them (fob-reference.js's district-wide-zero guard was a symptom patch for exactly this). mergeSubHeaderRow is the
+  // same merge the Sales/Controls/Service parsers already use; a legacy single-row FOB sheet (a store number on the next row) is untouched.
+  const h   = mergeSubHeaderRow(raw, hi);
   const fc  = (...args) => findCol(h, ...args);
 
   // Detect period-summary format: Operations Report summary has no Business Date column.
