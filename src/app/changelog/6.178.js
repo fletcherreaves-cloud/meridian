@@ -1,0 +1,7 @@
+// @ts-nocheck
+export default {version:'6.178', date:'2026-12-16', headline:'LifeLenz roster sync repaired: job code changes flow through again, and a failed roster save now fails the sync.', changes:[
+  'Owner: re-pull eligible employees from the LifeLenz roster to see whether the new job codes show. They did not, because the roster step had been failing on every store since Dec 6 (two roster columns the code writes to had never been added to the database) while the sync reported success. The columns are now in place and a fresh sync saved the roster: 58 people changed job code (39 Cert. Swing Mgr. to Dept Mgr II w/ Crew Punches, 6 to Dept Mgr I w/ Crew Punches, 4 Crew Person to Cert. Swing Mgr., and 9 smaller moves) and 192 people not seen before were added.',
+  'One store (33704) still saved nothing, because two roster lines resolved to the same person and the database rejects a batch that touches a person twice. The sync now keeps one line per person (an active line over a terminated one, a name match over a job-title match, then the later hire date).',
+  'Above-store staff (IT, tech, district) who show up in another store\'s roster report with their own home store are now left out of that store\'s roster and kept in their own, so they can no longer be filed under the wrong store or collide with a real person there.',
+  'A roster save that does not save every row now fails the sync, so it is caught by the existing sync failure watch instead of passing as a success.',
+]};

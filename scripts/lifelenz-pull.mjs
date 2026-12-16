@@ -1368,11 +1368,17 @@ function parseEmployeeRosterCSV(text) {
   const I = Object.fromEntries(Object.keys(ROSTER_ALLOWED_HEADERS).map(k => [k, idx(k)]));
 
   const rows = [];
+  let crossStoreSkipped = 0;
   for (let i = 2; i < lines.length; i++) {
     const r = parseCsvLine(lines[i]);
     const firstName = I.firstName >= 0 ? r[I.firstName] : '';
     const lastName  = I.lastName  >= 0 ? r[I.lastName]  : '';
     if (!firstName && !lastName) continue;
+    // Above-store / cross-store people (IT, tech, district staff) show up in OTHER stores' roster reports with their OWN home store in
+    // "Home Store NSN" (a 0044689-homed person inside store 0033704's report, 2026-12-16). They belong to their home store's roster, not
+    // this one: keep them out so they can neither be filed under the wrong store nor collide with a real person's key here.
+    const homeRaw = I.loc >= 0 ? String(r[I.loc] || '').trim() : '';
+    if (homeRaw && homeRaw.padStart(7, '0') !== loc) { crossStoreSkipped++; continue; }
     const payRateRaw = I.payRate >= 0 ? r[I.payRate] : '';
     rows.push({
       loc,
@@ -1389,6 +1395,7 @@ function parseEmployeeRosterCSV(text) {
       cellPhone: I.cellPhone >= 0 ? (r[I.cellPhone] || null) : null,
     });
   }
+  if (crossStoreSkipped) console.log(`  [employee-roster] ${loc}: skipped ${crossStoreSkipped} row(s) homed at a different store (above-store / cross-store staff belong to their own store's roster)`);
   return rows;
 }
 
@@ -1586,8 +1593,27 @@ function resolveRosterPersonKeys(rows, nameToId, rosterInfoById = new Map()) {
 }
 
 let _matchedByColWarned = false;
+// One Postgres upsert cannot touch the same (loc, person_key) twice ("ON CONFLICT DO UPDATE command cannot affect row a second time"),
+// and when two roster rows resolve to the SAME person_key -- two people sharing a name at one store, or a name match plus a job-code match
+// landing on one person -- the WHOLE store's batch failed (found 2026-12-16: store 0033704 saved 0 of 61 rows, so its job codes stayed stale
+// while the sync reported success). Keep ONE row per (loc, person_key): an Active row beats a terminated one, then the later-hired row.
+export function dedupeRosterRows(rows, keyOf = r => `${r.loc}|${r.personKey}`) {
+  const isActive = r => !/term|inactive|separ/i.test(String(r.status || ''));
+  const rank = r => (isActive(r) ? 2 : 0) + (r.matchedBy ? 0 : 1);
+  const hireKey = r => (r.hireDate instanceof Date ? r.hireDate.toISOString().slice(0, 10) : String(r.hireDate || ''));
+  const best = new Map();
+  for (const r of rows) {
+    const k = keyOf(r), cur = best.get(k);
+    if (!cur || rank(r) > rank(cur) || (rank(r) === rank(cur) && hireKey(r) > hireKey(cur))) best.set(k, r);
+  }
+  const out = [...best.values()];
+  if (out.length !== rows.length) console.warn(`[employee-roster] ${rows.length - out.length} row(s) shared a person_key with another row and were collapsed to one per person (loc ${rows[0]?.loc})`);
+  return out;
+}
+
 async function upsertEmployeeRoster(rows) {
   if (!rows.length) return 0;
+  rows = dedupeRosterRows(rows);
   const now = new Date().toISOString();
   // matched_by (Task 1, 2026-12-07): null for a clean exact-name match (today's behavior,
   // unchanged); 'job_code' when resolveRosterPersonKeys() placed this row by job title + store
@@ -1620,6 +1646,7 @@ async function upsertEmployeeRoster(rows) {
 // nothing else this run parsed (pay rate, termination reason, etc.) is written to this table.
 async function upsertEmployeeContact(rows) {
   if (!rows.length) return 0;
+  rows = dedupeRosterRows(rows);
   const now = new Date().toISOString();
   const upsert = rows
     .filter(r => r.email || r.cellPhone)
@@ -1869,6 +1896,13 @@ async function pullEmployeeRoster(token, schedules, today = new Date()) {
     console.log(`  [employee-roster] ${loc}: ${saved}/${rows.length} roster rows saved, ${contactSaved} contact row(s) saved, ${changes} pay-rate change(s), ${statusChanges} status change(s), ${jobTitleChanges} job-title change(s), ${profilesBackfilled} profile(s) backfilled,${rows.length - ambiguous - unresolved}/${rows.length} resolved to a real employment id${jobCodeMatched ? ` (${jobCodeMatched} via job title + store, not name -- please confirm)` : ''}`);
   }
   console.log(`[employee-roster] ✓ ${totalSaved}/${totalRows} roster rows saved, ${totalChanges} pay-rate change(s) recorded, ${totalStatusChanges} status change(s) recorded, ${totalJobTitleChanges} job-title change(s) recorded, ${totalProfilesBackfilled} profile(s) backfilled (hire_date/job_title_code/job_title_started_at)${totalAmbiguous ? `, ${totalAmbiguous} ambiguous duplicate name(s)` : ''}${totalUnresolved ? `, ${totalUnresolved} unresolved to a real id` : ''}${totalJobCodeMatched ? `, ${totalJobCodeMatched} resolved via job title + store (not name) -- flagged for confirmation` : ''}${totalJobCodeAmbiguous ? `, ${totalJobCodeAmbiguous} job-code candidate set(s) ambiguous (left unresolved)` : ''}${fetchFailed ? ' (some fetches failed — see first warning)' : ''}`);
+  // A roster save shortfall must FAIL the run (2026-12-16): a missing column and a duplicate-person batch each dropped whole stores' rows while the
+  // job still reported success, so stale job codes sat unnoticed from Dec 6. exitCode (not throw) so every other step still completes, and the
+  // existing sync-failure-watch workflow raises it like any other red sync.
+  if (totalSaved < totalRows) {
+    console.error(`[employee-roster] ✗ ${totalRows - totalSaved} of ${totalRows} roster rows were NOT saved -- see the upsert error above`);
+    process.exitCode = 1;
+  }
 
   // Cross-loc duplicate cleanup (see reconcileRosterLocDuplicates()'s own header comment) --
   // runs ONCE per pullEmployeeRoster() call, after every schedule this run touched has already
