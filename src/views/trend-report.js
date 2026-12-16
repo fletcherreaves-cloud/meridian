@@ -8,14 +8,15 @@
 import * as React from 'react';
 import { STORE_NAMES, INV_ORG_COORDS, sNameC, activeStoreLocs, lazyRoster } from '../constants.js';
 import { RoutePanelShell } from '../components/ModalShell.js';
-import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, locationScopeLabel, useCustomLocationGroups } from '../components/PanelControls.js';
+import { LocationSelector, buildLocationHierarchy, locationSelectorLocs, locationScopeLabel, useCustomLocationGroups, DateRangeControl, resolveDatePreset, MTD_PRESET, MONTH_END_PRESET } from '../components/PanelControls.js';
+import { lastClosedBusinessDay } from '../utils/date.js';
 import { escapeHtml } from '../utils/fmt.js';
 import { InfoIcon } from '../engine/forecast.js';
 import { loadQsrActSummary, loadOpsLaborSummary, loadQsrFob, loadOpsCashSheet } from '../lib/supabase.js';
 import {
   TREND_REPORT_METRICS, findTrendMetric, fmtTrendValue, trendReportPeriods,
   computeTrendReport, rankFilterRows, RANK_MODES, scopeSummaryPeriods, computeScopeSummary,
-  scopeSummaryFetchDaysBack, fmtCompPct,
+  scopeSummaryFetchDaysBack, fmtCompPct, summaryAsOfBounds, validSummaryAsOf,
 } from '../engine/trend-report.js';
 
 const h = React.createElement;
@@ -25,6 +26,18 @@ const btn = (p, ...c) => h('button', p, ...c);
 // Fallback only -- used when no `stores` prop is given at all (e.g. a caller/test that predates
 // the prop), never when a real, deliberately-narrowed (including empty) array is passed.
 const _FULL_STORES_FALLBACK = lazyRoster(() => activeStoreLocs().map(loc => ({ loc })));
+
+// Email Summary's date control is the SHARED DateRangeControl (the same control Trend Explorer and ~15 other
+// panels use), with the presets that mean something for month rows. DELIBERATE: no 14D/28D/60D/90D here.
+// Those are trailing-N-day windows that ALL end on the last closed business day, and Email Summary uses only the
+// range's END (as-of) -- the month rows are fixed (3 trailing complete months + the as-of month through the as-of
+// day). Every one of them would produce the identical table, a control that looks like it changes the report and
+// doesn't: the exact confusion the owner had removed from the top bar (v6.118, "no confusion... selecting from a
+// date selector in panel"). What each pick sets:
+//   MTD             -> as-of = last closed business day (the default; today's output exactly)
+//   Last month-end  -> as-of = last day of the most recent completed month (that month is the final row, complete)
+//   Custom...       -> as-of = the END date entered; the START is required by the shared control but not used
+const SUMMARY_DATE_PRESETS = [MTD_PRESET, MONTH_END_PRESET];
 
 const _pillStyle = (active) => ({
   padding: '4px 12px', borderRadius: 'var(--r)',
@@ -246,8 +259,8 @@ function ScopeSummaryTable({ title, rows }) {
   );
 }
 
-function exportSummaryCSV(scopeTables) {
-  const lines = [`Performance Trends — Email Summary`, ''];
+function exportSummaryCSV(scopeTables, asOfISO) {
+  const lines = [`Performance Trends — Email Summary`, `As of ${asOfISO}`, ''];
   for (const { title, rows } of scopeTables) {
     lines.push(title);
     // Headline comps + the all-stores comps as their own columns, so the export carries both.
@@ -259,12 +272,12 @@ function exportSummaryCSV(scopeTables) {
   const blob = new Blob([lines.join('\n')], { type: 'text/csv' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  a.href = url; a.download = `performance-trends-email-summary-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.href = url; a.download = `performance-trends-email-summary-as-of-${asOfISO}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
-function printSummary(scopeTables) {
+function printSummary(scopeTables, asOfISO) {
   const tablesHtml = scopeTables.map(({ title, rows }) => `
     <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px">
       <thead><tr><th colspan="${SUMMARY_COLS.length + 1}" style="text-align:left;background:#4472c4;color:#fff;padding:6px 10px">${escapeHtml(title)}</th></tr>
@@ -273,7 +286,7 @@ function printSummary(scopeTables) {
     </table>`).join('');
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Performance Trends — Email Summary</title>
     <style>body{font-family:-apple-system,Segoe UI,Roboto,sans-serif;color:#111;padding:24px}</style>
-    </head><body><h1 style="font-size:18px;margin:0 0 12px">Performance Trends — Email Summary</h1>${tablesHtml}<p style="font-size:11px;color:#666">${escapeHtml(COMP_NOTE)}</p></body></html>`;
+    </head><body><h1 style="font-size:18px;margin:0 0 4px">Performance Trends — Email Summary</h1><div style="color:#666;font-size:12px;margin-bottom:12px">As of ${escapeHtml(asOfISO)}</div>${tablesHtml}<p style="font-size:11px;color:#666">${escapeHtml(COMP_NOTE)}</p></body></html>`;
   import('../utils/print-html.js').then(m => m.printHtml(html));
 }
 
@@ -302,15 +315,39 @@ export function TrendReportPanel({ ds, stores, closedLocs, onClose }) {
   // nowhere near the ~1 year of history a real calendar-YoY comp needs). null = not fetched yet.
   const [actRows, setActRows] = useState(null);
   const [actLoading, setActLoading] = useState(false);
+  // How many days back the rows in `actRows` were fetched for. The window depends on the As-of date (an older
+  // As-of needs a deeper one), so a fetch is redone only when the current As-of needs more than we hold.
+  const [actDays, setActDays] = useState(0);
+
+  // Email Summary "As of" (owner ask 2026-12-16: "lost date selector here" -- the panel never had one; periods were
+  // hard-anchored to the last closed business day). Default = that day, i.e. exactly the old behaviour. Resolved
+  // once per mount, like the periods always were, so the 4am business-day cutover can't shift a table mid-read.
+  const lcbd = useMemo(() => lastClosedBusinessDay(), []);
+  const asOfBounds = useMemo(() => summaryAsOfBounds(lcbd), [lcbd]);
+  // `range` is the shared DateRangeControl's {id,s,e}; ONLY `e` is used (see SUMMARY_DATE_PRESETS).
+  const [range, setRange] = useState(() => resolveDatePreset('mtd', SUMMARY_DATE_PRESETS));
+  const [asOfNote, setAsOfNote] = useState(null);
+  const asOfISO = range.e;
+  // Only a real, closed, in-range END date is accepted -- an in-progress/future/too-old/garbage one is ignored,
+  // the table stays on the date in effect, and a note says why.
+  const pickRange = (v) => {
+    const ok = validSummaryAsOf(v && v.e, lcbd);
+    if (!ok) { setAsOfNote(`As-of must be a closed day from ${asOfBounds.min} to ${asOfBounds.max}; kept ${asOfISO}.`); return; }
+    setAsOfNote(null);
+    setRange({ ...v, e: ok });
+  };
+  const asOfDate = asOfISO === asOfBounds.max ? lcbd : asOfISO;
+  const needDays = useMemo(() => scopeSummaryFetchDaysBack(asOfDate, lcbd), [asOfDate, lcbd]);
 
   useEffect(() => {
-    if (viewMode !== 'summary' || actRows != null || actLoading) return;
+    if (viewMode !== 'summary' || actLoading || (actRows != null && actDays >= needDays)) return;
     setActLoading(true);
-    loadQsrActSummary(scopeSummaryFetchDaysBack())
-      .then(rows => setActRows(rows || []))
-      .catch(() => setActRows([]))
+    const req = needDays;
+    loadQsrActSummary(req)
+      .then(rows => { setActRows(rows || []); setActDays(req); })
+      .catch(() => { setActRows([]); setActDays(req); })
       .finally(() => setActLoading(false));
-  }, [viewMode, actRows, actLoading]);
+  }, [viewMode, actRows, actLoading, actDays, needDays]);
 
   const metric = findTrendMetric(metricKey) || TREND_REPORT_METRICS[0];
 
@@ -372,7 +409,7 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
   const allLocs = tree.locs;
   const okLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK'), [allLocs]);
   const flLocs = useMemo(() => allLocs.filter(l => (INV_ORG_COORDS[l] || {}).state === 'FL'), [allLocs]);
-  const summaryPeriods = useMemo(() => scopeSummaryPeriods(), []);
+  const summaryPeriods = useMemo(() => scopeSummaryPeriods(asOfDate), [asOfDate]);
   const scopeTables = useMemo(() => ([
     { title: 'Combined (OK/FL)', rows: computeScopeSummary(ds, actRows || [], allLocs, summaryPeriods, { closedLocs }) },
     { title: 'Oklahoma', rows: computeScopeSummary(ds, actRows || [], okLocs, summaryPeriods, { closedLocs: (closedLocs || []).filter(l => (INV_ORG_COORDS[l] || {}).state === 'OK') }) },
@@ -384,7 +421,7 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
     title: 'Performance Trends',
     subtitle: div({ style: { display: 'flex', alignItems: 'center' } },
       span(null, viewMode === 'summary'
-        ? 'Email Summary — 3 trailing complete months + current MTD, Combined/OK/FL'
+        ? `Email Summary as of ${asOfISO} — 3 trailing complete months + ${summaryPeriods[summaryPeriods.length - 1].complete ? 'the completed month' : 'current MTD'}, Combined/OK/FL`
         : 'Current MTD, last complete month, two months back — one table for all locations plus OK/FL breakouts'),
       h(InfoIcon, { articleKey: 'trend_report_guide' })),
     onBack: onClose,
@@ -392,6 +429,14 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
       div({ style: { display: 'flex', gap: 4 } },
         btn({ style: _pillStyle(viewMode === 'detail'), onClick: () => setViewMode('detail') }, 'Store Detail'),
         btn({ style: _pillStyle(viewMode === 'summary'), onClick: () => setViewMode('summary') }, '📧 Email Summary'),
+      ),
+      // Email Summary's date control (2026-12-16) = the shared DateRangeControl; its END is the as-of date (see
+      // SUMMARY_DATE_PRESETS for what each pick sets). Panel-contract date mode: period-anchored.
+      viewMode === 'summary' && div({ 'data-asof-control': '', style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' } },
+        span({ style: { fontSize: 10, color: 'var(--text3)', textTransform: 'uppercase', letterSpacing: '.04em', fontWeight: 700 } }, 'As of'),
+        h(DateRangeControl, { presets: SUMMARY_DATE_PRESETS, value: range, onChange: pickRange, allowCustom: true }),
+        span({ 'data-asof-effective': '', style: { fontSize: 10, color: 'var(--text2)' } }, asOfISO),
+        asOfNote && span({ 'data-asof-note': '', role: 'status', style: { fontSize: 10, color: 'var(--amber)' } }, asOfNote),
       ),
       viewMode === 'detail' && h('select', {
         value: metric.key, onChange: e => setMetricKey(e.target.value),
@@ -406,18 +451,18 @@ const scopeLabel = locationScopeLabel(scopeValue, tree);
       viewMode === 'detail' && h(LocationSelector, { stores: ALL_STORES, invOrgCoords: INV_ORG_COORDS, storeNames: STORE_NAMES, customGroups, value: scopeValue, onChange: setScopeValue, variant: 'checklist', multi: true, collapsed: true }),
       btn({
         className: 'btn btn-sm', disabled: viewMode === 'detail' && (detailLoading || detailRows == null),
-        onClick: () => (viewMode === 'summary' ? exportSummaryCSV(scopeTables) : exportCSV(metric, sections, scopeLabel)),
+        onClick: () => (viewMode === 'summary' ? exportSummaryCSV(scopeTables, asOfISO) : exportCSV(metric, sections, scopeLabel)),
       }, '⬇ CSV'),
       btn({
         className: 'btn btn-sm', disabled: viewMode === 'detail' && (detailLoading || detailRows == null),
-        onClick: () => (viewMode === 'summary' ? printSummary(scopeTables) : printReport(metric, sections, scopeLabel)),
+        onClick: () => (viewMode === 'summary' ? printSummary(scopeTables, asOfISO) : printReport(metric, sections, scopeLabel)),
       }, '🖨 Print'),
     ),
   },
     viewMode === 'summary'
-      ? (actLoading || actRows == null)
+      ? (actLoading || actRows == null || actDays < needDays)
         ? div({ style: { padding: 40, textAlign: 'center', color: 'var(--text3)', fontSize: 12 } },
-          'Loading ~' + Math.round(scopeSummaryFetchDaysBack() / 30) + ' months of sales history for accurate year-over-year comps…')
+          'Loading ~' + Math.round(needDays / 30) + ' months of sales history for accurate year-over-year comps…')
         : div({ style: { display: 'flex', flexDirection: 'column', gap: 16, padding: 16 } },
           ...scopeTables.map(t => h(ScopeSummaryTable, { key: t.title, ...t })),
           div({ style: { fontSize: 10, color: 'var(--text3)', padding: '4px 4px 0' } },

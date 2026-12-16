@@ -395,20 +395,55 @@ export function allStoresCompLine(comp) {
   return `All stores${bits.length ? ' (incl. ' + bits.join(', ') + ')' : ''}: ${fmtCompPct(comp.all.pct)}`;
 }
 
+// `asOf` may be a Date (what lastClosedBusinessDay() returns) or a 'YYYY-MM-DD' string (what the
+// panel's As-of control holds). A bare `new Date('2026-12-14')` parses as UTC midnight, which is
+// the evening of Dec 13 in any US time zone -- so a string is always read as LOCAL midnight here.
+function _asDate(asOf) {
+  if (typeof asOf === 'string') return new Date(asOf.slice(0, 10) + 'T00:00:00');
+  return new Date(asOf);
+}
+
+// Email Summary "As of" rules (owner ask 2026-12-16: "lost date selector here. this is the panel i need to get
+// data for my email" -- the monthly PRELIMINARY email for next month's forecasts).
+//   max = the last CLOSED business day (never an in-progress day, never the future);
+//   min = the first of the month 12 months before max's month. That keeps the deepest fetch (asOf at min:
+//         3 trailing months + 1 year of LY legs, ~27 months from today, ~840 days, ~22.7k rollup rows) inside
+//         loadQsrActSummary's 30-page x 1000-row paginated ceiling -- a deeper asOf would silently drop the
+//         OLDEST rows (the LY legs) and report success, the truncation this file's loader already shipped once.
+export function summaryAsOfBounds(lcbd = lastClosedBusinessDay()) {
+  const d = _asDate(lcbd);
+  return { min: _iso(new Date(d.getFullYear(), d.getMonth() - 12, 1)), max: _iso(d) };
+}
+
+// A picked value is usable only if it is a real calendar date inside [min, max]. Anything else (empty,
+// 2026-02-30, an in-progress "today", a future day, older than min) -> null, so the caller ignores it.
+export function validSummaryAsOf(iso, lcbd = lastClosedBusinessDay()) {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const d = _asDate(iso);
+  if (isNaN(d) || _iso(d) !== iso) return null;
+  const { min, max } = summaryAsOfBounds(lcbd);
+  return iso >= min && iso <= max ? iso : null;
+}
+
 // How many days of qsr_daily_activity_rollup history (via loadQsrActSummary(daysBack)) the
 // Email Summary view needs fetched to cover every period's LY leg, not just whatever the app's
 // already-loaded `ds` happens to hold -- the app's default load window is 60 days (App.js's
 // `_stQsrsoftActSummary`), nowhere near enough to reach a full calendar year back from the
 // OLDEST of the 3 trailing months. +7 buffers month-length/leap-day edges.
-export function scopeSummaryFetchDaysBack(asOf = lastClosedBusinessDay()) {
+// The loader counts back from NOW, not from `asOf`. `ref` is the day the span is measured FROM: it defaults to
+// `asOf` (the original single-argument contract: with asOf = the last closed day this is the figure it always
+// was). A caller whose asOf can be OLDER than today MUST pass `ref` = the last closed business day, otherwise the
+// span is short by exactly the gap and the LY legs of every comp silently go missing (the Email Summary's As-of
+// control passes it). The 7-day buffer absorbs the <= 2 days between that last closed day and now.
+export function scopeSummaryFetchDaysBack(asOf = lastClosedBusinessDay(), ref = asOf) {
   const oldestStart = trailingCompleteMonths(3, asOf)[0].s;
   const lyStart = shiftYearBack(oldestStart);
-  const days = Math.ceil((new Date(asOf) - new Date(lyStart + 'T00:00:00')) / 86400000);
+  const days = Math.ceil((Math.max(_asDate(ref), _asDate(asOf)) - new Date(lyStart + 'T00:00:00')) / 86400000);
   return days + 7;
 }
 
 export function trailingCompleteMonths(n, asOf = lastClosedBusinessDay()) {
-  const d = new Date(asOf);
+  const d = _asDate(asOf);
   const y = d.getFullYear(), m = d.getMonth() + 1;
   const out = [];
   for (let i = n; i >= 1; i--) {
@@ -419,12 +454,21 @@ export function trailingCompleteMonths(n, asOf = lastClosedBusinessDay()) {
   return out;
 }
 
+// The row after the 3 trailing months: the month `asOf` falls in, from the 1st through asOf.
+// DECISION (asOf on the LAST day of a month, 2026-12-16): that month is complete, so the row is the full
+// month and says so ("Nov (Full Month - 30 Days)", not "MTD") -- and the trailing months stay the 3 before
+// it. There is no "MTD of the next month": asOf can't see past itself, and the next month has 0 days. This is
+// what a preliminary monthly email wants once a month closes: Aug, Sep, Oct + the finished Nov. It is also
+// the existing arithmetic unchanged (month-of-asOf is already the last row), so the only change is the label
+// and `complete:true`; the key stays 'mtd' so nothing keyed on it moves.
 export function currentMtdPeriod(asOf = lastClosedBusinessDay()) {
-  const d = new Date(asOf);
+  const d = _asDate(asOf);
   const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+  const complete = day === new Date(y, m, 0).getDate();
   return {
-    key: 'mtd', label: `${MONTH_NAMES[m - 1]} (MTD - ${day} Day${day === 1 ? '' : 's'})`,
-    s: `${y}-${String(m).padStart(2, '0')}-01`, e: _iso(d),
+    key: 'mtd',
+    label: complete ? `${MONTH_NAMES[m - 1]} (Full Month - ${day} Days)` : `${MONTH_NAMES[m - 1]} (MTD - ${day} Day${day === 1 ? '' : 's'})`,
+    s: `${y}-${String(m).padStart(2, '0')}-01`, e: _iso(d), complete,
   };
 }
 
